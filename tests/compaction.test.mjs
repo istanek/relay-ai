@@ -178,7 +178,13 @@ test("at 16k a step that cannot reach its target leaves half of the room below t
   const root = setup();
   const conversation = createConversation("Tight window");
   addMessage(conversation.id, "user", "Inspect the logs one by one and report anything unusual.");
-  const cfg = tightConfig(53), budget = compactionBudget(16384, toolTokens(), 4096);
+  const budget = compactionBudget(16384, toolTokens(), 4096);
+  // Keep this controlled head the same distance above LOW when the catalog
+  // grows. Fixed padding changes the append room and tests catalog size rather
+  // than the half-room hysteresis rule. The window and assertions stay 16k.
+  const plain = estimateTokens((await prepareAsRun(conversation.id, 0, tightConfig(0), root)).prepared.messages);
+  const line = Buffer.byteLength(JSON.stringify(tightConfig(1).agentIdentity)) - 2;
+  const cfg = tightConfig(Math.ceil((COMPACT_LOW * budget + 850 - plain) * 3 / line));
   const { prepared: first } = await prepareAsRun(conversation.id, 0, cfg, root);
   // Like the agent's 4.3k: above the step's target, so no step reaches it, and below 90%.
   assert.ok(estimateTokens(first.messages) > COMPACT_LOW * budget + 800 && estimateTokens(first.messages) < COMPACT_HIGH * budget, `the head and request alone are ${estimateTokens(first.messages)} of ${budget}`);

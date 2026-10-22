@@ -370,7 +370,8 @@ test("screenshots are workspace files named by content, shown in the side panel,
   assert.ok(readFileSync(join(root, shot.result.path)).equals(busy));
   const sha256 = createHash("sha256").update(busy).digest("hex");
   assert.deepEqual({ ...shot.result, ms: 0 }, { summary: `Saved ${shot.result.path} (64x40) · canvas e1 64x40 drawn · pixels attached`, path: shot.result.path, sha256, verified: true, width: 64, height: 40, blank: false,
-    canvases: ["e1 64x40 drawn (stdev 41.2)"], ms: 0, evidence: "Image pixels attached separately to this tool result." });
+    canvases: ["e1 64x40 drawn (stdev 41.2)"], ms: 0, evidence: "Image pixels attached separately to this tool result.",
+    artifacts: [{ runId: context.runId, path: shot.result.path, producer: "browser", sha256, bytes: busy.length }] });
   assert.ok(shot.result.path.startsWith(`screenshots/browser-${sha256.slice(0, 10)}`));
   assert.equal(shot.images.length, 1); assert.match(shot.images[0].data, /^data:image\/webp;base64,/);
   const preview = events.find(event => event.type === "code_preview")?.preview;

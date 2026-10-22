@@ -5,11 +5,13 @@ import type { RunReasoning } from "./modelReasoning";
 import { effectiveOutputTokens, reduceOutputReasoning } from "./outputBudget";
 import { workerInstruction } from "./workerPolicy";
 
-/** Positive settings remain explicit limits. Auto is bounded by the shared
- * allowance, with one request left for an evidence-based closing answer. */
-export function attemptToolRounds(configured: number, remaining?: number, requested?: number): number {
-  const available = remaining === undefined ? undefined : Math.max(0, remaining - 1);
-  const limit = configured > 0 ? configured : Math.min(40, available ?? 20);
+/** Auto works continuously within the durable shared allowance, preserving the
+ * same Stop/deadline/loop guards. Positive settings and worker caps stay explicit.
+ * Keep one request for closing; callers without a task ledger retain a small bound. */
+export function attemptToolRounds(configured: number, remaining?: number | null, requested?: number): number {
+  // null is an explicitly unlimited durable task; undefined is no task ledger.
+  const available = remaining === null ? Number.MAX_SAFE_INTEGER : remaining === undefined ? undefined : Math.max(0, remaining - 1);
+  const limit = configured > 0 ? configured : available ?? 20;
   return Math.max(0, Math.min(limit, requested === undefined ? Infinity : Math.max(0, requested), available ?? Infinity));
 }
 

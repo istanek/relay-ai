@@ -60,7 +60,7 @@ try {
     const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
     node.dispatchEvent(event); return event.defaultPrevented;
   });
-  assert.equal(normalPaste, false, "Native plain-text paste must remain untouched");
+  assert.equal(normalPaste, false, "The plain-text paste handler must leave the browser default untouched");
   const upload = page.waitForResponse(response => response.url().endsWith("/api/upload") && response.request().method() === "POST");
   const imagePaste = await input.evaluate((node, base64) => {
     const data = new DataTransfer();
@@ -75,16 +75,22 @@ try {
 
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.locator(".sp-bot-current .sp-activity-working").waitFor();
+  await page.getByRole("button", { name: /^Choose bot:/ }).click();
   const working = page.getByRole("img", { name: "Bot is working", exact: true });
   await working.waitFor();
   assert.equal(await working.evaluate(node => getComputedStyle(node).animationName), "sp-bot-pulse");
   await page.emulateMedia({ reducedMotion: "reduce" });
   assert.equal(await working.evaluate(node => getComputedStyle(node).animationName), "none");
+  await page.getByRole("button", { name: "Close team menu", exact: true }).click();
   await page.locator(".sp-code").nth(2).waitFor();
   assert.equal(typeof held, "function"); held(); held = null;
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
+  await page.locator(".sp-bot-current .sp-activity-completed").waitFor();
+  await page.getByRole("button", { name: /^Choose bot:/ }).click();
   await page.getByRole("img", { name: "Bot completed its latest task", exact: true }).waitFor();
   assert.equal(await working.count(), 0);
+  await page.getByRole("button", { name: "Close team menu", exact: true }).click();
   const blocks = page.locator(".sp-code");
   assert.equal(await blocks.count(), 3);
   assert.equal(await blocks.getByRole("button", { name: "Open code review", exact: true }).count(), 1);
@@ -99,18 +105,25 @@ try {
 
   // Completion survives reopening, but a failed newer task must clear green.
   await page.reload();
+  await page.locator(".sp-bot-current .sp-activity-completed").waitFor();
+  await page.getByRole("button", { name: /^Choose bot:/ }).click();
   await page.getByRole("img", { name: "Bot completed its latest task", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Close team menu", exact: true }).click();
   mode = "fail";
   await input.fill("Fail this fixture request.");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
+  await page.locator(".sp-bot-current .sp-activity-attention").waitFor();
+  await page.getByRole("button", { name: /^Choose bot:/ }).click();
   await page.waitForFunction(() => !document.querySelector(".sp-bot-working, .sp-bot-completed"));
+  await page.getByRole("img", { name: "Task needs attention", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Close team menu", exact: true }).click();
   const catalog = await (await sessionFetch(env, base + "/api/conversations")).json();
   assert.equal(catalog.conversations[0].lastRunStatus, "failed");
   assert.ok(catalog.conversations[0].lastRunEnded > 0);
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(800, 480));
-  await page.getByRole("button", { name: "Configure Spark", exact: true }).click();
+  await page.getByRole("button", { name: "Bot settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true });
   const save = dialog.getByRole("button", { name: "Save bot", exact: true });
   const assertSaveVisible = async () => {
@@ -121,6 +134,7 @@ try {
   await assertSaveVisible();
   await dialog.locator(".sp-bot-settings-body").evaluate(node => { node.scrollTop = node.scrollHeight; });
   await assertSaveVisible();
+  await dialog.getByRole("tab", { name: "Instructions", exact: true }).click();
   await dialog.getByText("Memory & history for Spark", { exact: true }).click();
   const memorySections = dialog.getByRole("navigation", { name: "Agent memory sections", exact: true });
   await memorySections.getByRole("button", { name: "Memory", exact: true }).waitFor();
@@ -154,7 +168,7 @@ try {
     assert.ok(contrast(colors.background, colors.surface) >= 3, `${theme} selection must visibly stand out`);
   }
   assert.deepEqual(errors, []);
-  console.log("PASS: clipboard image upload/draft preservation, native text paste untouched, prose Copy-only/code review, working pulse/reduced motion, successful-only persisted completion, reachable Save at 800x480, bot memory/history including failed/completed tasks, light/dark selection contrast. Isolated native Electron; no user app or clipboard changes.");
+  console.log("PASS: synthetic clipboard-event image upload/draft preservation and plain-text default handling, prose Copy-only/code review, working pulse/reduced motion, successful-only persisted completion, reachable Save at 800x480, bot memory/history including failed/completed tasks, light/dark selection contrast. Isolated native Electron with fixture provider; no OS clipboard paste or real model claim, no user app or clipboard changes.");
 } catch (error) { console.error(log.slice(-2500)); if (page) console.error((await page.locator("body").innerText()).slice(-3500)); throw error; }
 finally {
   held?.();

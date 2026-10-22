@@ -6,6 +6,7 @@ import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from "./h
 import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages, saveReceipt } from "../lib/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
+import { cancelRunLearning, settleRunLearning } from "../lib/runLearning.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
@@ -28,6 +29,7 @@ import { GET as conversationRoute } from "../app/api/conversations/[id]/route.ts
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
   stopScheduler(); await settleTasks();
+  cancelRunLearning(); await settleRunLearning();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   closeDb(); delete globalThis.sparkTaskStopped; delete globalThis.sparkTaskJobs;
   for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial);
@@ -104,8 +106,9 @@ test("abstention: Jev without a clear judgment completes the run, visibly not ve
   // Control: the same task with favorable judgments completes verified and learns, so only the review made the difference.
   judge.values = {};
   const verified = await task();
+  await settleRunLearning(verified.run.id);
   assert.equal(verified.run.status, "completed"); assert.equal(reviewRoute(runReview(verified.run)), "supported");
-  assert.equal(learning.length, 1); assert.ok(verified.rows.some(row => row.name === "learn_run"));
+  assert.equal(learning.length, 1); assert.ok(listMessages(verified.run.conversation_id).some(row => row.run_id === verified.run.id && row.name === "learn_run"));
   const finished = readFileSync(join(temp.path, "logs", "spark-chat.log"), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(line => line.event === "run.finished");
   assert.deepEqual(finished.map(line => [line.status, line.review]), [["completed", "not_verified"], ["completed", "supported"]], "run.finished tells a verified completion from a not verified one.");
 });

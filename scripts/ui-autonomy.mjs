@@ -111,7 +111,7 @@ try {
   const manualSaved = (await (await sessionFetch(env, url + "/api/tasks")).json()).tasks.find(task => task.id === manualTask.id);
   assert.equal(manualSaved.enabled, 0); assert.equal(manualSaved.run_requested, 0); assert.equal(manualSaved.next_run, manualTask.next_run);
   const settings = await (await sessionFetch(env, url + "/api/agent-settings")).json();
-  const saved = await sessionFetch(env, url + "/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.settings, approvalMode: "ask" }) });
+  const saved = await sessionFetch(env, url + "/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.settings, revision: settings.revision, approvalMode: "ask" }) });
   assert.equal(saved.status, 200, await saved.text());
   const created = await sessionFetch(env, url + "/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "create", name: "Approval check", prompt: "Approval fixture", endpoint: "test", model: "test-model", next_run: Date.now(), interval_minutes: 0 }) });
   assert.equal(created.status, 200);

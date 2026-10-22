@@ -3,12 +3,14 @@ import WorkerResults from "./WorkerResults";
 import TaskOversight from "./TaskOversight";
 import StageAttachments from "./StageAttachments";
 import ReleaseWorkspace from "./ReleaseWorkspace";
+import WorkspaceBlockers from "./WorkspaceBlockers";
 import ResearchChecksView, { sourceCheckIds } from "./ResearchChecksView";
 import { memo, useMemo, useState } from "react";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from "@/lib/types";
 import type { ReviewFile } from "./CodeReview";
 import { isMarkdown, isImage, OpenFileButton } from "./ArtifactPreview";
+import { declaredArtifactsFromRun, websiteArtifactsFromRun } from "@/lib/chatTurns";
 type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
 import { continuationBrief, isReviewReason, reviewGapNotes, reviewRows, receiptReviewSummary, runNotice } from "@/lib/reviewPresentation";
 
@@ -20,6 +22,10 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   const receipt = useMemo(() => {
     try { return JSON.parse(run?.receipt || "null") as RunReceipt | null; } catch { return null; /* Retain the outcome even without a valid receipt. */ }
   }, [run?.receipt]);
+  const websites = useMemo(() => run ? websiteArtifactsFromRun(run, receipt) : [], [run, receipt]);
+  const websitePaths = new Set(websites.map(file => file.path));
+  const outputs = useMemo(() => run ? declaredArtifactsFromRun(run, receipt).filter(file => !websites.some(site => site.path === file.path)
+    && !receipt?.changes.some(change => change.path.replaceAll("\\", "/") === file.path)) : [], [run, receipt, websites]);
   const sources = useMemo(() => Array.from(new Map((receipt?.sources ?? []).map(source => [source.url, source])).values()), [receipt]);
   const commands = useMemo(() => (receipt?.commands ?? []).filter(command => typeof command?.command === "string"), [receipt]);
   const verification = receipt?.verification, notice = runNotice(run, error), review = receiptReviewSummary(receipt);
@@ -37,7 +43,13 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   const continueButton = (notice ? notice.canContinue !== false : run?.status === "needs_review") && onContinue
     ? <button type="button" className="sp-continue" onClick={() => onContinue(brief ?? undefined)}>{brief ? "Continue and address the review" : "Continue task"}</button> : null;
   return <div className="sp-run-result">
-    {!!receipt?.changes.length && run && onReviewFile && <div className="sp-changed-files" aria-label="Changed files">{Array.from(new Map(receipt.changes.map(change => [change.path, change])).values()).map(change =>
+    {!!websites.length && <div className="sp-changed-files" role="group" aria-label="Website"><strong>{websites.length === 1 ? "Website" : "Websites"}</strong>{websites.map(target =>
+      <div className="sp-artifact-chip" key={target.path}>{onReviewFile ? <button type="button" className="sp-review-file" aria-label={`Review ${target.path}`} onClick={() => onReviewFile(target)}><span>{target.path}</span><small>Source</small></button> : <span>{target.path}</span>}<OpenFileButton target={target} label="Open website ↗" /></div>
+    )}</div>}
+    {!!outputs.length && <div className="sp-changed-files" role="group" aria-label="Outputs"><strong>Outputs</strong>{outputs.map(target =>
+      <div className="sp-artifact-chip" key={target.path}>{onReviewFile ? <button type="button" className="sp-review-file" aria-label={`Review ${target.path}`} onClick={() => onReviewFile(target)}><span>{target.path}</span><small>Review</small></button> : <span>{target.path}</span>}<OpenFileButton target={target} /></div>
+    )}</div>}
+    {!!receipt?.changes.length && run && onReviewFile && <div className="sp-changed-files" aria-label="Changed files">{Array.from(new Map(receipt.changes.map(change => [change.path, change])).values()).filter(change => !websitePaths.has(change.path.replaceAll("\\", "/"))).map(change =>
       <div className="sp-artifact-chip" key={change.path}><button type="button" className="sp-review-file" aria-label={`Review ${change.path}`} onClick={() => onReviewFile({ kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256, changeId: change.changeId, view: isMarkdown(change.path) || isImage(change.path) || !change.changeId ? "current" : "changes" })}><span aria-hidden="true">‹/›</span><span>{change.path}</span><small>{isMarkdown(change.path) || isImage(change.path) ? "Preview" : change.changeId ? "Changes" : "Review"}</small></button><OpenFileButton target={{ kind: "file", path: change.path, root: run.workspace, runId: run.id }} /></div>
     )}</div>}
     {/* Pictures the run only looked at. They are not changes, so they get their own row rather than a wrong label, and
@@ -52,6 +64,8 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     })()}
     {notice && <div className="sp-run-outcome" data-tone={notice.tone} role="status"><span className="sp-outcome-icon" aria-hidden="true">{notice.tone === "error" ? "!" : notice.tone === "warning" ? "ⓘ" : "○"}</span><span><strong>{notice.title}</strong><span> · {notice.message}</span></span><button type="button" onClick={() => setOpen(value => !value)}>{open ? "Hide details" : "View details"}</button>{continueButton}</div>}
     {!notice && continueButton}
+    {run && (/Workspace busy:/.test(run.error || error || "") || receipt?.failures?.some(failure => failure.class === "workspace_busy"))
+      && <WorkspaceBlockers runId={run.id} onOpenConversation={onOpenConversation} />}
     <details className="sp-receipt" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>Run details{steps > 0 && ` · ${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone}>{review.label}</span>}</summary>
       {/* Why the badge says what it says, in the open details rather than in a tooltip nobody can keep on screen. It

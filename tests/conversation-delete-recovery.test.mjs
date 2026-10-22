@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { addMessage, closeDb, createConversation, db, finishRun, getConversation, getRun, listMessages } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { operationsForRun, runToolOperation } from "../lib/toolOperations.ts";
+import { executeTool } from "../lib/tools.ts";
+import { NO_ACCEPTANCE_CHECKS, ActionNotStarted } from "../lib/failures.ts";
 import { DELETE } from "../app/api/conversations/[id]/route.ts";
 import { POST as release } from "../app/api/runs/[id]/release/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
@@ -18,7 +20,7 @@ afterEach(() => {
 });
 function setup() {
   workspace = tempWorkspace(); useProvider("http://127.0.0.1:1/v1");
-  Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", AGENT_WORKSPACE: workspace.path,
+  Object.assign(process.env, { SPARK_CHAT_DB: join(workspace.path, "delete-fixture.db"), AGENT_WORKSPACE: workspace.path,
     SPARK_AGENT_HOME: join(workspace.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(workspace.path, "config.env") });
 }
 function entry(conversation) {
@@ -38,6 +40,50 @@ async function interruptedImage(conversation, run) {
     name: "generate_image", runId: run.run.id, state: "stopped", detail: "SYNTHETIC_PRIVATE_ABORT_DETAIL" });
   stop(run); return operationsForRun(run.run.id)[0];
 }
+
+async function legacyVerification(conversation, { running = false, ambiguous = false } = {}) {
+  const run = entry(conversation);
+  await assert.rejects(executeTool("verify_task", {}, { conversationId: conversation.id, runId: run.run.id, workspace: workspace.path,
+    signal: run.controller.signal }), error => error instanceof ActionNotStarted && error.message === NO_ACCEPTANCE_CHECKS);
+  const operation = operationsForRun(run.run.id)[0];
+  // Reproduce the old app's classification of this real, pre-dispatch refusal.
+  db().prepare("UPDATE tool_operations SET state='outcome_unknown' WHERE id=?").run(operation.id);
+  addMessage(conversation.id, "tool", JSON.stringify({ error: NO_ACCEPTANCE_CHECKS, cancelled: false }), {
+    runId: run.run.id, name: "verify_task", state: "error", detail: NO_ACCEPTANCE_CHECKS });
+  if (ambiguous) addMessage(conversation.id, "tool", JSON.stringify({ error: "A separate verification was interrupted" }), {
+    runId: run.run.id, name: "verify_task", state: "error", detail: "A separate verification was interrupted" });
+  if (!running) stop(run);
+  return { run, operation };
+}
+
+test("DELETE alone recovers the exact old refusal and removes the last Spark chat after reopening real SQLite", async () => {
+  setup();
+  const conversation = createConversation("The only Spark chat", "spark"), other = createConversation("Keep other bot history", "coder");
+  addMessage(other.id, "user", "Unrelated history survives.");
+  const { run, operation } = await legacyVerification(conversation);
+  closeDb();
+  assert.equal(operationsForRun(run.run.id)[0].state, "outcome_unknown");
+  const response = await remove(conversation.id); assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).deletedConversationIds, [conversation.id]);
+  assert.equal(getConversation(conversation.id), null); assert.equal(getRun(run.run.id), null);
+  assert.equal(db().prepare("SELECT 1 FROM tool_operations WHERE id=?").get(operation.id), undefined);
+  assert.equal(db().prepare("SELECT 1 FROM workspace_write_owners WHERE run_id=?").get(run.run.id), undefined);
+  assert.equal(listMessages(conversation.id).length, 0);
+  assert.equal(listMessages(other.id)[0].content, "Unrelated history survives.");
+  assert.deepEqual(db().prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+for (const variant of ["running", "ambiguous"]) test(`DELETE cannot auto-repair ${variant} legacy evidence`, async () => {
+  setup(); const conversation = createConversation("Protected Spark chat", "spark");
+  const { run, operation } = await legacyVerification(conversation, { running: variant === "running", ambiguous: variant === "ambiguous" });
+  const before = listMessages(conversation.id);
+  const response = await remove(conversation.id); assert.equal(response.status, 409);
+  const result = await response.json();
+  if (variant === "ambiguous") { assert.equal(result.code, "unresolved_operations"); assert.equal(result.operations[0].id, operation.id); }
+  else assert.match(result.error, /Stop the running agent/);
+  assert.ok(getConversation(conversation.id)); assert.deepEqual(listMessages(conversation.id), before);
+  assert.equal(operationsForRun(run.run.id)[0].state, "outcome_unknown");
+});
 
 test("unknown image outcome blocks deletion until explicit review, without pretending generation succeeded", async () => {
   setup();

@@ -83,7 +83,7 @@ try {
   assert.equal((await fetch(new URL(page.url()).origin + "/api/conversations")).status, 401, "Unauthenticated requests must be rejected");
   assert.equal((await appFetch("/api/conversations")).data.conversations.length, 0, "Fresh isolated history required");
   const settings = (await appFetch("/api/agent-settings")).data;
-  const configured = await appFetch("/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.settings,
+  const configured = await appFetch("/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.settings, revision: settings.revision,
     contextTokens: 32768, maxOutputTokens: 4096, maxRounds: 12, maxRunSeconds: 360, approvalMode: "auto", typeSafeEnabled: false, reducerEndpoint: "", reducerModel: "",
     connections: { ...settings.connections, defaultModel: model, ollamaDiscovery: false, endpoints: [{ id: "live", label: "Actual local packaged coding", baseUrl: endpoint, type: "openai", model, apiKey: "" }] } }) });
   assert.equal(configured.status, 200, configured.text);

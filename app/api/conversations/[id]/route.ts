@@ -9,11 +9,13 @@ import {
   listRuns,
   getAgentState,
   repairInterruptedCalls,
+  ConversationDeletionBlocked,
 } from "@/lib/db";
 import type { Attachment, ChatMessage } from "@/lib/types";
 import { activeRun } from "@/lib/runs";
 import { codeProgress } from "@/lib/codeProgress";
-import { operationsForRun, releaseWorkspaceWriter } from "@/lib/toolOperations";
+import { operationsForRun, recoverWorkspaceWriters } from "@/lib/toolOperations";
+import { runWithCurrentOperations } from "@/lib/runOperationView";
 import { codingChildren, codingTask } from "@/lib/codingOrchestrationState";
 import { codingRoute } from "@/lib/codingRouteContext";
 import { browserViewStatus } from "@/lib/browserView";
@@ -38,7 +40,10 @@ export async function GET(request: Request, context: Context) {
     return Response.json({ memories: learned.length, keys: learned.slice(0, 5).map(row => row.key) }, { headers: { "cache-control": "no-store" } });
   }
 
-  if (!activeRun(id)) repairInterruptedCalls(id);
+  if (!activeRun(id)) {
+    repairInterruptedCalls(id);
+    recoverWorkspaceWriters();
+  }
   const rows = listMessages(id);
   const attachments = listAttachments(rows.map((row) => row.id));
   // A saved original is in the workspace of the run that saved it, which a later change of workspace does not move.
@@ -113,7 +118,7 @@ export async function GET(request: Request, context: Context) {
     toolCalls?: { id: string; name: string; detail: string }[];
   })[];
 
-  const runs = listRuns(id).map(run => {
+  const runs = listRuns(id).map(runWithCurrentOperations).map(run => {
     const team = codingTask(run.id);
     return team ? { ...run, coding: { orchestratorBotId: team.orchestratorBotId, workerBotId: team.workerBotId } } : run;
   });
@@ -162,28 +167,28 @@ export async function DELETE(request: Request, context: Context) {
   // The page's own DELETE ends a hold on it (./hold/route.ts), whatever the answer: a refusal is the page's to show.
   (await import("@/lib/heldDeletions")).releaseDeletion(id);
   if (getConversationDelegation(id)) return Response.json({ error: "Delegated worker chats are read-only. Manage this chat from its parent." }, { status: 409 });
-  const { removeJournalFiles, exportAgentMemories, forgetConversationMemories } = await import("@/lib/agentMemory");
   const family = conversationFamily(id);
   if (family.some(member => activeRun(member))) return Response.json({ error: "Stop the running agent and its workers before deleting this conversation." }, { status: 409 });
   const runs = family.flatMap(member => listRuns(member));
+  // Deletion can be the first operation after reopening an old chat. Apply the
+  // same evidence-based legacy repair as writer acquisition before deciding it
+  // is unresolved; genuine uncertain effects and active owners remain held.
+  if (runs.length) recoverWorkspaceWriters();
   const unresolved = runs.flatMap(run => operationsForRun(run.id)
     .filter(operation => ["executing", "outcome_unknown"].includes(operation.state))
     .map(({ id, tool, state, started, ended }) => ({ id, runId: run.id, conversationId: run.conversation_id, tool, state, started, ended })));
-  if (unresolved.length) {
-    return Response.json({ code: "unresolved_operations", error: "This conversation contains an operation with an unknown outcome. Review and resolve that operation before deleting its evidence.", operations: unresolved }, { status: 409 });
-  }
-  for (const run of runs) releaseWorkspaceWriter(run.id);
-  for (const member of family) removeJournalFiles(member);
+  const refusal = () => Response.json({ code: "unresolved_operations", error: "This conversation contains an operation with an unknown outcome. Review and resolve that operation before deleting its evidence.", operations: unresolved }, { status: 409 });
+  if (unresolved.length) return refusal();
   const choice = new URL(request.url).searchParams, forget = choice.get("forget") === "1";
-  // Before the delete: source_conversation_id is ON DELETE SET NULL, so afterwards there is nothing left to match on.
-  const forgotten = forget ? forgetConversationMemories(family) : 0;
-  deleteConversation(id);
-  exportAgentMemories();
-  // Only when asked ("Also remove it from backups", off by default): the copies exist to recover from mistakes.
-  // After the delete, so a chat that could not be deleted is never taken out of the copies. Asked for, not waited
-  // for: the rewrite runs in the background, and `job` is what the page follows in GET /api/backups (lib/dbBackup.ts).
-  if (choice.get("backups") !== "1") return Response.json({ ok: true, forgotten, deletedConversationIds: family });
-  const { requestBackupRemoval } = await import("@/lib/dbBackup");
-  const job = requestBackupRemoval(family, { forgetMemories: forget });
-  return Response.json({ ok: true, forgotten, deletedConversationIds: family, ...(job ? { backups: { job } } : {}) });
+  let deleted;
+  try { deleted = deleteConversation(id, { forgetMemories: forget, removeBackups: choice.get("backups") === "1" }); }
+  catch (error) { if (error instanceof ConversationDeletionBlocked) return refusal(); throw error; }
+  // DB deletion, projection intent and the optional backup-removal request committed
+  // together. Failure below cannot lose either choice or require repeating deletion.
+  const { deletionCleanupStatus, resumeDeletionCleanup } = await import("@/lib/deletionOutbox");
+  const { startCommittedBackupRemoval } = await import("@/lib/dbBackup");
+  const job = choice.get("backups") === "1" ? startCommittedBackupRemoval() : null;
+  void resumeDeletionCleanup();
+  return Response.json({ ok: true, forgotten: deleted.forgotten, deletedConversationIds: deleted.deletedConversationIds,
+    cleanup: deletionCleanupStatus(deleted.cleanupId), ...(job ? { backups: { job } } : {}) });
 }

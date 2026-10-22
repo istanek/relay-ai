@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, existsSync, symlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { _electron } from 'playwright';
 import { appWindow, fakeProvider, reply, tempWorkspace } from '../tests/helpers.mjs';
@@ -7,10 +7,11 @@ import { appWindow, fakeProvider, reply, tempWorkspace } from '../tests/helpers.
 // All images are synthetic fixtures, all input uses a fake bridge. Never capture
 // the desktop or send native input to the user's applications.
 const stage=resolve(process.argv[2] || '.release/shared-screen-build');
+const buildDir=process.env.SPARK_BUILD_DIR || '.next-release';
 const chromeOnly=process.argv.includes('--chrome-only');
 const chromeTaskOnly=process.argv.includes('--chrome-task-only');
 const temp=tempWorkspace(), output=resolve('tests/.tmp/ui-shared-screen'); mkdirSync(output,{recursive:true});
-if(!existsSync(join(stage,'.next/standalone'))) { mkdirSync(join(stage,'.next'),{recursive:true}); symlinkSync(join(stage,'.next-release/standalone'),join(stage,'.next/standalone'),'junction'); }
+assert.ok(existsSync(join(stage,buildDir,'standalone')),`Missing prepared build: ${buildDir}`);
 let lastPrompt='',mode='snapshot',approvalMode='auto',errors=[],app,page,fixtureCall=0;
 let providerRun={step:0,completedAt:0};
 // The shared reply helper intentionally reuses call_0. This multi-step fixture
@@ -247,7 +248,7 @@ async function sourceLossAndResume() {
   // A truly ended track cannot resume: explain rather than silently disappearing.
   await page.evaluate(()=>{const track=window.__tracks.at(-1);track.stop();track.dispatchEvent(new Event('ended'));});
   await page.getByText(/The shared window stopped supplying images/).waitFor();
-  await page.getByRole('button',{name:'Share screen',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Screenshot',exact:true}).waitFor();
   assert.equal(await app.evaluate(()=>Boolean(globalThis.__sparkScreenShare)),false);
   await share();
 }
@@ -471,16 +472,16 @@ async function chromeTabPairingFlow(portable) {
   await page.evaluate(()=>{
     const canvas=document.createElement('canvas');canvas.width=640;canvas.height=400;
     const ctx=canvas.getContext('2d');ctx.fillStyle='#162b21';ctx.fillRect(0,0,640,400);ctx.fillStyle='#fff';ctx.font='24px sans-serif';ctx.fillText('ISOLATED CHROME TAB',35,90);
-    const state=window.__chromeTabFixture={fetch:window.fetch,clipboard:Object.getOwnPropertyDescriptor(navigator,'clipboard'),data:canvas.toDataURL('image/jpeg'),pairs:[],canceled:[],captures:[],remembered:false,connected:false,active:false,control:false,inputApproval:'each_action',unexpectedGlobalStops:0};
+    const state=window.__chromeTabFixture={fetch:window.fetch,clipboard:Object.getOwnPropertyDescriptor(navigator,'clipboard'),data:canvas.toDataURL('image/jpeg'),pairs:[],canceled:[],captures:[],sourcesRequested:0,remembered:false,connected:false,active:false,control:false,inputApproval:'each_action',unexpectedGlobalStops:0};
     Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{state.copied=text;}}});
     const json=body=>new Response(JSON.stringify(body),{headers:{'content-type':'application/json'}});
     window.fetch=async(...args)=>{
       let body;
       if(String(args[0]).endsWith('/api/screen') && typeof args[1]?.body==='string'){try{body=JSON.parse(args[1].body);}catch{}}
-      if(body?.action==='capabilities') {
+      if(body?.action==='capabilities' || body?.action==='chromeCapabilities') {
         const response=await state.fetch.apply(window,args),data=await response.json();return json({...data,chromeTabSupported:true,chromeBrowserPaired:state.remembered});
       }
-      if(body?.action==='sources') return new Response(JSON.stringify({error:'Fixture native screen permission denied.'}),{status:403,headers:{'content-type':'application/json'}});
+      if(body?.action==='sources') {state.sourcesRequested++;return new Response(JSON.stringify({error:'Fixture native screen permission denied.'}),{status:403,headers:{'content-type':'application/json'}});}
       if(body?.action==='chromePair') {
         state.pairs.push(body);state.pair=body;state.paired=false;state.connected=false;state.control=false;state.inputApproval='each_action';
         const code=`45217.${String(state.pairs.length).padStart(32,'0')}`;
@@ -503,9 +504,10 @@ async function chromeTabPairingFlow(portable) {
     };
   });
   const begin=async(wait=true)=>{
-    await page.getByRole('button',{name:'Share screen',exact:true}).click();
-    await page.getByRole('alert').filter({hasText:'Fixture native screen permission denied.'}).waitFor();
+    await page.getByRole('button',{name:'Chrome',exact:true}).click();
+    await page.getByRole('dialog',{name:'Chrome browser',exact:true}).waitFor();
     await page.getByRole('button',{name:/^Pair Chrome browser$|^Pair another browser$/}).click();
+    assert.equal(await page.evaluate(()=>window.__chromeTabFixture.sourcesRequested),0,'Chrome pairing never enumerates native windows, even when native permission would fail');
     if(wait)await page.getByRole('dialog',{name:'Pair Chrome browser',exact:true}).waitFor();
   };
   try {
@@ -800,7 +802,7 @@ try {
   for(const portable of [false,true]) {
     const profile=join(temp.path,portable?'portable':'relay');mkdirSync(profile,{recursive:true});
     const env={...process.env}; for(const key of Object.keys(env)) if(/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|TYPESAFE_|SEARCH_|AGENT_|OLLAMA_|IMAGE_GENERATOR_|MCP_|NEXT_|__NEXT_)/i.test(key))delete env[key]; delete env.ELECTRON_RUN_AS_NODE;
-    Object.assign(env,{SPARK_BUILD_DIR:'.next-release',SPARK_CHAT_PROFILE:profile,SPARK_CHAT_CONFIG_FILE:join(profile,'config.env'),SPARK_CHAT_DB:join(profile,'chat.db'),SPARK_AGENT_HOME:join(profile,'agent'),AGENT_WORKSPACE:join(profile,'workspace'),SPARK_DEFAULT_TEAM:'presets',SPARK_MCP_HIDDEN:'*',TYPESAFE_ENABLED:'false',OLLAMA_LAN_DISCOVERY:'false',AGENT_AUTO_LEARN:'false',LLM_ENDPOINTS:'test',LLM_TEST_URL:provider.url,LLM_TEST_TYPE:'openai',LLM_TEST_LABEL:'Fixture',LLM_MODEL:'screen-fixture'});
+    Object.assign(env,{SPARK_BUILD_DIR:buildDir,SPARK_CHAT_PROFILE:profile,SPARK_CHAT_CONFIG_FILE:join(profile,'config.env'),SPARK_CHAT_DB:join(profile,'chat.db'),SPARK_AGENT_HOME:join(profile,'agent'),AGENT_WORKSPACE:join(profile,'workspace'),SPARK_DEFAULT_TEAM:'presets',SPARK_MCP_HIDDEN:'*',TYPESAFE_ENABLED:'false',OLLAMA_LAN_DISCOVERY:'false',AGENT_AUTO_LEARN:'false',LLM_ENDPOINTS:'test',LLM_TEST_URL:provider.url,LLM_TEST_TYPE:'openai',LLM_TEST_LABEL:'Fixture',LLM_MODEL:'screen-fixture'});
     if(portable)Object.assign(env,{SPARK_PORTABLE_FIXER:'1',SPARK_PORTABLE_ROOT:profile});
     app=await _electron.launch({executablePath:resolve('node_modules/electron/dist/electron.exe'),args:[join(stage,'electron/main.js')],cwd:profile,env,timeout:60000});
     app.process().stderr.on('data',chunk=>process.stderr.write(chunk));

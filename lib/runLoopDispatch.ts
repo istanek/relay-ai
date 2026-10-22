@@ -81,8 +81,9 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     if (deps.looping) throw new Error("Repeated identical tool requests without progress. This action was not repeated.");
     args = parseArguments(call.function.arguments);
     ledger.toolCount += 1;
-    const toolSignal = name === "x_search" && ctx.remainingMs
-      ? AbortSignal.any([...(ctx.signal ? [ctx.signal] : []), AbortSignal.timeout(Math.max(1, Math.floor(ctx.remainingMs() - ctx.summaryReserveMs)))])
+    const toolRemainingMs = name === "x_search" ? ctx.remainingMs?.() : undefined;
+    const toolSignal = toolRemainingMs !== undefined && Number.isFinite(toolRemainingMs)
+      ? AbortSignal.any([...(ctx.signal ? [ctx.signal] : []), AbortSignal.timeout(Math.max(1, Math.floor(toolRemainingMs - ctx.summaryReserveMs)))])
       : ctx.signal;
     const result = await executeTool(name, args, { conversationId: ctx.conversationId, workspace: ctx.root, signal: toolSignal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, handoff: deps.handoff, modelReasoning: ctx.modelReasoning,
       progress: progress => ctx.emit({ type: "stage", id: call.id, label, icon, state: "active", detail: progress }), waitUntil: waitDeadline(ctx) });

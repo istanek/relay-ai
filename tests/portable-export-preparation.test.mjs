@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NtExecutable, NtExecutableResource, Resource } from "resedit";
 import { WinPackager, PlatformPackager } from "app-builder-lib";
@@ -10,7 +10,11 @@ import { preparePortableExport, auditPortableArchive } from "../scripts/prepare-
 import { createPortableAppExport } from "../electron/portable-export.js";
 import { tempWorkspace } from "./helpers.mjs";
 
-function fixture(base, arch = "arm64") {
+// This is Node-based packaging tooling: archive bytes must remain physical files.
+// Each test file has its own process; this never disables ASAR in the application.
+if (process.versions.electron) process.noAsar = true;
+
+function fixture(base, arch = "arm64", dependenciesRoot) {
   const runtime = join(base, "installed"), app = join(runtime, "resources", "app");
   const write = (path, value) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, value); };
   const object = (path, value) => write(path, JSON.stringify(value));
@@ -33,10 +37,11 @@ function fixture(base, arch = "arm64") {
   write(join(compiled, "BUILD_ID"), "test-build-v1");
   object(join(compiled, "server", "app-paths-manifest.json"), { "/portable/page": "app/portable/page.js" });
   write(join(compiled, "server", "app", "portable", "page.js"), "// portable page");
-  write(join(server, "node_modules", "fixture", "binding.node"), pe);
-  object(join(server, "node_modules", "fixture", "package.json"), { name: "fixture", version: "1.0.0" });
+  const dependencies = dependenciesRoot ?? join(server, "node_modules");
+  write(join(dependencies, "fixture", "binding.node"), pe);
+  object(join(dependencies, "fixture", "package.json"), { name: "fixture", version: "1.0.0" });
   // A legitimate Next runtime package, not a browser's private Cookies database.
-  write(join(server, "node_modules", "next", "dist", "compiled", "@edge-runtime", "cookies", "index.js"), "// packaged cookie parser");
+  write(join(dependencies, "next", "dist", "compiled", "@edge-runtime", "cookies", "index.js"), "// packaged cookie parser");
   return { runtime, app, server, compiled, pe, write, object, arch };
 }
 
@@ -184,8 +189,13 @@ test("portable preparation refuses remembered Chrome authentication files and at
 test("portable export rejects redirected app and native input folders", async () => {
   const temp = tempWorkspace();
   try {
-    const input = fixture(temp.path), nodeModules = join(input.server, "node_modules"), moved = join(temp.path, "redirected");
-    renameSync(nodeModules, moved); symlinkSync(moved, nodeModules, "junction");
+    // Populate the target directly: Windows scanners can briefly lock newly
+    // written native files, so renaming their whole parent is unnecessary here.
+    const redirected = join(temp.path, "redirected"), input = fixture(temp.path, "arm64", redirected), nodeModules = join(input.server, "node_modules");
+    symlinkSync(redirected, nodeModules, "junction");
+    assert.equal(lstatSync(nodeModules).isSymbolicLink(), true);
+    assert.equal(realpathSync(nodeModules), realpathSync(redirected));
+    assert.deepEqual(readFileSync(join(nodeModules, "fixture/binding.node")), input.pe);
     await assert.rejects(() => preparePortableExport(input), /contains a link/);
     assert.ok(!existsSync(join(input.runtime, "resources/portable-export")));
   } finally { temp.cleanup(); }

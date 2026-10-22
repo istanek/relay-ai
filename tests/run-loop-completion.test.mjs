@@ -107,7 +107,9 @@ test("unverified contract checks keep annotated prose visible and accept the ans
 test("an unchanged failing command runs once, permits one explanation, then ends needs_review without withdrawing prose", async () => {
   const s = setup(); writeFileSync(join(s.temp.path, "out.txt"), "result");
   writeFileSync(join(s.temp.path, "check.cjs"), "const fs = require('node:fs'); let n = 0; try { n = +fs.readFileSync('count.txt', 'utf8'); } catch {} fs.writeFileSync('count.txt', String(n + 1)); console.error('ParserError: missing quote'); process.exit(1);");
-  const command = `${process.platform === "win32" ? "& " : ""}"${process.execPath}" check.cjs`;
+  const nodeRuntime = process.versions.electron ? process.env.SPARK_TEST_NODE : process.execPath;
+  assert.ok(nodeRuntime, "The native test runner must supply SPARK_TEST_NODE");
+  const command = `${process.platform === "win32" ? "& " : ""}"${nodeRuntime}" check.cjs`;
   saveContract(s.conversation.id, { objective: "Write output", scope: [], constraints: [], acceptance: [], decisions: [], risks: [], proposedBy: "agent", runId: s.ctx.runId,
     checks: [{ kind: "file_exists", target: "out.txt", description: "Output exists" }, { kind: "command", target: command, description: "No external libraries" }] });
   const original = JSON.stringify(getAgentState(s.conversation.id).contract);
@@ -266,12 +268,19 @@ test("an answer resting on the shared screen alone is not sent to the text-only 
 });
 
 // Review 2026-10-21: the explained-blocker banner led with any earlier refusal, also one the run had got past.
-test("a receipt marks a failure that a later call of the same tool got past", () => {
+test("a receipt marks a failure only when the later successful call retries the same action", () => {
   const s = setup();
-  const tool = (name, state, detail) => addMessage(s.conversation.id, "tool", JSON.stringify(state === "done" ? { path: "notes.md" } : { error: detail }), { runId: s.ctx.runId, name, state, detail });
-  tool("read_file", "error", "Path is outside the workspace.");
-  tool("web_search", "error", "Ollama web search rejected the API key. Check your Ollama account key in Settings.");
-  tool("read_file", "done", "notes.md");
+  let sequence = 0;
+  const tool = (name, state, detail, args) => {
+    const toolCallId = `correlated-${++sequence}`;
+    addMessage(s.conversation.id, "assistant", "", { runId: s.ctx.runId, toolCalls: JSON.stringify([{ id: toolCallId, type: "function", function: { name, arguments: JSON.stringify(args) } }]) });
+    addMessage(s.conversation.id, "tool", JSON.stringify(state === "done" ? { path: args.path, content: "Actual correlated result" } : { error: detail }), { runId: s.ctx.runId, toolCallId, name, state, detail });
+  };
+  tool("read_file", "error", "Path is outside the workspace.", { path: "notes.md" });
+  tool("web_search", "error", "Ollama web search rejected the API key. Check your Ollama account key in Settings.", { query: "notes" });
+  tool("read_file", "done", "other.md", { path: "other.md" });
+  assert.equal(buildReceipt(s.ctx.runId).failures[0].recovered ?? false, false, "A different successful read cannot erase the original failure");
+  tool("read_file", "done", "notes.md", { path: "notes.md" });
   assert.deepEqual(buildReceipt(s.ctx.runId).failures.map(failure => [failure.tool, failure.class, failure.recovered ?? false]),
     [["read_file", "policy", true], ["web_search", "configuration", false]]);
 });

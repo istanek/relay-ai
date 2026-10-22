@@ -22,6 +22,7 @@ import { assertComputerToolAccess } from "./computerAccess";
 import { assertProjectCheckInputs, type ProjectCheckPlan } from "./projectChecks";
 import { unattendedRun, untrustedContentRisk } from "./untrustedContent";
 import { isCodingWorker, isWorker } from "./workerPolicy";
+import { assertRunMayAct } from "./runLifecycle";
 
 type Pending = { request: ToolApprovalRequest; decide: (approved: boolean) => void; verify: () => string };
 const shared = globalThis as typeof globalThis & { sparkToolApprovals?: Map<string, Pending> };
@@ -40,6 +41,7 @@ const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(va
 function approvalBinding(request: ToolApprovalRequest, context: ToolContext): string {
   const run = getRun(request.runId);
   if (!run || run.status !== "running") throw new Error("This approval's attempt is no longer running.");
+  assertRunMayAct(db(), request.runId);
   const actor = context.bot?.id ?? request.handoff?.from.id ?? (run.bot_snapshot ? JSON.parse(run.bot_snapshot).id : "spark");
   assertGoogleConversationAccess(request.conversationId, actor);
   const profile = getBot(actor), endpoint = resolveEndpoint(context.endpoint || profile.endpoint || run.endpoint);
@@ -73,7 +75,7 @@ function persistApproval(request: ToolApprovalRequest, context: ToolContext): ()
   const binding = verify();
   taskTransaction(db(), () => {
     db().prepare("INSERT INTO task_approvals (id,run_id,task_id,request,action_digest,actor_binding,state,created,expires) VALUES (?,?,?,?,?,?,'pending',?,?)")
-      .run(request.id, request.runId, task.taskId, JSON.stringify(request), digest(request), binding, request.created, request.created + 24 * 60 * 60 * 1000);
+      .run(request.id, request.runId, task.taskId, JSON.stringify(request), digest(request), binding, request.created, request.created + (unattendedRun(request.runId) ? UNATTENDED_APPROVAL_MS : 24 * 60 * 60 * 1000));
     appendTaskEvent(db(), task.taskId, request.runId, "approval_requested", { approvalId: request.id, tool: request.tool });
   });
   return verify;
@@ -192,6 +194,7 @@ async function askConsent(request: ToolApprovalRequest, context: ToolContext): P
   const { signal, resume } = pauseRunForApproval(request.runId);
   log("info", "approval.requested", { runId: request.runId, tool: request.tool, mode: "consent", risk: null });
   const abortSignal = context.signal ? AbortSignal.any([context.signal, signal]) : signal;
+  let unanswered: ReturnType<typeof setTimeout> | undefined;
   try {
     abortSignal.throwIfAborted();
     const verify = persistApproval(request, context);
@@ -204,10 +207,11 @@ async function askConsent(request: ToolApprovalRequest, context: ToolContext): P
       pending().set(request.id, { request, decide, verify });
       announceApproval(request);
       abortSignal.addEventListener("abort", abort, { once: true });
+      unanswered = armApprovalDeadline(request);
     });
     abortSignal.throwIfAborted();
     return approved;
-  } finally { pending().delete(request.id); expireApproval(request.id, "The waiting run ended; approval cannot authorize a later attempt."); resume(); }
+  } finally { clearTimeout(unanswered); pending().delete(request.id); expireApproval(request.id, "The waiting run ended; approval cannot authorize a later attempt."); resume(); }
 }
 
 export async function approveCodingAction(tool: string, args: Record<string, unknown>, context: ToolContext, workspace: string): Promise<void> {
@@ -231,8 +235,6 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   // A read-only research worker's approvals reach no card in the parent chat: refuse rather than wait unseen.
   if (risk === untrusted && untrusted && isWorker() && !isCodingWorker()) throw new Error(`${untrusted.reason} A delegated worker cannot ask for that; return the address to the parent instead. No request was sent.`);
   if (!context.runId) throw new Error("Ask for approval requires an active agent run; no action was executed.");
-  // A scheduled run held only by outside content waits a bounded time: unanswered, it would hold every other schedule.
-  const bounded = risk === untrusted && Boolean(untrusted) && !(ask && asked) && unattendedRun(context.runId);
   const { signal, resume } = pauseRunForApproval(context.runId);
   const request: ToolApprovalRequest = { id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
     tool, workspace, args: structuredClone(checks.length ? { ...args, checks } : args), created: Date.now(), ...(risk ? { risk } : {}) };
@@ -252,7 +254,7 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
       pending().set(request.id, { request, decide, verify });
       announceApproval(request);
       abortSignal.addEventListener("abort", abort, { once: true });
-      if (bounded) unanswered = setTimeout(() => stopUnanswered(request), UNATTENDED_APPROVAL_MS);
+      unanswered = armApprovalDeadline(request);
     });
     abortSignal.throwIfAborted();
     assertComputerToolAccess(tool, context);
@@ -260,14 +262,29 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
 }
 
 /**
- * How long a scheduled run waits on a card only outside content raised (lib/untrustedContent.ts). The scheduler runs
+ * How long any scheduled run waits for a human (including Ask, handoff and browser consent). The scheduler runs
  * one scheduled task at a time (lib/scheduledTasks.ts claimTask) and a waiting run's time limit stops, so an unanswered
  * card held every other schedule until someone came back to it, a weekend if need be (2026-10-21). After this the card
  * expires and the run stops as if rejected; the task records the stop like any other failed run.
  */
 export const UNATTENDED_APPROVAL_MS = 15 * 60_000;
+function armApprovalDeadline(request: ToolApprovalRequest) {
+  const row = db().prepare("SELECT expires FROM task_approvals WHERE id=? AND state='pending'").get(request.id) as { expires: number } | undefined;
+  return row ? setTimeout(() => stopUnanswered(request), Math.max(0, row.expires - Date.now())) : undefined;
+}
+
+/** Timers are only a wake-up mechanism. The scheduler also reconciles durable
+ * deadlines after a suspended laptop wakes, before claiming another occurrence. */
+export function expirePendingApprovals(now = Date.now()) {
+  for (const { request } of [...pending().values()]) {
+    const row = db().prepare("SELECT expires FROM task_approvals WHERE id=? AND state='pending'").get(request.id) as { expires: number } | undefined;
+    if (row && row.expires <= now) stopUnanswered(request);
+  }
+}
 function stopUnanswered(request: ToolApprovalRequest) {
-  const reason = `Nobody answered the approval within ${UNATTENDED_APPROVAL_MS / 60_000} minutes, so this scheduled run stopped without that action and other scheduled tasks can run.`;
+  const reason = unattendedRun(request.runId)
+    ? `Nobody answered the approval within ${UNATTENDED_APPROVAL_MS / 60_000} minutes, so this scheduled run stopped without that action and other scheduled tasks can run.`
+    : "The unanswered approval expired after 24 hours. This run stopped without that action; a new request needs new approval.";
   expireApproval(request.id, reason);
   log("warn", "approval.unanswered", { runId: request.runId, tool: request.tool });
   for (const id of [request.runId, codingParentRun(request.runId)]) {

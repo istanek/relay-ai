@@ -5,12 +5,16 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
 import { toTurns, type ConversationSnapshot, type Turn } from "@/lib/chatTurns";
-import { sseData } from "@/lib/sse";
+import { cancelChatCommand, chatCommand, ChatCommandRejected, createPendingChatCommands, observeConversation, recoverChatCommand, submitChatCommand } from "@/lib/conversationClient";
+import { consumeSentDraft, restoreUnsentDraft } from "@/lib/composerDraft";
+import { useComposerDrafts } from "../useComposerDrafts";
+import { createRunStopIntents, requestRunStop } from "@/lib/runStop";
 import { detectLanguage } from "@/lib/responseLanguage";
 import { CONTINUE_PROMPT, continuePrompt, runNotice } from "@/lib/reviewPresentation";
 import { isContinuePrompt } from "@/lib/continuePrompt";
 import { deferredDeletes, serverHolds } from "@/lib/undoableDelete";
-import type { Attachment, Conversation, StreamEvent } from "@/lib/types";
+import { createDeletionCleanupWatcher } from "@/lib/deletionCleanupClient";
+import type { Attachment, Conversation } from "@/lib/types";
 import PortableSettings from "./PortableSettings";
 import PortableApproval from "./PortableApproval";
 import ScreenShare, { type ScreenShareHandle } from "./ScreenShare";
@@ -77,18 +81,30 @@ export default function PortablePage() {
   const [settings, setSettings] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [images, setImages] = useState<Attachment[]>([]);
+  const [composers, setComposers, restoreCommandDraft, draftWarning] = useComposerDrafts("fixer");
+  const composerKey = activeId ?? "new-chat";
+  const draft = composers[composerKey]?.text ?? "", images = composers[composerKey]?.attachments ?? [];
+  const setDraft = (text: string) => setComposers(current => ({ ...current, [composerKey]: { ...current[composerKey], text, attachments: current[composerKey]?.attachments ?? [] } }));
+  const setImages = (value: Attachment[] | ((images: Attachment[]) => Attachment[])) => setComposers(current => ({ ...current,
+    [composerKey]: { ...current[composerKey], text: current[composerKey]?.text ?? "", attachments: typeof value === "function" ? value(current[composerKey]?.attachments ?? []) : value } }));
   const [uploading, setUploading] = useState(false);
   const uploadLock = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const screenShare = useRef<ScreenShareHandle>(null);
   const [error, setError] = useState("");
+  const [cleanupNotice, setCleanupNotice] = useState("");
+  const cleanupWatcher = useRef(createDeletionCleanupWatcher()).current;
+  useEffect(() => () => cleanupWatcher.cancel(), [cleanupWatcher]);
   const [sending, setSending] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [view, dispatch] = useReducer(chatViewReducer, EMPTY_CHAT_VIEW);
   const activeIdRef = useRef<string | null>(null);
   const stream = useRef<AbortController | null>(null);
+  const commandInbox = useMemo(() => createPendingChatCommands(), []);
+  const stopIntents = useMemo(() => createRunStopIntents(), []);
+  const submittedCommand = useRef<ReturnType<typeof chatCommand> | null>(null);
+  const pendingStopCommand = activeId ? commandInbox.get(activeId) ?? (submittedCommand.current?.conversationId === activeId ? submittedCommand.current : null) : null;
+  const pendingRunStop = activeId ? stopIntents.pending(activeId)[0] : undefined;
   const sendLock = useRef(false);
   const deleteLock = useRef<string | null>(null);
   const historyRevision = useRef(0);
@@ -97,7 +113,7 @@ export default function PortablePage() {
   const following = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);
   const mounted = useRef(true);
-  const busy = sending || view.running;
+  const busy = sending || view.running || view.transport === "reconnecting" || Boolean(activeId && commandInbox.get(activeId)) || Boolean(pendingRunStop);
   const deletingActive = deletingId !== null && deletingId === activeId;
 
   const reloadHistory = useCallback(async (botId: string, signal?: AbortSignal) => {
@@ -112,7 +128,6 @@ export default function PortablePage() {
     if (deleteLock.current === id) return;
     void screenShare.current?.stop({ reason: "chat_changed" });
     const ticket = ++navigation.current;
-    setImages([]);
     activeIdRef.current = id; setActiveId(id); setError(""); following.current = true;
     dispatch({ type: "detach" }); dispatch({ type: "loading", loading: true });
     try {
@@ -144,21 +159,33 @@ export default function PortablePage() {
     return () => { mounted.current = false; controller.abort(); stream.current?.abort(); };
   }, [loadConversation, reloadHistory]);
 
-  // Reopened or disconnected streams observe the same durable run rather than starting another one.
+  // Reopened and disconnected views observe the server; a transport ending never completes a task.
   useEffect(() => {
-    if (!activeId || !view.running || sending) return;
+    if (!activeId || (!view.running && view.transport !== "reconnecting" && !commandInbox.get(activeId) && !stopIntents.pending(activeId).length) || sending) return;
     const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
+    const dispose = observeConversation({ signal: controller.signal,
+      refresh: async () => {
+        for (const intent of stopIntents.pending(activeId)) {
+          await requestRunStop(intent.runId!, () => undefined);
+          stopIntents.acknowledge(activeId, intent.runId!);
+        }
+        const pendingCommand = commandInbox.get(activeId);
+        if (pendingCommand) {
+          try {
+            const cancellation = await recoverChatCommand(pendingCommand, controller.signal);
+            commandInbox.finish(pendingCommand, Boolean(cancellation), () => { if (cancellation && !cancellation.accepted) restoreCommandDraft(pendingCommand); });
+          }
+          catch (caught) {
+            if (!(caught instanceof ChatCommandRejected)) throw caught;
+            commandInbox.finish(pendingCommand, caught.code === "command_cancelled", () => restoreCommandDraft(pendingCommand));
+            if (!controller.signal.aborted && activeIdRef.current === activeId) setError(caught.message);
+          }
+        }
         const snapshot = await portableJson<ConversationSnapshot>(`/api/conversations/${encodeURIComponent(activeId)}`, { signal: controller.signal });
         if (!controller.signal.aborted && activeIdRef.current === activeId) dispatch({ type: "polled", snapshot, turns: toTurns(snapshot.messages, snapshot.runs) });
-      } catch { if (!controller.signal.aborted) setError("Could not refresh this run. Retrying; you can still stop it."); }
-      finally { if (!controller.signal.aborted) timer = setTimeout(poll, 1200); }
-    };
-    void poll();
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [activeId, view.running, sending]);
+      }, failed: () => dispatch({ type: "streamDetached" }) });
+    return () => { controller.abort(); dispose(); };
+  }, [activeId, view.running, view.transport, sending, commandInbox, stopIntents]);
 
   useEffect(() => {
     const node = transcript.current;
@@ -168,7 +195,7 @@ export default function PortablePage() {
   const newChat = () => {
     if (busy || sendLock.current) return;
     void screenShare.current?.stop({ reason: "chat_changed" });
-    navigation.current++; activeIdRef.current = null; setActiveId(null); setDraft(""); setImages([]); setError("");
+    navigation.current++; activeIdRef.current = null; setActiveId(null); setError("");
     dispatch({ type: "detach" }); following.current = true; input.current?.focus();
   };
 
@@ -179,16 +206,26 @@ export default function PortablePage() {
     if (refusal) { if (mounted.current) setError(`Could not delete "${chat.title}": ${refusal}`); return; }
     deleteLock.current = chat.id; setDeletingId(chat.id); setError("");
     try {
-      const result = await portableJson<{ deletedConversationIds?: string[] }>(`/api/conversations/${encodeURIComponent(chat.id)}`, { method: "DELETE" });
+      const result = await portableJson<{ deletedConversationIds?: string[]; cleanup?: { id: string; pending: boolean; error?: string } }>(`/api/conversations/${encodeURIComponent(chat.id)}`, { method: "DELETE" });
       if (!mounted.current) return;
+      if (result.cleanup?.id) {
+        const pending = `“${chat.title}” history deleted. Related cleanup is not yet confirmed; Fixer will retry automatically.`;
+        setCleanupNotice(pending);
+        void cleanupWatcher.watch({ cleanupId: result.cleanup.id, progress: state => {
+          if (mounted.current) setCleanupNotice(state.error ? pending : `“${chat.title}” history deleted. Cleaning saved history copies…`);
+        } }).then(outcome => {
+          if (mounted.current && outcome.isCurrent()) setCleanupNotice(outcome.state === "done" ? "" : pending);
+        });
+      }
       const removed = new Set([chat.id, ...(Array.isArray(result.deletedConversationIds) ? result.deletedConversationIds.filter(id => typeof id === "string") : [])]);
       // An older list request must not restore the chat after deletion succeeds.
       historyRevision.current++;
       setConversations(current => current.filter(item => !removed.has(item.id)));
+      setComposers(current => Object.fromEntries(Object.entries(current).filter(([id]) => !removed.has(id))), false, [...removed]);
       // Navigation may have changed while the server was deleting a background chat.
       if (activeIdRef.current && removed.has(activeIdRef.current)) {
         void screenShare.current?.stop({ reason: "chat_changed" });
-        navigation.current++; activeIdRef.current = null; setActiveId(null); setDraft(""); setImages([]);
+        navigation.current++; activeIdRef.current = null; setActiveId(null);
         dispatch({ type: "detach" }); following.current = true; requestAnimationFrame(() => input.current?.focus());
       }
     } catch (caught) {
@@ -217,7 +254,7 @@ export default function PortablePage() {
     const wasActive = activeIdRef.current === chat.id;
     if (wasActive) {
       void screenShare.current?.stop({ reason: "chat_changed" });
-      navigation.current++; activeIdRef.current = null; setActiveId(null); setDraft(""); setImages([]);
+      navigation.current++; activeIdRef.current = null; setActiveId(null);
       dispatch({ type: "detach" }); following.current = true;
     }
     deletes.schedule({ chat, wasActive });
@@ -254,14 +291,17 @@ export default function PortablePage() {
     event?.preventDefault();
     const question = resume ?? draft.trim();
     if (!config?.configured || (!question && !images.length) || busy || uploadLock.current || sendLock.current || view.conversationLoading || (activeIdRef.current !== null && deleteLock.current === activeIdRef.current)) return;
+    if (activeIdRef.current) stopIntents.userSend(activeIdRef.current);
     const attachments = resume ? [] : images;
     navigation.current++;
     sendLock.current = true; setSending(true); setError(""); following.current = true;
+    submittedCommand.current = null;
     const controller = new AbortController(); stream.current = controller;
     const turnId = `portable-${crypto.randomUUID()}`;
     let id = activeIdRef.current;
     let accepted = false;
-    let addedTurn = false;
+    let addedTurn = false, rejectedBeforeRun = false;
+    let command: ReturnType<typeof chatCommand> | undefined;
     try {
       if (!id) {
         const data = await portableJson<{ conversation: Conversation }>("/api/conversations", {
@@ -275,32 +315,29 @@ export default function PortablePage() {
       }
       dispatch({ type: "runStarted", resume: Boolean(resume) });
       dispatch({ type: "turnAdded", id: turnId, question, attachments }); addedTurn = true;
-      if (!resume) { setDraft(""); setImages([]); }
-      const response = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
-        body: JSON.stringify({ conversationId: id, message: { content: question, attachments }, keepCurrentBot: true, ...(resume ? { resume: true } : {}) }) });
-      if (!response.ok || !response.body) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || `Could not start the run (${response.status}).`);
-      }
-      accepted = true;
-      for await (const payload of sseData(response.body, controller.signal)) {
-        if (!mounted.current || activeIdRef.current !== id) break;
-        let update: StreamEvent;
-        try { update = JSON.parse(payload) as StreamEvent; } catch { continue; }
+      if (!resume) setComposers(current => ({ ...current, [composerKey]: consumeSentDraft({ text: draft, attachments }, current[composerKey]) }));
+      command = chatCommand({ conversationId: id, message: { content: question, attachments }, keepCurrentBot: true, ...(resume ? { resume: true } : {}) });
+      commandInbox.remember(command);
+      submittedCommand.current = command;
+      await submitChatCommand(command, { signal: controller.signal, accepted: () => { accepted = true; commandInbox.finish(command!); }, event: update => {
+        if (!mounted.current || activeIdRef.current !== id) return;
         if (update.type === "title") setConversations(current => current.map(chat => chat.id === id ? { ...chat, title: update.title } : chat));
-        else dispatch({ type: "streamEvent", turnId, conversationId: id, fallbackBotId: config.bot.id, event: update });
-      }
+        else dispatch({ type: "streamEvent", turnId, conversationId: id!, fallbackBotId: config.bot.id, event: update });
+      } });
     } catch (caught) {
       if (!mounted.current || controller.signal.aborted) return;
-      const message = caught instanceof Error ? caught.message : "Could not complete the request.";
-      setError(message);
-      if (addedTurn) dispatch({ type: "turnFailed", turnId, message });
-      if (!accepted && !resume) { setDraft(question); setImages(attachments); }
+      rejectedBeforeRun = caught instanceof ChatCommandRejected || !addedTurn;
+      if (rejectedBeforeRun && command) commandInbox.finish(command, caught instanceof ChatCommandRejected && caught.code === "command_cancelled", () => restoreCommandDraft(command!));
+      setError(rejectedBeforeRun ? (caught instanceof Error ? caught.message : "Could not start the request.") : "The connection was interrupted. Checking the saved task; no new task will be started.");
+      if (rejectedBeforeRun && addedTurn) dispatch({ type: "turnNotStarted", turnId });
+      if (rejectedBeforeRun && !command && !accepted && !resume) setComposers(current => ({ ...current,
+        [id ?? composerKey]: restoreUnsentDraft({ text: question, attachments }, current[id ?? composerKey]) }));
+
     } finally {
       if (mounted.current && stream.current === controller) {
         stream.current = null; sendLock.current = false; setSending(false);
-        dispatch({ type: "runFinished", turnId });
-        if (id) {
+        dispatch(rejectedBeforeRun ? { type: "runFinished", turnId } : { type: "streamDetached" });
+        if (id && !commandInbox.get(id)) {
           try {
             const snapshot = await portableJson<ConversationSnapshot>(`/api/conversations/${encodeURIComponent(id)}`);
             if (mounted.current && activeIdRef.current === id && !stream.current) dispatch({ type: "recovered", snapshot, turns: toTurns(snapshot.messages, snapshot.runs) });
@@ -312,11 +349,31 @@ export default function PortablePage() {
   };
 
   const stop = async () => {
-    void screenShare.current?.stop();
-    if (!view.runId || view.stopping) return;
+    const targetRunId = view.runId || pendingRunStop?.runId;
+    if (view.stopping || (!targetRunId && !pendingStopCommand)) return;
+    const ticket = navigation.current;
     dispatch({ type: "stopping", stopping: true }); setError("");
-    try { await portableJson(`/api/runs/${encodeURIComponent(view.runId)}/stop`, { method: "POST" }); }
-    catch (caught) { setError(caught instanceof Error ? caught.message : "Could not stop the run."); dispatch({ type: "stopping", stopping: false }); }
+    try {
+      if (targetRunId && activeId) {
+        stopIntents.stop(activeId, targetRunId);
+        const cancellation = requestRunStop(targetRunId, () => screenShare.current?.stop());
+        const observer = stream.current; stream.current = null; observer?.abort(); sendLock.current = false; setSending(false);
+        dispatch({ type: "streamDetached" });
+        await cancellation;
+        stopIntents.acknowledge(activeId, targetRunId);
+      }
+      else if (pendingStopCommand) {
+        commandInbox.cancel(pendingStopCommand);
+        const cancellation = cancelChatCommand(pendingStopCommand);
+        const observer = stream.current; stream.current = null; observer?.abort(); sendLock.current = false; setSending(false);
+        try { void screenShare.current?.stop().catch(() => {}); } catch { /* Sharing cleanup cannot delay command cancellation. */ }
+        dispatch({ type: "streamDetached" });
+        const result = await cancellation;
+        commandInbox.finish(pendingStopCommand, true, () => { if (!result.accepted) restoreCommandDraft(pendingStopCommand); });
+        if (mounted.current && navigation.current === ticket) dispatch({ type: "streamDetached" });
+      }
+    }
+    catch (caught) { if (mounted.current && navigation.current === ticket) { setError(caught instanceof Error ? caught.message : "Could not stop the run."); dispatch({ type: "stopping", stopping: false }); } }
   };
 
   if (startupError) return <main className="pf-shell pf-unavailable"><div className="pf-empty-mark"><Shield /></div><h1>Fixer is unavailable</h1><p role="alert">{startupError}</p><p>Open the app with its portable launcher, then try again.</p><button onClick={() => location.reload()}>Retry</button></main>;
@@ -331,7 +388,7 @@ export default function PortablePage() {
         const running = activeId === chat.id ? busy : chat.running;
         const deleting = deletingId === chat.id;
         return <div key={chat.id} className="pf-history-row" aria-busy={deleting || undefined}>
-          <button type="button" className="pf-history-open" disabled={busy || deleting} aria-current={activeId === chat.id ? "page" : undefined} onClick={() => { setDraft(""); void loadConversation(chat.id, config.bot.id); }}><span>{chat.title}</span>{running && <i aria-label="Running" />}</button>
+          <button type="button" className="pf-history-open" disabled={busy || deleting} aria-current={activeId === chat.id ? "page" : undefined} onClick={() => { void loadConversation(chat.id, config.bot.id); }}><span>{chat.title}</span>{running && <i aria-label="Running" />}</button>
           <button type="button" className="pf-icon-button pf-history-delete" aria-label={`Delete chat: ${chat.title}`} disabled={Boolean(running) || deletingId !== null} onClick={() => scheduleRemove(chat)}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
           </button>
@@ -347,7 +404,9 @@ export default function PortablePage() {
       </div>
       <div className="pf-composer-area">
         {activeId && view.runId && view.running && <PortableApproval key={view.runId} conversationId={activeId} runId={view.runId} />}
-        {error && <p className="pf-error" role="alert">{error}</p>}
+        {view.transport === "reconnecting" && <p className="pf-note" role="status">Reconnecting to the saved task…</p>}
+        {cleanupNotice && <p className="pf-note" role="status">{cleanupNotice}</p>}
+        {(draftWarning || error) && <p className="pf-error" role="alert">{draftWarning || error}</p>}
         <ScreenShare ref={screenShare} botId={config.bot.id} conversationId={activeId ?? undefined} model={{ endpoint: "portable", model: config.connection.model }} onChooseModel={() => { void screenShare.current?.stop(); setSettings(true); }} snapshotDisabled={busy} disabled={!config.configured || uploading || view.conversationLoading || deletingActive || settings}
           onError={setError} onSnapshot={file => attachImages([file])} ensureConversation={async () => {
             if (activeIdRef.current) return activeIdRef.current;
@@ -369,7 +428,7 @@ export default function PortablePage() {
           }}
           disabled={!config.configured || view.conversationLoading || deletingActive} maxLength={200000} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!busy) event.currentTarget.form?.requestSubmit(); } }} />
           <button type="button" className="pf-icon-button" aria-label="Attach image" disabled={!config.configured || busy || uploading || view.conversationLoading || deletingActive} onClick={() => fileInput.current?.click()}>+</button>
-          {busy ? <button type="button" className="pf-send pf-stop" aria-label="Stop run" disabled={!view.runId || view.stopping} onClick={() => void stop()}>{view.stopping ? "…" : "■"}</button> : <button type="submit" className="pf-send" aria-label="Send message" disabled={!config.configured || (!draft.trim() && !images.length) || uploading || view.conversationLoading || deletingActive}>↑</button>}
+          {busy ? <button type="button" className="pf-send pf-stop" aria-label="Stop run" disabled={view.stopping || (!view.runId && !pendingStopCommand && !pendingRunStop)} onClick={() => void stop()}>{view.stopping ? "…" : "■"}</button> : <button type="submit" className="pf-send" aria-label="Send message" disabled={!config.configured || (!draft.trim() && !images.length) || uploading || view.conversationLoading || deletingActive}>↑</button>}
         </form>
         <div className="pf-composer-note"><span>Enter to send · Shift+Enter for a new line · Ctrl+V pastes an image</span><span>{config.bot.computerAccess.commands === "ask" ? "Every command asks" : "Read-only"}</span></div>
       </div>

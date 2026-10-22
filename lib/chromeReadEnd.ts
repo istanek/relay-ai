@@ -52,10 +52,10 @@ export function chromeEndCode(code: unknown): string | undefined {
  */
 export const CHROME_READ_NEXT = " The page was not read. Do not retry automatically or switch to another browser: do not open the private browser tool, a browser CLI or native input as a substitute. Tell the user in their language what happened and what they can do, then wait for their reply.";
 const SAVED = " Browser pairing is still saved; a new request can connect the active tab again.";
-const REPAIR = " Pair the browser again in Share screen > Pair Chrome browser before the next page request.";
+const REPAIR = " Pair the browser again in Chrome > Pair Chrome browser before the next page request.";
 
 /**
- * What Share screen says while Chrome runs an older Relay Tab than this Relay bundles (electron/chrome-tab-bridge.js).
+ * What the Chrome controls say while Chrome runs an older Relay Tab than this Relay bundles (electron/chrome-tab-bridge.js).
  * Replacing the extension's files is not enough: Chrome keeps the old code until Reload.
  */
 export function chromeExtensionOutdatedBanner(expected: string, running: string): string {
@@ -88,14 +88,14 @@ export function chromeReadFailure(reason: unknown, code?: unknown): string | und
     case "busy": return `Chrome tab reading did not start because another screen or Chrome connection is already selected or being prepared in Relay, or Relay was busy loading this chat. No tab was opened and no source was replaced.${CHROME_READ_NEXT}`;
     case "not_visible": return `Chrome tab reading did not start because this chat was not the chat open in Relay; only the open chat can connect the active Chrome tab.${CHROME_READ_NEXT}`;
     case "expired": return `Chrome tab reading did not start because its 40-second request window passed before Relay could connect the tab.${SAVED}${CHROME_READ_NEXT}`;
-    case "not_paired": return `Chrome tab reading did not start because Relay's saved Chrome pairing could not be used: there is none, or Relay had to change its local connection port. The user must choose Share screen > Pair Chrome browser again.${CHROME_READ_NEXT}`;
+    case "not_paired": return `Chrome tab reading did not start because Relay's saved Chrome pairing could not be used: there is none, or Relay had to change its local connection port. The user must choose Chrome > Pair Chrome browser again.${CHROME_READ_NEXT}`;
     case "pairing_ended": return `Chrome tab reading failed because Relay's one-time Chrome connection request ended before the tab connected.${SAVED}${CHROME_READ_NEXT}`;
     case "capture_failed": return `Chrome tab reading failed because the connected tab did not return its first page image, so Relay closed the tab connection.${SAVED}${CHROME_READ_NEXT}`;
     case "no_frame": return `Chrome tab reading failed because the tab connected, but Chrome did not supply a page image within 40 seconds.${SAVED}${CHROME_READ_NEXT}`;
     // Neither may claim that pairing is saved: after Forget in the extension, or with the extension paired to Fixer or
     // another Relay, it is not, and saying so sent the user the wrong way (audit, 2026-10-21).
     case "pairing_unknown": return `Chrome tab reading did not start because the Relay Tab extension answered with a pairing this Relay does not know: it was removed, or that Chrome is paired with another Relay or Fixer.${REPAIR}${CHROME_READ_NEXT}`;
-    case "no_contact": return `Chrome tab reading did not start because the Relay Tab extension never contacted Relay during the page request. Check that Chrome is running with Relay Tab enabled and automatic reading turned on. If it still does not connect, the extension may be paired with another Relay or Fixer, or its pairing was removed: then pair the browser again in Share screen > Pair Chrome browser.${CHROME_READ_NEXT}`;
+    case "no_contact": return `Chrome tab reading did not start because the Relay Tab extension never contacted Relay during the page request. Check that Chrome is running with Relay Tab enabled and automatic reading turned on. If it still does not connect, the extension may be paired with another Relay or Fixer, or its pairing was removed: then pair the browser again in Chrome > Pair Chrome browser.${CHROME_READ_NEXT}`;
     default: return undefined;
   }
 }

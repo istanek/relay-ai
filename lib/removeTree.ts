@@ -1,6 +1,13 @@
-import { lstatSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
-import { lstat, readdir, realpath, rmdir, unlink } from "node:fs/promises";
+import fs from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+
+// ASAR is a physical file during deletion. Electron's patched fs presents it as
+// a virtual directory; use its original built-in without changing global ASAR
+// behavior. Preserve the same explicit junction/symlink checks below.
+const physicalFs: typeof fs = process.versions.electron ? process.getBuiltinModule("original-fs") as typeof fs : fs;
+if (!physicalFs) throw new Error("Physical filesystem access is unavailable; no tree was removed.");
+const { lstatSync, readdirSync, realpathSync, rmdirSync, unlinkSync } = physicalFs;
+const { lstat, readdir, realpath, rmdir, unlink } = physicalFs.promises;
 
 /**
  * Delete a folder and everything in it, removing a symlink or junction inside it as a link - never what it points to.

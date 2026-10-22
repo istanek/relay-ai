@@ -30,3 +30,21 @@ export function unsavedSections(saved: { settings: HarnessSettings; connections:
   }
   return sections;
 }
+
+/** Three-way merge preserves independent footer/window changes; overlapping edits require an explicit review. */
+export function mergeSettingsDraft<T>(base: T, draft: T, current: T): { value: T; conflicts: string[] } {
+  const conflicts: string[] = [];
+  const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const object = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === "object" && !Array.isArray(v));
+  const merge = (before: unknown, local: unknown, remote: unknown, path: string): unknown => {
+    if (equal(local, before)) return remote;
+    if (equal(remote, before) || equal(local, remote)) return local;
+    if (object(before) && object(local) && object(remote)) return Object.fromEntries([...new Set([...Object.keys(before), ...Object.keys(local), ...Object.keys(remote)])].map(key => [key, merge(before[key], local[key], remote[key], path ? `${path}.${key}` : key)]).filter(([, value]) => value !== undefined));
+    if ([before, local, remote].every(value => Array.isArray(value) && value.every(item => object(item) && typeof item.id === "string"))) {
+      const [b, l, r] = [before, local, remote].map(value => new Map((value as { id: string }[]).map(item => [item.id, item])));
+      return [...new Set([...l.keys(), ...r.keys(), ...b.keys()])].map(id => merge(b.get(id), l.get(id), r.get(id), `${path}.${id}`)).filter(value => value !== undefined);
+    }
+    conflicts.push(path); return local;
+  };
+  return { value: merge(base, draft, current, "") as T, conflicts };
+}

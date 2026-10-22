@@ -1,4 +1,4 @@
-import { addObservation, getObservation, newId } from "./db";
+import { addObservation, db, getObservation, newId, type AttachmentRow } from "./db";
 import { boundedNumber, excerpt } from "./limits";
 import { projectGoogleObservation } from "./googleObservation";
 
@@ -53,6 +53,23 @@ export function recall(handle: string, page: number, conversationId?: string) {
   while (start > 0 && (buffer[start] & 0xc0) === 0x80) start -= 1;
   while (end < buffer.length && end > start && (buffer[end] & 0xc0) === 0x80) end -= 1;
   return { handle, page: wanted, pages, bytes: observation.bytes, tool: observation.tool, text: buffer.subarray(start, end).toString("utf8") };
+}
+
+/** A saved image has an attachment id, not an obs_ text handle. Resolve only
+ * this conversation's original pixels; recalling a screen never grants control
+ * or turns that historical frame into a fresh view. */
+export function recallImage(handle: string, conversationId: string): (AttachmentRow & { source_tool: string; captured_at: number }) | null {
+  let attachmentId = handle;
+  const archive = handle.startsWith("frame_") ? getObservation(handle) : null;
+  if (archive) {
+    if (archive.conversation_id !== conversationId || archive.tool !== "tool_image_frame") return null;
+    try { attachmentId = JSON.parse(archive.content).attachment_id; } catch { return null; }
+    if (typeof attachmentId !== "string") return null;
+  }
+  return db().prepare(`SELECT a.*, m.name AS source_tool, m.created AS captured_at FROM attachments a
+    JOIN messages m ON m.id = a.message_id
+    WHERE a.id = ? AND m.conversation_id = ? AND a.kind = 'image'
+      AND (m.role = 'user' OR (m.role = 'tool' AND m.state = 'done'))`).get(attachmentId, conversationId) as (AttachmentRow & { source_tool: string; captured_at: number }) | undefined ?? null;
 }
 
 const MARKER = /^@@obs:([A-Za-z0-9_]+)@@\n/;

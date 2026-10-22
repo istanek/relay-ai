@@ -31,7 +31,7 @@ const contract = {
   checks: [{ kind: "file_exists", target: "result.cjs", description: "Result exists" },
     { kind: "command", target: "node check.cjs", description: "Execute the original acceptance check" }],
 };
-const errors = [], providerErrors = [], calls = [], intentCalls = [], chatRequests = [], conversationRequests = [], routingRequests = [], proof = {}, held = { started: false, closed: false };
+const errors = [], providerErrors = [], calls = [], intentCalls = [], fallbackCalls = [], chatRequests = [], conversationRequests = [], routingRequests = [], proof = {}, held = { started: false, closed: false };
 const heldIntent = { started: false, released: false, release: null };
 const descriptions = { main: "Coordinates specialists and independently reviews software.", worker: "Builds and debugs software applications.",
   colleague: "Explains mathematics and physics.", specialist: "Writes reports and edits prose." };
@@ -74,7 +74,14 @@ const provider = await fakeProvider((body, response, _count, request) => {
     }
     return response.end(JSON.stringify(jevAnswers(body, values)));
   }
-  if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Coding orchestration fixture" }, finish_reason: "stop" }] }));
+  if (!body.stream) {
+    if (body.messages?.some(message => message.role === "system" && String(message.content).startsWith("Classify the next user task"))) {
+      assert.equal(body.tools, undefined, "A fallback routing decision cannot execute tools.");
+      fallbackCalls.push({ model: body.model, at: Date.now() });
+    }
+    // Intentionally invalid classification JSON: the unavailable fallback must stay in the selected chat.
+    return response.end(JSON.stringify({ choices: [{ message: { content: "Coding orchestration fixture" }, finish_reason: "stop" }] }));
+  }
   try {
     const cancelling = JSON.stringify(body.messages).includes("CANCEL_WORKER");
     const following = JSON.stringify(body.messages).includes("CONTINUE_CODE");
@@ -594,15 +601,19 @@ try {
   proof.declinedCodingTransfer = { ...declined, stayedWithBotId: colleague.id, model: colleague.model, noWorkerCreated: true, handoffsDisabledForRun: true };
   console.log("PASS: contextual coding, direct explanations, explicit stay and historical worker activity after reopening.");
 
-  for (const [marker, text] of [["ROUTING_UNCERTAIN", "Automatic task routing was uncertain"], ["ROUTING_OUTAGE", "Automatic task routing is unavailable"]]) {
+  for (const [marker, text] of [["ROUTING_UNCERTAIN", "Automatic task routing was uncertain"], ["ROUTING_OUTAGE", "Task routing with the selected model was unavailable"]]) {
     await newChat();
+    const fallbackBefore = fallbackCalls.length;
     const ordinary = await send(`${marker}: help with this unspecified task.`, false);
     await ordinaryFinished(ordinary);
     assert.equal(await activeBot(colleague).isVisible(), true);
     const notice = page.locator(".sp-coding-routing-notice");
     await notice.waitFor(); assert.ok((await notice.textContent()).includes(text));
     assert.equal(await notice.getAttribute("role"), "status");
-    proof[marker] = { ...ordinary, stayedWithBotId: colleague.id, neutralNotice: await notice.textContent() };
+    assert.equal(fallbackCalls.length - fallbackBefore, marker === "ROUTING_OUTAGE" ? 1 : 0,
+      "Only unavailable Jev may try one bounded current-model decision; uncertainty is not overridden.");
+    if (marker === "ROUTING_OUTAGE") assert.equal(fallbackCalls.at(-1).model, colleague.model);
+    proof[marker] = { ...ordinary, stayedWithBotId: colleague.id, neutralNotice: await notice.textContent(), fallbackRequests: fallbackCalls.length - fallbackBefore };
   }
   await newChat();
   assert.equal(await page.locator(".sp-coding-routing-notice").count(), 0, "The prior routing notice does not leak into a new chat.");
@@ -657,7 +668,7 @@ try {
   if (!await stoppedDetails.evaluate(element => element.open)) await stoppedDetails.locator("summary").click();
   const resumedRequest = page.waitForRequest(request => request.url().endsWith("/api/chat") && request.method() === "POST");
   const resumedResponse = page.waitForResponse(response => response.url().endsWith("/api/chat") && response.request().method() === "POST");
-  await stoppedDetails.getByRole("button", { name: "Continue task", exact: true }).click();
+  await page.locator(".sp-run-result").last().getByRole("button", { name: "Continue task", exact: true }).click();
   const resumedBody = (await resumedRequest).postDataJSON(); assert.equal((await resumedResponse).status(), 200);
   assert.equal(resumedBody.conversationId, cancelled.conversationId); assert.equal(resumedBody.resume, true);
   assert.equal(resumedBody.model, "main-model"); assert.equal(intentCalls.length, intentBeforeContinue);

@@ -12,16 +12,16 @@ export function artifactUrl(target: ReviewFile) {
   return `/api/artifacts?${new URLSearchParams({ file: target.path, root: target.root, ...(target.runId ? { runId: target.runId } : {}) })}`;
 }
 /** Hands the file to the desktop: a page opens in the browser, a picture in the image viewer. */
-export function OpenFileButton({ target }: { target: ReviewFile }) {
+export function OpenFileButton({ target, label = "Open ↗" }: { target: ReviewFile; label?: string }) {
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   if (!isHtml(target.path) && !isImage(target.path)) return null;
   return <span className="sp-open-artifact"><button type="button" disabled={busy} aria-label={`Open ${target.path} in default app`} onClick={async () => {
     setBusy(true); setError("");
     try {
-      const response = await fetch("/api/artifacts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file: target.path, root: target.root, runId: target.runId }) });
+      const response = await fetch("/api/artifacts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file: target.path, root: target.root, runId: target.runId, ...(target.sha256 ? { sha256: target.sha256 } : {}) }) });
       const data = await response.json(); if (!response.ok) throw new Error(data.error);
     } catch (error) { setError((error as Error).message); } finally { setBusy(false); }
-  }}>{busy ? "Opening…" : "Open ↗"}</button>{error && <small role="alert">{error}</small>}</span>;
+  }}>{busy ? "Opening…" : label}</button>{error && <small role="alert">{error}</small>}</span>;
 }
 export function MarkdownPreview({ content, target }: { content: string; target: ReviewFile }) {
   return <div className="sp-markdown-preview" role="region" aria-label="Markdown preview"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{

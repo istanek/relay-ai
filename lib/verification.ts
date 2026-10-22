@@ -9,12 +9,21 @@ import { assertProjectCheckInputs, planProjectChecks, runProjectChecks } from ".
 import { acceptanceCommandSyntax } from "./acceptanceCommandSyntax";
 import { sourcePageIssue } from "./sourcePageQuality";
 import { sameSourceDocument } from "./sourceUrlIdentity";
+import { NO_ACCEPTANCE_CHECKS, notStarted } from "./failures";
+import { htmlVersionEvidence, htmlVerificationTarget, HTML_VERSION_COMMAND_BLOCKER } from "./htmlVersionVerification";
+import { codingTask } from "./codingOrchestrationState";
+import { coordinatorProjectChecks } from "./codingVerification";
+import { assertCodingChecks } from "./codingCapabilities";
+import { artifactScopeAcknowledged, unresolvedArtifactScope } from "./artifactRegistry";
 
 /** Freeze discovery before the approval dialog; execution never substitutes a newly discovered command. */
 export function prepareVerificationPlan(conversationId: string, root: string, runId?: string) {
   const contract = structuredClone(getAgentState(conversationId).contract);
-  const paths = artifactPaths(conversationId, runId);
-  return { contract, paths, contractHash: contractDigest(conversationId), projectChecks: planProjectChecks(paths, root,
+  const coordinator = codingTask(runId);
+  if (coordinator) assertCodingChecks(contract?.checks ?? []);
+  const versions = htmlVersionEvidence(conversationId, root, runId);
+  const paths = [...new Set(artifactPaths(conversationId, runId).map(path => htmlVerificationTarget(path, root, versions)))];
+  return { contract, paths, versions, contractHash: contractDigest(conversationId), projectChecks: coordinator ? coordinatorProjectChecks(runId!) : planProjectChecks(paths, root,
     (contract?.checks ?? []).filter(check => check.kind === "command").map(check => check.target)) };
 }
 export type VerificationPlan = ReturnType<typeof prepareVerificationPlan>;
@@ -42,12 +51,22 @@ export function verificationForModel(verification: Verification) {
 export async function verifyTask(conversationId: string, root: string, signal?: AbortSignal, emit?: Emit, runId?: string, prepared?: VerificationPlan): Promise<Verification> {
   const plan = prepared ?? prepareVerificationPlan(conversationId, root, runId);
   const contract = plan.contract;
-  if (!contract?.checks.length && !hasVerifiableArtifacts(conversationId, runId)) throw new Error("No acceptance checks are defined. Set a task contract with concrete checks first.");
-  assertProjectCheckInputs(plan.projectChecks, root);
-  if (plan.contractHash !== contractDigest(conversationId)) throw new Error("Acceptance criteria changed after verification was prepared. Prepare a new verification.");
-  // Legacy contracts can predate validation. Report invalid saved commands without executing or rewriting them.
-  const commandIssues = await acceptanceCommandSyntax(contract?.checks ?? [], signal, root);
+  let commandIssues: Awaited<ReturnType<typeof acceptanceCommandSyntax>>;
+  try {
+    signal?.throwIfAborted();
+    if (!contract?.checks.length && !hasVerifiableArtifacts(conversationId, runId) && !artifactScopeAcknowledged(runId)) throw new Error(NO_ACCEPTANCE_CHECKS);
+    assertProjectCheckInputs(plan.projectChecks, root);
+    if (plan.contractHash !== contractDigest(conversationId)) throw new Error("Acceptance criteria changed after verification was prepared. Prepare a new verification.");
+    if (JSON.stringify(plan.versions) !== JSON.stringify(htmlVersionEvidence(conversationId, root, runId))) throw new Error("The HTML version changed after verification was prepared. Prepare a new verification.");
+    // The fixed syntax parser never invokes the candidate commands. No task
+    // check has started yet, so refusal here cannot leave a workspace writer.
+    commandIssues = await acceptanceCommandSyntax(contract?.checks ?? [], signal, root);
+  } catch (error) { throw notStarted(error); }
   const results: CheckResult[] = [];
+  if (unresolvedArtifactScope(runId)) results.push({ check: { kind: "file_exists", target: ".", description: "Declared output scope" }, passed: false,
+    detail: "A command or MCP action did not declare its file outputs. Call verify_task with outputs listing its deliverables, or [] if it produced no files. Do not repeat the action.",
+    evidence: { outputScopeUnspecified: true } });
+  for (const detail of plan.versions.issues) results.push({ check: { kind: "file_exists", target: ".", description: "HTML version creation evidence" }, passed: false, detail, evidence: { htmlVersionReviewRequired: true } });
   const paths = plan.paths, contractHash = plan.contractHash;
   let initialArtifacts: string;
   try { initialArtifacts = JSON.stringify(artifactManifest(paths, root)); }
@@ -61,7 +80,10 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
     try {
       if (check.kind === "command") {
         const issue = commandIssues.find(problem => problem.checkIndex === index);
-        if (issue) {
+        if (plan.versions.bindings.length || plan.versions.issues.length) {
+          evidence = { htmlVersionReviewRequired: true, versions: plan.versions.bindings };
+          detail = HTML_VERSION_COMMAND_BLOCKER;
+        } else if (issue) {
           evidence = { invalidAcceptanceCommand: issue };
           detail = `Saved command was not run: ${issue.message}`;
         } else {
@@ -72,14 +94,16 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
           detail = outcome.terminationError || `Exit ${outcome.exitCode}${outcome.timedOut ? "; timed out" : ""}${outcome.cancelled ? "; stopped" : ""}`;
         }
       } else if (check.kind === "file_exists") {
-        const target = resolveInside(check.target, root);
+        const actualTarget = htmlVerificationTarget(check.target, root, plan.versions);
+        const target = resolveInside(actualTarget, root);
         const info = statSync(target);
-        passed = info.isFile(); evidence = { path: check.target, bytes: info.size }; detail = passed ? "File exists" : "Target is not a file";
+        passed = info.isFile(); evidence = { path: actualTarget, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), bytes: info.size }; detail = passed ? "File exists" : "Target is not a file";
       } else if (check.kind === "file_contains") {
         if (!check.expected) throw new Error("file_contains needs a non-empty expected string.");
-        const file = readWorkspaceFile(check.target, root);
+        const actualTarget = htmlVerificationTarget(check.target, root, plan.versions);
+        const file = readWorkspaceFile(actualTarget, root);
         passed = file.content.includes(check.expected);
-        evidence = { path: file.path, sha256: file.sha256, expected: check.expected }; detail = passed ? "Expected text found" : "Expected text is missing";
+        evidence = { path: file.path, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), sha256: file.sha256, expected: check.expected }; detail = passed ? "Expected text found" : "Expected text is missing";
       } else {
         const pages = listMessages(conversationId).filter(row => row.role === "tool" && row.name === "fetch_page" && row.state === "done").map(row => {
           try { return JSON.parse(splitHandle(row.content).content); } catch { return null; }
@@ -96,14 +120,23 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
     emit?.({ type: "stage", id, label: check.description, detail, icon: "chart", state: passed ? "done" : "error" });
   }
   signal?.throwIfAborted();
-  const project = await runProjectChecks(plan.projectChecks, root, signal, emit);
+  // Generated syntax checks target the actual paths above. Arbitrary project
+  // scripts have no such binding and cannot certify a renamed deliverable.
+  const redirected = plan.versions.bindings.length > 0 || plan.versions.issues.length > 0;
+  const project = await runProjectChecks(redirected ? { ...plan.projectChecks, checks: plan.projectChecks.checks.filter(item => item.kind === "syntax") } : plan.projectChecks, root, signal, emit);
+  if (!contract?.checks.length && !paths.length && artifactScopeAcknowledged(runId)) project.notes.push("No file deliverables were declared. No acceptance or artifact checks ran; this records output scope only, not verification of semantic requirements.");
   results.push(...project.results);
+  try { assertProjectCheckInputs(plan.projectChecks, root); }
+  catch (error) { results.push({ check: { kind: "file_exists", target: ".", description: "Stable source and project configuration" }, passed: false,
+    detail: String(error), evidence: { sourceChangedDuringChecks: true } }); }
+  if (redirected) for (const item of plan.projectChecks.checks.filter(item => item.kind === "project")) results.push({ check: item.check, passed: false, detail: HTML_VERSION_COMMAND_BLOCKER, evidence: { htmlVersionReviewRequired: true, versions: plan.versions.bindings } });
   let artifacts: Verification["artifacts"] = [];
   try {
     const before = artifactManifest(paths, root);
     results.push(...await independentArtifactChecks(paths, root, signal));
     artifacts = artifactManifest(paths, root);
-    if (initialArtifacts !== JSON.stringify(artifacts) || JSON.stringify(before) !== JSON.stringify(artifacts) || contractHash !== contractDigest(conversationId)) throw new Error("Artifacts or criteria changed during verification. Verify the current version again.");
+    if (initialArtifacts !== JSON.stringify(artifacts) || JSON.stringify(before) !== JSON.stringify(artifacts) || contractHash !== contractDigest(conversationId)
+      || JSON.stringify(plan.versions) !== JSON.stringify(htmlVersionEvidence(conversationId, root, runId))) throw new Error("Artifacts, version targets or criteria changed during verification. Verify the current version again.");
   } catch (error) {
     signal?.throwIfAborted();
     results.push({ check: { kind: "file_exists", target: ".", description: "Stable artifact evidence" }, passed: false, detail: String(error), evidence: {} });

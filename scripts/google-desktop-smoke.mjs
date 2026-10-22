@@ -40,7 +40,7 @@ try {
   assert.deepEqual(summary.accounts, []);
   const response = await fetch(base + "/api/accounts", {
     method: "POST", headers: { "content-type": "application/json", origin: base },
-    body: JSON.stringify({ action: "save-client", clientId: "desktop-smoke.apps.googleusercontent.com", clientSecret: dummy }),
+    body: JSON.stringify({ action: "save-client", revision: summary.revision, clientId: "desktop-smoke.apps.googleusercontent.com", clientSecret: dummy }),
   });
   assert.equal(response.status, 200);
   const saved = await response.json();

@@ -1,7 +1,8 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { addMessage, closeDb, createConversation, insertRun } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, insertRun, saveMemory } from "../lib/db.ts";
+import { archiveIfLarge, withHandle } from "../lib/observations.ts";
 import { executeTool } from "../lib/tools.ts";
 import { writeWorkspaceFile } from "../lib/workspace.ts";
 import { tempWorkspace } from "./helpers.mjs";
@@ -62,6 +63,38 @@ test("a different range of the same file is a different read", async () => {
   const later = await executeTool("read_file", { path: "long.txt", start_line: 20, max_lines: 10 }, context);
   assert.equal(later.result.unchanged, undefined);
   assert.match(later.result.content, /line 20/);
+});
+
+test("a short first page cannot suppress a longer range or a full-file read", async () => {
+  const { root, context } = setup();
+  writeWorkspaceFile("index.html", Array.from({ length: 150 }, (_, index) => `line ${index + 1}`).join("\n"), root);
+  store(context, await executeTool("read_file", { path: "index.html", max_lines: 10 }, context));
+  for (const args of [{ path: "index.html", max_lines: 120 }, { path: "index.html" }]) {
+    const next = await executeTool("read_file", args, context);
+    assert.equal(next.result.unchanged, undefined);
+    assert.match(next.result.content, /line 120/);
+  }
+  store(context, await executeTool("read_file", { path: "index.html" }, context));
+  const covered = await executeTool("read_file", { path: "index.html", max_lines: 120 }, context);
+  assert.equal(covered.result.unchanged, true, "a genuine covering read still avoids resending identical evidence");
+});
+
+test("compaction cannot leave an unchanged pointer to omitted evidence without a recoverable archive", async () => {
+  const { root, context } = setup();
+  writeWorkspaceFile("small.txt", "original small file", root);
+  const row = store(context, await executeTool("read_file", { path: "small.txt" }, context));
+  saveMemory(context.conversationId, "Earlier details omitted.", [row.id]);
+  assert.equal((await executeTool("read_file", { path: "small.txt" }, context)).result.content, "original small file");
+
+  writeWorkspaceFile("large.txt", "A line of original evidence.\n".repeat(600), root);
+  const first = await executeTool("read_file", { path: "large.txt" }, context);
+  const original = JSON.stringify(first.result), archived = archiveIfLarge(context.conversationId, "read_file", original, 1);
+  assert.ok(archived.handle);
+  const saved = addMessage(context.conversationId, "tool", withHandle(original, archived.handle), { name: "read_file", runId: context.runId });
+  saveMemory(context.conversationId, "Earlier details omitted.", [row.id, saved.id]);
+  const again = await executeTool("read_file", { path: "large.txt" }, context);
+  assert.equal(again.result.unchanged, true);
+  assert.ok(again.result.note.includes(archived.handle), "an omitted large read is still reachable by its exact archive handle");
 });
 
 test("another run's read does not suppress this run's", async () => {

@@ -257,15 +257,15 @@ async function pastedRun({ ctx, paste, read, steer = false, llama = true, path, 
     request = request.slice(0, request.length - cut);
   }
   await send(conversationId, request);
-  return { captured: provider.captured, request, statuses: listRuns(conversationId).map(run => run.status) };
+  return { captured: provider.captured, request, statuses: listRuns(conversationId).map(run => run.status), errors: listRuns(conversationId).map(run => run.error) };
 }
 
 // The run's first message is compacted like any earlier message once a steering message is the latest request; only
 // the run block before it stays indispensable. Before blocks the numbers were the same: 16,384 at 32k, and at 16k
 // 2,125 and 1,973 after the steering message (while the first message stayed: 1,024 at 4-7 KiB, 229 and 2 at 10 KiB).
 for (const [ctx, paste, least, path] of [[32768, 40, 16384], [16384, 10, 1900], [32768, 40, 16384, LONG_PATH], [16384, 10, 1900, LONG_PATH]]) test(`${ctx / 1024}k: a ${paste} KiB first message compacts after a steering message${deep(path)}, and the response gets its room back`, async () => {
-  const { captured, request, statuses } = await pastedRun({ ctx, paste, read: 4, steer: true, path });
-  assert.deepEqual(statuses, ["completed"]);
+  const { captured, request, statuses, errors } = await pastedRun({ ctx, paste, read: 4, steer: true, path });
+  assert.deepEqual(statuses, ["completed"], JSON.stringify(errors));
   assertStatedLimits(captured);
   const steered = captured.filter(entry => entry.body.messages.some(message => message.role === "user" && message.content === "Please also count the rows."));
   assert.equal(steered.length, 2, "update_plan and the final answer follow the steering message");
@@ -280,8 +280,8 @@ for (const [ctx, paste, least, path] of [[32768, 40, 16384], [16384, 10, 1900], 
 // At the edge of a 16k window a pasted first message leaves a few hundred tokens: every request still gets at least 128
 // (161 in the third before run blocks; 9 when their labels and limit lines took the response's room) and states no more.
 for (const path of [undefined, LONG_PATH]) test(`16k: an 8 KiB pasted first message${deep(path)} completes with at least 128 tokens for every response`, async () => {
-  const { captured, statuses } = await pastedRun({ ctx: 16384, paste: 8, read: 2, path });
-  assert.deepEqual(statuses, ["completed"]);
+  const { captured, statuses, errors } = await pastedRun({ ctx: 16384, paste: 8, read: 2, path });
+  assert.deepEqual(statuses, ["completed"], JSON.stringify(errors));
   assert.equal(captured.length, 4);
   assertStatedLimits(captured);
   for (const entry of captured) assert.ok(entry.body.max_tokens >= 128, `${entry.step}: max_tokens ${entry.body.max_tokens}`);

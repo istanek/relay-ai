@@ -5,7 +5,7 @@ choose **Load unpacked**, and select this `relay-tab` folder. Chrome explains th
 debugger and tab permissions during installation. For an update, replace these
 files and choose **Reload** for the extension.
 
-Pair once: in Relay choose **Share screen > Pair Chrome browser**, copy its
+Pair once: in Relay choose **Chrome > Pair Chrome browser**, copy its
 short-lived code and choose **Pair browser** in this extension. Pairing works on
 any tab, including `chrome://extensions`, without reading or controlling it.
 The code is valid once for two minutes. Browser pairing is confirmed after the
@@ -61,8 +61,10 @@ reported as `image_too_large` and pauses viewing without disconnecting the tab.
 While Relay is closed or not waiting for a page request, the extension checks at
 growing intervals up to every 8 seconds instead of every 2 seconds. Relay hears
 **Forget pairing** only while it waits for a page request; when it did not
-confirm the forget, the popup says so. Use **Forget paired browsers** in Relay's
-Share screen to remove the browser there too. Relay compares the version this
+confirm the forget, the popup says so. Use **Chrome > Forget paired browsers** in
+Relay to remove the browser there too. Older app versions placed it in Share
+screen; the extension's 0.3.7 reminder still uses that older location.
+Relay compares the version this
 extension reports with the one it bundles and asks you to choose **Reload** in
 `chrome://extensions` when an older one is still running.
 

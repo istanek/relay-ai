@@ -413,7 +413,11 @@ try {
   // (a) A form: refs, typing plus Enter, a select, a checkbox, a masked password, clicks and their delta.
   let reply = ok(await act({ session: "s1", action: "open", url: fileUrl("form.html"), ...base }), "open form");
   proof.timings.openFileMs = reply.ms;
-  assert.equal(reply.navigated, true); assert.equal(reply.page.viewport.width, 1280); assert.equal(reply.page.viewport.height, 800);
+  assert.equal(reply.navigated, true);
+  // A native Windows frame can round each edge at fractional display scales.
+  const viewport = reply.page.viewport;
+  assert.ok(Math.abs(viewport.width - 1280) <= 2, `viewport width: ${viewport.width}`);
+  assert.ok(Math.abs(viewport.height - 800) <= 2, `viewport height: ${viewport.height}`);
   assert.ok(reply.page.elements.every(item => /^e\d+$/.test(item.ref)), "refs look like e12");
   const refs = Object.fromEntries(["Name", "Password", "Size", "Notify me", "Next", "Second page", "Attachment", "Choose file via script", "Alert", "Mail us", "Print"].map(name => [name, refOf(reply, name)]));
   const guards = /print:(\w+) framePrint:(\w+) picker:(\w+) framePicker:(\w+) eyedropper:(\w+) share:(\w+) agent:(\w+)/.exec(reply.page.text);
@@ -485,8 +489,10 @@ try {
   const shot = ok(await act({ session: "s1", action: "screenshot" }), "screenshot");
   proof.timings.screenshotMs = shot.ms;
   const png = Buffer.from(shot.png, "base64");
-  assert.equal(png.subarray(1, 4).toString(), "PNG"); assert.equal(png.readUInt32BE(16), 1280); assert.equal(png.readUInt32BE(20), 800);
-  assert.equal(shot.width, 1280); assert.equal(shot.height, 800); assert.equal(shot.blank, false); assert.equal(shot.canvases[0].blank, false);
+  assert.equal(png.subarray(1, 4).toString(), "PNG");
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [shot.width, shot.height]);
+  assert.deepEqual([shot.width, shot.height], [viewport.width, viewport.height], "screenshot covers the actual viewport");
+  assert.equal(shot.blank, false); assert.equal(shot.canvases[0].blank, false);
   writeFileSync(join(output, "agent-planet.png"), png);
   proof.checks.webgl = { canvas, screenshot: { width: shot.width, height: shot.height, blank: shot.blank, canvases: shot.canvases } };
 

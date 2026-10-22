@@ -9,7 +9,8 @@ the living document should be corrected.
 
 ## Start here
 
-- [1.6.0 release](RELEASE-1.6.0.md) and [earlier changes included in 1.6.0](RELEASE-1.6.0-HISTORY.md).
+- [2.2.0 release](RELEASE-2.2.0.md): changes since 2.1.0, Windows installation
+  and upgrades, Chrome extension updates, task limits and validation scope.
 
 - [TECHNICAL-HANDOFF.md](TECHNICAL-HANDOFF.md): setup, code map, engineering
   rules, current release status and open work. Read first on a new machine.
@@ -47,7 +48,11 @@ the living document should be corrected.
 
 ## Dated reports
 
-Release notes: [1.0.0](RELEASE-1.0.0.md), [1.0.1](RELEASE-1.0.1.md),
+Latest: [2.2.0](RELEASE-2.2.0.md), [2.1.0](RELEASE-2.1.0.md),
+[2.0.0](RELEASE-2.0.0.md). The [2.2.0 preview](RELEASE-2.2.0-preview.1.md)
+records the earlier preview state; the stable 2.2.0 notes supersede it.
+
+Earlier release notes: [1.0.0](RELEASE-1.0.0.md), [1.0.1](RELEASE-1.0.1.md),
 [1.0.2](RELEASE-1.0.2.md), [1.0.3](RELEASE-1.0.3.md),
 [1.0.4-rc.1](RELEASE-1.0.4-rc.1.md), [1.0.4](RELEASE-1.0.4.md),
 [1.0.5](RELEASE-1.0.5.md), [1.0.6](RELEASE-1.0.6.md), [1.1.0](RELEASE-1.1.0.md), [1.2.0](RELEASE-1.2.0.md), [1.3.0](RELEASE-1.3.0.md), [1.4.0](RELEASE-1.4.0.md), [1.4.1](RELEASE-1.4.1.md), [1.4.2](RELEASE-1.4.2.md), [1.5.0](RELEASE-1.5.0.md), [1.6.0](RELEASE-1.6.0.md).

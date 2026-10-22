@@ -42,6 +42,35 @@ foreach ($candidate in $candidates) {
     }
     if ($aliasName) { $declared[$aliasName] = $true }
   }
+  # In Windows PowerShell 5.1 this simple piped form emits True or nothing, never False.
+  # Inspect only a literal, standalone pipeline. Casts, wrappers, extra statements, dynamic
+  # expressions and direct -Path queries can have different output and are not rejected.
+  $statements = @($ast.EndBlock.Statements)
+  if ([string]$candidate.expected -ceq 'False' -and !$ast.ParamBlock -and !$ast.BeginBlock -and !$ast.ProcessBlock -and !$ast.DynamicParamBlock -and $statements.Count -eq 1 -and $statements[0] -is [System.Management.Automation.Language.PipelineAst]) {
+    $pipeline = @($statements[0].PipelineElements)
+    if ($pipeline.Count -eq 2 -and $pipeline[0] -is [System.Management.Automation.Language.CommandAst] -and $pipeline[1] -is [System.Management.Automation.Language.CommandAst]) {
+      $reader = $pipeline[0]; $selector = $pipeline[1]
+      $readerName = $reader.GetCommandName(); $selectorName = $selector.GetCommandName()
+      $literal = $true
+      foreach ($element in @($reader.CommandElements) + @($selector.CommandElements)) {
+        if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
+          $argument = $element.Argument
+          if ($argument -and !($argument -is [System.Management.Automation.Language.ConstantExpressionAst]) -and !($argument -is [System.Management.Automation.Language.VariableExpressionAst] -and $argument.VariablePath.UserPath -in @('true', 'false'))) { $literal = $false }
+        } elseif (!($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) -and !($element -is [System.Management.Automation.Language.ConstantExpressionAst])) { $literal = $false }
+      }
+      $quiet = @($selector.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'Quiet' })
+      $quietOn = $quiet.Count -eq 1 -and (!$quiet[0].Argument -or ($quiet[0].Argument -is [System.Management.Automation.Language.VariableExpressionAst] -and $quiet[0].Argument.VariablePath.UserPath -eq 'true'))
+      $otherReaderOptions = @($reader.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -notin @('Raw', 'Path', 'LiteralPath', 'Encoding') })
+      $otherSelectorOptions = @($selector.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -notin @('Quiet', 'Pattern', 'SimpleMatch', 'CaseSensitive', 'NotMatch', 'AllMatches') })
+      if ($literal -and $quietOn -and !$otherReaderOptions.Count -and !$otherSelectorOptions.Count -and !$reader.Redirections.Count -and !$selector.Redirections.Count -and $readerName -in @('Get-Content', 'Microsoft.PowerShell.Management\Get-Content') -and $selectorName -in @('Select-String', 'Microsoft.PowerShell.Utility\Select-String') -and !$declared.ContainsKey($readerName) -and !$declared.ContainsKey($selectorName)) {
+        $readerInfo = @(Microsoft.PowerShell.Core\Get-Command -Name $readerName -ErrorAction SilentlyContinue)
+        $selectorInfo = @(Microsoft.PowerShell.Core\Get-Command -Name $selectorName -ErrorAction SilentlyContinue)
+        if ($readerInfo.Count -eq 1 -and $readerInfo[0] -is [System.Management.Automation.CmdletInfo] -and $readerInfo[0].ModuleName -eq 'Microsoft.PowerShell.Management' -and $readerInfo[0].ImplementingType.FullName -eq 'Microsoft.PowerShell.Commands.GetContentCommand' -and $selectorInfo.Count -eq 1 -and $selectorInfo[0] -is [System.Management.Automation.CmdletInfo] -and $selectorInfo[0].ModuleName -eq 'Microsoft.PowerShell.Utility' -and $selectorInfo[0].ImplementingType.FullName -eq 'Microsoft.PowerShell.Commands.SelectStringCommand') {
+          $issues.Add(@{ checkIndex = [int]$candidate.checkIndex; code = 'NullableSelectStringBoolean'; message = 'A Get-Content pipeline ending in Select-String -Quiet emits True or no output in Windows PowerShell 5.1, not literal False. Preserve the absence condition using an explicit [bool](...) result, or if (match) { exit 1 } else { exit 0 } without a stdout requirement.'; line = $selector.Extent.StartLineNumber; column = $selector.Extent.StartColumnNumber })
+        }
+      }
+    }
+  }
   foreach ($command in $commands) {
     $name = $command.GetCommandName()
     # PowerShell already executes the saved text. A second inline shell parses native argv again;
@@ -78,7 +107,7 @@ foreach ($candidate in $candidates) {
  * arguments, script contents, dynamic invocation and the check's meaning still need actual verification. */
 export async function acceptanceCommandSyntax(checks: TaskContract["checks"], signal?: AbortSignal, workspace = process.cwd()): Promise<CommandSyntaxIssue[]> {
   signal?.throwIfAborted();
-  const candidates = checks.flatMap((check, checkIndex) => check.kind === "command" ? [{ checkIndex, command: rewriteChains(check.target) }] : []);
+  const candidates = checks.flatMap((check, checkIndex) => check.kind === "command" ? [{ checkIndex, command: rewriteChains(check.target), expected: check.expected }] : []);
   if (process.platform !== "win32" || !candidates.length) return [];
   const input = JSON.stringify(candidates);
   if (Buffer.byteLength(input, "utf8") > 256 * 1024) throw new Error("Acceptance commands exceed the syntax-check limit. Shorten the proposed checks before saving the contract.");
@@ -114,7 +143,9 @@ export async function assertAcceptanceCommandSyntax(checks: TaskContract["checks
   const issues = await acceptanceCommandSyntax(checks, signal, workspace);
   if (!issues.length) return;
   const first = issues[0];
-  const guidance = first.code === "NestedPowerShellCommand"
+  const guidance = first.code === "NullableSelectStringBoolean"
+    ? "Preserve the original absence condition: output [bool](the complete pipeline) and keep expected False, or use if (the match) { exit 1 } else { exit 0 } with no expected text. Merely removing expected would weaken the check: Select-String can exit 0 whether it matched or not."
+    : first.code === "NestedPowerShellCommand"
     ? "Commands already run in PowerShell; write the check directly instead of nesting powershell -Command."
     : first.code === "CommandNotFound"
       ? "Use an installed executable or an explicit script path. Do not create a dummy command merely to pass this check."

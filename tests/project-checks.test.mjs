@@ -14,6 +14,9 @@ import { verificationForModel } from "../lib/verification.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const initial = { ...process.env }, cleanups = [];
+// A production shell strips Electron's Node-mode flag. Project checks therefore
+// need the actual Node distribution, including its npm, just like the app.
+const nodeRuntime = process.versions.electron ? process.env.SPARK_TEST_NODE : process.execPath;
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   closeDb(); delete globalThis.sparkToolApprovals;
@@ -23,7 +26,8 @@ afterEach(async () => {
 function setup(mode = "auto") {
   const temp = tempWorkspace(); cleanups.push(temp.cleanup); useProvider("http://127.0.0.1:1/v1");
   Object.assign(process.env, { SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path, SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env") });
-  setSetting("development.node", process.execPath);
+  assert.ok(nodeRuntime, "The native test runner must supply SPARK_TEST_NODE");
+  setSetting("development.node", nodeRuntime);
   saveHarnessSettings({ ...harnessSettings(), approvalMode: mode });
   const conv = createConversation("Automatic code checks"), entry = beginRun(conv.id, temp.path, "test", "test-model");
   cleanups.push(() => { if (getRun(entry.run.id)?.status === "running") { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); } entry.dispose(); });
@@ -78,7 +82,7 @@ test("compact verification keeps command failures and termination uncertainty wh
 });
 
 test("existing test, typecheck and build scripts run with bounded commands and no pre/post hooks", async t => {
-  if (!findNpmCli(process.execPath)) return t.skip("Local test Node has no npm distribution");
+  if (!findNpmCli(nodeRuntime)) return t.skip("Local test Node has no npm distribution");
   const { root, ctx } = setup();
   writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: {
     typecheck: "node typecheck.cjs", test: "node test.cjs", build: "node build.cjs", pretest: "node forbidden.cjs", posttest: "node forbidden.cjs",

@@ -27,7 +27,9 @@ import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts"
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeTool } from "../lib/tools.ts";
 import { approveCodingAction, decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
-import { GET as settingsGet, POST as settingsPost } from "../app/api/agent-settings/route.ts";
+import { GET as settingsGet, POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";
+import { withSettingsRevision } from "./settings-request.mjs";
+const settingsPost = async request => settingsRoutePost(await withSettingsRevision(request));
 import { POST as saveWindow } from "../app/api/local-models/window/route.ts";
 
 /*
@@ -980,7 +982,7 @@ test("a save that replaces a key in an MCP server's arguments keeps the old one 
   await assert.rejects(saveMcpServer({ ...shown, args: [...shown.args.slice(0, 4), `Authorization: Bearer ${key("replaced")}`] }));
   rmdirSync(profile.config); renameSync(`${profile.config}.held`, profile.config);
   assert.deepEqual(readFileSync(profile.config), config);
-  assert.deepEqual(Object.values(fragments(profile).remote).sort(), [key("bearer"), key("replaced")].sort());
+  assert.deepEqual(Object.values(fragments(profile).remote), [key("bearer")], "The recoverable settings transaction now rolls back the entire key replacement when config.env cannot be written");
   assert.deepEqual(mcpServers()[0].args, remote.args);
 
   // The next start opens the key config.env still names, and keeps only that one.

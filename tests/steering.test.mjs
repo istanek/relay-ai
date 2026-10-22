@@ -48,7 +48,7 @@ test("the queue accepts messages only for a running agent of the same conversati
   assert.throws(() => queueMessage(conv.id, entry.run.id, "too late"), /no longer running/);
   const claimed = claimLeftovers(conv.id);
   assert.deepEqual(claimed.items.map(item => item.content), ["left behind"]); assert.equal(claimed.runStatus, "stopped");
-  assert.deepEqual(claimLeftovers(conv.id).items, [], "claiming twice returns nothing");
+  assert.deepEqual(claimLeftovers(conv.id).items, claimed.items, "claiming is non-destructive until the user explicitly sends or withdraws the draft");
 });
 
 test("the queue API follows the same rules and never returns more than the waiting messages", async () => {
@@ -165,7 +165,7 @@ test("Send now stops a running tool; every call of the round gets an interrupted
   const { temp, provider } = await setup((body, response, count) => {
     if (count === 1) {
       setTimeout(() => { queueMessage(conv.id, entry.run.id, "Nečekej na to, stačí výpis souborů."); interruptStep(conv.id, entry.run.id); }, 1500);
-      return reply(response, { calls: [{ name: "run_command", args: { command: sleep } }, { name: "list_files", args: {} }] });
+      return reply(response, { calls: [{ name: "run_command", args: { command: sleep, outputs: [] } }, { name: "list_files", args: {} }] });
     }
     reply(response, { content: "Dobře, bez čekání." });
   });

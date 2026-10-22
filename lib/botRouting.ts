@@ -7,7 +7,7 @@ import type { AgentRun } from "./types";
 
 type Specialty = "images" | "code" | "research" | "review" | "science" | "writing";
 export type BotSuggestion = { bot: BotIdentity; reason: string };
-export type BotRoutingRequest = { botId: string; message: string; hasImages?: boolean; conversationId?: string };
+export type BotRoutingRequest = { botId: string; message: string; hasImages?: boolean; conversationId?: string; endpoint?: string; model?: string };
 const normalized = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const specialtyWords: Record<Specialty, RegExp> = {
   images: /\b(artist|illustrat\w*|graphic designer|image generat\w*|visual art\w*|digital art\w*|malir\w*|ilustr\w*|grafik\w*|vytvar\w*|generov\w* obraz\w*)\b/,

@@ -77,7 +77,8 @@ test("a fresh process with no inherited environment can unlock the exported conn
     const fixture = JSON.parse(readFileSync(0, 'utf8'));
     process.stdout.write(JSON.stringify(await decryptPortableConnection(fixture.envelope, fixture.password)));`;
   const output = execFileSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", code], {
-    input: JSON.stringify({ envelope, password }), encoding: "utf8", windowsHide: true, env: {},
+    input: JSON.stringify({ envelope, password }), encoding: "utf8", windowsHide: true,
+    env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {},
     stdio: ["pipe", "pipe", "pipe"], timeout: 20_000,
   });
   assert.deepEqual(JSON.parse(output), input);

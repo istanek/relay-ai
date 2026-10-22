@@ -93,6 +93,16 @@ test("artifactFromRun opens the run's own document at the end, never the browser
   assert.equal(finished([shot("g"), { path: "app.js", sha256: "4", operation: "write_file" }]), null);
 });
 
+test("registered command outputs reopen, while registered browser evidence remains secondary", () => {
+  const base = run("r1", "completed"), hash = "a".repeat(64);
+  const output = { path: "result.csv", sha256: hash, bytes: 32, producer: "run_command" };
+  const browser = { path: "screenshots/browser.png", sha256: hash, bytes: 64, producer: "browser" };
+  const opened = artifacts => artifactFromRun({ ...base, receipt: JSON.stringify({ workspace: base.workspace, changes: [], artifacts }) });
+  assert.equal(opened([browser]), null);
+  assert.equal(opened([output, browser]).path, "result.csv");
+  assert.equal(opened([output, browser]).sha256, hash);
+});
+
 test("previewTarget distinguishes a saved file from a draft still being generated", () => {
   const saved = { id: "p", runId: "r1", root: "C:\\ws", path: "index.html", content: "", phase: "saved", operation: "write", sha256: "abc" };
   assert.deepEqual(previewTarget(saved), { kind: "file", path: "index.html", root: "C:\\ws", runId: "r1", sha256: "abc" });

@@ -11,7 +11,11 @@ afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 const temp = () => { const item = tempWorkspace(); cleanups.push(() => item.cleanup()); return item.path; };
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const quote = text => `'${text.replaceAll("'", "''")}'`;
-const runNode = file => process.platform === "win32" ? `& ${quote(process.execPath)} ${quote(file)}` : `${quote(process.execPath)} ${quote(file)}`;
+// Application commands scrub Electron runtime flags. Fixture descendants must
+// use actual Node so the process-tree assertions test real OS child processes.
+const nodeExecutable = process.env.SPARK_TEST_NODE || process.execPath;
+assert.ok(!process.versions.electron || process.env.SPARK_TEST_NODE, "Native Electron tests need SPARK_TEST_NODE (provided by scripts/test.mjs).");
+const runNode = file => process.platform === "win32" ? `& ${quote(nodeExecutable)} ${quote(file)}` : `${quote(nodeExecutable)} ${quote(file)}`;
 
 test("an existing drive root resolves without attempting to create it", () => {
   const fixture = temp(), root = parse(fixture).root;

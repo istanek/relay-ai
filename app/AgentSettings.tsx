@@ -16,7 +16,7 @@ import DiagnosticsSettings from "./DiagnosticsSettings";
 import TailscaleConnections from "./TailscaleConnections";
 import PortableConnectionExport from "./PortableConnectionExport";
 import { appendRemoteConnection, emptyRemoteConnectionForm, hasRemoteConnectionForm, nextRemoteConnectionId, remoteConnectionFromForm, type RemoteConnectionDraft } from "@/lib/remoteModelConnection";
-import { unsavedSections } from "@/lib/settingsDraft";
+import { mergeSettingsDraft, unsavedSections } from "@/lib/settingsDraft";
 import { LocalWindowNote } from "./LocalWindowLimits";
 import ServerContextWindow, { windowSavesSettled, type WindowSaved } from "./ServerContextWindow";
 import type { BotProfile } from "@/lib/botTypes";
@@ -75,7 +75,11 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
   const ui = useUiPreferences();
   const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["speech", "Voice"], ["services", "Jev, X & search"], ["agent", "Agent"], ["transfer", "Bots & tasks transfer"], ["identity", "Identity & memory"], ["mcp", "Accounts and MCP"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"], ["diagnostics", "Diagnostics"], ["about", "About"]];
   const [error, setError] = useState("");
+  const [revision, setRevision] = useState("");
+  const [credentialRevision, setCredentialRevision] = useState("");
+  const [conflict, setConflict] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [applyTaskLimitToExisting, setApplyTaskLimitToExisting] = useState(false);
   const [typeSafeKey, setTypeSafeKey] = useState("");
   const [removeTypeSafeKey, setRemoveTypeSafeKey] = useState(false);
   const [keyConfigured, setKeyConfigured] = useState(false);
@@ -89,6 +93,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
   const [testing, setTesting] = useState("");
   /** The draft as loaded, plus what was saved outside it since: Save settings shows on Local models only when they differ. */
   const [savedDraft, setSavedDraft] = useState<{ settings: HarnessSettings; connections: ConnectionSettings } | null>(null);
+  const revisionDraft = useRef<{ settings: HarnessSettings; connections: ConnectionSettings } | null>(null);
   const [windowRevision, setWindowRevision] = useState(0);
   const testController = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -97,8 +102,8 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
     card.current?.focus();
     fetch("/api/agent-settings", { signal: controller.signal }).then(async response => {
       const data = await response.json(); if (!response.ok) throw new Error(data.error);
-      setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured); setKeyProtection(data.keyProtection === "os" ? "os" : "plaintext"); setKeyNotice(typeof data.keyNotice === "string" ? data.keyNotice : "");
-      setSavedDraft({ settings: data.settings, connections: data.connections });
+      setRevision(data.revision); setCredentialRevision(data.credentialRevision); setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured); setKeyProtection(data.keyProtection === "os" ? "os" : "plaintext"); setKeyNotice(typeof data.keyNotice === "string" ? data.keyNotice : "");
+      setSavedDraft({ settings: data.settings, connections: data.connections }); revisionDraft.current = { settings: data.settings, connections: data.connections };
     }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
     return () => { controller.abort(); testController.current?.abort(); previous?.focus(); };
   }, []);
@@ -119,7 +124,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
   useEffect(() => { if (localConnection) mergeLocal(localConnection); }, [localConnection, mergeLocal]);
   const windowSaved = (saved: WindowSaved) => { mergeLocal(saved.connection); setWindowRevision(value => value + 1); };
   const edited = useMemo(() => Boolean(settings && connections && savedDraft && JSON.stringify({ settings, connections }) !== JSON.stringify(savedDraft)), [settings, connections, savedDraft]);
-  const dirty = edited || Boolean(typeSafeKey || removeTypeSafeKey) || hasRemoteConnectionForm(remoteForm);
+  const dirty = edited || applyTaskLimitToExisting || Boolean(typeSafeKey || removeTypeSafeKey) || hasRemoteConnectionForm(remoteForm);
   /**
    * Unsaved edits are not thrown away by closing: Escape, ×, Done and a chat clicked in the sidebar (the page asks
    * through leaveAsked) all show Save / Discard / Keep editing instead. An API key typed here used to vanish that
@@ -151,30 +156,49 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
       // The local server window saves on its own: send the saved window, never an older copy this draft may hold.
       // A save that does not answer within 15 s must not keep Settings locked; the read below still gets what is saved.
       await Promise.race([windowSavesSettled(), new Promise(resolve => setTimeout(resolve, 15000))]);
-      const local = draft?.endpoints.find(endpoint => endpoint.localServer);
-      if (draft && local) {
-        const current = await fetch("/api/agent-settings", { cache: "no-store" }).then(response => response.ok ? response.json() : null).catch(() => null);
-        const saved = (current?.connections as ConnectionSettings | undefined)?.endpoints.find(endpoint => endpoint.id === local.id);
-        if (saved) draft = { ...draft, endpoints: draft.endpoints.map(endpoint => endpoint.id === local.id ? { ...endpoint, contextTokens: saved.contextTokens } : endpoint) };
+      const currentResponse = await fetch("/api/agent-settings", { cache: "no-store" });
+      const current = await currentResponse.json();
+      if (!currentResponse.ok) throw new Error(current.error || "Could not check the saved settings.");
+      let nextSettings = settings;
+      if (current.revision !== revision) {
+        if (!revisionDraft.current || !settings || !draft || current.credentialRevision !== credentialRevision) {
+          setConflict(true); throw new Error("Saved connection keys changed. Your draft is preserved; reload saved values and review your edits before saving.");
+        }
+        const merged = mergeSettingsDraft(revisionDraft.current, { settings, connections: draft }, { settings: current.settings, connections: current.connections });
+        if (merged.conflicts.length || JSON.stringify(revisionDraft.current) === JSON.stringify({ settings: current.settings, connections: current.connections })) {
+          setConflict(true); throw new Error("Saved settings changed in the same fields or outside this editor. Your draft is preserved; reload saved values and review your edits before saving.");
+        }
+        nextSettings = merged.value.settings; draft = merged.value.connections;
       }
-      // The approval mode is sent only when changed here: the footer switch and an approval card change it too, and
-      // saving an unrelated setting must not put back the mode this editor loaded with.
-      const approvalMode = settings && savedDraft && settings.approvalMode === savedDraft.settings.approvalMode ? undefined : settings?.approvalMode;
+      const approvalMode = nextSettings?.approvalMode;
       const response = await fetch("/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...settings, approvalMode, connections: draft, removeTypeSafeKey, ...(typeSafeKey ? { typeSafeApiKey: typeSafeKey } : {}) }) });
+        body: JSON.stringify({ ...nextSettings, revision: current.revision, approvalMode, applyTaskLimitToExisting, connections: draft, removeTypeSafeKey, ...(typeSafeKey ? { typeSafeApiKey: typeSafeKey } : {}) }) });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
+      if (!response.ok) { if (response.status === 409 || response.status === 428) setConflict(true); throw new Error(data.error); }
+      setConflict(false);
+      setApplyTaskLimitToExisting(false);
       setRemoteForm(emptyRemoteConnectionForm()); setRemoteFormOpen(false);
       setTypeSafeKey(""); onSaved();
       // A key notice this save brought (the OS key store failed to save): the editor stays open, showing the saved state.
       const notice = typeof data.keyNotice === "string" ? data.keyNotice : "";
       if (!notice || notice === keyNotice) { onClose(); return; }
-      setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured); setRemoveTypeSafeKey(false);
+      setRevision(data.revision); setCredentialRevision(data.credentialRevision); setSettings(data.settings); setConnections(data.connections); setKeyConfigured(data.typeSafeKeyConfigured); setRemoveTypeSafeKey(false);
       // What was just saved is the new baseline: Local models' footer then offers no Save settings for it.
-      setSavedDraft({ settings: data.settings, connections: data.connections });
+      setSavedDraft({ settings: data.settings, connections: data.connections }); revisionDraft.current = { settings: data.settings, connections: data.connections };
       setKeyProtection(data.keyProtection === "os" ? "os" : "plaintext"); setKeyNotice(notice); setSavedNotice(`Settings saved. ${notice}`);
     } catch (error) { setError((error as Error).message); }
     finally { setSaving(false); }
+  };
+  const reloadSaved = async () => {
+    setSaving(true); setError("");
+    try {
+      const response = await fetch("/api/agent-settings", { cache: "no-store" }), data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not reload settings.");
+      setSettings(data.settings); setConnections(data.connections); setSavedDraft({ settings: data.settings, connections: data.connections }); revisionDraft.current = { settings: data.settings, connections: data.connections };
+      setRevision(data.revision); setCredentialRevision(data.credentialRevision); setTypeSafeKey(""); setRemoveTypeSafeKey(false);
+      setRemoteForm(emptyRemoteConnectionForm()); setRemoteFormOpen(false); setConflict(false);
+      setApplyTaskLimitToExisting(false);
+    } catch (caught) { setError((caught as Error).message); } finally { setSaving(false); }
   };
   const updateConnection = (id: string, patch: Partial<Connection>) => {
     // A test result describes the exact draft it tested, never edits made while it was in flight.
@@ -251,6 +275,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
       <div className="sp-settings-content">
       <header><h2>{sections.find(([id]) => id === tab)?.[1]}</h2><button type="button" onClick={requestClose} aria-label="Close settings" disabled={saving}>×</button></header>
       {error && <p className="sp-modal-warn" role="alert">{error}</p>}
+      {conflict && <button type="button" disabled={saving} onClick={() => void reloadSaved()}>Reload saved values (discard this draft)</button>}
       {savedNotice && <p className="sp-modal-warn" role="status">{savedNotice}</p>}
       {settings && connections ? <fieldset className="sp-settings-body" disabled={saving}>
         {tab === "local" && localModels}
@@ -394,12 +419,14 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
           <ContextSelect value={settings.contextTokens} onChange={contextTokens => setSettings({ ...settings, contextTokens: contextTokens || 32768 })} />
           <p className="sp-modal-note">32k is a practical starting point. Larger windows hold more history and need more memory. The agent uses the smaller of your choice and the capacity reported by the model or loaded server. Optional connection caps can lower it further. Servers that do not report a limit use this value until they report one in an error. The local llama.cpp server starts with its connection&apos;s Server context window, or this value when that is empty.</p>
           <details className="sp-advanced"><summary>Advanced settings</summary>
-          {numeric("maxTaskRequests", "Model requests per task", 1, 1000)}
-          <p className="sp-modal-note">160 is recommended. This allowance is shared by the main bot, workers, retries and auxiliary model calls across all attempts of one task. Changes apply to new tasks; existing tasks keep their saved allowance.</p>
-          {numeric("maxRounds", "Tool rounds per attempt (0 = Auto)", 0, 100)}{numeric("maxRunSeconds", "Time per attempt (seconds)", 10, 7200)}
+          {numeric("maxTaskRequests", "Model requests per task (0 = no limit)", 0, 1000)}
+          <p className="sp-modal-note">The main bot, workers, retries and auxiliary model calls share this allowance across all attempts. Set 0 to remove the fixed request limit. Usage is still recorded. Changes apply to new tasks unless you select the option below.</p>
+          <label className="sp-check-field"><input type="checkbox" checked={applyTaskLimitToExisting} onChange={event => setApplyTaskLimitToExisting(event.target.checked)} /><span>Apply the request limit to unfinished tasks too<small>Keeps their recorded usage and work. Saving does not restart a stopped task.</small></span></label>
+          {numeric("maxRounds", "Tool rounds per attempt (0 = Auto)", 0, 100)}{numeric("maxRunSeconds", "Time per attempt (seconds; 0 = no limit)", 0, 7200)}
           {numeric("maxOutputTokens", "Generation per response (tokens)", 128, 65536)}
           <p className="sp-modal-note">The generation limit applies to each model response, including thinking and tool arguments such as file contents. 16k is recommended for coding; a small limit can stop the model before it writes a file. It is reduced automatically for smaller context windows. Time and tool rounds limit each attempt.</p>
-          <p className="sp-modal-note">Auto allows up to 40 tool rounds per attempt, within the task’s remaining shared allowance and leaving room for a closing summary. A value above zero keeps your explicit limit. Continue uses the remaining task allowance; it does not reset it.</p>
+          <p className="sp-modal-note">Auto keeps working within the task’s allowance, without a separate 20- or 40-round cutoff. A value above zero sets an explicit attempt limit. With no request or time limit, the agent works until it finishes, you stop it, or it needs attention. Approvals and repeated-error checks still apply.</p>
+          <button type="button" className="sp-settings-link" onClick={() => { setSettings({ ...settings, maxTaskRequests: 0, maxRounds: 0, maxRunSeconds: 0 }); setApplyTaskLimitToExisting(true); }}>Remove request and time limits</button>
           <label className="sp-agent-field"><span>History summaries (optional)</span><select aria-label="History summaries (optional)" value={selected} onChange={event => {
             const [reducerEndpoint, reducerModel] = event.target.value ? JSON.parse(event.target.value) : ["", ""];
             setSettings({ ...settings, reducerEndpoint, reducerModel });

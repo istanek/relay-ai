@@ -6,6 +6,8 @@ import { bindRunToTask, resumeTaskOwner } from "./taskCoordinator";
 import { taskTransaction } from "./taskSchema";
 import { log } from "./log";
 import { codingParentRun } from "./codingOrchestrationState";
+import { cancelRunLearning, pendingRunLearning } from "./runLearning";
+import { assertRunMayAct, requestRunCancellation } from "./runLifecycle";
 
 type ActiveRun = { run: AgentRun; controller: AbortController; dispose: () => void; pauseTimeout: () => () => void; remainingMs: () => number };
 const shared = globalThis as typeof globalThis & { sparkChatRuns?: Map<string, ActiveRun> };
@@ -19,6 +21,7 @@ export function activeRun(conversationId: string): AgentRun | undefined {
 export function beginRun(conversationId: string, workspace: string, endpoint: string, model: string, maxSeconds?: number, taskOptions: { resume?: boolean; parentRunId?: string; botId?: string } = {}): ActiveRun {
   db();
   if (activeRun(conversationId)) throw new Error("This conversation already has a running agent.");
+  if (taskOptions.parentRunId) assertRunMayAct(db(), taskOptions.parentRunId);
   if (db().prepare("SELECT 1 FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE r.conversation_id=? LIMIT 1").get(conversationId)) {
     throw new Error("Delegated worker chats are read-only. Continue the parent task instead.");
   }
@@ -29,7 +32,8 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
     bot_snapshot: JSON.stringify(getBot(taskOptions.botId ?? (taskOptions.resume ? resumeTaskOwner(conversationId) : undefined) ?? getConversation(conversationId)?.bot_id)),
   };
   const controller = new AbortController();
-  const seconds = Math.min(harnessSettings().maxRunSeconds, maxSeconds ?? Infinity);
+  const configuredSeconds = harnessSettings().maxRunSeconds;
+  const seconds = Math.min(configuredSeconds === 0 ? Infinity : configuredSeconds, maxSeconds ?? Infinity);
   taskTransaction(db(), () => {
     insertRun(run);
     db().prepare("UPDATE runs SET bot_snapshot=? WHERE id=?").run(run.bot_snapshot!, run.id);
@@ -37,7 +41,8 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
   });
   const expire = () => controller.abort(new DOMException(`Run reached its ${seconds}s time limit.`, "TimeoutError"));
   let remaining = seconds * 1000, deadline = Date.now() + remaining, paused = false;
-  let timer = setTimeout(expire, remaining);
+  // Never pass Infinity to setTimeout: Node would turn it into a 1 ms timer.
+  let timer = Number.isFinite(remaining) ? setTimeout(expire, remaining) : undefined;
   const entry: ActiveRun = { run, controller, dispose: () => { clearTimeout(timer); active().delete(run.id); },
     remainingMs: () => Math.max(0, paused ? remaining : deadline - Date.now()),
     pauseTimeout: () => {
@@ -45,10 +50,12 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
       paused = true; remaining = Math.max(1, deadline - Date.now()); clearTimeout(timer);
       let resumed = false;
       return () => { if (resumed) return; resumed = true; paused = false;
-        if (!controller.signal.aborted && active().has(run.id)) { deadline = Date.now() + remaining; timer = setTimeout(expire, remaining); }
+        if (!controller.signal.aborted && active().has(run.id)) { deadline = Date.now() + remaining; timer = Number.isFinite(remaining) ? setTimeout(expire, remaining) : undefined; }
       };
     } };
   active().set(run.id, entry);
+  // A new user request takes priority over optional learning from an earlier completed turn.
+  cancelRunLearning({ conversationId });
   return entry;
 }
 
@@ -60,6 +67,7 @@ export function activeRunSignal(id: string | undefined, conversationId: string):
     throw new Error("Window control requires an active agent run in this chat; no action was executed.");
   }
   entry.controller.signal.throwIfAborted();
+  assertRunMayAct(db(), id!);
   return entry.controller.signal;
 }
 
@@ -67,6 +75,7 @@ export function activeRunSignal(id: string | undefined, conversationId: string):
 export function pauseRunForApproval(id: string): { signal: AbortSignal; resume: () => void } {
   const entry = active().get(id);
   if (!entry || entry.controller.signal.aborted) throw new Error("This run cannot request approval because it is no longer active.");
+  assertRunMayAct(db(), id);
   const parentId = codingParentRun(id), parent = parentId ? active().get(parentId) : undefined;
   const resume = entry.pauseTimeout();
   let resumeParent: (() => void) | undefined;
@@ -77,12 +86,20 @@ export function pauseRunForApproval(id: string): { signal: AbortSignal; resume: 
 export function stopRun(id: string, reason = "Stopped by the user."): AgentRun | null {
   const stored = getRun(id);
   if (stored?.status === "running" && !active().has(id)) throw new Error("This run belongs to another app process. Stop it in that window.");
+  for (const runId of requestRunCancellation(db(), id, reason)) {
+    active().get(runId)?.controller.abort(new DOMException(reason, "AbortError"));
+    cancelRunLearning({ runId });
+  }
+  // A terminal/missing durable row must not leave an owned controller alive
+  // during disposal. This cannot rewrite an already committed terminal state.
   active().get(id)?.controller.abort(new DOMException(reason, "AbortError"));
+  cancelRunLearning({ runId: id });
   return getRun(id);
 }
 
 export function stopAllRuns() {
-  for (const entry of active().values()) entry.controller.abort(new DOMException("The app is closing.", "AbortError"));
+  for (const entry of active().values()) stopRun(entry.run.id, "The app is closing.");
+  cancelRunLearning();
 }
 
 (globalThis as typeof globalThis & { __sparkChatStopRuns?: () => void }).__sparkChatStopRuns = stopAllRuns;
@@ -96,7 +113,7 @@ async function shutdown() {
   const { stopModelDownloads } = await import("./modelLibrary");
   await stopModelDownloads();
   const deadline = Date.now() + 10000;
-  while (active().size && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+  while ((active().size || pendingRunLearning()) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
   // A chat deleted within its Undo time, from a window that has just closed (lib/heldDeletions.ts). After the runs:
   // the deletion refuses a chat whose task is still running.
   try { const { deleteHeldChats } = await import("./heldDeletions"); await deleteHeldChats(quitting); } catch { /* The chat stays, as before. */ }

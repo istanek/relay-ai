@@ -35,7 +35,8 @@ try {
   const colors = await page.evaluate(() => { const style = getComputedStyle(document.documentElement); return { bg: style.getPropertyValue("--sp-bg").trim(), surface: style.getPropertyValue("--sp-surface").trim(), body: getComputedStyle(document.body).backgroundColor }; });
   // The production CSS minifier shortens #000000 to #000; the painted colour is what matters.
   assert.ok(["#000", "#000000"].includes(colors.bg), colors.bg); assert.equal(colors.surface, "#0a0a0a");
-  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".sp-sidebar")).backgroundColor), "rgb(0, 0, 0)", "the sidebar paints pure black");
+  // The 2.0 focused layout deliberately separates the sidebar from the black canvas.
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".sp-sidebar")).backgroundColor), "rgb(16, 16, 16)", "the sidebar keeps the focused layout's neutral surface");
   assert.equal(await black.getAttribute("aria-pressed"), "true");
   const saved = await page.evaluate(async () => (await fetch("/api/ui-preferences")).json());
   assert.equal(saved.preferences.theme, "black", "the choice is saved");

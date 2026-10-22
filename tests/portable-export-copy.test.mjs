@@ -1,13 +1,17 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, rename, symlink, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import fs from "node:fs";
+import nativeFs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { createPortableAppExport } from "../electron/portable-export.js";
 import { encryptPortableConnection, decryptPortableConnection } from "../lib/portableConnection.ts";
 import { tempWorkspace } from "./helpers.mjs";
+
+// Assert physical archive bytes and inject failures into the same FS that the
+// exporter uses. Electron's virtual ASAR reader cannot parse a synthetic blob.
+const fs = process.versions.electron ? process.getBuiltinModule("original-fs") : nativeFs;
+const { mkdir, readFile, readdir, rename, symlink, unlink, writeFile } = fs.promises;
 
 const connection = { type: "openai", baseUrl: "https://example.invalid/v1", model: "fixture-model", label: "Fixture" };
 const profile = { version: 1, connection, vault: { format: "spark-portable-connection", version: 1, kdf: "scrypt",

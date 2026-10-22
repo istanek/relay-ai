@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import nativeFs from "node:fs";
 import { dirname, join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
+
+// The actual Windows integration sees physical bytes, not Electron's virtual ASAR filesystem.
+const { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmdirSync, rmSync, symlinkSync, writeFileSync } = process.versions.electron ? process.getBuiltinModule("original-fs") : nativeFs;
 
 const windows = { skip: process.platform !== "win32" };
 const helper = readFileSync(new URL("../scripts/portable-windows-integration.ps1", import.meta.url));
@@ -226,7 +229,7 @@ test("uninstall refuses junctions and never traverses outside the registered cop
   const f = fixture(t); success(register(f)); const neighbor = join(f.temp.path, "unrelated"); mkdirSync(neighbor); write(join(neighbor, "keep.txt"), "KEEP");
   const link = join(f.copy.root, "workspace", "external"); symlinkSync(neighbor, link, "junction");
   failure(uninstall(f, true), /link or junction/); assert.equal(readFileSync(join(neighbor, "keep.txt"), "utf8"), "KEEP"); assert.ok(inspect(f).registry);
-  rmSync(link); success(uninstall(f, true));
+  assert.equal(lstatSync(link).isSymbolicLink(), true); rmdirSync(link); success(uninstall(f, true));
 });
 
 test("a completed data-removal progress record safely retries an empty-root deletion", windows, t => {

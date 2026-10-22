@@ -7,7 +7,7 @@ import { join } from "node:path";
 export function benchmarkEnvironment(source, profile, config) {
   const env = {};
   for (const [key, value] of Object.entries(source)) if (/^(PATH|SystemRoot|WINDIR|COMSPEC|PATHEXT|SYSTEMDRIVE|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|LANG|LC_ALL)$/i.test(key)) env[key] = value;
-  return { ...env, HOME: profile, USERPROFILE: profile, APPDATA: profile, LOCALAPPDATA: profile, TMP: profile, TEMP: profile,
+  return { ...env, ELECTRON_RUN_AS_NODE: "1", HOME: profile, USERPROFILE: profile, APPDATA: profile, LOCALAPPDATA: profile, TMP: profile, TEMP: profile,
     SPARK_CHAT_PROFILE: profile, SPARK_CHAT_CONFIG_FILE: join(profile, "config.env"), SPARK_CHAT_DB: ":memory:", SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: join(profile, "workspace"),
     SPARK_DEFAULT_TEAM: "presets", SPARK_MCP_HIDDEN: "*", SPARK_MCP_SERVERS: "", SPARK_LOG_DIR: "", LLAMA_MODEL_DIRS: join(profile, "no-models"), OLLAMA_LAN_DISCOVERY: "false",
     AGENT_AUTO_LEARN: "false", TYPESAFE_ENABLED: "false", IMAGE_GENERATOR_ENDPOINT: "", LLM_ENDPOINTS: "bench", LLM_BENCH_TYPE: config.type, LLM_BENCH_URL: config.url,
@@ -56,7 +56,7 @@ export async function gradeBenchmarkTurn(turn, workspace, answer, rows) {
       } else if (check.kind === "sort-module") {
         await new Promise((accept, reject) => execFile(process.execPath, ["-e", sortOracle, path], {
           cwd: workspace, timeout: 5000, maxBuffer: 65536, windowsHide: true,
-          env: Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(PATH|SystemRoot|WINDIR|COMSPEC|PATHEXT|HOME|USERPROFILE|TEMP|TMP)$/i.test(key))),
+          env: { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(PATH|SystemRoot|WINDIR|COMSPEC|PATHEXT|HOME|USERPROFILE|TEMP|TMP)$/i.test(key))), ELECTRON_RUN_AS_NODE: "1" },
         }, error => error ? reject(new Error("Independent module checks failed.")) : accept()));
       } else throw new Error("Unknown benchmark check.");
       passed = true;

@@ -42,6 +42,7 @@ export type RoutingOffer = { bot: BotIdentity; reason: string; question: string;
 export type ChatViewState = {
   openedConversation: Conversation | null; conversationLoading: boolean; turns: Turn[];
   running: boolean; stopping: boolean; runId: string | null; plan: PlanStep[]; contract: TaskContract | null; contextInfo: ContextInfo | null; elapsed: number;
+  transport: "idle" | "streaming" | "reconnecting";
   reviewTarget: ReviewTarget | null; reviewNotice: string; closedPreviewRunId: string | null;
   routingChecking: boolean; routingOffer: RoutingOffer | null;
   /** A message delivered during a run starts a new turn; stream events addressed to the send's turn follow it there. */
@@ -50,6 +51,7 @@ export type ChatViewState = {
 export const EMPTY_CHAT_VIEW: ChatViewState = Object.freeze({
   openedConversation: null, conversationLoading: false, turns: Object.freeze([] as Turn[]) as Turn[],
   running: false, stopping: false, runId: null, plan: Object.freeze([] as PlanStep[]) as PlanStep[], contract: null, contextInfo: null, elapsed: 0,
+  transport: "idle",
   reviewTarget: null, reviewNotice: "", closedPreviewRunId: null,
   routingChecking: false, routingOffer: null,
   turnRedirects: Object.freeze({}) as Record<string, string>,
@@ -67,7 +69,9 @@ export type ChatViewAction =
   | { type: "turnAdded"; id: string; question: string; attachments: Attachment[] }
   | { type: "streamEvent"; turnId: string; conversationId: string; fallbackBotId: string; event: StreamEvent }
   | { type: "turnFailed"; turnId: string; message: string }
+  | { type: "turnNotStarted"; turnId: string }
   | { type: "runFinished"; turnId?: string }
+  | { type: "streamDetached" }
   | { type: "recovered"; snapshot: ConversationSnapshot; turns: Turn[] | null }
   | { type: "polled"; snapshot: ConversationSnapshot; turns: Turn[] }
   | { type: "tick"; seconds: number }
@@ -84,6 +88,12 @@ const samePreview = (current: ReviewTarget | null, target: ReviewTarget) => (cur
 const shownLive = (current: ReviewTarget | null, target: ReviewTarget) => current?.kind === "browser" && target.kind === "file"
   && target.runId === current.runId && isBrowserScreenshot(target.path);
 const targetTurn = (state: ChatViewState, turnId: string) => state.turnRedirects[turnId] ?? turnId;
+const cancelled = (run: { id: string; cancel_requested?: number | null } | undefined) => Boolean(run?.cancel_requested);
+function observedRun(state: ChatViewState, snapshot: ConversationSnapshot) {
+  const active = findActiveRun(snapshot.runs), same = Boolean(active && state.runId === active.id);
+  return { runId: active?.id ?? null, running: Boolean(active), stopping: Boolean(active && (cancelled(active) || (same && state.stopping))),
+    elapsed: active && same ? state.elapsed : 0, transport: "idle" as const };
+}
 const mapTurn = (state: ChatViewState, turnId: string, change: (turn: Turn) => Turn): ChatViewState => {
   const target = targetTurn(state, turnId);
   return { ...state, turns: state.turns.map(turn => turn.id === target ? change(turn) : turn) };
@@ -150,7 +160,8 @@ function applyStreamEvent(state: ChatViewState, action: Extract<ChatViewAction, 
       }) }));
     }
     case "stats": return mapTurn(state, turnId, turn => ({ ...turn, stats: event.stats }));
-    case "run": if (!event.run) return state; return { ...mapTurn(state, turnId, turn => ({ ...turn, run: event.run, done: event.run.status !== "running" })), runId: event.run.id };
+    case "run": if (!event.run) return state; return { ...mapTurn(state, turnId, turn => ({ ...turn, run: event.run, done: event.run.status !== "running" })), runId: event.run.id,
+      running: event.run.status === "running", stopping: event.run.status === "running" && (cancelled(event.run) || (state.runId === event.run.id && state.stopping)) };
     case "plan": return { ...state, plan: event.steps };
     case "contract": return { ...state, contract: event.contract };
     case "context": return { ...state, contextInfo: event };
@@ -167,39 +178,40 @@ export function chatViewReducer(state: ChatViewState, action: ChatViewAction): C
     case "detach": return EMPTY_CHAT_VIEW;
     case "loading": return { ...state, conversationLoading: action.loading };
     case "opened": {
-      const active = findActiveRun(action.snapshot.runs);
       return { ...state, openedConversation: action.snapshot.conversation, turns: action.turns, turnRedirects: {}, plan: action.snapshot.plan ?? [], contract: action.snapshot.contract ?? null, contextInfo: null,
-        runId: active?.id ?? null, running: Boolean(active), elapsed: active ? state.elapsed : 0 };
+        ...observedRun(state, action.snapshot) };
     }
     case "conversationCreated": return { ...state, openedConversation: action.conversation };
     case "routingStarted": return { ...state, routingChecking: true };
     case "routingFinished": return { ...state, routingChecking: false, routingOffer: action.offer };
     case "routingCleared": return { ...state, routingOffer: null };
     // A fresh request clears the previous task's plan and contract; Continue keeps them.
-    case "runStarted": return { ...state, running: true, stopping: false, runId: null, ...(action.resume ? {} : { contract: null, plan: [] }) };
+    case "runStarted": return { ...state, running: true, stopping: false, runId: null, transport: "streaming", ...(action.resume ? {} : { contract: null, plan: [] }) };
     // Switching to the recipient bot mid-send: only the turns and the preview leave; the run and its abort controller stay alive.
     case "botSwitched": return { ...state, turns: [], reviewTarget: null };
     case "turnAdded": return { ...state, turns: [...state.turns, newTurn(action.id, action.question, action.attachments)], running: true };
     case "streamEvent": return applyStreamEvent(state, action);
     case "turnFailed": return mapTurn(state, action.turnId, turn => ({ ...turn, error: action.message, done: true }));
+    // A refused concurrent send never created a run. Keep its draft in the composer, not a fake failed task.
+    case "turnNotStarted": return { ...state, turns: state.turns.filter(turn => turn.id !== action.turnId || turn.run) };
     case "runFinished": {
-      const finished = { ...state, running: false, stopping: false, elapsed: 0 };
+      const finished = { ...state, running: false, stopping: false, elapsed: 0, transport: "idle" as const };
       return action.turnId ? mapTurn(finished, action.turnId, turn => ({ ...turn, done: true })) : finished;
     }
+    case "streamDetached": return { ...state, transport: "reconnecting" };
     // A dropped observer connection also refreshes durable ownership/team metadata.
     case "recovered": {
-      const active = findActiveRun(action.snapshot.runs);
-      return { ...state, openedConversation: keepIfEqual(state.openedConversation, action.snapshot.conversation), ...(action.turns ? { turns: reconcileTurns(state.turns, action.turns) } : {}), running: Boolean(active), runId: active?.id ?? null, elapsed: active ? state.elapsed : 0 };
+      return { ...state, openedConversation: keepIfEqual(state.openedConversation, action.snapshot.conversation), ...(action.turns ? { turns: reconcileTurns(state.turns, action.turns) } : {}), ...observedRun(state, action.snapshot) };
     }
-    // The reopened-run poll: while a run is active the tracked runId stays; when it ends the indicators clear.
+    // The snapshot owns the active run identity; Stop must never target an older observed attempt.
     // An unchanged snapshot returns the same state, so a poll that finds nothing new renders nothing.
     case "polled": {
-      const active = findActiveRun(action.snapshot.runs);
       const turns = reconcileTurns(state.turns, action.turns), openedConversation = keepIfEqual(state.openedConversation, action.snapshot.conversation);
       const plan = keepIfEqual(state.plan, action.snapshot.plan ?? []), contract = keepIfEqual(state.contract, action.snapshot.contract ?? null);
       const unchanged = turns === state.turns && openedConversation === state.openedConversation && plan === state.plan && contract === state.contract;
       const polled = unchanged ? state : { ...state, openedConversation, turns, plan, contract };
-      return active ? polled : { ...polled, running: false, stopping: false, runId: null, elapsed: 0 };
+      const observed = observedRun(state, action.snapshot);
+      return Object.entries(observed).every(([key, value]) => state[key as keyof ChatViewState] === value) ? polled : { ...polled, ...observed };
     }
     case "tick": { const elapsed = state.running ? action.seconds : 0; return elapsed === state.elapsed ? state : { ...state, elapsed }; }
     case "stopping": return { ...state, stopping: action.stopping };

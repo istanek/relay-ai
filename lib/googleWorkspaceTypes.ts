@@ -23,6 +23,7 @@ export type GoogleAuthorizationStatus = {
 };
 
 export type GoogleWorkspaceSummary = {
+  revision: string;
   configuration: { clientId: string; clientSecretConfigured: boolean; secureStorageAvailable: boolean };
   accounts: GoogleAccount[];
   authorization: GoogleAuthorizationStatus | null;

@@ -73,6 +73,11 @@ export function migrateTaskSchema(handle: DatabaseSync) {
     CREATE TRIGGER IF NOT EXISTS immutable_task_contract BEFORE UPDATE ON task_contracts
       BEGIN SELECT RAISE(ABORT,'Task contract versions are immutable'); END;
   `);
+  // Keep the legacy positive-limit CHECK and all foreign keys intact. An explicit
+  // flag represents unlimited tasks without rebuilding their history tables.
+  if (!(handle.prepare("PRAGMA table_info(agent_tasks)").all() as { name: string }[]).some(column => column.name === "request_limit_unlimited")) {
+    handle.exec("ALTER TABLE agent_tasks ADD COLUMN request_limit_unlimited INTEGER NOT NULL DEFAULT 0 CHECK(request_limit_unlimited IN (0,1))");
+  }
   handle.prepare("INSERT OR IGNORE INTO jev_usage_tracking VALUES (1,?)").run(Date.now());
 }
 

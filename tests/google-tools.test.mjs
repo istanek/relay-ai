@@ -283,7 +283,7 @@ test("Gmail image attachments come back as checked, resized pictures; a malforme
   await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "2" }), /not a format this reads/);
   await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "3" }), /invalid response/);
   // Bytes that only claim to be a picture are refused, not handed on.
-  await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "4" }), /Gmail: broken\.png: Image could not be decoded safely/);
+  await assert.rejects(run("gmail_read_attachment", { message_id: "m1", part_id: "4" }), /Gmail: broken\.png could not be read as an image/);
   assert.equal(calls.filter(call => call.url.pathname.includes("/attachments/")).length, 2);
 });
 

@@ -30,11 +30,11 @@ import { secretNeedles } from "./release-audit.mjs";
 import { changedInputs, SOURCE_RECORD, sourceDigest, sourceIdentity } from "./release-stamp.mjs";
 
 /**
- * What a stage needs to build, test and package; root clutter (launchers, shortcuts) stays behind. Every tsconfig*.json:
+ * What a stage needs to build, test and package; the tested local launcher is included, other root shortcuts stay behind. Every tsconfig*.json:
  * eslint reads tsconfig.desktop.json and `npm run typecheck` tsconfig.checkjs.json, and without them lint, typecheck
  * and tests/desktop-lint.test.mjs failed inside a stage (review of item 40, 21 Oct 2026).
  */
-const STAGE_FILES = /^(?:(?:app|lib|electron|extensions|public|build|docs|scripts|tests)\/|(?:package(?:-lock)?\.json|next\.config\.ts|tsconfig(?:\.[\w-]+)?\.json|proxy\.ts|instrumentation\.ts|eslint\.config\.mjs|README\.md|\.gitattributes)$)/;
+const STAGE_FILES = /^(?:(?:app|lib|electron|extensions|public|build|docs|scripts|tests|skills)\/|(?:package(?:-lock)?\.json|next\.config\.ts|tsconfig(?:\.[\w-]+)?\.json|proxy\.ts|instrumentation\.ts|eslint\.config\.mjs|README\.md|Start-Local-Fix\.cmd|\.gitattributes)$)/;
 const PRIVATE = /(?:^|\/)(?:\.env[^/]*|config\.env|config\.secrets[^/]*|credentials[^/]*|data|node_modules|\.git|\.tmp)(?:\/|$)|\.(?:db(?:-wal|-shm)?|sqlite3?|pfx|p12|pem|key)$/i;
 const TRACING_ANCHOR = "const nextConfig: NextConfig = {";
 

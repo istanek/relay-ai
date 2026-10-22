@@ -1,3 +1,4 @@
+import { withSettingsRevision } from "./settings-request.mjs";
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -57,13 +58,12 @@ test("the footer switch asks before turning approvals off, never before turning 
 test("Settings saves the approval mode only when it was changed there", async () => {
   // The footer switch and an approval card change the mode while Settings can be open; saving an unrelated setting
   // must not put back the mode the editor loaded with. The route keeps the saved mode when the field is absent.
-  const { POST: saveSettings } = await import("../app/api/agent-settings/route.ts");
+  const { POST: saveSettingsRoute } = await import("../app/api/agent-settings/route.ts");
+  const saveSettings = async request => saveSettingsRoute(await withSettingsRevision(request));
   const save = body => saveSettings(new Request("http://localhost/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
   saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto" });
   const { approvalMode: _loaded, ...unchanged } = { ...harnessSettings(), maxOutputTokens: 512 };
   assert.equal((await save(unchanged)).status, 200);
   assert.equal(harnessSettings().approvalMode, "auto");
-  const editor = readFileSync(new URL("../app/AgentSettings.tsx", import.meta.url), "utf8");
-  assert.match(editor, /const approvalMode = settings && savedDraft && settings\.approvalMode === savedDraft\.settings\.approvalMode \? undefined : settings\?\.approvalMode;/);
-  assert.match(editor, /body: JSON\.stringify\(\{ \.\.\.settings, approvalMode, connections: draft,/);
+  // The client now three-way merges concurrent footer changes; semantic conflict coverage is in settings-concurrency.test.mjs.
 });

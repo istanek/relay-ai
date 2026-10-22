@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
+import { activeBot, selectBot } from "./bot-menu-driver.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -44,19 +45,18 @@ try {
   await post("/api/bots", { ...bots.find(bot => bot.id === "spark"), name: "Picaso", endpoint: "test", model: "source-model", teammates: ["coder"] });
   await post("/api/bots", { ...bots.find(bot => bot.id === "coder"), name: "Mia", endpoint: "test", model: "recipient-model" });
   await page.reload();
-  const tab = name => page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name, exact: true });
-  await tab("Picaso").waitFor();
+  await activeBot(page, "Picaso").waitFor();
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Earlier fixture request.");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByText("Earlier reply from Picaso.", { exact: true }).waitFor();
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Original shared fixture request.");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByRole("button", { name: "Transfer to Mia", exact: true }).waitFor();
-  assert.equal(await tab("Picaso").getAttribute("aria-pressed"), "true");
+  assert.equal(await activeBot(page, "Picaso").isVisible(), true);
   assert.equal(recipientCalls, 0, "No transfer before confirmation");
   await page.getByRole("button", { name: "Transfer to Mia", exact: true }).click();
   await page.getByText("Mia completed the shared fixture after recovery.", { exact: true }).waitFor();
-  assert.equal(await tab("Mia").getAttribute("aria-pressed"), "true");
+  assert.equal(await activeBot(page, "Mia").isVisible(), true);
   assert.equal(await page.locator('.sp-bot-response[data-bot-id="spark"]').count(), 0);
   assert.equal(await page.locator('.sp-bot-response[data-bot-id="coder"]').count(), 1);
   // The recipient's view starts where Mia took over: the earlier turn stays in Picaso's history, and the banner says so.
@@ -75,14 +75,14 @@ try {
     writeFileSync(join(output, name), Buffer.from(data, "base64"));
   };
   await capture("recipient.png");
-  await tab("Picaso").click(); await page.getByRole("button", { name: "Open Mia task", exact: true }).waitFor();
+  await selectBot(page, "Picaso"); await page.getByRole("button", { name: "Open Mia task", exact: true }).waitFor();
   assert.equal(await page.getByText("Mia completed the shared fixture after recovery.", { exact: true }).count(), 0);
   assert.equal(await page.getByText("Earlier reply from Picaso.", { exact: true }).count(), 1, "The sender's history keeps its own turns");
   assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).count(), 0);
   await capture("sender.png");
   await page.getByRole("button", { name: "Open Mia task", exact: true }).click();
   await page.getByText("Mia completed the shared fixture after recovery.", { exact: true }).waitFor();
-  await page.reload(); await tab("Mia").waitFor();
+  await page.reload(); await activeBot(page, "Mia").waitFor();
   await page.locator(`[data-conversation-id="${chat.id}"] > button`).click();
   await page.getByText("Mia completed the shared fixture after recovery.", { exact: true }).waitFor();
   assert.equal(await page.getByText("Earlier reply from Picaso.", { exact: true }).count(), 0, "Reloaded from the database, the recipient's view still starts at the takeover");

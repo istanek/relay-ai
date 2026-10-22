@@ -11,6 +11,14 @@ function request(path = "/api/conversations", method = "GET", headers = {}) {
 }
 const check = (value, options = {}) => checkHttpRequest(value, { session, development: false, ...options })?.status ?? 200;
 
+test("workspace reservation lookup is authenticated and read-only", () => {
+  const path = "/api/runs/blocked_run/workspace-blockers";
+  assert.equal(check(request(path)), 200);
+  assert.equal(check(request(path, "GET", { [SESSION_HEADER]: "" })), 401);
+  assert.equal(check(request(path, "GET", { origin: "https://other.example" })), 403);
+  for (const method of ["POST", "PATCH", "DELETE"]) assert.equal(check(request(path, method)), 405);
+});
+
 test("Chrome extension download is authenticated and read-only in Relay and Fixer", () => {
   const previous = process.env.SPARK_PORTABLE_FIXER;
   try {

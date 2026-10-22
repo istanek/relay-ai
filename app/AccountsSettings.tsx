@@ -43,20 +43,20 @@ function AccessFields({ value, onChange, bots, id }: { value: AccessDraft; onCha
   </>;
 }
 
-function AccountCard({ account, bots, busy, signingIn, canConnect, action, connect }: {
-  account: GoogleAccount; bots: BotIdentity[]; busy: boolean; signingIn: boolean; canConnect: boolean; action: Action;
-  connect: (access: AccessDraft, accountId?: string) => Promise<void>;
+function AccountCard({ account, bots, busy, signingIn, canConnect, action, connect, revision }: {
+  revision: string; account: GoogleAccount; bots: BotIdentity[]; busy: boolean; signingIn: boolean; canConnect: boolean; action: Action;
+  connect: (access: AccessDraft, accountId?: string, revision?: string) => Promise<void>;
 }) {
   const savedAccess = accountAccess(account, bots), savedKey = JSON.stringify(savedAccess);
   const [access, setAccess] = useState<AccessDraft>(savedAccess);
-  const previousSaved = useRef(savedKey);
+  const previousSaved = useRef(savedKey), draftRevision = useRef(revision);
   useEffect(() => {
     const previous = previousSaved.current;
     previousSaved.current = savedKey;
     // Token/status refreshes must not discard the user's unsaved selections.
     // A pristine form still follows refreshed persisted account settings.
-    setAccess(current => JSON.stringify(current) === previous ? JSON.parse(savedKey) as AccessDraft : current);
-  }, [savedKey]);
+    setAccess(current => { if (JSON.stringify(current) !== previous) return current; draftRevision.current = revision; return JSON.parse(savedKey) as AccessDraft; });
+  }, [savedKey, revision]);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const needsConsent = access.enabledServices.some(service => GOOGLE_SERVICE_SCOPES[service].some(scope => !account.grantedScopes.includes(scope)));
   const changed = JSON.stringify(access) !== savedKey;
@@ -66,15 +66,16 @@ function AccountCard({ account, bots, busy, signingIn, canConnect, action, conne
     <fieldset className="sp-account-editor" disabled={busy || signingIn}>
       <AccessFields value={access} onChange={setAccess} bots={bots} id={account.id} />
       {changed && <p className="sp-modal-note" role="status">Unsaved access changes. {needsConsent ? "Reconnect to approve the additional services." : "Click Save access to apply them."}</p>}
+      {draftRevision.current !== revision && changed && <p className="sp-modal-warn" role="status">Saved access changed. Your selections are preserved. <button type="button" onClick={() => { draftRevision.current = revision; setAccess(savedAccess); }}>Reload saved access (discard these edits)</button></p>}
       {needsConsent && <p className="sp-modal-note">Reconnect to allow the additional services selected above.</p>}
       {account.status === "needs_reauth" && <p className="sp-modal-warn">Google access has expired or was revoked. Reconnect this account to continue.</p>}
       <div className="sp-integration-actions">
         <button type="button" disabled={!changed || needsConsent} onClick={async () => {
-          const result = await action({ action: "update-access", id: account.id, ...access, calendarIds: account.calendarIds }, "Account access saved.");
+          const result = await action({ action: "update-access", revision: draftRevision.current, id: account.id, ...access, calendarIds: account.calendarIds }, "Account access saved.");
           const saved = result?.accounts.find(item => item.id === account.id);
-          if (saved) setAccess(accountAccess(saved, bots));
+          if (saved) { draftRevision.current = result!.revision; setAccess(accountAccess(saved, bots)); }
         }}>Save access</button>
-        <button type="button" disabled={!canConnect || !access.enabledServices.length} onClick={() => void connect(access, account.id)}>Reconnect</button>
+        <button type="button" disabled={!canConnect || !access.enabledServices.length} onClick={() => void connect(access, account.id, draftRevision.current)}>Reconnect</button>
         <button type="button" disabled={!canConnect || !account.enabledServices.length || account.status !== "connected"} onClick={() => void action({ action: "test-connection", id: account.id })}>Test connection</button>
       </div>
     </fieldset>
@@ -128,9 +129,15 @@ export default function AccountsSettings() {
     setBusy(true); setError(""); setNotice("");
     const controller = new AbortController(); actionController.current = controller;
     try {
-      const response = await fetch("/api/accounts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: controller.signal });
+      const response = await fetch("/api/accounts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...(["save-client", "connect", "update-access"].includes(String(body.action)) ? { revision: data?.revision } : {}), ...body }), signal: controller.signal });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Google account settings could not be updated.");
+      if (!response.ok) {
+        if (response.status === 409 || response.status === 428) {
+          const saved = await fetch("/api/accounts", { signal: controller.signal, cache: "no-store" });
+          if (saved.ok && mounted.current && !controller.signal.aborted) setData(await saved.json());
+        }
+        throw new Error(result.error || "Google account settings could not be updated.");
+      }
       if (!mounted.current || controller.signal.aborted) return null;
       mutationVersion.current++;
       setData(result); setNotice(result.warning || (result.testResults ? result.testResults.map((item: NonNullable<ActionResult["testResults"]>[number]) => `${serviceChoices.find(service => service.id === item.service)?.label}: ${item.connected ? "Connected" : item.error || "Check failed"}`).join(" · ") : successNotice || ""));
@@ -138,8 +145,8 @@ export default function AccountsSettings() {
     } catch (error) { if (mounted.current && !controller.signal.aborted) setError((error as Error).message); return null; }
     finally { if (mounted.current && !controller.signal.aborted) setBusy(false); }
   };
-  async function connect(selected: AccessDraft, accountId?: string) {
-    const result = await action({ action: "connect", services: selected.enabledServices, grants: selected.grants, ...(accountId ? { accountId } : {}) });
+  async function connect(selected: AccessDraft, accountId?: string, revision?: string) {
+    const result = await action({ action: "connect", ...(revision ? { revision } : {}), services: selected.enabledServices, grants: selected.grants, ...(accountId ? { accountId } : {}) });
     if (result?.authorizationUrl) {
       const url = new URL(result.authorizationUrl);
       if (url.origin !== "https://accounts.google.com") { setError("Google returned an unexpected sign-in address."); return; }
@@ -174,7 +181,7 @@ export default function AccountsSettings() {
       {signingIn && <div className="sp-account-authorization" role="status"><strong>{data.authorization?.status === "exchanging" ? "Finishing Google sign-in…" : "Complete sign-in in your browser"}</strong><p className="sp-modal-note">Keep Spark open while you choose your account and approve the selected services.</p><div className="sp-integration-actions">{authorizationUrl && <a href={authorizationUrl} target="_blank" rel="noreferrer">Open Google sign-in</a>}<button type="button" disabled={busy} onClick={() => void action({ action: "cancel-authorization" }, "Google sign-in cancelled.")}>Cancel sign-in</button></div></div>}
       {data.authorization?.status === "error" && <p role="alert" className="sp-modal-warn">{data.authorization.error || "Google sign-in failed. Please try again."}</p>}
       {data.authorization?.status === "expired" && <p className="sp-modal-warn">Google sign-in expired. Start again to connect your account.</p>}
-      {data.accounts.map(account => <AccountCard key={account.id} account={account} bots={data.bots} busy={busy} signingIn={signingIn} canConnect={canConnect} action={action} connect={connect} />)}
+      {data.accounts.map(account => <AccountCard key={account.id} revision={data.revision} account={account} bots={data.bots} busy={busy} signingIn={signingIn} canConnect={canConnect} action={action} connect={connect} />)}
       {!data.accounts.length && !signingIn && <div className="sp-account-empty"><strong>No Google account connected</strong><p className="sp-modal-note">{configured ? "Choose services and bot access below, then sign in with Google." : "Save your Google connection setup above to get started."}</p></div>}
       {!data.accounts.length && !signingIn && <fieldset className="sp-account-editor sp-account-connect" disabled={busy || !canConnect}>
         <AccessFields value={access} onChange={setAccess} bots={data.bots} id="new-google" />

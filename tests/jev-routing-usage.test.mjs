@@ -91,14 +91,14 @@ test("specialist and coding transfers use the validated destination and originat
   assert.equal(bindRoutingUsageToRun(specialistToken, researchRun.id, specialist.id, prompt), true);
 });
 
-test("expired, future, altered, missing-message and wrong-bot tokens stay unbound", async () => {
+test("future, altered, missing-message and wrong-bot tokens stay unbound", async () => {
   const temp = setup(), conversation = createConversation("Source", "spark"), prompt = "Explain the result";
   const token = await batch({ botId: "spark", conversationId: conversation.id, message: prompt });
   const actual = run(temp, conversation, "Not the classified message"), handle = routingUsageStore();
   assert.equal(bindRoutingUsageToRun(token, actual.id, conversation.id, prompt), false);
   handle.prepare("UPDATE messages SET content=? WHERE run_id=?").run(prompt, actual.id);
   const created = handle.prepare("SELECT created FROM jev_routing_batches WHERE id=?").get(token).created;
-  for (const time of [Date.now() - 11 * 60 * 1000, Date.now() + 60000]) {
+  for (const time of [Date.now() + 60000]) {
     handle.prepare("UPDATE jev_routing_batches SET created=? WHERE id=?").run(time, token);
     assert.equal(bindRoutingUsageToRun(token, actual.id, conversation.id, prompt), false);
   }

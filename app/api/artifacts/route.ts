@@ -2,6 +2,8 @@ import { getRun } from "@/lib/db";
 import { workspaceRoot } from "@/lib/workspace";
 import { openableArtifactPath, readImageArtifact } from "@/lib/artifacts";
 import { sameOriginJson } from "@/lib/http";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 function rootFor(runId: string | null, expected: string | null) {
@@ -23,6 +25,12 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const path = openableArtifactPath(String(body.file || ""), rootFor(body.runId || null, body.root || null));
+    if (body.sha256 !== undefined) {
+      if (typeof body.sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(body.sha256)) throw new Error("Invalid recorded file hash.");
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(/* turbopackIgnore: true */ path)) hash.update(chunk);
+      if (hash.digest("hex") !== body.sha256.toLowerCase()) throw new Error("This file changed since this run. Review its current contents in Workspace before opening it.");
+    }
     const open = (globalThis as { __sparkChatOpenFile?: (path: string) => Promise<string> }).__sparkChatOpenFile;
     if (!open) throw new Error("Opening a file requires the Spark desktop app.");
     const error = await open(path);

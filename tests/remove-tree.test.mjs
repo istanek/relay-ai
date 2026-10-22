@@ -59,6 +59,16 @@ for (const [name, remove] of [["removeTreeSync", removeTreeSync], ["removeTree",
     } finally { temp.cleanup(); }
   });
 
+  test(`${name} removes a physical ASAR blob without parsing or entering it`, async () => {
+    const { temp, tree, outside } = fixture();
+    try {
+      writeFileSync(join(tree, "app.asar"), "physical archive bytes, deliberately not a valid archive");
+      await remove(tree);
+      assert.equal(existsSync(tree), false);
+      assert.equal(readFileSync(join(outside, "keep.txt"), "utf8"), "not yours");
+    } finally { temp.cleanup(); }
+  });
+
   test(`${name} removes a symbolic link as a link where this account may create one`, async t => {
     const { temp, outside, tree } = fixture();
     try {

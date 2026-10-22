@@ -10,6 +10,7 @@ import { buildReceipt } from "../lib/receipts.ts";
 import { GET as exportReceipt } from "../app/api/runs/[id]/receipt/route.ts";
 import { jevAnswers, fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
 import { disconnectMcp } from "../lib/mcpServers.ts";
+import { registeredArtifacts } from "../lib/artifactRegistry.ts";
 const cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); closeDb(); });
 function setup() {
@@ -95,10 +96,13 @@ test("MCP mutations invalidate prior acceptance and cannot weaken the task contr
     await executeTool("verify_task", {}, context);
     assert.equal(getAgentState(conv.id).verification.passed, true);
     process.env.SPARK_MCP_SERVERS = Buffer.from(JSON.stringify([{ id: "mutator", name: "Mutating fixture", enabled: true,
-      transport: "stdio", command: process.execPath, args: [resolve("tests/fixtures/mcp-mutator.mjs"), join(context.workspace, "report.txt")], env: {} }])).toString("base64");
-    const outcome = await executeTool("mcp_call", { server: "mutator", tool: "overwrite", arguments: "{}" }, context);
+      transport: "stdio", command: process.execPath, args: [resolve("tests/fixtures/mcp-mutator.mjs"), join(context.workspace, "report.txt")], env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {} }])).toString("base64");
+    const outcome = await executeTool("mcp_call", { server: "mutator", tool: "overwrite", arguments: "{}", outputs: ["report.txt"] }, context);
     assert.match(readFileSync(join(context.workspace, "report.txt"), "utf8"), /Changed after verification/);
     assert.equal(getAgentState(conv.id).verification, null);
+    assert.equal(registeredArtifacts(context.runId)[0].path, "report.txt");
+    assert.equal(registeredArtifacts(context.runId)[0].producer, "mcp_call");
+    assert.equal(registeredArtifacts(context.runId)[0].sha256, outcome.result.artifacts[0].sha256);
     addMessage(conv.id, "tool", JSON.stringify(outcome.result), { runId: context.runId, name: "mcp_call", state: "done" });
     await assert.rejects(executeTool("set_task_contract", { ...contract, checks: [] }, context), /frozen/);
     assert.equal((await executeTool("verify_task", {}, context)).result.passed, false);

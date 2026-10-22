@@ -104,7 +104,7 @@ try {
   // A connection key entered in Settings goes into the store.
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("region", { name: "Settings", exact: true });
-  await settings.getByText("Keys stay on this device, encrypted with the operating system’s key store.").waitFor();
+  await settings.getByText(/Keys are stored on this device, encrypted with the operating system's key store\./).waitFor();
   const card = settings.getByRole("region", { name: "Fixture", exact: true });
   await card.getByRole("button", { name: /Fixture/ }).click();
   await card.getByLabel("API key", { exact: true }).fill(connectionKey);

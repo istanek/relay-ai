@@ -112,7 +112,7 @@ try {
     return route.fulfill({ json: { released: 1 } });
   });
   await page.route("**/api/runs/*/workers", route => route.fulfill({ json: { workers: [] } }));
-  await page.route("**/api/runs/*/stop", route => { stops.push(route.request().url()); return route.fulfill({ json: { ok: true } }); });
+  await page.route("**/api/runs/*/stop", route => { stops.push(route.request().url()); const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-2)); return route.fulfill({ json: { run: { id, status: "running", cancel_requested: Date.now() } } }); });
   await page.route("**/api/tool-approvals*", route => route.fulfill({ json: { approvals: [] } }));
   await page.route("**/api/artifacts?*", route => {
     const query = new URL(route.request().url()).searchParams;
@@ -129,7 +129,10 @@ try {
     writeFileSync(join(output, name), Buffer.from(png, "base64"));
   };
   const rail = id => page.locator(`[data-conversation-id="${id}"] > button`);
-  const bot = name => page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name, exact: true });
+  const bot = name => ({ click: async () => {
+    await page.getByRole("button", { name: /^Choose bot:/ }).click();
+    await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name, exact: true }).click();
+  } });
   const input = page.getByRole("textbox", { name: "Message", exact: true });
   const open = async id => { await rail(id).click(); await page.getByText(`${id} reply`, { exact: true }).waitFor(); };
   const clean = async () => {
@@ -215,7 +218,7 @@ try {
 
   // Other server conflicts retain their actionable reason instead of the old generic retry message.
   await open("delete-denied"); await page.getByRole("button", { name: "Delete delete-denied task", exact: true }).click(); await deleteNow();
-  await page.getByText("Stop the running agent and its workers before deleting this conversation.", { exact: true }).waitFor();
+  await page.getByText(/“delete-denied task” was not deleted\. Stop the running agent and its workers before deleting this conversation\./).waitFor();
   assert.ok(snapshots.has("delete-denied")); assert.equal(await recovery.count(), 0);
 
   // DELETE can finish after the user has already selected a different chat.

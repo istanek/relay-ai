@@ -16,6 +16,7 @@ import { configPath, protectionNote, secretProtection } from "./secretStore";
 import { knownSecretValues } from "./secretValues";
 import { catalogBreakdown } from "./localWindowMinimum";
 import { jevUsageWeek } from "./jevUsage";
+import { runtimeHealthSnapshot, type RuntimeHealth } from "./runtimeHealth";
 
 /**
  * What a support conversation needs first: where this app keeps its data,
@@ -37,6 +38,8 @@ export type DiagnosticsReport = {
   /** The local llama-server window: its inputs (lib/localWindow.ts), the window the agent uses and what limits it. */
   localServer: (LocalWindowFacts & { window: number; launch: number; limits: WindowLimit[]; memoryFit: number | null; reloadNeeded: boolean }) | null;
   scheduler: { running: boolean };
+  /** Node event-loop timing only; two bounded windows, with no task content. */
+  runtimeHealth: RuntimeHealth;
   /** The daily engine check (lib/nativeRuntime.ts): null when the installed build is current, unmanaged or unknown. */
   engine: { installed: string; installedAt: number; latest: string; published?: string } | null;
   /** What every request carries before any history, and the smallest local model that leaves room for one. */
@@ -242,6 +245,7 @@ export function diagnosticsReport(local: LocalWindowFacts | null = null): Diagno
     settings: { approvalMode: settings.approvalMode, typeSafeEnabled: settings.typeSafeEnabled, typeSafeModel: settings.typeSafeModel, contextTokens: settings.contextTokens, maxOutputTokens: settings.maxOutputTokens, maxRunSeconds: settings.maxRunSeconds, defaultModel: config.defaultModel || "" },
     localServer: local && view ? { ...local, window: view.window, launch: view.launch.tokens, limits: view.limits, memoryFit: view.memoryFit, reloadNeeded: view.reloadNeeded } : null,
     scheduler: { running: schedulerRunning() },
+    runtimeHealth: runtimeHealthSnapshot(),
     engine: (() => { const check = lastEngineCheck(); return check ? { installed: check.installed, installedAt: check.installedAt, latest: check.latest, ...(check.published ? { published: check.published } : {}) } : null; })(),
     floor: catalogBreakdown(),
     review: reviewWeek(), jevUsage: jevUsageWeek(),

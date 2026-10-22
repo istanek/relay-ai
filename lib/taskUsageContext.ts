@@ -1,13 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { reserveTaskRound, settleTaskUsage, taskContext, type TaskUsage } from "./taskCoordinator";
+import { reserveRoutingModelRequest, settleRoutingModelRequest } from "./routingModelUsage";
 
 type UsageContext = { runId: string; purpose?: string; allowCompleted?: boolean; reserveClosing?: boolean };
-type UsageRuntime = { context: AsyncLocalStorage<UsageContext>; responses: WeakMap<Response, string> };
+type UsageRuntime = { context: AsyncLocalStorage<UsageContext>; responses: WeakMap<Response, string>; routingResponses?: WeakMap<Response, string> };
 // Next can include this module in separate server chunks. The run binding and
 // response association must survive those copies in the same Node process.
 const shared = globalThis as typeof globalThis & { sparkChatTaskUsage?: UsageRuntime };
 const runtime = shared.sparkChatTaskUsage ??= { context: new AsyncLocalStorage<UsageContext>(), responses: new WeakMap<Response, string>() };
 const usageContext = runtime.context, responses = runtime.responses;
+const routingResponses = runtime.routingResponses ??= new WeakMap<Response, string>();
 
 /** Children override the inherited run ID; concurrent requests keep separate reservations. */
 export function withTaskUsageContext<T>(runId: string, work: () => T, reserveClosing = false): T {
@@ -29,15 +31,21 @@ export async function taskModelFetch(request: Pick<TaskUsage, "purpose" | "endpo
   const reserveClosing = current?.reserveClosing && (current.purpose !== "closing_summary" || Boolean(taskContext(current.runId)?.parentRunId));
   const requestId = current ? reserveTaskRound(current.runId, { allowCompleted: current.allowCompleted, reserveClosing,
     request: { ...request, purpose: current.purpose || request.purpose } }) : undefined;
+  const routingId = !current ? reserveRoutingModelRequest(request) : undefined;
   try {
     onDispatch?.();
     const response = await fetch(input, init);
+    if (routingId) {
+      routingResponses.set(response, routingId);
+      if (!response.ok) settleRoutingModelRequest(routingId, { error: `HTTP ${response.status}` });
+    }
     if (requestId) {
       responses.set(response, requestId);
       if (!response.ok) settleTaskUsage(requestId, { error: `HTTP ${response.status}` });
     }
     return response;
   } catch (error) {
+    if (routingId) settleRoutingModelRequest(routingId, { error: error instanceof Error ? error.name : "RequestError" });
     if (requestId) settleTaskUsage(requestId, { error: error instanceof Error ? error.name : "RequestError" });
     throw error;
   }
@@ -47,4 +55,6 @@ export function reportTaskResponseUsage(response: Response, usage: { promptToken
   if (usage.promptTokens === undefined && usage.completionTokens === undefined) return;
   const requestId = responses.get(response);
   if (requestId) settleTaskUsage(requestId, { ...usage, reported: true });
+  const routingId = routingResponses.get(response);
+  if (routingId) settleRoutingModelRequest(routingId, usage);
 }

@@ -4,6 +4,7 @@ import { forgetAgentMemory, listAgentMemories, putAgentMemory, memorySafeText, m
 import { completeText, type Endpoint } from "./provider";
 import { combinedSignal } from "./limits";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
+import type { AgentMemoryEntry } from "./types";
 
 export function learningEnabled(botId = "spark") { return (getSetting(`memory.automaticLearning.${memoryBotId(botId)}`) ?? getSetting("memory.automaticLearning") ?? process.env.AGENT_AUTO_LEARN ?? "true") === "true"; }
 export function setLearningEnabled(enabled: boolean, botId = "spark") { setSetting(`memory.automaticLearning.${memoryBotId(botId)}`, String(enabled)); }
@@ -38,7 +39,13 @@ function parseLearning(text: string): { lessons: Record<string, unknown>[]; reti
  * run's evidence contradicts. The extraction runs after the outcome is recorded,
  * so it can only add or remove notes, never change the run.
  */
-export async function learnFromRun(conversationId: string, runId: string, workspace: string, endpoint: Endpoint, model: string, signal?: AbortSignal, botId = runMemoryBot(runId)): Promise<LearningOutcome> {
+export type LearningSnapshot = {
+  conversationId: string; runId: string; workspace: string; endpoint: Endpoint; model: string; botId: string;
+  request: string; evidence: { id: string; tool: string; excerpt: string }[]; previous: AgentMemoryEntry[];
+};
+
+/** Capture only this completed run before another turn can change the chat or its configuration. */
+export function prepareRunLearning(conversationId: string, runId: string, workspace: string, endpoint: Endpoint, model: string, botId = runMemoryBot(runId)): LearningSnapshot | LearningOutcome {
   if (hasGoogleSources(conversationId)) return { saved: 0, retired: 0, status: "account-history-only" };
   if (!learningEnabled(botId)) return { saved: 0, retired: 0, status: "disabled" };
   const run = getRun(runId);
@@ -48,11 +55,32 @@ export async function learnFromRun(conversationId: string, runId: string, worksp
     .map(row => ({ id: row.id, tool: row.name, excerpt: memorySafeText(row.content).slice(0, 2400) }));
   if (!evidence.length) return { saved: 0, retired: 0, status: "nothing-to-learn" };
   const previous = listAgentMemories(workspace, "", botId);
+  return { conversationId, runId, workspace, endpoint: { ...endpoint }, model, botId,
+    request: memorySafeText(rows.find(row => row.role === "user")?.content || "").slice(0, 1500), evidence, previous: structuredClone(previous) };
+}
+
+export async function learnFromRun(conversationId: string, runId: string, workspace: string, endpoint: Endpoint, model: string, signal?: AbortSignal, botId = runMemoryBot(runId)): Promise<LearningOutcome> {
+  const prepared = prepareRunLearning(conversationId, runId, workspace, endpoint, model, botId);
+  return "status" in prepared ? prepared : learnFromSnapshot(prepared, signal);
+}
+
+/** Deleted/rewound history or newly protected account data must never be recreated by a late response. */
+export async function learnFromSnapshot(snapshot: LearningSnapshot, signal?: AbortSignal): Promise<LearningOutcome> {
+  const { conversationId, runId, workspace, endpoint, model, botId, request, evidence, previous } = snapshot;
+  const eligible = (): LearningOutcome | undefined => {
+    signal?.throwIfAborted();
+    const run = getRun(runId);
+    if (!run || run.status !== "completed" || run.conversation_id !== conversationId) return { saved: 0, retired: 0, status: "history-only" };
+    if (hasGoogleSources(conversationId)) return { saved: 0, retired: 0, status: "account-history-only" };
+    if (!learningEnabled(botId)) return { saved: 0, retired: 0, status: "disabled" };
+  };
+  const skipped = eligible(); if (skipped) return skipped;
   const existing = previous.slice(0, 40).map(note => ({ id: note.id, key: note.key, value: note.value.slice(0, 300), author: note.author }));
   try {
-    // Local models need time for a JSON answer; the run's outcome is already recorded, so only the "Remembering" stage waits.
+    // Optional work has its own bounded lifetime; it cannot hold the conversation open.
     const text = await completeText(endpoint, model, PROMPT,
-      JSON.stringify({ bot: botId, request: memorySafeText(rows.find(row => row.role === "user")?.content || "").slice(0, 1500), evidence, existing }), combinedSignal(signal, 45000), 2000);
+      JSON.stringify({ bot: botId, request, evidence, existing }), combinedSignal(signal, 45000), 2000);
+    const stopped = eligible(); if (stopped) return stopped;
     const { lessons, retire } = parseLearning(text);
     let saved = 0, retired = 0;
     for (const candidate of lessons.slice(0, 3)) {

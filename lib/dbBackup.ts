@@ -5,6 +5,7 @@ import { Worker } from "node:worker_threads";
 import { closeDb, conversationFamily, conversationRowDeletes, db, dbPath, getSetting, setSetting, type SqlStatement } from "./db";
 import { log } from "./log";
 import { replaceFile } from "./replaceFile";
+import { BACKUP_REMOVAL_PENDING } from "./deletionOutboxSchema";
 
 /**
  * A daily copy of the conversations, because losing them is the one thing in this app that cannot be undone.
@@ -37,12 +38,17 @@ export function backupFolder(): string {
 
 /** What is there now, newest first. Anything else in the folder is left alone. */
 export function listBackups(): { name: string; bytes: number; created: number }[] {
-  try {
-    return readdirSync(backupFolder())
-      .filter(name => /^spark-chat-\d{4}-\d{2}-\d{2}\.db$/.test(name))
-      .map(name => { const info = statSync(join(backupFolder(), name)); return { name, bytes: info.size, created: info.mtimeMs }; })
-      .sort((a, b) => b.name.localeCompare(a.name));
-  } catch { return []; }
+  try { return readBackups(); } catch { return []; }
+}
+
+/** Display may be unavailable; cleanup must distinguish that from no backups. */
+function readBackups(): { name: string; bytes: number; created: number }[] {
+  let names: string[];
+  try { names = readdirSync(backupFolder()); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+  return names.filter(name => /^spark-chat-\d{4}-\d{2}-\d{2}\.db$/.test(name))
+    .map(name => { const info = statSync(join(backupFolder(), name)); return { name, bytes: info.size, created: info.mtimeMs }; })
+    .sort((a, b) => b.name.localeCompare(a.name));
 }
 
 /**
@@ -56,7 +62,7 @@ export function backupDatabase(options: { force?: boolean; now?: number } = {}):
   if (dbPath() === ":memory:") return { status: "skipped", reason: "in-memory database" };
   // A removal from the backups is rewriting them on its worker (requestBackupRemoval): the scheduler's next tick
   // takes the copy instead, and the button in Settings says to wait.
-  if (removing()) return { status: "skipped", reason: BACKUP_REMOVAL_BUSY };
+  if (backupRemovalPending()) return { status: "skipped", reason: BACKUP_REMOVAL_BUSY };
   try {
     const folder = backupFolder(), file = backupName(new Date(now));
     const existing = listBackups();
@@ -100,7 +106,7 @@ export function restoreDatabase(name: string): { status: "restored" | "failed"; 
   const source = join(backupFolder(), name);
   if (!existsSync(source)) return { status: "failed", reason: `${name} is no longer there. Refresh the list.` };
   // The backup may be the one being rewritten, or still hold the chat being taken out of them.
-  if (removing()) return { status: "failed", reason: BACKUP_REMOVAL_BUSY };
+  if (backupRemovalPending()) return { status: "failed", reason: BACKUP_REMOVAL_BUSY };
   try {
     const live = dbPath(), aside = `${live}.replaced-${stamp(new Date())}-${Date.now()}`;
     closeDb();
@@ -132,7 +138,7 @@ export type BackupRemovalStatus = {
 /** The temporary files of a removal the app was killed in the middle of. They hold the chat that was being removed. */
 const LEFTOVER = /^spark-chat-\d{4}-\d{2}-\d{2}\.db\.removing(\.partial)?(-journal|-wal|-shm)?$/;
 /** Removals asked for and not finished, saved so that one the app quits or is killed in the middle of is done at the next start. */
-const PENDING = "db.backup.removals";
+const PENDING = BACKUP_REMOVAL_PENDING;
 type RemovalRequest = { ids: string[]; forget: boolean };
 const PASSES_KEPT = 10;
 const shared = globalThis as typeof globalThis & { sparkBackupRemoval?: { status: BackupRemovalStatus; work: Promise<void> | null } };
@@ -173,6 +179,14 @@ export function requestBackupRemoval(conversationIds: readonly string[], options
 export function backupRemovalStatus(): BackupRemovalStatus {
   const { status } = removal();
   return { ...status, passes: [...status.passes] };
+}
+
+/** A caller already committed the request together with its deletion. Never saves a second request. */
+export function startCommittedBackupRemoval(): number | null {
+  if (dbPath() === ":memory:" || !pendingRemovals().length) return null;
+  const job = ++removal().status.requested;
+  startRemovals();
+  return job;
 }
 
 /** Resolves once no removal is at work: the app's shutdown gives it a while (lib/runs.ts), and the tests wait for it. */
@@ -225,6 +239,12 @@ async function runRemovals(): Promise<boolean> {
   try {
     for (let requests = pendingRemovals(); requests.length; requests = pendingRemovals()) {
       const upTo = state.status.requested, result = await removalPass(requests, state.status);
+      if (result.failed.length) {
+        // Keep the durable request until every copy was handled. Successful files
+        // are idempotent on retry; a temporarily locked copy must not lose intent.
+        state.status = { ...state.status, passes: [...state.status.passes, { ...result, upTo, finished: Date.now() }].slice(-PASSES_KEPT) };
+        return false;
+      }
       // Those just done; one asked for during the pass is left for the next.
       setSetting(PENDING, JSON.stringify(pendingRemovals().slice(requests.length)));
       state.status = { ...state.status, done: upTo, passes: [...state.status.passes, { ...result, upTo, finished: Date.now() }].slice(-PASSES_KEPT) };
@@ -241,7 +261,7 @@ async function runRemovals(): Promise<boolean> {
 }
 
 async function removalPass(requests: readonly RemovalRequest[], status: BackupRemovalStatus): Promise<BackupRemoval> {
-  const result: BackupRemoval = { checked: 0, removed: [], failed: [] }, backups = listBackups();
+  const result: BackupRemoval = { checked: 0, removed: [], failed: [] }, backups = readBackups();
   clearInterruptedRemovals();
   status.running = { checked: 0, total: backups.length };
   for (const { name } of backups) {
@@ -336,10 +356,12 @@ function rewriteOffThread(source: string, job: RewriteJob): Promise<void> {
 }
 
 function pendingRemovals(): RemovalRequest[] {
-  try {
-    const saved: unknown = JSON.parse(getSetting(PENDING) || "[]");
-    return Array.isArray(saved) ? saved.filter((request): request is RemovalRequest => Array.isArray(request?.ids) && request.ids.every((id: unknown) => typeof id === "string")) : [];
-  } catch { return []; }
+  const saved: unknown = JSON.parse(getSetting(PENDING) || "[]");
+  if (!Array.isArray(saved) || saved.some(request => !Array.isArray(request?.ids) || !request.ids.length
+    || request.ids.some((id: unknown) => typeof id !== "string" || !id))) {
+    throw new Error("The saved backup cleanup queue is invalid; cleanup remains pending.");
+  }
+  return saved as RemovalRequest[];
 }
 
 function clearInterruptedRemovals() {
@@ -350,6 +372,14 @@ function clearInterruptedRemovals() {
 
 /** Whether a removal is at work: the daily copy and a restore wait for it (backupDatabase, restoreDatabase). */
 const removing = () => Boolean(removal().work);
+
+/** Retry delays and restart do not discharge a committed deletion request.
+ * Refuse restore while it remains, otherwise the restored DB erases its intent. */
+export function backupRemovalPending(): boolean {
+  if (removing()) return true;
+  try { return pendingRemovals().length > 0; }
+  catch { return true; }
+}
 
 const holds = (handle: DatabaseSync, conversationIds: readonly string[]) =>
   Boolean(handle.prepare(`SELECT 1 FROM conversations WHERE id IN (${marks(conversationIds)}) LIMIT 1`).get(...conversationIds));

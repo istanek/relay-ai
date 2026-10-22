@@ -28,7 +28,7 @@ export async function prioritizeSearchResults(query: string, results: SearchResu
   if (codingReviewApplicability(context.runId)) return keep("skipped", "Coding tasks retain provider search order.");
   const task = taskContext(context.runId), run = context.runId ? getRun(context.runId) : undefined;
   if (!context.runId || !task || run?.status !== "running") return keep("skipped", "No active metered task.");
-  if (task.roundsRemaining <= 2) return keep("skipped", "Remaining requests are reserved for the answer.");
+  if (task.roundsRemaining !== null && task.roundsRemaining <= 2) return keep("skipped", "Remaining requests are reserved for the answer.");
   const availableMs = context.waitUntil === undefined ? TIMEOUT_MS : context.waitUntil - Date.now();
   if (availableMs < 750) return keep("skipped", "The task is near its time limit.");
 

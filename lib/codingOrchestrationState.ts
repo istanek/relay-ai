@@ -4,6 +4,7 @@ import { getBot } from "./bots";
 import { resolveEndpoint } from "./provider";
 import { taskContext } from "./taskCoordinator";
 import { splitHandle } from "./observations";
+import { registeredArtifacts } from "./artifactRegistry";
 import type { BotProfile } from "./botTypes";
 
 export type CodingOrchestrationConfig = { orchestratorBotId: string; workerBotId: string; maxRepairs: number; autoRouting: boolean };
@@ -76,6 +77,7 @@ export function codingParentRun(childRunId: string): string | undefined {
 export function codingArtifactPaths(runId?: string): string[] {
   if (!runId) return [];
   const paths = new Set<string>();
+  for (const child of codingChildren(runId)) for (const artifact of registeredArtifacts(child.id)) paths.add(artifact.path);
   for (const child of codingChildren(runId)) for (const row of listMessages(child.conversation_id)) {
     if (row.run_id !== child.id || row.role !== "tool" || !["write_file", "edit_file"].includes(row.name)) continue;
     try { const value = JSON.parse(splitHandle(row.content).content); if (typeof value.path === "string") paths.add(value.path); } catch { /* Missing evidence stays missing. */ }
@@ -87,5 +89,5 @@ export function codingInstruction(runId?: string): string {
   const repairs = config.repairPolicy === "budget"
     ? "You decide whether another repair is needed from source inspection and test results. Continue repairs until the original checks pass, a real blocker prevents progress, or the shared request/time budget is exhausted; there is no separate fixed repair count."
     : `Use at most ${config.maxRepairs} repair attempts across this entire task including Continue.`;
-  return `\n\nCODING ORCHESTRATION: You plan and review; ${config.worker.name} implements. Briefly announce delegation, then use dispatch_coding_worker for implementation and code repairs; never write files yourself, including through shell. Define the original contract with a real command assertion and file_exists/file_contains output paths BEFORE dispatch; manual/browser steps belong in acceptance prose. Send a self-contained assignment. After handback, read all current resulting source files yourself (every needed page/line), inspect recorded workerEvidence, and run verify_task BEFORE your final answer. Worker prose, hashes and its checks cannot replace your source inspection or verification. Use browser observations to target missing or risky behavior instead of blindly repeating every worker interaction; excerpts and stale evidence do not prove coverage. Browser tests must exercise the actual page. Send concrete defects back for repair, then review again. ${repairs} Retain frozen checks. Announce completion only after review and checks pass; otherwise state precisely what remains unverified. A worker handback is not task completion. Shared budgets and approvals still apply.`;
+  return `\n\nCODING ORCHESTRATION: You plan and review; ${config.worker.name} implements. Briefly announce delegation, then use dispatch_coding_worker for implementation and code repairs. You cannot write files, run arbitrary shell, install runtimes/tools or call arbitrary MCP tools. Define the original contract with structured file_exists/file_contains output paths and source_url criteria BEFORE dispatch; do not supply command checks. verify_task runs harness-owned syntax/page-load checks and project tests pinned to the worker handoff. Project test runners are executable project code, not an OS sandbox. Manual/browser behavior belongs in acceptance prose and must be exercised, not inferred from syntax. Send a self-contained assignment. After handback, read all current resulting source files yourself (every needed page/line), inspect recorded workerEvidence, and run verify_task BEFORE your final answer. Worker prose, hashes and its checks cannot replace your source inspection or verification. Use browser observations to target missing or risky behavior instead of blindly repeating every worker interaction; excerpts and stale evidence do not prove coverage. Send concrete defects back for repair, then review again. ${repairs} Retain frozen checks. Announce completion only after review and checks pass; otherwise state precisely what remains unverified. A worker handback is not task completion. Shared budgets and approvals still apply.`;
 }

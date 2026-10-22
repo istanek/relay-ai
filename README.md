@@ -15,9 +15,30 @@ be produced on a Mac or a macOS CI runner.
 What the app can do, for someone who is going to use it:
 [the feature guide](docs/FEATURES.md).
 
-Version **2.1.0**: [release notes](docs/RELEASE-2.1.0.md).
-Windows x64 and ARM64 packages are listed on
-[GitLab releases](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases).
+Version **2.2.0**: [release notes](docs/RELEASE-2.2.0.md).
+Download the Windows x64 or ARM64 installer and its checksum from the
+[2.2.0 GitLab release](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v2.2.0).
+Close Relay AI before upgrading, then use the installer for your computer's
+architecture and keep the existing installation folder. Your profile, bots,
+settings, chats and workspace files are retained. The installers are unsigned.
+
+This release improves Chrome tab sharing, Spark-to-Mia coding work, verified
+website previews, Stop, interrupted connections, saved drafts and settings.
+Long tasks can run without a fixed request or time limit. Existing saved limits
+are retained: to change them, open **Settings → Agent → Advanced settings**, choose
+**Remove request and time limits**, review **Apply the request limit to unfinished
+tasks too**, and save. This sets task requests and run time to `0` (unlimited),
+and attempt rounds to `0` (Auto); it does not restart a stopped task or remove
+model context limits and approval requirements.
+
+Use **Chrome** to connect your browser tab, **Screenshot** for a single image, or
+the **Share screen** icon for a window or display. After updating the Relay Tab
+extension files, choose **Reload** in `chrome://extensions`; saved pairing can
+be kept. See the [Chrome tab guide](docs/CHROME-TAB-CONTROL.md).
+
+Native desktop validation for this release is on Windows x64. ARM64 is
+cross-built and checked structurally; execution on an ARM64 computer has not
+been validated for this release.
 
 Fixer joins the default team with read-only computer diagnostics and individually
 approved repairs. Task-transfer suggestions let you keep the current bot/model,

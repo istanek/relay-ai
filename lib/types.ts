@@ -261,22 +261,26 @@ export type RunReceipt = {
   jevReview?: { applicability: "not_applicable"; reason: "coding_orchestration" | "screen_evidence" };
   /** Direct coding children of this attempt only; counts come from their saved receipts, never parent authorship. */
   codingWorkers?: { runId: string; conversationId: string; status: RunStatus; recordedChanges: number | null }[];
-  task?: { taskId: string; attempt: number; ownerBotId: string; roundsUsed: number; roundLimit: number; roundsRemaining: number; contractVersion: number; state: string } | null;
+  task?: { taskId: string; attempt: number; ownerBotId: string; roundsUsed: number; roundLimit: number; roundsRemaining: number | null; contractVersion: number; state: string } | null;
   operations?: { id: string; tool: string; state: string; started: number; ended: number | null; detail: string }[];
   status: RunStatus; objective: string; userRequest: string; workspace: string;
   error?: string;
   changes: { path: string; sha256: string; operation: string; changeId?: string }[];
+  /** Declared and observed deliverables. Their presence does not prove this run authored or changed them. */
+  artifacts?: { path: string; sha256: string; bytes: number; producer: string; runId?: string }[];
   /** Pictures the run only looked at (view_image). Not changes - nothing was written - but they are what it had to
    *  show when it wrote nothing, so the review panel falls back to the last of them (lib/chatTurns.ts). */
   viewed?: { path: string; sha256?: string }[];
   /** background: left running by run_command (its run stops it), so the tool result has no exit code. */
   commands: { command: string; exitCode: number | null; timedOut: boolean; cancelled: boolean; background?: boolean }[];
   sources: { url: string; title: string }[];
-  /** recovered: a later call of the same tool in this run succeeded. */
-  failures: { tool: string; class: string; detail: string; recovered?: true }[];
+  /** recovered: a successful later call matched the recorded action fingerprint; resolvedBy names its call ID. */
+  failures: { tool: string; class: string; detail: string; recovered?: true; callId?: string; inputHash?: string; resolvedBy?: string }[];
   contract: TaskContract | null; verification: Verification | null; semanticReview: SemanticReview | null; stats: RunStats | null;
 };
 export type AgentRun = {
+  cancel_requested?: number | null;
+  cancel_reason?: string;
   bot_snapshot?: string;
   id: string;
   conversation_id: string;

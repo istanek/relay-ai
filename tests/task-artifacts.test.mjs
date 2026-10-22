@@ -85,7 +85,12 @@ test("line-range edit replaces a large JSON block without echoing original conte
   const result = await executeTool("edit_file", { path: "page.html", start_line: 3, end_line: 3, new_text: "[1,2,3]", expected_hash: before.sha256 }, ctx);
   assert.equal(result.result.verified, true);
   assert.equal(readFileSync(join(root, "page.html"), "utf8"), '<header>Keep</header>\r\n<script type="application/json">\r\n[1,2,3]\r\n</script>\r\n<footer>Keep</footer>\r\n');
-  await assert.rejects(executeTool("edit_file", { path: "page.html", start_line: 3, end_line: 3, new_text: "bad", expected_hash: before.sha256 }, ctx), /changed/);
+  const preserved = readFileSync(join(root, "page.html"), "utf8");
+  const conflict = await executeTool("edit_file", { path: "page.html", start_line: 3, end_line: 3, new_text: "bad", expected_hash: before.sha256 }, ctx);
+  assert.equal(conflict.result.code, "html_version_required"); assert.equal(conflict.result.versionCreated, false);
+  assert.equal(conflict.result.originalPreserved, true); assert.equal(conflict.result.suggestedPath, "page-v2.html");
+  assert.equal(readFileSync(join(root, "page.html"), "utf8"), preserved);
+  assert.throws(() => readFileSync(join(root, "page-v2.html")), { code: "ENOENT" });
   await assert.rejects(executeTool("edit_file", { path: "page.html", start_line: 3, end_line: 3, new_text: "bad" }, ctx), /require/);
 });
 

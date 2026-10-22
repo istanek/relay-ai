@@ -10,7 +10,7 @@ preview; an older exported runtime will not acquire these changes automatically.
 
 1. In Spark, Einstein and another bot, choose **Screenshot**, select a harmless
    window and send the attachment. Check the preview and the bot's description.
-2. Choose **Share screen** for Notepad or a terminal showing test logs. Ask what
+2. Choose **More options > Share screen** for Notepad or a terminal showing test logs. Ask what
    is visible, change the contents, and ask again. The bot should read a fresh
    frame. Cancelling the picker must not start sharing.
    **Allow window control** / **Stop control** should sit beside **Stop sharing**,
@@ -97,7 +97,7 @@ preview; an older exported runtime will not acquire these changes automatically.
     Restore Chrome within five minutes and use Alt+Tab to return to Relay. Viewing
     resumes on a fresh frame; control stays off until explicitly enabled.
     If Windows ends the stream entirely, expect a message explaining to restore
-    the window and choose **Share screen** again. Stop sharing while paused and
+    the window and choose **More options > Share screen** again. Stop sharing while paused and
     restore Chrome: sharing must not restart. Repeat in Fixer. A window merely
     covered by Relay should continue sharing; minimize and Alt+Tab are different.
 14. Leave a restored shared Chrome or Notepad window completely unchanged for
@@ -168,12 +168,17 @@ that the user's Chrome page scrolled; that remains an interactive check above.
 
 ## Chrome tab extension checks
 
-These checks cover one-time **Pair Chrome browser**, independently of the native **Share
-screen** path above. Install the matching extension using
+These checks cover one-time **Chrome > Pair Chrome browser**, independently of
+the native **More options > Share screen** path above. Install the matching extension using
 [CHROME-TAB-CONTROL.md](CHROME-TAB-CONTROL.md). Use an image-capable model, a
 harmless test page and dummy form values; a freshly exported Fixer is required.
 
-1. Download the extension ZIP from this preview, extract it and load its folder
+1. The composer shows **Chrome** directly; **Share screen** is hidden until
+   **More options** is expanded. Open Chrome and check that no native source-list,
+   selection or capture request is made, including after returning focus to the
+   app. Browser setup works before choosing a model. Check the same controls in
+   portable Fixer after unlocking it, keyboard navigation and narrow windows.
+   Download the extension ZIP from this preview, extract it and load its folder
    using Chrome's **Load unpacked**. Generate a code with **Pair Chrome browser**.
    Leave `chrome://extensions` active, open the popup and choose **Pair browser**.
    Pairing must succeed without tab lookup, debugger attachment or a screenshot.
@@ -229,7 +234,7 @@ harmless test page and dummy form values; a freshly exported Fixer is required.
    in the new chat and confirm a late response from the previous connection cannot
    replace its preview or execute pending input.
    Pairing should survive an app restart. With the automatic-reading option
-   enabled, ask “Summarize this page” without opening Share screen or the extension.
+   enabled, ask “Summarize this page” without opening Chrome controls or the extension.
    The correct active tab should connect read-only. Startup alone must not share.
 10. Repeat pairing, the two consecutive form actions, rejection/revocation and
     navigation in a freshly exported standalone Fixer. Keep Fixer in front while

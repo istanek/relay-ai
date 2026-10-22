@@ -5,7 +5,7 @@ import { taskBudgetLabels } from "@/lib/reviewPresentation";
 import type { JevUsageSummary } from "@/lib/jevUsageTypes";
 import JevUsageView from "./JevUsageView";
 
-type State = { task: { taskId: string; attempt: number; attemptState: string; ownerBotName: string; state: string; roundsUsed: number; roundLimit: number; roundsRemaining: number; contractVersion: number } | null;
+type State = { task: { taskId: string; attempt: number; attemptState: string; ownerBotName: string; state: string; roundsUsed: number; roundLimit: number; roundsRemaining: number | null; contractVersion: number } | null;
   attempts: { run_id: string; state: string; parent_run_id: string | null }[]; jevUsage?: JevUsageSummary };
 
 /** The application shows measured task state; this is not an extra model agent. */
@@ -30,7 +30,7 @@ export default function TaskOversight({ run, initialUsage }: { run: AgentRun; in
   const usage = state?.jevUsage ?? initialUsage;
   return <>{task && labels && <div className="sp-receipt-contract" aria-label="Live task oversight">
     <strong>Task oversight · {task.ownerBotName}</strong>
-    <p>Task: {labels.task} · {task.roundsUsed} / {task.roundLimit} shared model requests</p>
+    <p>Task: {labels.task} · {task.roundsUsed}{task.roundLimit === 0 ? " shared model requests · no fixed limit" : ` / ${task.roundLimit} shared model requests`}</p>
     <p>Attempt {task.attempt}: {labels.attempt}</p>
     {workers.length > 0 && <p>{workers.filter(worker => worker.state === "running").length} consultations running · {workers.filter(worker => worker.state === "completed").length} returned · {workers.length} total</p>}
     <small>{labels.continuation}</small>

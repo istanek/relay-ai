@@ -9,7 +9,9 @@ import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts"
 import { executeTool } from "../lib/tools.ts";
 import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
 import { GET, POST } from "../app/api/tool-approvals/route.ts";
-import { POST as saveSettings } from "../app/api/agent-settings/route.ts";
+import { POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";
+import { withSettingsRevision } from "./settings-request.mjs";
+const saveSettings = async request => settingsRoutePost(await withSettingsRevision(request));
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {

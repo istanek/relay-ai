@@ -8,6 +8,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { createCanvas } from "@napi-rs/canvas";
 import { buildDirectory, fakeProvider, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
+import { activeBot, configureBot, selectBot } from "./bot-menu-driver.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 const c = createCanvas(768, 512), ctx = c.getContext("2d"); ctx.fillStyle = "#7b55b7"; ctx.fillRect(0, 0, 768, 512); ctx.fillStyle = "#f8d56c"; ctx.beginPath(); ctx.arc(384, 256, 110, 0, 2 * Math.PI); ctx.fill();
@@ -44,9 +45,10 @@ try {
     });
   }, exportPath);
   async function capture(name) { await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(); }); await page.waitForTimeout(250); const value = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64")); writeFileSync(join(output, name), Buffer.from(value, "base64")); }
-  const botTab = page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: "Forge", exact: true });
-  await botTab.click(); await page.getByRole("button", { name: "Configure Forge", exact: true }).click();
+  const botTab = activeBot(page, "Forge");
+  await selectBot(page, "Forge"); await configureBot(page, "Forge");
   const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true });
+  await dialog.getByRole("button", { name: "Change avatar", exact: true }).click();
   await dialog.getByLabel("Icon description", { exact: true }).fill("A purple bot with a gold circular face"); await dialog.getByRole("button", { name: "Generate icon", exact: true }).click();
   await dialog.getByRole("button", { name: "Use this icon", exact: true }).waitFor(); assert.equal((await api("/api/bots")).bots.find(b => b.id === "coder").avatarImage, undefined);
   await dialog.locator(".sp-icon-proposal").scrollIntoViewIfNeeded(); await capture("icon-preview.png");
@@ -82,10 +84,11 @@ try {
   console.log("Compatibility mappings and confirmed import passed.");
   const after = (await api("/api/bots")).bots, copied = after.find(b => b.name === "Portable Forge"); assert.equal(after.length, 8); assert.equal(copied.avatarImage, savedIcon); assert.notEqual(copied.id, "coder");
   const jobs = (await api("/api/tasks")).tasks; assert.equal(jobs.length, 2); const imported = jobs.find(t => t.bot_id === copied.id); assert.equal(imported.enabled, 0); assert.equal(imported.workspace, temp.path); assert.equal(imported.model, "test-model"); assert.equal(imported.cron, "0 9 * * 1-5");
-  await page.getByRole("button", { name: "Done", exact: true }).click(); const copiedTab = page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: "Portable Forge", exact: true });
-  await copiedTab.click(); await page.getByRole("button", { name: "Configure Portable Forge", exact: true }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await selectBot(page, "Portable Forge"); await configureBot(page, "Portable Forge");
+  await dialog.getByRole("button", { name: "Change avatar", exact: true }).click();
   await dialog.getByRole("button", { name: "Use emoji instead", exact: true }).click(); await dialog.getByRole("button", { name: "Cancel", exact: true }).click(); assert.equal((await api("/api/bots")).bots.find(b => b.id === copied.id).avatarImage, savedIcon);
-  await api("/api/ui-preferences", { theme: "dark" }, "PATCH"); await page.reload(); await copiedTab.click(); await page.getByRole("button", { name: "Configure Portable Forge", exact: true }).click(); await capture("icon-settings-dark.png");
+  await api("/api/ui-preferences", { theme: "dark" }, "PATCH"); await page.reload(); await selectBot(page, "Portable Forge"); await configureBot(page, "Portable Forge"); await dialog.getByRole("button", { name: "Change avatar", exact: true }).click(); await capture("icon-settings-dark.png");
   assert.deepEqual(errors, []); assert.equal(generations, 2);
   console.log("PASS: icon preview/discard/explicit selection/save/reload/cancel, 96px storage and existing avatar layout; export download, compatibility errors, mappings invalidate approval, explicit import, paused schedules and embedded icon portability. Mock services and isolated storage only.");
 } catch (error) {

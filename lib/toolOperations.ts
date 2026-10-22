@@ -2,10 +2,16 @@ import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { sep } from "node:path";
 import { BACKGROUND_OPERATION, db, getConversation, getRun } from "./db";
-import { ActionNotStarted } from "./failures";
+import { ActionNotStarted, NO_ACCEPTANCE_CHECKS } from "./failures";
+import { imageGenerationFailure } from "./imageGenerationError";
 import { boundedNumber } from "./limits";
 import { log } from "./log";
 import { ensureWorkspace } from "./workspace";
+import { settledCancelledImageOperations } from "./cancelledImageOperations";
+import { assertRunMayAct } from "./runLifecycle";
+import { taskTransaction } from "./taskSchema";
+import { operationEffects } from "./operationEffects";
+import { runOwnerAlive } from "./processOwner";
 
 /** Durable exclusion is deliberately conservative after an uncertain side effect.
  * This coordinates this application's writers; a shell is not an OS sandbox. */
@@ -18,6 +24,10 @@ function schema() {
     input_hash TEXT NOT NULL, state TEXT NOT NULL, started INTEGER NOT NULL,
     ended INTEGER, detail TEXT NOT NULL DEFAULT '');
     CREATE INDEX IF NOT EXISTS operations_run ON tool_operations(run_id, state);`);
+  const columns = new Set((store.prepare("PRAGMA table_info(tool_operations)").all() as { name: string }[]).map(row => row.name));
+  if (!columns.has("dispatch_state")) store.exec("ALTER TABLE tool_operations ADD COLUMN dispatch_state TEXT NOT NULL DEFAULT ''");
+  if (!columns.has("local_settled")) store.exec("ALTER TABLE tool_operations ADD COLUMN local_settled INTEGER NOT NULL DEFAULT 0");
+  if (!columns.has("local_write_started")) store.exec("ALTER TABLE tool_operations ADD COLUMN local_write_started INTEGER NOT NULL DEFAULT 0");
   return store;
 }
 
@@ -25,9 +35,43 @@ function schema() {
  * abandoned owner. Dead PIDs, missing runs and elapsed time alone never are. */
 export function recoverWorkspaceWriters() {
   const store = schema();
+  recoverRejectedVerifications(store);
+  recoverCancelledImages(store);
   return store.prepare(`DELETE FROM workspace_write_owners
     WHERE EXISTS (SELECT 1 FROM runs WHERE runs.id=workspace_write_owners.run_id AND runs.status<>'running')
     AND NOT EXISTS (SELECT 1 FROM tool_operations WHERE tool_operations.run_id=workspace_write_owners.run_id AND tool_operations.state IN ('executing','outcome_unknown'))`).run().changes;
+}
+
+const REMOTE_IMAGE_UNKNOWN = "Image generation stopped locally; no further workspace write can occur. The provider may still finish or charge for the request. It was not retried.";
+
+function recoverCancelledImages(store: ReturnType<typeof schema>) {
+  const candidates = store.prepare("SELECT id FROM tool_operations WHERE tool='generate_image' AND state='outcome_unknown' AND ended IS NOT NULL").all() as { id: string }[];
+  for (const { id } of candidates) {
+    if (!settledCancelledImageOperations(store, [id])) continue;
+    store.prepare("UPDATE tool_operations SET state='remote_outcome_unknown',detail=? WHERE id=? AND state='outcome_unknown'").run(REMOTE_IMAGE_UNKNOWN, id);
+  }
+}
+
+/** Older versions recorded this precondition as an uncertain effect. Only repair
+ * a terminal owner with one unambiguous operation/result pair proving that no
+ * check started. Generic errors, missing evidence and live operations stay held. */
+function recoverRejectedVerifications(store: ReturnType<typeof schema>) {
+  const candidates = store.prepare(`SELECT o.id,o.run_id,o.started,o.ended FROM tool_operations o
+    JOIN runs r ON r.id=o.run_id JOIN workspace_write_owners w ON w.run_id=o.run_id
+    WHERE r.status<>'running' AND o.tool='verify_task' AND o.state='outcome_unknown' AND o.ended IS NOT NULL
+    AND (SELECT count(*) FROM tool_operations other WHERE other.run_id=o.run_id AND other.tool='verify_task')=1
+    AND (SELECT count(*) FROM messages m WHERE m.run_id=o.run_id AND m.role='tool' AND m.name='verify_task')=1`)
+    .all() as { id: string; run_id: string; started: number; ended: number }[];
+  for (const operation of candidates) {
+    const message = store.prepare("SELECT state,content,detail,created FROM messages WHERE run_id=? AND role='tool' AND name='verify_task'").get(operation.run_id) as { state: string; content: string; detail: string; created: number };
+    if (message.state !== "error" || message.created < operation.ended || operation.ended < operation.started || message.detail !== NO_ACCEPTANCE_CHECKS) continue;
+    let result: { error?: unknown; cancelled?: unknown };
+    try { result = JSON.parse(message.content); } catch { continue; }
+    if (result?.error !== NO_ACCEPTANCE_CHECKS || result.cancelled === true) continue;
+    store.prepare("UPDATE tool_operations SET state='failed',detail=? WHERE id=? AND state='outcome_unknown'")
+      .run("Recovered a recorded preflight refusal: no acceptance checks were defined and no check or command was started. Original tool error is preserved.", operation.id);
+    log("info", "workspace.preflight_recovered", { runId: operation.run_id, operationId: operation.id });
+  }
 }
 
 function canonical(root: string) {
@@ -60,7 +104,7 @@ export function acquireWorkspaceWriter(runId: string, root: string) {
     const owners = store.prepare("SELECT scope,run_id FROM workspace_write_owners").all() as { scope: string; run_id: string }[];
     const conflict = owners.find(owner => owner.run_id !== runId && overlaps(owner.scope, scope));
     if (conflict) throw busy(conflict.run_id, runId);
-    if (getRun(runId)?.status !== "running") throw new Error("A workspace action requires an active run.");
+    assertRunMayAct(store, runId);
     store.prepare("INSERT OR IGNORE INTO workspace_write_owners VALUES (?,?,?)").run(scope, runId, Date.now());
     store.exec("RELEASE workspace_writer");
     return scope;
@@ -98,12 +142,12 @@ const pause = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, 
  * another chat repeated the same write until the identical-calls guard ended its run (2026-09-25). `until`
  * shortens the wait so the run keeps the time it needs for its closing answer.
  */
-export async function waitForWorkspaceWriter(runId: string, root: string, signal?: AbortSignal, progress?: (detail: string) => void, until?: number): Promise<string> {
+export async function waitForWorkspaceWriter(runId: string, root: string, signal?: AbortSignal, progress?: (detail: string) => void, until?: number, admit?: () => string): Promise<string> {
   const started = Date.now();
   const limit = Math.min(boundedNumber(process.env.AGENT_WRITER_WAIT_MS, 60_000, 0, 600_000), until === undefined ? Infinity : Math.max(0, until - started));
   for (;;) {
     signal?.throwIfAborted();
-    try { return acquireWorkspaceWriter(runId, root); }
+    try { return admit ? admit() : acquireWorkspaceWriter(runId, root); }
     catch (error) {
       if (!(error instanceof WorkspaceBusyError) || !error.waitable) throw error;
       const waited = Date.now() - started;
@@ -134,13 +178,35 @@ export function releaseWorkspaceWriter(runId: string) {
  */
 export function releaseReviewedOperations(runId: string) {
   const store = schema();
+  const run = getRun(runId);
+  if (!run) throw new Error("No such run.");
+  if (run.status === "running") throw new Error("Stop the running agent and wait for it to finish before reviewing and releasing its actions.");
+  if (store.prepare("SELECT 1 FROM tool_operations WHERE run_id=? AND state='executing' LIMIT 1").get(runId)) {
+    const owner = store.prepare("SELECT owner_pid,owner_instance,owner_started FROM runs WHERE id=?").get(runId) as { owner_pid: number; owner_instance: string; owner_started: string };
+    const alive = runOwnerAlive(owner);
+    if (alive) throw new Error("An operation is still executing in its owning app. Stop it there and wait for confirmation before releasing this workspace.");
+  }
   const changed = Number(store.prepare(`UPDATE tool_operations SET state='reviewed', ended=COALESCE(ended, ?), detail=?
     WHERE run_id=? AND state IN ('executing','outcome_unknown')`).run(Date.now(), "Released by the user after review; the outcome was never confirmed.", runId).changes);
   if (changed) { releaseWorkspaceWriter(runId); log("info", "workspace.released_by_user", { runId, operations: changed }); }
   return changed;
 }
+
+/** Local UI only: never attach another chat's title or history to model context. */
+export function workspaceBlockers(runId: string) {
+  const run = getRun(runId);
+  if (!run) return [];
+  const store = schema(), scope = canonical(run.workspace);
+  recoverWorkspaceWriters();
+  const owners = store.prepare("SELECT scope,run_id FROM workspace_write_owners").all() as { scope: string; run_id: string }[];
+  return owners.filter(owner => owner.run_id !== runId && overlaps(owner.scope, scope)).map(owner => {
+    const heldRun = getRun(owner.run_id);
+    return { runId: owner.run_id, conversationId: heldRun?.conversation_id ?? null, title: heldRun ? chatName(heldRun.conversation_id).slice(0, 160) : "Unavailable earlier chat",
+      status: heldRun?.status ?? "unknown", operations: operationsForRun(owner.run_id).filter(operation => ["executing", "outcome_unknown"].includes(operation.state)) };
+  });
+}
 export function operationsForRun(runId: string) {
-  return schema().prepare("SELECT id,tool,state,started,ended,detail FROM tool_operations WHERE run_id=? ORDER BY started,id").all(runId) as { id: string; tool: string; state: string; started: number; ended: number | null; detail: string }[];
+  return schema().prepare("SELECT id,tool,state,started,ended,detail,dispatch_state,local_settled,local_write_started FROM tool_operations WHERE run_id=? ORDER BY started,id").all(runId) as { id: string; tool: string; state: string; started: number; ended: number | null; detail: string; dispatch_state: string; local_settled: number; local_write_started: number }[];
 }
 
 /** An action that outlived its tool call (a background process) settles its operation when it has ended. */
@@ -153,16 +219,27 @@ const actions = new Set(["write_file", "edit_file", "generate_image", "run_comma
 /** `holdOperation`: the action keeps running after this call returns (a background process). Its operation stays
  * executing, so the run keeps the writer and an identical action is not replayed, until settleOperation. */
 export async function runToolOperation<T extends { result: unknown; holdOperation?: (id: string) => void }>(name: string, args: Record<string, unknown>, runId: string | undefined, root: string, perform: () => Promise<T>,
-  wait: { signal?: AbortSignal; progress?: (detail: string) => void; until?: number } = {}): Promise<T> {
+  wait: { signal?: AbortSignal; progress?: (detail: string) => void; until?: number; admit?: () => void } = {}): Promise<T> {
   if (!actions.has(name) || !runId) return perform();
-  const scope = await waitForWorkspaceWriter(runId, root, wait.signal, wait.progress, wait.until);
   const store = schema(), id = randomUUID();
   // Arguments can contain private data: persist a fingerprint, never a second raw copy.
   const inputHash = createHash("sha256").update(JSON.stringify({ name, args })).digest("hex");
-  const uncertain = store.prepare("SELECT id FROM tool_operations WHERE scope=? AND tool=? AND input_hash=? AND state IN ('executing','outcome_unknown') LIMIT 1").get(scope, name, inputHash);
-  if (uncertain) throw new Error("The same operation has an unknown outcome. Inspect the original result; automatic replay is blocked.");
-  store.prepare("INSERT INTO tool_operations(id,run_id,scope,tool,input_hash,state,started) VALUES (?,?,?,?,?,'executing',?)").run(id, runId, scope, name, inputHash, Date.now());
+  await waitForWorkspaceWriter(runId, root, wait.signal, wait.progress, wait.until, () => taskTransaction(store, () => {
+    wait.signal?.throwIfAborted();
+    assertRunMayAct(store, runId);
+    const scope = acquireWorkspaceWriter(runId, root);
+    const prior = store.prepare("SELECT run_id,state,ended FROM tool_operations WHERE scope=? AND tool=? AND input_hash=? AND state IN ('executing','outcome_unknown','remote_outcome_unknown')").all(scope, name, inputHash) as { run_id: string; state: string; ended: number | null }[];
+    const uncertain = prior.some(operation => operation.state !== "remote_outcome_unknown" || !explicitImageRetry(store, runId, operation));
+    if (uncertain) throw new Error("The same operation has an unknown outcome. Inspect the original result; automatic replay is blocked.");
+    wait.admit?.();
+    store.prepare("INSERT INTO tool_operations(id,run_id,scope,tool,input_hash,state,started) VALUES (?,?,?,?,?,'executing',?)").run(id, runId, scope, name, inputHash, Date.now());
+    return scope;
+  }));
+  let invoked = false;
   try {
+    wait.signal?.throwIfAborted();
+    assertRunMayAct(store, runId);
+    invoked = true;
     const outcome = await perform();
     if (outcome.holdOperation) {
       // The marker and pid let lib/db.ts settle the operation after the app that ran the process died.
@@ -173,14 +250,59 @@ export async function runToolOperation<T extends { result: unknown; holdOperatio
     }
     const value = outcome.result as { terminationError?: string; error?: string; verification?: { terminationError?: string }; results?: { evidence?: { terminationError?: string } }[] } | null;
     const unknown = Boolean(value?.terminationError || value?.verification?.terminationError || (name === "verify_task" && value?.results?.some(check => check.evidence?.terminationError)));
-    store.prepare("UPDATE tool_operations SET state=?,ended=?,detail=? WHERE id=?").run(unknown ? "outcome_unknown" : "completed", Date.now(), unknown ? "Process termination was not confirmed; writer ownership retained." : "Action returned; consult its recorded result for success or failure.", id);
+    store.prepare("UPDATE tool_operations SET state=?,ended=?,detail=?,local_settled=? WHERE id=?").run(unknown ? "outcome_unknown" : "completed", Date.now(), unknown ? "Process termination was not confirmed; writer ownership retained." : "Action returned; consult its recorded result for success or failure.", unknown ? 0 : 1, id);
     return outcome;
   } catch (error) {
     // File primitives perform bounded atomic local actions; their errors are definitive, and so is an action that failed
     // before it started anything. Network/shell failures may occur after dispatch and must not be replayed blindly.
-    const before = error instanceof ActionNotStarted, definitive = before || name === "write_file" || name === "edit_file";
-    store.prepare("UPDATE tool_operations SET state=?,ended=?,detail=? WHERE id=?").run(definitive ? "failed" : "outcome_unknown", Date.now(),
-      before ? "Action failed before it started; nothing ran." : definitive ? "Local action failed; read the file before retrying." : "Action interrupted or failed after intent was recorded. Its outcome needs review.", id);
+    const imageFailure = name === "generate_image" ? imageGenerationFailure(error) : null;
+    const effects = name === "generate_image" ? operationEffects(error) : null;
+    if (effects?.localExecutionSettled) {
+      const uncertain = effects.dispatch === "dispatched_unknown" || effects.dispatch === "succeeded";
+      const detail = uncertain ? "Image execution settled locally; no future workspace write can occur. The remote request may have completed or been charged; automatic replay is blocked."
+        : effects.dispatch === "not_dispatched" ? "Image request was not dispatched; no provider or workspace effect occurred." : "The image service rejected the request; no local image write occurred.";
+      store.prepare("UPDATE tool_operations SET state=?,ended=?,detail=?,dispatch_state=?,local_settled=1,local_write_started=? WHERE id=?")
+        .run(uncertain ? "remote_outcome_unknown" : "failed", Date.now(), detail, effects.dispatch, effects.localWriteStarted ? 1 : 0, id);
+      throw error;
+    }
+    const locallyStoppedImage = imageFailure?.code === "cancelled" && ["dispatch", "reading_response", "downloading", "decoding"].includes(imageFailure.stage);
+    const before = !invoked || error instanceof ActionNotStarted || imageFailure?.stage === "configuration",
+      definitive = before || name === "write_file" || name === "edit_file";
+    store.prepare("UPDATE tool_operations SET state=?,ended=?,detail=?,local_settled=? WHERE id=?").run(locallyStoppedImage ? "remote_outcome_unknown" : definitive ? "failed" : "outcome_unknown", Date.now(),
+      locallyStoppedImage ? REMOTE_IMAGE_UNKNOWN : before ? "Action failed before it started; nothing ran." : definitive ? "Local action failed; read the file before retrying." : "Action interrupted or failed after intent was recorded. Its outcome needs review.", definitive || locallyStoppedImage ? 1 : 0, id);
     throw error;
   }
+}
+
+/** Only a later explicit chat request may retry a remotely uncertain image.
+ * A specialist may act for that new request, but creating another worker under
+ * the original root is not user authorization. Scheduler/worker prompts alone
+ * never grant a retry. All ancestry is server-owned and bounded. */
+function explicitImageRetry(store: ReturnType<typeof schema>, runId: string, prior: { run_id: string; ended: number | null }) {
+  if (prior.run_id === runId || prior.ended === null) return false;
+  const previous = getRun(prior.run_id);
+  if (!previous || previous.status === "running" || previous.ended === null) return false;
+  const root = imageRequestRoot(store, runId, true), previousRoot = imageRequestRoot(store, prior.run_id, false);
+  if (!root || !previousRoot || root.id === previousRoot.id || root.started < prior.ended) return false;
+  return Boolean(store.prepare(`SELECT 1 FROM messages WHERE run_id=? AND role='user' AND created>=?
+    AND conversation_id=(SELECT conversation_id FROM runs WHERE id=?)
+    AND NOT EXISTS (SELECT 1 FROM scheduled_task_runs WHERE run_id=?)
+    AND NOT EXISTS (SELECT 1 FROM delegated_runs WHERE run_id=?) LIMIT 1`).get(root.id, root.started, root.id, root.id, root.id));
+}
+
+function imageRequestRoot(store: ReturnType<typeof schema>, runId: string, active: boolean): { id: string; started: number } | null {
+  const visited = new Set<string>();
+  for (let depth = 0; depth < 32; depth++) {
+    if (visited.has(runId)) return null;
+    visited.add(runId);
+    const row = store.prepare(`SELECT r.id,r.started,r.status,a.run_id AS bound,a.parent_run_id AS task_parent,d.parent_run_id AS delegated_parent
+      FROM runs r LEFT JOIN task_attempts a ON a.run_id=r.id LEFT JOIN delegated_runs d ON d.run_id=r.id WHERE r.id=?`).get(runId) as {
+        id: string; started: number; status: string; bound: string | null; task_parent: string | null; delegated_parent: string | null;
+      } | undefined;
+    if (!row || (active && (row.status !== "running" || !row.bound)) || (row.task_parent && row.delegated_parent && row.task_parent !== row.delegated_parent)) return null;
+    const parent = row.task_parent || row.delegated_parent;
+    if (!parent) return { id: row.id, started: row.started };
+    runId = parent;
+  }
+  return null;
 }

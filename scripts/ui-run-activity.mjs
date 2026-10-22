@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import sharp from "sharp";
 import { desktopApiFetch } from "./desktop-api.mjs";
 import { appWindow, buildDirectory, launchFolder } from "../tests/helpers.mjs";
+import { selectBot } from "./bot-menu-driver.mjs";
 
 // Actual main.js, database, HTTP and renderer. Only the saved conversation data
 // is synthetic; no route/provider stubs, model calls or private history copies.
@@ -88,7 +89,7 @@ try {
     await page.reload();
     // A handed-over conversation belongs to the recipient and the sidebar lists the active bot's chats, so
     // the user picks that bot first - which is where the app already is when the handoff happens live.
-    if (bot) await page.getByRole("button", { name: bot.name, exact: true }).first().click();
+    if (bot) await selectBot(page, bot.name);
     await page.locator(`[data-conversation-id="${conversation.id}"] > button`).click();
     await page.locator(".sp-turn").waitFor();
   };

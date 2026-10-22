@@ -63,16 +63,32 @@ const sums = readFileSync(join(distDir, "SHA256SUMS.txt"), "utf8");
 for (const file of files.filter(f => f.endsWith(".exe"))) if (!sums.includes(`${sha256(file)}  ${file.split(/[\\/]/).pop()}`)) { console.error(`SHA256SUMS.txt does not list the current ${file}`); process.exit(2); }
 
 const fill = spawnSync("git", ["credential", "fill"], { cwd: root, input: `protocol=https\nhost=${host}\n\n`, encoding: "utf8" });
-const token = Object.fromEntries(fill.stdout.split(/\r?\n/).filter(Boolean).map(line => line.split(/=(.*)/s).slice(0, 2))).password;
+const credential = Object.fromEntries(fill.stdout.split(/\r?\n/).filter(Boolean).map(line => line.split(/=(.*)/s).slice(0, 2)));
+const token = credential.password;
 if (!token) { console.error(`No stored Git credential for ${host}.`); process.exit(2); }
-const headers = { "PRIVATE-TOKEN": token };
+// Git credential helpers may store a PAT, an OAuth token or a username/password
+// accepted by the enterprise gateway. Resolve the scheme with a read-only request
+// before any upload; never print credentials or forward them through redirects.
+let headers, project;
+const candidates = [{ "PRIVATE-TOKEN": token }, { Authorization: `Bearer ${token}` },
+  ...(credential.username ? [{ Authorization: `Basic ${Buffer.from(`${credential.username}:${token}`).toString("base64")}` }] : [])];
+for (const candidate of candidates) {
+  const response = await fetch(api, { headers: candidate, redirect: "error", signal: AbortSignal.timeout(30000) });
+  if (response.status === 401) continue;
+  if (!response.ok) throw new Error(`GitLab project access failed (${response.status}).`);
+  project = await response.json();
+  if (project.path_with_namespace !== projectPath || !Number.isInteger(project.id)) throw new Error("GitLab returned an unexpected project.");
+  headers = candidate; break;
+}
+if (!headers) throw new Error(`Stored Git credentials could not authenticate the GitLab API at ${host}.`);
 const call = async (path, init = {}) => {
-  const response = await fetch(`${api}${path}`, { ...init, headers: { ...headers, ...(init.headers ?? {}) } });
+  const response = await fetch(`${api}${path}`, { ...init, redirect: "error", headers: { ...headers, ...(init.headers ?? {}) } });
   const text = await response.text();
   let body; try { body = JSON.parse(text); } catch { body = text; }
-  if (!response.ok) throw new Error(`${init.method ?? "GET"} ${path} -> ${response.status}: ${typeof body === "string" ? body.slice(0, 300) : JSON.stringify(body).slice(0, 300)}`);
+  if (!response.ok) throw Object.assign(new Error(`${init.method ?? "GET"} ${path} -> ${response.status}: ${typeof body === "string" ? body.slice(0, 300) : JSON.stringify(body).slice(0, 300)}`), { status: response.status });
   return body;
 };
+const missingOnly = error => { if (error.status === 404) return null; throw error; };
 
 /**
  * Large files go through node:https, streamed and without the 300-second
@@ -93,9 +109,8 @@ const stream = (method, path, file) => new Promise((accept, reject) => {
   if (file) createReadStream(file).pipe(req); else req.end();
 });
 
-const project = await call("");
 console.log(`Project ${project.path_with_namespace} (id ${project.id}), tag ${tag}, ${files.length} files, notes ${notesPath}${dry ? " [dry run]" : ""}`);
-const tags = await call(`/repository/tags/${encodeURIComponent(tag)}`).catch(() => null);
+const tags = await call(`/repository/tags/${encodeURIComponent(tag)}`).catch(missingOnly);
 if (!tags) { console.error(`Tag ${tag} is not on the remote yet. Push it first.`); process.exit(2); }
 // The installers name the commit they were built from (scripts/release-stamp.mjs); it has to be the tag's. Builds
 // from before the stamp name none, and only a warning can be given for those.
@@ -104,15 +119,15 @@ const built = releaseCommit(payloads);
 if (built && built !== tags.commit?.id) { console.error(`These installers were built from ${built}, but ${tag} is ${tags.commit?.id}. Publish the build of the tagged commit.`); process.exit(2); }
 if (payloads.some(payload => payload.dirty)) { console.error(`These installers were built with uncommitted changes; a release is a commit.`); process.exit(2); }
 if (!built) console.warn(`The manifests do not say which commit they were built from; nothing ties these installers to ${tag}.`);
-const existing = await call(`/releases/${encodeURIComponent(tag)}`).catch(() => null);
+const existing = await call(`/releases/${encodeURIComponent(tag)}`).catch(missingOnly);
 if (existing && !replace) { console.error(`Release ${tag} already exists (${existing.assets?.links?.length ?? 0} links). Releases are immutable here; bump the version instead, or pass --replace to overwrite this one deliberately.`); process.exit(2); }
 if (existing) console.log(`Replacing the published ${tag} (${existing.assets?.links?.length ?? 0} links): stored files are overwritten and whoever downloaded the old build has different bytes under the same version.`);
 if (!existing && replace) { console.error(`Release ${tag} does not exist, so there is nothing to replace. Publish it without --replace.`); process.exit(2); }
 
 // A file already stored under this version with the same content is not uploaded again (a retried publish resumes).
 const stored = new Map();
-for (const item of await call(`/packages?package_name=sparkai&package_version=${encodeURIComponent(version)}`).catch(() => [])) {
-  for (const entry of await call(`/packages/${item.id}/package_files`).catch(() => [])) stored.set(entry.file_name, entry);
+for (const item of await call(`/packages?package_name=sparkai&package_version=${encodeURIComponent(version)}`)) {
+  for (const entry of await call(`/packages/${item.id}/package_files`)) stored.set(entry.file_name, entry);
 }
 const links = [];
 for (const file of files) {
@@ -122,6 +137,7 @@ for (const file of files) {
   if (!dry) {
     const previous = stored.get(name);
     const present = previous && previous.size === bytes && (!previous.file_sha256 || previous.file_sha256 === digest);
+    if (previous && !present && !replace) throw new Error(`Stored ${name} differs from this build. Refusing to overwrite an existing version.`);
     // GitLab computes file_sha256 from the bytes it stored; a match is the same proof as downloading the file again, without the second transfer.
     if (present && previous.file_sha256 === digest) { console.log(`  verified ${name} (already stored; GitLab SHA-256 matches)`); links.push({ name, url: `https://${host}/api/v4/projects/${project.id}${packagePath}`, link_type: name.endsWith(".exe") ? "package" : "other" }); continue; }
     if (!present) await stream("PUT", packagePath, file);
@@ -131,6 +147,9 @@ for (const file of files) {
   }
   links.push({ name, url: `https://${host}/api/v4/projects/${project.id}${packagePath}`, link_type: name.endsWith(".exe") ? "package" : "other" });
 }
+// Keep the install/setup README accessible from the release's assets, pinned
+// to the same immutable tag as the installers instead of a moving branch.
+links.push({ name: "README.md", url: `https://${host}/${project.path_with_namespace}/-/raw/${encodeURIComponent(tag)}/README.md`, link_type: "other" });
 const description = readFileSync(notesPath, "utf8");
 if (dry) { console.log(`would ${existing ? "update" : "create"} release ${tag} "Relay AI ${version}" with ${links.length} links`); process.exit(0); }
 // A replaced release keeps its links: their URLs are the package paths just overwritten, so they

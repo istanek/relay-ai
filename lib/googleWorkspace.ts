@@ -1,6 +1,8 @@
+import { settingsDigest, requireSettingsRevision } from "./settingsConcurrency";
+import { taskTransaction } from "./taskSchema";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { dbPath, getSetting, setSetting } from "./db";
+import { db, dbPath, getSetting, setSetting } from "./db";
 import { deleteGoogleCredential, googleSecureStorageAvailable, hasGoogleCredential, readGoogleCredential, writeGoogleCredential } from "./googleCredentialStore";
 import { GOOGLE_SERVICE_SCOPES, type GoogleAccount, type GoogleAccountAccess, type GoogleAuthorizationRequest, type GoogleAuthorizationStatus, type GoogleGrant, type GoogleService, type GoogleWorkspaceSummary } from "./googleWorkspaceTypes";
 
@@ -21,6 +23,7 @@ type Flow = {
   clientId: string;
   clientSecret: string;
   accountId?: string;
+  accessRevision: string;
   services: GoogleService[];
   grants: GoogleGrant[];
   server: Server;
@@ -94,9 +97,17 @@ function scopeGranted(account: GoogleAccount, service: GoogleService): boolean {
   return GOOGLE_SERVICE_SCOPES[service].every(scope => account.grantedScopes.includes(scope));
 }
 
+/** Access changes invalidate editors; ordinary token refresh/status timestamps do not. */
+export function googleAccessRevision(): string {
+  const value = settings();
+  return settingsDigest({ clientId: value.clientId, clientCredential: getSetting(`${SETTINGS_KEY}.credential.client`),
+    accounts: value.accounts.map(({ id, subject, grantedScopes, enabledServices, grants, calendarIds }) => ({ id, subject, grantedScopes, enabledServices, grants, calendarIds })) });
+}
+
 export function getGoogleWorkspaceSummary(): GoogleWorkspaceSummary {
   const value = settings();
   return {
+    revision: googleAccessRevision(),
     configuration: { clientId: value.clientId, clientSecretConfigured: hasGoogleCredential("client"), secureStorageAvailable: googleSecureStorageAvailable() },
     accounts: value.accounts,
     authorization: runtime().authorization ? { ...runtime().authorization! } : null,
@@ -111,9 +122,11 @@ export function saveGoogleOAuthClient(input: { clientId: string; clientSecret?: 
   const value = settings(), state = runtime(), clientId = input.clientId.trim();
   if (state.flow || state.revoking) throw new Error("Finish or cancel the current Google account operation first.");
   if (value.accounts.length && (clientId !== value.clientId || input.clientSecret?.trim() || input.removeClientSecret)) throw new Error("Disconnect the Google account before changing OAuth client credentials.");
-  if (input.clientSecret?.trim()) writeGoogleCredential("client", { secret: input.clientSecret.trim() });
-  else if (input.removeClientSecret || clientId !== value.clientId) deleteGoogleCredential("client");
-  saveSettings({ ...value, clientId });
+  taskTransaction(db(), () => {
+    if (input.clientSecret?.trim()) writeGoogleCredential("client", { secret: input.clientSecret.trim() });
+    else if (input.removeClientSecret || clientId !== value.clientId) deleteGoogleCredential("client");
+    saveSettings({ ...value, clientId });
+  });
   return getGoogleWorkspaceSummary();
 }
 
@@ -231,8 +244,11 @@ async function exchangeCode(state: Runtime, flow: Flow, code: string, redirectUr
   };
   activeFlow(state, flow);
   // Synchronous encrypted writes and metadata commit cannot race a disconnect.
-  writeGoogleCredential(id, credentials);
-  saveSettings({ ...value, accounts: [account] });
+  taskTransaction(db(), () => {
+    requireSettingsRevision(flow.accessRevision, googleAccessRevision());
+    writeGoogleCredential(id, credentials);
+    saveSettings({ ...value, accounts: [account] });
+  });
   state.generations.set(id, (state.generations.get(id) ?? 0) + 1);
   for (const controller of state.requests.get(id) ?? []) controller.abort();
 }
@@ -252,7 +268,7 @@ export async function startGoogleAuthorization(input: GoogleAuthorizationRequest
   const clientSecret = readGoogleCredential<{ secret: string }>("client")?.secret ?? "";
   const flow: Flow = {
     public: { id: randomUUID(), status: "pending" }, state: randomBytes(32).toString("base64url"), verifier: randomBytes(48).toString("base64url"),
-    clientId: value.clientId, clientSecret, accountId: input.accountId, services: selectedServices, grants: selectedGrants, server: createServer(), abort: new AbortController(),
+    accessRevision: googleAccessRevision(), clientId: value.clientId, clientSecret, accountId: input.accountId, services: selectedServices, grants: selectedGrants, server: createServer(), abort: new AbortController(),
   };
   state.flow = flow;
   state.authorization = flow.public;

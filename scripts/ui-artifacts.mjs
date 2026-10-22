@@ -7,6 +7,7 @@ import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { buildDirectory, fakeProvider, reply, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
+import sharp from "sharp";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
@@ -16,7 +17,7 @@ let app, server, page, url;
 let releaseImage; const imageGate = new Promise(resolve => { releaseImage = resolve; });
 let releaseCode; const codeGate = new Promise(resolve => { releaseCode = resolve; });
 const markdown = "# Project notes\n\nA **rendered** Markdown artifact.\n\n| Item | Status |\n| --- | --- |\n| Preview | Ready |\n\n<img src=x onerror=\"window.previewExecuted=true\">\n\n```js\nconst n = 42;\n```\n";
-const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMioAAAAASUVORK5CYII=", "base64");
+const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: "#e2a75c" } }).png().toBuffer();
 const provider = await fakeProvider(async (body, response, _count, request) => {
   if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "test-model" }] }));
   if (request.url.endsWith("/images/generations")) { await imageGate; return response.end(JSON.stringify({ data: [{ b64_json: png.toString("base64") }] })); }
@@ -202,8 +203,9 @@ try {
   await approval.getByRole("button", { name: "Approve once" }).click();
   await page.getByRole("region", { name: "Agent activity", exact: true }).getByText("Generating an image", { exact: true }).waitFor();
   await page.locator(".sp-receipt summary").click();
-  await page.locator(".sp-run-steps").getByText("Generating an image", { exact: true }).waitFor();
-  assert.ok(await page.locator(".sp-run-steps li").count() >= 3);
+  const toolHistory = page.getByRole("list", { name: "Tool history", exact: true });
+  await toolHistory.getByText("Generating an image", { exact: true }).waitFor();
+  assert.ok(await toolHistory.locator("li").count() >= 3);
   await shot("run-details-live.png");
   releaseImage();
   await page.getByRole("button", { name: "Review notes.md", exact: true }).waitFor();
@@ -211,6 +213,7 @@ try {
   assert.equal(await panel.locator(".sp-image-preview img").evaluate(img => img.complete && img.naturalWidth > 0), true);
   await input.fill("Unsent artifact draft");
   await page.getByRole("button", { name: "Review notes.md", exact: true }).click();
+  await panel.getByRole("button", { name: "Current file", exact: true }).click();
   await panel.getByRole("heading", { name: "Project notes" }).waitFor();
   await panel.getByRole("button", { name: "Edit file", exact: true }).click();
   const editor = panel.getByRole("textbox", { name: "Edit notes.md", exact: true });
@@ -238,7 +241,7 @@ try {
   // shape again, this reads the path the app reports and checks that the file is really there - which is the promise
   // the status makes, and the only one that survives the layout changing.
   const savedNote = async (where, folder) => {
-    const status = where.getByRole("status").filter({ hasText: `/${folder}/` });
+    const status = where.getByText(new RegExp(`^Saved: .*\/${folder}\/`));
     await status.waitFor();
     const path = (await status.innerText()).replace(/^.*?Saved:\s*/s, "").trim();
     assert.match(path, new RegExp(`^Agents/[^/]+/${folder}/`), path);
@@ -248,7 +251,9 @@ try {
   await panel.getByRole("button", { name: "Export to Obsidian", exact: true }).click();
   await savedNote(panel, "Markdowns");
   await page.getByRole("button", { name: "Export chat", exact: true }).click();
-  await savedNote(page.locator(".sp-topbar"), "Chats");
+  const chatExport = page.locator(".sp-topbar .sp-export-result");
+  await chatExport.getByRole("status").click();
+  await savedNote(chatExport, "Chats");
   const reportButton = page.getByRole("button", { name: "Export report to Obsidian", exact: true });
   if (!await reportButton.isVisible()) await page.locator(".sp-receipt summary").click();
   await reportButton.click(); await savedNote(page.locator(".sp-receipt"), "Reports");
@@ -265,6 +270,7 @@ try {
   assert.equal(opened.file, "index.html"); assert.ok(opened.runId); assert.equal(opened.root, temp.path);
   assert.equal(await input.inputValue(), "Unsent artifact draft");
   await page.getByRole("button", { name: "Review index.html", exact: true }).click();
+  await panel.getByRole("button", { name: "Current file", exact: true }).click();
   await panel.getByRole("button", { name: "Open index.html in default app" }).waitFor();
   await panel.getByRole("button", { name: "Close code review" }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -346,6 +352,7 @@ try {
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
   await settings.getByRole("button", { name: "Done", exact: true }).click();
   await page.getByRole("button", { name: "Review notes.md", exact: true }).click();
+  await panel.getByRole("button", { name: "Current file", exact: true }).click();
   await panel.getByRole("heading", { name: "Project notes" }).waitFor();
   await shot("markdown-preview-dark.png");
   // A finished run keeps what it did under the answer: one line, and the list one click away in place rather than

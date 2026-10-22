@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { closeDb, createConversation, addMessage } from "../lib/db.ts";
 import { ON_DEMAND_NAMES, ON_DEMAND_TOOLS, onDemandToolsFor } from "../lib/onDemandTools.ts";
-import { availableTools } from "../lib/tools.ts";
+import { availableTools, tools } from "../lib/tools.ts";
 import { minimumLocalWindow } from "../lib/localWindowMinimum.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
@@ -94,4 +94,18 @@ test("the floor stays inside a 16k model, with room left for a conversation", as
   assert.equal(floor.fits, 16_384, `the floor needs a ${floor.minimum} window, which is past a 16k model`);
   assert.ok(floor.headroom >= 2_000, `only ${floor.headroom} tokens of a 16k window are left for history`);
   assert.deepEqual([...MODEL_CLASSES], [8192, 16384, 32768, 131072]);
+});
+
+test("catalog breakdown reconciles its combined reservation for every byte-rounding remainder", async () => {
+  const { catalogBreakdown, reservedInputTokens } = await import("../lib/localWindowMinimum.ts");
+  chat("Hello.");
+  const tool = tools.find(tool => tool.function.name === "obs_recall").function, originalDescription = tool.description;
+  try {
+    for (let bytes = 0; bytes < 3; bytes++) {
+      tool.description = originalDescription + " ".repeat(bytes);
+      const floor = catalogBreakdown();
+      assert.equal(floor.reserved, reservedInputTokens());
+      assert.equal(floor.tools + floor.prompt + floor.envelope, floor.reserved);
+    }
+  } finally { tool.description = originalDescription; }
 });

@@ -71,7 +71,7 @@ export function limitNote(limit: number | undefined): string {
 
 /** What the model has been told in this run, by the run block and then by notes. limit: undefined is the head's budget;
  * Infinity at run start means an earlier run's note may state another limit, so the run block states the current one. */
-export type NoteState = { remaining?: number; limit?: number; correction: string; repair?: string; handoffReference: string };
+export type NoteState = { remaining?: number | null; limit?: number; correction: string; repair?: string; handoffReference: string };
 type Fact = Exclude<keyof NoteState, "limit">;
 const FACTS: Fact[] = ["remaining", "correction", "repair", "handoffReference"];
 
@@ -80,7 +80,7 @@ const FACTS: Fact[] = ["remaining", "correction", "repair", "handoffReference"];
 export function runtimeNote(told: NoteState, now: NoteState): { text: string; facts: Partial<NoteState>; silent: Partial<NoteState> } {
   const lines: string[] = [], facts: Partial<NoteState> = {}, silent: Partial<NoteState> = {};
   const tell = (fact: Fact, line: string) => { lines.push(line); Object.assign(facts, { [fact]: now[fact] }); };
-  if (now.remaining !== undefined && now.remaining <= 5 && now.remaining !== told.remaining)
+  if (now.remaining !== undefined && now.remaining !== null && now.remaining <= 5 && now.remaining !== told.remaining)
     tell("remaining", `Model requests left for this task, including this one: ${now.remaining}. The last is kept for the closing answer; consultants share them.`);
   if (now.correction && !told.correction) tell("correction", now.correction);
   if (now.repair && now.repair !== told.repair) tell("repair", now.repair);

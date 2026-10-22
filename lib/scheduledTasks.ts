@@ -11,6 +11,7 @@ import { getBot } from "./bots";
 import { nextCron } from "./cronSchedule";
 import { pinGoogleTaskAccounts, bindGoogleTaskConversation } from "./googleWorkspacePolicy";
 import { describeError, log } from "./log";
+import { expirePendingApprovals } from "./toolApprovals";
 
 export function scheduledTasks(): ScheduledTask[] {
   return db().prepare("SELECT * FROM scheduled_tasks ORDER BY created DESC, id").all() as ScheduledTask[];
@@ -214,6 +215,7 @@ export function tickTasks(now = Date.now()) {
   // ticks where nothing is due, and an app opened once a day keeps a week of its conversations behind it.
   backupDatabaseIfDue(now);
   recoverInterruptedRuns();
+  expirePendingApprovals(now);
   reconcileTasks();
   refreshLocalServer(now);
   refreshEngineBuild(now);

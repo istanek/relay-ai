@@ -72,8 +72,7 @@ try {
   const input = page.getByRole("textbox", { name: "Message", exact: true });
   await input.fill("Create an HTML file.");
   await page.getByRole("button", { name: "Send message" }).click();
-  // Routing (1.0.3) offers a coding specialist for this prompt; the budget check stays with the current bot.
-  await page.getByRole("dialog", { name: "Suggested specialist", exact: true }).getByRole("button", { name: /^Continue with / }).click();
+  // Jev is disabled and the fixture supplies no routing choice; this check exercises the current bot's output budget.
   const notice = page.locator(".sp-run-outcome").first();
   await notice.getByText("Response limit reached", { exact: true }).waitFor();
   assert.ok((await notice.textContent()).includes("Generation per response"));
@@ -100,6 +99,7 @@ try {
   assert.equal(await page.locator(".sp-turn").last().locator(".sp-run-outcome").count(), 0);
   await page.getByRole("button", { name: "Review budget.html", exact: true }).click();
   const review = page.getByRole("complementary", { name: "Code review" });
+  await review.getByRole("button", { name: "Current file", exact: true }).click();
   await review.locator(".sp-review-source").waitFor();
   assert.equal(await review.locator(".sp-review-source").textContent(), source);
   const budgets = provider.requests.filter(body => body.stream).map(body => body.max_tokens);

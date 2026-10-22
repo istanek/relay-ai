@@ -257,7 +257,7 @@ try {
   assert.deepEqual(googleBefore.accounts, []);
   const googleSaved = await appFetch("/api/accounts", {
     method: "POST", headers: { "content-type": "application/json", origin: base },
-    body: JSON.stringify({ action: "save-client", clientId: "packaged-smoke.apps.googleusercontent.com", clientSecret: googleSecret }),
+    body: JSON.stringify({ action: "save-client", revision: (await (await appFetch("/api/accounts")).json()).revision, clientId: "packaged-smoke.apps.googleusercontent.com", clientSecret: googleSecret }),
   });
   assert.equal(googleSaved.status, 200);
   const googlePublic = await googleSaved.json();
@@ -283,11 +283,32 @@ try {
   assert.equal(rendererGoogle.summary.configuration.clientSecretConfigured, true);
   assert.ok(!JSON.stringify(rendererGoogle.summary).includes(googleSecret));
   assert.deepEqual(Object.keys(rendererGoogle.summary.configuration).sort(), ["clientId", "clientSecretConfigured", "secureStorageAvailable"]);
+  let normalizedPdf;
   for (const [name, bytes, kind] of [["scan.pdf", scannedPdf(), "image"], ["notes.txt", Buffer.from("Packaged text attachment fixture."), "document"]]) {
     const response = await appUpload(name, bytes);
     assert.equal(response.status, 200);
     const uploaded = response.data; assert.deepEqual(uploaded.failures, []); assert.equal(uploaded.attachments[0].kind, kind);
-    if (kind === "image") assert.match(uploaded.attachments[0].data, /^data:image\/png;base64,/);
+    if (kind === "image") {
+      const attachment = uploaded.attachments[0];
+      assert.equal(attachment.mime, "image/webp");
+      assert.match(attachment.data, /^data:image\/webp;base64,/);
+      const scan = await app.evaluate(async ({ app }, data) => {
+        const { createRequire } = process.getBuiltinModule("node:module");
+        const { join } = process.getBuiltinModule("node:path");
+        const require = createRequire(join(app.getAppPath(), ".next", "standalone", "package.json"));
+        const sharp = require("sharp"), bytes = Buffer.from(data.split(",")[1], "base64");
+        const metadata = await sharp(bytes).metadata();
+        const decoded = await sharp(bytes).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+        const pixel = (x, y) => [...decoded.data.subarray((y * decoded.info.width + x) * decoded.info.channels, (y * decoded.info.width + x) * decoded.info.channels + 3)];
+        return { format: metadata.format, width: decoded.info.width, height: decoded.info.height,
+          center: pixel(Math.floor(decoded.info.width / 2), Math.floor(decoded.info.height / 2)), corner: pixel(0, 0) };
+      }, attachment.data);
+      assert.equal(scan.format, "webp");
+      assert.ok(scan.width >= 100 && scan.width <= 1536 && scan.height === scan.width, "The actual square PDF page retains usable normalized dimensions");
+      assert.ok(scan.center.every((value, index) => Math.abs(value - [51, 102, 204][index]) < 15), "Actual PDF rendering and image normalization preserve the blue rectangle");
+      assert.ok(scan.corner.every(value => value > 235), "The rendered page retains its white outer margin");
+      normalizedPdf = scan;
+    }
   }
   const document = new JSZip();
   document.file("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
@@ -298,7 +319,7 @@ try {
   const word = wordUpload.data;
   assert.deepEqual(word.failures, []); assert.match(word.attachments[0].text, /Packaged Word attachment/);
   const settings = await (await appFetch("/api/agent-settings")).json();
-  const configured = await appFetch("/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.settings, contextTokens: 131072, connections: { ...settings.connections, defaultModel: "test-model", ollamaDiscovery: false, endpoints: [{ id: "test", label: "Packaged test", baseUrl: provider.url, type: "openai", model: "test-model", apiKey: "" }] } }) });
+  const configured = await appFetch("/api/agent-settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...settings.settings, revision: settings.revision, contextTokens: 131072, connections: { ...settings.connections, defaultModel: "test-model", ollamaDiscovery: false, endpoints: [{ id: "test", label: "Packaged test", baseUrl: provider.url, type: "openai", model: "test-model", apiKey: "" }] } }) });
   assert.equal(configured.status, 200, await configured.text());
   await page.reload();
   await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
@@ -314,7 +335,7 @@ try {
   writeFileSync(join(output, `${info.arch}.png`), Buffer.from(png, "base64"));
   assert.deepEqual(errors, []);
   writeFileSync(join(output, `${info.arch}-proof.json`), JSON.stringify({ passed: true, ...info, hostArch: process.arch, nativeArchitectureMatched, executionMode,
-    nativeImage, fixer, installedProfileUsed: false, bundleCopiedOutsideCheckout: true, provider: "isolated mock", externalInferenceRequests: false,
+    nativeImage, normalizedPdf, fixer, installedProfileUsed: false, bundleCopiedOutsideCheckout: true, provider: "isolated mock", externalInferenceRequests: false,
     checks: [architectureCheck, "unauthenticated HTTP rejected", "fresh history and tasks", "default restricted Fixer", "packaged folder picker bridge (OS dialog results mocked)", "native encrypted Google vault", "private main-process bridge", "public accounts API", "packaged sharp resize and PNG decode", "native PDF render", "DOCX/text upload", "fixture chat"] }, null, 2));
   console.log(`PASS: packaged ${executionMode} ${info.arch} ${info.version} on ${process.arch} host; fresh profile, empty history/tasks, default restricted Fixer and real packaged folder-picker bridge (OS dialog results mocked), native Google vault and encrypted credentials, private main-process bridge, public accounts API, packaged sharp resize/PNG decode, native PDF rendering, DOCX/text upload and mock chat.`);
 } catch (error) {

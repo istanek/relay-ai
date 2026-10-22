@@ -37,7 +37,7 @@ test("a finished Fixer run says what happened and offers Continue on the latest 
   assert.match(page, /isContinuePrompt\(turn\.question\)\s*\? <div className="pf-user pf-continued">/);
   assert.match(page, /onContinue=\{turn\.id === view\.turns\.at\(-1\)\?\.id && !busy && config\.configured && !deletingActive \? prompt => void send\(undefined, prompt\) : undefined\}/);
   assert.match(page, /keepCurrentBot: true, \.\.\.\(resume \? \{ resume: true \} : \{\}\)/, "Continue resumes the task rather than starting another");
-  assert.match(page, /if \(!resume\) \{ setDraft\(""\); setImages\(\[\]\); \}/, "and leaves the draft alone");
+  assert.match(page, /if \(!resume\) setComposers\(current => \(\{ \.\.\.current, \[composerKey\]: consumeSentDraft\(/, "and leaves the draft alone");
   assert.doesNotMatch(page, /<p className="pf-note">Run \{turn\.run\.status/);
 });
 

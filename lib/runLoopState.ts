@@ -50,5 +50,7 @@ export function runStats(ledger: RunLedger, started: number, endpointLabel: stri
 export const INSPECTION_TOOLS: ReadonlySet<string> = new Set(["read_file", "search_files", "list_files", "view_image", "view_shared_screen", "obs_recall", "history_recall", "session_search", "web_search", "fetch_page", "gmail_search", "gmail_read_thread", "gmail_read_messages", "gmail_read_attachment", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"]);
 
 /** When a tool's wait for another chat's workspace gives up (lib/toolOperations.ts): the run keeps its closing reserve. */
-export const waitDeadline = (ctx: Pick<RunContext, "remainingMs" | "summaryReserveMs">): number | undefined =>
-  ctx.remainingMs ? Date.now() + Math.max(0, ctx.remainingMs() - ctx.summaryReserveMs) : undefined;
+export function waitDeadline(ctx: Pick<RunContext, "remainingMs" | "summaryReserveMs">): number | undefined {
+  const remaining = ctx.remainingMs?.();
+  return remaining !== undefined && Number.isFinite(remaining) ? Date.now() + Math.max(0, remaining - ctx.summaryReserveMs) : undefined;
+}

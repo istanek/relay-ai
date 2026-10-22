@@ -1,10 +1,12 @@
+import { taskTransaction } from "@/lib/taskSchema";
+import { requireSettingsRevision, SettingsConflict } from "@/lib/settingsConcurrency";
 import { z } from "zod";
 import { bots } from "@/lib/bots";
 import { db } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
 import { googleResponseError } from "@/lib/googleWorkspaceErrors";
 import {
-  cancelGoogleAuthorization, disconnectGoogleAccount, getGoogleAccount, getGoogleWorkspaceSummary, googleApiRequest,
+  cancelGoogleAuthorization, disconnectGoogleAccount, getGoogleAccount, googleAccessRevision, getGoogleWorkspaceSummary, googleApiRequest,
   saveGoogleOAuthClient, startGoogleAuthorization, updateGoogleAccountAccess,
 } from "@/lib/googleWorkspace";
 
@@ -17,10 +19,10 @@ const identifier = z.string().trim().min(1).max(160).regex(/^[a-zA-Z0-9_-]+$/);
 const grants = z.array(z.object({ botId: identifier, services }).strict()).max(20)
   .refine(value => new Set(value.map(grant => grant.botId)).size === value.length);
 const actionSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("save-client"), clientId: z.string().trim().min(1).max(300), clientSecret: z.string().max(2000).optional(), removeClientSecret: z.boolean().optional() }).strict(),
-  z.object({ action: z.literal("connect"), services: services.refine(value => value.length > 0), grants, accountId: identifier.optional() }).strict(),
+  z.object({ action: z.literal("save-client"), revision: z.string().optional(), clientId: z.string().trim().min(1).max(300), clientSecret: z.string().max(2000).optional(), removeClientSecret: z.boolean().optional() }).strict(),
+  z.object({ action: z.literal("connect"), revision: z.string().optional(), services: services.refine(value => value.length > 0), grants, accountId: identifier.optional() }).strict(),
   z.object({ action: z.literal("cancel-authorization") }).strict(),
-  z.object({ action: z.literal("update-access"), id: identifier, enabledServices: services, grants, calendarIds: z.array(z.string().trim().min(1).max(320)).min(1).max(20).optional() }).strict(),
+  z.object({ action: z.literal("update-access"), revision: z.string().optional(), id: identifier, enabledServices: services, grants, calendarIds: z.array(z.string().trim().min(1).max(320)).min(1).max(20).optional() }).strict(),
   z.object({ action: z.literal("disconnect"), id: identifier }).strict(),
   z.object({ action: z.literal("test-connection"), id: identifier }).strict(),
 ]);
@@ -68,12 +70,13 @@ export async function POST(request: Request) {
     if (!["disconnect", "cancel-authorization", "test-connection"].includes(body.action) && db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get()) {
       return Response.json({ error: "Finish or stop active agents before changing Google account access." }, { status: 409, headers });
     }
-    if (body.action === "save-client") saveGoogleOAuthClient(body);
+    if (["save-client", "connect", "update-access"].includes(body.action)) requireSettingsRevision("revision" in body ? body.revision : undefined, googleAccessRevision());
+    if (body.action === "save-client") taskTransaction(db(), () => { requireSettingsRevision(body.revision, googleAccessRevision()); saveGoogleOAuthClient(body); });
     else if (body.action === "connect") {
       const result = await startGoogleAuthorization(body);
       return Response.json({ ...summary(), authorizationUrl: result.authorizationUrl }, { headers });
     } else if (body.action === "cancel-authorization") await cancelGoogleAuthorization();
-    else if (body.action === "update-access") updateGoogleAccountAccess(body.id, body);
+    else if (body.action === "update-access") taskTransaction(db(), () => { requireSettingsRevision(body.revision, googleAccessRevision()); updateGoogleAccountAccess(body.id, body); });
     else if (body.action === "disconnect") {
       const result = await disconnectGoogleAccount(body.id);
       return Response.json({ ...summary(), ...(result.warning ? { warning: result.warning } : {}) }, { headers });
@@ -98,6 +101,6 @@ export async function POST(request: Request) {
     return Response.json(summary(), { headers });
   } catch (error) {
     // Auth helpers use fixed public messages and never forward Google response bodies.
-    return Response.json({ error: error instanceof Error ? error.message : "Google account settings could not be updated." }, { status: 400, headers });
+    return Response.json({ error: error instanceof Error ? error.message : "Google account settings could not be updated." }, { status: error instanceof SettingsConflict ? error.status : 400, headers });
   }
 }

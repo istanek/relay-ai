@@ -1,3 +1,4 @@
+import { agentCredentialRevision, agentSettingsRevision, requireSettingsRevision, SettingsConflict } from "@/lib/settingsRevision";
 import { harnessSettings, saveHarnessSettings } from "@/lib/harnessSettings";
 import { resolveEndpoint, type Endpoint } from "@/lib/provider";
 import { legacyRequested, localServerConnection } from "@/lib/localModelConnection";
@@ -9,6 +10,7 @@ import type { HarnessSettings } from "@/lib/types";
 import { typeSafeKeyConfigured, saveConfigValues, validateApiKey } from "@/lib/credentials";
 import { connectionSettings, connectionConfigValues } from "@/lib/connections";
 import { db } from "@/lib/db";
+import { updatePendingTaskRequestLimits } from "@/lib/taskCoordinator";
 import { sameOriginJson } from "@/lib/http";
 import { protectionNote, savedKeyUnopened, secretProtection } from "@/lib/secretStore";
 export const runtime = "nodejs";
@@ -22,19 +24,21 @@ function keys() {
   const closed = state.unopened.length > 0 || state.reason === "failed" || (state.storeFile && (state.reason === "unavailable" || state.reason === "read-failed"));
   return { keyProtection: state.protection, keyNotice: closed ? protectionNote(state) : "" };
 }
-export async function GET() { return Response.json({ settings: harnessSettings(), connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), ...keys() }, { headers: { "cache-control": "no-store" } }); }
+export async function GET() { return Response.json({ revision: agentSettingsRevision(), credentialRevision: agentCredentialRevision(), settings: harnessSettings(), connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), ...keys() }, { headers: { "cache-control": "no-store" } }); }
 export async function POST(request: Request) {
   try {
     if (!sameOriginJson(request)) return Response.json({ error: "Settings require a same-origin JSON request." }, { status: 403 });
     const body = await request.json();
     if (db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get()) return Response.json({ error: "Stop active runs before changing agent settings." }, { status: 409 });
-    const ranges = { maxRounds: [0, 100], maxRunSeconds: [10, 7200], contextTokens: [4096, 1000000], maxOutputTokens: [128, 65536] } as const;
+    const ranges = { maxRounds: [0, 100], maxRunSeconds: [0, 7200], contextTokens: [4096, 1000000], maxOutputTokens: [128, 65536] } as const;
     for (const [key, [min, max]] of Object.entries(ranges)) {
       if (!Number.isInteger(body[key]) || body[key] < min || body[key] > max) throw new Error(`${key} must be from ${min} to ${max}.`);
     }
     // Older clients omit this field; saving another setting must keep their existing allowance.
     const maxTaskRequests = body.maxTaskRequests === undefined ? harnessSettings().maxTaskRequests : body.maxTaskRequests;
-    if (!Number.isInteger(maxTaskRequests) || maxTaskRequests < 1 || maxTaskRequests > 1000) throw new Error("Model requests per task must be a whole number from 1 to 1000.");
+    if (!Number.isInteger(maxTaskRequests) || maxTaskRequests < 0 || maxTaskRequests > 1000) throw new Error("Model requests per task must be a whole number from 0 to 1000; 0 means no fixed request limit.");
+    if (body.maxRunSeconds > 0 && body.maxRunSeconds < 10) throw new Error("Time per attempt must be 0 (no time limit) or from 10 to 7200 seconds.");
+    if (body.applyTaskLimitToExisting !== undefined && typeof body.applyTaskLimitToExisting !== "boolean") throw new Error("Choose whether to apply the request limit to unfinished tasks.");
     const reservedInput = reservedInputTokens();
     const minimumContext = Math.ceil((body.maxOutputTokens + reservedInput) / 1000) * 1000;
     if (body.contextTokens < minimumContext) throw new Error(`Use at least ${minimumContext.toLocaleString("en-US")} context tokens for this output limit and the current tools, or lower the output limit.`);
@@ -75,14 +79,17 @@ export async function POST(request: Request) {
       jevStartChecks: jev("jevStartChecks"), jevAssistance: jev("jevAssistance"), jevAnswerReview: jev("jevAnswerReview") };
     if (newKey || body.removeTypeSafeKey === true) values.TYPESAFE_API_KEY = newKey;
     if (body.removeTypeSafeKey === true) cleared.add("TYPESAFE_API_KEY");
+    requireSettingsRevision(body.revision, agentSettingsRevision());
     const previous = legacyRequested(), mirrored = values.LLAMA_MAX_CTX;
-    if (Object.keys(values).length) saveConfigValues(values, cleared);
+    saveConfigValues(values, cleared, () => {
+      saveHarnessSettings(settings);
+      if (body.applyTaskLimitToExisting) updatePendingTaskRequestLimits(maxTaskRequests);
+    }, () => requireSettingsRevision(body.revision, agentSettingsRevision()));
     // LLAMA_MAX_CTX now copies the local connection's window (lib/connections.ts). Only this key's own value is logged, when it changes.
     if (mirrored !== undefined && mirrored !== String(previous ?? "")) log("info", "config.llama_max_ctx_mirrored", { previous, window: Number(mirrored) || null });
     // A connection's URL, key or type may have changed what its models report. A search key refused earlier gets
     // another chance too: the owner may have fixed the account rather than replaced the key (lib/search.ts).
     if (body.connections !== undefined) { clearModelContextCache(); clearSearchKeyRejections(); }
-    saveHarnessSettings(settings);
-    return Response.json({ settings, connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), ...keys() }, { headers: { "cache-control": "no-store" } });
-  } catch (error) { return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 }); }
+    return Response.json({ revision: agentSettingsRevision(), credentialRevision: agentCredentialRevision(), settings, connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), ...keys() }, { headers: { "cache-control": "no-store" } });
+  } catch (error) { return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: error instanceof SettingsConflict ? error.status : 400 }); }
 }

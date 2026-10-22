@@ -26,7 +26,8 @@ function skipReason(ctx: AssistanceContext, reserve = 3) {
   if (!jevEnabled("assist")) return "disabled";
   if (hasGoogleSources(ctx.conversationId)) return "connected_account_content";
   if (!ctx.runId || getRun(ctx.runId)?.status !== "running") return "no_active_task";
-  if ((taskRequestAllowance(ctx.runId)?.usableRequests ?? 0) <= reserve) return "answer_budget_reserved";
+  const allowance = taskRequestAllowance(ctx.runId);
+  if (!allowance || allowance.usableRequests !== null && allowance.usableRequests <= reserve) return "answer_budget_reserved";
   if (ctx.waitUntil !== undefined && ctx.waitUntil - Date.now() < 1000) return "time_reserved";
   return "";
 }

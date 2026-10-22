@@ -32,6 +32,11 @@
 .sp-verification-notes { color: var(--sp-muted); font-size: 12px; }
 .sp-coding-mode { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11px; color: var(--sp-muted); padding: 8px 4px 0; }
 .sp-coding-routing-notice { color: var(--sp-muted); font-size: 11px; line-height: 1.5; margin: 6px 4px 0; }
+.sp-routing-progress { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; margin-top: 8px; border: 1px solid var(--sp-line); border-radius: 12px; background: var(--sp-panel); }
+.sp-routing-progress [role="status"] { display: grid; gap: 4px; font-size: 12px; }
+.sp-routing-progress [role="status"] span { color: var(--sp-muted); }
+.sp-routing-progress button { flex-shrink: 0; }
+@media (max-width: 540px) { .sp-routing-progress { flex-wrap: wrap; } }
 .sp-coding-worker-turn { border-bottom: 1px solid var(--sp-line); padding: 16px 0 8px; margin-bottom: 16px; }
 .sp-coding-worker-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--sp-muted); font-size: 11px; margin-bottom: 8px; }
 .sp-coding-worker-heading .sp-worker-open { flex-shrink: 0; }

@@ -215,6 +215,7 @@ try {
   const modelRequests = scenario => provider.requests.filter(body => body.stream && body.messages?.some(message => message.role === "user" && message.content === scenario));
   const answerReviews = scenario => provider.requests.filter(body => body.state?.user_request === scenario && body.questions?.addresses_request);
   for (const [scenario, label] of [["not-verified", "Jev: not verified"], ["leaning", "Jev: possible concern"], ["leaning-choice", "Jev: possible concern"], ["leaning-criterion", "Jev: possible concern"], ["between-cuts", "Jev: not verified"], ["supported", "Jev: checks supported"], ["unavailable", "Jev: unavailable"], ["network-recovered", "Jev: checks supported"], ["network-unavailable", "Jev: unavailable"], ["concern", "Jev: concern found"], ["concern-partial", "Jev: concern found"], ["supported-partial", "Jev: not verified"]]) {
+    console.log(`Checking Jev review scenario: ${scenario}`);
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill(scenario);
     await page.getByRole("button", { name: "Send message" }).click();
@@ -635,7 +636,7 @@ try {
   writeFileSync(join(output, 'assistance-proof.json'), JSON.stringify({ suggestionReachedModel: true, originalContentPreserved: true, concernVisible: true, correctiveModelRequests: 0 }, null, 2));
   assert.deepEqual(errors, []);
   console.log("PASS: Jev review states remain distinct and advisory; a socket reset recovers once or stops after three attempts with a neutral unavailable reason and the answer retained, including after reload. Source checks distinguish supported, contradicted, not shown and missing-source claims, show escaped verbatim provider passages, and persist without another review. Diagnostics, Tasks, light/dark/black chat and settings, non-sticky receipts and deterministic recovery checked. One separate search-relevance batch reorders snippets, retains every result and shows its progress without rewriting the answer.");
-} catch (error) { if (app) await shot("failure.png").catch(() => {}); throw error; }
+} catch (error) { console.error(error); if (app) await shot("failure.png").catch(() => {}); throw error; }
 finally {
   if (app) await app.close(); if (server?.exitCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; } await provider.close(); temp.cleanup();
 }

@@ -2,12 +2,16 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ICONS, type IconName } from "@/lib/icons";
-import { sseData } from "@/lib/sse";
+import { cancelChatCommand, chatCommand, ChatCommandRejected, createPendingChatCommands, observeConversation, recoverChatCommand, recoverQueuedCommand, submitChatCommand } from "@/lib/conversationClient";
 import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot, type Stage, type Turn } from "@/lib/chatTurns";
 import { keepIfEqual } from "@/lib/deepEqual";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
 import { needsRoutingConfirmation, routingDecisionGate, type RoutingDecision } from "@/lib/routingConfirmation";
 import RoutingConfirmation, { type RoutingProposal } from "./RoutingConfirmation";
+import RoutingProgress from "./RoutingProgress";
+import { createRunStopIntents, mayAutoSendFollowUp, requestRunStop, type RunStopIntent } from "@/lib/runStop";
+import { consumeSentDraft, restoreUnsentDraft, retainQueuedMessages } from "@/lib/composerDraft";
+import { useComposerDrafts } from "./useComposerDrafts";
 import { stepSummary } from "@/lib/responsePresentation";
 import { CONTINUE_PROMPT, isContinuePrompt } from "@/lib/continuePrompt";
 import { stopSpeaking } from "./speakPlayer";
@@ -22,7 +26,8 @@ import ApprovalMode from "./ApprovalMode";
 import CodingWorkerActivity from "./CodingWorkerActivity";
 import Dictation from "./Dictation";
 import { useDialogFocus } from "./useDialogFocus";
-import { backupRemovalNotice, chatDeleteQuery, deferredDeletes, followBackupRemoval, serverHolds, UNDO_HOLD_RENEW_MS, type ChatDeleteChoice } from "@/lib/undoableDelete";
+import { chatDeleteQuery, deferredDeletes, serverHolds, UNDO_HOLD_RENEW_MS, type ChatDeleteChoice } from "@/lib/undoableDelete";
+import { createDeletionCleanupWatcher } from "@/lib/deletionCleanupClient";
 import { ATTACHMENT_ACCEPT } from "@/lib/attachmentTypes";
 import AgentProfile from "./AgentProfile";
 import { ExportObsidianButton } from "./ObsidianSettings";
@@ -58,7 +63,6 @@ import type {
 
 /** endpoint id and model id, as one value so a <select> can carry it. */
 type Choice = { endpoint: string; model: string };
-type ComposerDraft = { text: string; attachments: Attachment[] };
 type CodingPair = { orchestratorBotId: string; workerBotId: string };
 
 // One array for every composer with nothing attached. `?? []` would be a new array each render, and `send`
@@ -249,7 +253,7 @@ export default function Home() {
   const conversationOwner = currentConversation?.bot_id || activeBotId;
   const historicalBotView = Boolean(activeId && conversationOwner !== activeBotId);
   const delegation = (openedConversation?.id === activeId ? openedConversation : conversations.find(item => item.id === activeId))?.delegation;
-  const [composers, setComposers] = useState<Record<string, ComposerDraft>>({});
+  const [composers, setComposers, restoreCommandDraft, draftWarning] = useComposerDrafts("main");
   const composerKey = activeId ?? `new-chat:${activeBotId}`;
   const hostedCoding = currentConversation?.coding;
   // An ordinary explanation can be the latest turn without ending this chat's earlier coding work.
@@ -271,17 +275,25 @@ export default function Home() {
   const draft = composers[composerKey]?.text ?? "";
   const pending = composers[composerKey]?.attachments ?? NO_ATTACHMENTS;
   const setDraft = useCallback((text: string) => setComposers(current => ({ ...current,
-    [composerKey]: { text, attachments: current[composerKey]?.attachments ?? [] } })), [composerKey]);
+    [composerKey]: { ...current[composerKey], text, attachments: current[composerKey]?.attachments ?? [] } })), [composerKey]);
   const setPending = useCallback((value: React.SetStateAction<Attachment[]>) => setComposers(current => ({ ...current,
-    [composerKey]: { text: current[composerKey]?.text ?? "", attachments: typeof value === "function" ? value(current[composerKey]?.attachments ?? []) : value } })), [composerKey]);
+    [composerKey]: { ...current[composerKey], text: current[composerKey]?.text ?? "", attachments: typeof value === "function" ? value(current[composerKey]?.attachments ?? []) : value } })), [composerKey]);
   const [uploading, setUploading] = useState(false);
   const uploadsInFlight = useRef(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   /** How far taking a deleted chat out of the backups is, which the server does after the deletion (lib/dbBackup.ts). */
   const [backupNote, setBackupNote] = useState<string | null>(null);
+  const cleanupWatcher = useRef(createDeletionCleanupWatcher()).current;
+  useEffect(() => () => cleanupWatcher.cancel(), [cleanupWatcher]);
   /** Messages typed while the agent works (lib/steering.ts): shown above the composer until the agent takes them. */
-  const [queued, setQueued] = useState<{ id: string; content: string }[]>([]);
-  const [followUp, setFollowUp] = useState<{ conversationId: string; text: string } | null>(null);
+  const [queues, setQueues] = useState<Record<string, { id: string; content: string }[]>>({});
+  const queued = (activeId && queues[activeId]) || [];
+  const setQueued = useCallback((value: React.SetStateAction<{ id: string; content: string }[]>) => {
+    if (!activeId) return;
+    setQueues(current => ({ ...current, [activeId]: typeof value === "function" ? value(current[activeId] ?? []) : value }));
+  }, [activeId]);
+  const [followUp, setFollowUp] = useState<{ conversationId: string; text: string; items: { id: string; content: string }[]; stopIntent: RunStopIntent } | null>(null);
+  const stopIntents = useRef(createRunStopIntents()).current;
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [searchTarget, setSearchTarget] = useState<{ conversationId: string; messageId: string; navigation: number } | null>(null);
@@ -352,11 +364,26 @@ export default function Home() {
   const showAutomaticReview = useCallback((target: ReviewTarget) => { if (reviewLocked.current) return; dispatch({ type: "previewShown", target }); }, []);
   const reviewOpener = useRef<HTMLElement | null>(null);
   const routingRequest = useRef<AbortController | null>(null);
+  const cancelRouting = useCallback(() => {
+    const pending = routingRequest.current;
+    routingRequest.current = null;
+    pending?.abort();
+    dispatch({ type: "routingFinished", offer: null });
+    setCodingRoutingNotice("Routing cancelled. Your message is still in the composer.");
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, []);
   const navigationRef = useRef(0);
   const [workspaceDraft, setWorkspaceDraft] = useState("");
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const commandInbox = useMemo(() => createPendingChatCommands(), []);
+  const submittedCommand = useRef<ReturnType<typeof chatCommand> | null>(null);
+  const pendingStopCommand = activeId ? commandInbox.get(activeId) ?? (submittedCommand.current?.conversationId === activeId ? submittedCommand.current : null) : null;
+  const pendingRunStop = activeId ? stopIntents.pending(activeId)[0] : undefined;
+  const showStop = running || Boolean(activeId && commandInbox.get(activeId)) || Boolean(pendingRunStop);
+  const queueInbox = useMemo(() => createPendingChatCommands(undefined, "spark.pending-queue-commands.v1"), []);
+  const [queueRevision, setQueueRevision] = useState(0);
   const stick = useStickToBottom(running);
   const jumpToLatest = stick.jump;
   const chatContentRef = stick.contentRef, pauseFollowing = stick.pause;
@@ -763,19 +790,19 @@ export default function Home() {
 
   // "Also remove it from backups": the server rewrites them in the background once the chat is deleted, and says how
   // far it is in GET /api/backups. A note above the message box follows it; a backup it could not rewrite is said.
-  const followBackups = useCallback(async (title: string, job: number) => {
-    const note = (text: string) => { setBackupNote(text); return text; };
-    let shown = note(`Removing “${title}” from the backups…`);
-    const outcome = await followBackupRemoval(job, async () => {
-      const response = await fetch("/api/backups", { cache: "no-store" });
-      return response.ok ? (await response.json()).removal ?? null : null;
-    }, ({ checked, total }) => { shown = note(`Removing “${title}” from the backups: ${checked} of ${total} checked…`); });
-    const failure = backupRemovalNotice(title, outcome);
-    if (failure) setUploadError(failure);
-    const done = outcome && !failure ? `“${title}” is out of the backups too.` : null;
-    setBackupNote(current => current === shown ? done : current);
-    if (done) setTimeout(() => setBackupNote(current => current === done ? null : current), 6000);
-  }, []);
+  const followCleanup = useCallback(async (title: string, cleanupId?: string, backupJob?: number) => {
+    const prefix = `“${title}” history deleted. `;
+    setBackupNote(prefix + "Related cleanup is pending…");
+    const outcome = await cleanupWatcher.watch({ cleanupId, backupJob, progress: state => {
+      setBackupNote(prefix + (state.error || (state.phase === "cleanup" ? "Cleaning saved history copies…"
+        : state.total !== undefined ? `Removing backup copies: ${state.checked} of ${state.total} checked…` : "Removing backup copies…")));
+    } });
+    if (!outcome.isCurrent()) return;
+    if (outcome.state === "pending") { setBackupNote(prefix + outcome.error); return; }
+    if (backupJob === undefined) { setBackupNote(null); return; }
+    setBackupNote(`“${title}” is out of the backups too.`);
+    setTimeout(() => { if (outcome.isCurrent()) setBackupNote(null); }, 6000);
+  }, [cleanupWatcher]);
 
   const removeConversation = useCallback(
     async (id: string, choice: ChatDeleteChoice = {}, held?: { title: string }): Promise<string | null> => {
@@ -790,7 +817,7 @@ export default function Home() {
       const navigation = navigationRef.current, report = () => Boolean(held) || navigation === navigationRef.current;
       try {
         const response = await fetch(`/api/conversations/${encodeURIComponent(id)}${chatDeleteQuery(choice)}`, { method: "DELETE" });
-        const result = await response.json().catch(() => ({})) as { error?: string; code?: string; operations?: DeleteRecovery["operations"]; deletedConversationIds?: string[]; backups?: { job?: number } };
+        const result = await response.json().catch(() => ({})) as { error?: string; code?: string; operations?: DeleteRecovery["operations"]; deletedConversationIds?: string[]; cleanup?: { pending: boolean; id: string; error?: string }; backups?: { job?: number } };
         if (!response.ok) {
           const message = typeof result.error === "string" ? result.error : "Could not delete this chat. Try again.";
           if (response.status === 409 && result.code === "unresolved_operations" && Array.isArray(result.operations) && result.operations.length) {
@@ -801,11 +828,14 @@ export default function Home() {
         }
         setDeleteRecovery(current => current?.id === id ? null : current);
         // Deleted; its copies in the backups go in the background, followed wherever the user has gone.
-        if (choice.backups && typeof result.backups?.job === "number") void followBackups(held?.title ?? "The chat", result.backups.job);
+        if (result.cleanup?.id || choice.backups && typeof result.backups?.job === "number") {
+          void followCleanup(held?.title ?? "The chat", result.cleanup?.id, choice.backups ? result.backups?.job : undefined);
+        }
         const removed = new Set([id, ...(Array.isArray(result.deletedConversationIds) ? result.deletedConversationIds.filter(value => typeof value === "string") : [])]);
         conversationListRevision.current += 1;
         setConversations(current => current.filter(item => !removed.has(item.id)));
-        setComposers(current => { const next = { ...current }; for (const member of removed) delete next[member]; return next; });
+        setComposers(current => { const next = { ...current }; for (const member of removed) delete next[member]; return next; }, false, [...removed]);
+        setQueues(current => Object.fromEntries(Object.entries(current).filter(([key]) => !removed.has(key))));
         for (const botId of Object.keys(lastBotChats.current)) {
           if (removed.has(lastBotChats.current[botId])) delete lastBotChats.current[botId];
         }
@@ -823,7 +853,7 @@ export default function Home() {
         return message;
       }
     },
-    [canLeaveEditor, detachView, followBackups, loadConversations, running, setActiveId],
+    [canLeaveEditor, detachView, followCleanup, loadConversations, running, setActiveId],
   );
 
   const commitRename = useCallback(
@@ -875,32 +905,35 @@ export default function Home() {
     }
   }, [setPending, delegation, conversationLoading, routingBusy]);
 
-  const send = useCallback(async (override?: string, followUpText?: string) => {
+  const send = useCallback(async (override?: string, followUpText?: string, automaticFollowUp?: RunStopIntent, queuedItems?: { id: string; content: string }[]) => {
     const question = (override ?? followUpText ?? draft).trim();
     const attachments = override || followUpText !== undefined ? [] : pending;
+    const queuedMessageIds = override ? [] : queuedItems?.map(item => item.id) ?? composers[composerKey]?.queuedMessageIds ?? [];
     let codingPair: CodingPair | null = null;
     let targetBot = activeBot;
     let automaticallySelected = false;
     // Local to this exact send, never reused by Continue, a draft edit, or another chat.
     let jevUsageBatch: string | undefined;
-    // Claimed queued messages no longer live on the server. A cancelled routing check must leave them in this chat's draft.
+    // Retained messages remain durable until an explicit send commits them in this same chat.
     const retainFollowUp = () => {
       if (followUpText === undefined) return;
       setComposers(current => {
-        const existing = current[composerKey]?.text ?? "";
-        return { ...current, [composerKey]: { text: existing ? `${followUpText}\n\n${existing}` : followUpText, attachments: current[composerKey]?.attachments ?? [] } };
+        return { ...current, [composerKey]: queuedItems?.length ? retainQueuedMessages(queuedItems, current[composerKey]) : restoreUnsentDraft({ text: followUpText, attachments: [] }, current[composerKey]) };
       });
     };
-    if ((!question && !attachments.length) || delegation || historicalBotView || running || botSaving || uploading || conversationLoading || routingRequest.current) { retainFollowUp(); return; }
+    if ((!question && !attachments.length) || delegation || historicalBotView || running || view.transport === "reconnecting" || (activeId && (commandInbox.get(activeId) || queueInbox.get(activeId) || stopIntents.pending(activeId).length)) || botSaving || uploading || conversationLoading || routingRequest.current) { retainFollowUp(); return; }
+    if (automaticFollowUp?.stopped) { retainFollowUp(); return; }
+    if (!automaticFollowUp && activeId) stopIntents.userSend(activeId);
     setCodingRoutingNotice("");
 
-    if (!override) {
+    if (!override && !queuedMessageIds.length) {
       const controller = new AbortController(), navigation = navigationRef.current;
+      const routingModel = activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice;
       routingRequest.current = controller; dispatch({ type: "routingStarted" });
-      const timeout = setTimeout(() => controller.abort(), 4000);
+      const timeout = setTimeout(() => controller.abort(), 30000);
       try {
         const response = await fetch("/api/bots/suggest", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
-          body: JSON.stringify({ botId: activeBotId, message: question, hasImages: attachments.some(item => item.kind === "image"), ...(activeId ? { conversationId: activeId } : {}) }) });
+          body: JSON.stringify({ botId: activeBotId, message: question, ...(routingModel ?? {}), hasImages: attachments.some(item => item.kind === "image"), ...(activeId ? { conversationId: activeId } : {}) }) });
         if (response.ok) {
           const data: { automatic?: boolean; suggestion?: { bot: BotIdentity; reason: string } | null; coding?: CodingPair | null; notice?: string; jevUsageBatch?: string } = await response.json();
           // A stale decision must not move a different chat, clear its draft or show a notice there.
@@ -948,6 +981,8 @@ export default function Home() {
       routingRequest.current = null;
     }
 
+    if (automaticFollowUp?.stopped) { retainFollowUp(); return; }
+
     const codingOrchestrator = codingPair ? bots.find(bot => bot.id === codingPair!.orchestratorBotId) : undefined;
     const orchestrated = Boolean(codingPair);
     const resumeMain = override && hostedCoding ? bots.find(bot => bot.id === hostedCoding.orchestratorBotId) : undefined;
@@ -962,6 +997,7 @@ export default function Home() {
     if ((switchingBot || newCodingChat) && !canLeaveEditor()) { retainFollowUp(); return; }
     navigationRef.current += 1;
     stopSpeaking();
+    submittedCommand.current = null;
     dispatch({ type: "runStarted", resume: Boolean(override) });
     streamingRef.current = true;
     const controller = new AbortController();
@@ -1001,7 +1037,9 @@ export default function Home() {
     setSubmittedCoding({ conversationId, pair: codingPair
       ? codingPair
       : override ? hostedCoding ?? null : null });
-    if (!override && followUpText === undefined) { setDraft(""); setPending([]); }
+    if (!override && followUpText === undefined) {
+      setComposers(current => ({ ...current, [composerKey]: consumeSentDraft({ text: draft, attachments, queuedMessageIds }, current[composerKey]) }));
+    }
     dispatch({ type: "turnAdded", id: turnId, question, attachments });
     jumpToLatest();
 
@@ -1056,51 +1094,31 @@ export default function Home() {
     };
 
     let rejectedBeforeRun = false;
+    const command = chatCommand({ conversationId, resume: Boolean(override),
+      ...(jevUsageBatch ? { jevUsageBatch } : {}),
+      ...(orchestrated ? { codingTask: true, codingMode: "automatic" } : {}),
+      ...(automaticallySelected && !orchestrated ? { keepCurrentBot: true } : {}),
+      message: { content: question, attachments }, endpoint: selectedModel.endpoint, model: selectedModel.model, ...(queuedMessageIds.length ? { queuedMessageIds } : {}) });
+    commandInbox.remember(command);
+    submittedCommand.current = command;
     try {
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          conversationId,
-          resume: Boolean(override),
-          ...(jevUsageBatch ? { jevUsageBatch } : {}),
-          ...(orchestrated ? { codingTask: true, codingMode: "automatic" } : {}),
-          ...(automaticallySelected && !orchestrated ? { keepCurrentBot: true } : {}),
-          message: { content: question, attachments },
-          endpoint: selectedModel.endpoint,
-          model: selectedModel.model,
-        }),
-        signal: controller.signal,
-      });
-
-      if (!response.ok || !response.body) {
-        const payload = await response.json().catch(() => ({}));
-        const message = payload.error ?? `Request failed with status ${response.status}.`;
-        rejectedBeforeRun = !response.ok;
-        if (rejectedBeforeRun && abortRef.current === controller) {
-          setUploadError(message);
-          if (!override) setComposers(current => {
-            const existing = current[conversationId!];
-            return { ...current, [conversationId!]: {
-              text: followUpText !== undefined && existing?.text ? `${question}\n\n${existing.text}` : question,
-              attachments: followUpText !== undefined ? existing?.attachments ?? attachments : attachments,
-            } };
-          });
-        }
-        if (abortRef.current === controller) dispatch({ type: "turnFailed", turnId, message });
-        return;
-      }
-
-      if (abortRef.current === controller) setUploadError(null);
-      for await (const payload of sseData(response.body)) {
-        try { apply(JSON.parse(payload) as StreamEvent); } catch { /* Ignore malformed frames. */ }
-      }
+      await submitChatCommand(command, { signal: controller.signal, event: apply,
+        accepted: () => { commandInbox.finish(command); if (!command.cancelRequested && abortRef.current === controller) setUploadError(null); } });
     } catch (caught) {
-      if ((caught as Error).name !== "AbortError" && abortRef.current === controller) dispatch({ type: "turnFailed", turnId, message: (caught as Error).message });
+      if (abortRef.current !== controller || controller.signal.aborted) return;
+      if (caught instanceof ChatCommandRejected) {
+        commandInbox.finish(command, caught.code === "command_cancelled", () => restoreCommandDraft(command));
+        rejectedBeforeRun = true;
+        setUploadError(caught.message);
+        dispatch({ type: "turnNotStarted", turnId });
+      } else {
+        setUploadError("The connection was interrupted. Checking the saved task; no new task will be started.");
+      }
+
     } finally {
       void loadConversations();
       if (abortRef.current !== controller) return;
-      dispatch({ type: "runFinished", turnId });
+      dispatch(rejectedBeforeRun ? { type: "runFinished", turnId } : { type: "streamDetached" });
       abortRef.current = null;
       streamingRef.current = false;
       void loadConversations();
@@ -1108,9 +1126,10 @@ export default function Home() {
       // A dropped observer connection can be recovered from the durable run.
       const navigation = navigationRef.current;
       try {
-        const snapshot: ConversationSnapshot = await fetch(`/api/conversations/${conversationId}`).then(response => response.json());
+        if (commandInbox.get(conversationId)) return;
+        const snapshot: ConversationSnapshot = await fetch(`/api/conversations/${conversationId}`).then(response => { if (!response.ok) throw new Error("Could not refresh this chat."); return response.json(); });
         if (navigation === navigationRef.current && !abortRef.current) {
-          dispatch({ type: "recovered", snapshot, turns: rejectedBeforeRun ? null : toTurns(snapshot.messages, snapshot.runs) });
+          dispatch({ type: "recovered", snapshot, turns: toTurns(snapshot.messages, snapshot.runs) });
           setSubmittedCoding(null);
           if (!rejectedBeforeRun) {
             const target = snapshotPreview(snapshot.runs, snapshot.codePreview);
@@ -1119,7 +1138,7 @@ export default function Home() {
         }
       } catch { /* Last rendered data is still available. */ }
     }
-  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, endpoints, uploading, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, running, setDraft, setPending, jumpToLatest, setActiveId, showAutomaticReview, hostedCoding, conversationCoding, canLeaveEditor, composerKey]);
+  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, endpoints, uploading, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, running, setDraft, setPending, setQueued, jumpToLatest, setActiveId, showAutomaticReview, hostedCoding, conversationCoding, canLeaveEditor, composerKey, composers, stopIntents, view.transport, commandInbox, queueInbox]);
 
   // Stable handlers for the memoised turns. Continue always sends with the latest `send`, which changes per keystroke.
   const sendRef = useRef(send);
@@ -1257,15 +1276,24 @@ export default function Home() {
     const text = draft.trim();
     if (!text && now && queued.length) { void sendNow(); return; }
     if (!text || !activeId || !runId) return;
-    setDraft("");
+    if (queueInbox.get(activeId)) { setUploadError("Confirming your previous queued message. Its text is safe; please wait before adding another."); return; }
+    const navigation = navigationRef.current, key = composerKey, sent = { text: draft, attachments: [] };
+    const command = chatCommand({ action: "queue", conversationId: activeId, runId, content: text });
+    queueInbox.remember(command);
+    setComposers(current => ({ ...current, [key]: consumeSentDraft(sent, current[key]) }));
     try {
-      const response = await fetch("/api/chat/queue", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "queue", conversationId: activeId, runId, content: text }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not queue this message.");
-      setQueued(current => [...current, { id: data.queued.id, content: data.queued.content }]);
-      if (now) void sendNow();
-    } catch (error) { setDraft(text); setUploadError((error as Error).message); }
-  }, [draft, activeId, runId, setDraft, queued.length, sendNow]);
+      const item = await recoverQueuedCommand(command);
+      queueInbox.finish(command);
+      if (item.state === "queued" && runningRef.current.id === activeId && runningRef.current.runId === item.runId) setQueued(current => current.some(entry => entry.id === item.id) ? current : [...current, { id: item.id, content: item.content }]);
+      if (item.state === "retained") setComposers(current => ({ ...current, [key]: retainQueuedMessages([item], current[key]) }));
+      if (now && item.state === "queued") void sendNow();
+    } catch (error) {
+      if (error instanceof ChatCommandRejected) {
+        queueInbox.finish(command, false, () => restoreCommandDraft(command));
+      }
+      if (navigation === navigationRef.current) setUploadError(error instanceof ChatCommandRejected ? error.message : "Checking whether your queued message was saved…");
+    } finally { setQueueRevision(current => current + 1); }
+  }, [draft, activeId, runId, composerKey, queued.length, sendNow, setQueued, queueInbox]);
   const removeQueued = useCallback(async (id: string) => {
     if (!activeId) return;
     const item = queued.find(entry => entry.id === id);
@@ -1276,76 +1304,126 @@ export default function Home() {
       // Already delivered: the agent has it, and the chat shows it as a new turn.
       if (response.ok && !data.removed && item) setUploadError("The agent had already taken that message.");
     } catch { /* The next sync shows what is still waiting. */ }
-  }, [activeId, queued]);
+  }, [activeId, queued, setQueued]);
 
   const stop = useCallback(async () => {
-    await screenShare.current?.stop();
-    if (!runId || stopping || delegation) return;
+    const targetRunId = runId || pendingRunStop?.runId;
+    if (!activeId || stopping || delegation || (!targetRunId && !pendingStopCommand)) return;
+    if (targetRunId) stopIntents.stop(activeId, targetRunId);
     stopSpeaking();
     const navigation = navigationRef.current;
     dispatch({ type: "stopping", stopping: true });
     try {
-      const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/stop`, { method: "POST" });
-      if (!response.ok) { const data = await response.json(); throw new Error(data.error || "Could not stop this run. Try again."); }
+      if (targetRunId) {
+        const cancellation = requestRunStop(targetRunId, () => screenShare.current?.stop());
+        const observer = abortRef.current; abortRef.current = null; streamingRef.current = false; observer?.abort();
+        dispatch({ type: "streamDetached" });
+        await cancellation;
+        stopIntents.acknowledge(activeId, targetRunId);
+      }
+      else if (pendingStopCommand) {
+        commandInbox.cancel(pendingStopCommand);
+        // Persist Stop by command ID before detaching the observer; aborting fetch alone cannot cancel acceptance.
+        const cancellation = cancelChatCommand(pendingStopCommand);
+        const observer = abortRef.current; abortRef.current = null; streamingRef.current = false; observer?.abort();
+        try { void screenShare.current?.stop().catch(() => {}); } catch { /* Sharing cleanup cannot delay command cancellation. */ }
+        dispatch({ type: "streamDetached" });
+        const result = await cancellation;
+        commandInbox.finish(pendingStopCommand, true, () => { if (!result.accepted) restoreCommandDraft(pendingStopCommand); });
+        if (result.runId) { stopIntents.stop(activeId, result.runId); stopIntents.acknowledge(activeId, result.runId); }
+        if (navigation === navigationRef.current) { setUploadError(null); dispatch({ type: "streamDetached" }); }
+      }
     } catch (error) {
       if (navigation === navigationRef.current) {
         setUploadError((error as Error).message);
         dispatch({ type: "stopping", stopping: false });
       }
     }
-  }, [runId, stopping, delegation]);
+  }, [activeId, runId, stopping, delegation, stopIntents, pendingStopCommand, pendingRunStop, commandInbox]);
 
   // While the agent works, the waiting list follows the server: delivered messages leave it even when this window only observes the run.
   useEffect(() => {
-    if (!running || !activeId) return;
+    if (!activeId || (!running && !queueInbox.get(activeId))) return;
     const conversationId = activeId, controller = new AbortController();
     const sync = async () => {
       try {
+        const pendingCommand = queueInbox.get(conversationId);
+        if (pendingCommand) {
+          try {
+            const item = await recoverQueuedCommand(pendingCommand, controller.signal);
+            queueInbox.finish(pendingCommand);
+            if (item.state === "retained") setComposers(current => ({ ...current, [conversationId]: retainQueuedMessages([item], current[conversationId]) }));
+          } catch (error) {
+            if (!(error instanceof ChatCommandRejected)) throw error;
+            queueInbox.finish(pendingCommand, false, () => restoreCommandDraft(pendingCommand));
+            if (!controller.signal.aborted) setUploadError(error.message);
+          }
+          setQueueRevision(current => current + 1);
+        }
         const data = await fetch(`/api/chat/queue?conversationId=${encodeURIComponent(conversationId)}`, { cache: "no-store", signal: controller.signal }).then(response => response.json());
-        if (!controller.signal.aborted) setQueued(current => keepIfEqual(current, (data.queued ?? []).map((item: { id: string; content: string }) => ({ id: item.id, content: item.content }))));
+        if (!controller.signal.aborted) setQueued(current => keepIfEqual(current, (data.queued ?? []).filter((item: { runId?: string; state?: string }) => item.runId === runId && item.state === "queued").map((item: { id: string; content: string }) => ({ id: item.id, content: item.content }))));
       } catch { /* The next tick retries. */ }
     };
     void sync();
     const timer = setInterval(() => void sync(), 1500);
     return () => { controller.abort(); clearInterval(timer); };
-  }, [running, activeId]);
+  }, [running, activeId, runId, setQueued, queueInbox, queueRevision]);
   // When a run ends, what it did not take is claimed: sent as the next request after a delivered answer, otherwise put back into the composer.
-  const runningRef = useRef<{ id: string | null; running: boolean }>({ id: null, running: false });
+  const runningRef = useRef<{ id: string | null; running: boolean; runId: string | null }>({ id: null, running: false, runId: null });
   useEffect(() => {
     const before = runningRef.current;
-    runningRef.current = { id: activeId, running };
-    if (running || !activeId || conversationLoading) return;
+    runningRef.current = { id: activeId, running, runId };
+    if (running || !activeId || conversationLoading || view.transport === "reconnecting" || commandInbox.get(activeId) || queueInbox.get(activeId) || stopIntents.pending(activeId).length) return;
     const conversationId = activeId, justFinished = before.running && before.id === activeId;
+    const stopIntent = stopIntents.capture(conversationId, justFinished ? before.runId : runId), navigation = navigationRef.current;
     void (async () => {
       try {
         const response = await fetch("/api/chat/queue", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "claim", conversationId }) });
-        const data: { items?: { id: string; content: string }[]; runStatus?: string | null } = await response.json();
-        setQueued(current => current.length ? [] : current);
+        const data: { items?: { id: string; content: string; state?: string }[]; runStatus?: string | null; cancelRequested?: number | boolean | null } = await response.json();
+        if (navigation !== navigationRef.current || activeIdRef.current !== conversationId) return;
+        if (response.ok) setQueued(current => current.length ? [] : current);
         if (!response.ok || !data.items?.length) return;
         const text = data.items.map(item => item.content).join("\n\n");
-        if (justFinished && (data.runStatus === "completed" || data.runStatus === "needs_review")) setFollowUp({ conversationId, text });
-        else setComposers(current => { const existing = current[conversationId]?.text ?? ""; return { ...current, [conversationId]: { text: existing ? `${text}\n\n${existing}` : text, attachments: current[conversationId]?.attachments ?? [] } }; });
+        if (navigation === navigationRef.current && activeIdRef.current === conversationId && mayAutoSendFollowUp(stopIntent, justFinished, data.runStatus, data.cancelRequested) && !data.items.some(item => item.state === "retained")) setFollowUp({ conversationId, text, items: data.items, stopIntent });
+        else setComposers(current => ({ ...current, [conversationId]: retainQueuedMessages(data.items!, current[conversationId]) }));
       } catch { /* Nothing claimed; a later open retries. */ }
     })();
-  }, [running, activeId, conversationLoading]);
+  }, [running, activeId, conversationLoading, runId, stopIntents, setQueued, view.transport, commandInbox, queueInbox, queueRevision]);
   useEffect(() => {
     if (!followUp || running || conversationLoading || followUp.conversationId !== activeId) return;
     const text = followUp.text;
     setFollowUp(null);
-    void send(undefined, text);
+    void send(undefined, text, followUp.stopIntent, followUp.items);
   }, [followUp, running, conversationLoading, activeId, send]);
 
   // Reopening a conversation can observe an existing run without a second agent.
   useEffect(() => {
-    if (!running || !activeId || streamingRef.current) return;
+    if (!activeId || (!running && view.transport !== "reconnecting" && !commandInbox.get(activeId) && !stopIntents.pending(activeId).length) || streamingRef.current) return;
     const controller = new AbortController(), navigation = navigationRef.current;
     let busy = false, lastSnapshot = "";
     const refresh = async () => {
       if (busy || document.hidden || controller.signal.aborted) return;
       busy = true;
       try {
+        for (const intent of stopIntents.pending(activeId)) {
+          await requestRunStop(intent.runId!, () => undefined);
+          stopIntents.acknowledge(activeId, intent.runId!);
+        }
+        const pendingCommand = commandInbox.get(activeId);
+        if (pendingCommand) {
+          try {
+            const cancellation = await recoverChatCommand(pendingCommand, controller.signal);
+            commandInbox.finish(pendingCommand, Boolean(cancellation), () => { if (cancellation && !cancellation.accepted) restoreCommandDraft(pendingCommand); });
+            if (cancellation?.runId) { stopIntents.stop(activeId, cancellation.runId); stopIntents.acknowledge(activeId, cancellation.runId); }
+          }
+          catch (error) {
+            if (!(error instanceof ChatCommandRejected)) throw error;
+            commandInbox.finish(pendingCommand, error.code === "command_cancelled", () => restoreCommandDraft(pendingCommand));
+            if (!controller.signal.aborted && navigation === navigationRef.current) setUploadError(error.message);
+          }
+        }
         const response = await fetch(`/api/conversations/${encodeURIComponent(activeId)}`, { signal: controller.signal, cache: "no-store" });
-        if (!response.ok) return;
+        if (!response.ok) throw new Error("Could not refresh the saved task.");
         const text = await response.text();
         if (controller.signal.aborted || navigation !== navigationRef.current || text === lastSnapshot) return;
         lastSnapshot = text;
@@ -1379,14 +1457,14 @@ export default function Home() {
           const target = completed && artifactFromRun(completed);
           if (target) showAutomaticReview(target);
         }
-      } catch { /* Keep the last snapshot until the server returns. */ }
-      finally { busy = false; }
+      } finally { busy = false; }
     };
-    const visible = () => { if (!document.hidden) void refresh(); };
-    const timer = setInterval(() => void refresh(), 1500);
+    const failed = () => dispatch({ type: "streamDetached" });
+    const visible = () => { if (!document.hidden) void refresh().catch(failed); };
+    const disposeObserver = observeConversation({ refresh, failed, signal: controller.signal });
     document.addEventListener("visibilitychange", visible);
-    return () => { controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
-  }, [activeId, activeBotId, conversationOwner, running, runId, showAutomaticReview, loadConversations]);
+    return () => { controller.abort(); disposeObserver(); document.removeEventListener("visibilitychange", visible); };
+  }, [activeId, activeBotId, conversationOwner, running, runId, view.transport, showAutomaticReview, loadConversations, commandInbox, stopIntents]);
 
   const shownRun = [...turns].reverse().find(turn => turn.run)?.run;
   // A chat keeps the folder its first run used, so changing the working folder leaves open chats where they were.
@@ -1616,9 +1694,10 @@ export default function Home() {
                   return data.conversation.id;
                 }} />
               <div className="sp-composer">
-                {(pending.length > 0 || uploading || uploadError || backupNote) && <div className="sp-staged">
+                {(pending.length > 0 || uploading || uploadError || draftWarning || backupNote || view.transport === "reconnecting") && <div className="sp-staged">
+                  {view.transport === "reconnecting" && <p className="sp-staged-note" role="status">Reconnecting to the saved task…</p>}
                   <AttachmentChips items={pending} onRemove={id => setPending(current => current.filter(item => item.id !== id))} />
-                  {uploading && <p className="sp-staged-note">Reading…</p>}{backupNote && <p className="sp-staged-note" role="status">{backupNote}</p>}{uploadError && <p className="sp-staged-error" role="alert">{uploadError}</p>}
+                  {uploading && <p className="sp-staged-note">Reading…</p>}{backupNote && <p className="sp-staged-note" role="status">{backupNote}</p>}{(draftWarning || uploadError) && <p className="sp-staged-error" role="alert">{draftWarning || uploadError}</p>}
                 </div>}
                 {editingHere && <div className="sp-editing-note" role="status"><span>Editing your last message. Sending it replaces that message and its answer.</span><button type="button" onClick={() => { if (draft === editing?.text) setDraft(""); setEditing(null); }}>Cancel edit</button></div>}
                 {queued.length > 0 && <div className="sp-queued" role="list" aria-label="Queued messages">
@@ -1646,15 +1725,16 @@ export default function Home() {
                     onNeedsSetup={() => { setTasksOpen(false); setSettingsSection({ id: "speech" }); setAgentSettingsOpen(true); }} />
                   {running && <button type="button" className="sp-send sp-queue" onClick={() => void queueDraft()} disabled={!draft.trim() || !runId}
                     aria-label="Queue message"><span aria-hidden="true">↑</span></button>}
-                  <button type="button" className="sp-send" onClick={() => running ? void stop() : void (editingHere ? sendEdited() : send())}
-                    disabled={running ? stopping || !runId : botSaving || conversationLoading || uploading || routingBusy || (!draft.trim() && !pending.length) || (!activeBot.model && !choice && !bots.some(bot => bot.model))}
-                    aria-label={running ? "Stop agent" : "Send message"}><span aria-hidden="true">{running ? stopping || !runId ? "…" : "■" : "↑"}</span></button>
+                  <button type="button" className="sp-send" onClick={() => showStop ? void stop() : void (editingHere ? sendEdited() : send())}
+                    disabled={showStop ? stopping || (!runId && !pendingStopCommand && !pendingRunStop) : view.transport === "reconnecting" || Boolean(activeId && (commandInbox.get(activeId) || queueInbox.get(activeId))) || botSaving || conversationLoading || uploading || routingBusy || (!draft.trim() && !pending.length) || (!activeBot.model && !choice && !bots.some(bot => bot.model))}
+                    aria-label={showStop ? "Stop agent" : "Send message"}><span aria-hidden="true">{showStop ? stopping || (!runId && !pendingStopCommand && !pendingRunStop) ? "…" : "■" : "↑"}</span></button>
                 </div>
               </div>
               {visibleTurns.length === 0 && !loadingChat && !draft.trim() && pending.length === 0 && <div className="sp-start-suggestions" aria-label="Start a conversation">
                 {[["Explore a topic", "Help me research "], ["Build something", "Help me build "], ["Work with a file", "Help me work with this file: "]].map(([label, text]) => <button type="button" key={label} disabled={routingBusy || conversationLoading} onClick={() => { setDraft(text); inputRef.current?.focus(); }}>{label}</button>)}
               </div>}
               {shownCodingTeam && <div className="sp-coding-mode" role="status"><span>{shownCodingWorker} writes code · {shownCodingReviewer} reviews</span></div>}
+              {routingChecking && <RoutingProgress onCancel={cancelRouting} />}
               {codingRoutingNotice && <p className="sp-coding-routing-notice" role="status">{codingRoutingNotice}</p>}
               <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Choosing who handles this task…</span> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line · C dictates (Esc leaves the box)"}</span><ApprovalMode /><span>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
             </div>}

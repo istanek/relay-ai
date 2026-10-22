@@ -1,6 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { getRun } from "./db";
+import { addMessage, getRun } from "./db";
 import { log } from "./log";
+import { commandDigest, commandId, commandStore, existingCommand, type UserCommand } from "./userCommands";
+import { taskTransaction } from "./taskSchema";
 
 /**
  * Messages the user types while an agent is working, as in Claude Code: they
@@ -9,54 +10,66 @@ import { log } from "./log";
  * conversation keeps the provider-valid order assistant(tool_calls) → tool →
  * user. Whatever a run did not deliver (Stop, a limit, a failure) is claimed by
  * the chat when the run ends and sent as a follow-up or put back into the
- * composer. In memory only: a queued message never outlives the process.
+ * composer. Acceptance and delivery are durable; a claim never removes the
+ * last copy before a new transcript row commits.
  */
-export type QueuedMessage = { id: string; runId: string; conversationId: string; content: string; created: number };
+export type QueuedMessage = { id: string; runId: string; conversationId: string; content: string; created: number; state: string; messageId?: string };
 
 export const QUEUE_LIMIT = 10, QUEUED_MESSAGE_CHARS = 20_000;
-const shared = globalThis as typeof globalThis & { sparkSteering?: Map<string, QueuedMessage[]> };
-const queues = (): Map<string, QueuedMessage[]> => shared.sparkSteering ??= new Map<string, QueuedMessage[]>();
+const queuedView = (row: UserCommand): QueuedMessage => ({ id: row.id, runId: row.run_id || "", conversationId: row.conversation_id,
+  content: row.content, created: row.created, state: row.state, ...(row.message_id ? { messageId: row.message_id } : {}) });
 
 /** Queue a message for the running agent of this conversation; refuses a run that is not running. */
-export function queueMessage(conversationId: string, runId: string, content: string): QueuedMessage {
+export function queueMessage(conversationId: string, runId: string, content: string, requestId?: unknown): QueuedMessage {
   const text = typeof content === "string" ? content.trim() : "";
   if (!text) throw new Error("Write a message first.");
   if (text.length > QUEUED_MESSAGE_CHARS) throw new Error(`A message for a running agent can have at most ${QUEUED_MESSAGE_CHARS.toLocaleString("en-US")} characters.`);
-  const run = getRun(runId);
-  if (!run || run.conversation_id !== conversationId || run.status !== "running") throw new Error("The agent is no longer running. Send the message as a new request.");
-  const queue = queues().get(runId) ?? [];
-  if (queue.length >= QUEUE_LIMIT) throw new Error(`At most ${QUEUE_LIMIT} messages can wait for the agent. Wait for it to take the earlier ones.`);
-  const item: QueuedMessage = { id: randomUUID(), runId, conversationId, content: text, created: Date.now() };
-  queues().set(runId, [...queue, item]);
-  log("info", "steering.queued", { runId, conversationId, queued: queue.length + 1, chars: text.length });
-  return item;
+  const id = commandId(requestId), hash = commandDigest({ conversationId, runId, content: text }), handle = commandStore();
+  return taskTransaction(handle, () => {
+    const saved = existingCommand(id, conversationId, "steering", hash);
+    if (saved) return { ...queuedView(saved), content: text };
+    const run = getRun(runId);
+    if (!run || run.conversation_id !== conversationId || run.status !== "running" || run.cancel_requested) throw new Error("The agent is no longer running. Send the message as a new request.");
+    const count = (handle.prepare("SELECT count(*) AS n FROM user_commands WHERE conversation_id=? AND state IN ('queued','retained')").get(conversationId) as { n: number }).n;
+    if (count >= QUEUE_LIMIT) throw new Error(`At most ${QUEUE_LIMIT} messages can wait for the agent. Wait for it to take the earlier ones.`);
+    const created = Date.now();
+    handle.prepare("INSERT INTO user_commands(id,conversation_id,kind,payload_hash,content,state,run_id,created,updated) VALUES (?,?,'steering',?,?,'queued',?,?,?)")
+      .run(id, conversationId, hash, text, runId, created, created);
+    log("info", "steering.queued", { runId, conversationId, queued: count + 1, chars: text.length });
+    return { id, runId, conversationId, content: text, created, state: "queued" };
+  });
 }
 
 /** What is still waiting in this conversation, oldest first. */
 export function queuedMessages(conversationId: string): QueuedMessage[] {
-  return [...queues().values()].flat().filter(item => item.conversationId === conversationId).sort((a, b) => a.created - b.created);
+  return (commandStore().prepare("SELECT * FROM user_commands WHERE conversation_id=? AND kind='steering' AND state IN ('queued','retained') ORDER BY rowid").all(conversationId) as UserCommand[]).map(queuedView);
 }
 
-export const hasQueuedMessages = (runId: string | undefined) => Boolean(runId && queues().get(runId)?.length);
+export const hasQueuedMessages = (runId: string | undefined) => Boolean(runId && !getRun(runId)?.cancel_requested &&
+  commandStore().prepare("SELECT 1 FROM user_commands WHERE run_id=? AND state='queued' LIMIT 1").get(runId));
 
-/** The run loop takes everything queued for its run, in order. */
+/** Delivery and consumption commit together, preserving tool-result → user order at the next round boundary. */
 export function takeQueuedMessages(runId: string | undefined): QueuedMessage[] {
   if (!runId) return [];
-  const queue = queues().get(runId) ?? [];
-  queues().delete(runId);
-  return queue;
+  const handle = commandStore();
+  return taskTransaction(handle, () => {
+    const run = getRun(runId);
+    if (!run || run.status !== "running" || run.cancel_requested) return [];
+    const queue = (handle.prepare("SELECT * FROM user_commands WHERE run_id=? AND state='queued' ORDER BY rowid").all(runId) as UserCommand[]).map(queuedView);
+    for (const item of queue) {
+      const message = addMessage(item.conversationId, "user", item.content, { runId });
+      handle.prepare("UPDATE user_commands SET state='consumed',content='',message_id=?,consumed_run_id=?,updated=? WHERE id=? AND state='queued'")
+        .run(message.id, runId, Date.now(), item.id);
+      item.messageId = message.id;
+    }
+    return queue;
+  });
 }
 
 /** Withdraw one queued message before the agent takes it; false when it was already delivered. */
 export function removeQueuedMessage(conversationId: string, id: string): boolean {
-  for (const [runId, queue] of queues()) {
-    const index = queue.findIndex(item => item.id === id && item.conversationId === conversationId);
-    if (index < 0) continue;
-    const rest = queue.filter((_, position) => position !== index);
-    if (rest.length) queues().set(runId, rest); else queues().delete(runId);
-    return true;
-  }
-  return false;
+  return Boolean(commandStore().prepare("UPDATE user_commands SET state='withdrawn',content='',updated=? WHERE id=? AND conversation_id=? AND kind='steering' AND state IN ('queued','retained')")
+    .run(Date.now(), id, conversationId).changes);
 }
 
 /**
@@ -64,12 +77,15 @@ export function removeQueuedMessage(conversationId: string, id: string): boolean
  * of this conversation is still running, so the loop and the chat never both
  * take the same message.
  */
-export function claimLeftovers(conversationId: string): { items: QueuedMessage[]; runStatus: string | null } {
-  const items = queuedMessages(conversationId);
-  if (items.some(item => getRun(item.runId)?.status === "running")) throw new Error("The agent is still running; it takes queued messages at its next step.");
-  for (const item of items) removeQueuedMessage(conversationId, item.id);
-  const last = items.at(-1);
-  return { items, runStatus: last ? getRun(last.runId)?.status ?? null : null };
+export function claimLeftovers(conversationId: string): { items: QueuedMessage[]; runStatus: string | null; cancelRequested: boolean } {
+  const handle = commandStore();
+  return taskTransaction(handle, () => {
+    if (handle.prepare("SELECT 1 FROM runs WHERE conversation_id=? AND status='running' LIMIT 1").get(conversationId)) throw new Error("The agent is still running; it takes queued messages at its next step.");
+    const items = queuedMessages(conversationId), runs = items.map(item => getRun(item.runId));
+    const cancelled = runs.some(run => Boolean(run?.cancel_requested) || run?.status === "stopped");
+    handle.prepare("UPDATE user_commands SET state='retained',updated=? WHERE conversation_id=? AND kind='steering' AND state='queued'").run(Date.now(), conversationId);
+    return { items: items.map(item => ({ ...item, state: "retained" })), runStatus: cancelled ? "stopped" : runs.some(run => !run) ? "interrupted" : runs.find(run => run?.status !== "completed")?.status ?? runs.at(-1)?.status ?? null, cancelRequested: cancelled };
+  });
 }
 
 /**
@@ -98,10 +114,10 @@ export function endStep(runId: string | undefined) { if (runId) steps().delete(r
 /** Interrupt the current step so waiting messages arrive now; false when nothing waits or the step cannot be interrupted. */
 export function interruptStep(conversationId: string, runId: string): boolean {
   const run = getRun(runId);
-  if (!run || run.conversation_id !== conversationId || run.status !== "running") throw new Error("The agent is no longer running.");
+  if (!run || run.conversation_id !== conversationId || run.status !== "running" || run.cancel_requested) throw new Error("The agent is no longer running.");
   const step = steps().get(runId);
   if (!step || !step.interruptible || step.controller.signal.aborted || !hasQueuedMessages(runId)) return false;
   step.controller.abort(Object.assign(new Error(INTERRUPTED_BY_USER), { name: "AbortError", interrupted: true }));
-  log("info", "steering.interrupt", { runId, queued: queues().get(runId)?.length ?? 0 });
+  log("info", "steering.interrupt", { runId, queued: queuedMessages(conversationId).filter(item => item.runId === runId).length });
   return true;
 }

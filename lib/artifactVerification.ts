@@ -8,6 +8,7 @@ import { resolveInside } from "./workspace";
 import type { CheckResult, Verification } from "./types";
 import { isCodeArtifact, projectCheckInputsCurrent } from "./projectChecks";
 import { codingArtifactPaths } from "./codingOrchestrationState";
+import { registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
 
 export type ArtifactManifest = { path: string; sha256: string; bytes: number }[];
 const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
@@ -17,6 +18,8 @@ export const contractDigest = (conversationId: string) => digest(JSON.stringify(
  * It does not assert that arbitrary commands cannot affect other OS files. */
 export function artifactPaths(conversationId: string, runId?: string): string[] {
   const state = getAgentState(conversationId), paths = new Set<string>(codingArtifactPaths(runId ?? listRuns(conversationId).at(-1)?.id));
+  const registryRun = runId ?? listRuns(conversationId).at(-1)?.id;
+  if (registryRun) for (const artifact of registeredArtifacts(registryRun, true)) paths.add(artifact.path);
   for (const check of state.contract?.checks ?? []) if (["file_exists", "file_contains"].includes(check.kind)) paths.add(check.target);
   const messages = listMessages(conversationId);
   const contractRun = state.contract?.runId;
@@ -39,7 +42,8 @@ export function artifactPaths(conversationId: string, runId?: string): string[] 
 
 const supportedArtifact = (path: string) => [".json", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extname(path).toLowerCase());
 export function hasVerifiableArtifacts(conversationId: string, runId?: string): boolean {
-  return artifactPaths(conversationId, runId).some(path => supportedArtifact(path) || isCodeArtifact(path));
+  return unresolvedArtifactScope(runId ?? listRuns(conversationId).at(-1)?.id)
+    || artifactPaths(conversationId, runId).some(path => supportedArtifact(path) || isCodeArtifact(path));
 }
 
 export function artifactManifest(paths: string[], root: string): ArtifactManifest {
@@ -53,6 +57,7 @@ export function artifactManifest(paths: string[], root: string): ArtifactManifes
 
 export function verificationIsCurrent(conversationId: string, root: string): boolean {
   const verification = getAgentState(conversationId).verification;
+  if (unresolvedArtifactScope(listRuns(conversationId).at(-1)?.id)) return false;
   if (!verification?.passed || !verification.contractHash || !verification.artifacts) return false;
   if (contractDigest(conversationId) !== verification.contractHash) return false;
   if (verification.projectChecks && !projectCheckInputsCurrent(verification.projectChecks.configFiles, root)) return false;

@@ -8,7 +8,9 @@ import { RECOMMENDED_OUTPUT_TOKENS } from "../lib/outputBudget.ts";
 import { runChat } from "../lib/llm.ts";
 import { sseData } from "../lib/sse.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
-import { POST as saveSettings } from "../app/api/agent-settings/route.ts";
+import { POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";
+import { withSettingsRevision } from "./settings-request.mjs";
+const saveSettings = async request => settingsRoutePost(await withSettingsRevision(request));
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanup = [];

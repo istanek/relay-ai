@@ -180,7 +180,7 @@ export default function DiagnosticsSettings() {
         <dt>Memory notes</dt><dd>{report.counts.memories}</dd>
       </dl>
       <h3>Settings</h3>
-      <dl><dt>Approval mode</dt><dd>{report.settings.approvalMode}</dd><dt>Jev</dt><dd>{report.settings.typeSafeEnabled ? `on · ${report.settings.typeSafeModel}` : "off"}</dd><dt>Context</dt><dd>{report.settings.contextTokens.toLocaleString("en-US")} tokens · {report.settings.maxOutputTokens.toLocaleString("en-US")} output · {report.settings.maxRunSeconds} s per run</dd><dt>Default model</dt><dd>{report.settings.defaultModel || "picker choice"}</dd></dl>
+      <dl><dt>Approval mode</dt><dd>{report.settings.approvalMode}</dd><dt>Jev</dt><dd>{report.settings.typeSafeEnabled ? `on · ${report.settings.typeSafeModel}` : "off"}</dd><dt>Context</dt><dd>{report.settings.contextTokens.toLocaleString("en-US")} tokens · {report.settings.maxOutputTokens.toLocaleString("en-US")} output · {report.settings.maxRunSeconds === 0 ? "no run time limit" : `${report.settings.maxRunSeconds} s per run`}</dd><dt>Default model</dt><dd>{report.settings.defaultModel || "picker choice"}</dd></dl>
       <h3>Speed</h3>
       <SpeedSection speed={report.speed} />
       {report.jevUsage && <><h3>Jev · last {report.jevUsage.days} days</h3><JevUsageView usage={report.jevUsage.summary} /></>}

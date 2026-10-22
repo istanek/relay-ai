@@ -328,7 +328,9 @@ test("the portable Fixer takes no daily backups, which is why its Undo toast off
   try {
     process.env.SPARK_PORTABLE_FIXER = "1";
     const request = new Request(`${session.origin}/api/backups`, { headers: { host: "127.0.0.1:3219", [SESSION_HEADER]: session.token } });
-    assert.equal(checkHttpRequest(request, { session, development: false })?.status, 404);
+    assert.equal(checkHttpRequest(request, { session, development: false }), null, "Fixer can observe deletion cleanup");
+    const createOrRestore = new Request(`${session.origin}/api/backups`, { method: "POST", headers: { host: "127.0.0.1:3219", [SESSION_HEADER]: session.token, "content-type": "application/json" }, body: JSON.stringify({ action: "backup" }) });
+    assert.equal(checkHttpRequest(createOrRestore, { session, development: false })?.status, 405, "Fixer cannot create or restore backups");
   } finally { if (previous === undefined) delete process.env.SPARK_PORTABLE_FIXER; else process.env.SPARK_PORTABLE_FIXER = previous; }
   const startup = readFileSync(new URL("../instrumentation.ts", import.meta.url), "utf8");
   const portable = startup.indexOf('process.env.SPARK_PORTABLE_FIXER === "1"');

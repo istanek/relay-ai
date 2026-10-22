@@ -4,6 +4,9 @@ import { dirname, join } from "node:path";
 import type { AgentRun, ConversationDelegation, PlanStep, RunStats, RunStatus, TaskContract, Verification, RunReceipt } from "./types";
 import { migrateTaskSchema, finishTaskAttempt, taskTransaction } from "./taskSchema";
 import { log } from "./log";
+import { currentProcessOwner, runOwnerAlive } from "./processOwner";
+import { finalRunOutcome } from "./runLifecycle";
+import { deletionJournals, enqueueDeletionProjection, migrateDeletionOutbox } from "./deletionOutboxSchema";
 
 /**
  * node:sqlite, built into Node 22. The point of choosing it over
@@ -370,7 +373,12 @@ export function db(): DatabaseSync {
   // The search index kept a deleted message's words until a segment merge; this removes them with the message.
   handle.exec("INSERT INTO session_fts(session_fts, rank) VALUES ('secure-delete', 1)");
 
+  addColumn(handle, "runs", "cancel_requested", "INTEGER");
+  addColumn(handle, "runs", "cancel_reason", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "runs", "owner_instance", "TEXT NOT NULL DEFAULT ''");
+  addColumn(handle, "runs", "owner_started", "TEXT NOT NULL DEFAULT ''");
   migrateTaskSchema(handle);
+  migrateDeletionOutbox(handle);
   recoverInterruptedRuns(handle);
   handle.exec("CREATE UNIQUE INDEX IF NOT EXISTS one_active_run ON runs(conversation_id) WHERE status = 'running'");
 
@@ -387,13 +395,13 @@ function processExists(pid: number, group = false): boolean {
 /** Also called by the scheduler: another owner can die after this DB was opened. */
 export function recoverInterruptedRuns(handle: DatabaseSync = db()) {
   // A second process may open the same database. Recover only owners which died.
-  const unfinished = handle.prepare("SELECT id, owner_pid FROM runs WHERE status = 'running'").all() as { id: string; owner_pid: number }[];
+  const unfinished = handle.prepare("SELECT id, owner_pid, owner_instance, owner_started FROM runs WHERE status = 'running'").all() as { id: string; owner_pid: number; owner_instance: string; owner_started: string }[];
   for (const run of unfinished) {
-    if (!processExists(run.owner_pid)) taskTransaction(handle, () => {
-      const reason = "The app stopped during this run. Check the last action before continuing.";
-      const changed = handle.prepare("UPDATE runs SET status = 'interrupted', ended = ?, error = ? WHERE id = ? AND status = 'running' AND owner_pid = ?")
-        .run(Date.now(), reason, run.id, run.owner_pid);
-      if (changed.changes) finishTaskAttempt(handle, run.id, "interrupted", reason);
+    if (!runOwnerAlive(run)) taskTransaction(handle, () => {
+      const terminal = finalRunOutcome(handle, run.id, "interrupted", "The app stopped during this run. Check the last action before continuing.");
+      const changed = handle.prepare("UPDATE runs SET status = ?, ended = ?, error = ? WHERE id = ? AND status = 'running' AND owner_pid = ?")
+        .run(terminal.status, Date.now(), terminal.reason, run.id, run.owner_pid);
+      if (changed.changes) finishTaskAttempt(handle, run.id, terminal.status, terminal.reason);
     });
   }
   settleOrphanedBackgroundCommands(handle);
@@ -412,11 +420,11 @@ export const BACKGROUND_OPERATION = "Background process running";
  */
 function settleOrphanedBackgroundCommands(handle: DatabaseSync) {
   if (!handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_operations'").get()) return;
-  const held = handle.prepare(`SELECT o.id, o.detail, r.owner_pid FROM tool_operations o JOIN runs r ON r.id = o.run_id
-    WHERE o.state = 'executing' AND o.tool = 'run_command' AND o.detail LIKE ? AND r.status <> 'running'`).all(`${BACKGROUND_OPERATION}%`) as { id: string; detail: string; owner_pid: number }[];
+  const held = handle.prepare(`SELECT o.id, o.detail, r.owner_pid, r.owner_instance, r.owner_started FROM tool_operations o JOIN runs r ON r.id = o.run_id
+    WHERE o.state = 'executing' AND o.tool = 'run_command' AND o.detail LIKE ? AND r.status <> 'running'`).all(`${BACKGROUND_OPERATION}%`) as { id: string; detail: string; owner_pid: number; owner_instance: string; owner_started: string }[];
   for (const operation of held) {
     // This app's own process is still stopping it (lib/backgroundCommands.ts settles it), or another live app owns it.
-    if (operation.owner_pid === process.pid || processExists(operation.owner_pid)) continue;
+    if (runOwnerAlive(operation)) continue;
     const pid = Number(/\(pid (\d+)\)/.exec(operation.detail)?.[1] ?? 0);
     if (process.platform !== "win32" && (!pid || processExists(pid, true))) continue;
     handle.prepare("UPDATE tool_operations SET state = 'completed', ended = ?, detail = ? WHERE id = ? AND state = 'executing'")
@@ -588,25 +596,45 @@ export function conversationRowDeletes(handle: DatabaseSync, family: readonly st
 const hasToolOperations = (handle: DatabaseSync) => Boolean(handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_operations'").get());
 
 /** Deletes a chat family from the live database, inside the caller's transaction, refusing evidence still unresolved. */
-function deleteConversationRows(handle: DatabaseSync, family: readonly string[]) {
-  if (hasToolOperations(handle)) for (const member of family) {
-    const unknown = handle.prepare("SELECT 1 FROM tool_operations o JOIN runs r ON r.id=o.run_id WHERE r.conversation_id=? AND o.state IN ('executing','outcome_unknown') LIMIT 1").get(member);
-    if (unknown) throw new Error("Review and resolve the operation with an unknown outcome before deleting this conversation.");
+export class ConversationDeletionBlocked extends Error {
+  constructor() { super("Review and resolve the operation with an unknown outcome before deleting this conversation."); this.name = "ConversationDeletionBlocked"; }
+}
+type DeleteConversationOptions = { forgetMemories?: boolean; removeBackups?: boolean };
+
+function deleteConversationRows(handle: DatabaseSync, family: readonly string[], options: DeleteConversationOptions) {
+  const pending = hasToolOperations(handle) ? family.flatMap(member => (handle.prepare("SELECT o.id FROM tool_operations o JOIN runs r ON r.id=o.run_id WHERE r.conversation_id=? AND o.state IN ('executing','outcome_unknown')").all(member) as { id: string }[]).map(row => row.id)) : [];
+  if (pending.length) throw new ConversationDeletionBlocked();
+  const forgottenBots = new Set<string>(); let forgotten = 0;
+  // Source links become NULL when the chat is deleted. Forget inside this same
+  // transaction, after validation, and export memory files only after commit.
+  if (options.forgetMemories) for (const member of family) {
+    const bots = handle.prepare("SELECT DISTINCT bot_id FROM agent_memories WHERE source_conversation_id=?").all(member) as { bot_id: string }[];
+    for (const bot of bots) forgottenBots.add(bot.bot_id);
+    forgotten += Number(handle.prepare("DELETE FROM agent_memories WHERE source_conversation_id=?").run(member).changes);
   }
   for (const { sql, params } of conversationRowDeletes(handle, family)) handle.prepare(sql).run(...params);
+  return { forgotten, forgottenBots: [...forgottenBots] };
 }
 
-export function deleteConversation(id: string) {
-  const family = conversationFamily(id);
-  db().exec("BEGIN IMMEDIATE");
-  try {
-    deleteConversationRows(db(), family);
-    db().exec("COMMIT");
-  } catch (error) { db().exec("ROLLBACK"); throw error; }
+export function deleteConversation(id: string, options: DeleteConversationOptions = {}) {
+  const handle = db();
+  const result = taskTransaction(handle, () => {
+    const family = conversationFamily(id), journals = deletionJournals(handle, family);
+    if (!family.length) {
+      const prior = handle.prepare("SELECT id,payload FROM deletion_outbox WHERE root_id=? ORDER BY created DESC LIMIT 1").get(id) as { id: string; payload: string } | undefined;
+      return { forgotten: 0, forgottenBots: [] as string[], cleanupId: prior?.id ?? null, deletedConversationIds: prior ? JSON.parse(prior.payload).conversationIds as string[] : [] };
+    }
+    if (family.some(member => handle.prepare("SELECT 1 FROM runs WHERE conversation_id=? AND status='running'").get(member))) throw new Error("Stop the running agent and its workers before deleting this conversation.");
+    const deleted = deleteConversationRows(handle, family, options);
+    const cleanupId = enqueueDeletionProjection(handle, id, { conversationIds: family, journals, forgottenBots: deleted.forgottenBots,
+      backups: Boolean(options.removeBackups && dbPath() !== ":memory:") }, Boolean(options.forgetMemories));
+    return { ...deleted, cleanupId, deletedConversationIds: family };
+  });
   // secure_delete zeroes the freed pages in new WAL frames, but the frames that wrote the messages stayed in the -wal
   // file, and the old pages in the database file, until a checkpoint, which an app left open for days rarely reached
   // (review of 2026-10-21). Best effort: a reader holding an older snapshot only delays it to the next one or to quit.
   try { db().exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch { /* The delete itself is committed. */ }
+  return result;
 }
 
 // --- messages ---------------------------------------------------------------
@@ -712,12 +740,13 @@ export function addAttachment(
   messageId: string,
   attachment: Omit<AttachmentRow, "id" | "message_id" | "workspace_path" | "save_error"> & Partial<Pick<AttachmentRow, "workspace_path" | "save_error">>,
 ) {
+  const id = newId();
   db()
     .prepare(
       "INSERT INTO attachments (id, message_id, name, mime, kind, text, data, workspace_path, save_error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .run(
-      newId(),
+      id,
       messageId,
       attachment.name,
       attachment.mime,
@@ -727,6 +756,11 @@ export function addAttachment(
       attachment.workspace_path ?? "",
       attachment.save_error ?? "",
     );
+  return id;
+}
+
+export function updateAttachmentFile(id: string, result: { path?: string; error?: string }) {
+  db().prepare("UPDATE attachments SET workspace_path=?,save_error=? WHERE id=?").run(result.path ?? "", result.error ?? "", id);
 }
 
 export function listAttachments(messageIds: string[]): AttachmentRow[] {
@@ -775,8 +809,9 @@ export function repairInterruptedCalls(conversationId: string) {
 }
 
 export function insertRun(run: AgentRun) {
-  db().prepare(`INSERT INTO runs (id, conversation_id, status, workspace, endpoint, model, started, owner_pid)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(run.id, run.conversation_id, run.status, run.workspace, run.endpoint, run.model, run.started, process.pid);
+  const owner = currentProcessOwner();
+  db().prepare(`INSERT INTO runs (id, conversation_id, status, workspace, endpoint, model, started, owner_pid, owner_instance, owner_started)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(run.id, run.conversation_id, run.status, run.workspace, run.endpoint, run.model, run.started, owner.pid, owner.instance, owner.started);
 }
 
 // The run context block is prompt text for the model; runs sent to the UI and receipts leave it out.
@@ -824,9 +859,10 @@ export function restoreRuntimeNote(messageId: string, note: string) {
 export function finishRun(id: string, status: RunStatus, error = "", stats?: RunStats) {
   const handle = db();
   taskTransaction(handle, () => {
+    const terminal = finalRunOutcome(handle, id, status, error);
     const changed = handle.prepare("UPDATE runs SET status = ?, error = ?, stats = ?, ended = ? WHERE id = ? AND status='running'")
-      .run(status, error, stats ? JSON.stringify(stats) : "", Date.now(), id);
-    if (changed.changes) finishTaskAttempt(handle, id, status, error);
+      .run(terminal.status, terminal.reason, stats ? JSON.stringify(stats) : "", Date.now(), id);
+    if (changed.changes) finishTaskAttempt(handle, id, terminal.status, terminal.reason);
   });
 }
 

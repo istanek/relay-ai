@@ -37,9 +37,11 @@ export const SUITE = [
 ];
 export const BY_NAME = [
   "bot-icon", "chat-search", "chrome-tab", "coding-browser", "coding-orchestration", "file-changes", "fixer", "jev-usage",
-  "local-startup-preference", "portable-lifecycle", "routing-confirmation", "splash", "startup-perf", "tailscale",
+  "local-startup-preference", "portable-lifecycle", "routing-confirmation", "splash", "startup-perf", "tailscale", "workspace-recovery",
 ];
 export const ELSEWHERE = {
+  "unlimited-settings": "actual Settings controls, explicit no-limit opt-in and persisted reload against an isolated release stage; no model calls",
+  "architecture-integration": "actual main/Fixer, SQLite, shell/MCP outputs and settings CAS against an explicit frozen release stage; no model calls",
   "packaged": "drives an installed or unpacked EXE: node scripts/ui-packaged.mjs <exe>",
   "packaged-live-code": "drives a packaged EXE against a live endpoint: --run --exe <exe>",
   "real-services": "needs an authorised SPARK_REAL_CONFIG",
@@ -49,6 +51,10 @@ export const ELSEWHERE = {
   "portable-uninstall": "answers a native Windows dialog",
   "preview-launcher": "takes a source folder and a build as arguments",
   "chrome-browser-pairing": "runs against an isolated release stage given as its argument",
+  "chrome-primary": "uses a prepared release stage and fresh native Chrome profile; enumerates native sources without capturing",
+  "screen-controls": "actual main/Fixer direct screen toolbar and native picker against an explicit release stage; no model or capture",
+  "delete-last-chat": "runs an actual Electron deletion regression against an explicit baseline or fixed release stage",
+  "delete-cancelled-image": "replays sanitized cancellation metadata through actual Electron deletion APIs against an explicit release stage",
   "shared-screen": "runs against an isolated release stage given as its argument",
   "native-window-scroll": "sends native input to its own window, only with --allow-own-window-input",
   "screen-permission": "exercises the operating system's screen-capture permission",

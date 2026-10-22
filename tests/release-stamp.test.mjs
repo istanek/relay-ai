@@ -28,6 +28,7 @@ function checkout(t) {
   write(join(root, "lib", "a.ts"), "export const a = 1;\n");
   write(join(root, "docs", "guide.md"), "# Guide\n");
   write(join(root, "Start-Local-Fix.cmd"), "@echo off\r\n");
+  write(join(root, "skills", "agent-browser", "SKILL.md"), "# Browser guidance fixture\n");
   write(join(root, "node_modules", "pkg", "index.js"), "module.exports = 1;\n");
   write(join(root, ".gitignore"), "node_modules/\n.release/\n.next-release/\n");
   git("init", "-q"); git("add", "-A"); git("commit", "-q", "-m", "fixture");
@@ -87,8 +88,9 @@ test("a prepared stage names its commit, hard-links node_modules and refuses unc
 
   const { dest, record } = prepareStage({ root, name: "stage", log: () => {} });
   assert.equal(record.commit, head); assert.equal(record.dirty, false); assert.equal(record.version, "9.9.9");
-  assert.deepEqual(record.files.map(file => file.path), ["docs/guide.md", "lib/a.ts", "next.config.ts", "package-lock.json", "package.json"]);
-  assert.equal(existsSync(join(dest, "Start-Local-Fix.cmd")), false, "root launchers stay behind");
+  assert.deepEqual(record.files.map(file => file.path), ["Start-Local-Fix.cmd", "docs/guide.md", "lib/a.ts", "next.config.ts", "package-lock.json", "package.json", "skills/agent-browser/SKILL.md"]);
+  assert.equal(existsSync(join(dest, "Start-Local-Fix.cmd")), true, "the tested local launcher travels with the isolated build");
+  assert.equal(existsSync(join(dest, "skills", "agent-browser", "SKILL.md")), true, "UI checks can install the same repository skill in an isolated profile");
   assert.match(readFileSync(join(dest, "next.config.ts"), "utf8"), /turbopack: \{ root: process\.cwd\(\) \},\n {2}outputFileTracingRoot: process\.cwd\(\),/);
   assert.equal(statSync(join(dest, "node_modules", "pkg", "index.js")).ino, statSync(join(root, "node_modules", "pkg", "index.js")).ino, "hard-linked, not copied");
   assert.deepEqual(JSON.parse(readFileSync(join(root, ".release", "stage-source-proof.json"), "utf8")), record);

@@ -18,7 +18,7 @@ afterEach(() => {
 });
 const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=";
 
-async function fixture() {
+async function fixture(imageCount = 4) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   useProvider("http://127.0.0.1:1/v1");
   Object.assign(process.env, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_MCP_SERVERS: "" });
@@ -27,7 +27,7 @@ async function fixture() {
   const old = addMessage(conversation.id, "user", "Earlier transcript already completed. ".repeat(800));
   const request = "Build the website from these images. Preserve the requested interactions.";
   addMessage(conversation.id, "user", request);
-  const calls = Array.from({ length: 4 }, (_, index) => ({ id: `image-call-${index}`, type: "function", function: { name: "view_image", arguments: JSON.stringify({ path: `reference-${index}.png` }) } }));
+  const calls = Array.from({ length: imageCount }, (_, index) => ({ id: `image-call-${index}`, type: "function", function: { name: "view_image", arguments: JSON.stringify({ path: `reference-${index}.png` }) } }));
   addMessage(conversation.id, "assistant", "", { toolCalls: JSON.stringify(calls) });
   for (const [index, call] of calls.entries()) {
     const result = addMessage(conversation.id, "tool", JSON.stringify({ path: `reference-${index}.png`, evidence: "Pixels attached separately." }), { toolCallId: call.id, name: "view_image", state: "done" });
@@ -103,8 +103,9 @@ for (const ceiling of [128, 512]) {
 }
 
 for (const pressure of [1, 0.65]) {
-  test(`truly oversized mandatory visual evidence still fails accurately at pressure ${pressure}`, async () => {
-    const f = await fixture();
+  test(`a single oversized mandatory image still fails accurately at pressure ${pressure}`, async () => {
+    // A multi-image tool batch may be paged, but the last current picture cannot disappear.
+    const f = await fixture(1);
     const contextTokens = f.toolTokens + 1024 + 128 + Math.ceil((f.requiredTokens - 2) / pressure);
     const cfg = { ...f.cfg, contextTokens, maxTokens: 128 };
     assert.ok(requiredInputReserve(f.conversation.id, 2, cfg, f.root, pressure) + 128 > contextTokens);

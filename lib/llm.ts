@@ -31,7 +31,7 @@ import { hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerific
 import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
-import { runStats, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type RepeatGuard, type ProseState, type LoopVerdict } from "./runLoopState";
+import { runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type RepeatGuard, type ProseState, type LoopVerdict } from "./runLoopState";
 import { isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery, outputCutoff } from "./runLoopTurn";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { dispatchToolCall, isRepeatedActionLoop } from "./runLoopDispatch";
@@ -393,7 +393,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         // successful Chrome read changes the catalog its tool groups are built from.
         const advice = await suggestSkills(rowsAtStart.filter(row => row.role === "user").at(-1)?.content ?? "",
           () => availableTools(speaker.bot, conversationId).map(tool => tool.function.name),
-          { conversationId, runId: options.runId, signal: options.signal, waitUntil: options.remainingMs ? Date.now() + options.remainingMs() - summaryReserveMs : undefined });
+          { conversationId, runId: options.runId, signal: options.signal, waitUntil: waitDeadline(ctx) });
         assistance = advice.note;
         if (advice.status !== "skipped") emit({ type: "stage", id: `skill_advice_${options.runId ?? conversationId}`, label: "Choosing useful skills with Jev", icon: "docs", state: "done",
           detail: advice.status === "suggested" ? `Optional suggestion prepared; all permitted tools remain available.${advice.omitted ? ` ${advice.omitted} skills were outside this bounded check.` : ""}` : `No suggestion applied (${advice.status}); the agent keeps its full permitted catalog.` });
@@ -422,7 +422,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       options.signal?.throwIfAborted();
       if (summaryTimeReached() && !verdict.finalReason) verdict.finalReason = SUMMARY_TIME_REASON;
       const shared = taskRequestAllowance(options.runId);
-      if (shared && shared.usableRequests <= 1 && !verdict.finalReason) verdict.finalReason = shared.parentReserve
+      if (shared && shared.usableRequests !== null && shared.usableRequests <= 1 && !verdict.finalReason) verdict.finalReason = shared.parentReserve
         ? `The worker is reserving its last available request for a closing handback and leaving ${shared.parentReserve} shared requests for the main bot's review.` : SHARED_RESERVE_REASON;
       if (round === maxRounds && !verdict.finalReason) verdict.finalReason = attemptLimitReason(maxRounds);
       let final = Boolean(verdict.finalReason);
@@ -431,9 +431,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // assistant(tool_calls) → tool → user) and never in a closing round, whose leftovers the chat sends afterwards.
       const steered = new Set<string>();
       if (!final) for (const item of takeQueuedMessages(options.runId)) {
-        const message = addMessage(conversationId, "user", item.content, { runId: options.runId });
-        steered.add(message.id);
-        emit({ type: "user_message", messageId: message.id, queueId: item.id, content: item.content });
+        // takeQueuedMessages commits the transcript row and its consumption together.
+        steered.add(item.messageId!);
+        emit({ type: "user_message", messageId: item.messageId!, queueId: item.id, content: item.content });
         repeat.previousActions = ""; repeat.repeated = 0; progress.resetForUserMessage();
         log("info", "steering.delivered", { runId: options.runId, round, chars: item.content.length });
       }

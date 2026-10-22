@@ -7,9 +7,13 @@ import { runWorkspaceCommand } from "../lib/workspace.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const windows = process.platform === "win32";
+// Production command environments intentionally remove ELECTRON_RUN_AS_NODE.
+// The tested OS job must launch real Node, not an Electron GUI in disguise.
+const nodeExecutable = process.env.SPARK_TEST_NODE || process.execPath;
+assert.ok(!process.versions.electron || process.env.SPARK_TEST_NODE, "Native Electron tests need SPARK_TEST_NODE (provided by scripts/test.mjs).");
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const quote = text => `'${text.replaceAll("'", "''")}'`;
-const command = path => `& ${quote(process.execPath)} ${quote(path)}`;
+const command = path => `& ${quote(nodeExecutable)} ${quote(path)}`;
 async function until(check, description, ms = 10000) {
   const deadline = Date.now() + ms;
   while (!check() && Date.now() < deadline) await sleep(25);

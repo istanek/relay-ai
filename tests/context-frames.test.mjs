@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import sharp from "sharp";
 import { addAttachment, addMessage, closeDb, createConversation } from "../lib/db.ts";
-import { estimateTokens, imageTokens, prepareMessages } from "../lib/context.ts";
+import { estimateTokens, imageTokens, prepareMessages, requiredInputReserve } from "../lib/context.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
@@ -80,4 +80,33 @@ test("a short screen-sharing chat keeps every frame", async () => {
   const wire = JSON.stringify((await prepareMessages(conversation.id, 1, cfg, root)).messages);
   assert.equal(wire.split(frame).length - 1, 2);
   assert.doesNotMatch(wire, /pixels were left out/);
+});
+
+test("four 1536×1024 tool images fit a 32k desktop-sized prompt without dropping the latest group", async () => {
+  // Reported run: four generated images were re-opened together after an invalid
+  // attachment-id recall. Flat 4096/image accounting rejected the next round;
+  // the real 1536×1024 pixels need about half that estimate. Synthetic fixed
+  // context makes this boundary independent of personal memory or account keys.
+  const { root, cfg } = setup(), chat = createConversation("Four visual candidates");
+  const frame = await image(1536, 1024);
+  addMessage(chat.id, "user", "Compare the four saved image candidates.");
+  const calls = Array.from({ length: 4 }, (_, i) => ({ id: `candidate-${i}`, type: "function", function: { name: "view_image", arguments: JSON.stringify({ path: `candidate-${i}.png` }) } }));
+  addMessage(chat.id, "assistant", "Compare the four images.", { toolCalls: JSON.stringify(calls) });
+  for (const call of calls) {
+    const row = addMessage(chat.id, "tool", JSON.stringify({ name: call.id, evidence: "Pixels attached separately." }), { toolCallId: call.id, name: "view_image", state: "done" });
+    addAttachment(row.id, { kind: "image", name: `${call.id}.png`, mime: "image/webp", text: "", data: frame });
+  }
+  const bounded = { ...cfg, maxTokens: 16384, outputReserve: 16384, agentMemory: "Synthetic retained workspace fact. ".repeat(800) };
+  const reserve = requiredInputReserve(chat.id, 1, bounded, root);
+  bounded.maxTokens = Math.max(128, Math.min(bounded.maxTokens, 32768 - reserve));
+  const prepared = await prepareMessages(chat.id, 1, bounded, root);
+  assert.ok(bounded.maxTokens >= 1024, "the batch leaves a useful response allowance");
+  assert.ok(prepared.estimatedTokens + bounded.maxTokens + 1024 <= 32768);
+  assert.ok(prepared.estimatedTokens + 4 * (4096 - imageTokens(frame)) + 128 + 1024 > 32768, "this fixture reaches the original flat-image overflow");
+  const group = prepared.messages.findIndex(message => message.tool_calls?.length === 4);
+  assert.deepEqual(prepared.messages[group].tool_calls, calls);
+  assert.deepEqual(prepared.messages.slice(group + 1, group + 5).map(message => message.tool_call_id), calls.map(call => call.id));
+  const pixels = prepared.messages[group + 5].content.filter(part => part.type === "image_url");
+  assert.equal(pixels.length, 4);
+  assert.ok(pixels.every(part => part.image_url.url === frame), "all four original model views remain intact");
 });

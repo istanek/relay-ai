@@ -74,7 +74,7 @@ test('Gmail archive recall deduplicates stable source fields across changing han
 test('Auto action rounds follow the shared allowance while preserving explicit user and worker caps', () => {
   useProvider('http://127.0.0.1:1/v1'); delete process.env.LLM_MAX_ROUNDS;
   assert.equal(harnessSettings().maxRounds, 0);
-  assert.equal(attemptToolRounds(0, 80), 40);
+  assert.equal(attemptToolRounds(0, 80), 79);
   assert.equal(attemptToolRounds(0, 15), 14);
   assert.equal(attemptToolRounds(0, 1), 0);
   assert.equal(attemptToolRounds(0), 20);

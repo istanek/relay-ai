@@ -118,12 +118,14 @@ export function reviewCriterionLabel(id: string, review?: SemanticReview | null)
 
 /** Older attempts used budget_exhausted for both local and shared limits. The
  * measured remaining allowance, not that overloaded label, identifies which. */
-export function taskBudgetLabels(task: { state: string; attemptState: string; roundsRemaining: number }) {
-  const hasRemaining = task.roundsRemaining > 0;
+export function taskBudgetLabels(task: { state: string; attemptState: string; roundsRemaining: number | null }) {
+  const unlimited = task.roundsRemaining === null;
+  const hasRemaining = task.roundsRemaining === null || task.roundsRemaining > 0;
   return {
     task: task.state === "budget_exhausted" ? hasRemaining ? "Paused" : "Shared task limit reached" : task.state.replaceAll("_", " "),
     attempt: task.attemptState === "budget_exhausted" ? hasRemaining ? "Attempt limit reached" : "Limit reached" : task.attemptState.replaceAll("_", " "),
-    continuation: hasRemaining
+    continuation: unlimited ? "This task has no fixed request limit. Continue keeps the same task, criteria and recorded usage."
+      : hasRemaining
       ? `Continue keeps the same task and criteria, using its ${task.roundsRemaining} remaining shared requests.`
       : "No shared requests remain. Continue does not reset this task’s allowance.",
   };

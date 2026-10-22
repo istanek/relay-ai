@@ -9,7 +9,9 @@ import { harnessSettings, jevEnabled, saveHarnessSettings } from "../lib/harness
 import { judgeCheckableOutcomeProbability } from "../lib/typesafe.ts";
 import { inspectExternalContent } from "../lib/jevAssistance.ts";
 import { prioritizeSearchResults } from "../lib/searchRelevance.ts";
-import { POST as saveSettings } from "../app/api/agent-settings/route.ts";
+import { POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";
+import { withSettingsRevision } from "./settings-request.mjs";
+const saveSettings = async request => settingsRoutePost(await withSettingsRevision(request));
 
 /**
  * One Settings switch, labelled "Review completed answers", turned off all of Jev: routing, clarification, skill

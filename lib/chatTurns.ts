@@ -3,7 +3,7 @@ import { DEFAULT_BOT, type BotIdentity, type BotHandoff } from "./botTypes";
 import { runHasOnlyPartialReview } from "./reviewPresentation";
 import type { ResponsePart, ResponseStep } from "./responsePresentation";
 import { deepEqual } from "./deepEqual";
-import type { AgentRun, Attachment, BrowserViewTarget, ChatMessage, CodeProgress, Conversation, PlanStep, ReviewTarget, RunStats, TaskContract } from "./types";
+import type { AgentRun, Attachment, BrowserViewTarget, ChatMessage, CodeProgress, Conversation, PlanStep, ReviewFile, ReviewTarget, RunReceipt, RunStats, TaskContract } from "./types";
 
 /**
  * React-free mapping from persisted conversation data to the presentation
@@ -50,13 +50,61 @@ export type StoredMessage = ChatMessage & {
 export type SnapshotCodePreview = CodeProgress & { parentRunId?: string };
 export type ConversationSnapshot = { conversation: Conversation; messages: StoredMessage[]; runs: PresentedRun[]; plan: PlanStep[]; contract: TaskContract | null; codePreview?: SnapshotCodePreview; browserView?: BrowserViewTarget };
 
+/** A coding parent can verify a worker's HTML without writing it itself. Deliver
+ * that recorded result without relying on a Markdown link or claiming worker
+ * authorship. Never revive a previous task's verification or infer a filename.
+ * Opening remains an explicit user action, checked against these bytes by the API. */
+export function websiteArtifactsFromRun(run: AgentRun, saved?: RunReceipt | null): ReviewFile[] {
+  if (run.status !== "completed" || !run.id || !run.workspace || !Number.isFinite(run.started) || !Number.isFinite(run.ended)) return [];
+  try {
+    const receipt = saved === undefined ? JSON.parse(run.receipt || "null") as RunReceipt | null : saved;
+    const verification = receipt?.verification;
+    if (receipt?.workspace !== run.workspace || verification?.passed !== true || !Number.isFinite(verification.checkedAt)
+      || verification.checkedAt < run.started || verification.checkedAt > run.ended!
+      || !/^[a-f0-9]{64}$/i.test(verification.contractHash ?? "") || !Array.isArray(verification.artifacts)
+      || !Array.isArray(verification.results) || !verification.results.length || verification.results.some(check => check?.passed !== true)) return [];
+    const files = new Map<string, ReviewFile>();
+    for (const item of verification.artifacts) {
+      if (!item || typeof item.path !== "string" || !/\.html?$/i.test(item.path)
+        || /[\u0000-\u001f\u007f:?#]/.test(item.path) || /^[\\/]/.test(item.path)
+        || !/^[a-f0-9]{64}$/i.test(item.sha256) || !Number.isSafeInteger(item.bytes) || item.bytes <= 0) continue;
+      const parts = item.path.replaceAll("\\", "/").split("/");
+      if (parts.some(part => part === "..")) continue;
+      const path = parts.filter(part => part && part !== ".").join("/");
+      if (path) files.set(path, { kind: "file", path, root: run.workspace, runId: run.id, sha256: item.sha256, view: "current" });
+    }
+    return [...files.values()];
+  } catch { return []; }
+}
+
 /**
  * The document a finished run opens in the review panel: its last written document or image. A browser screenshot is
  * evidence the run took, not its document, so it never counts; and when the panel ended on one (the run's last change),
  * the run's own last written file opens instead, whatever its type.
  */
+/** Observed outputs are reviewable even when checks failed; the label makes no authorship/success claim. */
+export function declaredArtifactsFromRun(run: AgentRun, saved?: RunReceipt | null): ReviewFile[] {
+  if (run.status === "running" || !run.workspace || !run.id) return [];
+  try {
+    const receipt = saved === undefined ? JSON.parse(run.receipt || "null") as RunReceipt | null : saved;
+    if (receipt?.workspace !== run.workspace || !Array.isArray(receipt.artifacts)) return [];
+    const files = new Map<string, ReviewFile>();
+    for (const item of receipt.artifacts) {
+      if (!item || typeof item.path !== "string" || /[\u0000-\u001f\u007f:?#]/.test(item.path) || /^[\\/]/.test(item.path)
+        || !/^[a-f0-9]{64}$/i.test(item.sha256) || !Number.isSafeInteger(item.bytes) || item.bytes < 0) continue;
+      const parts = item.path.replaceAll("\\", "/").split("/");
+      if (parts.some(part => part === "..")) continue;
+      const path = parts.filter(part => part && part !== ".").join("/");
+      if (path) files.set(path, { kind: "file", path, root: run.workspace, runId: run.id, sha256: item.sha256, view: "current" });
+    }
+    return [...files.values()];
+  } catch { return []; }
+}
+
 export function artifactFromRun(run: AgentRun): ReviewTarget | null {
   if (run.status === "running" || !run.receipt) return null;
+  const website = websiteArtifactsFromRun(run)[0];
+  if (website) return website;
   try {
     const receipt = JSON.parse(run.receipt);
     const changes: { path: string; sha256?: string; operation?: string }[] = receipt.changes ?? [];
@@ -65,7 +113,9 @@ export function artifactFromRun(run: AgentRun): ReviewTarget | null {
     // No document of its own, but it looked at a picture: that is what the run has to show, and it is how a render
     // fetched by a command reaches the panel at all. A written document still wins.
     const viewed: { path: string; sha256?: string }[] = receipt.viewed ?? [];
-    const target = change ?? viewed.at(-1);
+    const declared = declaredArtifactsFromRun(run, { ...receipt,
+      artifacts: Array.isArray(receipt.artifacts) ? receipt.artifacts.filter((item: { producer?: string }) => item?.producer !== "browser") : [] });
+    const target = change ?? declared.at(-1) ?? viewed.at(-1);
     return target ? { kind: "file", path: target.path, root: run.workspace, runId: run.id, sha256: target.sha256 } : null;
   } catch { return null; }
 }

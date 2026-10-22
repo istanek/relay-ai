@@ -1,3 +1,4 @@
+import { configTransaction } from "./configTransaction";
 import { readFileSync } from "node:fs";
 import { configPath, replaceFile, secretWrites } from "./secretStore";
 
@@ -19,7 +20,10 @@ export function saveTypeSafeKey(value: string) {
  * Update all supplied settings in one rename; blank entries override fallback files. `cleared` names the keys the user
  * removed (a key, its connection): only those blanks remove a saved key this start could not open (lib/secretStore.ts).
  */
-export function saveConfigValues(values: Record<string, string>, cleared: Iterable<string> = []) {
+export function saveConfigValues(values: Record<string, string>, cleared: Iterable<string> = [], commitSettings?: () => void, validateRevision?: () => void) {
+  return configTransaction(Object.keys(values), () => { validateRevision?.(); if (Object.keys(values).length) applyConfigValues(values, cleared); commitSettings?.(); });
+}
+function applyConfigValues(values: Record<string, string>, cleared: Iterable<string>) {
   for (const [name, value] of Object.entries(values)) {
     if (!/^[A-Z][A-Z0-9_]*$/.test(name) || /[\r\n\0#$'"`\\]/.test(value)) throw new Error("Configuration contains unsupported characters.");
   }

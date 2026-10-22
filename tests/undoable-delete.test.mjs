@@ -172,7 +172,7 @@ test("Relay offers to remove the chat from backups in its dialog and its Undo to
   assert.match(relay, /const chooseBackups = \(backups: boolean\) => \{ const item = deletes\.amend\(current => \(\{ \.\.\.current, backups \}\)\); if \(item\) holdOnServer\(item\.id, \{ forget: item\.forget, backups: item\.backups \}\); \};/);
   assert.match(relay, /fetch\(`\/api\/conversations\/\$\{encodeURIComponent\(id\)\}\$\{chatDeleteQuery\(choice\)\}`, \{ method: "DELETE" \}\)/);
   assert.match(relay, /fetch\(`\/api\/conversations\/\$\{encodeURIComponent\(item\.id\)\}\$\{chatDeleteQuery\(item\)\}`, \{ method: "DELETE", keepalive: true \}\)/, "a closing window keeps the choice");
-  assert.match(relay, /if \(choice\.backups && typeof result\.backups\?\.job === "number"\) void followBackups\(held\?\.title \?\? "The chat", result\.backups\.job\);/);
+  assert.match(relay, /void followCleanup\(held\?\.title \?\? "The chat", result\.cleanup\?\.id, choice\.backups \? result\.backups\?\.job : undefined\);/, "the saved cleanup ID and requested backup job are followed even while local cleanup is pending");
   assert.match(relay, /onRetry=\{\(\) => removeConversation\(deleteRecovery\.id, \{ forget: deleteRecovery\.forget, backups: deleteRecovery\.backups \}\)\}/, "a retry after review keeps it");
   const recovery = readFileSync(new URL("../app/DeleteConversationRecovery.tsx", import.meta.url), "utf8");
   assert.match(recovery, /\{recovery\.backups && " It is also removed from the daily backups, as you chose\."\}/, "and says so");

@@ -9,12 +9,77 @@ import { beginRun } from "../lib/runs.ts";
 import { taskContext, markTaskAction } from "../lib/taskCoordinator.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { verifyTask } from "../lib/verification.ts";
+import { runWorkspaceCommand } from "../lib/workspace.ts";
 
 const windowsOnly = { skip: process.platform !== "win32" }, cleanups = [], launchEnvironment = globalThis.__sparkChatLaunchEnvironment;
 afterEach(async () => { globalThis.__sparkChatLaunchEnvironment = launchEnvironment; for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); closeDb(); });
 const check = command => ({ kind: "command", target: command, description: "Original acceptance condition" });
 const malformed = String.raw`powershell -Command "(Select-String -Path vydaje.html -Pattern '(script[^>]+src=|link[^>]+href=)\"?https?://' -AllMatches).Matches.Count"`;
 const nestedShoppingCheck = String.raw`powershell -Command "if (Select-String -Path nakupy-test.html -Pattern 'src=\"http|href=\"http' -Quiet) { exit 1 } else { exit 0 }"`;
+const nullablePipeline = "Get-Content index.html -Raw | Select-String -Pattern '00FF9D|FF2E88' -Quiet";
+
+test("real PowerShell piped Select-String no-match is empty while an explicit Boolean preserves absence semantics", windowsOnly, async () => {
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  writeFileSync(join(temp.path, "index.html"), '<!doctype html><html><body>Quiet cream design</body></html>');
+  const run = command => runWorkspaceCommand(command, 10000, temp.path);
+  const original = await run(nullablePipeline);
+  assert.equal(original.exitCode, 0); assert.equal(original.stdout.trim(), "");
+  assert.equal((await run(`[bool](${nullablePipeline})`)).stdout.trim(), "False");
+  assert.equal((await run(`Write-Output ([bool](${nullablePipeline}))`)).stdout.trim(), "False");
+  const absenceExit = `if (${nullablePipeline}) { exit 1 } else { exit 0 }`;
+  assert.equal((await run(absenceExit)).exitCode, 0);
+  writeFileSync(join(temp.path, "index.html"), '<!doctype html><html><body>00FF9D</body></html>');
+  assert.equal((await run(`[bool](${nullablePipeline})`)).stdout.trim(), "True");
+  assert.equal((await run(absenceExit)).exitCode, 1, "The corrected criterion must reject the unwanted old palette.");
+});
+
+test("nullable Boolean guard only rejects the proven literal pipeline, preserving casts, wrappers and other output", windowsOnly, async () => {
+  const expected = target => ({ ...check(target), expected: "False" });
+  const invalid = [nullablePipeline, nullablePipeline.replace('-Quiet', '-Quiet:$true'),
+    nullablePipeline.replace('Get-Content', 'Microsoft.PowerShell.Management\\Get-Content').replace('Select-String', 'Microsoft.PowerShell.Utility\\Select-String')].map(expected);
+  const issues = await acceptanceCommandSyntax(invalid);
+  assert.equal(issues.length, invalid.length);
+  assert.ok(issues.every(issue => issue.code === "NullableSelectStringBoolean"));
+  const valid = [
+    `[bool](${nullablePipeline})`, `Write-Output ([bool](${nullablePipeline}))`,
+    `if (${nullablePipeline}) { exit 1 } else { exit 0 }`,
+    nullablePipeline.replace('-Quiet', '-Quiet:$false'),
+    "Select-String -Path index.html -Pattern 'old' -Quiet",
+    nullablePipeline + " -InputObject 'different input'", nullablePipeline + " -InputO 'different input'",
+    nullablePipeline + "; Write-Output False", `begin { Write-Output False } end { ${nullablePipeline} }`,
+    "Get-Content $(Write-Host False; 'index.html') -Raw | Select-String -Pattern 'old' -Quiet",
+    nullablePipeline + ' 2>&1', nullablePipeline + ' -Verbose',
+  ].map(expected);
+  assert.deepEqual(await acceptanceCommandSyntax([...valid, check(nullablePipeline), { ...check(nullablePipeline), expected: "True" }]), []);
+  await assert.rejects(assertAcceptanceCommandSyntax(invalid), error => {
+    assert.match(error.message, /NullableSelectStringBoolean/); assert.match(error.message, /Merely removing expected would weaken/);
+    assert.doesNotMatch(error.message, /Check quoting|backslash to escape/); return true;
+  });
+});
+
+test("impossible Boolean contract is refused before freezing, while corrected and legacy criteria stay exact", windowsOnly, async () => {
+  useProvider("http://127.0.0.1:1/v1");
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  writeFileSync(join(temp.path, "index.html"), '<!doctype html><html><body>Quiet cream design</body></html>');
+  const conversation = createConversation("Nullable acceptance fixture"), entry = beginRun(conversation.id, temp.path, "test", "test-model");
+  cleanups.push(() => { if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "failed"); entry.dispose(); });
+  const context = { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path };
+  const contract = { objective: "Remove old neon colors", scope: ["index.html"], acceptance: ["Old palette absent"], constraints: [], decisions: [], risks: [],
+    checks: [{ ...check(nullablePipeline), expected: "False" }] };
+  await assert.rejects(executeTool("set_task_contract", contract, context), /NullableSelectStringBoolean.*not saved/);
+  assert.equal(getAgentState(conversation.id).contract, null); assert.equal(taskContext(entry.run.id).actionsStarted, false);
+  assert.equal(taskContext(entry.run.id).contractVersion, 0);
+  const corrected = { ...contract, checks: [{ ...contract.checks[0], target: `[bool](${nullablePipeline})` }] };
+  await executeTool("set_task_contract", corrected, context);
+  assert.equal((await verifyTask(conversation.id, temp.path, undefined, undefined, entry.run.id)).passed, true);
+  markTaskAction(entry.run.id);
+  await assert.rejects(executeTool("set_task_contract", contract, context), /frozen/);
+  assert.equal(getAgentState(conversation.id).contract.checks[0].target, corrected.checks[0].target);
+  const legacy = createConversation("Legacy nullable check"); saveContract(legacy.id, { ...contract, runId: "old-run", proposedBy: "agent" });
+  const saved = structuredClone(getAgentState(legacy.id).contract), verification = await verifyTask(legacy.id, temp.path);
+  assert.equal(verification.passed, false); assert.equal(verification.results[0].evidence.invalidAcceptanceCommand.code, "NullableSelectStringBoolean");
+  assert.deepEqual(getAgentState(legacy.id).contract, saved, "Never rewrite the original frozen criterion or pretend it passed.");
+});
 
 test("parser repair guidance preserves bracket expressions and distinguishes nested shell errors", windowsOnly, async () => {
   const broken = check("Write-Output ([)");

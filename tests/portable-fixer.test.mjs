@@ -2,6 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import sharp from "sharp";
 import { tempWorkspace, useProvider, fakeProvider, reply } from "./helpers.mjs";
 import { isPortableFixer, portableStatus, portableBot, portableEndpoint, savePortableSettings, clearPortableSession } from "../lib/portableFixer.ts";
 import { FIXER_AVATAR_IMAGE } from "../lib/portableAvatar.ts";
@@ -250,13 +251,15 @@ test("portable image upload extracts clipboard images and rejects other file typ
   setup();
   const form = new FormData();
   form.append("source", "clipboard");
-  form.append("files", new File([Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aO1sAAAAASUVORK5CYII=", "base64")], "image.png", { type: "image/png" }));
+  const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: "#6655aa" } }).png().toBuffer();
+  form.append("files", new File([png], "image.png", { type: "image/png" }));
   const response = await upload(new Request("http://localhost/api/upload", { method: "POST", body: form }));
   assert.equal(response.status, 200);
   const data = await response.json();
   assert.equal(data.attachments.length, 1);
   assert.equal(data.attachments[0].kind, "image");
-  assert.match(data.attachments[0].data, /^data:image\/png;base64,/);
+  assert.match(data.attachments[0].data, /^data:image\/(?:png|jpeg|webp);base64,/);
+  assert.equal((await sharp(Buffer.from(data.attachments[0].data.split(",")[1], "base64")).metadata()).width, 4);
   const other = new FormData();
   other.append("files", new File(["not an image"], "script.ps1", { type: "text/plain" }));
   assert.equal((await upload(new Request("http://localhost/api/upload", { method: "POST", body: other }))).status, 400);
@@ -264,7 +267,7 @@ test("portable image upload extracts clipboard images and rejects other file typ
 
 test("portable HTTP perimeter exposes only essential routes while preserving session and origin checks", () => {
   setup();
-  const allowed = [["/api/chrome-extension", "GET"], ["/api/chrome-extension", "HEAD"], ["/api/portable", "GET"], ["/api/portable", "POST"], ["/api/portable/screen", "POST"], ["/api/screen", "POST"], ["/api/chat", "POST"], ["/api/bots/folders", "POST"],
+  const allowed = [["/api/chrome-extension", "GET"], ["/api/chrome-extension", "HEAD"], ["/api/portable", "GET"], ["/api/portable", "POST"], ["/api/portable/screen", "POST"], ["/api/screen", "POST"], ["/api/chat", "GET"], ["/api/chat", "POST"], ["/api/chat/cancel", "POST"], ["/api/bots/folders", "POST"],
     ["/api/conversations", "GET"], ["/api/conversations", "POST"], ["/api/conversations/test-id", "GET"], ["/api/conversations/test-id", "HEAD"],
     ["/api/conversations/test-id", "DELETE"], ["/api/tool-approvals", "GET"], ["/api/tool-approvals", "POST"], ["/api/runs/test-id/stop", "POST"]];
   for (const [path, method] of allowed) {
@@ -272,7 +275,13 @@ test("portable HTTP perimeter exposes only essential routes while preserving ses
     assert.equal(check(request(path, method, undefined, { [SESSION_HEADER]: "" })), 401, `${path} needs session`);
     assert.equal(check(request(path, method, undefined, { origin: "https://outside.example" })), 403, `${path} needs matching origin`);
   }
-  const visible = new Set(["/api/chrome-extension", "/api/portable", "/api/portable/screen", "/api/screen", "/api/chat", "/api/bots/folders", "/api/conversations", "/api/tool-approvals", "/api/upload"]);
+  for (const method of ["GET", "HEAD"]) {
+    assert.equal(check(request("/api/backups", method)), 200);
+    assert.equal(check(request("/api/backups", method, undefined, { [SESSION_HEADER]: "" })), 401);
+    assert.equal(check(request("/api/backups", method, undefined, { origin: "https://outside.example" })), 403);
+  }
+  const visible = new Set(["/api/chrome-extension", "/api/backups", "/api/portable", "/api/portable/screen", "/api/screen", "/api/chat", "/api/chat/cancel", "/api/bots/folders", "/api/conversations", "/api/tool-approvals", "/api/upload"]);
+  assert.equal(check(request("/api/backups", "POST")), 405);
   assert.equal(check(request("/api/chrome-extension", "POST")), 405);
   assert.equal(check(request("/api/portable/screen", "GET")), 405);
   assert.equal(check(request("/api/upload", "POST", undefined, { "content-type": "multipart/form-data; boundary=fixture" })), 200);

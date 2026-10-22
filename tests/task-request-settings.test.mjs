@@ -5,7 +5,9 @@ import { closeDb, createConversation, db, finishRun, getRun, getSetting, setSett
 import { beginRun } from "../lib/runs.ts";
 import { harnessSettings } from "../lib/harnessSettings.ts";
 import { reserveTaskRound, taskContext } from "../lib/taskCoordinator.ts";
-import { GET, POST } from "../app/api/agent-settings/route.ts";
+import { GET, POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";
+import { withSettingsRevision } from "./settings-request.mjs";
+const POST = async request => settingsRoutePost(await withSettingsRevision(request));
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const originalEnv = { ...process.env }, cleanups = [];
@@ -75,14 +77,14 @@ test("request allowance persists through the settings API and older clients keep
   assert.equal(harnessSettings().maxTaskRequests, 320); assert.equal(harnessSettings().maxRounds, 9);
 });
 
-test("the request allowance accepts 1 through 1000 and rejects invalid values without changing saved settings", async () => {
+test("the request allowance accepts 0 through 1000 and rejects invalid values without changing saved settings", async () => {
   setup();
-  for (const boundary of [1, 1000]) assert.equal((await save(boundary)).maxTaskRequests, boundary);
+  for (const boundary of [0, 1, 1000]) assert.equal((await save(boundary)).maxTaskRequests, boundary);
   const before = getSetting("harness.settings");
-  for (const invalid of [0, -1, 1001, 1.5, "200", true, null]) {
+  for (const invalid of [-1, 1001, 1.5, "200", true, null]) {
     const response = await POST(request({ ...harnessSettings(), maxTaskRequests: invalid, maxRounds: 3 }));
     assert.equal(response.status, 400, `invalid allowance ${JSON.stringify(invalid)}`);
-    assert.match((await response.json()).error, /whole number from 1 to 1000/);
+    assert.match((await response.json()).error, /whole number from 0 to 1000/);
     assert.equal(getSetting("harness.settings"), before);
   }
 });

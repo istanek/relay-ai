@@ -5,9 +5,9 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 
 /**
- * The light appearance paints the RTX Spark key-visual backdrop behind frosted
- * layout panes; System follows the OS into it and out of it; Dark and Black stay
- * solid, exactly as before.
+ * Regression for the 2.0 focused appearance: Light, Dark and Black use solid
+ * surfaces, and System follows the OS. The older wallpaper remains a bundled
+ * asset but is intentionally no longer painted behind the chat.
  *
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-light-wallpaper.mjs
  */
@@ -54,12 +54,12 @@ try {
     return { shellImage: style(".sp-shell").backgroundImage, sidebar: style(".sp-sidebar").backgroundColor, main: style(".sp-main").backgroundColor, panel: style(".sp-panel").backgroundColor, topbar: style(".sp-topbar").backgroundColor };
   });
   const alpha = color => { const match = /rgba?\(([^)]+)\)/.exec(color); const parts = match ? match[1].split(/[\s,/]+/).filter(Boolean) : []; return parts.length === 4 ? Number(parts[3]) : 1; };
-  const expectWallpaper = (colors, label) => {
-    assert.match(colors.shellImage, /\/backgrounds\/spark-light\.webp/, `${label}: the shell paints the wallpaper`);
-    for (const pane of ["sidebar", "main", "topbar"]) assert.ok(alpha(colors[pane]) > 0.4 && alpha(colors[pane]) < 1, `${label}: the ${pane} is frosted, not solid (${colors[pane]})`);
-    assert.equal(alpha(colors.panel), 0, `${label}: the chat panel lets the pane through (${colors.panel})`);
+  const expectLight = (colors, label) => {
+    assert.equal(colors.shellImage, "none", `${label}: the focused layout has no wallpaper`);
+    for (const pane of ["sidebar", "main", "topbar"]) assert.equal(alpha(colors[pane]), 1, `${label}: the ${pane} is solid`);
+    assert.deepEqual([colors.sidebar, colors.main, colors.panel], ["rgb(240, 240, 243)", "rgb(250, 250, 250)", "rgb(250, 250, 250)"], `${label}: the focused light palette`);
   };
-  // Light: the wallpaper is served, decodes at full size and shows behind frosted panes.
+  // Light: the retained asset still decodes, but the approved focused layout is solid.
   await choose("Light");
   const asset = await page.evaluate(async () => {
     const response = await fetch("/backgrounds/spark-light.webp");
@@ -67,18 +67,18 @@ try {
     return { status: response.status, type: response.headers.get("content-type"), width: image.naturalWidth, height: image.naturalHeight };
   });
   assert.equal(asset.status, 200); assert.equal(asset.type, "image/webp"); assert.deepEqual([asset.width, asset.height], [3840, 2160]);
-  const light = await paint(); expectWallpaper(light, "light");
+  const light = await paint(); expectLight(light, "light");
   await capture("light-empty.png");
   await box.fill("What can you do?");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByText("hello from Spark", { exact: false }).waitFor();
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
   await capture("light-chat.png");
-  // System follows the OS: a light OS shows the wallpaper, a dark OS does not.
+  // System follows the OS while retaining the focused layout.
   await page.emulateMedia({ colorScheme: "light" });
   await choose("System");
   await page.waitForFunction(() => matchMedia("(prefers-color-scheme: light)").matches);
-  expectWallpaper(await paint(), "system on a light OS");
+  expectLight(await paint(), "system on a light OS");
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => matchMedia("(prefers-color-scheme: dark)").matches);
   const systemDark = await paint();
@@ -87,15 +87,16 @@ try {
   await choose("Dark");
   const dark = await paint();
   assert.equal(dark.shellImage, "none");
-  assert.deepEqual([dark.sidebar, dark.main, dark.panel, dark.topbar], ["rgb(19, 20, 24)", "rgb(26, 27, 32)", "rgb(26, 27, 32)", "rgb(26, 27, 32)"], "dark keeps its solid colours");
+  assert.deepEqual([dark.sidebar, dark.main, dark.panel, dark.topbar], ["rgb(28, 29, 33)", "rgb(21, 22, 25)", "rgb(21, 22, 25)", "rgb(21, 22, 25)"], "dark keeps its focused colours");
+  assert.deepEqual(systemDark, dark, "System-dark and explicit Dark paint the same surfaces");
   await capture("dark-chat.png");
   await choose("Black");
   const black = await paint();
   assert.equal(black.shellImage, "none");
-  assert.deepEqual([black.sidebar, black.main, black.panel], ["rgb(0, 0, 0)", "rgb(10, 10, 10)", "rgb(10, 10, 10)"], "black keeps its solid colours");
+  assert.deepEqual([black.sidebar, black.main, black.panel], ["rgb(16, 16, 16)", "rgb(0, 0, 0)", "rgb(0, 0, 0)"], "black separates the sidebar from the black canvas");
   assert.deepEqual(errors, []);
   writeFileSync(join(output, "proof.json"), JSON.stringify({ asset, light, systemDark: systemDark.shellImage, dark, black, errors }, null, 2));
-  console.log(`Light wallpaper UI passed: ${asset.width}x${asset.height} webp behind frosted panes in Light and System-light; Dark, Black and System-dark stay solid.`);
+  console.log(`Focused theme UI passed: Light, Dark and Black have their solid palettes; System follows the OS; the retained ${asset.width}x${asset.height} asset decodes without being painted.`);
 } finally {
   await app?.close().catch(() => {});
   await provider.close?.();

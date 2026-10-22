@@ -20,6 +20,13 @@ export async function screenRequest(request: Request) {
     if (body?.action === "stop") { stopSharedScreen(typeof body.id === "string" ? body.id : undefined); return Response.json({ stopped: true }, { headers }); }
     const config = isPortableFixer() ? portableStatus() : null;
     if (config && !config.configured) throw new Error("Unlock and configure Fixer first.");
+    // Pairing a browser grants no page read. Its status needs neither a chosen
+    // provider/model nor native window enumeration; actual reads keep their guards.
+    if (body?.action === "chromeCapabilities") {
+      const bridge = chromeTabBridge();
+      return Response.json({ chromeTabSupported: Boolean(bridge), chromeBrowserPaired: bridge?.hasRemembered?.() === true,
+        chromeExtension: bridge?.extension?.() ?? null }, { headers });
+    }
     if (body?.action === "capabilities") {
       const endpoint = resolveEndpoint(config ? "portable" : typeof body.endpoint === "string" ? body.endpoint : undefined);
       const model = config?.connection.model || (typeof body.model === "string" ? body.model : endpoint.model);

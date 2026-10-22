@@ -6,6 +6,8 @@ export type FailureClass = "cancelled" | "budget" | "invalid_arguments" | "envir
  * workspace until someone reviews it. Same message and name as the error it stands for.
  */
 export class ActionNotStarted extends Error {}
+/** Stable preflight refusal, also used to reconcile the narrowly identifiable legacy lease bug. */
+export const NO_ACCEPTANCE_CHECKS = "No acceptance checks are defined. Set a task contract with concrete checks first.";
 export function notStarted(error: unknown): ActionNotStarted {
   if (error instanceof ActionNotStarted) return error;
   const wrapped = new ActionNotStarted(error instanceof Error ? error.message : String(error), { cause: error });

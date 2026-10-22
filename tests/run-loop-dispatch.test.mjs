@@ -10,6 +10,7 @@ import { bots, getBot } from "../lib/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { SUMMARY_TIME_REASON } from "../lib/runBudget.ts";
 import { dispatchToolCall, isRepeatedActionLoop, observeProgress, parseArguments } from "../lib/runLoopDispatch.ts";
+import { waitDeadline } from "../lib/runLoopState.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -35,6 +36,28 @@ function setup({ signal, summaryTimeReached = () => false } = {}) {
   return { temp, conversation, events, ctx, speaker, verdict, ledger, deps, rows };
 }
 const call = (name, args, id = "c1") => ({ id, type: "function", function: { name, arguments: typeof args === "string" ? args : JSON.stringify(args) } });
+
+test("unlimited run time dispatches X Search without an infinite timer and still forwards Stop", async () => {
+  const controller = new AbortController(), f = setup({ signal: controller.signal }), originalFetch = globalThis.fetch;
+  Object.assign(process.env, { X_SEARCH_ENDPOINT: "test", X_SEARCH_MODEL: "fixture", SPARK_CHAT_CONFIG_FILE: join(f.temp.path, "config.env") });
+  f.ctx.remainingMs = () => Infinity;
+  assert.equal(waitDeadline(f.ctx), undefined);
+  const finite = waitDeadline({ remainingMs: () => 5000, summaryReserveMs: 1000 });
+  assert.ok(finite >= Date.now() + 3900 && finite <= Date.now() + 4000);
+  let dispatched = 0;
+  globalThis.fetch = async (url, init) => {
+    assert.match(String(url), /\/responses$/); dispatched++;
+    if (dispatched === 1) return Response.json({ status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Source found." }] }], citations: ["https://x.com/example/status/123"] });
+    return new Promise((_resolve, reject) => { init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true }); controller.abort(new DOMException("Stopped by the user.", "AbortError")); });
+  };
+  try {
+    await dispatchToolCall(call("x_search", { query: "Reference release" }, "first"), f.deps());
+    assert.equal(f.rows()[0].state, "done"); assert.equal(dispatched, 1);
+    await dispatchToolCall(call("x_search", { query: "Second reference" }, "second"), f.deps());
+    assert.equal(f.rows()[1].state, "stopped"); assert.equal(dispatched, 2);
+    assert.match(f.rows()[1].content, /cancelled/);
+  } finally { globalThis.fetch = originalFetch; }
+});
 
 test("content advice reaches the next tool message without replacing source or failing the action", async () => {
   const { temp, deps, rows } = setup(), originalFetch = globalThis.fetch;

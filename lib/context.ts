@@ -111,14 +111,14 @@ async function reduceObservations(conversationId: string, handles: string[], sig
 type ArgumentArchive = { handle: string; content: string; tool?: string };
 /** A unit as a compaction step packs it: its observations and its large recorded write/edit arguments as excerpts.
  * handles: observations it packs; archives: argument archives it creates or packs. */
-type Packing = { messages: Message[]; packed: number; handles: string[]; archives: ArgumentArchive[] };
+type Packing = { messages: Message[]; packed: number; handles: string[]; archives: ArgumentArchive[]; deferredImageIds?: string[] };
 /** key: what agent_state.omitted_ids records for the unit (its rows, or `block:<run>` for a run block of its own).
  * packed: observations in this unit sent as an excerpt instead of in full. pack: the unit packed, when something in it
  * is not packed yet. block: the unit carries a run context block; the current run's is a unit of its own and
  * indispensable, like the latest user request. overhead: what the unit's app envelopes add beyond their facts.
  * reasoning: its turn carries the reasoning of the current run or of an earlier one (lib/reasoningEcho.ts). */
 type Unit = { ids: string[]; key: string; messages: Message[]; user: boolean; packed: number; block?: "current" | "earlier"; overhead: number;
-  pack?: () => Packing | undefined; packing?: Packing; reasoning?: "current" | "earlier" };
+  pack?: () => Packing | undefined; packImages?: (tokens: number, deferred?: readonly string[]) => Packing | undefined; packing?: Packing; reasoning?: "current" | "earlier" };
 /** How a request's history was fitted into the window; counts only, for the speed telemetry. compacted: this request
  * ran a compaction step (lib/contextPolicy.ts); forced: the step packed the newest tool group too. */
 export type PrepareShape = { units: number; omittedUnits: number; omittedMessages: number; packed: number; forced: boolean; compacted: boolean; memory: "none" | "reused" | "reducer" | "extractive" };
@@ -253,7 +253,11 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
       if (!row.content && !recorded.length) continue;
       if (recorded.some(call => !results.has(call.id))) throw new Error("An earlier tool call has no result. Stop the other run before continuing.");
       const reasoning = echoed.get(row.id);
-      const render = (pack: boolean): Packing => {
+      const currentImages = row.id === newestToolRow ? recorded.flatMap(call => {
+        const result = results.get(call.id);
+        return result?.state === "done" ? attachments.filter(file => file.message_id === result.id && file.kind === "image" && file.data) : [];
+      }) : [];
+      const render = (pack: boolean, deferred = new Set<string>()): Packing => {
         const handles: string[] = [], archives: ArgumentArchive[] = [], tally = { packed: 0 };
         const calls = recorded.map(call => {
           const result = results.get(call.id)!;
@@ -286,13 +290,16 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
             // with archives could, so compaction dropped text history before a single frame (2026-10-20, a run growing
             // by 3-4k tokens a round). Packed, a frame is named instead of carried, recorded like an argument archive so
             // every later request renders it the same way; the pixels stay in the attachment row.
-            // The newest tool group's images are what the model is looking at now, and a frame's pixels cannot be read
-            // back: even the forced pass, which may shorten that group's text, leaves them whole.
-            const archive = mode === "full" || row.id === newestToolRow ? undefined : frameArchive(conversationId, file.id, result.name, file.name);
+            // Keep current images intact whenever the complete group fits. A larger batch can be paged explicitly:
+            // retain full-quality views, name every deferred attachment and let obs_recall supply it in a later group.
+            // The attachment bytes and the complete call/result pairs are never changed by this projection.
+            const newest = row.id === newestToolRow;
+            const archive = mode === "full" ? undefined : frameArchive(conversationId, file.id, result.name, file.name);
             const packed = archive ? getObservation(archive.handle)?.packed_at != null : false;
-            if (archive && (packed || pack)) {
+            if (archive && (packed || (newest ? deferred.has(file.id) : pack))) {
               if (!packed) archives.push(archive);
-              return [{ type: "text" as const, text: `Tool image evidence from ${result.name} (${call.id}): ${file.name} (attachment_id: ${file.id}). Its pixels were left out to make room.${screen ? " It was a screen frame, historical and not a current view; for a current view, use view_shared_screen when available." : file.workspace_path ? " view_image can open it again." : ""}` }];
+              if (newest) return [{ type: "text" as const, text: `Tool image evidence from ${result.name} (${call.id}): ${file.name} (attachment_id: ${file.id}${file.workspace_path ? `, saved as ${savedAt(result.run_id, file.workspace_path)}` : ""}). Pixels NOT supplied in this request: this image is deferred to fit the context window, so its metadata is not visual evidence. Use obs_recall with handle "${file.id}" one image at a time before claiming to have inspected it; do not repeat the whole image batch.${screen ? " This is a historical screen frame, not a current view or permission to act." : ""}` }];
+              return [{ type: "text" as const, text: `Tool image evidence from ${result.name} (${call.id}): ${file.name} (attachment_id: ${file.id}). Its pixels were left out to make room.${screen ? " It was a screen frame, historical and not a current view; for a current view, use view_shared_screen when available." : " obs_recall can reopen attachment_id."}` }];
             }
             return [
               { type: "text" as const, text: `Tool image evidence from ${result.name} (${call.id}): ${file.name} (attachment_id: ${file.id}). This is the tool's visual result, not a new user request.${screen ? " Its image pixels are supplied directly below; this name labels an inline screen frame, not a workspace file for view_image. You can inspect these retained pixels after sharing ends, but they are historical evidence, not a current view or permission to act. For a current view, use view_shared_screen when available." : ""}` },
@@ -302,12 +309,24 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
         });
         if (imageParts.length) messages.push({ role: "user", content: imageParts });
         if (row.runtime_note) messages.push(note(row.runtime_note));
-        return { messages, packed: tally.packed, handles, archives };
+        return { messages, packed: tally.packed, handles, archives, ...(deferred.size ? { deferredImageIds: [...deferred] } : {}) };
       };
       const shown = render(false);
       let packing: Packing | undefined | null = null;
       units.push(unitOf({ ids: [row.id, ...recorded.map(call => results.get(call.id)!.id)], key: row.id, user: false, packed: shown.packed, messages: shown.messages,
         ...(reasoning ? { reasoning } : {}),
+        ...(mode !== "full" && currentImages.length > 1 ? { packImages: (tokens: number, chosen?: readonly string[]) => {
+          // A reasoning-echo rerender must retain the already chosen projection and its persisted frame archives.
+          if (chosen) return render(true, new Set(chosen));
+          const visible = currentImages.filter(file => getObservation(frameArchive(conversationId, file.id, "", "").handle)?.packed_at == null);
+          const deferred = new Set<string>();
+          let next = render(true);
+          // Preserve request order and at least one full-quality current image. Never hide the entire latest view.
+          for (let index = visible.length - 1; index > 0 && estimateTokens(next.messages) > tokens; index--) {
+            deferred.add(visible[index].id); next = render(true, deferred);
+          }
+          return deferred.size ? next : undefined;
+        } } : {}),
         pack: () => {
           if (packing !== null) return packing;
           const next = mode === "full" ? undefined : render(true);
@@ -457,6 +476,20 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
   // The newest tool group stays in full unless it alone leaves the response less than the reserve in the budget.
   let forced = false;
   if (base > budget || base - margin > ceiling) for (let index = 0; index < work.length; index++) if (kept(work[index])) forced = packAt(index) || forced;
+  // Text packing cannot make an oversized latest image batch fit. Page that batch only when it would otherwise
+  // reject the request, preserving every call/result and all current user input. The stored frame markers keep
+  // the same projection on subsequent requests; a recalled image gets a new attachment and is visible again.
+  if (base - margin > ceiling) for (let index = 0; index < work.length && base - margin > ceiling; index++) {
+    const current = work[index];
+    const allowance = tokens(current) - Math.max(0, base - Math.min(budget, ceiling + margin));
+    const packing = current.packImages?.(allowance);
+    if (!packing) continue;
+    const projected: Unit = { ...current, messages: packing.messages, packed: packing.packed, pack: undefined, packing };
+    base += tokens(projected) - tokens(current); work[index] = projected;
+    const previous = packs.findIndex(unit => unit.key === projected.key);
+    if (previous < 0) packs.push(projected); else packs[previous] = projected;
+    forced = true;
+  }
   // The request renders its history as the requests after it will: from the horizon for what the step sends (a turn it
   // omits is no longer kept, so the reasoning can only shrink) and without the rows it omits.
   let dropped = false;
@@ -465,7 +498,8 @@ function planContext(conversationId: string, cfg: TurnConfig, workspace: string,
     const next = new Map(messageUnits(conversationId, cfg.runContext, "stored", echo, workspace).map(unit => [unit.key, unit]));
     const packed = new Set(packs.map(unit => unit.key));
     work = work.map(unit => {
-      const again = next.get(unit.key) ?? unit, packing = packed.has(unit.key) ? again.pack?.() : undefined;
+      const again = next.get(unit.key) ?? unit, packing = packed.has(unit.key)
+        ? (unit.packing?.deferredImageIds ? again.packImages?.(tokens(unit), unit.packing.deferredImageIds) : again.pack?.()) : undefined;
       return packing ? { ...again, messages: packing.messages, packed: packing.packed, pack: undefined, packing } : again;
     });
     dropped = work.some(unit => unit.reasoning !== shown.get(unit.key));

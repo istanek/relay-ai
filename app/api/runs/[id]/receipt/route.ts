@@ -2,6 +2,8 @@ import { getRun } from "@/lib/db";
 import { receiptReviewSummary } from "@/lib/reviewPresentation";
 import { maskKnownSecrets } from "@/lib/secretValues";
 import { jevUsageForRun } from "@/lib/jevUsage";
+import { recoverWorkspaceWriters } from "@/lib/toolOperations";
+import { runWithCurrentOperations } from "@/lib/runOperationView";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
@@ -9,7 +11,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   const run = getRun(id);
   if (!run) return Response.json({ error: "No such run." }, { status: 404 });
   if (!run.receipt) return Response.json({ error: "This run has no completed record yet." }, { status: 409 });
-  const receipt = JSON.parse(run.receipt);
+  recoverWorkspaceWriters();
+  const receipt = JSON.parse(runWithCurrentOperations(run).receipt!);
   // The badge Run details shows beside the status: an exported completed run Jev could not verify says "Jev: not verified".
   const review = receiptReviewSummary(receipt);
   // Include terminal errors even for older saved receipts that predate this field. A downloaded receipt leaves the

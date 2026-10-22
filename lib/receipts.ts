@@ -8,6 +8,12 @@ import { codingStore, codingTask } from "./codingOrchestrationState";
 import { codingReviewApplicability } from "./reviewApplicability";
 import { sourcePageIssue } from "./sourcePageQuality";
 import { jevUsageForRun } from "./jevUsage";
+import { actionFingerprint, successfulToolResult } from "./failureCorrelation";
+import { registeredArtifacts } from "./artifactRegistry";
+import { pinWorkerProjectChecks } from "./codingVerification";
+import { artifactPaths } from "./artifactVerification";
+
+const artifactKey = (path: string) => process.platform === "win32" ? path.replaceAll("\\", "/").toLowerCase() : path;
 
 export function buildReceipt(runId: string): RunReceipt {
   const run = getRun(runId);
@@ -47,13 +53,30 @@ export function buildReceipt(runId: string): RunReceipt {
       return { runId: worker.id, conversationId: worker.conversation_id, status: worker.status, recordedChanges };
     });
   }
+  const calls = new Map<string, { name: string; fingerprint?: string }>();
+  for (const row of messages) {
+    if (row.role !== "assistant" || !row.tool_calls) continue;
+    try { for (const call of JSON.parse(row.tool_calls)) {
+      if (typeof call.id === "string" && typeof call.function?.name === "string" && typeof call.function?.arguments === "string") {
+        const value = { name: call.function.name, fingerprint: actionFingerprint(call.function.name, call.function.arguments) };
+        // Duplicate call IDs are ambiguous evidence, never authorization to hide a failure.
+        calls.set(call.id, calls.has(call.id) ? { name: "" } : value);
+      }
+    } } catch { /* Missing arguments cannot establish recovery. */ }
+  }
   for (const message of messages) {
     if (message.role !== "tool") continue;
-    // A failure a later call of the same tool got past did not block the run (lib/reviewPresentation.ts userSideBlocker).
-    if (message.state === "done") for (const failure of receipt.failures) if (failure.tool === message.name) failure.recovered = true;
     let result;
     try { result = JSON.parse(splitHandle(message.content).content); } catch { continue; }
-    if (message.state === "error" || message.state === "stopped") receipt.failures.push({ tool: message.name, class: classifyFailure(message.detail).class, detail: message.detail });
+    const call = message.tool_call_id ? calls.get(message.tool_call_id) : undefined;
+    const inputHash = call?.name === message.name ? call.fingerprint : undefined;
+    if (message.state === "done" && inputHash && successfulToolResult(result)) {
+      for (const failure of receipt.failures) if (!failure.recovered && failure.tool === message.name && failure.inputHash === inputHash && failure.callId !== message.tool_call_id) {
+        failure.recovered = true; failure.resolvedBy = message.tool_call_id;
+      }
+    }
+    if (message.state === "error" || message.state === "stopped") receipt.failures.push({ tool: message.name, class: classifyFailure(message.detail).class, detail: message.detail,
+      ...(message.tool_call_id ? { callId: message.tool_call_id } : {}), ...(inputHash ? { inputHash } : {}) });
     if (["write_file", "edit_file", "generate_image"].includes(message.name) && result.verified) receipt.changes.push({ path: result.path, sha256: result.sha256, operation: message.name,
       ...(typeof result.changeId === "string" ? { changeId: result.changeId } : {}) });
     // A browser screenshot is a file the run saved in the workspace; the same picture again is the same file, listed once.
@@ -78,5 +101,14 @@ export function buildReceipt(runId: string): RunReceipt {
       && result.url && result.text && !sourcePageIssue(result)) receipt.sources.push({ url: result.url, title: result.title });
     if (message.name === "x_search" && Array.isArray(result.sources)) receipt.sources.push(...result.sources);
   }
+  for (const artifact of registeredArtifacts(runId, true)) {
+    if (artifact.sha256 && artifact.bytes !== null) (receipt.artifacts ??= []).push({ path: artifact.path, sha256: artifact.sha256, bytes: artifact.bytes, producer: artifact.producer, runId: artifact.runId });
+  }
+  for (const artifact of registeredArtifacts(runId)) {
+    if (["write_file", "edit_file", "generate_image", "browser"].includes(artifact.producer) && artifact.sha256 && !receipt.changes.some(change => artifactKey(change.path) === artifactKey(artifact.path) && change.sha256 === artifact.sha256)) {
+      receipt.changes.push({ path: artifact.path, sha256: artifact.sha256, operation: artifact.producer });
+    }
+  }
+  pinWorkerProjectChecks(runId, artifactPaths(run.conversation_id, runId));
   return receipt;
 }

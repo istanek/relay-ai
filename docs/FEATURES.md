@@ -107,8 +107,11 @@ the provider key. Restore it by importing **Fixer connection.json** from the
 original export. `portable-manifest.json` describes the app and contains no key.
 
 Fixer and every bot in Relay AI accept image files and images pasted with
-**Ctrl+V**, with a preview before Send. **Screenshot** attaches one frame from a
-window or display you choose. **Share screen** makes a recent frame available to
+**Ctrl+V**, with a preview before Send. **Chrome** opens the browser connection
+controls directly, without listing or capturing desktop windows. Pairing and
+managing the browser connection do not require a model. **Screenshot** attaches
+one frame from a window or display you choose. The **Share screen** icon next to Chrome and Screenshot
+makes a recent frame available to
 the selected bot in that chat, refreshed about every three seconds. A model with
 image input is required; known text-only models prompt you to choose another.
 **Stop sharing**, changing chats/bots/models, connection lock or computer suspend
@@ -189,7 +192,7 @@ access. Desktop input uses ordinary Windows privileges; it is not an OS sandbox.
 
 ### Use your existing Chrome tab
 
-In Relay AI or a freshly exported Fixer, open **Share screen → Pair Chrome browser**.
+In Relay AI or a freshly exported Fixer, open **Chrome → Pair Chrome browser**.
 Download the extension ZIP, extract it, then open `chrome://extensions`, enable
 **Developer mode**, and choose **Load unpacked** to select that folder. Open the
 extension on any tab, including `chrome://extensions`, paste the app's pairing code
@@ -208,7 +211,7 @@ another browser** in the app and **Pair browser** in the extension. A rare
 collision on the saved local port can also require pairing again.
 Relay hears the extension's **Forget pairing** only while it waits for a page
 request, so the extension says when Relay did not confirm it. **Forget paired
-browsers** in Relay's Share screen removes every paired browser on Relay's side.
+browsers** in Relay's Chrome controls removes every paired browser on Relay's side.
 A page request that no tab answered says whether the extension never contacted
 Relay, or answered with a pairing Relay does not know (removed, or the browser is
 paired with another Relay or Fixer); then pair again.
@@ -281,9 +284,17 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
 Routing does not grant permissions. Team access, action approvals and budgets remain enforced.
 
 **Settings > Agent > Advanced settings > Model requests per task** controls the shared
-allowance for new tasks (1–1,000; default 160 unless already configured). The main bot,
-workers and auxiliary decisions share it. Existing tasks keep their recorded allowance
-on Continue. Higher values can cost more and run longer; time and provider limits still apply.
+allowance for new tasks (1–1,000, or **0 for no fixed request limit**; default 160
+unless already configured). The main bot, workers and auxiliary decisions share it.
+**Tool rounds per attempt = 0 (Auto)** uses that allowance without a separate
+20- or 40-round cutoff. **Time per attempt = 0** removes the attempt timer.
+**Remove request and time limits** selects all three together. Save settings to apply.
+Usage is still recorded, and Stop, action approvals and repeated-error checks remain active.
+Provider context windows and request failures are separate from these app limits.
+
+Existing tasks keep their recorded allowance on Continue unless you explicitly
+select **Apply the request limit to unfinished tasks too** when saving. That change
+keeps all recorded usage and does not start or resume work automatically.
 
 ---
 

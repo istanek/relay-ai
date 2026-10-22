@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { appWindow, buildDirectory, fakeProvider, reply, launchFolder } from "../tests/helpers.mjs";
+import { configureBot } from "./bot-menu-driver.mjs";
 
 /**
  * The model-facing `browser` tool in the actual app (electron/main.js with the
@@ -352,9 +353,15 @@ try {
   assert.equal(typed.navigated, false); assert.equal(typed.changed, "Saved: Spark check");
   assert.match(clicked.summary, /^Clicked e\d+ \(button: Add item\) · 1 new line/);
   assert.match(filtered.summary, /match 'item'/);
-  assert.match(shot.path, /^screenshots\/browser-[0-9a-f]{10}\.png$/); assert.equal(shot.width, 1280); assert.equal(shot.height, 800); assert.equal(shot.blank, false);
+  assert.match(shot.path, /^screenshots\/browser-[0-9a-f]{10}\.png$/);
+  // Windows rounds both edges of the native frame at fractional display scales.
+  assert.ok(Math.abs(shot.width - 1280) <= 2, `screenshot width: ${shot.width}`);
+  assert.ok(Math.abs(shot.height - 800) <= 2, `screenshot height: ${shot.height}`);
+  assert.equal(shot.blank, false);
   assert.equal(shot.evidence, "Image pixels attached separately to this tool result.");
   assert.ok(readFileSync(join(workspace, shot.path)).subarray(1, 4).toString() === "PNG", "the screenshot is a PNG in the workspace");
+  const savedPng = readFileSync(join(workspace, shot.path));
+  assert.deepEqual([savedPng.readUInt32BE(16), savedPng.readUInt32BE(20)], [shot.width, shot.height], "reported dimensions match the saved image");
   assert.equal(readdirSync(join(workspace, "screenshots")).length, 1);
   assert.match(shot.sha256, /^[0-9a-f]{64}$/); assert.equal(shot.verified, true);
   // target=_blank: followed in this page with its full URL; the reply shows origin and path only.
@@ -374,7 +381,8 @@ try {
   assert.ok(browserStages.every(stage => stage.state === "done"), JSON.stringify(browserStages));
   assert.match(browserStages[0].detail, /^Loaded http:\/\/127\.0\.0\.1:\d+\/app\/index\.html in \d+\.\d s · 0 console errors/);
   assert.match(browserStages[1].detail, /^Typed 11 characters into e\d+ \(textbox: Name\) and pressed Enter in /);
-  assert.match(browserStages[4].detail, /^Saved screenshots\/browser-[0-9a-f]{10}\.png \(1280x800\) in \d+\.\d s · canvas e\d+ 320x120 drawn · pixels attached/);
+  assert.match(browserStages[4].detail, /^Saved screenshots\/browser-[0-9a-f]{10}\.png \(\d+x\d+\) in \d+\.\d s · canvas e\d+ 320x120 drawn · pixels attached/);
+  assert.ok(browserStages[4].detail.includes(`(${shot.width}x${shot.height})`), "the receipt reports the actual screenshot dimensions");
   assert.match(browserStages[6].detail, /1 console error · 1 failed request/);
   await history.getByText("Image evidence · 1", { exact: true }).waitFor();
   // At the run's end the review panel opens the run's own document, not the screenshot it took last.
@@ -389,7 +397,7 @@ try {
   assert.equal(await shotChip.count(), 1);
   await shotChip.click();
   await panel.locator(".sp-image-preview img").waitFor();
-  assert.equal(await panel.locator(".sp-image-preview img").evaluate(image => image.complete && image.naturalWidth === 1280), true, "the side panel shows the saved screenshot");
+  assert.equal(await panel.locator(".sp-image-preview img").evaluate((image, width) => image.complete && image.naturalWidth === width, shot.width), true, "the side panel shows the saved screenshot");
   assert.deepEqual(await windows(), ["app"], "the run's browser session closed with the run");
   proof.checks.localRun = { stages: browserStages.map(stage => stage.detail), screenshot: shot.path, newTab: { url: video.url, siteQueries: [...videoQueries] }, windowsAfterRun: await windows() };
   await capture("local-run-light.png");
@@ -438,7 +446,8 @@ try {
   await view.getByText("No console errors", { exact: true }).waitFor();
   assert.equal(await view.getByText("Frames are not saved", { exact: true }).count(), 1);
   const firstFrame = await shownFrame();
-  assert.equal(firstFrame.src, "blob:"); assert.equal(firstFrame.width, 960); assert.equal(firstFrame.height, 600);
+  assert.equal(firstFrame.src, "blob:"); assert.equal(firstFrame.width, 960);
+  assert.ok(Math.abs(firstFrame.height - 600) <= 2, "fractional native window scaling preserves the live frame's aspect ratio");
   assert.ok(firstFrame.stdev > 10, `the frame shows the page: ${JSON.stringify(firstFrame)}`);
   // main encodes at most 4 frames a second; the canvas animates, so frames keep coming while the panel polls.
   const sampleFrom = frames.length;
@@ -446,7 +455,7 @@ try {
   const sample = frames.slice(sampleFrom), seconds = (sample.at(-1).at - sample[0].at) / 1000, encoded = sample.at(-1).seq - sample[0].seq;
   assert.ok(sample.length >= 3, `frames while watched: ${JSON.stringify(sample)}`);
   assert.ok(encoded >= 2 && encoded <= 4 * seconds + 2, `main encoded ${encoded} frames in ${seconds} s`);
-  assert.ok(sample.every(frame => frame.size === "960x600"));
+  assert.ok(sample.every(frame => frame.size === `${firstFrame.width}x${firstFrame.height}`));
   const mainFrame = await app.evaluate((_electron, key) => { const kept = globalThis.__sparkChatBrowser.frame(key, 0); return kept && { ms: kept.ms, bytes: kept.jpeg.length, width: kept.width, height: kept.height, jpeg: kept.jpeg[0] === 0xff && kept.jpeg[1] === 0xd8 }; }, liveRun);
   assert.equal(mainFrame.jpeg, true); assert.equal(mainFrame.width, 960);
   await capture("live-view-light.png");
@@ -621,8 +630,10 @@ try {
   assert.equal(await guided.innerText(), "Guidance checked. First hint: yes. Second hint: no.");
   const listed = JSON.parse(/Available skills \(user-enabled local instructions\): (\[.*?\])\. When a skill matches/s.exec(observed.guidanceHead)?.[1] ?? "[]");
   const browserSkill = listed.find(skill => skill.name === "agent-browser"), plainSkill = listed.find(skill => skill.name === "writing");
-  assert.equal(browserSkill?.note, "If you have the browser tool, use it to view, test and click pages instead of this skill, unless the user asks for this skill.", observed.guidanceHead.slice(0, 200));
-  assert.match(browserSkill.description, /Use only when the user asks for agent-browser or their installed Chrome; the app's built-in browser tool covers viewing, testing and clicking pages\./);
+  assert.match(browserSkill?.note ?? "", /If a Chrome tab or window is shared, use its shared-screen tools; never replace it with a private browser or browser CLI/);
+  assert.match(browserSkill.note, /Otherwise, if you have the browser tool, prefer it to this skill/);
+  assert.match(browserSkill.note, /unless the user asks for this skill/);
+  assert.match(browserSkill.description, /Use only when the user asks/);
   assert.ok(plainSkill && !("note" in plainSkill), JSON.stringify(plainSkill));
   const [hinted, unhinted] = observed.guidance;
   assert.equal(hinted.exitCode, 0); assert.match(hinted.stdout, /agent-browser open index\.html/, "the command ran");
@@ -745,8 +756,8 @@ try {
   step("bot settings: the Browser group");
   const botDialog = page.getByRole("dialog", { name: "Bot settings", exact: true });
   const browserGroup = async name => {
-    await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name, exact: true }).click();
-    await page.getByRole("button", { name: `Configure ${name}`, exact: true }).click();
+    await configureBot(page, name);
+    await botDialog.getByRole("tab", { name: "Tools & access", exact: true }).click();
     const group = botDialog.getByRole("checkbox", { name: /^Browser\b/ });
     await group.waitFor();
     await group.scrollIntoViewIfNeeded(); // so the capture shows the tool groups

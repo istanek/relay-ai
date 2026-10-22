@@ -16,6 +16,8 @@ const env = { ...process.env };
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|OBSIDIAN_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(key)) delete env[key];
 Object.assign(env, { NODE_ENV: 'production', SPARK_CHAT_PROFILE: profile, SPARK_CHAT_DB: join(profile, 'test.db'), SPARK_CHAT_CONFIG_FILE: join(profile, 'config.env'), SPARK_AGENT_HOME: join(profile, 'agent'), AGENT_WORKSPACE: workspace,
   AGENT_AUTO_LEARN: 'false', OLLAMA_LAN_DISCOVERY: 'false', LLAMA_MODEL_DIRS: join(output, 'no-models'), LLM_ENDPOINTS: 'unconfigured', LLM_UNCONFIGURED_URL: 'http://127.0.0.1:9/v1', LLM_UNCONFIGURED_TYPE: 'openai', IMAGE_GENERATOR_ENDPOINT: '', SPARK_MCP_SERVERS: '' });
+// The suite selects the bundle to validate; isolation must not silently substitute .next-preview.
+if (process.env.SPARK_BUILD_DIR) env.SPARK_BUILD_DIR = process.env.SPARK_BUILD_DIR;
 delete env.ELECTRON_RUN_AS_NODE;
 delete env.NODE_OPTIONS;
 const probe = join(output, 'native-window-probe.ps1');
@@ -72,10 +74,10 @@ $callback = [SparkLauncherWindows+EnumProc] {
 // directory only while `NoDefaultCurrentDirectoryInExePath` is unset, and Git Bash sets it - so run from one
 // shell and this check drove the real launcher, run from another and it died in a second on "is not recognized
 // as an internal or external command". It is the same file through the same cmd.exe either way.
-const launcherCmd = join(root, 'Start-Local-Fix.cmd');
-const proof = { launcher: 'Start-Local-Fix.cmd', profile, sourceVersion: JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version, routeStubs: false, modelCalls: false, clipboardWritten: false, nativeVisibility: false, hiddenInstanceRecovery: false, passed: false, snapshots: [] };
+const launcherCmd = process.env.SPARK_UI_LAUNCHER || join(root, 'Start-Local-Fix.cmd');
+const proof = { launcher: launcherCmd, profile, sourceVersion: JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version, routeStubs: false, modelCalls: false, clipboardWritten: false, nativeVisibility: false, hiddenInstanceRecovery: false, passed: false, snapshots: [] };
 let stdout = '', stderr = '', second, secondClosed;
-const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', launcherCmd], { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', launcherCmd, '--wait'], { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
 child.stdout.on('data', data => { stdout += data; });
 child.stderr.on('data', data => { stderr += data; });
 const closed = new Promise(resolve => { child.once('close', (code, signal) => resolve({ code, signal })); child.once('error', error => resolve({ error: error.message })); });
@@ -114,7 +116,7 @@ try {
   const hidden = await snapshot();
   assert.equal(hidden.windows.find(window => window.handle === ready.handle)?.visible, false, 'The test hides only its own app window.');
   proof.hiddenWindow = hidden.windows.find(window => window.handle === ready.handle);
-  second = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', launcherCmd], { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  second = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', launcherCmd, '--wait'], { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   second.stdout.on('data', data => { stdout += data; }); second.stderr.on('data', data => { stderr += data; });
   secondClosed = new Promise(resolve => { second.once('close', (code, signal) => resolve({ code, signal })); second.once('error', error => resolve({ error: error.message })); });
   proof.secondLauncherPid = second.pid;

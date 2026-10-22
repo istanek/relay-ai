@@ -1,13 +1,13 @@
 # Chrome browser pairing and tab control
 
-Extension 0.3.6 requires the matching Relay AI preview or a fresh Fixer export. After updating
+Extension 0.3.7 requires the matching Relay AI preview or a fresh Fixer export. After updating
 the files, choose **Reload** in `chrome://extensions` — an extension that was not reloaded keeps
 running the old version (see *Changes in 0.3.5* and *Changes in 0.3.6* below).
 Pair the browser once. There is no per-page Share or Connect button.
 
 ## Česky
 
-1. V Relay otevři **Share screen > Pair Chrome browser**, stáhni rozšíření
+1. V Relay otevři **Chrome > Pair Chrome browser**, stáhni rozšíření
    a rozbal ho do stálé složky. V `chrome://extensions` zapni režim pro vývojáře
    a načti tuto složku přes **Load unpacked**.
 2. V rozšíření vlož jednorázový kód z Relay a klikni **Pair browser**.
@@ -15,6 +15,11 @@ Pair the browser once. There is no per-page Share or Connect button.
 3. Zavři rozšíření. Otevři web a napiš zadání do Relay. Aktivní karta se
    připojí automaticky. Pro každou další stránku ani kartu už nic v rozšíření nemačkej.
    Použij model, který přijímá obrázky.
+
+Tlačítko **Chrome** otevře jen připojení prohlížeče; nenačítá seznam oken ani
+nesnímá plochu. Samotné párování nevyžaduje zvolený model. Pro jiné aplikace a
+plochu slouží ikona **Share screen** vedle tlačítek **Chrome** a **Screenshot**. Jednorázový **Screenshot** je
+samostatná příloha. Stávající párování a rozšíření 0.3.7 fungují dál.
 
 Je-li Chrome už vybraným zdrojem chatu, nové zadání ověří aktivní kartu bez
 požadavku na konkrétní slovní obrat. Stejná karta zachová existující povolení
@@ -35,7 +40,7 @@ Jiný profil Chromu nebo aplikace se páruje samostatně.
 
 ## English
 
-In Relay choose **Share screen > Pair Chrome browser**, copy its one-use code
+In Relay choose **Chrome > Pair Chrome browser**, copy its one-use code
 and choose **Pair browser** in the extension popup. This works even on an internal
 Chrome page: pairing only stores the browser credential and automatic-reading
 preference, without tab lookup, debugger attachment, images or input.
@@ -96,7 +101,7 @@ nečeká na čtení stránky, rozšíření se ptá po 4 a pak po 8 s místo st�
 
 Relay teď pozná staré rozšíření. Porovná verzi, kterou hlásí každé nové připojení, s verzí v
 `manifest.json`, kterou sám přibaluje. Když běží starší (nebo žádnou nehlásí, 0.3.0-0.3.4), zapíše
-`chrome.extension.outdated` a ve Share screen ukáže „Reload Relay Tab in chrome://extensions
+`chrome.extension.outdated` a u ovládání Chrome ukáže „Reload Relay Tab in chrome://extensions
 (expected X, running Y)". Samotné přepsání souborů nestačí: Chrome běží se starým kódem, dokud
 nedáš **Reload**.
 
@@ -109,7 +114,7 @@ schválenou akci ale zruší (nepočítá se jako zastaralý pokus) a agent mus�
 **Stop control** jde během pauzy použít.
 
 Spárování: **Forget pairing** v rozšíření se k Relay dostane jen tehdy, když Relay zrovna čeká na
-čtení stránky; jinak popup napíše, že to Relay nepotvrdil. V Relay je nové **Share screen > Forget
+čtení stránky; jinak popup napíše, že to Relay nepotvrdil. V Relay je **Chrome > Forget
 paired browsers**, které zapomene všechny spárované prohlížeče na straně Relay. Když na požadavek
 o stránku žádný tab neodpoví, Relay už netvrdí „spárování je uložené": řekne, jestli se rozšíření
 vůbec neozvalo, nebo se ozvalo se spárováním, které Relay nezná (bylo odebráno nebo je Chrome

@@ -45,8 +45,10 @@ export const MODEL_CLASSES = [8192, 16384, 32768, 131072] as const;
 export function catalogBreakdown() {
   const floorTools = availableTools().filter(tool => !OUTSIDE_THE_FLOOR.has(tool.function.name));
   const tools = Math.ceil(Buffer.byteLength(JSON.stringify(floorTools)) / 3);
-  const prompt = Math.ceil(Buffer.byteLength(systemPrompt("[workspace]")) / 3);
   const reserved = reservedInputTokens(), minimum = minimumLocalWindow();
+  // The reservation rounds the combined bytes once. Allocate that remainder to
+  // the prompt; independently rounding both parts can overstate their sum by one.
+  const prompt = reserved - tools - 2048;
   // The smallest window a model actually ships with that this still fits inside, and what is left there for history.
   const fits = MODEL_CLASSES.find(size => size >= minimum) ?? null;
   return {

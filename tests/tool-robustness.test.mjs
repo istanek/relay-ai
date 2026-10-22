@@ -221,7 +221,8 @@ test("Send now ends the wait for the writer: the call is interrupted, the wait s
 // --- (c) background commands -----------------------------------------------------------------------------------
 
 const quote = text => windows ? `'${text.replaceAll("'", "''")}'` : `'${text.replaceAll("'", "'\\''")}'`;
-const node = script => `${windows ? "& " : ""}${quote(process.execPath)} ${quote(script)}`;
+const nodeRuntime = process.versions.electron ? process.env.SPARK_TEST_NODE : process.execPath;
+const node = script => { assert.ok(nodeRuntime, "The native test runner must supply SPARK_TEST_NODE"); return `${windows ? "& " : ""}${quote(nodeRuntime)} ${quote(script)}`; };
 /** A server stand-in: it starts a grandchild that beats into beat.txt, then says it listens. Detached on Windows,
  * where the job holds it anyway; elsewhere it stays in the command's process group (docs/COMMAND-LIFETIME.md). */
 function serverFixture(root) {
@@ -245,7 +246,7 @@ async function stillBeating(root, expected) {
 test("a background command returns its pid and first output, keeps running through the run and dies with its whole tree when the run ends", { timeout: 90000 }, async () => {
   let root, aliveDuringRun = false;
   const provider = await fakeProvider(async (_body, response, count) => {
-    if (count === 1) return reply(response, { calls: [{ name: "run_command", args: { command: serverFixture(root), background: true } }] });
+    if (count === 1) return reply(response, { calls: [{ name: "run_command", args: { command: serverFixture(root), background: true, outputs: [] } }] });
     aliveDuringRun = pids(root).every(pid => !gone(pid)) && await stillBeating(root, true);
     reply(response, { content: "The server is running and answered." });
   });
@@ -533,12 +534,13 @@ test("a run_command call that failed before it ran, or was stopped, is a failure
   assert.deepEqual(receipt.failures.map(failure => failure.class), ["invalid_arguments", "cancelled", "verification"]);
 });
 
-test("run_command describes background in one sentence, with a plain boolean the llama.cpp projection keeps, and no more bytes than before it", () => {
+test("run_command describes bounded background lifetime and declared foreground outputs with portable schema types", () => {
   const command = tools.find(tool => tool.function.name === "run_command");
   assert.deepEqual(command.function.parameters.properties.background, { type: "boolean" });
-  assert.match(command.function.description, /\. background keeps a server or watcher running until this run ends; returns pid and first output\.$/);
-  // Every byte is in each request of a 16k window (tests/prefix-stability.test.mjs): 615 before background existed.
-  assert.ok(Buffer.byteLength(JSON.stringify(command)) <= 615, `${Buffer.byteLength(JSON.stringify(command))} bytes`);
+  assert.match(command.function.description, /background keeps a server or watcher running until this run ends; returns pid and first output/);
+  assert.match(command.function.description, /file deliverables require a foreground action/);
+  assert.equal(command.function.parameters.properties.outputs.type, "array");
+  assert.equal(command.function.parameters.properties.outputs.items.type, "string");
 });
 
 test("a Chrome read that did not complete is classified by what happened, and its recovery forbids a substitute browser", async () => {

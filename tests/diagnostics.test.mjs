@@ -35,6 +35,7 @@ test("the diagnostics report names paths, counts, connection hosts and recent wa
   assert.equal(report.profile.database, ":memory:"); assert.equal(report.profile.workspace, temp.path); assert.equal(report.profile.configPresent, false);
   assert.equal(report.profile.logFile, join(temp.path, "logs", "spark-chat.log"));
   assert.equal(report.app.version, "development"); assert.equal(typeof report.app.uptimeSeconds, "number"); assert.equal(typeof report.scheduler.running, "boolean");
+  assert.deepEqual(report.runtimeHealth, { monitored: false, resolutionMs: 20, windowMs: 60000, current: null, previous: null }, "unstarted telemetry is unknown, never fabricated zero latency");
   assert.equal(report.settings.approvalMode, "auto"); assert.equal(report.settings.typeSafeEnabled, false);
   assert.equal(report.recentLog.length, 1, "only warnings and errors are listed");
   assert.equal(report.recentLog[0].event, "fixture.warning"); assert.equal(report.recentLog[0].level, "warn"); assert.match(report.recentLog[0].detail, /something happened/);

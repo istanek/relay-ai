@@ -1,3 +1,4 @@
+import "../tests/register.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -15,7 +16,7 @@ import { appWindow, buildDirectory, tempWorkspace, launchFolder } from "../tests
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 const { TOOL_GROUPS } = await import(pathToFileURL(join(root, "lib/toolMetadata.ts")).href);
-const total = TOOL_GROUPS.reduce((count, group) => count + group.tools.length, 0);
+const { computerToolAllowed } = await import(pathToFileURL(join(root, "lib/computerAccessPolicy.ts")).href);
 let app;
 const errors = [], output = join(root, "tests/.tmp/ui-diagnostics-tools");
 
@@ -65,6 +66,7 @@ try {
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   const page = await appWindow(app); page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
+  const initialBots = (await page.evaluate(async () => (await fetch("/api/bots")).json())).bots;
   mkdirSync(output, { recursive: true });
   const capture = async name => {
     await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true }); });
@@ -82,7 +84,7 @@ try {
   assert.match(text, /Version\s+\d+\.\d+\.\d+/, "the inlined version is shown");
   assert.match(text, /\.next-check|\.next-preview/); assert.match(text, /test\.db/); assert.match(text, /Fixture/); assert.match(text, /127\.0\.0\.1:9/); assert.match(text, /configured/);
   assert.ok(!text.includes("fixture-key-1234567890"), "the key never reaches the panel");
-  assert.match(text, /Bots\s+5/);
+  assert.match(text, new RegExp(`Bots\\s+${initialBots.length}\\b`), "Diagnostics counts the actual bot catalog");
   assert.match(text, /131,072/, "the connection's context cap is listed");
   // LLAMA_MAX_CTX is raised to the smallest window the agent works in (its tools, its system prompt and a short reply).
   const raised = text.match(/Local model server\s+Agent uses\s+([\d,]+) tokens · limited by LLAMA_MAX_CTX\s+Server starts with\s+\1 tokens/);
@@ -121,29 +123,35 @@ try {
   await capture("receipt.png");
 
   // Bot settings: Elon ships with a limited toolset, edited by group.
+  await page.getByRole("button", { name: /^Choose bot:/ }).click();
   await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: "Elon", exact: true }).click();
-  await page.getByRole("button", { name: "Configure Elon", exact: true }).click();
+  await page.getByRole("button", { name: "Bot settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true });
+  await dialog.getByRole("tab", { name: "Tools & access", exact: true }).click();
   const limit = dialog.getByRole("checkbox", { name: "Limit this bot to selected tool groups", exact: true });
   await limit.waitFor(); assert.equal(await limit.isChecked(), true, "the bundled specialist is limited");
-  await dialog.getByText(`18 of ${total} tools.`, { exact: false }).waitFor();
-  // "Team" is the one group this bot only half has: it was whole when the bundle was exported (2026-09-23), and then
-  // create_bot and update_bot joined the group (lib/toolMetadata.ts) without joining the bot. The box is therefore
-  // indeterminate rather than checked, which is what the user sees and what this should assert.
-  for (const [group, on] of [["Research", true], ["Workspace reading", true], ["Files and commands", false], ["Image generation", false], ["Setup and integrations", false]]) {
-    assert.equal(await dialog.getByRole("checkbox", { name: new RegExp(`^${group} `) }).isChecked(), on, `${group} is ${on ? "on" : "off"} for Elon`);
+  const initialElon = initialBots.find(bot => bot.name === "Elon");
+  const permittedGroups = TOOL_GROUPS.map(group => ({ ...group, tools: group.tools.filter(name => computerToolAllowed(name, initialElon.computerAccess)) })).filter(group => group.tools.length);
+  const available = new Set(permittedGroups.flatMap(group => group.tools)), total = available.size;
+  const initialTools = new Set(initialElon.tools), visibleCount = selected => [...selected].filter(name => available.has(name)).length;
+  await dialog.getByText(`${visibleCount(initialTools)} of ${total} available tools.`, { exact: false }).waitFor();
+  // Check all three group states against the actual persisted preset. Bundled
+  // tool assignments can change; the editor must preserve their exact meaning.
+  for (const group of permittedGroups) {
+    const count = group.tools.filter(name => initialTools.has(name)).length;
+    const checkbox = dialog.getByRole("checkbox", { name: new RegExp(`^${group.label} `) });
+    assert.equal(await checkbox.isChecked(), count === group.tools.length, `${group.label} reflects the saved toolset`);
+    assert.equal(await checkbox.evaluate(box => box.indeterminate), count > 0 && count < group.tools.length, `${group.label} partial selection`);
   }
-  const team = dialog.getByRole("checkbox", { name: /^Team / });
-  assert.equal(await team.isChecked(), false, "Team is not whole for Elon");
-  assert.equal(await team.evaluate(box => box.indeterminate), true, "and the part it does have shows as part of the group");
   await capture("bot-tools.png");
+  const expectedTools = new Set([...initialTools, ...TOOL_GROUPS.find(group => group.id === "editing").tools]);
   await dialog.getByRole("checkbox", { name: /^Files and commands / }).check();
-  await dialog.getByText(`22 of ${total} tools.`, { exact: false }).waitFor();
+  await dialog.getByText(`${visibleCount(expectedTools)} of ${total} available tools.`, { exact: false }).waitFor();
   await dialog.getByRole("button", { name: "Save bot", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   const bots = await page.evaluate(async () => (await fetch("/api/bots")).json());
   const elon = bots.bots.find(bot => bot.name === "Elon");
-  assert.equal(elon.tools.length, 22); assert.ok(elon.tools.includes("write_file") && !elon.tools.includes("generate_image"));
+  assert.deepEqual(new Set(elon.tools), expectedTools, "Saving grants exactly the chosen group and preserves every other permission");
 
   // The local connection's field shows the raised window and says why; saving settings works and stores it, with
   // LLAMA_MAX_CTX as its copy for older versions of the app.

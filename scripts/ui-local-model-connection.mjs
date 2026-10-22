@@ -75,7 +75,7 @@ try {
   const png = await app.evaluate(async ({BrowserWindow})=>(await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
   writeFileSync(join(shots,"loaded-local-model.png"),Buffer.from(png,"base64"));
   await page.getByRole("option",{name:"local-fixture",exact:true}).click();
-  await page.getByRole("button",{name:"Connections",exact:true}).click();
+  await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:/^Connections\b/}).click();
   assert.equal(await page.getByLabel("Name",{exact:true}).inputValue(),"Kept draft");
   // The model menu's Local · llama.cpp group opens Settings > Local models, here switching Settings that is already open.
   const manageLocal = () => page.getByRole("group",{name:"Local · llama.cpp",exact:true}).getByRole("button",{name:"Manage local models",exact:true});
@@ -88,7 +88,7 @@ try {
   await page.getByRole("heading",{name:"Local models",level:2}).waitFor();
   await focusInSettings("Settings already open takes focus from the closed menu");
   assert.equal(await page.getByRole("tab",{name:/^Installed/}).getAttribute("aria-selected"),"true");
-  await page.getByRole("button",{name:"Connections",exact:true}).click();
+  await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:/^Connections\b/}).click();
   assert.equal(await page.getByLabel("Name",{exact:true}).inputValue(),"Kept draft","Settings already open keeps its draft");
   await page.getByRole("button",{name:/Local · llama.cpp/}).waitFor();
   // The local connection's field is the server window: shown from LLAMA_MAX_CTX, with what limits the agent's window.
@@ -147,7 +147,7 @@ try {
   const reloaded = await (await sessionFetch(env, base+"/api/local-models")).json();
   assert.deepEqual([reloaded.server.launchedContext,reloaded.server.contextTokens],[131072,131072]);
   // The window saves at once; Save settings right after a change waits for that save and sends the saved window, not the draft's older copy.
-  await page.getByRole("button",{name:"Connections",exact:true}).click();
+  await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:/^Connections\b/}).click();
   const savedCard = page.getByRole("region",{name:"Local · llama.cpp",exact:true});
   await savedCard.getByRole("button",{name:/Local · llama.cpp/}).click();
   let releaseWindow; const windowHeld = new Promise(resolve=>{releaseWindow=resolve;});

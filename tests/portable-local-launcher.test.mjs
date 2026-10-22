@@ -2,10 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import nativeFs from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
 import { decryptPortableConnection, encryptPortableConnection } from "../lib/portableConnection.ts";
+
+// PowerShell handles these as physical archive bytes, even when the test runner is Electron.
+const { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } = process.versions.electron ? process.getBuiltinModule("original-fs") : nativeFs;
 
 const windows = { skip: process.platform !== "win32" };
 const launcher = readFileSync(new URL("../scripts/portable-local-launcher.ps1", import.meta.url));

@@ -7,6 +7,9 @@
 .rs-screen-picker .rs-screen-close { border: 0; background: none; font-size: 20px; }
 .rs-screen-note { font-size: 13px; line-height: 1.5; opacity: .8; }
 .rs-screen-actions > button { padding: 5px 10px; font-size: 12px; }
+.rs-screen-actions > .rs-screen-chrome { border-color: var(--pf-accent, var(--sp-accent, #b6a0ff)); }
+.rs-screen-actions > .rs-screen-share { display: inline-flex; align-items: center; justify-content: center; padding: 5px 8px; }
+.rs-screen-share svg { display: block; flex-shrink: 0; }
 .rs-screen-live { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 10px; width: 100%; min-width: 0; }
 .rs-screen-context { display: flex; align-items: start; gap: 10px; min-width: 0; }
 .rs-screen-context .rs-screen-dot { margin-top: 6px; }
@@ -30,6 +33,7 @@
 .rs-screen-sources button span { display: block; font-size: 11px; opacity: .6; }
 .rs-chrome-option { margin-top: 16px; padding: 14px; border: 1px solid var(--pf-border, var(--sp-line-strong, #555)); border-radius: 10px; }
 .rs-chrome-option .rs-screen-note { margin-bottom: 0; }
+.rs-chrome-option > button { margin: 12px 8px 0 0; }
 .rs-chrome-pairing ol { padding-left: 22px; font-size: 13px; line-height: 1.6; }
 .rs-chrome-pairing li { margin-bottom: 10px; }
 .rs-chrome-pair-another { margin: 16px 0; }

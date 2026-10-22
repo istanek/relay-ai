@@ -17,11 +17,13 @@ export async function POST(request: Request) {
     const raw = await request.text();
     if (raw.length > 24000) return Response.json({ error: "This request is too large for a bot suggestion." }, { status: 413, headers });
     const body = JSON.parse(raw);
-    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(key => !["botId", "message", "hasImages", "conversationId", "checkCoding"].includes(key))
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(key => !["botId", "message", "hasImages", "conversationId", "checkCoding", "endpoint", "model"].includes(key))
       || typeof body.botId !== "string" || !body.botId || body.botId.length > 100
       || typeof body.message !== "string" || !body.message.trim() || body.message.length > 12000
       || body.hasImages !== undefined && typeof body.hasImages !== "boolean"
       || body.checkCoding !== undefined && typeof body.checkCoding !== "boolean"
+      || body.endpoint !== undefined && (typeof body.endpoint !== "string" || !body.endpoint || body.endpoint.length > 100)
+      || body.model !== undefined && (typeof body.model !== "string" || !body.model || body.model.length > 300)
       || body.conversationId !== undefined && (typeof body.conversationId !== "string" || !body.conversationId || body.conversationId.length > 100)) {
       return Response.json({ error: "Provide a bot and a bounded message to check for a teammate." }, { status: 400, headers });
     }

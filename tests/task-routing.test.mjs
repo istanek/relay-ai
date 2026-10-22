@@ -9,6 +9,7 @@ import { automaticTaskRoute } from "../lib/taskRouting.ts";
 import { automaticCodingConfig } from "../lib/codingRouting.ts";
 import { pinCodingConfig, prepareCodingConfig } from "../lib/codingOrchestrationState.ts";
 import { beginRun } from "../lib/runs.ts";
+import { recordTaskContract } from "../lib/taskCoordinator.ts";
 
 import { startSharedScreen, updateSharedScreen, stopSharedScreen } from "../lib/sharedScreen.ts";
 
@@ -38,11 +39,12 @@ function installResearchProfiles({ reversed = false, renamed = false } = {}) {
   setSetting("bot_profiles", JSON.stringify(profiles));
   return { deep: profiles.find(bot => bot.instructions === researchProfiles.deep), news: profiles.find(bot => bot.instructions === researchProfiles.news) };
 }
-function codingChat(temp) {
+function codingChat(temp, contract) {
   const conversation = createConversation("Coding task", "writer");
   const input = { botId: "writer", conversationId: conversation.id, message: "Make that button red." };
   const entry = beginRun(conversation.id, temp.path, "test", "test-model", undefined, { botId: "spark" });
   pinCodingConfig(entry.run.id, prepareCodingConfig(automaticCodingConfig(input, "writer")));
+  if (contract) recordTaskContract(entry.run.id, contract);
   addMessage(conversation.id, "user", "Build a calculator app", { runId: entry.run.id }); finishRun(entry.run.id, "completed"); entry.dispose();
   return { conversation, input };
 }
@@ -52,9 +54,10 @@ function optionFor(body, role, kind = "job") {
 }
 async function setup(custom) {
   const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
-  const judge = { select: body => optionFor(body, "code", "code"), mutate: () => {}, status: 0 };
+  const judge = { select: body => optionFor(body, "code", "code"), model: () => "unusable routing response", mutate: () => {}, status: 0 };
   const server = await fakeProvider(async (body, response, count, request) => {
     if (custom) return custom(body, response, count, request);
+    if (!body.questions) { response.end(JSON.stringify({ choices: [{ message: { content: judge.model(body) }, finish_reason: "stop" }] })); return; }
     if (judge.status) { response.writeHead(judge.status); response.end("{}"); return; }
     const value = judge.select(body); judge.mutate(); response.end(JSON.stringify(jevAnswers(body, { task_route: value })));
   });
@@ -298,6 +301,35 @@ test("same-chat coding edits retain review while questions stay current", async 
   assert.equal(listMessages(conversation.id).length, 3); assert.equal(listConversations().length, 1);
 });
 
+test("same-chat visual follow-ups retain a masked coding artifact brief and nonempty context before optional personas", async () => {
+  const { temp, judge, server } = await setup();
+  const secret = "PRIVATE_ROUTING_ARTIFACT_SECRET_92"; process.env.ROUTING_ARTIFACT_SECRET = secret;
+  const contract = { objective: `Implement the coffee brand website with WebGL. ${secret}`, scope: ["index.html"], constraints: [], decisions: [], risks: [], acceptance: ["The website works"],
+    checks: [{ kind: "file_exists", target: "index.html", description: "Website exists" }, { kind: "command", target: "node private-check.cjs", description: "Original test" }] };
+  const { conversation, input } = codingChat(temp, contract);
+  for (const bot of bots()) saveBot({ ...bot, instructions: bot.description + " Detailed responsibility and boundary. ".repeat(90) });
+  for (let n = 0; n < 4; n++) addMessage(conversation.id, "assistant", `Current website verification ${n}. ` + "The existing index.html was read and checked. ".repeat(30));
+  for (let n = 0; n < 4; n++) addMessage(conversation.id, "assistant", "");
+  judge.select = () => "continue_code";
+  const result = await automaticTaskRoute({ ...input, message: "Change the design to a quiet editorial style." });
+  assert.deepEqual(result.coding, existingPair);
+  const body = server.requests.at(-1);
+  assert.match(body.state.current_coding_artifact.objective, /coffee brand website/);
+  assert.deepEqual(body.state.current_coding_artifact.artifacts, ["index.html"]);
+  assert.equal(body.state.recent_conversation_context.length, 4);
+  assert.ok(body.state.recent_conversation_context.every(row => row.text.trim()));
+  assert.ok(Buffer.byteLength(JSON.stringify(body.state)) <= 8000);
+  assert.ok(body.state.bots.some(bot => bot.instructions_excerpted));
+  assert.doesNotMatch(JSON.stringify(body), /PRIVATE_ROUTING_ARTIFACT_SECRET_92|private-check/);
+  assert.match(body.questions.task_route.criteria.continue_code, /visual style/);
+  // The preserved artifact is context, never an instruction to force delegation or override a valid negative answer.
+  judge.select = () => "stay";
+  assert.equal((await automaticTaskRoute({ ...input, message: "Explain that design; do not make changes or delegate." })).coding, null);
+  const ordinary = createConversation("Unrelated chat", "writer");
+  await automaticTaskRoute({ ...input, conversationId: ordinary.id, message: "Explain this design concept." });
+  assert.equal(server.requests.at(-1).state.current_coding_artifact, undefined);
+});
+
 test("a leading coding continuation preserves existing review below the new-transfer threshold", async () => {
   const { temp, judge, server } = await setup(), { input } = codingChat(temp);
   const explanation = beginRun(input.conversationId, temp.path, "test", "test-model", undefined, { botId: "writer" });
@@ -328,7 +360,7 @@ test("a leading coding continuation preserves existing review below the new-tran
   assert.equal(last.reason, "current_role"); assert.equal(last.selectedProbability, .96);
 });
 
-test("unavailable routing cannot infer a new coding task from chat history", async () => {
+test("unavailable Jev and unusable selected-model routing cannot infer coding from chat history", async () => {
   const { temp, judge, server } = await setup(), { input } = codingChat(temp);
   judge.status = 503;
   assert.equal((await automaticTaskRoute(input)).coding, null);
@@ -339,7 +371,8 @@ test("unavailable routing cannot infer a new coding task from chat history", asy
   assert.equal((await automaticTaskRoute({ botId: "writer", message: input.message })).coding, null);
   const other = createConversation("Unrelated chat", "writer");
   assert.equal((await automaticTaskRoute({ ...input, conversationId: other.id })).coding, null);
-  assert.equal(server.requests.length, 1); assert.equal(listConversations().length, 2);
+  assert.equal(server.requests.filter(body => body.questions).length, 1);
+  assert.equal(server.requests.filter(body => body.messages).length, 4); assert.equal(listConversations().length, 2);
 });
 
 test("uncertain artifact questions do not require a worker just because this chat used one", async () => {
@@ -389,17 +422,18 @@ test("malformed or inconsistent distributions never select a route", async () =>
   }
 });
 
-test("service errors, missing credentials and oversized prompts stay current without retry", async () => {
+test("Jev errors use one selected-model fallback; oversized prompts cannot classify a partial request", async () => {
   const { judge, server } = await setup();
   for (const status of [401, 422, 429, 500]) {
     judge.status = status; const before = server.requests.length, result = await automaticTaskRoute(source);
-    assert.match(result.notice, /unavailable/); assert.equal(result.coding, null); assert.equal(server.requests.length, before + 1);
+    assert.match(result.notice, /unavailable/); assert.equal(result.coding, null); assert.equal(server.requests.length, before + 2);
+    assert.ok(server.requests[before].questions); assert.ok(server.requests[before + 1].messages);
   }
   const count = server.requests.length; delete process.env.TYPESAFE_API_KEY;
   assert.equal((await automaticTaskRoute(source)).coding, null); process.env.TYPESAFE_ENABLED = "false";
   assert.equal((await automaticTaskRoute(source)).suggestion, null); process.env.TYPESAFE_ENABLED = "true"; process.env.TYPESAFE_API_KEY = "task-routing-fixture-key";
   assert.match((await automaticTaskRoute({ ...source, message: "x".repeat(3001) })).notice, /3,000/);
-  assert.match((await automaticTaskRoute({ ...source, message: "界".repeat(2800) })).notice, /size limit/); assert.equal(server.requests.length, count);
+  assert.match((await automaticTaskRoute({ ...source, message: "界".repeat(2800) })).notice, /size limit/); assert.equal(server.requests.length, count + 2);
 });
 
 test("bounded state labels excerpts, preserves latest prompt, redacts secrets and withholds account sources", async () => {
@@ -414,11 +448,77 @@ test("bounded state labels excerpts, preserves latest prompt, redacts secrets an
   assert.equal((await automaticTaskRoute({ botId: "spark", message, conversationId: conv.id })).coding, null); assert.equal(server.requests.length, 1);
 });
 
-test("one bounded attempt and cancellation cannot produce a route", async () => {
-  const { server } = await setup(() => {}); const started = Date.now(); assert.equal((await automaticTaskRoute(source)).coding, null);
-  assert.ok(Date.now() - started < 5000); assert.equal(server.requests.length, 1);
+test("bounded Jev and selected-model attempts plus cancellation cannot produce a route", async () => {
+  const { server, temp } = await setup(() => {}); const started = Date.now(); const result = await automaticTaskRoute(source);
+  assert.equal(result.coding, null); assert.match(result.notice, /time limit/);
+  // Real HTTP requests hang through both phases. Jev's 2.5 seconds consume the shared 25-second
+  // allowance rather than preceding another full 25 seconds for the selected model.
+  const duration = Date.now() - started;
+  assert.ok(duration >= 24000 && duration < 26500, `shared routing deadline took ${duration} ms`); assert.equal(server.requests.length, 2);
+  const events = readFileSync(join(temp.path, "logs", "spark-chat.log"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const phase = events.find(event => event.event === "routing.task_phase"), decision = events.findLast(event => event.event === "routing.task_decision");
+  assert.equal(phase.source, "current_model"); assert.ok(phase.jevMs >= 2400); assert.ok(phase.remainingMs < 23000);
+  assert.equal(decision.reason, "routing_timeout"); assert.equal(decision.currentModelStatus, "timed_out");
+  assert.equal(decision.timeoutMs, 25000); assert.ok(decision.totalMs < 26500); assert.ok(decision.currentModelMs < 24000);
   const controller = new AbortController(), pending = automaticTaskRoute(source, controller.signal); setTimeout(() => controller.abort(), 25);
-  assert.equal((await pending).coding, null); assert.equal(server.requests.length, 2); await automaticTaskRoute(source, controller.signal); assert.equal(server.requests.length, 2);
+  assert.equal((await pending).coding, null); assert.equal(server.requests.length, 3); await automaticTaskRoute(source, controller.signal); assert.equal(server.requests.length, 3);
+});
+
+test("Jev-off slow selected-model classification remains valid beyond eight seconds and records only timing metadata", async () => {
+  const { temp, server } = await setup(async (body, response) => {
+    assert.equal(body.questions, undefined);
+    const state = JSON.parse(body.messages.at(-1).content);
+    await new Promise(resolve => setTimeout(resolve, 8500));
+    response.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ choice: state.bots.find(bot => bot.description === description.code).code_option, clear: true }) }, finish_reason: "stop" }] }));
+  });
+  process.env.TYPESAFE_ENABLED = "false";
+  const input = { botId: "spark", message: "Create a website. ROUTING_TIMING_PRIVATE_SENTINEL", endpoint: "test", model: "slow-model" };
+  const result = await automaticTaskRoute(input);
+  assert.deepEqual(result.coding, existingPair); assert.equal(server.requests.length, 1);
+  const raw = readFileSync(join(temp.path, "logs", "spark-chat.log"), "utf8"), events = raw.trim().split("\n").map(line => JSON.parse(line));
+  const started = events.find(event => event.event === "routing.task_started"), decision = events.findLast(event => event.event === "routing.task_decision");
+  assert.equal(started.jevEnabled, false); assert.equal(decision.jevStatus, "disabled");
+  assert.equal(decision.source, "current_model"); assert.equal(decision.currentModelStatus, "answered");
+  assert.ok(decision.currentModelMs >= 8400); assert.ok(decision.totalMs >= decision.currentModelMs);
+  assert.doesNotMatch(raw, /ROUTING_TIMING_PRIVATE_SENTINEL|Create a website|task-routing-fixture-key/);
+});
+
+test("Jev off routes compound deliverables through the selected model and preserves actual role selection", async () => {
+  const { judge, server, temp } = await setup(); process.env.TYPESAFE_ENABLED = "false";
+  const prompt = "Vymysli brand a grafiku pro kavárnu a vytvoř interaktivní web s WebGL.";
+  judge.model = body => {
+    assert.equal(body.model, "selected-model"); assert.equal(body.tools, undefined);
+    const state = JSON.parse(body.messages.at(-1).content);
+    assert.equal(state.user_request, prompt);
+    assert.match(body.messages[0].content, /compound deliverable/i);
+    const row = state.bots.find(bot => bot.description === description.code);
+    return JSON.stringify({ choice: row.code_option, clear: true });
+  };
+  const result = await automaticTaskRoute({ botId: "spark", message: prompt, endpoint: "test", model: "selected-model" });
+  assert.deepEqual(result.coding, existingPair); assert.equal(result.suggestion, null); assert.equal(listConversations().length, 0);
+  assert.equal(server.requests.length, 1); assert.equal(server.requests[0].questions, undefined);
+  const event = JSON.parse(readFileSync(join(temp.path, "logs", "spark-chat.log"), "utf8").trim().split("\n").at(-1));
+  assert.equal(event.source, "current_model"); assert.equal(event.selectedProbability, undefined); assert.equal(event.confidence, undefined);
+});
+
+test("selected-model uncertainty, explicit stay, invalid options, permission changes and abort cannot transfer", async () => {
+  const { judge, server } = await setup(); process.env.TYPESAFE_ENABLED = "false";
+  const input = { botId: "spark", message: "Create a website, but do not delegate; keep it with you." };
+  for (const value of [{ choice: "stay", clear: true }, { choice: "unclear", clear: false }, { choice: "code_1", clear: false },
+    { choice: "code_99", clear: true }, { choice: "code_1", clear: "true" }, { choice: "code_1", clear: true, execute: true }]) {
+    judge.model = () => JSON.stringify(value);
+    assert.equal((await automaticTaskRoute(input)).coding, null);
+  }
+  const before = server.requests.length;
+  const controller = new AbortController();
+  judge.model = body => { controller.abort(); return JSON.stringify({ choice: JSON.parse(body.messages.at(-1).content).bots[1].code_option, clear: true }); };
+  assert.equal((await automaticTaskRoute(input, controller.signal)).coding, null);
+  await automaticTaskRoute(input, controller.signal); assert.equal(server.requests.length, before + 1);
+  judge.model = body => {
+    const selected = JSON.parse(body.messages.at(-1).content).bots.find(bot => bot.description === description.code).code_option;
+    saveBot({ ...getBot("spark"), teammates: [] }); return JSON.stringify({ choice: selected, clear: true });
+  };
+  const changed = await automaticTaskRoute(input); assert.equal(changed.coding, null); assert.match(changed.notice, /changed/);
 });
 
 function screenFor(chat, botId) {

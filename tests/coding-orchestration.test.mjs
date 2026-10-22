@@ -2,8 +2,9 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import sharp from "sharp";
 import { tempWorkspace, fakeProvider, reply, useProvider, jevAnswers } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getJudgment, getRun, listMessages, saveJudgment, saveVerification, setSetting } from "../lib/db.ts";
+import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, getAgentState, getJudgment, getRun, listMessages, saveJudgment, saveVerification, setSetting } from "../lib/db.ts";
 import { getBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
@@ -11,7 +12,7 @@ import { availableTools, executeTool } from "../lib/tools.ts";
 import { asWorker, asCodingWorker } from "../lib/workerPolicy.ts";
 import { codingChildren, codingStore, codingTask, codingOrchestrationConfig, prepareCodingConfig, pinCodingConfig, saveCodingOrchestrationConfig } from "../lib/codingOrchestrationState.ts";
 import { dispatchCodingWorker, codingReviewGap, codingReviewState } from "../lib/codingOrchestration.ts";
-import { acquireWorkspaceWriter, releaseWorkspaceWriter, runToolOperation } from "../lib/toolOperations.ts";
+import { acquireWorkspaceWriter, operationsForRun, releaseWorkspaceWriter, runToolOperation } from "../lib/toolOperations.ts";
 import { taskContext, markTaskAction, recordTaskContract, reserveTaskRound } from "../lib/taskCoordinator.ts";
 import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
 import { readWorkspaceFile } from "../lib/workspace.ts";
@@ -36,7 +37,7 @@ afterEach(async () => {
   Object.assign(process.env, initial);
 });
 const contract = runId => ({ objective: "Repair numeric sorting", scope: ["sort.cjs"], constraints: [], decisions: [], risks: [], acceptance: ["Numeric ascending order"],
-  checks: [{ kind: "command", target: "node check.cjs", description: "Check numeric sorting" }, { kind: "file_exists", target: "sort.cjs", description: "Result module" }], runId });
+  checks: [{ kind: "file_exists", target: "sort.cjs", description: "Result module; existing project test exercises numeric sorting" }], runId });
 const source = "module.exports = values => [...values].sort((a,b) => a-b);\n";
 async function setup(handler) {
   const tmp = tempWorkspace(); cleanup.push(() => tmp.cleanup());
@@ -45,6 +46,8 @@ async function setup(handler) {
   Object.assign(process.env, { SPARK_AGENT_HOME: join(tmp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(tmp.path, "config.env"), AGENT_WORKSPACE: tmp.path, SPARK_MCP_SERVERS: "" });
   writeFileSync(join(tmp.path, "sort.cjs"), "module.exports = values => [...values].sort();\n");
   writeFileSync(join(tmp.path, "check.cjs"), "require('node:assert/strict').deepEqual(require('./sort.cjs')([10,2,1]),[1,2,10]);\n");
+  writeFileSync(join(tmp.path, "package.json"), JSON.stringify({ scripts: { test: "node check.cjs" } }));
+  setSetting("development.node", process.execPath);
   const main = { ...getBot(), endpoint: "test", model: "main-model" }, worker = { ...getBot("coder"), endpoint: "test", model: "worker-model" };
   setSetting("bot_profiles", JSON.stringify([main, worker]));
   saveCodingOrchestrationConfig({ orchestratorBotId: "spark", workerBotId: "coder", maxRepairs: 1 });
@@ -63,6 +66,25 @@ const task = { title: "Repair sort", prompt: "Fix sort.cjs numeric sort. Preserv
 const waitFor = async fn => { const until = Date.now() + 10000; while (!fn()) { if (Date.now() > until) throw new Error("Timed out waiting for fixture condition"); await new Promise(resolve => setTimeout(resolve, 10)); } return fn(); };
 const enableJev = provider => Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "isolated-fixture-key", TYPESAFE_BASE_URL: provider.url });
 const codingNA = { applicability: "not_applicable", reason: "coding_orchestration" };
+
+for (const maxRunSeconds of [0, 900]) test(`actual coding dispatch honors ${maxRunSeconds === 0 ? "unlimited user time" : "the finite child time bound"} and parent Stop`, async () => {
+  let arrived = false;
+  const s = await setup(() => { arrived = true; });
+  process.env.AGENT_MAX_RUN_SECONDS = String(maxRunSeconds);
+  process.env.SPARK_TASK_MAX_ROUNDS = "0";
+  const p = parent(s), pending = dispatchCodingWorker(task, p.context);
+  await waitFor(() => arrived);
+  const child = codingChildren(p.entry.run.id)[0], active = globalThis.sparkChatRuns.get(child.id);
+  assert.ok(active);
+  if (maxRunSeconds === 0) assert.equal(active.remainingMs(), Infinity);
+  else assert.ok(active.remainingMs() > 290000 && active.remainingMs() <= 300000);
+  assert.equal(taskContext(child.id).roundLimit, 0);
+  assert.equal(taskContext(child.id).roundsRemaining, null);
+  const stopped = assert.rejects(pending, /stopp|abort/i);
+  stopRun(p.entry.run.id); await stopped;
+  assert.equal(getRun(child.id).status, "stopped");
+  assert.equal(s.provider.requests.length, 1, "Stop does not create a replacement worker or request");
+});
 
 test("a coding worker can finish more than twelve tool rounds without consuming the parent's review reserve", async () => {
   let n = 0;
@@ -89,7 +111,7 @@ test("a legacy frozen placeholder cannot dispatch a worker to manufacture a wrap
   ] });
   markTaskAction(p.entry.run.id);
   const original = JSON.stringify(getAgentState(p.conv.id).contract);
-  await assert.rejects(dispatchCodingWorker(task, p.context), /saved acceptance command.*invalid.*No worker was started/s);
+  await assert.rejects(dispatchCodingWorker(task, p.context), /structured.*Arbitrary command.*No worker was started/s);
   assert.equal(codingChildren(p.entry.run.id).length, 0);
   assert.equal(s.provider.requests.length, 0);
   assert.equal(JSON.stringify(getAgentState(p.conv.id).contract), original);
@@ -166,15 +188,15 @@ test("coding opt-in and config are explicit; ordinary and research workers canno
   assert.ok(availableTools(s.main, p.conv.id).some(t => t.function.name === "dispatch_coding_worker"));
   assert.ok(!availableTools(s.main, p.conv.id).some(t => t.function.name === "handoff_to_bot"));
   assert.ok(!availableTools(s.main, p.conv.id).some(t => ["write_file", "edit_file"].includes(t.function.name)));
-  await assert.rejects(executeTool("write_file", { path: "forbidden.txt", content: "no" }, p.context), /Send implementation or repairs/);
-  await assert.rejects(executeTool("edit_file", { path: "sort.cjs", old_text: ".sort()", new_text: ".sort((a,b)=>a-b)" }, p.context), /Send implementation or repairs/);
+  await assert.rejects(executeTool("write_file", { path: "forbidden.txt", content: "no" }, p.context), /coding coordinator cannot/i);
+  await assert.rejects(executeTool("edit_file", { path: "sort.cjs", old_text: ".sort()", new_text: ".sort((a,b)=>a-b)" }, p.context), /coding coordinator cannot/i);
   assert.equal(existsSync(join(s.root, "forbidden.txt")), false);
   assert.match(readFileSync(join(s.root, "sort.cjs"), "utf8"), /\.sort\(\)/);
   assert.equal(taskContext(p.entry.run.id).actionsStarted, false);
   await assert.rejects(asWorker(() => executeTool("write_file", { path: "forbidden.txt", content: "no" }, p.context)), /read and search/);
   await assert.rejects(asWorker(() => executeTool("dispatch_coding_worker", task, p.context)), /read and search/);
   for (const name of ["delegate_tasks", "dispatch_coding_worker", "handoff_to_bot", "set_task_contract", "memory"]) assert.ok(!asCodingWorker(() => availableTools(undefined, p.conv.id)).some(t => t.function.name === name));
-  await assert.rejects(executeTool("handoff_to_bot", { bot_id: "coder", reason: "Take over" }, p.context), /retains responsibility/);
+  await assert.rejects(executeTool("handoff_to_bot", { bot_id: "coder", reason: "Take over" }, p.context), /coding coordinator cannot/i);
   assert.throws(() => saveCodingOrchestrationConfig({ orchestratorBotId: "missing", workerBotId: "coder", maxRepairs: 1 }), /no longer exists/);
   assert.throws(() => saveCodingOrchestrationConfig({ orchestratorBotId: "spark", workerBotId: "coder", maxRepairs: 3 }), /zero to two/);
   assert.equal(s.provider.requests.length, 0);
@@ -193,25 +215,75 @@ test("ordinary chat keeps the main bot's direct write and edit tools executable"
 
 test("command-only coding contracts fail before dispatch or freeze and can be corrected", async () => {
   const s = await setup(goodWorker()), p = parent(s);
-  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: contract(p.entry.run.id).checks.filter(check => check.kind === "command") });
-  await assert.rejects(dispatchCodingWorker(task, p.context), /expected output file.*file_exists/);
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [{ kind: "command", target: "node check.cjs", description: "Legacy parent command" }] });
+  await assert.rejects(dispatchCodingWorker(task, p.context), /structured.*Arbitrary command/s);
   assert.equal(taskContext(p.entry.run.id).actionsStarted, false);
   assert.equal(codingChildren(p.entry.run.id).length, 0); assert.equal(s.provider.requests.length, 0);
   recordTaskContract(p.entry.run.id, contract(p.entry.run.id));
   assert.equal((await dispatchCodingWorker(task, p.context)).result.status, "completed");
 });
 
-test("a frozen command-only task without recorded artifact scope reports the actual blocker", async () => {
+test("a refused parent image or command cannot freeze an incomplete coding contract; corrected image preparation can dispatch", async () => {
+  const worker = goodWorker(); let images = 0;
+  const imageBytes = await sharp({ create: { width: 2, height: 2, channels: 3, background: "#446688" } }).png().toBuffer();
+  const s = await setup((body, response, count, request) => {
+    if (request.url.endsWith("/images/generations")) {
+      images++;
+      response.end(JSON.stringify({ data: [{ b64_json: imageBytes.toString("base64") }] }));
+    } else worker(body, response, count, request);
+  });
+  process.env.IMAGE_GENERATOR_ENDPOINT = "test";
+  const p = parent(s, { checks: false });
+  const incomplete = { ...contract(undefined), checks: [] };
+  delete incomplete.runId;
+  await assert.rejects(executeTool("set_task_contract", incomplete, p.context), /structured acceptance checks.*not saved/s);
+  assert.equal(getAgentState(p.conv.id).contract, null);
+  // Also cover a previously saved incomplete contract, as in the real incident.
+  recordTaskContract(p.entry.run.id, { ...incomplete, runId: p.entry.run.id });
+  for (const [name, args] of [["generate_image", { prompt: "Create the requested brand image before the website phase." }],
+    ["run_command", { command: "Set-Content should-not-exist.txt changed" }]]) {
+    let refusal;
+    await assert.rejects(executeTool(name, args, p.context), error => { refusal = error.message; return name === "run_command" ? /coding coordinator cannot/i.test(refusal) : /structured acceptance checks.*No .* action was started.*criteria remain editable/s.test(refusal); });
+    // The loop persists refused attempts too. This row must not be mistaken for an executed action.
+    addMessage(p.conv.id, "tool", JSON.stringify({ error: refusal }), { runId: p.entry.run.id, name, state: "error", detail: refusal });
+  }
+  assert.equal(images, 0); assert.equal(s.provider.requests.length, 0);
+  assert.equal(existsSync(join(s.root, "should-not-exist.txt")), false);
+  assert.equal(taskContext(p.entry.run.id).actionsStarted, false);
+  assert.deepEqual(operationsForRun(p.entry.run.id), []);
+  const corrected = { ...contract(undefined) }; delete corrected.runId;
+  await executeTool("set_task_contract", corrected, p.context);
+  const frozen = JSON.stringify(getAgentState(p.conv.id).contract);
+  const image = await executeTool("generate_image", { prompt: "Create the requested brand image before the website phase." }, p.context);
+  assert.equal(images, 1); assert.equal(existsSync(join(s.root, image.result.path)), true);
+  assert.equal(taskContext(p.entry.run.id).actionsStarted, true);
+  await assert.rejects(executeTool("set_task_contract", corrected, p.context), /frozen/);
+  assert.equal((await dispatchCodingWorker(task, p.context)).result.status, "completed");
+  assert.equal(codingChildren(p.entry.run.id).length, 1);
+  assert.equal(readFileSync(join(s.root, "sort.cjs"), "utf8"), source);
+  assert.equal(JSON.stringify(getAgentState(p.conv.id).contract), frozen, "Image preparation and worker preserve the original checks");
+});
+
+test("a parent arbitrary command is unavailable regardless of expected outputs", async () => {
   const s = await setup(), p = parent(s);
   recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: contract(p.entry.run.id).checks.filter(check => check.kind === "command") });
+  await assert.rejects(executeTool("run_command", { command: "Set-Content should-not-exist.txt changed" }, p.context), /coding coordinator cannot/i);
+  assert.equal(taskContext(p.entry.run.id).actionsStarted, false);
+  assert.equal(existsSync(join(s.root, "should-not-exist.txt")), false);
+  assert.deepEqual(operationsForRun(p.entry.run.id), []);
+});
+
+test("a frozen command-only task without recorded artifact scope reports the actual blocker", async () => {
+  const s = await setup(), p = parent(s);
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [{ kind: "command", target: "node check.cjs", description: "Legacy parent command" }] });
   markTaskAction(p.entry.run.id);
-  await assert.rejects(dispatchCodingWorker(task, p.context), error => /already frozen/.test(error.message) && /Start a new task/.test(error.message) && !/still editable/.test(error.message));
+  await assert.rejects(dispatchCodingWorker(task, p.context), /structured.*Arbitrary command/s);
   assert.equal(codingChildren(p.entry.run.id).length, 0); assert.equal(s.provider.requests.length, 0);
 });
 
-test("a legacy command-only coding task keeps recorded worker artifacts as review scope across Continue", async () => {
+test("a legacy command-only coding task cannot regain parent executable strings through Continue", async () => {
   const s = await setup(goodWorker()), p = parent(s);
-  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: contract(p.entry.run.id).checks.filter(check => check.kind === "command") });
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [{ kind: "command", target: "node check.cjs", description: "Legacy parent command" }] });
   // Persist the state an older build allowed: a frozen command-only contract and a completed worker write.
   const conv = createConversation("Earlier coding worker", "coder");
   const child = beginRun(conv.id, s.root, "test", "worker-model", undefined, { parentRunId: p.entry.run.id, botId: "coder" });
@@ -224,8 +296,8 @@ test("a legacy command-only coding task keeps recorded worker artifacts as revie
   finishRun(p.entry.run.id, "needs_review"); p.entry.dispose();
   const resumed = parent(s, { conversation: p.conv, pin: false, checks: false, resume: true });
   assert.equal(taskContext(resumed.entry.run.id).actionsStarted, true);
-  assert.equal((await dispatchCodingWorker(task, resumed.context)).result.status, "completed");
-  assert.equal(codingChildren(resumed.entry.run.id).length, 2);
+  await assert.rejects(dispatchCodingWorker(task, resumed.context), /structured.*Arbitrary command/s);
+  assert.equal(codingChildren(resumed.entry.run.id).length, 1);
   assert.match(codingReviewGap(resumed.entry.run.id), /sort.cjs/);
 });
 
@@ -292,6 +364,43 @@ test("explicit post-worker verify refuses before approval, while no-child baseli
   const resumed = parent(s, { conversation: p.conv, pin: false, checks: false, resume: true });
   assert.equal((await executeTool("verify_task", {}, { ...resumed.context, verificationIntent: "resume" })).result.passed, true);
   await assert.rejects(executeTool("verify_task", {}, resumed.context), /Coding review incomplete:.*read_file/);
+});
+
+test("image artifact review uses fresh parent pixels and current hashes while source review remains strict", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  const imagePath = "assets/hero.png"; mkdirSync(join(s.root, "assets"));
+  const paint = color => sharp({ create: { width: 8, height: 8, channels: 3, background: color } }).png().toFile(join(s.root, imagePath));
+  await paint("#345678");
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [...contract(p.entry.run.id).checks,
+    { kind: "file_exists", target: imagePath, description: "Brand image is available to the site" }] });
+  const saveView = async (context = p.context, pixels = true) => {
+    const outcome = await executeTool("view_image", { path: imagePath }, context);
+    const row = addMessage(context.conversationId, "tool", JSON.stringify(outcome.result), { runId: context.runId, name: "view_image", state: "done" });
+    if (pixels) for (const image of outcome.images) addAttachment(row.id, image);
+    return { row, outcome };
+  };
+  await saveView(); // Seeing parent-created art before dispatch is not the post-worker review.
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await dispatchCodingWorker(task, p.context);
+  const child = codingChildren(p.entry.run.id)[0];
+  await saveView({ ...p.context, conversationId: child.conversation_id, runId: child.id, bot: s.worker });
+  const metadataOnly = await saveView(p.context, false);
+  let review = codingReviewState(p.entry.run.id);
+  assert.match(review.reason, /read_file: sort\.cjs/);
+  assert.match(review.reason, /view_image: assets\/hero\.png/);
+  assert.ok(!review.reason.includes("read_file: assets/hero.png"));
+  for (const image of metadataOnly.outcome.images) addAttachment(metadataOnly.row.id, image);
+  review = codingReviewState(p.entry.run.id);
+  assert.match(review.reason, /read_file: sort\.cjs/);
+  assert.ok(!review.reason.includes("view_image:"), "Fresh parent pixels satisfy only the binary image requirement");
+  addMessage(p.conv.id, "tool", JSON.stringify(readWorkspaceFile("sort.cjs", s.root)), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  assert.equal(codingReviewState(p.entry.run.id), null);
+  await paint("#987654");
+  assert.match(codingReviewState(p.entry.run.id).reason, /view_image: assets\/hero\.png/, "Changing the file invalidates the earlier pixel evidence");
+  await saveView();
+  assert.equal(codingReviewState(p.entry.run.id), null);
+  assert.equal((await executeTool("verify_task", {}, p.context)).result.passed, true);
+  assert.equal(codingReviewState(p.entry.run.id, true), null);
 });
 
 test("a large artifact the main bot has seen is reviewed where the worker changed it, and read whole again when the change is not accounted for", async () => {
@@ -420,7 +529,7 @@ test("worker prose or its own verification cannot satisfy current parent artifac
   const value = readWorkspaceFile("sort.cjs", s.root);
   addMessage(p.conv.id, "tool", JSON.stringify(value), { name: "read_file", runId: p.entry.run.id, state: "done" });
   assert.equal(codingReviewGap(p.entry.run.id), null);
-  assert.match(codingReviewGap(p.entry.run.id, true), /fresh command checks/);
+  assert.match(codingReviewGap(p.entry.run.id, true), /fresh structured and harness-owned checks/);
   await executeTool("verify_task", {}, p.context);
   assert.equal(codingReviewGap(p.entry.run.id, true), null);
   writeFileSync(join(s.root, "sort.cjs"), source + "// changed after review\n");
@@ -455,7 +564,7 @@ test("unchanged pre-worker reads and shorter pages do not suppress the parent's 
   assert.equal(codingReviewGap(p.entry.run.id), null);
 });
 
-test("failed original command cannot pass parent review and children cannot weaken acceptance checks", async () => {
+test("changed source cannot execute stale handoff checks and children cannot weaken acceptance checks", async () => {
   const s = await setup(goodWorker()), p = parent(s);
   enableJev(s.provider);
   await dispatchCodingWorker(task, p.context);
@@ -463,13 +572,11 @@ test("failed original command cannot pass parent review and children cannot weak
   assert.throws(() => recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [] }), /frozen/);
   writeFileSync(join(s.root, "sort.cjs"), "module.exports = values => values.sort();\n");
   addMessage(p.conv.id, "tool", JSON.stringify(readWorkspaceFile("sort.cjs", s.root)), { name: "read_file", runId: p.entry.run.id, state: "done" });
-  const result = await executeTool("verify_task", {}, p.context);
-  assert.equal(result.result.passed, false);
-  assert.match(codingReviewGap(p.entry.run.id, true), /fresh command checks/);
+  await assert.rejects(executeTool("verify_task", {}, p.context), /changed after.*prepared/);
+  assert.match(codingReviewGap(p.entry.run.id, true), /fresh structured and harness-owned checks/);
   const receipt = buildReceipt(p.entry.run.id);
-  assert.deepEqual(receipt.jevReview, codingNA); assert.equal(receipt.verification.passed, false);
+  assert.deepEqual(receipt.jevReview, codingNA); assert.equal(receipt.verification, null);
   assert.equal(receiptReviewSummary(receipt).tone, "neutral");
-  assert.equal(runNotice({ ...p.entry.run, receipt: JSON.stringify(receipt) }).title, "Checks failed");
   assert.ok(!s.provider.requests.some(body => body.questions?.addresses_request || body.questions?.unsupported_completion), "failed code checks do not fall back to a probabilistic review; advisory skill suggestions are independent");
 });
 

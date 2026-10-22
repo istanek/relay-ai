@@ -228,7 +228,7 @@ function waitForPostInputFrame(share: Share, conversationId: string, botId: stri
 export async function readSharedScreen(conversationId: string, signal?: AbortSignal, botId?: string) {
   const share = current(conversationId, botId);
   if (share?.pausedAt !== undefined) throw new Error(pausedScreenMessage(share));
-  if (!share?.data) throw new Error("No fresh screen is shared with this bot in this chat. Ask the user to choose Share screen; never start capture yourself.");
+  if (!share?.data) throw new Error("No fresh screen is shared with this bot in this chat. Ask the user to open Chrome for browser pairing, or More options > Share screen for another app or monitor; never start capture yourself.");
   const generation = share.frameGeneration;
   const deadline = Date.now() + POST_INPUT_FRAME_WAIT_MS;
   for (;;) {

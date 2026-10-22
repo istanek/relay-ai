@@ -1,6 +1,7 @@
 import { createCanvas } from "@napi-rs/canvas";
 import type { Attachment } from "./types";
 import { TEXT_EXTENSIONS as ATTACHMENT_TEXT_EXTENSIONS } from "./attachmentTypes";
+import { normalizeImageAttachments } from "./attachmentNormalization";
 
 /**
  * What arrives from the composer, turned into something a model can read.
@@ -133,7 +134,7 @@ async function readPdf(name: string, bytes: Buffer): Promise<Attachment[]> {
   if (!rendered.length) {
     return [documentAttachment(name, "application/pdf", "", "no readable content")];
   }
-  return rendered;
+  return normalizeImageAttachments(rendered);
 }
 
 async function readDocx(name: string, bytes: Buffer): Promise<Attachment[]> {
@@ -164,7 +165,7 @@ export async function extract(name: string, mime: string, bytes: Buffer): Promis
   const extension = extensionOf(name);
 
   if (mime.startsWith("image/")) {
-    return [imageAttachment(name, mime, bytes, `${(bytes.byteLength / 1024).toFixed(0)} KB`)];
+    return normalizeImageAttachments([imageAttachment(name, mime, bytes, `${(bytes.byteLength / 1024).toFixed(0)} KB`)]);
   }
 
   if (mime === "application/pdf" || extension === "pdf") {

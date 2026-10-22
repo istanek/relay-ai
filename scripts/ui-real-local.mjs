@@ -74,6 +74,7 @@ try {
     }
     assert.ok(actual, "The actual model's completed history must contain a saved plan");
     const bot = savedBots.find(bot => bot.id === actual.conversation.bot_id);
+    await page.getByRole("button", { name: /^Choose bot:/ }).click();
     await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: bot.name, exact: true }).click();
     await page.locator(`[data-conversation-id="${actual.conversation.id}"] > button`).click();
     await page.locator(".sp-agent-plan").waitFor();
@@ -84,6 +85,7 @@ try {
     const generatedCode = receipt.changes?.find(change => /\.(?:html?|js|ts|css)$/i.test(change.path));
     if (generatedCode) {
       await page.getByRole("button", { name: `Review ${generatedCode.path}`, exact: true }).click();
+      await page.getByRole("complementary", { name: "Code review", exact: true }).getByRole("button", { name: "Current file", exact: true }).click();
       const content = page.getByRole("region", { name: "Code content", exact: true }); await content.waitFor();
       assert.ok((await content.innerText()).length > 100, "The real generated artifact must load through the file API");
       proof.checks.actualGeneratedArtifactCodeReview = { path: generatedCode.path, characters: (await content.innerText()).length };
@@ -116,21 +118,27 @@ try {
   const textPrevented = await input.evaluate(node => { const data = new DataTransfer(); data.setData("text/plain", "Pasted text"); const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }); node.dispatchEvent(event); return event.defaultPrevented; });
   assert.equal(textPrevented, false); proof.checks.textPasteNotIntercepted = true;
   await page.getByRole("button", { name: "Remove local-paste.png", exact: true }).click(); await input.fill("");
+  await page.getByRole("button", { name: /^Choose bot:/ }).click();
   await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: firstBot.name, exact: true }).click();
   const created = await fetch(base + "/api/conversations", { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ title: "Actual local deletion check", bot_id: firstBot.id }) });
   assert.equal(created.status, 200); const { conversation } = await created.json();
   await page.reload(); await page.locator(`[data-conversation-id="${conversation.id}"] > button`).click();
   await page.getByRole("button", { name: "Delete Actual local deletion check", exact: true }).click();
+  const deleted = page.waitForResponse(response => response.url().endsWith(`/api/conversations/${conversation.id}`) && response.request().method() === "DELETE");
+  await page.getByRole("button", { name: "Delete now", exact: true }).click(); assert.equal((await deleted).status(), 200);
   await page.locator(`[data-conversation-id="${conversation.id}"]`).waitFor({ state: "hidden" });
   assert.equal((await fetch(`${base}/api/conversations/${conversation.id}`)).status, 404);
   assert.equal(await page.locator(".sp-agent-plan,.sp-tool-activity,.sp-code-review,.sp-turn").count(), 0);
   proof.checks.actualEmptyChatDelete = true;
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(0, 0); window.setContentSize(800, 480); });
-  await page.getByRole("button", { name: /^Configure / }).click();
+  await page.getByRole("button", { name: "Bot settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Bot settings", exact: true }), save = dialog.getByRole("button", { name: "Save bot", exact: true });
   // The copied real history can refer to cloud accounts intentionally absent
   // from this credential-free profile. Save its bot with this app's default.
-  if (sourceDb) await dialog.getByRole("combobox", { name: "Connection", exact: true }).selectOption("");
+  if (sourceDb) {
+    await dialog.getByRole("tab", { name: "Model", exact: true }).click();
+    await dialog.getByRole("combobox", { name: "Connection", exact: true }).selectOption("");
+  }
   const visible = async () => { const rect = await save.boundingBox(), size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight })); assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= size.height && rect.x >= 0 && rect.x + rect.width <= size.width); };
   await visible(); await dialog.locator(".sp-bot-settings-body").evaluate(node => { node.scrollTop = node.scrollHeight; }); await visible();
   await capture("actual-small-save-footer.png");

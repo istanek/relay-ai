@@ -5,20 +5,18 @@
 // --jev-enabled deliberately returns a missing-target judgment from a local
 // mock judge, then verifies that only the scoped Chrome read can resolve it.
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, existsSync, symlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { _electron } from 'playwright';
 import { appWindow, fakeProvider, jevAnswers, reply, tempWorkspace } from '../tests/helpers.mjs';
 import { createChromeFixture, waitFor, delay } from './chrome-mv3-fixture.mjs';
 
 const stage = resolve(process.argv[2] || '.release/chrome-browser-pairing-build');
+const buildDir = process.env.SPARK_BUILD_DIR || '.next-release';
 const judgeEnabled = process.argv.includes('--jev-enabled');
 const temp = tempWorkspace(), output = resolve('tests/.tmp/ui-chrome-browser-pairing');
 mkdirSync(output, { recursive: true });
-if (!existsSync(join(stage, '.next/standalone'))) {
-  mkdirSync(join(stage, '.next'), { recursive: true });
-  symlinkSync(join(stage, '.next-release/standalone'), join(stage, '.next/standalone'), 'junction');
-}
+assert.ok(existsSync(join(stage, buildDir, 'standalone')), `Missing prepared build: ${buildDir}`);
 let app, page, chrome, prompt = '', turn = 0, callId = 0, observed = [], judgments = [], lifecyclePhase = 'setup';
 const failures = [], results = [], runtimeDiagnostics = [];
 const provider = await fakeProvider(async (body, response, _count, request) => {
@@ -91,7 +89,7 @@ try {
     const env = { ...process.env };
     for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|TYPESAFE_|SEARCH_|AGENT_|OLLAMA_|IMAGE_GENERATOR_|MCP_|NEXT_|__NEXT_)/i.test(key)) delete env[key];
     delete env.ELECTRON_RUN_AS_NODE;
-    Object.assign(env, { SPARK_BUILD_DIR: '.next-release', SPARK_CHAT_PROFILE: profile, SPARK_CHAT_CONFIG_FILE: join(profile, 'config.env'),
+    Object.assign(env, { SPARK_BUILD_DIR: buildDir, SPARK_CHAT_PROFILE: profile, SPARK_CHAT_CONFIG_FILE: join(profile, 'config.env'),
       SPARK_CHAT_DB: join(profile, 'chat.db'), SPARK_AGENT_HOME: join(profile, 'agent'), AGENT_WORKSPACE: join(profile, 'workspace'),
       SPARK_DEFAULT_TEAM: 'presets', SPARK_MCP_HIDDEN: '*', TYPESAFE_ENABLED: 'false', OLLAMA_LAN_DISCOVERY: 'false',
       AGENT_AUTO_LEARN: 'false', LLM_ENDPOINTS: 'test', LLM_TEST_URL: provider.url, LLM_TEST_TYPE: 'openai',
@@ -127,7 +125,7 @@ try {
     chrome = await createChromeFixture({ root: join(profile, 'chrome'), source: stage, image });
     await chrome.launch();
     const setup = await chrome.tab('chrome://extensions/'), popup = await chrome.openPopup(setup);
-    await page.getByRole('button', { name: 'Share screen', exact: true }).click();
+    await page.getByRole('button', { name: 'Chrome', exact: true }).click();
     await page.getByRole('button', { name: 'Pair Chrome browser', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Pair Chrome browser', exact: true });
     await dialog.waitFor();

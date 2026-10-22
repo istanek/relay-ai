@@ -51,6 +51,7 @@ async function start() {
   await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("Ollama · Local network"));
 }
 async function stop() {
+  if (page && !page.isClosed()) await page.unrouteAll({ behavior: "wait" });
   if (app) { await app.close(); app = null; }
   if (server && server.exitCode === null) { const exited = once(server, "exit"); server.kill(); await exited; }
   server = null;
@@ -102,7 +103,7 @@ try {
   assert.deepEqual([await badge.innerText(), await badge.getAttribute("data-tone"), await page.locator(".sp-receipt .sp-review-reason").textContent()], ["Jev: possible concern", "warning", "Leans toward a problem: Addresses your request (leaning Flagged). Check the answer before relying on it."]);
   assert.equal(await page.getByText("Failed", { exact: true }).count(), 0);
   assert.equal(await page.locator(".sp-receipt[open]").count(), 0);
-  assert.equal(await page.locator(".sp-page-title").evaluate(node => getComputedStyle(node).fontSize), "13px");
+  assert.equal(await page.locator(".sp-page-title").evaluate(node => getComputedStyle(node).fontSize), "12px");
   await shot("design-light.png");
   await page.getByRole("button", { name: "View details" }).click();
   // The Jev step gives the run's reason; Run details does not repeat it as an error line.
@@ -120,7 +121,7 @@ try {
   await page.getByRole("button", { name: "View details" }).click();
   const runError = page.locator(".sp-receipt[open] .sp-run-error-detail");
   await runError.waitFor();
-  assert.deepEqual([await runError.count(), (await runError.textContent()).trim(), await page.getByText("Test provider disconnected.", { exact: true }).count()], [1, "Test provider disconnected.", 1]);
+  assert.deepEqual([await runError.count(), (await runError.textContent()).trim(), await page.getByText("Technical detail: Test provider disconnected.", { exact: true }).count()], [1, "Technical detail: Test provider disconnected.", 1]);
   await page.getByRole("button", { name: "Hide details" }).click();
   fixture = "leaning"; await row.click(); await page.locator('.sp-run-outcome[data-tone="warning"]').waitFor();
 
@@ -160,6 +161,7 @@ try {
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
   assert.match(await (await sessionFetch(env, url)).text(), /data-theme="dark"/, "the first HTML render already has the saved theme");
   await settings.getByRole("button", { name: "Done", exact: true }).click();
+  await settings.getByRole("group", { name: "Unsaved changes", exact: true }).getByRole("button", { name: "Discard changes", exact: true }).click();
   assert.equal(await input.inputValue(), "Draft stays here while I edit Settings.");
   await input.fill(""); await shot("design-dark.png");
   await page.reload();

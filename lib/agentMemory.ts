@@ -233,9 +233,9 @@ export function removeJournalFiles(conversationId: string) {
   for (const run of listRuns(conversationId)) removeRunJournalFiles(run.id);
 }
 /** One run's history files, its own and each bot's. Before its rows go: runMemoryBots reads them to find the bots. */
-export function removeRunJournalFiles(runId: string) {
+export function removeRunJournalFiles(runId: string, botIds = runMemoryBots(runId)) {
   const home = agentHome(); if (!home || !/^[a-zA-Z0-9_-]+$/.test(runId)) return;
-  for (const path of [join(home, "history", `${runId}.md`), ...runMemoryBots(runId).map(botId => join(home, "bots", botId, "history", `${runId}.md`))]) {
+  for (const path of [join(home, "history", `${runId}.md`), ...botIds.map(botId => join(home, "bots", memoryBotId(botId), "history", `${runId}.md`))]) {
     try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
 }

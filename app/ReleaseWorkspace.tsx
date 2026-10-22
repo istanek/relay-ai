@@ -2,7 +2,7 @@
 import { useState } from "react";
 
 /** Explicit acknowledgement preserves an unknown outcome as reviewed, never as confirmed. */
-export default function ReleaseWorkspace({ runId }: { runId: string }) {
+export default function ReleaseWorkspace({ runId, onReleased }: { runId: string; onReleased?: () => void }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [released, setReleased] = useState(false);
   if (released) return <p role="status">Released. Writing in this workspace works again; the action stays in the record as reviewed, not confirmed.</p>;
   return <div className="sp-run-outcome" data-tone="warning" role="alert">
@@ -15,6 +15,7 @@ export default function ReleaseWorkspace({ runId }: { runId: string }) {
         const data = await response.json();
         if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Could not release this action.");
         setReleased(true);
+        onReleased?.();
       } catch (cause) { setError((cause as Error).message); } finally { setBusy(false); }
     }}>{busy ? "Releasing…" : "I have reviewed it · release"}</button>
     {error && <small role="alert">{error}</small>}

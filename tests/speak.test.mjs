@@ -8,6 +8,7 @@ import { MAX_SPOKEN, OUTPUT_PATH, saveVoiceSettings, speak, TEXT_PATH, voiceSett
 import { speechHome } from "../lib/speechInstall.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
+const nativeNode = process.env.SPARK_TEST_NODE || process.execPath;
 const fixture = fileURLToPath(new URL("./fixtures/fake-voice.mjs", import.meta.url));
 const original = { ...process.env }, cleanups = [];
 afterEach(() => {
@@ -30,7 +31,7 @@ function profile() {
 
 /** The fixture provider, wired the way somebody would wire Piper or Kokoro. */
 const fakeVoice = (extra = []) => saveVoiceSettings({
-  provider: "command", command: process.execPath,
+  provider: "command", command: nativeNode,
   args: [fixture, "--in", TEXT_PATH, "--out", `${OUTPUT_PATH}.wav`, "--voice", "{voice}", ...extra],
   voice: "Fixture",
 });
@@ -73,7 +74,7 @@ test("a provider that fails, or writes nothing, says so rather than returning si
 test("a provider that reads standard input needs no text file", async () => {
   profile();
   // Piper has no input-file option at all - it reads the text from stdin - which is how this came to exist.
-  saveVoiceSettings({ provider: "command", command: process.execPath, voice: "Fixture", stdin: true,
+  saveVoiceSettings({ provider: "command", command: nativeNode, voice: "Fixture", stdin: true,
     args: [fixture, "--stdin", "--out", `${OUTPUT_PATH}.wav`, "--voice", "{voice}"] });
   const spoken = await speak("Ahoj Martine.");
   assert.equal(spoken.audio.subarray(44).toString("utf8"), "[Fixture] Ahoj Martine.", "the text arrived on stdin");
@@ -81,7 +82,7 @@ test("a provider that reads standard input needs no text file", async () => {
 
 test("a command provider has to say where the text comes from and where the audio goes", async () => {
   profile();
-  const base = { provider: "command", command: process.execPath, voice: "" };
+  const base = { provider: "command", command: nativeNode, voice: "" };
   assert.throws(() => saveVoiceSettings({ ...base, args: [fixture, "--out", OUTPUT_PATH] }), /\{text_path\}/);
   assert.equal(saveVoiceSettings({ ...base, stdin: true, args: [fixture, "--out", `${OUTPUT_PATH}.wav`] }).stdin, true, "unless the text goes on stdin");
   assert.throws(() => saveVoiceSettings({ ...base, args: [fixture, "--in", TEXT_PATH] }), /\{output_path\}/);
@@ -99,7 +100,7 @@ test("the settings refuse what they cannot store", async () => {
   assert.throws(() => saveVoiceSettings({ provider: "off", args: ["x".repeat(1025)] }), /up to 64/);
   // "off" keeps whatever was configured, so turning the voice off and on again does not retype it.
   fakeVoice();
-  assert.equal(saveVoiceSettings({ provider: "off" }).command, process.execPath);
+  assert.equal(saveVoiceSettings({ provider: "off" }).command, nativeNode);
   assert.equal(voiceSettings().args.includes("--voice"), true);
 });
 

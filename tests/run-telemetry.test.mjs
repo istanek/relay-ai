@@ -104,7 +104,7 @@ test("a run logs one capacity line and one round line per request, numbers and i
   assert.match(rounds[0].catalog, /^[0-9a-f]{8}$/); assert.equal(rounds[1].catalog, rounds[0].catalog); assert.equal(rounds[1].catalogChanged, undefined);
   const finished = fixture.events("run.finished", runId)[0];
   assert.equal(finished.contextLimit, 32768); assert.equal(finished.outputCeiling, 512); assert.equal(finished.ctxSource, "setting");
-  assert.equal(finished.cacheHitPct, Math.round(100 * 240950 / (241880 + 247880))); assert.equal(typeof finished.learnMs, "number"); assert.equal(finished.cutoffs, 0);
+  assert.equal(finished.cacheHitPct, Math.round(100 * 240950 / (241880 + 247880))); assert.equal(finished.learnMs, undefined, "Optional learning is timed separately and does not extend task completion"); assert.equal(finished.cutoffs, 0);
   const speed = speedOf(runId);
   assert.equal(speed.source, "llama.cpp"); assert.equal(speed.measured, 2); assert.equal(speed.cacheHitPct, finished.cacheHitPct); assert.equal(speed.decodeSource, "server");
   assert.equal(speed.promptTokensMax, 247880); assert.ok(speed.toolsMs >= 0 && speed.prepareMs >= 0);

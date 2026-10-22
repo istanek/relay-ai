@@ -134,6 +134,7 @@ try {
   const changedRoot = await sessionFetch(env, url + "/api/workspace", { method: "POST", headers: { origin: url, "content-type": "application/json" }, body: JSON.stringify({ folder: other }) });
   assert.equal(changedRoot.status, 200);
   await page.getByRole("button", { name: "Review greet.ts", exact: true }).click();
+  await panel.getByRole("button", { name: "Current file", exact: true }).click();
   await code.waitFor();
   assert.equal(await code.textContent(), source);
   assert.equal(await panel.locator(".sp-review-notice").count(), 0);
@@ -193,6 +194,7 @@ try {
     entered(); await waiting; await route.fulfill({ response }).catch(() => {});
   });
   await page.getByRole("button", { name: "Review greet.ts", exact: true }).click();
+  await panel.getByRole("button", { name: "Current file", exact: true }).click();
   await requested;
   await panel.getByText("Loading code…", { exact: true }).waitFor();
   await blocks.nth(1).getByRole("button", { name: "Open code review" }).click();
@@ -206,6 +208,7 @@ try {
   // Missing files produce a recoverable error with a functioning close control.
   await page.route("**/api/workspace?file=*", route => route.fulfill({ status: 400, json: { error: "The file was moved or deleted." } }));
   await page.getByRole("button", { name: "Review greet.ts", exact: true }).click();
+  await panel.getByRole("button", { name: "Current file", exact: true }).click();
   await panel.getByRole("alert").filter({ hasText: "The file was moved or deleted." }).waitFor();
   await close.click();
   assert.deepEqual(errors, []);

@@ -62,7 +62,10 @@ smoke: try {
   const settingsBounds = await page.getByRole("button", { name: "Settings", exact: true }).boundingBox();
   const modelBounds = await page.getByLabel("Model", { exact: true }).boundingBox();
   assert.ok(settingsBounds.x < modelBounds.x && settingsBounds.y > modelBounds.y + 200);
-  assert.equal(await page.locator(".sp-topbar button").count(), 1);
+  const header = page.locator(".sp-topbar");
+  for (const control of [header.getByRole("button", { name: /^Choose bot:/ }), header.getByRole("button", { name: "Bot settings", exact: true }), header.getByRole("button", { name: "Model", exact: true }), page.getByRole("button", { name: "New chat", exact: true })]) {
+    assert.equal(await control.isVisible(), true, "the primary bot, configuration, model and new-chat controls stay visible");
+  }
   assert.equal(await page.locator(".sp-workspace-location").count(), 0);
   const chip = page.getByRole("button", { name: "Browse workspace", exact: true });
   await chip.waitFor();
@@ -78,6 +81,7 @@ smoke: try {
   await picker.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("region", { name: "Settings", exact: true });
+  const settingsSection = name => dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: new RegExp(`^${name}\\b`) });
   const headingBox = await dialog.getByRole("heading", { name: "Connections", exact: true }).boundingBox();
   const tabsBox = await dialog.getByRole("navigation", { name: "Settings sections" }).boundingBox();
   assert.ok(headingBox.x - (tabsBox.x + tabsBox.width) >= 20, "Settings navigation needs room before the content");
@@ -110,9 +114,9 @@ smoke: try {
   await dialog.getByRole("button", { name: "Agent", exact: true }).click();
   assert.equal(await dialog.getByLabel("Context window", { exact: true }).evaluate(node => node.tagName), "SELECT");
   assert.deepEqual(await dialog.getByLabel("Context window", { exact: true }).locator("option").allTextContents(), ["32k", "64k", "128k", "256k", "512k", "1M"]);
-  assert.equal(await dialog.getByLabel("Tool rounds per run").isVisible(), false);
+  assert.equal(await dialog.getByLabel("Tool rounds per attempt (0 = Auto)", { exact: true }).isVisible(), false);
   assert.equal(await dialog.getByText("Fallback model (optional)").count(), 0);
-  await dialog.getByRole("button", { name: "Connections", exact: true }).click();
+  await settingsSection("Connections").click();
   await dialog.getByLabel("Add connection", { exact: true }).selectOption("nvidia");
   const nvidia = dialog.getByRole("region", { name: "NVIDIA Inference", exact: true });
   await nvidia.locator("summary").filter({ hasText: "Advanced options" }).click();
@@ -123,17 +127,17 @@ smoke: try {
   await dialog.getByRole("button", { name: "Test connection", exact: true }).click();
   await dialog.getByText("Connected · 1 models available", { exact: true }).waitFor();
   console.log("UI: NVIDIA preset and connection test passed");
-  await dialog.getByRole("button", { name: "Jev, X & search", exact: true }).click();
+  await settingsSection("Jev, X & search").click();
   await dialog.getByRole("button", { name: "Use NVIDIA Inference", exact: true }).click();
   assert.equal(await dialog.getByLabel("X Search connection", { exact: true }).inputValue(), "nvidia");
   assert.equal(await dialog.getByLabel("X Search model", { exact: true }).inputValue(), "xai/xai/grok-4.6");
   await dialog.getByLabel("API key for X Search", { exact: true }).fill("ui-nvidia-placeholder");
   await dialog.getByRole("button", { name: "Use NVIDIA Inference", exact: true }).click();
   assert.equal(await dialog.getByLabel("X Search connection", { exact: true }).locator("option").count(), 3, "reusing NVIDIA must not duplicate the connection");
-  await dialog.getByRole("button", { name: "Connections", exact: true }).click();
+  await settingsSection("Connections").click();
   assert.equal(await dialog.getByRole("region", { name: "NVIDIA Inference", exact: true }).getByLabel("API key", { exact: true }).inputValue(), "ui-nvidia-placeholder");
   await dialog.getByRole("region", { name: "NVIDIA Inference", exact: true }).getByRole("button", { name: "Remove connection" }).click();
-  await dialog.getByRole("button", { name: "Jev, X & search", exact: true }).click();
+  await settingsSection("Jev, X & search").click();
   assert.equal(await dialog.getByLabel("X Search connection", { exact: true }).inputValue(), "");
   // Use the local mock connection for persistence checks, never contact NVIDIA.
   await dialog.getByLabel("X Search connection", { exact: true }).selectOption("test");
@@ -163,7 +167,7 @@ smoke: try {
   assert.equal(saved.typeSafeKeyConfigured, true); assert.ok(!JSON.stringify(saved).includes("ui-placeholder-secret"));
   assert.ok(readFileSync(join(temp.path, "config.env"), "utf8").includes("TYPESAFE_API_KEY=ui-placeholder-secret"));
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await dialog.getByRole("button", { name: "Jev, X & search", exact: true }).click();
+  await settingsSection("Jev, X & search").click();
   assert.equal(await dialog.getByLabel("TypeSafe API key", { exact: true }).inputValue(), "");
   await dialog.getByRole("button", { name: "Remove saved key", exact: true }).click();
   await dialog.getByRole("button", { name: "Save settings", exact: true }).click(); await dialog.waitFor({ state: "hidden" });
@@ -202,6 +206,7 @@ smoke: try {
   // The strip reports; it no longer opens. The steps are in the transcript under the round that made them,
   // and in Run details once the run is history.
   assert.equal(await activity.getByRole("button").count(), 0);
+  assert.equal(await activity.locator(".sp-tool-current strong").innerText(), "Run history");
   assert.match(await activity.innerText(), /Steps · \d+ steps?/);
   assert.equal(await page.locator(".sp-stream .sp-steps, .sp-stream .sp-activity").count(), 0);
   const barY = (await activity.boundingBox()).y;

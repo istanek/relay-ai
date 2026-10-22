@@ -28,7 +28,7 @@ async function setup(custom) {
   const server = await fakeProvider(async (body, response, count, req) => {
     if (custom) return custom(body, response, count, req);
     if (judge.failure) { response.writeHead(judge.failure); response.end("{}"); return; }
-    response.end(JSON.stringify(jevAnswers(body, { coding_intent: judge.value })));
+    response.end(JSON.stringify(jevAnswers(body, body.questions?.task_route ? { task_route: "stay" } : { coding_intent: judge.value })));
   });
   cleanups.push(() => server.close());
   useProvider(server.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"),

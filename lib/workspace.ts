@@ -74,6 +74,18 @@ export function resolveInside(candidate: string, root = workspaceRoot()): string
 
 export const displayPath = (absolute: string, root = workspaceRoot()) => relative(root, absolute) || ".";
 
+/** A confirmed pre-write conflict. No rename or file mutation has happened. */
+export class WorkspaceHashConflict extends Error {
+  readonly path: string;
+  readonly expectedHash: string;
+  readonly actualHash: string;
+  constructor(path: string, expectedHash: string, actualHash: string) {
+    super("The file changed since it was read. Read it again before writing.");
+    this.name = "WorkspaceHashConflict";
+    this.path = path; this.expectedHash = expectedHash; this.actualHash = actualHash;
+  }
+}
+
 export function writeWorkspaceFile(path: string, content: string, root = workspaceRoot(), expectedHash?: string) {
   if (Buffer.byteLength(content) > MAX_READ_BYTES) throw new Error("A single file write is limited to 2 MiB.");
   const target = resolveInside(path, root);
@@ -81,7 +93,7 @@ export function writeWorkspaceFile(path: string, content: string, root = workspa
   try { statSync(target); replaced = true; } catch { /* New file. */ }
   if (expectedHash !== undefined) {
     const actual = replaced ? hash(readFileSync(target, "utf8")) : "";
-    if (actual !== expectedHash) throw new Error("The file changed since it was read. Read it again before writing.");
+    if (actual !== expectedHash) throw new WorkspaceHashConflict(displayPath(target, root), expectedHash, actual);
   }
   mkdirSync(dirname(target), { recursive: true });
   const temp = join(dirname(target), `.spark-${randomUUID()}.tmp`);
@@ -164,6 +176,7 @@ export function describeMissingEdit(oldText: string, content: string): string {
 export function editWorkspaceFile(path: string, oldText: string, newText: string, root = workspaceRoot(), expectedHash?: string) {
   if (!oldText) throw new Error("old_text must not be empty. Use write_file to create a file.");
   const file = readWorkspaceFile(path, root);
+  if (expectedHash !== undefined && file.sha256 !== expectedHash) throw new WorkspaceHashConflict(file.path, expectedHash, file.sha256);
   let needle = oldText, first = file.content.indexOf(needle);
   if (first === -1) {
     const adjusted = withFileLineEndings(oldText, file.content);
@@ -185,7 +198,7 @@ export function editWorkspaceFile(path: string, oldText: string, newText: string
 export function editWorkspaceLines(path: string, startLine: number, endLine: number, newText: string, root = workspaceRoot(), expectedHash?: string) {
   if (!expectedHash || !/^[a-f0-9]{64}$/i.test(expectedHash)) throw new Error("Line-range edits require the full SHA-256 from read_file in expected_hash.");
   const file = readWorkspaceFile(path, root);
-  if (file.sha256 !== expectedHash) throw new Error("The file changed since it was read. Read it again before writing.");
+  if (file.sha256 !== expectedHash) throw new WorkspaceHashConflict(file.path, expectedHash, file.sha256);
   const lines = file.content.split(/(?<=\n)/);
   if (file.content.endsWith("\n")) lines.push("");
   if (!Number.isInteger(startLine) || !Number.isInteger(endLine) || startLine < 1 || endLine < startLine || endLine > lines.length) throw new Error(`Choose an inclusive line range within 1–${lines.length}.`);

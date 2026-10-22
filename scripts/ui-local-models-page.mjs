@@ -138,6 +138,7 @@ try {
     if (route.request().method() === "POST") { loads++; return route.fulfill({ status: 409, json: { error: "Fixture: loading is not part of this check." } }); }
     if (route.request().method() !== "GET") return route.fulfill({ status: 409, json: { error: "Fixture: stopping is not part of this check." } });
     if (url.searchParams.get("window") === "1") return route.fulfill({ json: { window: facts } });
+    if (url.searchParams.get("preferences") === "1") return route.fulfill({ json: { autoRestore: true } });
     return route.fulfill({ json: url.searchParams.get("status") === "1" ? { server, connection } : { models, server, connection } });
   });
   await page.route("**/api/local-models/window", async route => {
@@ -183,8 +184,10 @@ try {
   assert.match(await tab(/^Installed/).innerText(), /Installed\s*4/);
   for (const [name, count] of [["Reload", 1], ["Stop", 1], ["Load", 2], ["Loading…", 0]]) assert.equal(await settings.getByRole("button", { name, exact: true }).count(), count, name);
   assert.equal(await settings.locator(".sp-local-status").count(), 1);
-  assert.match(await status.innerText(), /selected for Spark|starts with the app/);
+  assert.doesNotMatch(await status.innerText(), /selected for Spark/, "A running local model must not imply the active bot selected it");
+  await settings.getByRole("checkbox", { name: /Load the last local model when .* starts/ }).waitFor();
   const card = settings.getByRole("region", { name: "Running model", exact: true }), windowSelect = card.getByRole("combobox", { name: "Server context window", exact: true });
+  await card.getByText("Context & runtime details", { exact: true }).click();
   const summaryLine = card.locator(".sp-lm-window-summary");
   assert.equal(await windowSelect.inputValue(), "32768");
   await card.getByText(/Runs with 32,768 tokens, set by the Server context window · model maximum 262,144 · memory fits about/).waitFor();
@@ -367,7 +370,10 @@ try {
     const body = document.querySelector(".sp-settings-body"), nav = document.querySelector(".sp-lm-nav");
     body.scrollTop = body.scrollHeight;
     const nested = [...body.querySelectorAll("*")].filter(node => { const style = getComputedStyle(node); return /(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 1 && node.offsetParent !== null; }).map(node => node.className);
-    const result = { scrolled: body.scrollTop > 0, navTop: Math.round(nav.getBoundingClientRect().top - body.getBoundingClientRect().top), nested, sideways: body.scrollWidth - body.clientWidth, page: document.documentElement.scrollWidth - innerWidth };
+    // The fieldset reserves five pixels for keyboard focus rings. Its sticky
+    // content starts at that padded edge, not at the outer border box.
+    const contentTop = body.getBoundingClientRect().top + body.clientTop + parseFloat(getComputedStyle(body).paddingTop);
+    const result = { scrolled: body.scrollTop > 0, navTop: Math.round(nav.getBoundingClientRect().top - contentTop), nested, sideways: body.scrollWidth - body.clientWidth, page: document.documentElement.scrollWidth - innerWidth };
     body.scrollTop = 0; return result;
   });
   for (const [width, height] of [[1440, 960], [1024, 800]]) {
@@ -494,6 +500,7 @@ try {
   // the table does, never n_ctx per slot, and says that the agent gets a share of it.
   Object.assign(server, { slots: 4, contextTokens: 8192 }); facts = { ...facts, reported: 8192, slots: 4 };
   await refresh();
+  if (!(await card.locator(".sp-lm-runtime-details").evaluate(node => node.open))) await card.getByText("Context & runtime details", { exact: true }).click();
   await summaryLine.filter({ hasText: /^Runs with 32,768 tokens, set by the Server context window · model maximum 262,144 · memory fits about [\d,]+ · the agent uses 8,192, split across 4 slots/ }).waitFor();
   // The table may be hidden here: its text then has no line breaks, and the limiting row carries its mark.
   assert.match(await card.getByLabel("Local server window", { exact: true }).textContent(), /Server reports\s*(?:limits)?\s*8,192 per slot · 4 slots split the 32,768 it was started with/i);
@@ -564,6 +571,7 @@ try {
   await page.reload(); await page.waitForFunction(() => document.querySelector(".sp-model-current strong")?.textContent === "test-model");
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "Local models", exact: true }).click();
   await status.filter({ hasText: "Serving" }).waitFor();
+  await card.getByText("Context & runtime details", { exact: true }).click();
   await card.getByText("Speed is measured from the first chat", { exact: true }).waitFor();
   const reason = card.locator(".sp-lm-reason");
   await reason.filter({ hasText: "Available when the running chat finishes." }).waitFor();
@@ -576,6 +584,7 @@ try {
   // Without the connection as well, the window control is described by the reason and then the note, both shown.
   connectionExists = false;
   await settings.getByRole("button", { name: "Connections", exact: true }).click(); await settings.getByRole("button", { name: "Local models", exact: true }).click();
+  await card.getByText("Context & runtime details", { exact: true }).click();
   await creatingNote.waitFor(); await reason.waitFor();
   assert.equal(await windowSelect.getAttribute("aria-describedby"), `${await reason.getAttribute("id")} ${await creatingNote.getAttribute("id")}`);
   assert.equal(await card.getByRole("button", { name: "Reload", exact: true }).getAttribute("aria-describedby"), await reason.getAttribute("id"));

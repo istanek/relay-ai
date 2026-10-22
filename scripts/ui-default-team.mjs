@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { appWindow, buildDirectory, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
+import { openBotMenu } from "./bot-menu-driver.mjs";
 
 /**
  * First launch with an empty profile shows the bundled team (lib/defaultBots.ts):
@@ -38,7 +39,7 @@ try {
   assert.ok(fixer, "Fixer is in the fresh-profile default team");
   assert.deepEqual(fixer.computerAccess, { commands: "disabled", readFolders: [] });
   assert.equal(fixer.handoffs, false); assert.deepEqual(fixer.teammates, []);
-  const tabs = page.getByRole("navigation", { name: "Bots", exact: true });
+  const tabs = await openBotMenu(page);
   for (const bot of bundled) await tabs.getByRole("button", { name: bot.name, exact: true }).waitFor();
   assert.equal(await tabs.locator("img").count(), bundled.filter(bot => bot.avatarImage).length, "Generated avatars render as images and Fixer can use its emoji fallback");
   mkdirSync(output, { recursive: true });

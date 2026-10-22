@@ -3,10 +3,12 @@ import { db, getAgentState, getConversation, getRun, listMessages, listRuns, new
 import { appendTaskEvent, taskTransaction } from "./taskSchema";
 import { harnessSettings } from "./harnessSettings";
 import type { TaskContract } from "./types";
+import { assertRunMayAct } from "./runLifecycle";
 
 type Binding = { run_id: string; task_id: string; work_key: string; attempt_no: number; previous_run_id: string | null; parent_run_id: string | null; resume_bound: number; state: string };
-type TaskRow = { id: string; conversation_id: string; owner_bot_id: string; objective: string; state: string; round_limit: number; rounds_used: number; action_started: number; contract_version: number; event_sequence: number };
-export type TaskContext = { taskId: string; runId: string; attempt: number; attemptState: string; previousRunId: string | null; parentRunId: string | null; ownerBotId: string; state: string; objective: string; roundLimit: number; roundsUsed: number; roundsRemaining: number; contractVersion: number; actionsStarted: boolean };
+type TaskRow = { id: string; conversation_id: string; owner_bot_id: string; objective: string; state: string; round_limit: number; request_limit_unlimited: number; rounds_used: number; action_started: number; contract_version: number; event_sequence: number };
+/** A zero limit and null remaining count mean unlimited; consumed usage is always counted. */
+export type TaskContext = { taskId: string; runId: string; attempt: number; attemptState: string; previousRunId: string | null; parentRunId: string | null; ownerBotId: string; state: string; objective: string; roundLimit: number; roundsUsed: number; roundsRemaining: number | null; contractVersion: number; actionsStarted: boolean };
 export class TaskBudgetError extends Error {
   closingReserved: boolean;
   constructor(limit: number, closingReserved = false, parentReserve = 0, ownClosingReserve = 1) {
@@ -52,8 +54,9 @@ export function bindRunToTask(runId: string, options: { resume?: boolean; parent
     } else {
       taskId = newId();
       const objective = listMessages(run.conversation_id).find(row => row.run_id === run.id && row.role === "user")?.content ?? "";
-      handle.prepare("INSERT INTO agent_tasks (id,conversation_id,owner_bot_id,objective,state,round_limit,created,updated) VALUES (?,?,?,?,?,?,?,?)")
-        .run(taskId, run.conversation_id, getConversation(run.conversation_id)?.bot_id ?? "spark", objective, run.status, requestLimit(), Date.now(), Date.now());
+      const limit = requestLimit();
+      handle.prepare("INSERT INTO agent_tasks (id,conversation_id,owner_bot_id,objective,state,round_limit,request_limit_unlimited,created,updated) VALUES (?,?,?,?,?,?,?,?,?)")
+        .run(taskId, run.conversation_id, getConversation(run.conversation_id)?.bot_id ?? "spark", objective, run.status, limit || 1000, limit === 0 ? 1 : 0, Date.now(), Date.now());
     }
     const last = handle.prepare("SELECT attempt_no FROM task_attempts WHERE task_id=? AND work_key=? ORDER BY attempt_no DESC LIMIT 1").get(taskId, run.conversation_id) as { attempt_no: number } | undefined;
     handle.prepare("INSERT INTO task_attempts (run_id,task_id,work_key,attempt_no,previous_run_id,parent_run_id,resume_bound,state,error,started,ended) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
@@ -82,8 +85,8 @@ function contextOf(attempt: Binding): TaskContext {
     if (first) { row.objective = first.content; db().prepare("UPDATE agent_tasks SET objective=? WHERE id=? AND objective=''").run(first.content, row.id); }
   }
   return { taskId: row.id, runId: attempt.run_id, attempt: attempt.attempt_no, attemptState: attempt.state, previousRunId: attempt.previous_run_id, parentRunId: attempt.parent_run_id,
-    ownerBotId: row.owner_bot_id, state: row.state, objective: row.objective, roundLimit: row.round_limit, roundsUsed: row.rounds_used,
-    roundsRemaining: Math.max(0, row.round_limit - row.rounds_used), contractVersion: row.contract_version, actionsStarted: Boolean(row.action_started) };
+    ownerBotId: row.owner_bot_id, state: row.state, objective: row.objective, roundLimit: row.request_limit_unlimited ? 0 : row.round_limit, roundsUsed: row.rounds_used,
+    roundsRemaining: row.request_limit_unlimited ? null : Math.max(0, row.round_limit - row.rounds_used), contractVersion: row.contract_version, actionsStarted: Boolean(row.action_started) };
 }
 
 export function taskContext(runId?: string): TaskContext | null {
@@ -93,9 +96,10 @@ export function taskContext(runId?: string): TaskContext | null {
 }
 
 /** The durable child allocation applies across server chunks and retries; older children keep their three-slot reserve. */
-export function taskRequestAllowance(runId?: string): { remainingRequests: number; parentReserve: number; usableRequests: number } | null {
+export function taskRequestAllowance(runId?: string): { remainingRequests: number | null; parentReserve: number; usableRequests: number | null } | null {
   const context = taskContext(runId);
   if (!context || !runId) return null;
+  if (context.roundsRemaining === null) return { remainingRequests: null, parentReserve: 0, usableRequests: null };
   const handle = db();
   const codingChild = context.parentRunId && handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='coding_workers'").get()
     && handle.prepare("SELECT 1 FROM coding_workers WHERE run_id=?").get(runId);
@@ -136,7 +140,7 @@ export function taskRecoveryInstruction(runId?: string, options: { atRunStart?: 
   const remaining = options.atRunStart ? { remainingModelRequestsAtRunStart: context.roundsRemaining } : { remainingModelRequests: context.roundsRemaining };
   const allowance = taskRequestAllowance(runId);
   return `\n\nServer-owned task state: ${JSON.stringify({ taskId: context.taskId, attempt: context.attempt, previousRunId: context.previousRunId, parentRunId: context.parentRunId,
-    ...remaining, ...(allowance?.parentReserve ? { parentReviewReserve: allowance.parentReserve, [options.atRunStart ? "usableModelRequestsAtRunStart" : "usableModelRequests"]: allowance.usableRequests } : {}), totalModelRequestLimit: context.roundLimit, contractVersion: context.contractVersion, criteriaFrozen: context.actionsStarted })}. Continue and consultation share this task's request allowance. A completed attempt is not independent evidence that the user's goal is satisfied. Preserve the original criteria; use actual tools to verify current artifacts.`;
+    ...remaining, ...(allowance?.parentReserve ? { parentReviewReserve: allowance.parentReserve, [options.atRunStart ? "usableModelRequestsAtRunStart" : "usableModelRequests"]: allowance.usableRequests } : {}), totalModelRequestLimit: context.roundLimit, contractVersion: context.contractVersion, criteriaFrozen: context.actionsStarted })}. A zero request limit and null remaining count mean there is no fixed request cap. Continue and consultation share this task's request allowance. Stop, permissions, repetition guards and verification still apply. A completed attempt is not independent evidence that the user's goal is satisfied. Preserve the original criteria; use actual tools to verify current artifacts.`;
 }
 
 /** Reserve before dispatch; parallel children cannot spend the same allowance. */
@@ -150,15 +154,36 @@ export function reserveTaskRound(runId?: string, options: { allowCompleted?: boo
   const ownClosingReserve = options.reserveClosing && !(parentReserve && options.request?.purpose === "closing_summary") ? 1 : 0;
   const reserved = parentReserve + ownClosingReserve;
   const reservation = taskTransaction(db(), () => {
+    if (getRun(runId)?.status === "running") assertRunMayAct(db(), runId);
     const allowedStates = options.allowCompleted ? ["running", "completed"] : ["running"];
     if (!allowedStates.includes(getRun(runId)?.status ?? "") || !allowedStates.includes(binding(runId)?.state ?? "")) throw new Error("This task attempt is no longer running.");
-    const changed = db().prepare("UPDATE agent_tasks SET rounds_used=rounds_used+1 WHERE id=? AND rounds_used<round_limit-?").run(context.taskId, reserved);
+    const changed = db().prepare("UPDATE agent_tasks SET rounds_used=rounds_used+1 WHERE id=? AND (request_limit_unlimited=1 OR rounds_used<round_limit-?)").run(context.taskId, reserved);
     const requestId = changed.changes && options.request ? recordTaskUsage(runId, options.request) : undefined;
     appendTaskEvent(db(), context.taskId, runId, changed.changes ? "model_request_reserved" : options.reserveClosing ? "closing_request_preserved" : "model_budget_exhausted", requestId ? { requestId, purpose: options.request!.purpose } : {});
     return { allowed: Boolean(changed.changes), requestId };
   });
-  if (!reservation.allowed) throw new TaskBudgetError(context.roundLimit, Boolean(reserved && taskContext(runId)!.roundsRemaining > 0), parentReserve, ownClosingReserve);
+  if (!reservation.allowed) throw new TaskBudgetError(context.roundLimit, Boolean(reserved && (taskContext(runId)!.roundsRemaining ?? Infinity) > 0), parentReserve, ownClosingReserve);
   return reservation.requestId;
+}
+
+/** Explicit settings action only; never reopen a task or reset its accumulated usage. */
+export function updatePendingTaskRequestLimits(limit: number): number {
+  if (!Number.isInteger(limit) || limit < 0 || limit > 1000) throw new Error("Task request limit must be from 0 to 1000; 0 means unlimited.");
+  const handle = db();
+  return taskTransaction(handle, () => {
+    if (handle.prepare("SELECT 1 FROM runs WHERE status='running' LIMIT 1").get()) throw new Error("Stop active runs before changing existing task limits.");
+    const rows = handle.prepare("SELECT * FROM agent_tasks WHERE state IN ('failed','interrupted','needs_review','budget_exhausted')").all() as TaskRow[];
+    let updated = 0;
+    for (const row of rows) {
+      const previousLimit = row.request_limit_unlimited ? 0 : row.round_limit;
+      if (previousLimit === limit) continue;
+      // Preserve a useful fallback for an older app that does not know the flag.
+      handle.prepare("UPDATE agent_tasks SET round_limit=?,request_limit_unlimited=? WHERE id=?").run(limit || row.round_limit, limit === 0 ? 1 : 0, row.id);
+      appendTaskEvent(handle, row.id, null, "task_request_limit_changed", { previousLimit, limit, roundsUsed: row.rounds_used });
+      updated++;
+    }
+    return updated;
+  });
 }
 
 export function recordTaskUsage(runId: string | undefined, usage: TaskUsage) {

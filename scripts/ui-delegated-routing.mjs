@@ -7,6 +7,7 @@ import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { buildDirectory, fakeProvider, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
+import { activeBot, openBotMenu, selectBot } from "./bot-menu-driver.mjs";
 import sharp from "sharp";
 
 // Browser behavior only: isolated server/profile and mocked account-free chat
@@ -60,7 +61,7 @@ try {
   await page.route("**/api/bots", route => route.fulfill({ json: { bots } }));
   await page.route("**/api/bots/suggest", route => {
     const body = route.request().postDataJSON(); suggestions.push(body);
-    return route.fulfill({ json: { checkedBotId: body.botId, suggestion: recommend && body.botId === "coder" ? { bot: bots[0], reason: "Picaso specializes in creating images." } : null } });
+    return route.fulfill({ json: { automatic: true, checkedBotId: body.botId, suggestion: recommend && body.botId === "coder" ? { bot: bots[0], reason: "Picaso specializes in creating images." } : null } });
   });
   await page.route("**/api/upload", route => route.fulfill({ json: { attachments: [attachment], failures: [] } }));
   await page.route("**/api/conversations", route => {
@@ -93,9 +94,8 @@ try {
     return route.fulfill({ contentType: "text/event-stream", body: events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") });
   });
   await page.reload(); await page.emulateMedia({ reducedMotion: "reduce" });
-  const botTab = name => page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name, exact: true });
   const rail = id => page.locator(`[data-conversation-id="${id}"] > button`);
-  const dialog = () => page.getByRole("dialog", { name: "Suggested specialist", exact: true });
+  const dialog = () => page.getByRole("dialog", { name: "Confirm task transfer", exact: true });
   const output = join(root, "tests/.tmp/ui-delegated-routing"); mkdirSync(output, { recursive: true });
   const capture = async name => {
     await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(); });
@@ -106,9 +106,10 @@ try {
 
   await rail(parent.id).click(); await page.getByText("Einstein is inspecting the picture.", { exact: true }).waitFor();
   childVisible = true;
-  await botTab("Einstein").getByLabel("Bot is working").waitFor();
-  assert.equal(await botTab("Picaso").getAttribute("aria-pressed"), "true", "New worker must not steal focus");
-  await botTab("Einstein").click(); await rail(child.id).click();
+  const team = await openBotMenu(page);
+  await team.getByRole("button", { name: "Einstein", exact: true }).getByLabel("Bot is working").waitFor();
+  assert.equal(await team.getByRole("button", { name: "Picaso", exact: true }).getAttribute("aria-pressed"), "true", "New worker must not steal focus");
+  await selectBot(page, "Einstein"); await rail(child.id).click();
   await page.getByRole("region", { name: "Delegated session", exact: true }).waitFor();
   assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).count(), 0);
   assert.equal(await page.getByRole("button", { name: "Stop agent", exact: true }).count(), 0);
@@ -150,7 +151,7 @@ try {
   const readsAfterFinish = childReads; await page.waitForTimeout(1800); assert.equal(childReads, readsAfterFinish, "Completed child polling stops");
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; }); await capture("worker-finished-dark.png");
 
-  await botTab("Elon").click();
+  await selectBot(page, "Elon");
   const prompt = "Generate a watercolor picture of a small telescope.";
   await page.getByRole("textbox", { name: "Message", exact: true }).fill(prompt);
   await page.locator('input[type="file"]').setInputFiles({ name: "fixture.png", mimeType: "image/png", buffer: Buffer.from(png.split(",")[1], "base64") });
@@ -165,7 +166,7 @@ try {
   await page.keyboard.press("Escape"); await dialog().waitFor({ state: "hidden" });
   assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).inputValue(), prompt);
   await page.getByRole("button", { name: "Send message", exact: true }).click(); await dialog().waitFor();
-  await dialog().getByRole("button", { name: "Continue with Elon", exact: true }).click();
+  await dialog().getByRole("button", { name: "Stay with Elon", exact: true }).click();
   await page.getByText("Elon handled request 1.", { exact: true }).waitFor();
   assert.equal(created.at(-1).bot_id, "coder"); assert.equal(sent.at(-1).keepCurrentBot, true); assert.equal(sent.at(-1).message.attachments[0].data, png);
   const originalChatId = sent.at(-1).conversationId;
@@ -173,21 +174,21 @@ try {
   await page.locator('input[type="file"]').setInputFiles({ name: "fixture.png", mimeType: "image/png", buffer: Buffer.from(png.split(",")[1], "base64") });
   await page.locator(".sp-staged").getByText("fixture.png", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Send message", exact: true }).click(); await dialog().waitFor();
-  await dialog().getByRole("button", { name: "Start new chat with Picaso", exact: true }).click();
+  await dialog().getByRole("button", { name: "Transfer to Picaso", exact: true }).click();
   await page.getByText("Picaso handled request 2.", { exact: true }).waitFor();
   assert.equal(created.at(-1).bot_id, "spark"); assert.equal(created.at(-1).routingSourceConversationId, originalChatId);
   assert.equal(sent.at(-1).message.content, prompt); assert.equal(sent.at(-1).message.attachments[0].data, png); assert.equal(sent.at(-1).keepCurrentBot, true);
   assert.equal(snapshots.get(originalChatId).messages.length, 2, "Routing must preserve original history");
   assert.equal(await page.getByText("Elon handled request 1.", { exact: true }).count(), 0, "Target view must not copy previous history");
-  await botTab("Elon").click(); await page.getByText("Elon handled request 1.", { exact: true }).waitFor();
+  await selectBot(page, "Elon"); await page.getByText("Elon handled request 1.", { exact: true }).waitFor();
 
   rejectCreate = true;
   await page.getByRole("textbox", { name: "Message", exact: true }).fill(prompt);
   await page.getByRole("button", { name: "Send message", exact: true }).click(); await dialog().waitFor();
-  await dialog().getByRole("button", { name: "Start new chat with Picaso", exact: true }).click();
+  await dialog().getByRole("button", { name: "Transfer to Picaso", exact: true }).click();
   await page.getByRole("alert").filter({ hasText: "no longer has access" }).waitFor();
   assert.equal(sent.length, 2); assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).inputValue(), prompt);
-  assert.equal(await botTab("Elon").getAttribute("aria-pressed"), "true");
+  assert.equal(await activeBot(page, "Elon").isVisible(), true);
   rejectCreate = false; recommend = false;
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByText("Elon handled request 3.", { exact: true }).waitFor(); assert.equal(sent.at(-1).keepCurrentBot, undefined);
@@ -198,7 +199,7 @@ try {
   await page.locator('input[type="file"]').setInputFiles({ name: "fixture.png", mimeType: "image/png", buffer: Buffer.from(png.split(",")[1], "base64") });
   await page.locator(".sp-staged").getByText("fixture.png", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Send message", exact: true }).click(); await dialog().waitFor();
-  await dialog().getByRole("button", { name: "Start new chat with Picaso", exact: true }).click();
+  await dialog().getByRole("button", { name: "Transfer to Picaso", exact: true }).click();
   await page.getByRole("alert").filter({ hasText: "revoked before the task started" }).waitFor();
   const rejectedId = sent.at(-1).conversationId;
   for (let i = 0; i < 30 && !detailReads.get(rejectedId); i++) await page.waitForTimeout(100);
@@ -208,7 +209,7 @@ try {
   assert.equal(await page.locator(".sp-staged").getByText("fixture.png", { exact: true }).count(), 1);
   assert.equal(await page.getByRole("alert").filter({ hasText: "revoked before the task started" }).count(), 1);
   assert.equal(snapshots.get(rejectedId).messages.length, 0);
-  assert.equal(await botTab("Picaso").getAttribute("aria-pressed"), "true");
+  assert.equal(await activeBot(page, "Picaso").isVisible(), true);
   assert.deepEqual(errors, []);
   console.log("PASS: worker bot visibility, parent navigation, live polling/stop, read-only controls, sequential queued calls, image evidence, handoff approval/decline, specialist cancel/decline/accept, attachment preservation, source grant failures before/after chat creation, no-match routing. Mocked UI only; no model inference.");
 } catch (error) {

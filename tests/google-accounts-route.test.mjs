@@ -26,7 +26,7 @@ function setup() {
   return encrypted;
 }
 const request = body => new Request("http://localhost/api/accounts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-const post = body => POST(request(body));
+const post = async body => POST(request({ ...(["save-client", "connect", "update-access"].includes(body.action) ? { revision: (await (await GET()).json()).revision } : {}), ...body }));
 function fixture() {
   const account = { id: "fixture-account", subject: "subject-fixture", email: "fixture@example.com", grantedScopes: Object.values(GOOGLE_SERVICE_SCOPES).flat(), enabledServices: ["gmail", "drive", "calendar"], grants: [{ botId: "spark", services: ["gmail"] }], calendarIds: ["primary"], status: "connected", connectedAt: 1, updatedAt: 1 };
   setSetting("google_workspace.v1", JSON.stringify({ clientId, accounts: [account] }));

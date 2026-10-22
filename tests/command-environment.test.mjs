@@ -24,6 +24,9 @@ import { stopBackgroundCommands } from "../lib/backgroundCommands.ts";
 const windows = process.platform === "win32";
 const initial = { ...process.env }, moduleLaunch = globalThis.__sparkChatLaunchEnvironment, cwd = process.cwd(), cleanups = [];
 const fixtures = resolve("tests/fixtures"), reporter = join(fixtures, "env-report.mjs");
+// The harness itself may use Electron; commands intentionally remove its host
+// flags and therefore need a genuine Node binary, supplied by scripts/test.mjs.
+const nodeExecutable = process.env.SPARK_TEST_NODE || process.execPath;
 afterEach(async () => {
   // Windows keeps a folder that is still a process's working directory: leave it and end the MCP server first.
   process.chdir(cwd); await disconnectMcp();
@@ -77,7 +80,7 @@ const reportCommand = marker => windows ? [
   "$e=[Environment]::GetEnvironmentVariables(); $hits=@{}; $pathLength=0",
   `foreach($n in $e.Keys){ $v=[string]$e[$n]; if($v -like '*${marker}*'){ $hits[[string]$n]=$v }; if($n -eq 'PATH'){ $pathLength=$v.Length } }`,
   "@{ names=@($e.Keys | ForEach-Object { [string]$_ }); hits=$hits; pathLength=$pathLength } | ConvertTo-Json -Compress",
-].join("; ") : `"${process.execPath}" "${reporter}" ${marker}`;
+].join("; ") : `"${nodeExecutable}" "${reporter}" ${marker}`;
 
 function running(root) {
   const conv = createConversation("Command environment"), entry = beginRun(conv.id, root, "test", "test-model");
@@ -144,12 +147,12 @@ test("a background command sees the same environment, plus PYTHONUNBUFFERED", { 
 
 test("a development runtime spawn, in a project and without one, sees the same environment", { timeout: 60000 }, async () => {
   const fixture = desktop(), signal = new AbortController().signal;
-  assertClean(JSON.parse(await runDevelopmentHelper(process.execPath, [reporter, fixture.marker], signal, fixture.root)), fixture);
-  assertClean(JSON.parse(await runDevelopmentHelper(process.execPath, [reporter, fixture.marker], signal)), fixture);
+  assertClean(JSON.parse(await runDevelopmentHelper(nodeExecutable, [reporter, fixture.marker], signal, fixture.root)), fixture);
+  assertClean(JSON.parse(await runDevelopmentHelper(nodeExecutable, [reporter, fixture.marker], signal)), fixture);
 });
 
 test("a stdio MCP server gets the cleaned environment and only its own configured env, never another server's", { timeout: 60000 }, async () => {
-  const fixture = desktop(), server = { name: "Environment check", transport: "stdio", command: "node", url: "", cwd: "" };
+  const fixture = desktop(), server = { name: "Environment check", transport: "stdio", command: nodeExecutable, url: "", cwd: "" };
   await saveMcpServer({ ...server, id: "envcheck", enabled: true, args: [join(fixtures, "mcp-env-server.mjs"), fixture.marker], env: { FIXTURE_MCP_OWN: `own-${fixture.marker}` } });
   await saveMcpServer({ ...server, id: "other", enabled: false, args: [join(fixtures, "mcp-server.mjs")], env: { FIXTURE_OTHER_SERVER_KEY: fixture.app("other-server") } });
   const { output: result } = await callMcpTool("envcheck", "environment", "{}");

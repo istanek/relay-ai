@@ -13,6 +13,7 @@ test("benchmark defaults to mocks and explicitly configured real providers canno
   const mock = benchmarkConfig([], source);
   const env = benchmarkEnvironment(source, "C:/isolated", mock);
   assert.equal(mock.mode, "mock"); assert.equal(env.LLM_BENCH_KEY, "not-needed");
+  assert.equal(env.ELECTRON_RUN_AS_NODE, "1", "An Electron-hosted test must launch the benchmark worker as a CLI, never another desktop app.");
   assert.equal(env.TYPESAFE_API_KEY, undefined); assert.equal(env.OPENAI_API_KEY, undefined);
   assert.ok(!JSON.stringify(env).includes("private"));
   assert.equal(env.TYPESAFE_ENABLED, "false"); assert.equal(env.SPARK_CHAT_DB, ":memory:");

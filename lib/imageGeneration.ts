@@ -7,6 +7,7 @@ import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 import { isTaskBudgetError } from "./taskCoordinator";
 import { log } from "./log";
 import { ImageGenerationError, classifyImageGenerationError, imageGenerationHttpError, type ImageGenerationStage } from "./imageGenerationError";
+import { withOperationEffects, type OperationEffects } from "./operationEffects";
 
 export const imageGenerationConfigured = () => Boolean(process.env.IMAGE_GENERATOR_ENDPOINT?.trim());
 export function imageGenerationInstruction(): string {
@@ -25,6 +26,7 @@ export function imageGenerationPath(value: string): string {
 export async function generateImageBytes(prompt: string, signal?: AbortSignal) {
   const started = Date.now();
   let stage: ImageGenerationStage = "configuration", requestSignal: AbortSignal | undefined;
+  let dispatch: OperationEffects["dispatch"] = "not_dispatched";
   try {
     signal?.throwIfAborted();
     if (!imageGenerationConfigured()) throw new ImageGenerationError("disabled", stage);
@@ -33,12 +35,14 @@ export async function generateImageBytes(prompt: string, signal?: AbortSignal) {
     const model = process.env.IMAGE_GENERATOR_MODEL || "openai/openai/gpt-image-2";
     const path = imageGenerationPath(process.env.IMAGE_GENERATOR_PATH || "/images/generations");
     requestSignal = combinedSignal(signal, 300000);
-    stage = "dispatch";
     // A retry could create and bill a second image. Only an explicit new call retries.
     const response = await taskModelFetch({ purpose: "image_generation", endpoint: endpoint.id, model }, `${endpoint.baseUrl.replace(/\/$/, "")}${path}`, { method: "POST", redirect: "error", signal: requestSignal,
       headers: { "content-type": "application/json", authorization: `Bearer ${endpoint.apiKey}` },
-      body: JSON.stringify({ model, prompt, n: 1, size: process.env.IMAGE_GENERATOR_SIZE || "1024x1024" }) });
+      body: JSON.stringify({ model, prompt, n: 1, size: process.env.IMAGE_GENERATOR_SIZE || "1024x1024" }) }, () => { stage = "dispatch"; dispatch = "dispatched_unknown"; });
     if (!response.ok || response.status === 202) {
+      // A received client-error response rejected the request. A 202 or server
+      // error can still represent a remote job; neither implies a local writer.
+      if (response.status >= 400 && response.status < 500) dispatch = "rejected";
       await response.body?.cancel().catch(() => {});
       throw imageGenerationHttpError(response.status);
     }
@@ -64,12 +68,14 @@ export async function generateImageBytes(prompt: string, signal?: AbortSignal) {
     if (bytes.length > MAX_IMAGE_BYTES) throw new ImageGenerationError("response_too_large", stage);
     if (!bytes.length) throw new ImageGenerationError("invalid_image", stage);
     imageType(bytes);
+    dispatch = "succeeded";
     return { bytes, model, provider: endpoint.label };
   } catch (error) {
-    if (isTaskBudgetError(error)) throw error;
+    const evidence = { dispatch, localExecutionSettled: true, localWriteStarted: false };
+    if (isTaskBudgetError(error)) throw withOperationEffects(error, evidence);
     const failure = classifyImageGenerationError(error, stage, signal, requestSignal);
     logImageGenerationFailure(failure, Date.now() - started);
-    throw failure;
+    throw withOperationEffects(failure, evidence);
   }
 }
 function logImageGenerationFailure(error: ImageGenerationError, durationMs: number) {
@@ -88,6 +94,6 @@ export async function generateImage(prompt: string, root: string, signal?: Abort
   } catch (error) {
     const failure = classifyImageGenerationError(error, stage, signal);
     logImageGenerationFailure(failure, Date.now() - started);
-    throw failure;
+    throw withOperationEffects(failure, { dispatch: "succeeded", localExecutionSettled: true, localWriteStarted: stage === "saving" });
   }
 }

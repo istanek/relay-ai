@@ -7,6 +7,7 @@ import { tempWorkspace, useProvider, fakeProvider, reply } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, db, finishRun, getRun } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
+import { cancelRunLearning, settleRunLearning } from "../lib/runLearning.ts";
 import { agentSnapshot, forgetAgentMemory, listAgentJournal, listAgentMemories, putAgentMemory, recordAgentJournal, searchSessions } from "../lib/agentMemory.ts";
 import { learnFromRun, learningEnabled, setLearningEnabled } from "../lib/learning.ts";
 import { backupAgentRun, obsidianBackupStatus, saveObsidianVault, setObsidianAutoBackup } from "../lib/obsidian.ts";
@@ -15,6 +16,7 @@ import { resolveEndpoint } from "../lib/provider.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
+  cancelRunLearning(); await settleRunLearning();
   closeDb();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key];
@@ -107,13 +109,14 @@ test("cancelling optional learning after task completion preserves completed out
   const { root } = setup(); let entry, learningRequests = 0;
   const provider = await fakeProvider((body, response) => {
     if (body.stream) return reply(response, { content: "Completed task result." });
-    learningRequests++; entry.controller.abort(new DOMException("Stopped optional learning", "AbortError"));
+    learningRequests++; cancelRunLearning({ runId: entry.run.id });
     response.end(JSON.stringify({ choices: [{ message: { content: '{"lessons":[]}' } }] }));
   }); cleanups.push(() => provider.close()); process.env.LLM_TEST_URL = provider.url;
   const conversation = createConversation("Completion fixture", "coder"); entry = beginRun(conversation.id, root, "test", "test-model");
   addMessage(conversation.id, "user", "Finish this bounded task.", { runId: entry.run.id });
   for (const name of ["read_file", "write_file"]) addMessage(conversation.id, "tool", "Observed evidence for the completed task.", { runId: entry.run.id, name, state: "done" });
   setLearningEnabled(true, "coder"); const result = await executeRun(entry);
+  await settleRunLearning(entry.run.id);
   assert.equal(learningRequests, 1); assert.equal(result.run.status, "completed"); assert.equal(result.run.error, "");
   assert.equal(listAgentJournal("coder")[0].status, "completed"); assert.equal(listAgentMemories(root, "", "coder").length, 0);
 });

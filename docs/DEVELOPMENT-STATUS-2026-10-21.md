@@ -1,5 +1,63 @@
 # Development status - 21 October 2026
 
+> Superseded for current local work by [22 October status](DEVELOPMENT-STATUS-2026-10-22.md).
+> The build IDs and proposed architecture work below describe the preceding snapshot.
+> See [implementation](ARCHITECTURE-IMPLEMENTATION-2026-10-22.md) and
+> [validation](ARCHITECTURE-VALIDATION-2026-10-22.md) for the implemented follow-up.
+
+## Local Windows follow-up
+
+The owner's workspace-lock, compound-task delegation and contextual redesign
+reports have local fixes in this checkout. Actual GLM/Electron runs verified
+Spark → Mia → parent review, Japanese redesign (11/11 checks), and a stale HTML
+write recovering into a sibling version without changing the original. See
+[WORKSPACE-ROUTING-VALIDATION-2026-10-21.md](WORKSPACE-ROUTING-VALIDATION-2026-10-21.md)
+for changes, genuine service evidence, test provenance and platform limits.
+These changes are local; they do not update the remote branch or an installer.
+Close the installed app and run `Spustit-Relay-AI-Nahled.cmd` here. It uses the
+bundled Electron runtime, so Node need not be on the user's PATH. Latest local
+build: `.release/stop-cancelled-image-2026-10-21/.next-check`, ID
+`TgEnbovkwu3w-VhXsKmfv`.
+
+The subsequent Stop/deletion fix separates a locally settled image request from
+an unconfirmed remote outcome. A genuine GLM + configured image-service request
+was stopped in visible Electron: one image POST, local terminal state about
+61 ms after Stop, no automatic queued follow-up, successful explicit next task,
+and ordinary chat deletion. The exact Czech CMD launcher also opened a visible
+window and recovered the same hidden window on a second launch. Both checks used
+isolated profiles. This is evidence for those scenarios, not a guarantee covering
+every cancellation window. The owner's newly requested architecture audit is
+recorded in [ARCHITECTURE-REVIEW.md](ARCHITECTURE-REVIEW.md); further design changes
+are proposals pending that review.
+
+The subsequent coffee-website report exposed completion published before 45 s
+of optional learning, causing a new send to receive 409 and a fake UI task
+failure. Completion now follows resource cleanup, immutable receipt capture and
+ownership release; bounded learning runs separately and yields to the next
+request. Verified HTML has visible Website/Open website and source review
+controls even when only a worker wrote it. Draft restoration preserves any newer
+typing. Genuine GLM + visible Electron testing on this build confirmed an
+immediate terminal-event follow-up (0 ms) accepted and completed, learning
+cancelled, draft-preserving routing cancellation, and Website/Review after
+reload. See the validation document for proof paths and explicit limitations.
+
+The reported first-prompt pause was 8.602 s of current-model routing, with Jev
+disabled in the saved settings. There was no competing Jev decision. The UI now
+shows cancellable routing progress, and optional Jev plus model fallback share
+one 25 s deadline with separate timing telemetry. Chrome is the main composer
+control; native Share screen is in More options. Actual fresh-profile extension
+pairing and native source metadata enumeration passed without screen capture.
+
+The last Spark chat could not be deleted because its old `verify_task` preflight
+refusal was still marked `outcome_unknown`. DELETE now invokes the same narrow,
+evidence-based recovery before checking unresolved effects. Native Electron UI
+reproduced the old 409 and confirmed deletion in the new build, including reload,
+preserved unrelated history and unchanged workspace files. The focused native
+suite passed 27/27 and TypeScript passed. The actual CMD launcher also passed with
+the owner's normal PATH containing no Node executable. Tests used isolated
+profiles; the owner's chat was not deleted. Close both the installed app and any
+older preview window before launching this build.
+
 Branch `codex/chrome-handoff-2026-10-20`, version **2.2.0-preview.1** (see
 [RELEASE-2.2.0-preview.1.md](RELEASE-2.2.0-preview.1.md)). Not merged into `main`;
 `main` is still Release 2.1.0. Yesterday's browser-control incident and its fixes are in
@@ -16,7 +74,7 @@ Branch `codex/chrome-handoff-2026-10-20`, version **2.2.0-preview.1** (see
    - testy na Node 24 z Electronu, který aplikace opravdu používá.
 4. Spuštění: `npm run app` (build a Electron), nebo pro vývoj `npm run dev` (jen 127.0.0.1).
 5. Chrome: rozšíření z `extensions/relay-tab` (0.3.7) - v `chrome://extensions` Load
-   unpacked, nebo přes Share screen > stáhnout rozšíření a pak Reload. Relay sám upozorní,
+   unpacked, nebo přes Chrome > Pair Chrome browser > stáhnout rozšíření a pak Reload. Relay sám upozorní,
    když v Chrome běží starší verze.
 6. Agentovi na druhém počítači dej přečíst tento soubor; root `AGENTS.md` je v .gitignore a
    na jiný počítač se nepřenese.

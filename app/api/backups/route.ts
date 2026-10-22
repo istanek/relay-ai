@@ -1,4 +1,4 @@
-import { BACKUP_REMOVAL_BUSY, backupDatabase, backupRemovalStatus, lastBackupAt, listBackups, restoreDatabase } from "@/lib/dbBackup";
+import { BACKUP_REMOVAL_BUSY, backupDatabase, backupRemovalPending, backupRemovalStatus, lastBackupAt, listBackups, restoreDatabase } from "@/lib/dbBackup";
 import { hasRunningRun } from "@/lib/db";
 import { sameOriginJson } from "@/lib/http";
 
@@ -15,15 +15,19 @@ export const dynamic = "force-dynamic";
  * `removal` is how far taking a deleted chat out of the backups is, which happens in the background
  * (lib/dbBackup.ts requestBackupRemoval): the page that asked follows it here, and Diagnostics shows it.
  */
-export async function GET() {
-  return Response.json({ backups: listBackups(), lastBackupAt: lastBackupAt(), removal: backupRemovalStatus() }, { headers: { "cache-control": "no-store" } });
+export async function GET(request?: Request) {
+  const { deletionCleanupStatus, resumeDeletionCleanup } = await import("@/lib/deletionOutbox");
+  const cleanupId = request ? new URL(request.url).searchParams.get("cleanupId") : null;
+  if (cleanupId && !/^[a-zA-Z0-9_-]{1,128}$/.test(cleanupId)) return Response.json({ error: "Invalid cleanup identity." }, { status: 400 });
+  void resumeDeletionCleanup();
+  return Response.json({ backups: listBackups(), lastBackupAt: lastBackupAt(), removal: backupRemovalStatus(), cleanup: deletionCleanupStatus(cleanupId) }, { headers: { "cache-control": "no-store" } });
 }
 
 export async function POST(request: Request) {
   if (!sameOriginJson(request)) return Response.json({ error: "Expected same-origin JSON." }, { status: 403 });
   const body = await request.json().catch(() => ({}));
   // Both wait while a deleted chat is being taken out of the backups: the copy would be skipped, the restore refused.
-  if (backupRemovalStatus().running) return Response.json({ error: BACKUP_REMOVAL_BUSY }, { status: 409 });
+  if (backupRemovalPending()) return Response.json({ error: BACKUP_REMOVAL_BUSY }, { status: 409 });
   if (body?.action === "backup") {
     const result = backupDatabase({ force: true });
     return result.status === "failed" ? Response.json({ error: result.reason }, { status: 500 }) : Response.json({ ...result, backups: listBackups(), lastBackupAt: lastBackupAt() });
