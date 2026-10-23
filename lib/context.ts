@@ -638,8 +638,12 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
   // room (a 16k window: the head and the indispensable units take most of the budget), a rebuilt envelope's contents take
   // at most half of what is left below the budget and the rounds after the step append into the other half (planContext);
   // a memory with too little room for a useful summary is not built at all.
-  const history = estimateTokens(plan.wire(selected)), roomy = history + MEMORY_RESERVE_TOKENS <= plan.goal;
+  const history = estimateTokens(plan.wire(selected));
   const bare = omittedKeys.size ? estimateTokens(plan.wire(selected, compactedMessage("", ""))) : history;
+  // The reserve guides history selection; it is not mandatory memory. If the actual
+  // envelope fits below LOW, shorten its optional contents to LOW even when rounding
+  // the selected units left slightly less than the whole reserve available.
+  const roomy = bare <= plan.goal;
   const cap = Math.min(hard, plan.before, roomy ? plan.goal : fresh.length ? Math.max(bare, Math.floor((bare + plan.budget) / 2)) : hard);
   const fits = (text: string, taskText: string) => estimateTokens(plan.wire(selected, compactedMessage(text, taskText))) <= cap;
   if (omittedKeys.size && !fits("", task)) task = "";

@@ -71,11 +71,11 @@ async function scriptedConversation({ llama, env = {}, runs, between, ctx = 2621
   useProvider(provider.url, { X_SEARCH_ENDPOINT: "test", LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
     AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: "", SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "", ...env });
   if (pressureHead) {
-    // These four scenarios require every response to be input-limited. Smaller catalog descriptions now leave
+    // These scenarios need controlled context pressure. Smaller catalog descriptions now leave
     // the first short request the full output ceiling, so put their intentional pressure in explicit identity
     // instructions. This does not change the separate original 8/10 KiB user-input regressions or any assertions.
     const bot = getBot();
-    saveBot({ ...bot, instructions: bot.instructions + "\nFixture mandatory context: retain the current task and verify its result.".repeat(24) });
+    saveBot({ ...bot, instructions: bot.instructions + "\nFixture mandatory context: retain the current task and verify its result.".repeat(typeof pressureHead === "number" ? pressureHead : 24) });
   }
   conversationId = createConversation("Prefix stability").id;
   await send(conversationId, FIRST_REQUEST);
@@ -214,11 +214,11 @@ for (const [llama, steer, path] of [[true, true], [false, true], [true, false], 
 // the rejected request's note instead of adding a second limit line, and a retried final answer fits. Streamed requests
 // in the first case: 1 is the first (its limit is in the run block), 10 the second run_command after one retry (a note),
 // 14 the final answer after two. In the second, the final answer's retry is left less than 1 KiB: there the labels and
-// limit lines of the block and notes use the context margin, so it gets what it got before them (about 450-490 tokens
-// here, depending on the workspace path; 26 when they took the response's room).
+// limit lines of the block and notes use the context margin. Explicit fixture instructions keep that case below
+// 1 KiB after the tool descriptions were shortened; the precondition below guards the intended boundary.
 for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_command", "final answer 4 KB"], false], [[12], ["final answer 4 KB"], true]])
   for (const [llama, path] of [[true], [false], [true, LONG_PATH], [false, LONG_PATH]]) test(`16k ${llama ? "llama.cpp" : "cloud"}, context rejections at ${reject.join(", ")}${deep(path)}: every retry states a limit no larger than max_tokens, and the run completes`, async () => {
-    const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, reject, path });
+    const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, reject, path, pressureHead: small ? 16 : false });
     assert.deepEqual(statuses, ["completed", "completed"]);
     assertStatedLimits(captured);
     const rejected = captured.flatMap((entry, index) => entry.step === "rejected (context)" ? [[entry, captured[index + 1]]] : []);
@@ -227,6 +227,7 @@ for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_comman
     if (small) {
       const retry = rejected.at(-1)[1].body;
       assert.ok(retry.max_tokens >= 400, `the retry leaves ${retry.max_tokens} tokens`);
+      assert.ok(retry.max_tokens < 1024, `the fixture must exercise an exact sub-1k limit, got ${retry.max_tokens}`);
       assert.equal(statedLimit(retry.messages), retry.max_tokens, "below 1 KiB the limit is stated exactly");
       // The retry shortens the stored memory to give its response room, down to nothing, but older units stay omitted, so
       // the envelope that points to history_recall stays (it used to vanish with an empty memory and task).

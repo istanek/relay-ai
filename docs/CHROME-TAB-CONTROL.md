@@ -1,6 +1,6 @@
 # Chrome browser pairing and tab control
 
-Extension 0.3.7 requires the matching Relay AI preview or a fresh Fixer export. After updating
+Extension 0.3.8 ships with Relay AI 2.3.0. After updating
 the files, choose **Reload** in `chrome://extensions` — an extension that was not reloaded keeps
 running the old version (see *Changes in 0.3.5* and *Changes in 0.3.6* below).
 Pair the browser once. There is no per-page Share or Connect button.
@@ -90,6 +90,16 @@ The captured document binding includes child-frame navigation; iframe owners,
 positions and focus are checked before every input event. It never edits page values
 through JavaScript. Tab/blur and form submission remain separate actions; inspect
 a fresh frame after recalculation before claiming the result.
+
+## Changes in 0.3.8
+
+Forgetting a paired browser can overlap creation of a new pairing invitation.
+If that restart closes the proof request's connection, the extension retries
+the proof fetch once within the original two-second deadline. The server must
+still authenticate its response before the extension sends a forgetting proof.
+HTTP refusals and invalid proofs are not retried; the one-use forgetting request
+is never replayed. Local pairing is removed even when Relay cannot confirm it,
+and the existing unconfirmed-forgetting message remains available.
 
 ## Changes in 0.3.7 (2026-10-21 audit)
 

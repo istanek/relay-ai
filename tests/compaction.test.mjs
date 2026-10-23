@@ -239,12 +239,14 @@ test("a step that would not shrink the prompt is not taken while the request fit
   assert.equal(getAgentState(conversation.id).compaction, null, "nothing was rewritten");
 });
 
-function setup() {
+function setup(pathPadding = 0) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  const root = pathPadding ? join(temp.path, "w".repeat(pathPadding)) : temp.path;
+  mkdirSync(root, { recursive: true });
   // With X search configured, so the catalog these window measurements are tuned against is the full one.
   useProvider("http://127.0.0.1:1/v1", { X_SEARCH_ENDPOINT: "test" });
-  Object.assign(process.env, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_MCP_SERVERS: "", SPARK_LOG_DIR: join(temp.path, "logs") });
-  return temp.path;
+  Object.assign(process.env, { AGENT_WORKSPACE: root, SPARK_AGENT_HOME: join(root, "agent"), SPARK_CHAT_CONFIG_FILE: join(root, "config.env"), SPARK_MCP_SERVERS: "", SPARK_LOG_DIR: join(root, "logs") });
+  return root;
 }
 const call = (id, name) => ({ id, type: "function", function: { name, arguments: JSON.stringify({ path: `${id}.log` }) } });
 /** One read_file round: a 12 KiB archived result on odd rounds, a 2 KiB plain one on even rounds. */
@@ -256,8 +258,10 @@ function round(conversationId, index) {
   addMessage(conversationId, "tool", withHandle(content, archive.handle), { toolCallId: `c${index}`, name: "read_file" });
 }
 
-test("past 90% of the budget one step packs and omits down to 60%; the requests after it only append until 90% is passed again", async () => {
-  const root = setup();
+// Small path differences change rounding at the selection boundary. Optional memory must
+// still fit below LOW whenever the retained history and empty memory envelope fit there.
+for (const pathPadding of [0, 1, 8, 32]) test(`past 90% of the budget one step packs and omits down to 60%; the requests after it only append until 90% is passed again (path padding ${pathPadding})`, async () => {
+  const root = setup(pathPadding);
   const conversation = createConversation("Hysteresis");
   addMessage(conversation.id, "user", "Inspect the logs one by one and report anything unusual.");
   const cfg = { endpoint: resolveEndpoint("test"), model: "fixture", contextTokens: 32768, maxTokens: 4096, outputReserve: 16384, temperature: 0, enableThinking: false, skipAuxiliaryReduction: true };

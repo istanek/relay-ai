@@ -54,6 +54,11 @@ page sees itself as visible and focused until sharing ends. Without rendering, a
 scroll moves the content directly instead of sending a wheel, and a screenshot that
 stalls is requested once more.
 
+Version 0.3.8 recovers once from a closed proof-request connection when Forget
+overlaps a new pairing invitation. It keeps the original deadline and server
+authentication, and never replays the forgetting request. Reload the updated
+extension in chrome://extensions to use this fix.
+
 Version 0.3.7 scales a captured page image so its longest side is at most 1600
 pixels, the size Relay uses for window sharing. A high-DPI screen no longer
 produces frames too large to send; a frame still too large after scaling is

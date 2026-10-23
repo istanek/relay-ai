@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, Platform, Arch } from "electron-builder";
@@ -20,7 +20,11 @@ const arches = requested ? requested.split(",") : platform === "darwin" ? [proce
 if (arches.some(arch => !["x64", "arm64"].includes(arch))) throw new Error("Architectures must be x64 and/or arm64.");
 if (platform === "darwin" && process.platform !== "darwin") throw new Error("Build macOS installers on a Mac or macOS GitLab runner: npm ci && npm run dist:mac. Windows installers can be built on this host.");
 mkdirSync(work, { recursive: true }); mkdirSync(output, { recursive: true });
-process.env.ELECTRON_BUILDER_CACHE ??= join(work, "builder-cache");
+// Downloaded builder helpers use CommonJS; do not inherit this app's ESM scope.
+const builderCache = join(work, "builder-cache");
+mkdirSync(builderCache, { recursive: true });
+writeFileSync(join(builderCache, "package.json"), JSON.stringify({ private: true, type: "commonjs" }) + "\n");
+process.env.ELECTRON_BUILDER_CACHE ??= builderCache;
 process.env.ELECTRON_CACHE ??= join(work, "electron-cache");
 if (platform === "win32") configureNsisCompression();
 
@@ -81,12 +85,26 @@ for (const arch of arches) {
   if (!process.argv.includes("--reuse-stage")) {
   removeStage(stage); mkdirSync(stage, { recursive: true });
   mkdirSync(server, { recursive: true });
+  const dependencyAliases = [];
   // Only runtime entry points and runtime dependencies. Never recursively ship
   // everything copied by Next's filesystem tracer.
   for (const name of ["server.js", "package.json", ".next-release", "node_modules", "public"]) {
     if (!existsSync(join(source, name))) continue;
     cpSync(join(source, name), join(server, name), { recursive: true, dereference: true, filter: path => {
-      if (lstatSync(path).isSymbolicLink() && !realpathSync(path).startsWith(realpathSync(join(root, "node_modules")) + sep)) throw new Error("Unexpected dependency link outside node_modules.");
+      if (lstatSync(path).isSymbolicLink()) {
+        // Some Turbopack aliases refer to packages absent from the traced subset.
+        // Materialize them only after the complete production closure is staged.
+        const target = resolve(dirname(path), readlinkSync(path));
+        const tracedModules = join(source, "node_modules");
+        if (target.startsWith(tracedModules + sep)) {
+          const dependency = relative(tracedModules, target);
+          const installed = realpathSync(join(root, "node_modules", dependency));
+          if (!installed.startsWith(realpathSync(join(root, "node_modules")) + sep)) throw new Error(`Redirected dependency: ${path}`);
+          dependencyAliases.push({ path: relative(source, path), dependency });
+          return false;
+        }
+        if (!realpathSync(path).startsWith(realpathSync(join(root, "node_modules")) + sep)) throw new Error(`Unexpected dependency link outside node_modules: ${path}`);
+      }
       return !/(?:^|[\\/])(?:cache|\.env(?:\.[^\\/]*)?|config\.env)(?:[\\/]|$)/i.test(path);
     } });
   }
@@ -131,6 +149,7 @@ for (const arch of arches) {
     ? [`@napi-rs/canvas-win32-${arch}-msvc`, `@img/sharp-win32-${arch}`]
     : [`@napi-rs/canvas-darwin-${arch}`, `@img/sharp-darwin-${arch}`, `@img/sharp-libvips-darwin-${arch}`];
   for (const name of packages) await nativePackage(name, join(modules, name));
+  for (const alias of dependencyAliases) cpSync(join(modules, alias.dependency), join(server, alias.path), { recursive: true, dereference: true });
   }
   if (JSON.parse(readFileSync(join(stage, "package.json"), "utf8")).version !== manifest.version) throw new Error("The staged app version does not match this release.");
   const files = auditRelease(stage, secrets);

@@ -527,7 +527,7 @@ test('unsupported commands, internal pages and malformed pair codes never become
   const manifest = JSON.parse(readFileSync(new URL('../extensions/relay-tab/manifest.json', import.meta.url)));
   assert.equal(manifest.minimum_chrome_version, '120');
   assert.deepEqual(manifest.permissions, ['debugger', 'activeTab', 'storage', 'tabs', 'alarms']);
-  assert.equal(manifest.version, '0.3.7');
+  assert.equal(manifest.version, '0.3.8');
   assert.equal(manifest.externally_connectable, undefined); assert.equal(manifest.content_scripts, undefined);
 });
 
@@ -614,6 +614,32 @@ test('a forget Relay did not confirm says so and points to Forget in Relay; a co
     assert.equal(status.error, unconfirmed ? connectionErrorMessage({ code: 'forget_unconfirmed' }) : '', mode);
   }
   assert.match(connectionErrorMessage({ code: 'forget_unconfirmed' }), /Relay did not confirm it.*Share screen > Forget paired browsers/);
+});
+
+test('forget retries only a transport-interrupted proof once, with the same deadline and no mutation replay', async t => {
+  for (const mode of ['once', 'offline', 'invalid-proof', 'forget-failed', 'proof-refused']) {
+    const storage = pairingStorage({ relayPairing: { version: 1, endpoint: 'http://127.0.0.1:9000', trustToken: rememberedToken } });
+    const fixture = chromeFixture(); fixture.api.storage = { local: storage.api };
+    const transport = rememberedTransport({ proof: mode === 'invalid-proof' ? () => 'x'.repeat(43) : undefined });
+    const requests = [];
+    const client = createRelayTabClient({ chromeApi: fixture.api, fetchImpl: async (url, init) => {
+      const path = new URL(url).pathname; requests.push({ path, signal: init.signal, url });
+      if (path === '/proof' && mode === 'proof-refused') return Response.json({}, { status: 403 });
+      if (path === '/proof' && (requests.length === 1 || mode === 'offline')) throw new TypeError('socket closed');
+      if (path === '/forget' && mode === 'forget-failed') throw new TypeError('socket closed after sending');
+      return transport.fetch(url, init);
+    } });
+    t.after(() => client.dispose());
+    await client.ready(); await client.forget();
+    assert.deepEqual(storage.values, {});
+    assert.equal(client.status().remembered, false);
+    assert.equal(requests.filter(row => row.path === '/proof').length, mode === 'proof-refused' ? 1 : 2, mode);
+    assert.equal(requests.filter(row => row.path === '/forget').length, ['once', 'forget-failed'].includes(mode) ? 1 : 0, mode);
+    assert.ok(requests.every(row => row.signal === requests[0].signal && row.url.startsWith('http://127.0.0.1:9000/')));
+    assert.equal(client.status().error, mode === 'once' ? '' : connectionErrorMessage({ code: 'forget_unconfirmed' }), mode);
+    assert.equal(fixture.attachments.length, 0);
+    assert.equal(JSON.stringify(transport.requests).includes(rememberedToken), false);
+  }
 });
 
 test('forget during delayed pairing storage cannot revive remembered credentials', async t => {

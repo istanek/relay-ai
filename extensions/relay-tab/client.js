@@ -858,14 +858,20 @@ export function createRelayTabClient({ chromeApi, fetchImpl = fetch, cryptoApi =
           remembered = null;
         }));
         if (!trusted) return;
-        // Local forgetting succeeds even if Relay is closed. No automatic retry. Relay listens only while it waits for
-        // a page request, so it usually cannot hear this: say so, and where Relay forgets on its own side.
+        // Local forgetting succeeds even if Relay is closed. A restarted invitation can close a pooled socket:
+        // retry only that proof fetch once, within the same deadline, never the one-use /forget mutation.
         const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 2000);
         let confirmed = false;
         try {
           const authentication = await proveServer(trusted, 'forget', async (path, payload) => {
-            const response = await fetchImpl(trusted.endpoint + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+            const request = () => fetchImpl(trusted.endpoint + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
               signal: abort.signal, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' });
+            let response;
+            try { response = await request(); }
+            catch (cause) {
+              if (abort.signal.aborted || !(cause instanceof TypeError)) throw cause;
+              response = await request();
+            }
             const text = await response.text();
             if (!response.ok || text.length > 65_536) throw error('reconnect_failed');
             return JSON.parse(text);
