@@ -15,6 +15,9 @@ import { codingTask } from "./codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
 import { assertCodingChecks } from "./codingCapabilities";
 import { artifactScopeAcknowledged, unresolvedArtifactScope } from "./artifactRegistry";
+import { uniqueArtifactPaths } from "./artifactPaths";
+import { browserAssertion, htmlVerifier, validateBrowserChecks, type HtmlRuntimeResult } from "./browserAcceptance";
+import { assertReviewRecoveryVerification } from "./reviewRecoveryScope";
 
 /** Freeze discovery before the approval dialog; execution never substitutes a newly discovered command. */
 export function prepareVerificationPlan(conversationId: string, root: string, runId?: string) {
@@ -22,7 +25,7 @@ export function prepareVerificationPlan(conversationId: string, root: string, ru
   const coordinator = codingTask(runId);
   if (coordinator) assertCodingChecks(contract?.checks ?? []);
   const versions = htmlVersionEvidence(conversationId, root, runId);
-  const paths = [...new Set(artifactPaths(conversationId, runId).map(path => htmlVerificationTarget(path, root, versions)))];
+  const paths = uniqueArtifactPaths(artifactPaths(conversationId, runId).map(path => htmlVerificationTarget(path, root, versions)), root);
   return { contract, paths, versions, contractHash: contractDigest(conversationId), projectChecks: coordinator ? coordinatorProjectChecks(runId!) : planProjectChecks(paths, root,
     (contract?.checks ?? []).filter(check => check.kind === "command").map(check => check.target)) };
 }
@@ -54,6 +57,8 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
   let commandIssues: Awaited<ReturnType<typeof acceptanceCommandSyntax>>;
   try {
     signal?.throwIfAborted();
+    assertReviewRecoveryVerification(plan);
+    validateBrowserChecks(contract?.checks ?? []);
     if (!contract?.checks.length && !hasVerifiableArtifacts(conversationId, runId) && !artifactScopeAcknowledged(runId)) throw new Error(NO_ACCEPTANCE_CHECKS);
     assertProjectCheckInputs(plan.projectChecks, root);
     if (plan.contractHash !== contractDigest(conversationId)) throw new Error("Acceptance criteria changed after verification was prepared. Prepare a new verification.");
@@ -68,6 +73,7 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
     evidence: { outputScopeUnspecified: true } });
   for (const detail of plan.versions.issues) results.push({ check: { kind: "file_exists", target: ".", description: "HTML version creation evidence" }, passed: false, detail, evidence: { htmlVersionReviewRequired: true } });
   const paths = plan.paths, contractHash = plan.contractHash;
+  const browserResults = new Map<string, HtmlRuntimeResult>();
   let initialArtifacts: string;
   try { initialArtifacts = JSON.stringify(artifactManifest(paths, root)); }
   catch { initialArtifacts = "missing-or-unreadable"; }
@@ -104,6 +110,23 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
         const file = readWorkspaceFile(actualTarget, root);
         passed = file.content.includes(check.expected);
         evidence = { path: file.path, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), sha256: file.sha256, expected: check.expected }; detail = passed ? "Expected text found" : "Expected text is missing";
+      } else if (check.kind === "browser") {
+        const actualTarget = uniqueArtifactPaths([htmlVerificationTarget(check.target, root, plan.versions)], root)[0];
+        const verifier = htmlVerifier();
+        if (!verifier) throw new Error("Browser acceptance checks require the desktop browser verifier; syntax checks cannot prove this behavior.");
+        const related = (contract?.checks ?? []).filter(candidate => candidate.kind === "browser"
+          && uniqueArtifactPaths([htmlVerificationTarget(candidate.target, root, plan.versions)], root)[0] === actualTarget);
+        let runtime = browserResults.get(actualTarget);
+        if (!runtime) {
+          runtime = await verifier({ file: resolveInside(actualTarget, root), root, assertions: related.map(browserAssertion) }, signal);
+          browserResults.set(actualTarget, runtime);
+        }
+        const observed = runtime.assertions?.[related.indexOf(check)];
+        passed = runtime.pagePassed === true && observed?.passed === true;
+        detail = observed?.detail ?? "The browser did not return evidence for this assertion.";
+        if (!passed && runtime.errors.length) detail += `; ${runtime.errors.join("; ").slice(0, 1000)}`;
+        evidence = { path: actualTarget, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), assertion: observed ?? null,
+          runtimeErrors: runtime.errors, blockedRequests: runtime.blockedRequests ?? 0, externalRequests: runtime.externalRequests ?? [] };
       } else {
         const pages = listMessages(conversationId).filter(row => row.role === "tool" && row.name === "fetch_page" && row.state === "done").map(row => {
           try { return JSON.parse(splitHandle(row.content).content); } catch { return null; }
@@ -133,7 +156,7 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
   let artifacts: Verification["artifacts"] = [];
   try {
     const before = artifactManifest(paths, root);
-    results.push(...await independentArtifactChecks(paths, root, signal));
+    results.push(...await independentArtifactChecks(paths, root, signal, browserResults));
     artifacts = artifactManifest(paths, root);
     if (initialArtifacts !== JSON.stringify(artifacts) || JSON.stringify(before) !== JSON.stringify(artifacts) || contractHash !== contractDigest(conversationId)
       || JSON.stringify(plan.versions) !== JSON.stringify(htmlVersionEvidence(conversationId, root, runId))) throw new Error("Artifacts, version targets or criteria changed during verification. Verify the current version again.");

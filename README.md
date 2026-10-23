@@ -16,8 +16,11 @@ What the app can do, for someone who is going to use it:
 [the feature guide](docs/FEATURES.md).
 
 Version **2.2.0**: [release notes](docs/RELEASE-2.2.0.md).
+The latest source fixes after this release are documented in
+[development status](docs/DEVELOPMENT-STATUS-2026-10-23.md). Build from `main`
+to include them; the existing 2.2.0 installers are unchanged.
 Download the Windows x64 or ARM64 installer and its checksum from the
-[2.2.0 GitLab release](https://gitlab-master.nvidia.com/istanek/sparkai/-/releases/v2.2.0).
+[2.2.0 GitLab release](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.2.0).
 Close Relay AI before upgrading, then use the installer for your computer's
 architecture and keep the existing installation folder. Your profile, bots,
 settings, chats and workspace files are retained. The installers are unsigned.

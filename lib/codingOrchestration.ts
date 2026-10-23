@@ -7,6 +7,7 @@ import { localModelChanging } from "./localModels";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./googleWorkspacePolicy";
 import { acquireWorkspaceWriter, operationsForRun, releaseWorkspaceWriter } from "./toolOperations";
 import { artifactManifest, artifactPaths, verificationIsCurrent } from "./artifactVerification";
+import { uniqueArtifactPaths } from "./artifactPaths";
 import { codingArtifactPaths, codingChildren, codingConnectionHash, codingStore, codingTask } from "./codingOrchestrationState";
 import { markTaskAction, taskContext } from "./taskCoordinator";
 import { taskTransaction } from "./taskSchema";
@@ -38,7 +39,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   if (checkerFailure) throw new Error(`The saved checker could not run: ${checkerFailure}. No worker was started. Report this verification blocker; do not manufacture a replacement command or wrapper to turn it into a pass.`);
   const invalidCheck = (await acceptanceCommandSyntax(contract.checks, context.signal, parent.workspace))[0];
   if (invalidCheck) throw new Error(`The saved acceptance command in check ${invalidCheck.checkIndex + 1} is invalid: ${invalidCheck.message}. No worker was started. Do not create a replacement executable just to satisfy a placeholder check. If the contract is frozen, report the blocker and start a new task with an executable check.`);
-  if (!contract.checks.some(check => ["file_exists", "file_contains"].includes(check.kind) && check.target.trim()) && !codingArtifactPaths(parent.id).length) {
+  if (!contract.checks.some(check => ["file_exists", "file_contains", "browser"].includes(check.kind) && check.target.trim()) && !codingArtifactPaths(parent.id).length) {
     const frozen = taskContext(parent.id)?.actionsStarted;
     throw new Error(frozen
       ? "This coding task has no expected output file check or recorded worker artifact, and its acceptance criteria are already frozen. No worker was started. Start a new task with explicit file_exists/file_contains targets to establish reviewable scope."
@@ -196,7 +197,9 @@ export function codingReviewState(runId: string, requireVerification = false): C
   if (!child) return gap("worker", "No coding worker has run. Define structured output criteria and dispatch the configured coding worker before claiming completion.");
   if (!child.ended || child.status === "running") return gap("blocked", "The coding worker has not finished.");
   if (children.some(run => operationsForRun(run.id).some(op => ["executing", "outcome_unknown"].includes(op.state)))) return gap("blocked", "A coding worker operation has an unknown outcome and needs user review.");
-  const paths = [...new Set([...codingArtifactPaths(runId), ...(getAgentState(parent.conversation_id).contract?.checks ?? []).filter(check => ["file_exists", "file_contains"].includes(check.kind)).map(check => check.target)])];
+  let paths: string[];
+  try { paths = uniqueArtifactPaths([...codingArtifactPaths(runId), ...(getAgentState(parent.conversation_id).contract?.checks ?? []).filter(check => ["file_exists", "file_contains", "browser"].includes(check.kind)).map(check => check.target)], parent.workspace); }
+  catch { return gap("blocked", "A resulting artifact path is outside the workspace or unavailable. Inspect the actual files before review."); }
   if (!paths.length) return gap("blocked", "No resulting artifact paths are recorded. Inspect and record the actual resulting files; worker prose alone is insufficient.");
   let current;
   try { current = artifactManifest(paths, parent.workspace); } catch { return gap("blocked", "A resulting artifact is missing or unreadable. Inspect the actual files and report or repair the failure."); }

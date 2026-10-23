@@ -59,7 +59,7 @@ function workspaceFolder(temp, length) {
 }
 const LONG_PATH = 150;
 
-async function scriptedConversation({ llama, env = {}, runs, between, ctx = 262144, steer = true, reject, path }) {
+async function scriptedConversation({ llama, env = {}, runs, between, ctx = 262144, steer = true, reject, path, pressureHead = false }) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const workspace = workspaceFolder(temp, path);
   mkdirSync(workspace, { recursive: true }); writeFileSync(join(workspace, "notes.txt"), NOTES);
@@ -70,6 +70,13 @@ async function scriptedConversation({ llama, env = {}, runs, between, ctx = 2621
   cleanups.push(() => provider.close());
   useProvider(provider.url, { X_SEARCH_ENDPOINT: "test", LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
     AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: "", SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "", ...env });
+  if (pressureHead) {
+    // These four scenarios require every response to be input-limited. Smaller catalog descriptions now leave
+    // the first short request the full output ceiling, so put their intentional pressure in explicit identity
+    // instructions. This does not change the separate original 8/10 KiB user-input regressions or any assertions.
+    const bot = getBot();
+    saveBot({ ...bot, instructions: bot.instructions + "\nFixture mandatory context: retain the current task and verify its result.".repeat(24) });
+  }
   conversationId = createConversation("Prefix stability").id;
   await send(conversationId, FIRST_REQUEST);
   await between?.({ conversationId, workspace });
@@ -185,7 +192,7 @@ test("the remaining-requests note appears once per value from five down, appende
 // told again in the same request, on a row it keeps.
 const deep = path => path ? `, workspace path of ${path} characters` : "";
 for (const [llama, steer, path] of [[true, true], [false, true], [true, false], [true, true, LONG_PATH]]) test(`16k ${llama ? "llama.cpp" : "cloud"}${steer ? " with a steering message" : ""}${deep(path)}: every request, compacting ones included, states a limit no larger than max_tokens`, async () => {
-  const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, steer, path });
+  const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, steer, path, pressureHead: true });
   assert.deepEqual(statuses, ["completed", "completed"]);
   assertStatedLimits(captured);
   const compacting = captured.filter(entry => isCompactedMemory(entry.body.messages[1]));

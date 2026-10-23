@@ -1,5 +1,9 @@
 # Targeted source checks — 11 October 2026
 
+Historical baseline. See [Jev evidence and workflow](JEV-EVIDENCE-WORKFLOW.md)
+for the later approved recovery policy for specific evidence-backed findings.
+The source matching and coverage limits documented here still apply.
+
 The user selected advisory Jev and then requested the targeted claim/source checks
 recommended by the audit. This changes research verification, not execution
 authorization or deterministic artifact checks. No semantic review triggers an

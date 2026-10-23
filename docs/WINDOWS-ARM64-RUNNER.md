@@ -63,7 +63,7 @@ launches the application or reads its saved configuration.
 
 ## Project registration — after choosing the host
 
-In the `istanek/sparkai` project's **Settings > CI/CD > Runners**, create a project
+In the `istanek/relay-ai` project's **Settings > CI/CD > Runners**, create a project
 runner named `spark-windows-arm64`. Set its tag to **`windows-arm64`**, disable
 untagged jobs, and scope it to this project. For branch/MR verification, its
 protected-ref setting must allow the development branches being tested. Restrict

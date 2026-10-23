@@ -1,7 +1,8 @@
 import type { ResponsePart } from "./responsePresentation";
+import { decodeAnswerDetail } from "./answerRevision";
 
 /** Public prose only. Reasoning, tool results and tool arguments never enter the worker preview. */
-export type WorkerResponse = Pick<ResponsePart, "id" | "content" | "withdrawn" | "corrected">;
+export type WorkerResponse = Pick<ResponsePart, "id" | "content" | "withdrawn" | "corrected" | "reviewCorrection" | "reviewRevision">;
 type Message = { id: string; run_id: string; role: string; state: string; content: string; detail: string };
 const incompleteReasons: Record<string, string> = {
   rejected: "This response was not accepted as final.",
@@ -21,10 +22,10 @@ export function workerResponsePresentation(messages: readonly Message[], runId: 
     remaining -= content.length;
     if (content.length < message.content.length) responsesTruncated = true;
     if (!content) continue;
-    const reason = message.detail.trim().slice(0, 2000);
+    const detail = decodeAnswerDetail(message.detail), reason = detail.corrected?.slice(0, 2000);
     responses.push({ id: message.id, content, ...(incompleteReasons[message.state]
       ? { withdrawn: reason || incompleteReasons[message.state] }
-      : reason ? { corrected: reason } : {}) });
+      : { ...detail, ...(reason ? { corrected: reason } : {}) }) });
   }
   return { responses, responsesTruncated };
 }

@@ -84,7 +84,8 @@ test('paging never drops the current user image attachments to fit a tool batch'
   const request = addMessage(chat.id, 'user', 'Compare these exact eight user attachments.');
   for (const [index, image] of f.images.entries()) addAttachment(request.id, { name: `user-${index}.webp`, mime: 'image/webp', kind: 'image', text: '', data: image.data });
   const cfg = { endpoint: resolveEndpoint('test'), model: 'fixture', maxTokens: 128, contextTokens: 32768, temperature: 0, enableThinking: false,
-    agentMemory: 'Required context. '.repeat(1600), runContext: { anchor: request.id, block: 'Current task and permission facts. '.repeat(274) } };
+    // Mandatory instructions belong to identity: historical agentMemory can now be deferred instead of dropping user input.
+    agentIdentity: 'Required context. '.repeat(1600), runContext: { anchor: request.id, block: 'Current task and permission facts. '.repeat(274) } };
   const state = getAgentState(chat.id), originals = listAttachments([request.id]);
   await assert.rejects(prepareMessages(chat.id, 1, cfg, f.root), /current message and latest tool result exceed/);
   assert.deepEqual(getAgentState(chat.id), state); assert.deepEqual(listAttachments([request.id]), originals);

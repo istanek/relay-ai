@@ -1,11 +1,19 @@
-import type { Conversation } from "./types";
+import type { CodingActivityParticipant, Conversation } from "./types";
 
 export type ActivityReadState = { since: number; seen: Record<string, string> };
-export type ActivityKind = "working" | "completed" | "attention";
+export type ActivityKind = "working" | "completed" | "attention" | "waiting";
+export function codingActivityKind(participant: CodingActivityParticipant): ActivityKind {
+  if (["planning", "coding", "reviewing"].includes(participant.phase)) return "working";
+  if (participant.phase === "completed") return "completed";
+  if (participant.phase === "attention") return "attention";
+  return "waiting";
+}
 export function activityToken(chat: Conversation): string {
   return `${chat.lastRunId ?? ""}:${chat.lastRunEnded ?? ""}:${chat.lastRunStatus ?? ""}`;
 }
 export function taskActivity(chat: Conversation): { kind: ActivityKind; label: string } | null {
+  if (chat.codingActivity?.reviewer.phase === "stopping" || chat.codingActivity?.worker.phase === "stopping") return { kind: "waiting", label: "Stopping" };
+  if (chat.codingActivity && [chat.codingActivity.worker, chat.codingActivity.reviewer].some(role => role.label === "Approval needed")) return { kind: "attention", label: "Approval needed" };
   if (chat.awaitingApproval) return { kind: "attention", label: "Approval needed" };
   if (chat.running) return { kind: "working", label: "Working" };
   switch (chat.lastRunStatus) {

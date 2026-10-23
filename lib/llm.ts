@@ -33,6 +33,7 @@ import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
 import { runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type RepeatGuard, type ProseState, type LoopVerdict } from "./runLoopState";
 import { isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery, outputCutoff } from "./runLoopTurn";
+import { encodeAnswerDetail, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { dispatchToolCall, isRepeatedActionLoop } from "./runLoopDispatch";
 import { evaluateFinalAnswer, runResumeVerification } from "./runLoopCompletion";
@@ -553,11 +554,18 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       if (content.trim()) prose.visibleProse = prose.visibleProse ? `${prose.visibleProse}\n\n${content}` : content;
       // The reason travels with the retraction: this text is on screen being read, and the client folds it away under
       // the reason rather than deleting it (lib/chatView.ts). Without a reason the fold says only that it was withdrawn.
-      // Flagged, and left where it is. The reason is stored on the row as well as emitted, so a reopened chat says
-      // the same thing the reader saw; nothing about the answer itself changes, because it is still the answer.
-      const markCorrected = (reason: string) => {
-        updateMessage(stored.id, content, reasoning, "", "done", reason);
-        emit({ type: "correction", messageId: stored.id, reason });
+      // Metadata links complete candidate versions; progress/tool rounds never supersede an answer.
+      // The prose and audit reason are retained byte for byte, on disk and in the live view.
+      let reviewRevision: ReviewRevision | undefined;
+      const markRevision = (revision: ReviewRevision) => {
+        reviewRevision = revision;
+        updateMessage(stored.id, content, reasoning, "", "done", encodeAnswerDetail({ reviewRevision }));
+        emit({ type: "answer_revision", messageId: stored.id, reviewRevision });
+      };
+      const markCorrected = (reason: string, reviewCorrection?: ReviewCorrection) => {
+        updateMessage(stored.id, content, reasoning, "", "done", reviewCorrection || reviewRevision
+          ? encodeAnswerDetail({ corrected: reason, reviewCorrection, reviewRevision }) : reason);
+        emit({ type: "correction", messageId: stored.id, reason, ...(reviewCorrection ? { reviewCorrection } : {}) });
       };
       const retractCandidate = (reason?: string) => {
         prose.visibleProse = earlierProse;
@@ -619,7 +627,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         // The user added something while the model was answering: the answer stays visible and the next round starts with the new
         // message, instead of checking and closing a task the user has already extended.
         if (hasQueuedMessages(options.runId) && round + 1 < maxRounds && !summaryTimeReached()) { log("info", "steering.continue", { runId: options.runId, round }); continue; }
-        if (await evaluateFinalAnswer({ ctx, speaker, guard, counters, verdict, ledger, identity }, { round, storedId: stored.id, content, retractCandidate, markCorrected }) === "continue") continue;
+        if (await evaluateFinalAnswer({ ctx, speaker, guard, counters, verdict, ledger, identity }, { round, storedId: stored.id, content, retractCandidate, markCorrected, markRevision }) === "continue") continue;
         break;
       }
 

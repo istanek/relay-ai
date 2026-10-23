@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { displayUrl, inside, subresourceAllowed } from "./browser-policy.js";
+import { assessBrowserAssertions, browserProbeSource } from "./html-verifier-probe.js";
 
 const MAX_LISTED = 10, MAX_EXTERNAL = 20;
 
@@ -12,7 +13,7 @@ const MAX_LISTED = 10, MAX_EXTERNAL = 20;
  * externalRequests, so the check needs the network for such pages. Every reason
  * a page fails is a line in errors: console errors, blocked and failed requests,
  * missing selectors.
- * @param {{file:string, root:string, selectors?:string[], timeoutMs?:number}} input
+ * @param {{file:string, root:string, selectors?:string[], assertions?:Array<{assertion:string,selector:string,minCount?:number,animated?:boolean}>, timeoutMs?:number}} input
  * @param {AbortSignal=} signal
  */
 export async function verifyHtml(input, signal) {
@@ -21,21 +22,27 @@ export async function verifyHtml(input, signal) {
   if (!/\.html?$/i.test(file) || statSync(file).size > 2 * 1024 * 1024) throw new Error("Verifier requires an HTML file up to 2 MiB.");
   const selectors = input.selectors ?? [];
   if (!Array.isArray(selectors) || selectors.length > 32 || selectors.some(value => typeof value !== "string" || !value || value.length > 300)) throw new Error("Invalid HTML verification selectors.");
+  const assertions = input.assertions ?? [];
+  if (!Array.isArray(assertions) || assertions.length > 8 || assertions.some(value => !value || !["visible", "images_loaded", "webgl_rendered"].includes(value.assertion)
+    || typeof value.selector !== "string" || !value.selector.trim() || value.selector.length > 300
+    || value.minCount !== undefined && (!Number.isInteger(value.minCount) || value.minCount < 1 || value.minCount > 32)
+    || value.animated !== undefined && (typeof value.animated !== "boolean" || value.assertion !== "webgl_rendered"))) throw new Error("Invalid browser acceptance assertion.");
   const timeoutMs = Math.max(250, Math.min(15000, Number(input.timeoutMs) || 5000));
   const isolated = session.fromPartition(`spark-verify-${randomUUID()}`, { cache: false });
   isolated.setPermissionCheckHandler(() => false);
   isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   isolated.on("will-download", event => event.preventDefault());
   const errors = [], failed = [], blocked = [], selectorResults = [], external = new Set(), denied = new Set();
+  let assertionResults = [];
   const blockedOrigins = globalThis.__sparkChatHttpSession?.origin ? [globalThis.__sparkChatHttpSession.origin] : [];
-  let blockedRequests = 0, finished = false;
+  let blockedRequests = 0, finished = false, initializing = assertions.length > 0;
   const target = pathToFileURL(file).href;
   const block = (url, reason) => { blockedRequests++; if (blocked.length < MAX_LISTED) blocked.push(`blocked: ${displayUrl(url, root)} (${reason})`); };
   const fail = (url, reason) => { if (!finished && failed.length < MAX_LISTED) failed.push(`failed to load ${displayUrl(url, root)} (${reason})`); };
   isolated.webRequest.onBeforeRequest((details, callback) => {
     let allowed = false;
     try {
-      if (details.resourceType === "mainFrame") { allowed = details.url === target; if (!allowed) block(details.url, "navigation"); }
+      if (details.resourceType === "mainFrame") { allowed = details.url === target || initializing && details.url === "about:blank"; if (!allowed) block(details.url, "navigation"); }
       else {
         const verdict = subresourceAllowed(details, { root, blockedOrigins });
         allowed = verdict.allowed;
@@ -50,7 +57,10 @@ export async function verifyHtml(input, signal) {
   isolated.webRequest.onErrorOccurred(details => { if (!denied.has(details.id) && details.error !== "net::ERR_ABORTED") fail(details.url, details.error); });
   isolated.webRequest.onCompleted(details => { if (details.resourceType !== "mainFrame" && details.statusCode >= 400) fail(details.url, `HTTP ${details.statusCode}`); });
   const view = new BrowserWindow({ show: false, width: 1024, height: 768,
-    webPreferences: { session: isolated, sandbox: true, nodeIntegration: false, contextIsolation: true, webSecurity: true, allowRunningInsecureContent: false, backgroundThrottling: false } });
+    webPreferences: { session: isolated, sandbox: true, nodeIntegration: false, contextIsolation: true, webSecurity: true, allowRunningInsecureContent: false, backgroundThrottling: false, offscreen: true } });
+  // The verifier never shows a desktop window. Offscreen painting keeps genuine
+  // requestAnimationFrame callbacks running while its BrowserWindow is hidden.
+  view.webContents.setFrameRate(30);
   const error = value => { if (!finished && errors.length < 20) errors.push(String(value).slice(0, 1000)); };
   view.webContents.setWindowOpenHandler(({ url }) => { block(url, "popup"); return { action: "deny" }; });
   view.webContents.on("will-navigate", (event, url) => { const to = event.url ?? url; if (to !== target) { event.preventDefault(); block(to, "navigation"); } });
@@ -63,19 +73,39 @@ export async function verifyHtml(input, signal) {
   });
   view.webContents.on("did-fail-load", (_event, code, description, _url, mainFrame) => { if (mainFrame) error(`HTML load failed (${code}): ${description}`); });
   view.webContents.on("render-process-gone", (_event, details) => error(`HTML renderer stopped: ${details.reason}`));
-  let timer, abort;
+  let timer, abort, phase = "initialization";
   const deadline = new Promise((_, reject) => {
-    timer = setTimeout(() => { reject(new Error("HTML verification timed out.")); if (!view.isDestroyed()) view.destroy(); }, timeoutMs);
+    timer = setTimeout(() => { reject(new Error(`HTML verification timed out (${phase}).`)); if (!view.isDestroyed()) view.destroy(); }, timeoutMs);
     abort = () => { reject(signal.reason || new Error("HTML verification cancelled.")); if (!view.isDestroyed()) view.destroy(); };
     signal?.addEventListener("abort", abort, { once: true });
   });
   try {
     await Promise.race([(async () => {
+      const probe = `__relayVerify_${randomUUID().replaceAll("-", "")}`;
+      if (assertions.length) {
+        phase = "browser observation setup";
+        // Initialize the renderer before sending CDP commands. An uninitialized
+        // hidden webContents can otherwise wait indefinitely for Page.enable.
+        await view.loadURL("about:blank");
+        initializing = false;
+        view.webContents.debugger.attach("1.3");
+        await view.webContents.debugger.sendCommand("Page.enable");
+        await view.webContents.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: browserProbeSource(probe, assertions) });
+      }
+      phase = "page load";
       await view.loadURL(target);
       await new Promise(resolveWait => setTimeout(resolveWait, 250));
       // Only application-owned selector evaluation; never run model-supplied JS.
       const values = await view.webContents.executeJavaScript(`(${JSON.stringify(selectors)}).map(selector => { try { return { selector, found: !!document.querySelector(selector) }; } catch { return { selector, found: false, error: "Invalid selector" }; } })`);
       selectorResults.push(...values);
+      if (assertions.length) {
+        phase = "browser observations";
+        const observe = (armAnimation = false) => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}](${JSON.stringify(assertions)},${armAnimation})`);
+        const first = await observe(assertions.some(assertion => assertion.animated));
+        if (assertions.some(assertion => assertion.animated)) await new Promise(resolveWait => setTimeout(resolveWait, 750));
+        const last = assertions.some(assertion => assertion.animated) ? await observe() : first;
+        assertionResults = assessBrowserAssertions(assertions, first, last);
+      }
     })(), deadline]);
   } catch (caught) {
     signal?.throwIfAborted();
@@ -93,7 +123,10 @@ export async function verifyHtml(input, signal) {
   }
   const missing = selectorResults.filter(item => !item.found).map(item => `${item.error ? "invalid selector" : "selector not found"}: ${item.selector}`);
   const reasons = [...errors, ...failed, ...blocked, ...missing];
-  return { passed: !reasons.length, errors: reasons, selectors: selectorResults, blockedRequests, externalRequests: [...external] };
+  const pagePassed = !reasons.length;
+  if (assertionResults.length !== assertions.length) reasons.push("Browser assertion observations were incomplete");
+  for (const assertion of assertionResults) if (!assertion.passed) reasons.push(`${assertion.assertion.assertion} (${assertion.assertion.selector}): ${assertion.detail}`);
+  return { passed: !reasons.length, pagePassed, errors: reasons, selectors: selectorResults, assertions: assertionResults, blockedRequests, externalRequests: [...external] };
 }
 
 export function installHtmlVerifier() { globalThis.__sparkChatVerifyHtml = verifyHtml; }

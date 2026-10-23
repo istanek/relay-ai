@@ -9,6 +9,7 @@ import { projectCheckInputsCurrent } from "./projectChecks";
 import { acceptanceCommandSyntax } from "./acceptanceCommandSyntax";
 import { invalidCheckerReason } from "./verificationFailure";
 import type { Verification } from "./types";
+import type { ReviewCorrection, ReviewRevision } from "./answerRevision";
 import { isPendingHandoffReply } from "./handoffContinuation";
 import { jevEnabled } from "./harnessSettings";
 import { reviewAnswer } from "./typesafe";
@@ -19,6 +20,9 @@ import { classifyFailure } from "./failures";
 import { observeProgress } from "./runLoopDispatch";
 import { log } from "./log";
 import { addTime } from "./runTelemetry";
+import { activateReviewRecovery, currentReviewRecovery, decideReviewRecovery, reviewRecoveryInstruction, reviewRecoveryIntent } from "./reviewRecovery";
+import { hasQueuedMessages } from "./steering";
+import { withReviewRecoveryScope } from "./reviewRecoveryScope";
 import { waitDeadline, type HandoffGuard, type LoopVerdict, type RecoveryCounters, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
 /**
@@ -26,8 +30,8 @@ import { waitDeadline, type HandoffGuard, type LoopVerdict, type RecoveryCounter
  * verification prologue. The three completion gates run in a fixed order with
  * the same writes as before: a stale handoff acknowledgement, the automatic
  * verify_task when a contract or verifiable artifact exists without a current
- * verification, then the optional Jev review, whose route (reviewRoute in
- * lib/reviewPresentation.ts) is the only way a review changes the final status.
+ * verification, then optional Jev review. A specific evidence-backed finding may
+ * request bounded recovery; generic uncertainty and outages retain advisory routing.
  * The function tells the loop whether to keep going or to end the run.
  *
  * The two verify_task variants are intentionally different and stay so: the
@@ -37,7 +41,8 @@ import { waitDeadline, type HandoffGuard, type LoopVerdict, type RecoveryCounter
  * current verification.
  */
 export type CompletionDeps = { ctx: RunContext; speaker: Speaker; guard: HandoffGuard; counters: RecoveryCounters; verdict: LoopVerdict; ledger: RunLedger; identity: () => void };
-export type FinalAnswerRound = { round: number; storedId: string; content: string; retractCandidate: (reason?: string) => void; markCorrected: (reason: string) => void };
+export type FinalAnswerRound = { round: number; storedId: string; content: string; retractCandidate: (reason?: string) => void;
+  markCorrected: (reason: string, reviewCorrection?: ReviewCorrection) => void; markRevision?: (revision: ReviewRevision) => void };
 const codingReminders = new WeakMap<RunContext, Set<string>>();
 const verificationReminders = new WeakMap<RunContext, Map<string, { reason: string; checkedAt?: number }>>();
 
@@ -172,7 +177,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     try {
       ledger.toolCount += 1;
       const verifyStarted = performance.now();
-      const check = await executeTool("verify_task", {}, { conversationId: ctx.conversationId, workspace: ctx.root, signal: ctx.signal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, waitUntil: waitDeadline(ctx) });
+      const check = await withReviewRecoveryScope(Boolean(currentReviewRecovery(ctx)), () => executeTool("verify_task", {}, { conversationId: ctx.conversationId, workspace: ctx.root, signal: ctx.signal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, waitUntil: waitDeadline(ctx) }));
       addTime(ledger.speed, "toolsMs", verifyStarted);
       passed = Boolean((check.result as { passed: boolean }).passed) && verificationIsCurrent(ctx.conversationId, ctx.root);
       addMessage(ctx.conversationId, "tool", JSON.stringify(check.result), { toolCallId: id, name: "verify_task", detail: check.detail, runId: ctx.runId, state: passed ? "done" : "error" });
@@ -192,30 +197,64 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   // source review. Jev may still classify the initial request; it does not review their answers.
   // Nor an answer that rests on the shared screen alone, which a text-only reviewer cannot see (lib/reviewApplicability.ts).
   // That decision is recorded on the run: its receipt says "not checked" for this reason only where it was made here.
+  const previousCandidate = currentReviewRecovery(ctx);
+  if (previousCandidate && previousCandidate.candidateId !== storedId && previousCandidate.decision.action !== "needs_review") {
+    ctx.signal?.throwIfAborted();
+    round.markRevision?.({ source: "jev", action: previousCandidate.decision.action, previousMessageId: previousCandidate.candidateId });
+  }
   const reviewable = jevEnabled("review") && ctx.runId && !codingReviewApplicability(ctx.runId) && !hasGoogleSources(ctx.conversationId);
   const screenOnly = reviewable && ctx.runId ? screenReviewApplicability(ctx.runId) : undefined;
   if (screenOnly && ctx.runId) { saveJevSkip(ctx.runId, screenOnly.reason); log("info", "review.finished", { runId: ctx.runId, status: "not_applicable", skipped: screenOnly.reason, ms: 0 }); }
   if (reviewable && ctx.runId && !screenOnly) {
+    const intent = reviewRecoveryIntent(ctx), previous = currentReviewRecovery(ctx);
     const id = `jev_${storedId}`;
     addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "review_answer", arguments: "{}" } }]) });
     ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", icon: "chart", state: "active" });
     try {
       const reviewStarted = performance.now();
-      const review = await reviewAnswer(ctx.conversationId, ctx.runId, content, ctx.signal);
+      const review = await reviewAnswer(ctx.conversationId, ctx.runId, content, ctx.signal,
+        previous ? { previousCandidate: previous.candidate, previousCandidateId: previous.candidateId } : undefined);
+      ctx.signal?.throwIfAborted();
+      if (getRun(ctx.runId)?.cancel_requested) throw new DOMException("The run was stopped during review.", "AbortError");
       addTime(ledger.speed, "reviewMs", reviewStarted);
       // The step says what the run's badge says: ✓ only when Jev supported the answer, a neutral "?" when it could not verify
       // it (not a warning: an abstention is no concern), "!" when it found a problem or did not run. Its line is the review's
       // reason, which for an abstention leaning toward a problem says where it leans (reviewReason), as the banner does.
       const route = reviewRoute(review), reviewState = route === "supported" ? "done" : route === "not_verified" ? "unverified" : "warning", reason = reviewReason(review);
+      const superseded = reviewRecoveryIntent(ctx) !== intent || hasQueuedMessages(ctx.runId);
+      const recovery = superseded ? undefined : decideReviewRecovery(ctx, review);
+      const mayContinue = !verdict.stagnating && round.round + 1 < ctx.maxRounds && !ctx.summaryTimeReached();
+      if (recovery && recovery.action !== "needs_review" && !mayContinue) {
+        recovery.action = "needs_review";
+        recovery.reason = "A specific review finding remains, but this attempt cannot continue within its existing progress, request or time allowance.";
+      }
       // The model sees the outcome and the decisions, not the full receipt; the complete review stays in the judgments table for the receipt.
-      addMessage(ctx.conversationId, "tool", JSON.stringify({ status: review.status, detail: review.detail, coverage: review.coverage, decisions: Object.fromEntries(Object.entries(reviewAnswers(review)).map(([key, answer]) => [key, answer.decision])) }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: reason, state: reviewState });
+      addMessage(ctx.conversationId, "tool", JSON.stringify({ status: review.status, detail: review.detail, coverage: review.coverage,
+        decisions: Object.fromEntries(Object.entries(reviewAnswers(review)).map(([key, answer]) => [key, answer.decision])),
+        ...(recovery ? { recovery } : {}), ...(superseded ? { superseded_by_user_message: true } : {}) }),
+      { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: reason, state: reviewState });
       ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", detail: reason, icon: "chart", state: reviewState });
-      // Jev is advisory evidence (owner decision 2026-10-11): retain the answer and its review without requesting a
-      // corrective model round or marking the answer corrected. A concern, an explained blocker or an abstention
-      // leaning toward a problem still routes it to the user as needs_review. Other abstentions and favorable
-      // judgments on excerpts complete the run as "Jev: not verified";
-      // an outage completes it as "Jev: unavailable". The run's reason (run.error, the run record, run.finished, a worker's
-      // result for its parent) names a lean as such, not as "no clear judgment".
+      if (superseded) {
+        if (mayContinue) return "continue";
+        verdict.status = "needs_review";
+        verdict.finalReason = "The user changed the request while review was running. The earlier review does not decide the new request; queued work remains available.";
+        return "break";
+      }
+      if (recovery) {
+        if (recovery.action === "needs_review") {
+          verdict.status = "needs_review"; verdict.finalReason = recovery.reason;
+          return "break";
+        }
+        activateReviewRecovery(ctx, recovery, content, storedId);
+        deps.counters.semanticRepairs += 1;
+        verdict.repairNote = reviewRecoveryInstruction(recovery);
+        appendRuntimeNote(storedId, verdict.repairNote);
+        round.markCorrected(`${recovery.reason} The original answer is retained; a complete revised answer is requested.`, { source: "jev", action: recovery.action });
+        ctx.emit({ type: "stage", id: `review_recovery_${storedId}`, label: recovery.action === "gather_evidence" ? "Missing evidence identified" : "Review recovery requested", icon: "chart", state: "warning", detail: recovery.reason });
+        return "continue";
+      }
+      // A generic concern is still advisory: it cannot identify an action to repeat.
+      // Uncertain/outage results alone never start semantic recovery or switch models.
       if (route === "needs_review") { verdict.status = "needs_review"; verdict.finalReason = reason; }
     } catch (error) {
       addMessage(ctx.conversationId, "tool", JSON.stringify({ error: String(error), cancelled: true }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: String(error), state: "stopped" });

@@ -40,6 +40,7 @@ export const BY_NAME = [
   "local-startup-preference", "portable-lifecycle", "routing-confirmation", "splash", "startup-perf", "tailscale", "workspace-recovery",
 ];
 export const ELSEWHERE = {
+  "jev-revision-recorded": "requires explicit opt-in to read one installed recorded run and an isolated production stage; no provider calls",
   "unlimited-settings": "actual Settings controls, explicit no-limit opt-in and persisted reload against an isolated release stage; no model calls",
   "architecture-integration": "actual main/Fixer, SQLite, shell/MCP outputs and settings CAS against an explicit frozen release stage; no model calls",
   "packaged": "drives an installed or unpacked EXE: node scripts/ui-packaged.mjs <exe>",

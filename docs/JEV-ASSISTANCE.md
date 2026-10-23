@@ -1,5 +1,10 @@
 # Jev assistance in 2.1.0
 
+Historical release description. The subsequent local evidence-driven recovery
+work is described in [Jev evidence and workflow](JEV-EVIDENCE-WORKFLOW.md).
+That narrowly scoped recovery supersedes the no-automatic-rewrite statement
+below; generic uncertainty and service outages remain advisory.
+
 Relay AI 2.1.0 includes the four approved roadmap items. Jev remains
 advisory: it cannot grant access, approve commands, replace deterministic tests,
 or trigger automatic answer rewrites. The published 2.0.0 release is unchanged.

@@ -10,6 +10,7 @@ import { consumeSentDraft, restoreUnsentDraft } from "@/lib/composerDraft";
 import { useComposerDrafts } from "../useComposerDrafts";
 import { createRunStopIntents, requestRunStop } from "@/lib/runStop";
 import { detectLanguage } from "@/lib/responseLanguage";
+import { presentResponses, type PresentedResponse } from "@/lib/responsePresentation";
 import { CONTINUE_PROMPT, continuePrompt, runNotice } from "@/lib/reviewPresentation";
 import { isContinuePrompt } from "@/lib/continuePrompt";
 import { deferredDeletes, serverHolds } from "@/lib/undoableDelete";
@@ -47,8 +48,22 @@ function Markdown({ text }: { text: string }) {
   }}>{text}</ReactMarkdown></div>;
 }
 
+function EarlierResponse({ part }: { part: PresentedResponse }) {
+  const superseded = part.earlierVersion === "superseded", touched = useRef(false);
+  const [open, setOpen] = useState(!superseded);
+  useEffect(() => { if (superseded && !touched.current) setOpen(false); }, [superseded]);
+  return <>
+    {!superseded && <p className="pf-note" role="status"><strong>{part.earlierVersion === "pending" ? "Revising after Jev review…" : "Revision not completed"}</strong></p>}
+    <details className="pf-withdrawn" data-response-status="earlier-version" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary onClick={() => { touched.current = true; }}>Earlier version · {part.bot.name}</summary>
+      {open && <><Markdown text={part.content} /><Copy text={part.content} />
+        {part.corrected && <details><summary>Review details</summary><p>{part.corrected}</p></details>}</>}
+    </details>
+  </>;
+}
+
 function ConversationTurn({ turn, name, avatarImage, onContinue }: { turn: Turn; name: string; avatarImage?: string; onContinue?: (prompt: string) => void }) {
-  const parts = turn.responses?.filter(part => part.content.trim()) ?? [];
+  const parts = presentResponses(turn.responses ?? [], true, !turn.done).visible.filter(part => part.content.trim());
   const active = [...turn.stages].reverse().find(stage => stage.state === "active");
   // The same outcome and the same Continue as Relay AI's run receipt (lib/reviewPresentation.ts). A stopped or limited
   // Fixer run used to say "Run budget exhausted · …" and offer nothing to do next (audit 2026-10-21).
@@ -61,7 +76,9 @@ function ConversationTurn({ turn, name, avatarImage, onContinue }: { turn: Turn;
       ? <div className="pf-user pf-continued">{turn.question === CONTINUE_PROMPT ? <div>Continued</div> : <details><summary>Continued · addressing the review</summary><div>{turn.question}</div></details>}</div>
       : <div className="pf-user"><div>{turn.question}</div><div className="pf-images">{turn.attachments.filter(file => file.kind === "image").map(file => <img key={file.id} src={file.data} alt={file.name} />)}</div><Copy text={turn.question} /></div>}
     <div className="pf-assistant"><div className="pf-speaker"><span className="pf-small-mark"><FixerAvatar image={avatarImage} /></span><strong>{name}</strong>{!turn.done && <span className="pf-live-label">Working</span>}</div>
-      {parts.length ? parts.map(part => part.withdrawn ? <details key={part.id} className="pf-withdrawn"><summary>Earlier response · {part.withdrawn}</summary><Markdown text={part.content} /></details> : <div key={part.id} className="pf-response"><Markdown text={part.content} />{part.corrected && <p className="pf-note">Correction: {part.corrected}</p>}<Copy text={part.content} /></div>) : turn.reply ? <><Markdown text={turn.reply} /><Copy text={turn.reply} /></> : !turn.done ? <p className="pf-working" role="status">{active?.label || "Thinking…"}</p> : null}
+      {parts.length ? parts.map(part => part.earlierVersion ? <EarlierResponse key={part.id} part={part} /> : part.withdrawn ? <details key={part.id} className="pf-withdrawn"><summary>Earlier response · {part.withdrawn}</summary><Markdown text={part.content} /></details> : <div key={part.id} className="pf-response" data-review-revision={part.reviewRevision?.action}>
+        {part.revisionLabel && <p className="pf-revision" data-review-revision-label><strong>{part.revisionLabel}</strong></p>}
+        <Markdown text={part.content} />{part.corrected && <p className="pf-note">Correction: {part.corrected}</p>}<Copy text={part.content} /></div>) : turn.reply ? <><Markdown text={turn.reply} /><Copy text={turn.reply} /></> : !turn.done ? <p className="pf-working" role="status">{active?.label || "Thinking…"}</p> : null}
       {!turn.done && active && (parts.length > 0 || turn.reply) && <p className="pf-working" role="status">{active.label}</p>}
       {turn.stages.length > 0 && <details className="pf-activity"><summary>Activity · {turn.stages.length} {turn.stages.length === 1 ? "step" : "steps"}</summary><ol>{turn.stages.map(stage => <li key={stage.id} className={`pf-step pf-step-${stage.state}`}><span>{stage.state === "done" ? "✓" : stage.state === "error" ? "!" : stage.state === "active" ? "…" : "·"}</span><div><strong>{stage.label}</strong>{stage.detail && <pre>{stage.detail}</pre>}</div></li>)}</ol></details>}
       {turn.error && <p className="pf-error" role="alert">{turn.error}</p>}

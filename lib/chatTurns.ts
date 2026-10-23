@@ -2,6 +2,7 @@ import { STAGE_LABELS, STAGE_ICONS } from "./toolMetadata";
 import { DEFAULT_BOT, type BotIdentity, type BotHandoff } from "./botTypes";
 import { runHasOnlyPartialReview } from "./reviewPresentation";
 import type { ResponsePart, ResponseStep } from "./responsePresentation";
+import { decodeAnswerDetail } from "./answerRevision";
 import { deepEqual } from "./deepEqual";
 import type { AgentRun, Attachment, BrowserViewTarget, ChatMessage, CodeProgress, Conversation, PlanStep, ReviewFile, ReviewTarget, RunReceipt, RunStats, TaskContract } from "./types";
 
@@ -168,6 +169,20 @@ export function snapshotPreview(runs: PresentedRun[] | undefined, codePreview: S
 const WITHDRAWN_NOTE = "Replaced during the run.";
 
 export function toTurns(messages: StoredMessage[], runs: PresentedRun[] = []): Turn[] {
+  // Historical revisions predate structured metadata. Bind only actual reviewed,
+  // no-tool candidates in the same run; an intervening progress update is not a replacement.
+  const reviewedCandidates = new Set<string>(), candidates = new Map<string, string>();
+  for (const message of messages) {
+    const key = message.runId ?? "";
+    if (message.role === "user") candidates.delete(key);
+    if (message.role !== "assistant") continue;
+    if (message.content.trim() && !message.toolCalls?.length && message.id) candidates.set(key, message.id);
+    if (message.toolCalls?.some(call => call.name === "review_answer")) {
+      const id = candidates.get(key);
+      if (id) reviewedCandidates.add(id);
+      candidates.delete(key);
+    }
+  }
   const turns: Turn[] = [];
   // A run's receipt holds only its last review, so only that step may be read from it: a concern on an answer that was
   // withdrawn and repaired keeps the warning it was stored with, whatever the review of the repaired answer said.
@@ -230,11 +245,19 @@ export function toTurns(messages: StoredMessage[], runs: PresentedRun[] = []): T
     }
     if (message.role === "assistant" && message.state !== "rejected" && (message.content || message.reasoning || message.handoff || message.toolCalls?.length || message.state === "active")) {
       last.responses!.push({ id: message.id || `reply-${last.responses!.length}`, bot: message.bot ?? DEFAULT_BOT, content: message.content, thinking: message.reasoning || "", handoff: message.handoff,
-        // A round the reviewer flagged: the correction is the round after it, and both stay on screen.
-        ...(message.detail?.trim() ? { corrected: message.detail.trim() } : {}), ...(steps.length ? { steps } : {}) });
+        ...decodeAnswerDetail(message.detail, Boolean(message.id && reviewedCandidates.has(message.id))), ...(steps.length ? { steps } : {}) });
     }
     if (message.reasoning) last.thinking += message.reasoning;
   }
 
+  for (const turn of turns) {
+    let earlier: ResponsePart | undefined;
+    for (const part of turn.responses ?? []) {
+      if (earlier && !part.reviewRevision && !part.withdrawn && reviewedCandidates.has(part.id)) {
+        part.reviewRevision = { ...earlier.reviewCorrection!, previousMessageId: earlier.id };
+      }
+      if (part.reviewCorrection) earlier = part;
+    }
+  }
   return turns;
 }

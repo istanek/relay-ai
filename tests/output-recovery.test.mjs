@@ -56,13 +56,19 @@ test("saved 16k output uses 16k in a 32k context and carries small-write guidanc
   assert.equal(harnessSettings().maxOutputTokens, 16384);
 });
 
-// The catalog and instructions take about 12.3k tokens and each image reserves 4k, so one image still leaves the saved 16k output in a 36k window.
+// In a 36k window one image leaves the full saved output and four require a reduction.
+// Two images sit near the boundary: use the actual catalog/prompt size, which changes as descriptions improve.
 for (const imageCount of [1, 2, 4]) test(`${imageCount} image attachment(s) reserve their actual input without changing the saved 16k output limit`, async () => {
   const { root, provider } = await setup((body, response) => {
     const images = body.messages.flatMap(message => Array.isArray(message.content) ? message.content.filter(part => part.type === "image_url") : []);
     assert.equal(images.length, imageCount, "All requested visual evidence reaches the model");
-    assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 36864, "Actual input, output and safety margin fit");
-    assert.equal(imageCount === 1 ? body.max_tokens === 16384 : body.max_tokens < 16384, true);
+    const actualInput = inputTokens(body);
+    assert.ok(actualInput + body.max_tokens + 1024 <= 36864, "Actual input, output and safety margin fit");
+    assert.ok(body.max_tokens <= 16384, "The effective output never exceeds the saved 16k ceiling");
+    if (imageCount === 1) assert.equal(body.max_tokens, 16384, "One image leaves the full saved output");
+    else if (imageCount === 4) assert.ok(body.max_tokens < 16384, "Four images require an output reduction");
+    else assert.equal(body.max_tokens === 16384, actualInput + 16384 + 1024 <= 36864,
+      "Two images keep the full saved output exactly when actual input leaves room for it");
     assert.ok(body.max_tokens >= 128);
     // The head states the run's ceiling, so it stays the same for every request; a smaller limit is told in the run
     // block, rounded down to 1 KiB and never above max_tokens.
@@ -189,7 +195,7 @@ test("Continue disables local thinking after a truncated write but an unrelated 
   assert.equal(harnessSettings().maxOutputTokens, 4096);
 });
 
-// In a 26k window the half-window rule (13,312) binds, well above the 12.3k the catalog and instructions take, so the budget is exact.
+// In a 26k window the half-window rule binds at 13,312; this fixture's actual input leaves room for that output.
 test("a provider-reported smaller context recomputes the effective budget and matching prompt without changing settings", async () => {
   const { root, provider } = await setup((body, response, count) => {
     if (count === 1) { response.writeHead(400); return response.end("maximum context length is 26624 tokens"); }

@@ -1,5 +1,6 @@
 import type { BotHandoff, BotIdentity } from "./botTypes";
 import type { Attachment, ToolStageState } from "./types";
+import { reviewRevisionLabel, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 
 /** One tool call as the transcript shows it. lib/chatTurns.ts builds Stage from this; defined here so the round
  *  that made the call can carry it without the two modules importing each other. */
@@ -16,7 +17,9 @@ export type ResponseStep = { id: string; label: string; detail?: string; icon?: 
  * used to do. It folds away under its reason and stays there - through the end of the turn and through a reload, as
  * lib/chatTurns.ts rebuilds rejected rows the same way - so nothing a reader saw ever leaves without saying why.
  */
-export type ResponsePart = { id: string; bot: BotIdentity; content: string; thinking: string; handoff?: BotHandoff; steps?: ResponseStep[]; withdrawn?: string; corrected?: string };
+export type ResponsePart = { id: string; bot: BotIdentity; content: string; thinking: string; handoff?: BotHandoff; steps?: ResponseStep[]; withdrawn?: string; corrected?: string;
+  reviewCorrection?: ReviewCorrection; reviewRevision?: ReviewRevision };
+export type PresentedResponse = ResponsePart & { earlierVersion?: "superseded" | "pending" | "unfinished"; revisionLabel?: string };
 
 /** Characters of prose from which a finished turn keeps an earlier round on screen instead of folding it away. */
 export const SUBSTANTIAL_PROSE = 400;
@@ -32,7 +35,7 @@ export const SUBSTANTIAL_PROSE = 400;
  * the rounds that led there in the history, because by then they are history - except a round of SUBSTANTIAL_PROSE
  * or more, which was an answer in its own right and stays where it was read.
  */
-export function presentResponses(parts: ResponsePart[], live = false) {
+export function presentResponses(parts: ResponsePart[], live = false, working = live) {
   let latest = -1;
   parts.forEach((part, index) => { if (part.content.trim() && !part.withdrawn) latest = index; });
   // A round long enough to have been read as an answer stays an answer. Folding it at the end of the turn was the
@@ -45,16 +48,18 @@ export function presentResponses(parts: ResponsePart[], live = false) {
     ? Boolean(part.content.trim() || part.steps?.length)
     // A withdrawn round outlives the turn it was written in. It used to vanish twice - once into its fold while the
     // run was still working, and again when the turn finished - which is the disappearing answer read as a bug.
-    // A round the reviewer flagged stays beside the correction that follows it. Folding it into the run history at the
-    // end of the turn was the same disappearance by another route: the reader watched it go after reading it.
-    : index === latest || Boolean(part.withdrawn) || Boolean(part.corrected) || substantial(part);
-  const visible = parts.flatMap((part, index) => shows(part, index) || part.handoff
-    ? [{ ...part, content: live || index === latest || part.withdrawn || part.corrected || substantial(part) ? part.content : "", thinking: "" }]
+    // Review revisions have their own visible cards, with the earlier full text inside a named disclosure.
+    : index === latest || Boolean(part.withdrawn) || Boolean(part.corrected) || Boolean(part.reviewRevision) || substantial(part);
+  const replaced = new Set(parts.filter(part => part.content.trim() && !part.withdrawn && part.reviewRevision).map(part => part.reviewRevision!.previousMessageId));
+  const visible: PresentedResponse[] = parts.flatMap((part, index) => shows(part, index) || part.handoff
+    ? [{ ...part, content: live || index === latest || part.withdrawn || part.corrected || part.reviewRevision || substantial(part) ? part.content : "", thinking: part.reviewCorrection ? part.thinking : "",
+      ...(part.reviewCorrection ? { earlierVersion: replaced.has(part.id) ? "superseded" as const : working ? "pending" as const : "unfinished" as const } : {}),
+      ...(part.reviewRevision ? { revisionLabel: reviewRevisionLabel(part.reviewRevision) } : {}) }]
     : []);
   const history = parts.flatMap((part, index) => {
     // Nothing is in both places: while live the rounds are on screen, so only the reasoning behind them is left here.
     if (part.withdrawn || part.corrected) return [];
-    const content = live || index === latest || substantial(part) ? "" : part.content;
+    const content = live || index === latest || part.reviewRevision || substantial(part) ? "" : part.content;
     return content.trim() || part.thinking.trim() ? [{ id: part.id, bot: part.bot, content, thinking: part.thinking }] : [];
   });
   return { visible, history, activeMessageId: parts.at(-1)?.id };

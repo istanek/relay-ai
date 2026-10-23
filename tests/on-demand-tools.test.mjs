@@ -96,6 +96,16 @@ test("the floor stays inside a 16k model, with room left for a conversation", as
   assert.deepEqual([...MODEL_CLASSES], [8192, 16384, 32768, 131072]);
 });
 
+test("browser acceptance fits the contract's existing small-context catalog budget", () => {
+  const contract = tools.find(tool => tool.function.name === "set_task_contract");
+  // Its old wire schema was 1,972 bytes. Adding browser fields with repeated prose cost 285 tokens on EVERY
+  // request and broke real context preparation for the 8/10 KiB pasted-input scenarios in prefix-stability.
+  assert.ok(Buffer.byteLength(JSON.stringify(contract)) <= 1972, "browser checks must not consume the old input/output headroom");
+  const checks = contract.function.parameters.properties.checks.items.properties;
+  assert.ok(checks.kind.enum.includes("browser"));
+  for (const name of ["assertion", "selector", "minCount", "animated"]) assert.ok(checks[name], `browser field ${name} remains available`);
+});
+
 test("catalog breakdown reconciles its combined reservation for every byte-rounding remainder", async () => {
   const { catalogBreakdown, reservedInputTokens } = await import("../lib/localWindowMinimum.ts");
   chat("Hello.");

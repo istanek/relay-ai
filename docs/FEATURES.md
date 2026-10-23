@@ -543,6 +543,12 @@ an answer when it saved nothing. An edit ends when another exchange follows (**C
   goes to the model (`obs_recall`).
 - **Search across sessions** — find something you discussed in another chat.
 
+If historical notes and task journals prevent the current request from fitting,
+the app leaves those excerpts out of the prompt and tells the agent how to retrieve
+them. The stored notes and chats remain intact. Your current request, personal
+instructions and permissions are preserved. A larger context can restore the
+excerpts at the start of a later run when there is enough space.
+
 ---
 
 ## Scheduled tasks
@@ -556,8 +562,11 @@ until you resume it. History for each task shows its last 20 runs.
 
 ## The optional reviewer
 
-**Jev** supplies advisory judgments about an answer and its recorded evidence. It cannot approve
-actions or automatically rewrite the answer. Uncertainty stays in the review details; deterministic
+**Jev** checks an answer against its recorded evidence. A specific unmet criterion or contradicted
+source can prompt the agent to inspect the evidence and correct its answer. A missing cited source
+can prompt a read to verify it. The complete revised answer is checked again, and the original stays
+in history. Repeating the same finding without new evidence stops that recovery. Jev cannot approve
+actions or switch models. Uncertainty alone does not start a correction; deterministic
 file and command checks can still trigger repairs.
 
 **Settings → Jev, X & search** has **Use Jev** (which needs its API key) and, under it, one switch for

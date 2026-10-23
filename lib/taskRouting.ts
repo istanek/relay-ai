@@ -11,6 +11,8 @@ import { chromeReadRequested } from "./chromeAuto";
 import { currentModelRoute, TASK_ROUTING_TIMEOUT_MS } from "./currentModelRouting";
 import { combinedSignal } from "./limits";
 import { jevEnabled } from "./harnessSettings";
+import { currentJevUsageBatch } from "./jevUsage";
+import { recordRoutingDecision, type RoutingCandidate, type RoutingEvidence } from "./jevDecisionTelemetry";
 
 export type AutomaticTaskRoute = {
   automatic: true;
@@ -86,8 +88,14 @@ export async function automaticTaskRoute(input: BotRoutingRequest, signal?: Abor
   const elapsed = () => Math.round(performance.now() - started);
   let jevMs = 0, currentModelMs = 0;
   let jevStatus = "not_requested", currentModelStatus = "not_requested";
+  let evidence: RoutingEvidence | null = null;
+  let decisionCandidates: RoutingCandidate[] = [];
   let judgment: { choice: string; source: "jev" | "current_model"; selectedProbability?: number; confidence?: number } | undefined;
   const finish = (result: AutomaticTaskRoute, reason: string) => {
+    recordRoutingDecision(currentJevUsageBatch(), input.conversationId, { candidates: decisionCandidates, evidence,
+      source: judgment?.source ?? "policy", choice: judgment?.choice, selectedProbability: judgment?.selectedProbability, confidence: judgment?.confidence,
+      totalMs: elapsed(), jevMs, currentModelMs, jevStatus, currentModelStatus,
+      decision: result.coding ? "coding" : result.suggestion ? "specialist" : "stay", reason });
     // Record only decision metadata. Prompts, descriptions, history and credentials never enter this event.
     log("info", "routing.task_decision", { version: 5, conversationId: input.conversationId, botId: input.botId, ...judgment,
       totalMs: elapsed(), timeoutMs: TASK_ROUTING_TIMEOUT_MS, jevMs, jevStatus, currentModelMs, currentModelStatus,
@@ -145,6 +153,7 @@ export async function automaticTaskRoute(input: BotRoutingRequest, signal?: Abor
       const fullText = mask(row.content), text = excerpt(fullText, 400);
       return { role: row.role, text: text !== fullText ? `${text}\n[Context excerpt; remaining text omitted]` : text };
     }) : [];
+  const contextAvailable = context.length;
   const artifact = currentTeam ? existingArtifact(input, currentTeam, mask) : null;
   const state = { current_bot_index: 0, has_images: input.hasImages === true, bots: roster,
     ...(currentTeam ? { current_coding_task: currentTeam } : {}), ...(artifact ? { current_coding_artifact: artifact } : {}) };
@@ -174,6 +183,18 @@ export async function automaticTaskRoute(input: BotRoutingRequest, signal?: Abor
   // The current artifact and recent nonempty context resolve short same-chat edits. Shrink optional personas first.
   while (bytes() > MAX_STATE_BYTES && context.length) context.shift();
   if (bytes() > MAX_STATE_BYTES) return fallback("state_size", "The prompt and team descriptions exceed automatic routing's size limit");
+  evidence = { requestBytes: Buffer.byteLength(mask(input.message)), stateBytes: bytes(), contextAvailable, contextSupplied: context.length,
+    roles: roster.length, rolesExcerpted: roster.filter(row => row.instructions_excerpted).length,
+    rolesOmitted: roster.filter(row => row.instructions_excerpted && !row.role_instructions).length,
+    descriptionsExcerpted: roster.filter(row => row.description_excerpted).length, hasImages: input.hasImages === true, artifactBriefSupplied: Boolean(artifact) };
+  decisionCandidates = roster.flatMap((row, index): RoutingCandidate[] => {
+    const { bot, code } = before[index];
+    // Only explicit profile choices are candidate metadata; do not guess inherited/default model resolution.
+    const model = { ...(bot.endpoint ? { endpoint: bot.endpoint } : {}), ...(bot.model ? { model: bot.model } : {}) };
+    return [{ choice: row.job_option, workflow: index === 0 ? "stay" : "specialist", botId: bot.id, ...model },
+      ...(row.code_option && code ? [{ choice: row.code_option, workflow: "coding" as const, botId: bot.id,
+        workerBotId: bot.id, orchestratorBotId: code.orchestratorBotId, ...model }] : [])];
+  });
   const compoundWorkflow = "Judge the requested deliverables together, not just the first clause. A code option is a coordinated workflow for the ENTIRE brief: the main bot owns the concept, brand, copy and requested graphics, the selected implementation worker builds the software part, and the main bot reviews it afterward. Therefore a combined creative brief plus a website/app belongs to the code workflow, not an exclusive image/design job or a coordinator working alone. Casual requests to come up with a website using an implementation technology (for example WebGL or interactive JavaScript) ask for that website unless the user explicitly limits the result to ideas, a concept, a mockup or discussion without building. A creative verb or unspecified visual design does not cancel the software deliverable. Explicit concept-only, no-build and no-delegation limits still take precedence. ";
   const continuation = currentTeam ? "This chat already has a coding team and retains its own history. Use current_coding_artifact and recent_conversation_context to resolve what a short new change request refers to; unlike a new transfer, no brief is lost. Redesigning that existing website/app is continue_code with the same coordinator and worker, not an isolated graphics assignment. A style name alone does not change the artifact being edited. Do not activate coding for an explanation, a new unrelated image task, a concept-only request, or an explicit no-delegation instruction. " : "";
   const judgeInput = { purpose: "start_task_route", request: input.message, context, state,

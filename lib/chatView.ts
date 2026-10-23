@@ -131,9 +131,12 @@ function applyStreamEvent(state: ChatViewState, action: Extract<ChatViewAction, 
       responses: turn.responses?.map(part => part.id === event.rejectedMessageId && part.content.trim()
         ? { ...part, withdrawn: event.reason || "Withdrawn during the run" } : part)
         .filter(part => part.id !== event.rejectedMessageId || part.content.trim()) }));
-    // Flagged, not withdrawn: the round keeps its text and its place, and the correction arrives as the next round.
+    // Keep the original text; only an explicitly linked complete candidate can supersede it.
     case "correction": return mapTurn(state, turnId, turn => ({ ...turn,
-      responses: turn.responses?.map(part => part.id === event.messageId ? { ...part, corrected: event.reason } : part) }));
+      responses: turn.responses?.map(part => part.id === event.messageId ? { ...part, corrected: event.reason,
+        ...(event.reviewCorrection ? { reviewCorrection: event.reviewCorrection } : {}) } : part) }));
+    case "answer_revision": return mapTurn(state, turnId, turn => ({ ...turn,
+      responses: turn.responses?.map(part => part.id === event.messageId ? { ...part, reviewRevision: event.reviewRevision } : part) }));
     case "speaker": return mapTurn(state, turnId, turn => ({ ...turn, responses: [...(turn.responses ?? []), { id: event.messageId, bot: event.bot, content: "", thinking: "" }] }));
     // A frame without its payload is dropped, not thrown: the reducer runs inside render, beyond the SSE loop's try/catch.
     case "handoff": {

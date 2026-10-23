@@ -8,6 +8,7 @@ import { registerRoutingUsageTarget } from "@/lib/jevRoutingUsage";
 import { isPortableFixer } from "@/lib/portableFixer";
 import { searchConversations } from "@/lib/conversationSearch";
 import { pendingApprovals } from "@/lib/toolApprovals";
+import { codingActivities } from "@/lib/codingActivity";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,11 +29,13 @@ export async function GET(request?: Request) {
   const codingChildren = new Set((codingStore().prepare("SELECT r.conversation_id FROM coding_workers w JOIN runs r ON r.id=w.run_id").all() as { conversation_id: string }[]).map(row => row.conversation_id));
   const active = new Set((db().prepare("SELECT conversation_id FROM runs WHERE status = 'running'").all() as { conversation_id: string }[]).map(row => row.conversation_id));
   const latest = new Map((db().prepare(`SELECT r.id, r.conversation_id, r.status, r.ended FROM conversations c JOIN runs r ON r.rowid = (
-    SELECT recent.rowid FROM runs recent WHERE recent.conversation_id = c.id ORDER BY recent.started DESC, recent.rowid DESC LIMIT 1
+    SELECT recent.rowid FROM runs recent WHERE recent.conversation_id = c.id ORDER BY (recent.status='running') DESC, recent.started DESC, recent.rowid DESC LIMIT 1
   )`).all() as { id: string; conversation_id: string; status: RunStatus; ended: number | null }[]).map(run => [run.conversation_id, run]));
+  const coding = codingActivities([...latest.values()].map(run => run.id));
   return Response.json({ conversations: listConversations().filter(conversation => !codingChildren.has(conversation.id)).map(conversation => ({ ...conversation, running: active.has(conversation.id),
     lastRunStatus: latest.get(conversation.id)?.status, lastRunEnded: latest.get(conversation.id)?.ended ?? null,
     lastRunId: latest.get(conversation.id)?.id, awaitingApproval: pendingApprovals(conversation.id).length > 0,
+    ...(coding.has(latest.get(conversation.id)?.id ?? "") ? { codingActivity: coding.get(latest.get(conversation.id)!.id) } : {}),
   })) }, { headers: { "cache-control": "no-store" } });
 }
 

@@ -23,3 +23,11 @@
 /* The reviewer flagged the answer above and a correction follows it. Said once, where the answer ends. */
 .corrected { margin: 10px 0 0; padding: 8px 12px; font-size: 13px; line-height: 1.55; color: var(--sp-ink);
   border-left: 3px solid var(--sp-warn, #b4791f); background: color-mix(in srgb, var(--sp-warn, #b4791f) 9%, transparent); border-radius: 0 7px 7px 0; }
+.earlier { margin: 8px 0 18px; padding: 0 12px; border: 1px solid var(--sp-line); border-radius: 8px; overflow-wrap: anywhere; }
+.earlier > summary { cursor: pointer; padding: 10px 0; color: var(--sp-ink); font-size: 13px; font-weight: 600; }
+.earlier > summary > span { color: var(--sp-muted); font-weight: 400; }
+.earlier > summary:focus-visible, .audit > summary:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; border-radius: 3px; }
+.audit { margin: 10px 0; color: var(--sp-muted); font-size: 12px; }
+.audit > summary { cursor: pointer; padding: 5px 0; }
+.revision { margin: 0 0 14px; padding: 9px 12px; border-left: 3px solid var(--sp-accent); border-radius: 0 7px 7px 0;
+  color: var(--sp-ink); background: color-mix(in srgb, var(--sp-accent) 10%, transparent); font-size: 13px; line-height: 1.5; }

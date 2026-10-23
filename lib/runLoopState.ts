@@ -22,7 +22,7 @@ export type RunLedger = { promptTokens: number; completionTokens: number; genera
 export type Speaker = { bot: BotProfile; endpoint: Endpoint; model: string; handoffs: number };
 /** The stale-acknowledgement guard after an approved handoff; at most one repair per run. */
 export type HandoffGuard = { approved?: BotHandoff; pendingReply: boolean; repair: boolean; repairs: number };
-/** Once-only automatic recoveries. */
+/** Recovery counts for telemetry; semantic recovery is guarded by finding/evidence fingerprints, not this count. */
 export type RecoveryCounters = { semanticRepairs: number; outputRecoveries: number; streamRecoveries: number; lastOutputRecoveryRound?: number };
 /** The output ceiling the closing turn, a reported context and a handoff may lower; lib/runBudget.ts owns its mutations.
  * recoveringOutput lowers reasoning (also for a handoff recipient); resumedFromCutoff alone puts the recovery hint in
@@ -33,7 +33,7 @@ export type RepeatGuard = { previousActions: string; repeated: number };
 /** What the user has seen so far, so a retracted candidate can restore it. */
 export type ProseState = { hadProse: boolean; visibleProse: string };
 /** How the run ends: the reason, the status a closing turn adopts, and the final status. */
-/** repairNote: retained for the shared loop-note shape; Jev's advisory completion review no longer sets it. */
+/** repairNote: an evidence-backed semantic recovery instruction, retained until a request actually sees it. */
 export type LoopVerdict = { finalReason: string; closingStatus: RunStatus; status: RunStatus; stagnating: boolean; repairNote?: string };
 
 export function runStats(ledger: RunLedger, started: number, endpointLabel: string): RunStats {

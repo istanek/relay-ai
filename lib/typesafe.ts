@@ -43,7 +43,8 @@ const probability = (value: unknown): value is number => typeof value === "numbe
  * labelled set (phase C). What a status does to the run is reviewRoute's
  * (lib/reviewPresentation.ts): an uncertain verdict ends needs_review only for a
  * blocker or a lean toward a problem, otherwise the run completes not verified.
- * These judgments are advisory and never trigger an automatic answer rewrite.
+ * The completion coordinator may use a specific evidence-backed finding for recovery;
+ * this verdict alone never starts a rewrite or authorizes an action.
  */
 export function reviewVerdict(answers: Record<string, ReviewAnswer>, gaps: CoverageGap[], labels: Record<string, string> = {}, thresholds: ReviewThresholds = REVIEW_THRESHOLDS): Pick<SemanticReview, "status" | "detail"> {
   const label = (id: string) => labels[id] || reviewCriterionLabel(id);
@@ -456,7 +457,9 @@ export async function judgeSpecialist(input: {
   return chosen ? { botId: chosen.id, confidence: answer.confidence } : null;
 }
 
-export async function reviewAnswer(conversationId: string, runId: string, answer: string, signal?: AbortSignal): Promise<SemanticReview> {
+export type ReviewRecoveryContext = { previousCandidate: string; previousCandidateId: string };
+export async function reviewAnswer(conversationId: string, runId: string, answer: string, signal?: AbortSignal, recovery?: ReviewRecoveryContext): Promise<SemanticReview> {
+  signal?.throwIfAborted();
   const started = Date.now();
   const settings = harnessSettings();
   if (hasGoogleSources(conversationId)) {
@@ -552,6 +555,9 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   const gapsFor = () => reviewGaps({ ...facts, ...Object.fromEntries(prepared.gaps.map(gap => [gap, true])) });
   let gaps = gapsFor();
   const state = { user_request: boundedRequest, task_objective: task.contract?.objective ?? "", candidate_answer: boundedAnswer,
+    ...(recovery ? { recovery_context: { previous_candidate_id: recovery.previousCandidateId,
+      previous_candidate: excerpt(redactText(recovery.previousCandidate), 8000),
+      scope: "The previous candidate remains in history but is superseded by candidate_answer. Judge candidate_answer as the COMPLETE revised deliverable against the original request, not merely as an amendment. The earlier candidate is not source evidence and cannot establish that an action succeeded. An isolated correction which omits the requested deliverable does not provide the outcome." } } : {}),
     // Labelled criteria: the questions name an id instead of an array position (the reviewer does not count reliably).
     acceptance_criteria: acceptance.map((text, index) => ({ id: `criterion_${index + 1}`, text })), constraints: task.contract?.constraints ?? [],
     recent_conversation_context: recentContext, earlier_context_omitted: Boolean(facts.context_omitted),
@@ -614,6 +620,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   const safeResearchChecks = researchChecks ? JSON.parse(JSON.stringify(researchChecks, (_key, value) => typeof value === "string" ? mask(value) : value)) as typeof researchChecks : undefined;
   const inputHash = sha256(JSON.stringify(request));
   const cached = getJudgment(runId, inputHash);
+  signal?.throwIfAborted();
   if (cached) {
     const review: SemanticReview = JSON.parse(cached.response);
     // A transport/service failure is not a completed judgment. An explicit repeat may try again,
@@ -667,6 +674,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
     // The evidence sizes stay with an outage too: a rejected request shape is often a size question.
     result = { status: "unavailable", ...(safeResearchChecks ? { researchChecks: safeResearchChecks } : {}), model: settings.typeSafeModel, probabilities: {}, gaps, coverage, language, detail: error instanceof Error ? error.message : String(error), inputHash, ms: Date.now() - started, usage: null, evidenceBytes };
   }
+  signal?.throwIfAborted();
   saveJudgment(runId, inputHash, request, result);
   log("info", "review.finished", reviewLogFields(runId, result));
   return result;

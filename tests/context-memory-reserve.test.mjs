@@ -163,8 +163,13 @@ test("run block and note framing takes no response room below 1 KiB, comes from 
 
   // Earlier history to compact: the memory reserve pays for the line, the response keeps its room.
   const later = addMessage(conversation.id, "user", "And the earlier rows too?");
-  const history = (block, contextTokens) => ({ ...cfg(block, contextTokens), runContext: { block, anchor: later.id } });
+  // Keep this final branch in the intended memory-reserve regime after catalog descriptions became smaller.
+  // The earlier framing-only branches retain their measured budgets and unchanged assertions.
+  const history = (block, contextTokens) => ({ ...cfg(block, contextTokens), runContext: { block, anchor: later.id },
+    agentIdentity: "\nFixture mandatory context: retain the current task and verify its result.".repeat(24) });
   const withMemory = requiredInputReserve(conversation.id, 2, history(plain, 16384), temp.path);
   near(requiredInputReserve(conversation.id, 2, history(stated, 16384), temp.path), withMemory);
+  const remembered = await prepareMessages(conversation.id, 2, { ...history(plain, 16384), maxTokens: 16384 - withMemory }, temp.path);
+  assert.ok(remembered.shape.omittedMessages > 0, "fixture actually compacts the earlier rows into memory");
   assert.ok(16384 - withMemory < 4096, "the response is below the ceiling, so the reserve decides it");
 });

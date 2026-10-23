@@ -2,12 +2,12 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { BotProfile } from "@/lib/botTypes";
 import type { Conversation } from "@/lib/types";
-import { activityToken, readActivityState, taskActivity, unreadActivity, type ActivityReadState } from "@/lib/teamActivity";
+import { activityToken, codingActivityKind, readActivityState, taskActivity, unreadActivity, type ActivityReadState } from "@/lib/teamActivity";
 import BotAvatar from "./BotAvatar";
 
 const storageKey = "relay.team-activity.v1";
-export default function TeamActivity({ conversations, bots, visibleConversation, disabled, onOpen }: {
-  conversations: Conversation[]; bots: BotProfile[]; visibleConversation: string | null; disabled: boolean;
+export default function TeamActivity({ conversations, bots, visibleConversation, currentConversation, disabled, onOpen }: {
+  conversations: Conversation[]; bots: BotProfile[]; visibleConversation: string | null; currentConversation?: string | null; disabled: boolean;
   onOpen: (id: string) => Promise<boolean>;
 }) {
   const [read, setRead] = useState<ActivityReadState | null>(null), [open, setOpen] = useState(false);
@@ -40,7 +40,26 @@ export default function TeamActivity({ conversations, bots, visibleConversation,
   const rows = read ? conversations.filter(chat => unreadActivity(chat, read)).sort((a, b) => Number(!!b.awaitingApproval) - Number(!!a.awaitingApproval) || Number(!!b.running) - Number(!!a.running) || (b.lastRunEnded ?? 0) - (a.lastRunEnded ?? 0)) : [];
   const count = (kind: string) => rows.filter(chat => taskActivity(chat)?.kind === kind).length;
   const working = count("working"), completed = count("completed"), attention = count("attention");
-  const label = `Team activity: ${working} working, ${completed} new results, ${attention} need attention`;
+  const current = conversations.find(chat => chat.id === currentConversation && chat.codingActivity);
+  const context = current && !rows.some(chat => chat.id === current.id) ? current : null;
+  const roles = ["worker", "reviewer"] as const;
+  const label = `Team activity: ${working} working, ${completed} new results, ${attention} need attention${current?.codingActivity ? `. ${roles.map(role => `${current.codingActivity![role].bot.name}: ${current.codingActivity![role].label}`).join("; ")}` : ""}`;
+  const activityRow = (chat: Conversation) => {
+    if (chat.codingActivity) return <div key={chat.id} className="sp-coding-activity-task" data-coding-surface="activity" data-conversation-id={chat.id}>
+      <p className="sp-coding-activity-title">{chat.title}</p>
+      {roles.map(role => {
+        const participant = chat.codingActivity![role];
+        return <button key={role} type="button" disabled={disabled} className="sp-activity-row" data-coding-role={role} data-phase={participant.phase} data-run-id={participant.runId} data-bot-id={participant.bot.id}
+          onClick={async () => { if (await onOpen(chat.id)) setOpen(false); }}>
+          <BotAvatar bot={participant.bot} /><span><strong>{participant.bot.name} · {role === "worker" ? "Coding" : "Review"}</strong><small className={`sp-activity-${codingActivityKind(participant)}`}>{participant.label}</small></span>
+        </button>;
+      })}
+    </div>;
+    const bot = bots.find(bot => bot.id === chat.bot_id), state = taskActivity(chat)!;
+    return <button type="button" disabled={disabled} key={chat.id} className="sp-activity-row" onClick={async () => { if (await onOpen(chat.id)) setOpen(false); }}>
+      {bot && <BotAvatar bot={bot} />}<span><strong>{bot?.name ?? "Bot"} · {chat.title}</strong><small className={`sp-activity-${state.kind}`}>{state.label}</small></span>
+    </button>;
+  };
   return <div ref={root} className="sp-team-activity" onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setOpen(false); }} onKeyDown={event => {
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); }
   }}>
@@ -49,15 +68,14 @@ export default function TeamActivity({ conversations, bots, visibleConversation,
       {working > 0 && <span className="sp-activity-working">{working}<span className="sp-activity-word"> working</span></span>}
       {completed > 0 && <span className="sp-activity-completed">✓ {completed}</span>}
       {attention > 0 && <span className="sp-activity-attention">! {attention}</span>}
+      {current?.codingActivity && <span className="sp-coding-activity-chips" data-coding-surface="header" data-conversation-id={current.id}>
+        {roles.map(role => { const participant = current.codingActivity![role]; return <span key={role} className={`sp-coding-activity-chip sp-activity-${codingActivityKind(participant)}`} data-coding-role={role} data-phase={participant.phase} data-run-id={participant.runId} data-bot-id={participant.bot.id}><strong>{participant.bot.name}</strong><small>{participant.label}</small></span>; })}
+      </span>}
     </button>
     {open && <section id={id} className="sp-activity-popover" aria-label="Team activity">
       <header><strong>Team activity</strong><button type="button" aria-label="Close activity" onClick={() => { setOpen(false); trigger.current?.focus(); }}>×</button></header>
-      {rows.length === 0 ? <p>No active tasks or new results.</p> : rows.map(chat => {
-        const bot = bots.find(bot => bot.id === chat.bot_id), state = taskActivity(chat)!;
-        return <button type="button" disabled={disabled} key={chat.id} className="sp-activity-row" onClick={async () => { if (await onOpen(chat.id)) setOpen(false); }}>
-          {bot && <BotAvatar bot={bot} />}<span><strong>{bot?.name ?? "Bot"} · {chat.title}</strong><small className={`sp-activity-${state.kind}`}>{state.label}</small></span>
-        </button>;
-      })}
+      {rows.length === 0 && !context ? <p>No active tasks or new results.</p> : rows.map(activityRow)}
+      {context && <><p className="sp-coding-activity-context">Current task</p>{activityRow(context)}</>}
     </section>}
   </div>;
 }

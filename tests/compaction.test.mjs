@@ -12,6 +12,7 @@ import { resolveEndpoint } from "../lib/provider.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
 import { activeRun } from "../lib/runs.ts";
 import { queueMessage } from "../lib/steering.ts";
+import { getBot, saveBot } from "../lib/bots.ts";
 import { sseData } from "../lib/sse.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 
@@ -35,7 +36,7 @@ const logLines = (directory) => {
   return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
 };
 
-async function scripted({ ctx, llama = true }) {
+async function scripted({ ctx, llama = true, pressureHead = false }) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const workspace = join(temp.path, "workspace"), logs = join(temp.path, "logs");
   mkdirSync(workspace, { recursive: true }); writeFileSync(join(workspace, "notes.txt"), NOTES);
@@ -45,6 +46,12 @@ async function scripted({ ctx, llama = true }) {
   useProvider(provider.url, { X_SEARCH_ENDPOINT: "test", LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
     AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: logs, SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
   Object.assign(process.env, REDUCER); // after useProvider, which clears the reducer
+  if (pressureHead) {
+    // Preserve the deliberately tight 16k regime after shortening catalog descriptions. Other window fixtures
+    // remain unpadded; this one must include steps with too little room to ask for a memory summary.
+    const bot = getBot();
+    saveBot({ ...bot, instructions: bot.instructions + "\nFixture mandatory context: retain the current task and verify its result.".repeat(24) });
+  }
   conversationId = createConversation("Compaction").id;
   for (const content of [FIRST_REQUEST, FOLLOWUP_REQUEST]) {
     const response = await chat(new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify({ conversationId, endpoint: "test", model: "test-model", message: { content } }) }));
@@ -123,7 +130,7 @@ test("at 32k one compaction step packs the read_file with its one summary; the v
 });
 
 for (const llama of [true, false]) test(`16k ${llama ? "llama.cpp" : "cloud"}: the scripted runs complete; steps never change the head, keep the latest request and pair every call with its result`, async () => {
-  const run = await scripted({ ctx: 16384, llama });
+  const run = await scripted({ ctx: 16384, llama, pressureHead: true });
   assert.deepEqual(run.statuses, ["completed", "completed"]);
   assert.ok(run.steps.length >= 2, "a 16k window compacts");
   for (const step of run.steps) for (const [key, value] of Object.entries(step)) {
@@ -153,6 +160,7 @@ for (const llama of [true, false]) test(`16k ${llama ? "llama.cpp" : "cloud"}: t
     const trigger = (tight ? 1 : COMPACT_HIGH) * step.budget;
     assert.ok(step.beforeTokens > trigger, `request ${step.request}: ${step.beforeTokens} tokens must cross the ${trigger}-token trigger before another step`);
   }
+  assert.ok(run.steps.some(step => step.omittedMessages > 0 && step.memoryChars === 0 && step.reduced === 0), "fixture exercises omission with no room for a summary");
   assert.ok(run.reducerCalls < run.steps.length, `${run.reducerCalls} summaries for ${run.steps.length} steps: a step with too little room for a summary asks for none`);
   // On llama.cpp the closing reminder is part of the head; elsewhere it trails, so only there does a request extend the last.
   if (llama) assertAppendOnly(run.captured, new Set(run.steps.map(step => run.captured[step.request - 1])));

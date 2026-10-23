@@ -53,7 +53,9 @@ the check number and diagnostic while the contract is still editable. Coding
 delegation and completion repeat this preflight for older saved contracts.
 This does not validate a native program's arguments, dynamic invocation, the
 contents of a referenced script, or whether a check actually proves its description.
-Manual browser verification belongs in acceptance prose, not a placeholder shell
+Use structured `browser` checks for visible elements, loaded images and observed
+WebGL drawing/animation (see [evidence workflow](JEV-EVIDENCE-WORKFLOW.md)). Other
+manual browser behavior belongs in acceptance prose, not a placeholder shell
 command. Nested inline/encoded PowerShell invocations are rejected because the
 outer shell parse cannot validate native argument quoting or the inner program.
 Write PowerShell directly, or use `powershell -File` with an explicit script.

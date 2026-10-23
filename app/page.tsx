@@ -32,7 +32,7 @@ import { ATTACHMENT_ACCEPT } from "@/lib/attachmentTypes";
 import AgentProfile from "./AgentProfile";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import TeamActivity from "./TeamActivity";
-import { taskActivity } from "@/lib/teamActivity";
+import { botActivity } from "@/lib/botActivity";
 import ModelPicker from "./ModelPicker";
 import ScreenShare, { type ScreenShareHandle } from "./ScreenShare";
 import ResizableChatLayout from "./ResizableChatLayout";
@@ -1517,13 +1517,7 @@ export default function Home() {
   });
   const incomingHandoff = turns.flatMap(turn => turn.responses ?? []).reverse().find(part => part.handoff?.to.id === activeBotId)?.handoff;
   const turnsBeforeTakeover = Math.max(0, handoffTakeoverIndex(turns, activeBotId));
-  const botStatus = (botId: string) => {
-    const chats = conversations.filter(chat => chat.bot_id === botId);
-    if (chats.some(chat => chat.awaitingApproval)) return "attention";
-    if (chats.some(chat => chat.running) || (conversationOwner === botId && running)) return "working";
-    const latest = chats.filter(chat => chat.lastRunStatus).sort((a, b) => (b.lastRunEnded ?? 0) - (a.lastRunEnded ?? 0))[0];
-    return latest ? taskActivity(latest)?.kind ?? null : null;
-  };
+  const botStatus = (botId: string) => botActivity(botId, conversations, { conversationId: activeId, botId: conversationOwner, runId, running });
   // The card says when the loaded model is the one the active bot uses (the model menu's choice).
   const [teamOpen, setTeamOpen] = useState(false);
   const pickedModel = activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice;
@@ -1545,7 +1539,7 @@ export default function Home() {
       <header className="sp-topbar">
         <BotMenu bots={bots} active={activeBot} open={teamOpen} onOpen={setTeamOpen} disabled={botSaving || routingBusy || (running && !runId)} onSelect={selectBot} onConfigure={setBotEditor} onCreate={() => setBotEditor("new")} status={botStatus} />
         <h1 className="sp-page-title">{tasksOpen ? "Tasks" : agentSettingsOpen ? "Settings" : conversations.find(item => item.id === activeId)?.title || "New chat"}</h1>
-        <TeamActivity conversations={conversations} bots={bots} visibleConversation={!agentSettingsOpen && !tasksOpen && !botEditor && !conversationLoading && !running && openedConversation?.id === activeId ? activeId : null} disabled={botSaving || routingBusy || (running && !runId)} onOpen={async id => { const opened = await openConversation(id); if (opened) setTasksOpen(false); return opened; }} />
+        <TeamActivity conversations={conversations} bots={bots} currentConversation={!agentSettingsOpen && !tasksOpen && !botEditor && !conversationLoading && openedConversation?.id === activeId ? activeId : null} visibleConversation={!agentSettingsOpen && !tasksOpen && !botEditor && !conversationLoading && !running && openedConversation?.id === activeId ? activeId : null} disabled={botSaving || routingBusy || (running && !runId)} onOpen={async id => { const opened = await openConversation(id); if (opened) setTasksOpen(false); return opened; }} />
         <div className="sp-header-actions">
         {!agentSettingsOpen && !tasksOpen && running && browserRun && browserTargetForRun(browserRun, activeId, runId) && reviewTarget?.kind !== "browser"
           && <BrowserViewButton onOpen={() => openReview(browserRun)} />}

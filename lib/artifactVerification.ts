@@ -9,6 +9,8 @@ import type { CheckResult, Verification } from "./types";
 import { isCodeArtifact, projectCheckInputsCurrent } from "./projectChecks";
 import { codingArtifactPaths } from "./codingOrchestrationState";
 import { registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
+import { uniqueArtifactPaths } from "./artifactPaths";
+import { htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
 
 export type ArtifactManifest = { path: string; sha256: string; bytes: number }[];
 const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
@@ -20,7 +22,7 @@ export function artifactPaths(conversationId: string, runId?: string): string[] 
   const state = getAgentState(conversationId), paths = new Set<string>(codingArtifactPaths(runId ?? listRuns(conversationId).at(-1)?.id));
   const registryRun = runId ?? listRuns(conversationId).at(-1)?.id;
   if (registryRun) for (const artifact of registeredArtifacts(registryRun, true)) paths.add(artifact.path);
-  for (const check of state.contract?.checks ?? []) if (["file_exists", "file_contains"].includes(check.kind)) paths.add(check.target);
+  for (const check of state.contract?.checks ?? []) if (["file_exists", "file_contains", "browser"].includes(check.kind)) paths.add(check.target);
   const messages = listMessages(conversationId);
   const contractRun = state.contract?.runId;
   const start = contractRun ? messages.find(message => message.run_id === contractRun)?.created ?? 0 : 0;
@@ -37,7 +39,7 @@ export function artifactPaths(conversationId: string, runId?: string): string[] 
     if (!contractRun && activeRun && !attempts.has(row.run_id ?? "")) continue;
     try { const value = JSON.parse(splitHandle(row.content).content); if (typeof value.path === "string") paths.add(value.path); } catch { /* Archived/missing evidence is not invented. */ }
   }
-  return [...paths].sort();
+  return uniqueArtifactPaths([...paths]);
 }
 
 const supportedArtifact = (path: string) => [".json", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extname(path).toLowerCase());
@@ -47,7 +49,7 @@ export function hasVerifiableArtifacts(conversationId: string, runId?: string): 
 }
 
 export function artifactManifest(paths: string[], root: string): ArtifactManifest {
-  return paths.map(path => {
+  return uniqueArtifactPaths(paths, root).map(path => {
     const file = resolveInside(path, root), info = statSync(file);
     if (!info.isFile() || info.size > 64 * 1024 * 1024) throw new Error(`Cannot verify ${path}: expected a file of at most 64 MiB.`);
     const bytes = readFileSync(file);
@@ -65,7 +67,6 @@ export function verificationIsCurrent(conversationId: string, root: string): boo
   catch { return false; }
 }
 
-type HtmlVerifier = (options: { file: string; root: string; selectors?: string[] }, signal?: AbortSignal) => Promise<{ passed: boolean; errors: string[]; blockedRequests?: number; externalRequests?: string[] }>;
 /** Where a passing page loaded public subresources from (CDN scripts, fonts), so the detail says it needed the network. */
 function externalDetail(requests: string[] | undefined): string {
   if (!requests?.length) return "";
@@ -74,9 +75,9 @@ function externalDetail(requests: string[] | undefined): string {
 }
 
 /** Parse data and compile scripts without executing generated code in Node. */
-export async function independentArtifactChecks(paths: string[], root: string, signal?: AbortSignal): Promise<CheckResult[]> {
+export async function independentArtifactChecks(paths: string[], root: string, signal?: AbortSignal, browserResults?: Map<string, HtmlRuntimeResult>): Promise<CheckResult[]> {
   const checks: CheckResult[] = [];
-  for (const path of paths) {
+  for (const path of uniqueArtifactPaths(paths, root)) {
     signal?.throwIfAborted();
     const ext = extname(path).toLowerCase();
     if (!supportedArtifact(path)) continue;
@@ -102,9 +103,9 @@ export async function independentArtifactChecks(paths: string[], root: string, s
           else if (!["module"].includes(mime) && (!mime || /(?:java|ecma)script/.test(mime))) { new Script(match[2], { filename: path }); scripts++; }
         }
         detail = `Parsed ${data} inline JSON blocks and compiled ${scripts} classic scripts`;
-        const verifier = (globalThis as typeof globalThis & { __sparkChatVerifyHtml?: HtmlVerifier }).__sparkChatVerifyHtml;
+        const verifier = htmlVerifier();
         if (verifier) {
-          const runtime = await verifier({ file, root }, signal); evidence.runtime = runtime;
+          const runtime = browserResults?.get(path) ?? await verifier({ file, root }, signal); evidence.runtime = runtime;
           // Every failure names its reason: a blocked or failed request is listed in errors, never only counted.
           const reasons = runtime.errors.join("; ") || `${runtime.blockedRequests ?? 0} blocked request(s)`;
           passed = runtime.passed; detail += passed ? `; isolated browser loaded without JavaScript errors${externalDetail(runtime.externalRequests)}` : `; browser check failed: ${reasons.slice(0, 1200)}`;

@@ -39,7 +39,7 @@ test("an approval card announces itself, and replies carry their own language", 
   // <html lang="en"> is right for the English interface; a Czech reply inside it was read with English pronunciation.
   const responses = read("TurnResponses.tsx");
   const replies = [...responses.matchAll(/<div className=\{?[`"]sp-reply[^>]*>/g)].map(match => match[0]);
-  assert.equal(replies.length, 4);
+  assert.equal(replies.length, 5, "Every answer surface, including the previous version in a Jev revision, has a language attribute.");
   for (const reply of replies) assert.match(reply, /lang=\{replyLanguage\(part\.content\)\}/);
   assert.match(read("page.tsx"), /<p className="sp-said" lang=\{replyLanguage\(turn\.question\)\}>/);
   assert.match(read("portable/page.tsx"), /className="pf-markdown" lang=\{detectLanguage\(/);

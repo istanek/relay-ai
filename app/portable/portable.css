@@ -104,6 +104,7 @@
 .pf-step-error > span { color: #f3a7a3; }
 .pf-step pre { margin: 2px 0 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pf-withdrawn { border-left: 2px solid #8b773d; padding-left: 12px; color: var(--pf-muted); margin-block: 12px; }
+.pf-revision { border-left: 3px solid currentColor; padding: 9px 12px; margin: 0 0 12px; background: color-mix(in srgb, currentColor 6%, transparent); font-size: 13px; }
 .pf-composer-area { flex-shrink: 0; padding: 10px max(26px, calc((100% - 840px) / 2)) 17px; max-height: 65%; display: flex; flex-direction: column; gap: 0; }
 .pf-composer { display: flex; gap: 10px; align-items: flex-end; background: var(--pf-surface); border: 1px solid #4b4c59; border-radius: 15px; padding: 12px; flex-shrink: 0; }
 .pf-composer:focus-within { border-color: var(--pf-accent); }

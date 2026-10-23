@@ -1,11 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { db, getRun, newId } from "./db";
 import type { JevUsageSummary, JevUsageTotals } from "./jevUsageTypes";
+import { bindRoutingDecisionBatch } from "./jevDecisionTelemetry";
 
 // Next's server chunks must share attribution, just as the task allowance does.
 const shared = globalThis as typeof globalThis & { sparkJevUsageBatch?: AsyncLocalStorage<string> };
 const batches = shared.sparkJevUsageBatch ??= new AsyncLocalStorage<string>();
 export function withJevUsageBatch<T>(batchId: string, work: () => T): T { return batches.run(batchId, work); }
+export function currentJevUsageBatch(): string | undefined { return batches.getStore(); }
 
 /** Record only an actual dispatch. No prompts, answers, URLs, headers or error bodies. */
 export function beginJevRequest(input: { purpose: string; model: string; runId?: string; conversationId?: string }): string {
@@ -29,6 +31,7 @@ export function finishJevRequest(id: string, outcome: { error?: string; inputTok
 export function bindJevUsageBatch(batchId: string, runId: string, conversationId: string) {
   if (getRun(runId)?.conversation_id !== conversationId) throw new Error("Jev usage destination does not match this run.");
   db().prepare("UPDATE jev_requests SET run_id=?,conversation_id=? WHERE batch_id=? AND run_id IS NULL").run(runId, conversationId, batchId);
+  bindRoutingDecisionBatch(batchId, runId, conversationId);
 }
 
 const columns = `count(*) AS requests,

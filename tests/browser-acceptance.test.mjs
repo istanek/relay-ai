@@ -1,0 +1,116 @@
+import test, { afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { addMessage, closeDb, createConversation, finishRun, getAgentState } from '../lib/db.ts';
+import { beginRun } from '../lib/runs.ts';
+import { executeTool } from '../lib/tools.ts';
+import { artifactManifest, artifactPaths, independentArtifactChecks, verificationIsCurrent } from '../lib/artifactVerification.ts';
+import { prepareVerificationPlan, verifyTask } from '../lib/verification.ts';
+import { releaseWorkspaceWriter } from '../lib/toolOperations.ts';
+import { browserAssertion } from '../lib/browserAcceptance.ts';
+import { readWorkspaceFile } from '../lib/workspace.ts';
+import { assessBrowserAssertions } from '../electron/html-verifier-probe.js';
+import { tempWorkspace, useProvider } from './helpers.mjs';
+
+const cleanups = [];
+afterEach(() => { delete globalThis.__sparkChatVerifyHtml; for (const cleanup of cleanups.splice(0).reverse()) cleanup(); closeDb(); });
+function setup() {
+  const temp = tempWorkspace(); cleanups.push(temp.cleanup);
+  useProvider('http://127.0.0.1:1/v1');
+  const conversation = createConversation('Browser acceptance fixture');
+  const entry = beginRun(conversation.id, temp.path, 'test', 'unused');
+  cleanups.push(() => { finishRun(entry.run.id, 'stopped'); releaseWorkspaceWriter(entry.run.id); entry.dispose(); });
+  writeFileSync(join(temp.path, 'index.html'), '<!doctype html><canvas id="scene"></canvas><p>ink bg-canvas</p>');
+  return { root: temp.path, entry, context: { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal } };
+}
+const check = extra => ({ kind: 'browser', target: 'index.html', assertion: 'webgl_rendered', selector: '#scene', animated: true, description: 'WebGL actually animates', ...extra });
+const contract = checks => ({ objective: 'Build a working page', scope: ['index.html'], constraints: [], acceptance: ['Requested browser behavior works'], checks, decisions: [], risks: [] });
+
+test('browser check schema is explicit, bounded and cannot accept executable expressions', async () => {
+  const { context } = setup();
+  await executeTool('set_task_contract', contract([check()]), context);
+  assert.deepEqual(getAgentState(context.conversationId).contract.checks, [check()]);
+  for (const invalid of [check({ selector: '' }), check({ minCount: 0 }), check({ target: 'https://example.com/' }), check({ expected: 'true' }), check({ assertion: 'images_loaded', animated: true })]) {
+    assert.throws(() => browserAssertion(invalid));
+  }
+  await assert.rejects(executeTool('set_task_contract', contract([check({ script: 'return true' })]), context), /script|unknown|unexpected|unsupported/i);
+  await assert.rejects(executeTool('set_task_contract', contract([check({ kind: 'file_exists' })]), context), /Browser assertion fields/);
+});
+
+test('HTML words cannot satisfy browser acceptance when desktop runtime is unavailable', async () => {
+  const { context, root } = setup();
+  await executeTool('set_task_contract', contract([check()]), context);
+  const verified = await verifyTask(context.conversationId, root, context.signal, undefined, context.runId);
+  assert.equal(verified.passed, false);
+  assert.match(verified.results.find(result => result.check.kind === 'browser').detail, /require the desktop browser verifier/);
+  assert.equal(verified.artifacts.length, 1);
+});
+
+test('grouped browser checks reuse one page and retain individual pass/fail evidence', async () => {
+  const { context, root } = setup(); let calls = 0;
+  const imageCheck = check({ assertion: 'images_loaded', selector: 'img', minCount: 3 }); delete imageCheck.animated;
+  const checks = [imageCheck, check()];
+  globalThis.__sparkChatVerifyHtml = async input => {
+    calls++; assert.equal(input.assertions.length, 2);
+    return { passed: false, pagePassed: true, errors: ['WebGL framebuffer did not change'], assertions: input.assertions.map((assertion, i) => ({ assertion, passed: i === 0, matched: i === 0 ? 3 : 1, detail: i === 0 ? 'Images decoded and visible' : 'No WebGL framebuffer change', elements: [] })) };
+  };
+  await executeTool('set_task_contract', contract(checks), context);
+  const verified = await verifyTask(context.conversationId, root, context.signal, undefined, context.runId);
+  assert.equal(verified.passed, false); assert.equal(calls, 1, 'independent HTML check reuses the same browser evidence');
+  const browser = verified.results.filter(result => result.check.kind === 'browser');
+  assert.equal(browser[0].passed, true); assert.equal(browser[1].passed, false);
+  assert.equal(verificationIsCurrent(context.conversationId, root), false);
+});
+
+test('missing assertion evidence fails closed even if a runtime returns passed', async () => {
+  const { context, root } = setup();
+  globalThis.__sparkChatVerifyHtml = async () => ({ passed: true, pagePassed: true, errors: [] });
+  await executeTool('set_task_contract', contract([check()]), context);
+  const result = await verifyTask(context.conversationId, root, context.signal, undefined, context.runId);
+  assert.equal(result.passed, false); assert.match(result.results[0].detail, /did not return evidence/);
+});
+
+test('browser checks bind the proven new HTML sibling and cannot reuse stale bytes', async () => {
+  const { context, root } = setup();
+  const criterion = { kind: 'browser', target: 'index.html', assertion: 'visible', selector: 'canvas', description: 'Canvas is visible' };
+  await executeTool('set_task_contract', contract([criterion]), context);
+  const expected_hash = readWorkspaceFile('index.html', root).sha256;
+  writeFileSync(join(root, 'index.html'), '<!doctype html><p>External version, preserve</p>');
+  const outcome = await executeTool('write_file', { path: 'index.html', content: '<!doctype html><canvas></canvas>', expected_hash }, context);
+  assert.equal(outcome.result.versionCreated, true);
+  addMessage(context.conversationId, 'tool', JSON.stringify(outcome.result), { runId: context.runId, name: 'write_file', state: 'done' });
+  globalThis.__sparkChatVerifyHtml = async input => {
+    assert.equal(input.file, join(root, 'index-v2.html'));
+    return { passed: true, pagePassed: true, errors: [], assertions: input.assertions.map(assertion => ({ assertion, passed: true, matched: 1, detail: 'Visible', elements: [] })) };
+  };
+  const result = await verifyTask(context.conversationId, root, context.signal, undefined, context.runId);
+  assert.equal(result.passed, true); assert.equal(result.results[0].evidence.path, 'index-v2.html');
+  assert.equal(getAgentState(context.conversationId).contract.checks[0].target, 'index.html', 'immutable contract remains unchanged');
+  assert.equal(verificationIsCurrent(context.conversationId, root), true);
+  writeFileSync(join(root, 'index-v2.html'), '<!doctype html><p>Changed after proof</p>');
+  assert.equal(verificationIsCurrent(context.conversationId, root), false);
+});
+
+test('actual Windows slash/case aliases become one artifact and one independent check', { skip: process.platform !== 'win32' }, async () => {
+  const { context, root } = setup(); mkdirSync(join(root, 'images')); writeFileSync(join(root, 'images', 'data.json'), '{"ok":true}');
+  await executeTool('set_task_contract', contract([{ kind: 'file_exists', target: 'images/data.json', description: 'File exists' }]), context);
+  for (const path of ['images\\data.json', 'IMAGES/DATA.JSON']) addMessage(context.conversationId, 'tool', JSON.stringify({ path }), { name: 'write_file', state: 'done', runId: context.runId });
+  assert.equal(artifactPaths(context.conversationId, context.runId).length, 1);
+  const paths = prepareVerificationPlan(context.conversationId, root, context.runId).paths;
+  assert.equal(paths.length, 1);
+  assert.equal(artifactManifest(['images/data.json', 'images\\data.json', 'IMAGES/DATA.JSON'], root).length, 1);
+  assert.equal((await independentArtifactChecks(['images/data.json', 'images\\data.json'], root)).length, 1);
+  const verified = await verifyTask(context.conversationId, root, context.signal, undefined, context.runId);
+  assert.equal(verified.passed, true); assert.equal(verified.artifacts.length, 1);
+});
+
+test('animation requires new draws and changed framebuffer, not CSS changes or a replaced canvas', () => {
+  const assertion = { assertion: 'webgl_rendered', selector: '#scene', animated: true };
+  const frame = (extra = {}) => ({ matched: 1, observedAt: 500, elements: [{ visible: true, context: 'webgl', contextId: 1, draws: 5, drewPixels: true, sampledAt: 450, sample: { digest: 'a', nonzero: true }, ...extra }] });
+  const before = [frame()];
+  assert.equal(assessBrowserAssertions([assertion], before, [frame({ draws: 10, sampledAt: 900 })])[0].passed, false, 'more draws with the same framebuffer is not animation');
+  assert.equal(assessBrowserAssertions([assertion], before, [frame({ contextId: 2, draws: 10, sampledAt: 900, sample: { digest: 'b', nonzero: true } })])[0].passed, false);
+  assert.equal(assessBrowserAssertions([{ ...assertion, animated: false }], before, [frame({ drewPixels: false })])[0].passed, false, 'clearColor plus a clipped draw is not rendered geometry');
+  assert.equal(assessBrowserAssertions([assertion], before, [frame({ draws: 10, sampledAt: 900, sample: { digest: 'b', nonzero: true } })])[0].passed, true);
+});

@@ -18,8 +18,31 @@ import { withoutMemoryChanges } from "./runContext";
  * whose "newer than the snapshot" notes it would otherwise contradict.
  */
 /** told: run id → ids of the notes that run's block told as changed since this snapshot. */
-type HeadEntry = { documents: string; workspace: string; takenAt: number; identity: string; memory: string; notes: string[]; told?: Record<string, string[]> };
+type HeadEntry = { documents: string; workspace: string; takenAt: number; identity: string; memory: string; notes: string[]; told?: Record<string, string[]>;
+  memoryProjection?: { sha256: string; limit: number } };
 export type ConversationHead = { identity: string; memory: string; changes: string };
+
+/** Only historical notes/journal excerpts can be deferred. Identity, permissions and current user input stay whole. */
+export const DEFERRED_HEAD_MEMORY = "\n\nHistorical notes and journal excerpts are omitted from this prompt to fit the context window, not deleted.";
+const memoryHash = (memory: string) => createHash("sha256").update(memory).digest("hex");
+
+/** Match the exact bot/snapshot even when runChat still holds an earlier in-memory head. */
+export function projectedMemoryLimit(conversationId: string, botId: string, memory: string): number | undefined {
+  const entry = storedEntries(conversationId)[botId], projection = entry?.memoryProjection;
+  return entry?.memory === memory && projection?.sha256 === memoryHash(memory)
+    && Number.isFinite(projection.limit) && projection.limit > 0 ? projection.limit : undefined;
+}
+
+/** Commit only a projection actually used by context preparation. The original snapshot and source history remain. */
+export function saveMemoryProjection(conversationId: string, botId: string, memory: string, limit: number | null): void {
+  const entries = storedEntries(conversationId), entry = entries[botId];
+  if (!entry || entry.memory !== memory) return;
+  const next = { ...entry };
+  if (limit === null) delete next.memoryProjection;
+  else next.memoryProjection = { sha256: memoryHash(memory), limit };
+  entries[botId] = next;
+  save(conversationId, entries);
+}
 
 /** Above this the run block would repeat a large part of the snapshot, so the head is rebuilt instead. */
 export const MAX_MEMORY_CHANGE_CHARS = 3800;

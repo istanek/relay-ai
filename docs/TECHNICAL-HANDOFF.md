@@ -1,6 +1,24 @@
 # Technical handoff: Relay AI
 
-## Current development status — 20 October 2026
+## Jev evidence workflow — 23 October 2026
+
+Changes after the published 2.2.0 release were developed on
+`codex/jev-evidence-workflow` for synchronization into both repositories' `main`.
+Start with [current development status](DEVELOPMENT-STATUS-2026-10-23.md).
+Read [the evidence workflow](JEV-EVIDENCE-WORKFLOW.md)
+and [measurement boundaries](JEV-OUTCOME-MEASUREMENT.md). It adds bounded recovery
+from specific recorded review findings, real Chromium acceptance assertions and
+decision/outcome measurement. Dynamic model switching remains disabled pending
+representative evaluation. This source update does not create a new release.
+The older dated handoffs below describe their own snapshots.
+Executed checks and their limits are in [the validation record](JEV-EVIDENCE-VALIDATION-2026-10-22.md).
+The same-day follow-up adds visible coding/reviewer roles, folded Jev answer
+revisions and bounded WebGL probe work. Read the
+[incident and follow-up validation](RUNTIME-LAG-AND-JEV-REVISIONS-2026-10-23.md)
+before diagnosing the reported visualizer lag; the pointer movement remains
+unreproduced and its cause unconfirmed.
+
+## Historical development status — 20 October 2026
 
 Read [the current handoff](DEVELOPMENT-STATUS-2026-10-20.md) first. The user still
 reports losing Chrome sharing and the agent opening an unrelated earlier HTML
