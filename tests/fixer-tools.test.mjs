@@ -10,6 +10,8 @@ import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts"
 import { availableTools, executeTool } from "../lib/tools.ts";
 import { approveCodingAction, decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
 import { runChat } from "../lib/llm.ts";
+import { GET as getApprovals, POST as postApproval } from "../app/api/tool-approvals/route.ts";
+import { canStopAskingForApproval } from "../lib/toolApprovalPolicy.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -83,11 +85,35 @@ test("every repair command waits in Auto and a previous approval authorizes no l
   await assert.rejects(executeTool("run_command", { command, background: true }, context), /foreground/);
 });
 
+test("Fixer explains its per-command consent and rejects stop-asking without changing the global mode", async () => {
+  const { conv, entry, context } = active(setup("ask"));
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "ask" });
+  const action = executeTool("run_command", { command: process.platform === "win32" ? "Write-Output fixer-approved" : "printf fixer-approved" }, context);
+  const request = await pending(conv.id);
+  try {
+    assert.match(request.requiredReason ?? "", /computer access settings.*every.*Auto/);
+    assert.equal(canStopAskingForApproval(request), false);
+    const data = await (await getApprovals(new Request(`http://localhost/api/tool-approvals?conversationId=${conv.id}`))).json();
+    assert.equal(data.approvals[0].requiredReason, request.requiredReason, "The card receives the actual reason even without a command risk.");
+    const post = stopAsking => postApproval(new Request("http://localhost/api/tool-approvals", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: request.id, runId: entry.run.id, approved: true, stopAsking }) }));
+    const refused = await post(true);
+    assert.equal(refused.status, 409);
+    assert.match((await refused.json()).error, /individual approval/);
+    assert.equal(harnessSettings().approvalMode, "ask", "A misleading old card must not change approvals for other bots.");
+    assert.equal(pendingApprovals(conv.id)[0].id, request.id, "The user can still approve this exact action once.");
+    assert.equal((await post(false)).status, 200);
+    assert.match((await action).result.stdout, /fixer-approved/);
+  } finally { stopRun(entry.run.id); await action.catch(() => {}); }
+});
+
 test("runtime installation also waits in Auto and rejection installs nothing", async () => {
   const { temp, conv, entry, context } = active(setup("ask"));
   const action = executeTool("ensure_runtime", { runtime: "python" }, context);
   const rejected = assert.rejects(action, /Stopped|rejected/), request = await pending(conv.id);
   assert.equal(request.tool, "ensure_runtime"); assert.ok(request.args.plan);
+  assert.match(request.requiredReason, /installation.*Auto/);
+  assert.equal(canStopAskingForApproval(request), false);
   assert.equal(existsSync(join(temp.path, ".venv")), false);
   decideApproval(request.id, entry.run.id, false); await rejected;
   assert.equal(existsSync(join(temp.path, ".venv")), false);

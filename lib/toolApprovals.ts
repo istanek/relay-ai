@@ -2,7 +2,8 @@ import { randomUUID, createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { AsyncResource } from "node:async_hooks";
 import { db, getAgentState, getRun } from "./db";
-import { harnessSettings } from "./harnessSettings";
+import { harnessSettings, saveHarnessSettings } from "./harnessSettings";
+import { canStopAskingForApproval } from "./toolApprovalPolicy";
 import { pauseRunForApproval, stopRun } from "./runs";
 import type { ToolContext } from "./tools";
 import type { ScheduledTaskPreview, ToolApprovalRequest } from "./types";
@@ -98,9 +99,12 @@ export function pendingApprovals(conversationId: string) {
     (request.conversationId === conversationId || getRun(request.parentRunId ?? "")?.conversation_id === conversationId));
 }
 
-export function decideApproval(id: string, runId: string, approved: boolean) {
+export function decideApproval(id: string, runId: string, approved: boolean, stopAsking = false) {
   const entry = pending().get(id);
   if (!entry || entry.request.runId !== runId || getRun(runId)?.status !== "running") throw new Error("This approval request has expired or was already answered.");
+  if (stopAsking && (!approved || !canStopAskingForApproval(entry.request))) {
+    throw new Error("This action requires individual approval. Choose Approve once; Auto mode does not remove this requirement.");
+  }
   try {
     const currentBinding = approved ? entry.verify() : null;
     taskTransaction(db(), () => {
@@ -110,6 +114,9 @@ export function decideApproval(id: string, runId: string, approved: boolean) {
         .run(approved ? "consumed" : "denied", Date.now(), approved ? Date.now() : null, id);
       if (changed.changes !== 1) throw new Error("This approval was already consumed.");
       appendTaskEvent(db(), stored.task_id, runId, "approval_decided", { approvalId: id, approved, consumed: approved });
+      // The mode changes only with a valid decision, before the waiting action resumes. A stale or invalid card
+      // must not change approvals for other bots, and a failed save must not leave the action approved.
+      if (stopAsking) saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto" });
     });
   } catch (error) {
     expireApproval(id, error instanceof Error ? error.message : String(error));
@@ -237,7 +244,8 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   if (!context.runId) throw new Error("Ask for approval requires an active agent run; no action was executed.");
   const { signal, resume } = pauseRunForApproval(context.runId);
   const request: ToolApprovalRequest = { id: randomUUID(), runId: context.runId, conversationId: context.conversationId,
-    tool, workspace, args: structuredClone(checks.length ? { ...args, checks } : args), created: Date.now(), ...(risk ? { risk } : {}) };
+    tool, workspace, args: structuredClone(checks.length ? { ...args, checks } : args), created: Date.now(), ...(risk ? { risk } : {}),
+    ...(computerAccess ? { requiredReason: "This bot's computer access settings require approval for every repair command or installation, even in Auto mode." } : {}) };
   log("info", "approval.requested", { runId: context.runId, tool, mode: ask ? "ask" : "auto", risk: risk?.kind ?? null });
   const abortSignal = context.signal ? AbortSignal.any([context.signal, signal]) : signal;
   let unanswered: ReturnType<typeof setTimeout> | undefined;

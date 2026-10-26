@@ -8,6 +8,7 @@ import { beginRun, stopRun } from "../lib/runs.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
 import { executeTool } from "../lib/tools.ts";
 import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
+import { canStopAskingForApproval } from "../lib/toolApprovalPolicy.ts";
 import { GET, POST } from "../app/api/tool-approvals/route.ts";
 import { POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";
 import { withSettingsRevision } from "./settings-request.mjs";
@@ -54,6 +55,33 @@ test("Reject and Stop both cancel pending actions without side effects", async (
   decideApproval(approval.id, entry.run.id, false); await rejection;
   assert.equal(entry.controller.signal.aborted, true); assert.equal(pendingApprovals(conv.id).length, 0);
   assert.equal(existsSync(join(root, "unexpected")), false);
+});
+
+test("stop asking approves an ordinary write and the following action runs in Auto", { timeout: 10000 }, async () => {
+  const { root, entry, conv, context } = setup();
+  const action = executeTool("write_file", { path: "first.txt", content: "Approved" }, context);
+  const approval = await pending(conv.id);
+  assert.equal(canStopAskingForApproval(approval), true);
+  const response = await POST(request({ id: approval.id, runId: entry.run.id, approved: true, stopAsking: true }));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).approvalMode, "auto");
+  await action;
+  await executeTool("write_file", { path: "second.txt", content: "Auto" }, context);
+  assert.equal(readFileSync(join(root, "first.txt"), "utf8"), "Approved");
+  assert.equal(readFileSync(join(root, "second.txt"), "utf8"), "Auto");
+  assert.equal(pendingApprovals(conv.id).length, 0);
+});
+
+test("an invalidated write cannot change the global approval mode", async () => {
+  const { root, entry, conv, context } = setup();
+  const action = executeTool("write_file", { path: "changed.txt", content: "Proposed" }, context);
+  const rejection = assert.rejects(action, /Stopped|changed|expired/), approval = await pending(conv.id);
+  writeFileSync(join(root, "changed.txt"), "Changed independently");
+  const response = await POST(request({ id: approval.id, runId: entry.run.id, approved: true, stopAsking: true }));
+  assert.equal(response.status, 409);
+  await rejection;
+  assert.equal(harnessSettings().approvalMode, "ask");
+  assert.equal(readFileSync(join(root, "changed.txt"), "utf8"), "Changed independently");
 });
 
 test("Runtime setup approval shows the pinned download and blocks all installation side effects", async () => {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { createRequire } from "node:module";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
@@ -11,7 +12,8 @@ import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 // Actual settings, migration, tool dispatch and chat APIs; isolated profile and local model fixture.
 // The actual folder-picker endpoint and middleware are reached before mocking OS-dialog results.
 // The OS dialog itself is not visually exercised.
-// No live inference, arbitrary command or installation. Capture the application's own surface only.
+// No live inference, arbitrary command or installation. Two approved fixture commands only print markers.
+// Capture the application's own surface only.
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 for (const file of [".env", ".env.local", ".env.production", ".env.production.local"]) {
   assert.equal(existsSync(join(root, file)), false, `Run from an isolated source-only checkout without ${file}.`);
@@ -24,14 +26,28 @@ const output = join(root, "tests/.tmp/ui-fixer");
 for (const path of [workspace, grant, output]) mkdirSync(path, { recursive: true });
 writeFileSync(join(grant, "fixture.log"), "Fixture-only application log.\n");
 const answer = "Read-only diagnostics completed. No commands or installations were run.";
+const repairAnswer = "Both fixture commands were approved individually.";
+const fixtureCommand = index => process.platform === "win32" ? `Write-Output fixer-ui-${index}` : `printf fixer-ui-${index}`;
 const errors = [], providerErrors = [], calls = [], proof = { isolatedProfile: true, localModelFixture: true };
-let app, server, page, base, log = "", round = 0;
+let app, server, page, base, log = "", round = 0, phase = "diagnostics";
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const provider = await fakeProvider((body, response, _count, request) => {
   if (request.method === "GET") return response.end(JSON.stringify({ data: [{ id: "fixer-test-model" }] }));
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Computer diagnostics" }, finish_reason: "stop" }] }));
   try {
     assert.equal(body.model, "fixer-test-model");
+    if (phase === "repair") {
+      assert.ok(body.tools?.some(tool => tool.function.name === "run_command"));
+      assert.ok(!body.tools?.some(tool => tool.function.name === "write_file"));
+      if (round > 0) {
+        const result = JSON.parse(body.messages.findLast(message => message.role === "tool" && message.name === "run_command").content);
+        assert.equal(result.exitCode, 0);
+        assert.match(result.stdout, new RegExp(`fixer-ui-${round}`));
+      }
+      if (++round <= 2) return reply(response, { calls: [{ name: "run_command", args: { command: fixtureCommand(round) } }] });
+      assert.equal(round, 3);
+      return reply(response, { content: repairAnswer });
+    }
     assert.ok(body.tools?.some(tool => tool.function.name === "computer_info"));
     assert.ok(!body.tools?.some(tool => ["run_command", "ensure_runtime", "write_file", "edit_file", "mcp_call", "dispatch_coding_worker", "update_bot"].includes(tool.function.name)), "Read-only Fixer cannot discover mutation tools.");
     if (round++ === 0) {
@@ -76,8 +92,13 @@ const repair = () => settings().getByRole("checkbox", { name: "Allow repair comm
 const folder = () => settings().getByRole("textbox", { name: "Read-only folder 1", exact: true });
 const addFolder = () => settings().getByRole("button", { name: "Add folder", exact: true });
 const fixerTab = () => page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: "Fixer", exact: true });
+async function selectFixer() {
+  await page.getByRole("button", { name: "Your team", exact: true }).click();
+  await fixerTab().click();
+}
 async function openSettings() {
-  await page.getByRole("button", { name: "Configure Fixer", exact: true }).click(); await settings().waitFor();
+  await page.getByRole("button", { name: "Bot settings", exact: true }).click(); await settings().waitFor();
+  await settings().getByRole("tab", { name: "Tools & access", exact: true }).click();
   await repair().scrollIntoViewIfNeeded();
 }
 async function saveSettings() {
@@ -113,7 +134,7 @@ try {
   assert.deepEqual(initial.computerAccess, { commands: "disabled", readFolders: [] });
   proof.freshFixer = { presentOnce: true, readOnlyByDefault: true };
   delete env.ELECTRON_RUN_AS_NODE;
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")],
+  app = await _electron.launch({ executablePath: createRequire(import.meta.url)("electron"), args: [join(root, "scripts/ui-shell.cjs")],
     cwd: launchFolder(join(temp.path, "profile")), env: { ...env, SPARK_UI_URL: base, SPARK_UI_PROFILE: join(temp.path, "profile") } });
   page = await app.firstWindow(); page.setDefaultTimeout(15000); page.on("pageerror", error => errors.push(error.message));
   const pickerCalls = [];
@@ -134,7 +155,7 @@ try {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   }
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await fixerTab().click(); await openSettings();
+  await selectFixer(); await openSettings();
   const protection = settings().getByRole("checkbox", { name: "Computer troubleshooting access", exact: true });
   assert.equal(await protection.isChecked(), true); assert.equal(await protection.isDisabled(), true);
   assert.equal(await repair().isChecked(), false);
@@ -154,7 +175,7 @@ try {
     cancelledWithoutRow: true, errorWithoutMutation: true, fillsDraft: true, duplicateIgnored: true, noGrantBeforeSave: true };
   await repair().check(); await saveSettings();
   assert.deepEqual(await savedAccess(), { commands: "ask", readFolders: [realpathSync(grant)] });
-  await page.reload(); await fixerTab().click(); await openSettings();
+  await page.reload(); await selectFixer(); await openSettings();
   assert.equal(await repair().isChecked(), true); assert.equal(await folder().inputValue(), realpathSync(grant));
   proof.savedAccess = { repairSettingAndFolderPersistAfterReload: true, protectedModeCannotBeRemoved: true };
 
@@ -183,17 +204,37 @@ try {
   proof.controls = { plainRemoveX: appearance, folderRemoveAndAdd: true, browserFallback: true, repairSettingRevoked: true, darkLightAndNarrow: true };
 
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
   const textbox = page.getByRole("textbox", { name: "Message", exact: true }); await textbox.fill("Show this computer's architecture using read-only diagnostics. Do not install or change anything.");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByText(answer, { exact: true }).waitFor();
   await until(() => page.getByRole("button", { name: "Send message", exact: true }).isVisible(), "diagnostics run finishes");
-  assert.equal(await fixerTab().getAttribute("aria-pressed"), "true");
+  assert.equal(await page.getByRole("button", { name: "Choose bot: Fixer", exact: true }).count(), 1);
   assert.equal(await page.getByRole("dialog", { name: "Confirm task transfer", exact: true }).count(), 0);
   assert.deepEqual(calls, ["computer_info", "answer"]); assert.deepEqual(providerErrors, []); assert.deepEqual(errors, []);
   await capture("diagnostics-dark.png");
-  writeFileSync(join(output, "proof.json"), JSON.stringify({ ...proof, calls, errors, noCommandExecuted: true, noInstallation: true }, null, 2));
-  console.log("PASS: fresh Fixer, safe defaults, actual settings persistence/revocation, folder picker cancel/error/select/duplicate and browser fallback (OS results mocked), plain X dark/light/narrow and actual computer_info chat run with local model fixture. No commands or installations executed.");
+
+  await openSettings(); await repair().check(); await saveSettings();
+  assert.equal((await api("/api/tool-approvals")).approvalMode, "auto");
+  phase = "repair"; round = 0;
+  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  await textbox.fill("Run the two fixture commands, each printing its own marker. I will approve them individually.");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  const card = page.getByRole("region", { name: "Approval required", exact: true });
+  for (let index = 1; index <= 2; index++) {
+    await card.getByText(fixtureCommand(index), { exact: true }).waitFor();
+    assert.equal(await card.getByText("Approval required even in Auto mode", { exact: true }).count(), 1);
+    assert.match(await card.innerText(), /computer access settings.*every repair command or installation, even in Auto mode/);
+    assert.equal(await card.getByRole("button", { name: "Approve and stop asking", exact: true }).count(), 0);
+    if (index === 1) await capture("repair-approval.png");
+    await card.getByRole("button", { name: "Approve once", exact: true }).click();
+  }
+  await page.getByText(repairAnswer, { exact: true }).waitFor();
+  await until(() => page.getByRole("button", { name: "Send message", exact: true }).isVisible(), "repair fixture finishes");
+  assert.deepEqual(providerErrors, []); assert.deepEqual(errors, []);
+  proof.repairApprovals = { globalMode: "auto", commandsApprovedOnce: 2, reasonVisible: true, stopAskingAbsent: true };
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ ...proof, calls, errors, noInstallation: true }, null, 2));
+  console.log("PASS: fresh Fixer, settings and folder grants, read-only diagnostics, and two repair command cards in Auto with individual consent, a visible explanation and no ineffective stop-asking button. Only fixture commands printed markers; no installations.");
 } catch (error) {
   if (page && !page.isClosed()) { console.error((await page.locator("body").innerText()).slice(-7000)); await capture("failure.png").catch(() => {}); }
   throw error;

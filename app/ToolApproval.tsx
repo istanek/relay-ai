@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { ToolApprovalRequest } from "@/lib/types";
 import type { BrowserApprovalPreview } from "@/lib/browserTypes";
 import { STAGE_LABELS } from "@/lib/toolMetadata";
+import { canStopAskingForApproval } from "@/lib/toolApprovalPolicy";
 import BotAvatar from "./BotAvatar";
 
 export default function ToolApproval({ conversationId, runId }: { conversationId: string; runId: string }) {
@@ -41,9 +42,10 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
   const site = browser ? siteName(browser.site) : "";
   // "Stop asking me this" belongs where the question is asked. Not for a handoff, a schedule or a browser request:
   // those are consents to one action, not a standing mode. Not for a risky action either - that pauses in Auto mode
-  // as well, so turning the mode off would not stop it and the button would be a lie.
-  const canStopAsking = request.tool !== "control_shared_window" && !handoff && !schedule && !browser && !request.risk;
-  const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? "Allow this browser request?" : request.risk ? "Approval required even in Auto mode" : "Approval required";
+  // as well, so turning the mode off would not stop it and the button would be a lie. Computer repair bots also
+  // require individual consent; the server supplies that reason even for an ordinary command.
+  const canStopAsking = canStopAskingForApproval(request);
+  const title = handoff ? "Transfer this task?" : schedule ? (schedule.timing === "Once" ? "Schedule this task?" : "Schedule this recurring task?") : browser ? "Allow this browser request?" : request.risk || request.requiredReason ? "Approval required even in Auto mode" : "Approval required";
   const subtitle = handoff ? `${handoff.from.name} → ${handoff.to.name}` : schedule ? (schedule.requestedBy.id === schedule.bot.id ? `${schedule.bot.name}'s Tasks` : `${schedule.requestedBy.name} → ${schedule.bot.name}'s Tasks`) : browser ? `${STAGE_LABELS.browser} · external site` : STAGE_LABELS[request.tool] || request.tool;
   return <section className="sp-tool-approval" aria-label="Approval required">
     {/* Announced when it appears: a run waiting for you is not something to find by tabbing (audit 2026-10-21). */}
@@ -59,6 +61,7 @@ export default function ToolApproval({ conversationId, runId }: { conversationId
       {browser.text !== undefined && <details open key={request.id}><summary>Text typed</summary><div className="sp-approval-arguments"><pre>{browser.text}</pre></div></details>}
       <p>Nothing has been sent yet. {(browser.request.count ?? 1) > 1 ? "One answer covers all of them: declining cancels them and the agent continues without them." : "Declining cancels this request and the agent continues without it."} The browser has no accounts or saved sign-ins.</p></>
     : <><p>The agent is waiting. Review this action before it runs.</p>
+    {request.requiredReason && <p role="note"><strong>Why this pauses:</strong> {request.requiredReason}</p>}
     {request.risk && <p role="note"><strong>Why this pauses:</strong> {request.risk.reason} Matched <code>{request.risk.match}</code>.</p>}<small>Workspace: {request.workspace}</small>
     <details open key={request.id}><summary>Action details</summary><div className="sp-approval-arguments">
       {Object.entries(request.args).map(([key, value]) => <div key={key}><strong>{key.replaceAll("_", " ")}</strong><pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre></div>)}

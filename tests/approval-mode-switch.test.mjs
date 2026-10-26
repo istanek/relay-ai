@@ -9,14 +9,11 @@ import { POST } from "../app/api/tool-approvals/route.ts";
 afterEach(() => closeDb());
 const post = (body) => POST(new Request("http://localhost/api/tool-approvals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
 
-test("approving from the card can turn the pauses off, and a rejection never can", async () => {
-  // The question is asked on the card, so the answer "stop asking me this" is answerable there; Settings was the
-  // only place before, which is a different window from the one holding up the run.
+test("a stale approval or a rejection cannot turn the pauses off", async () => {
   saveHarnessSettings({ ...harnessSettings(), approvalMode: "ask" });
-  // No such pending approval: the mode still changes, because that is the part this request owns.
   const response = await post({ id: "missing", runId: "missing", approved: true, stopAsking: true });
-  assert.equal(harnessSettings().approvalMode, "auto");
-  assert.equal(response.status, 409, "the decision itself still fails on an unknown approval");
+  assert.equal(harnessSettings().approvalMode, "ask", "A failed approval must not silently change the global mode.");
+  assert.equal(response.status, 409);
 
   saveHarnessSettings({ ...harnessSettings(), approvalMode: "ask" });
   const rejected = await post({ id: "missing", runId: "missing", approved: false, stopAsking: true });

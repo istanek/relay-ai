@@ -152,6 +152,8 @@ export type CommandRisk = { kind: "process-termination" | "deletion-outside-work
 /** What the user confirms before a bot's schedule_task creates the task: the owner, the timing and the complete prompt. */
 export type ScheduledTaskPreview = { bot: BotIdentity; requestedBy: BotIdentity; name: string; prompt: string; timing: string; firstRun: number; model: string; endpoint: string };
 export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number; handoff?: { from: BotIdentity; to: BotIdentity; reason: string }; schedule?: ScheduledTaskPreview; risk?: CommandRisk;
+  /** A bot policy requiring individual consent even in Auto mode, independently of command risk. */
+  requiredReason?: string;
   /** A request the built-in browser holds for an external site (lib/browserTool.ts); declining it is an answer, not a stop. */
   browser?: BrowserApprovalPreview;
   /** Server-verified coding child relation, for displaying its approval in the responsible parent's chat. */

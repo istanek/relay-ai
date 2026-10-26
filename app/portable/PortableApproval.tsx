@@ -41,6 +41,7 @@ export default function PortableApproval({ conversationId, runId }: { conversati
     <div className="pf-approval-heading" role="alert"><span className="pf-eyebrow">WAITING FOR YOU</span><strong>Allow this action?</strong></div>
     <p><strong>{STAGE_LABELS[approval.tool] || "An action by the assistant"}</strong><span className="pf-note"> · one action only</span></p>
     <p className="pf-note">{APPROVAL_NOTES[approval.tool] ?? "Check the details below before allowing it."}</p>
+    {approval.requiredReason && <p className="pf-note">{approval.requiredReason}</p>}
     {approval.risk && <p className="pf-note">{approval.risk.reason}</p>}
     <dl><dt>Working folder</dt><dd>{approval.workspace}</dd><dt>Action</dt><dd><code>{approval.tool}</code></dd></dl>
     <div className="pf-approval-args">{Object.entries(approval.args).map(([name, value]) => <div key={name}><strong>{name.replaceAll("_", " ")}</strong><pre>{typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre></div>)}</div>

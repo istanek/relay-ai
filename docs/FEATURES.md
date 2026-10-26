@@ -70,7 +70,8 @@ a program works or that its version is compatible.
 
 Enable **Allow repair commands** to offer shell commands and managed Python/Node
 runtime setup. Every command or installation waits for confirmation, including in
-global Auto mode. Commands run with your normal Windows permissions and can reach
+global Auto mode. The approval card explains this and offers **Approve once**, without
+an ineffective **Approve and stop asking** option. Commands run with your normal OS permissions and can reach
 beyond those folders; the workspace is not an OS sandbox. No administrator access
 is granted automatically. Verify a repair with a separate approved diagnostic command.
 
@@ -486,10 +487,11 @@ commands and installs too. The card says why it paused. A scheduled task waits 1
 answer to such a card; unanswered, it stops without the action, so your other scheduled tasks are not
 held up.
 
-An approval card offers **Approve once**, **Approve and stop asking** and **Reject and stop**.
+An ordinary approval card offers **Approve once**, **Approve and stop asking** and **Reject and stop**.
+Actions requiring individual consent, including Fixer repair commands, do not offer **Approve and stop asking**.
 "Approve and stop asking" switches to Auto from the card itself, without opening settings and
 without interrupting the waiting run — **Approvals: auto** under the message box switches back to
-Ask. Switching to Auto with that button asks you to confirm first, because it applies to every bot,
+Ask. Switching to Auto with that button asks you to confirm first; bots with computer access still ask for each repair,
 and a switch that fails says so. Approving never
 happens by accident: rejecting never changes the mode, and a card you have not answered survives
 switching to another chat and back. It does not survive restarting the app, because the run it
