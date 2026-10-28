@@ -67,7 +67,7 @@ function prepare(f, { noModules = false } = {}) {
       APPDATA: join(f.temp.path, "unused-roaming"),
       // Isolate module discovery too: CI machines have large, unrelated module installations.
       PSModulePath: noModules ? join(f.temp.path, "no-modules") : join(dirname(powershell), "Modules") } });
-  if (result.error) throw result.error;
+  if (result.error) throw new Error(`${result.error.message}\nLauncher output:\n${result.stdout || ""}${result.stderr || ""}`, { cause: result.error });
   return { ...result, output: result.stdout + result.stderr };
 }
 function succeeded(result) { assert.equal(result.status, 0, result.output); }

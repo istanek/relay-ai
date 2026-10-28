@@ -1,5 +1,10 @@
 param([switch]$PrepareOnly, [string]$DestinationBase, [switch]$RegisterApp, [string]$ProgramsDirectory, [string]$RegistrySubKey)
 $ErrorActionPreference = 'Stop'
+# A fresh portable profile has no module discovery cache. These are the only
+# built-in modules the launcher needs; load their manifests directly.
+foreach ($moduleName in @('Microsoft.PowerShell.Management','Microsoft.PowerShell.Utility')) {
+    Import-Module ([IO.Path]::Combine($PSHOME,'Modules',$moduleName,($moduleName + '.psd1')))
+}
 Set-StrictMode -Version Latest
 # Windows PowerShell 5 hosts .NET Framework with legacy MAX_PATH defaults. These
 # switches affect this process only, before any launcher file I/O, and allow the

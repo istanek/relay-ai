@@ -17,7 +17,10 @@ jobs:
   verify:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      # Cold PowerShell/.NET startup competes for the Windows runner's two CPUs.
+      SPARK_TEST_CONCURRENCY: ${{ matrix.os == 'windows-2025' && '2' || '4' }}
     strategy:
       fail-fast: false
       matrix:
@@ -40,8 +43,6 @@ jobs:
         run: npm run typecheck
       - name: Lint
         run: npm run lint
-      - name: Test suite
-        run: npm test
       - name: Export reliability report
         if: ${{ !cancelled() }}
         run: npm run test:harness
@@ -60,3 +61,6 @@ jobs:
           path: tests/.tmp/agent-benchmark/
           if-no-files-found: warn
           retention-days: 7
+      - name: Test suite
+        if: ${{ !cancelled() }}
+        run: npm test

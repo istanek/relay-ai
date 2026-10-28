@@ -138,6 +138,12 @@ corresponding production defect was injected into the runtime.
 
 ## GitHub checks
 
+Reports are exported before the full test suite, so a slow native test cannot
+hide the benchmark's results. Windows runs two test files concurrently to reduce
+contention during cold PowerShell/.NET startup. Its command host and portable
+launcher explicitly load the required built-in PowerShell modules; test fixtures
+do not inherit unrelated module installations.
+
 `.github/workflows/verify.yml` runs type checking, lint, the full Node test suite
 and both scripted benchmark suites on macOS 15 and Windows Server 2025. It runs
 on pull requests, main-branch pushes and manual dispatch. Actions are pinned to

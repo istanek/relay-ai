@@ -63,13 +63,17 @@ test('a stalled Chrome query or attach ends the automatic connection attempt by 
 });
 
 test('a late timed-out tab lookup cannot attach or replace a newer connection', async t => {
-  const f = fixture(), gate = deferred();
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const f = fixture(), gate = deferred(), entered = deferred();
   t.after(async () => { gate.resolve(); await f.client.dispose(); });
-  f.gates.query = () => gate.promise;
-  await assert.rejects(f.client.connect(code), { code: 'pairing_timeout' });
+  f.gates.query = () => { entered.resolve(); return gate.promise; };
+  const expired = assert.rejects(f.client.connect(code), { code: 'pairing_timeout' });
+  await entered.promise;
+  t.mock.timers.tick(40);
+  await expired;
   f.gates.query = undefined;
   await f.client.connect(code, { allowAutomatic: true });
-  gate.resolve(); await delay(5);
+  gate.resolve(); await new Promise(resolve => setImmediate(resolve));
   assert.equal(f.client.status().state, 'connected');
   assert.equal(f.attachments.length, 1); assert.equal(f.detachments.length, 0);
   assert.equal(f.requests.filter(path => path === '/pair').length, 1);

@@ -127,6 +127,14 @@ public static class SparkCommandJob {
 
 const powershell = () => join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 const encoded = (script: string) => ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")];
+// A clean app profile has no PowerShell module analysis cache. Load the host's
+// own cmdlets by absolute manifest path rather than discovering installed modules.
+const hostModules = String.raw`
+$ErrorActionPreference='Stop'
+foreach ($name in @('Microsoft.PowerShell.Management','Microsoft.PowerShell.Utility')) {
+  Import-Module ([IO.Path]::Combine($PSHOME,'Modules',$name,($name+'.psd1')))
+}
+`;
 let hostPromise: Promise<string> | undefined;
 
 /** Compiled with the environment of the first command that needs it (lib/commandEnvironment.ts): it needs no key. */
@@ -136,7 +144,7 @@ function commandHost(env: NodeJS.ProcessEnv): Promise<string> {
     process.once("exit", () => { try { removeTreeSync(directory, { force: true }); } catch { /* A closing launcher may still hold its DLL. */ } });
     const source = join(directory, "Host.cs"), assembly = join(directory, "Host.dll");
     writeFileSync(source, HOST_SOURCE, { encoding: "utf8", mode: 0o600 });
-    const compiler = spawn(powershell(), encoded("$ErrorActionPreference='Stop'; Add-Type -Path $env:SPARK_JOB_SOURCE -OutputAssembly $env:SPARK_JOB_ASSEMBLY"), {
+    const compiler = spawn(powershell(), encoded(hostModules + "\nAdd-Type -Path $env:SPARK_JOB_SOURCE -OutputAssembly $env:SPARK_JOB_ASSEMBLY"), {
       windowsHide: true, stdio: ["ignore", "ignore", "pipe"],
       env: { ...env, SPARK_JOB_SOURCE: source, SPARK_JOB_ASSEMBLY: assembly },
     });
@@ -215,7 +223,7 @@ $json=ConvertTo-Json -InputObject $result -Compress
   // The user command is encoded as data, never evaluated by the launcher itself.
   const arguments_ = `"${powershell()}" ${encoded(command).join(" ")}`;
   return new Promise(done => {
-    const child = spawn(powershell(), encoded(bootstrap), {
+    const child = spawn(powershell(), encoded(hostModules + bootstrap), {
       cwd: root, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
       env: { ...env, SPARK_JOB_ASSEMBLY: assembly, SPARK_JOB_NONCE: nonce, SPARK_JOB_ARGUMENTS: arguments_, SPARK_JOB_TIMEOUT: String(timeoutMs) },
     });
