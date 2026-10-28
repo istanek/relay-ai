@@ -7,6 +7,8 @@ import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { db, getConversationDelegation } from "./db";
 import { publicAddress } from "./publicDownload";
 import { isContinuePrompt } from "./continuePrompt";
+import { setTimeout as delay } from "node:timers/promises";
+import { readRetryDelay, retryAfterMilliseconds, transientReadCode, TRANSIENT_READ_STATUSES, type ReadRetryNotice } from "./httpReadRetry";
 
 /**
  * fetch_page's network boundary (2026-10-21). Until then the plain fetch checked only the scheme, followed redirects
@@ -26,17 +28,33 @@ export const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
-export type PageResponse = { ok: boolean; status: number; url: string; contentType: string; body: string; truncated: boolean };
+export type PageResponse = { ok: boolean; status: number; url: string; contentType: string; body: string; truncated: boolean; retryAfterMs?: number };
 export type PageFetchOptions = {
   signal?: AbortSignal;
   headers?: Record<string, string>;
   /** A host the user named may be loopback or private: fetch_page asks lib/pageFetch.ts userNamedHost. */
   allowPrivate?: (host: string) => boolean;
+  retry?: boolean;
+  until?: number;
+  beforeAttempt?: () => void;
+  onRetry?: (notice: ReadRetryNotice) => void;
 };
 type Address = { address: string; family: number };
 
 /** A refusal of the address itself: an answer for the model, never a reason to try the page some other way. */
 export class PageAddressError extends Error {}
+
+/** A run/deadline refusal cannot be converted into a browser fallback. */
+export class PageAdmissionError extends Error {}
+export function assertPageReadAllowed(options: Pick<PageFetchOptions, "signal" | "until" | "beforeAttempt">): void {
+  options.signal?.throwIfAborted();
+  if (options.until !== undefined && Date.now() >= options.until) throw new PageAdmissionError("The page read reached the task's time limit.");
+  try { options.beforeAttempt?.(); }
+  catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    throw new PageAdmissionError(error instanceof Error ? error.message : "The task no longer permits reading this page.", { cause: error });
+  }
+}
 
 /** The host as a URL spells it, without IPv6 brackets or a trailing dot. */
 const bareHost = (url: URL) => url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
@@ -102,22 +120,58 @@ async function readBody(stream: Readable, limit: number, signal?: AbortSignal): 
  * body is capped. `ok`, `status`, `url` and `contentType` are those of the last hop.
  */
 export async function fetchPublicPage(target: URL, options: PageFetchOptions = {}): Promise<PageResponse> {
+  assertPageReadAllowed(options);
+  if (options.until !== undefined) {
+    const deadline = AbortSignal.timeout(Math.max(0, Math.ceil(options.until - Date.now())));
+    options = { ...options, signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline };
+  }
   let url = new URL(target);
   const headers = { "accept-encoding": "gzip, deflate, br", ...options.headers };
-  for (let hop = 0; ; hop++) {
+  let retries = 0;
+  const retry = async (reason: string, retryAfterMs?: number) => {
     options.signal?.throwIfAborted();
-    const addresses = await pageAddresses(url, options.allowPrivate);
-    const response = await request(url, addresses, headers, options.signal);
-    const status = response.statusCode ?? 0, location = response.headers.location;
-    if (REDIRECTS.has(status) && location) {
-      response.destroy();
-      if (hop >= MAX_REDIRECTS) throw new Error(`${url.hostname} redirected more than ${MAX_REDIRECTS} times.`);
-      url = new URL(location, url);
-      continue;
+    const waitMs = options.retry === false ? null : readRetryDelay(retries, retryAfterMs, options.until === undefined ? Infinity : options.until - Date.now());
+    if (waitMs === null) return false;
+    retries++;
+    try { options.onRetry?.({ retry: retries, delayMs: waitMs, reason }); } catch { /* Observers cannot change execution policy. */ }
+    options.signal?.throwIfAborted();
+    await delay(waitMs, undefined, { signal: options.signal });
+    options.signal?.throwIfAborted();
+    return options.until === undefined || Date.now() < options.until;
+  };
+  for (let hop = 0; ;) {
+    // Recheck durable cancellation and address permissions before every attempt.
+    assertPageReadAllowed(options);
+    let page: PageResponse;
+    try {
+      const addresses = await pageAddresses(url, options.allowPrivate);
+      assertPageReadAllowed(options);
+      const response = await request(url, addresses, headers, options.signal);
+      const status = response.statusCode ?? 0, location = response.headers.location;
+      if (REDIRECTS.has(status) && location) {
+        response.destroy();
+        if (hop++ >= MAX_REDIRECTS) throw new Error(`${url.hostname} redirected more than ${MAX_REDIRECTS} times.`);
+        url = new URL(location, url);
+        continue;
+      }
+      const retryAfterMs = retryAfterMilliseconds(response.headers["retry-after"]);
+      // The wait instruction is already complete in the headers. Do not let an
+      // endless/broken error body turn it into a transport error and browser retry.
+      let content: { body: Buffer; truncated: boolean };
+      if ((status === 429 || status === 503) && (retryAfterMs ?? 0) > 0) {
+        response.destroy(); content = { body: Buffer.alloc(0), truncated: false };
+      } else content = await readBody(decoded(response), MAX_PAGE_BYTES, options.signal);
+      const { body, truncated } = content;
+      page = { ok: status >= 200 && status < 300, status, url: url.toString(), contentType: String(response.headers["content-type"] ?? ""),
+        body: new TextDecoder().decode(body), truncated, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) };
+    } catch (error) {
+      options.signal?.throwIfAborted();
+      const code = transientReadCode(error);
+      if (code && await retry(code)) continue;
+      throw error;
     }
-    const { body, truncated } = await readBody(decoded(response), MAX_PAGE_BYTES, options.signal);
-    return { ok: status >= 200 && status < 300, status, url: url.toString(), contentType: String(response.headers["content-type"] ?? ""),
-      body: new TextDecoder().decode(body), truncated };
+    if (TRANSIENT_READ_STATUSES.has(page.status) && await retry("HTTP_" + page.status, page.retryAfterMs)) continue;
+    return page;
   }
 }
 

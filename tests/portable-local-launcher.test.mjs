@@ -64,7 +64,9 @@ function prepare(f, { noModules = false } = {}) {
   const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", ...args], { encoding: "utf8", windowsHide: true, timeout: 30000, maxBuffer: 1024 * 1024,
     env: { SystemRoot: process.env.SystemRoot, windir: process.env.windir, PATH: process.env.PATH,
       TEMP: f.temp.path, TMP: f.temp.path, LOCALAPPDATA: join(f.temp.path, "unused-appdata"),
-      APPDATA: join(f.temp.path, "unused-roaming"), ...(noModules ? { PSModulePath: join(f.temp.path, "no-modules") } : {}) } });
+      APPDATA: join(f.temp.path, "unused-roaming"),
+      // Isolate module discovery too: CI machines have large, unrelated module installations.
+      PSModulePath: noModules ? join(f.temp.path, "no-modules") : join(dirname(powershell), "Modules") } });
   if (result.error) throw result.error;
   return { ...result, output: result.stdout + result.stderr };
 }

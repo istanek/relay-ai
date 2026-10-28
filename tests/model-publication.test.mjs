@@ -1,6 +1,7 @@
 import test, { afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import fsPromises from "node:fs/promises";
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
@@ -88,6 +89,34 @@ test("non-transient model publication failures do not retry", async () => {
   const job = await s.start(), done = await settled(job.id);
   assert.equal(done.status, "failed"); assert.match(done.error, /EIO/); assert.equal(s.attempts(), 1);
   assert.equal(existsSync(done.destination), false);
+});
+
+for (const source of ["download", "import"]) test(`Stop waits for ${source} cleanup and its final journal before returning`, async () => {
+  const s = await setup(() => { throw busy("EIO"); });
+  let entered, release;
+  const cleaning = new Promise(resolve => { entered = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  const unlink = fsPromises.unlink;
+  mock.method(fsPromises, "unlink", async path => {
+    if (String(path).endsWith(".gguf")) { entered(); await gate; }
+    return unlink(path);
+  }); syncBuiltinESMExports();
+  let stopped;
+  try {
+    const file = join(s.root, "import.gguf"); writeFileSync(file, weight);
+    const job = source === "download" ? await s.start() : await importModelFiles([file], "Fixture");
+    await cleaning;
+    let returned = false;
+    stopped = stopModelDownloads().then(() => { returned = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(returned, false, "asynchronous cleanup must settle before Stop finishes");
+    assert.equal(listDownloads().find(row => row.id === job.id).status, "downloading");
+    release(); await stopped;
+    const record = JSON.parse(readFileSync(join(modelHome(), ".downloads", job.id + ".json"), "utf8"));
+    assert.equal(record.status, "cancelled");
+    assert.equal(existsSync(join(modelHome(), ".downloads", job.id, source === "download" ? "model.gguf" : basename(file))), false);
+    assert.deepEqual(readFileSync(file), weight, "the imported original is preserved");
+  } finally { release(); await stopped; }
 });
 
 test("Stop interrupts a publication retry before another rename", windows, async () => {

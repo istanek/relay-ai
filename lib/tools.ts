@@ -9,6 +9,9 @@ import { assertWritableArgument } from "./historicalArguments";
 import { botToolText } from "./botImage";
 import { handoffContext } from "./handoffContext";
 import { runToolOperation } from "./toolOperations";
+import { toolExecutionPolicy } from "./toolExecutionPolicy";
+import { assertRunMayAct } from "./runLifecycle";
+import { log } from "./log";
 import { trackedFileMutation } from "./fileChanges";
 import { assertHtmlRecoveryCurrent, createHtmlVersion, htmlEditRecovery, htmlVersionConflict, nextHtmlVersion } from "./htmlFileVersions";
 import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand } from "./backgroundCommands";
@@ -19,7 +22,7 @@ import { acknowledgeArtifactScope, declareRunArtifacts, declaredArtifactPaths, n
 import { notStarted } from "./failures";
 import type { BotProfile, BotHandoff } from "./botTypes";
 import { RECALL_PAGE_BYTES, recall, recallImage, splitHandle } from "./observations";
-import { getAgentState, getRun, listAttachments, listMessages, listObservations, saveContract, savePlan, saveVerification } from "./db";
+import { db, getAgentState, getRun, listAttachments, listMessages, listObservations, saveContract, savePlan, saveVerification } from "./db";
 import { agentSearch, fetchPage } from "./search";
 import { userNamedHost } from "./pageFetch";
 import { editWorkspaceFile, editWorkspaceLines, listWorkspace, readWorkspaceFile, runWorkspaceCommand, searchWorkspace, workspaceRoot, writeWorkspaceFile } from "./workspace";
@@ -77,7 +80,7 @@ const path = str("Path relative to the working folder.");
 const outputs: Schema = { type: "array", maxItems: 32, items: { type: "string", minLength: 1, maxLength: 512 }, description: "Relative deliverables to verify/deliver; [] = none." };
 // Generic MCP calls can mutate the same files as built-in tools. Their outcome
 // must never reuse acceptance results obtained before that action.
-const workspaceActions = new Set(["write_file", "edit_file", "generate_image", "run_command", "mcp_call", "control_shared_window"]);
+const invalidatesVerification = (name: string) => toolExecutionPolicy(name).invalidatesVerification;
 const followUp = { verify_command: str("Optional independent build/test command to run after this mutation, without another model round trip."), verify_timeout_seconds: integer("Verification timeout; default 120 seconds.", 1, 600) };
 // These five lists have self-describing names. Repeated item prose needlessly taxes every small-context request.
 const contractList: Schema = { type: "array", maxItems: 12, items: { type: "string", minLength: 1, maxLength: 300 } };
@@ -398,7 +401,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   const root = context.workspace ?? workspaceRoot();
   const declaredOutputs = ["run_command", "mcp_call"].includes(name) ? declaredArtifactPaths(args.outputs, root) : [];
   if (declaredOutputs.length && args.background === true) throw notStarted(new Error("Declared file outputs require a foreground command so completion and verification can observe their final bytes."));
-  if (parentCoding && workspaceActions.has(name)) {
+  if (parentCoding && invalidatesVerification(name)) {
     // Image/brand preparation is part of the same coding task. Do not freeze a
     // contract that would make its later worker impossible to start. This runs
     // before approval, writer reservation, task freeze or any external effect.
@@ -489,7 +492,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   const admit = () => {
     const current = assertComputerToolAccess(name, context);
     if (JSON.stringify(computerAccess) !== JSON.stringify(current)) throw notStarted(new Error("Computer access changed during this action. Start a new task with the current permissions."));
-    if (workspaceActions.has(name)) {
+    if (invalidatesVerification(name)) {
       if (context.runId) markTaskAction(context.runId);
       saveVerification(context.conversationId, null);
     }
@@ -536,7 +539,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       if (context.runId) assertTaskContractMutable(context.runId);
       // Durable runs track actual action entry. A rejected preflight tool row
       // alone cannot freeze them; retain the conservative fallback for legacy runs.
-      const acted = !taskContext(context.runId) && listMessages(context.conversationId).some(row => row.run_id === context.runId && row.role === "tool" && workspaceActions.has(row.name));
+      const acted = !taskContext(context.runId) && listMessages(context.conversationId).some(row => row.run_id === context.runId && row.role === "tool" && invalidatesVerification(row.name));
       if (acted) throw new Error("The task contract is frozen after action execution. Keep the original acceptance checks; ask the user to change the task if they are wrong.");
       const contract: TaskContract = { ...(args as unknown as Omit<TaskContract, "proposedBy" | "runId">), proposedBy: "agent", runId: context.runId ?? "" };
       for (const check of contract.checks) if (check.kind === "command" && check.expected === "") delete check.expected;
@@ -573,7 +576,15 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     }
     case "fetch_page": {
       // Loopback and private hosts only when the user's own message names them (lib/pageFetch.ts).
-      const page = await fetchPage(args.url as string, context.signal, { allowPrivate: host => userNamedHost(context.conversationId, host) });
+      const page = await fetchPage(args.url as string, context.signal, {
+        allowPrivate: host => userNamedHost(context.conversationId, host),
+        retry: toolExecutionPolicy(name).retryScope === "plain-http-get", until: context.waitUntil,
+        beforeAttempt: () => { if (context.runId) assertRunMayAct(db(), context.runId); },
+        onRetry: retry => {
+          log("info", "tool.read_retry", { runId: context.runId, tool: name, ...retry });
+          context.progress?.("Reading the page again after a temporary connection or server problem.");
+        },
+      });
       // While the user's own tab or window is this turn's page, a fetched copy must not pass for it.
       const separate = hasSelectedBrowserTarget(context.conversationId, context.bot?.id);
       return { result: separate ? { note: SEPARATE_COPY_NOTE, ...page } : page, detail: `${page.title.slice(0, 60)} - ${Buffer.byteLength(page.text)} bytes` };
@@ -809,7 +820,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   };
   const performAndRecord = async () => {
     // Calls without a run have no durable operation transaction; preserve their local invalidation.
-    if (!context.runId && workspaceActions.has(name)) admit();
+    if (!context.runId && invalidatesVerification(name)) admit();
     const outcome = await perform();
     const value = outcome.result as { path?: unknown; verified?: unknown; pictures?: { path?: unknown }[] } | null;
     const returned = ["write_file", "edit_file", "generate_image", "browser"].includes(name) && value?.verified === true && typeof value.path === "string" ? [value.path] : [];

@@ -2,6 +2,34 @@
 
 Updated for 1.0.3, 2026-09-21.
 
+## Harness reliability improvements (2026-10-28)
+
+`fetch_page` can recover from a temporary HTTP failure without spending another
+model round. Its plain HTTP GET transport makes at most two extra attempts across
+the complete redirect chain, for HTTP 429/502/503/504 or selected connection/DNS
+errors. It waits 250 ms, then 750 ms, honors a longer `Retry-After` up to two seconds,
+and declines automatic retry when the server asks for more time or the task has
+too little time left. Stop cancels the request and waiting. Every attempt rechecks
+the run's admission and the destination's address permissions. A requested wait
+on a final 429/503 is not bypassed through browser rendering.
+
+This is transport recovery within one tool call. Browser rendering can execute
+page scripts and is not automatically replayed. Writes, commands, image generation,
+verification commands and MCP calls receive no new automatic retry. Existing
+approvals and unknown-outcome operation locks still apply. Server-owned metadata
+in `lib/toolExecutionPolicy.ts` centralizes workspace operation tracking and
+verification invalidation; a new/unclassified tool defaults to conservative
+tracking and no retry. This metadata does not grant permissions.
+
+Model download/import cancellation now keeps the operation active until its
+asynchronous file cleanup finishes, before publishing the terminal status and
+final journal. The existing shutdown wait remains bounded to five seconds.
+
+See [the benchmark guide](AGENT-BENCHMARK.md) for eight scripted lifecycle
+scenarios, failure traces and the macOS/Windows CI checks. These exercise real
+application control flow with disposable workspaces and fake model responses;
+they do not measure real-model quality or replace desktop installation tests.
+
 ## Bots and collaboration
 
 The bot row above the chat switches between independent conversation lists.

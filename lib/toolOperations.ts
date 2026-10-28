@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { sep } from "node:path";
 import { BACKGROUND_OPERATION, db, getConversation, getRun } from "./db";
 import { ActionNotStarted, NO_ACCEPTANCE_CHECKS } from "./failures";
+import { toolExecutionPolicy } from "./toolExecutionPolicy";
 import { imageGenerationFailure } from "./imageGenerationError";
 import { boundedNumber } from "./limits";
 import { log } from "./log";
@@ -214,13 +215,11 @@ export function settleOperation(id: string, unknown: boolean, detail: string) {
   schema().prepare("UPDATE tool_operations SET state=?,ended=?,detail=? WHERE id=? AND state='executing'").run(unknown ? "outcome_unknown" : "completed", Date.now(), detail, id);
 }
 
-const actions = new Set(["write_file", "edit_file", "generate_image", "run_command", "mcp_call", "ensure_runtime", "install_skill", "install_mcp_server", "verify_task"]);
-
 /** `holdOperation`: the action keeps running after this call returns (a background process). Its operation stays
  * executing, so the run keeps the writer and an identical action is not replayed, until settleOperation. */
 export async function runToolOperation<T extends { result: unknown; holdOperation?: (id: string) => void }>(name: string, args: Record<string, unknown>, runId: string | undefined, root: string, perform: () => Promise<T>,
   wait: { signal?: AbortSignal; progress?: (detail: string) => void; until?: number; admit?: () => void } = {}): Promise<T> {
-  if (!actions.has(name) || !runId) return perform();
+  if (!toolExecutionPolicy(name).tracksWorkspaceOperation || !runId) return perform();
   const store = schema(), id = randomUUID();
   // Arguments can contain private data: persist a fingerprint, never a second raw copy.
   const inputHash = createHash("sha256").update(JSON.stringify({ name, args })).digest("hex");

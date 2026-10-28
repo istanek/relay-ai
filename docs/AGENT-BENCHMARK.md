@@ -33,7 +33,7 @@ latency or cost. A regression test also supplies wrong artifacts and a false
 completion claim to prove that independent grading rejects them.
 
 Results go to `tests/.tmp/agent-benchmark/results.json`, `report.md` and `junit.xml`; `--out`
-selects another directory. Reusing a directory replaces those two reports. Each
+selects another directory. Reusing a directory replaces those three reports. Each
 report records the Git revision, dirty-tree flag, fixture hash, mode, model and
 limits. Archive reports under different output directories for comparisons.
 

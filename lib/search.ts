@@ -8,7 +8,7 @@
 
 import { createHash } from "node:crypto";
 import { combinedSignal } from "./limits";
-import { fetchPublicPage, MAX_PAGE_BYTES, PageAddressError, type PageResponse } from "./pageFetch";
+import { fetchPublicPage, MAX_PAGE_BYTES, PageAddressError, PageAdmissionError, assertPageReadAllowed, type PageResponse, type PageFetchOptions } from "./pageFetch";
 import { sourcePageIssue, type SourcePageIssue } from "./sourcePageQuality";
 
 export type SearchResult = {
@@ -351,7 +351,7 @@ const THIN_TEXT_CHARS = 600;
  * the browser only comes out when the answer looks like a bot wall or like
  * markup that has not been run.
  */
-export async function fetchPage(target: string, signal?: AbortSignal, options: { allowPrivate?: (host: string) => boolean } = {}): Promise<{
+export async function fetchPage(target: string, signal?: AbortSignal, options: Omit<PageFetchOptions, "signal" | "headers"> = {}): Promise<{
   title: string;
   text: string;
   url: string;
@@ -360,6 +360,8 @@ export async function fetchPage(target: string, signal?: AbortSignal, options: {
 }> {
   const url = new URL(target);
   if (!/^https?:$/.test(url.protocol)) throw new Error("Only http and https URLs can be fetched.");
+  const checkAdmission = () => assertPageReadAllowed({ ...options, signal });
+  checkAdmission();
 
   let response: PageResponse | null = null;
   let body = "";
@@ -371,19 +373,25 @@ export async function fetchPage(target: string, signal?: AbortSignal, options: {
   try {
     // Public addresses only, each hop checked and pinned, the body capped (lib/pageFetch.ts).
     response = await fetchPublicPage(url, {
+      ...options,
       headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml,text/plain" },
       allowPrivate: host => (privateHost = Boolean(options.allowPrivate?.(host))),
       signal: combinedSignal(signal, TIMEOUT_MS),
     });
     body = response.body;
   } catch (error) {
-    signal?.throwIfAborted();
+    checkAdmission();
     // A refused address is the answer: the browser fallback must not go there instead.
-    if (error instanceof PageAddressError) throw error;
+    if (error instanceof PageAddressError || error instanceof PageAdmissionError || (error instanceof Error && error.name === "AbortError")) throw error;
     failure = error instanceof Error ? error.message : String(error);
   }
+  checkAdmission();
 
   const type = response?.contentType ?? "";
+  // A busy server's explicit wait must not be bypassed through the browser.
+  if (response && !response.ok && (response.status === 429 || response.status === 503) && (response.retryAfterMs ?? 0) > 0) {
+    throw new Error(`${url.hostname} returned ${response.status} and requested a later retry. No browser fallback was started.`);
+  }
   const truncated = response?.truncated ? { truncated: true } : {};
 
   if (response?.ok && !/html/i.test(type)) {
@@ -402,8 +410,11 @@ export async function fetchPage(target: string, signal?: AbortSignal, options: {
   const blocked = !response?.ok || !!plainIssue;
 
   if ((blocked || thin) && renderHook() && !privateHost) {
+    checkAdmission();
     try {
-      const rendered = await renderHook()!(url.toString(), 20000, signal);
+      const timeoutMs = Math.min(20000, options.until === undefined ? Infinity : Math.max(1, Math.ceil(options.until - Date.now())));
+      const rendered = await renderHook()!(url.toString(), timeoutMs, combinedSignal(signal, timeoutMs));
+      checkAdmission();
       // The window cuts its markup at the same size (electron/page-renderer.js); this holds for any other hook too.
       const cut = rendered.truncated || rendered.html.length > MAX_PAGE_BYTES, html = rendered.html.slice(0, MAX_PAGE_BYTES);
       const renderedPage = { title: titleOf(html, url.hostname), text: htmlToText(html), url: rendered.url, rendered: true, ...(cut ? { truncated: true } : {}) };
@@ -412,7 +423,8 @@ export async function fetchPage(target: string, signal?: AbortSignal, options: {
       // recovery may be shorter than the original interstitial and remains usable.
       if (!renderedIssue && renderedPage.text && (renderedPage.text.length > text.length || plainIssue)) return renderedPage;
     } catch (error) {
-      signal?.throwIfAborted();
+      checkAdmission();
+      if (error instanceof PageAdmissionError || (error instanceof Error && error.name === "AbortError")) throw error;
       // Fall through to whatever plain HTTP managed.
       failure ||= error instanceof Error ? error.message : String(error);
     }

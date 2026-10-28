@@ -231,9 +231,11 @@ async function downloadFiles(job: DownloadJob & { controller: AbortController },
     mkdirSync(modelPathInside(modelHome(), dirname(job.destination)), { recursive: true });
     await publishModelDirectory(stage, job.destination, job.controller.signal); job.status = "completed";
   } catch (error) {
-    job.status = job.controller.signal.aborted ? "cancelled" : "failed"; job.error = job.status === "cancelled" ? "Download cancelled." : (error as Error).message;
     // Remove only files owned by this download; no recursive delete of user folders.
     for (const file of selected) { try { await unlink(modelPathInside(modelHome(), modelPathInside(stage, file.path))); } catch { /* absent or unsafe */ } }
+    // Stop waits on this state. Publish it only after async cleanup, so shutdown/profile
+    // teardown cannot race a late journal write (especially with Windows file locks).
+    job.status = job.controller.signal.aborted ? "cancelled" : "failed"; job.error = job.status === "cancelled" ? "Download cancelled." : (error as Error).message;
   } finally { try { journal(job); } catch { /* A changed library path must not trigger an unhandled rejection. */ } }
 }
 export async function startModelDownload(repo: string, revision: string, format: ModelFormat, file?: string, options: { runtime?: string; autoSetup?: boolean; acknowledgeRisk?: boolean } = {}) {
@@ -345,7 +347,10 @@ export async function importModelFiles(files: string[], label: string, server?: 
       writeFileSync(modelPathInside(modelHome(), join(stage, "spark-model.json")), JSON.stringify({ importedFrom: files, server }));
       job.controller.signal.throwIfAborted(); mkdirSync(modelPathInside(modelHome(), dirname(destination)), { recursive: true });
       await publishModelDirectory(stage, destination, job.controller.signal); job.status = "completed";
-    } catch (error) { job.status = job.controller.signal.aborted ? "cancelled" : "failed"; job.error = (error as Error).message; for (const file of files) { try { await unlink(modelPathInside(modelHome(), modelPathInside(stage, basename(file)))); } catch { /* absent or unsafe */ } } }
+    } catch (error) {
+      for (const file of files) { try { await unlink(modelPathInside(modelHome(), modelPathInside(stage, basename(file)))); } catch { /* absent or unsafe */ } }
+      job.status = job.controller.signal.aborted ? "cancelled" : "failed"; job.error = (error as Error).message;
+    }
     finally { try { journal(job); } catch { /* Keep in-memory failure when the journal path changed. */ } }
   })();
   const { controller: _controller, ...record } = job; return record;
