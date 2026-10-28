@@ -13,6 +13,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.checkjs.json",
     "test": "node scripts/test.mjs",
+    "test:harness": "node scripts/agent-benchmark.mjs --suite reliability --mock",
     "test:ui": "node scripts/ui-checks.mjs",
     "app": "npm run build && electron .",
     "app:dev": "node scripts/dev-app.mjs",

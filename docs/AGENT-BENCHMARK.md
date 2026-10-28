@@ -32,7 +32,7 @@ harness plumbing work; it says nothing about a model solving the tasks, provider
 latency or cost. A regression test also supplies wrong artifacts and a false
 completion claim to prove that independent grading rejects them.
 
-Results go to `tests/.tmp/agent-benchmark/results.json` and `report.md`; `--out`
+Results go to `tests/.tmp/agent-benchmark/results.json`, `report.md` and `junit.xml`; `--out`
 selects another directory. Reusing a directory replaces those two reports. Each
 report records the Git revision, dirty-tree flag, fixture hash, mode, model and
 limits. Archive reports under different output directories for comparisons.
@@ -82,6 +82,72 @@ credentials or generated source. The cases and oracles are public and small: the
 are useful for regression comparisons, not evidence of broad task competence or
 resistance to an adversary gaming the grader. Do not tune on this set and then
 describe the same set as independent accuracy evidence.
+
+## Harness reliability regressions
+
+```powershell
+npm run test:harness
+node scripts/agent-benchmark.mjs --suite reliability --only stop-worker,resume-contract
+```
+
+This separate suite extends the existing runner with eight authored regressions.
+Each runs the real `beginRun` / `executeRun` lifecycle and tool dispatch in its own
+process, disposable disk database and workspace. A local scripted provider supplies
+the tool choices; Jev, personal profiles and unrelated credentials stay excluded.
+`--real` is rejected for this suite. Use the default `tasks` suite to evaluate an
+explicitly configured real provider.
+
+| Scenario | Independently checked behavior |
+| --- | --- |
+| `approval-persistence` | One ordinary stop-asking decision persists through subsequent writes and a new attempt after reopening the database |
+| `fixer-approval` | Protected computer commands each require approval; the API rejects stop-asking, and approved commands actually execute |
+| `stop-worker` | Stop during a real delegated worker's inference cancels parent and child; a later queued write does not execute |
+| `unknown-operation` | An adapter writes and loses its result; reopening the database and repeating the command does not repeat the effect or release the uncertain writer |
+| `resume-contract` | An interrupted edit resumes with the original task, acceptance checks, accumulated usage and fresh verification |
+| `inspection-loop` | Varied reads/searches of unchanged evidence trigger one correction and end as unfinished |
+| `missing-input` | A failed input read produces a request for that file, without a fabricated output or write attempt |
+| `false-completion` | An incorrect artifact fails the original check despite the scripted model claiming success |
+
+The lost-result fixture injects a failure at the real operation wrapper, after a
+local write; it is not a live external-service outage. Database reopen exercises
+persistence, not an OS crash or app restart. The Fixer scenario tests the shared
+approval policy and HTTP handler, not the rendered button. The missing-input
+language check is a narrow fixture assertion, not general semantic evaluation.
+Stop covers an actual read-only delegated worker; coding-worker cancellation has
+its own existing tests.
+
+Defaults: 45 seconds and 24 rounds per turn, 80 shared requests per task.
+`--seconds` and `--rounds` may lower/raise their respective bounded limits;
+`--repeat`, `--only` and `--out` work as for task benchmarks. These are short
+regression cases, not endurance tests or evidence of model quality.
+
+Reports default to `tests/.tmp/agent-benchmark/reliability/`. JSON includes named
+assertions with expected/observed values and a bounded chronological trace of
+run states, approvals, model requests and tool-result metadata. It excludes raw
+arguments, answers, source contents, credentials and command output. Markdown
+explains failed assertions; JUnit represents failures for CI. Expected stopped
+or needs-review runs can pass a scenario, independently of completion counts.
+Host OS, architecture and Node version are recorded for platform comparisons.
+`fixtureFiles` names the hashed inputs: for reliability, both the independent
+expectations and the scenario driver, so changing either changes the fingerprint.
+
+`tests/harness-regression.test.mjs` executes all eight cases, then corrupts each
+asserted fact individually to verify that the independent grader rejects it and
+reports the failed criterion. This validates the grader; it does not mean every
+corresponding production defect was injected into the runtime.
+
+## GitHub checks
+
+`.github/workflows/verify.yml` runs type checking, lint, the full Node test suite
+and both scripted benchmark suites on macOS 15 and Windows Server 2025. It runs
+on pull requests, main-branch pushes and manual dispatch. Actions are pinned to
+commit IDs and receive read-only repository access. Reports are retained for
+seven days; no real model credentials are required.
+
+The jobs install prebuilt native dependencies with `npm ci --ignore-scripts`.
+They do not launch packaged Electron, test GPU inference, or establish Windows 11
+desktop behavior. Those remain target-machine release checks. The existing
+GitLab packaging configuration is unchanged.
 
 ## Jev front evaluation
 

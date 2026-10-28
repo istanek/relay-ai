@@ -16,7 +16,7 @@ export function benchmarkEnvironment(source, profile, config) {
 }
 
 export function benchmarkConfig(args, env) {
-  const switches = new Set(["--mock", "--real"]), options = new Set(["--seconds", "--rounds", "--repeat", "--only", "--out"]);
+  const switches = new Set(["--mock", "--real"]), options = new Set(["--seconds", "--rounds", "--repeat", "--only", "--out", "--suite"]);
   for (let index = 0; index < args.length; index++) {
     if (switches.has(args[index])) continue;
     if (options.has(args[index])) { index++; continue; }
@@ -26,7 +26,11 @@ export function benchmarkConfig(args, env) {
   const mode = args.includes("--real") ? "real" : "mock";
   if (mode === "real" && args.includes("--mock")) throw new Error("Choose --mock or --real.");
   const integer = (name, fallback, min, max) => { const n = Number(value(name, fallback)); if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} must be ${min}..${max}.`); return n; };
-  const config = { mode, seconds: integer("--seconds", "90", 10, 300), rounds: integer("--rounds", "12", 2, 24), repeat: integer("--repeat", "1", 1, 5),
+  const suite = value("--suite", "tasks");
+  if (!["tasks", "reliability"].includes(suite)) throw new Error("Choose --suite tasks or reliability.");
+  if (suite === "reliability" && mode !== "mock") throw new Error("Reliability fixtures require --mock; use --suite tasks --real to measure a provider.");
+  const config = { mode, suite, seconds: integer("--seconds", suite === "reliability" ? "45" : "90", 10, 300),
+    rounds: integer("--rounds", suite === "reliability" ? "24" : "12", 2, 24), repeat: integer("--repeat", "1", 1, 5),
     only: value("--only", "").split(",").filter(Boolean), out: value("--out", ""), type: "openai", model: "scripted-benchmark", url: "http://127.0.0.1:9/v1", key: "" };
   if (mode === "real") {
     if (!env.SPARK_BENCHMARK_URL || !env.SPARK_BENCHMARK_MODEL) throw new Error("--real requires SPARK_BENCHMARK_URL and SPARK_BENCHMARK_MODEL; installed settings are never read.");
