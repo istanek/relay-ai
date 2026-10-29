@@ -1538,8 +1538,10 @@ export default function Home() {
     <ResizableChatLayout>
       <header className="sp-topbar">
         <BotMenu bots={bots} active={activeBot} open={teamOpen} onOpen={setTeamOpen} disabled={botSaving || routingBusy || (running && !runId)} onSelect={selectBot} onConfigure={setBotEditor} onCreate={() => setBotEditor("new")} status={botStatus} />
+        <div className="sp-header-context">
         <h1 className="sp-page-title">{tasksOpen ? "Tasks" : agentSettingsOpen ? "Settings" : conversations.find(item => item.id === activeId)?.title || "New chat"}</h1>
         <TeamActivity conversations={conversations} bots={bots} currentConversation={!agentSettingsOpen && !tasksOpen && !botEditor && !conversationLoading && openedConversation?.id === activeId ? activeId : null} visibleConversation={!agentSettingsOpen && !tasksOpen && !botEditor && !conversationLoading && !running && openedConversation?.id === activeId ? activeId : null} disabled={botSaving || routingBusy || (running && !runId)} onOpen={async id => { const opened = await openConversation(id); if (opened) setTasksOpen(false); return opened; }} />
+        </div>
         <div className="sp-header-actions">
         {!agentSettingsOpen && !tasksOpen && running && browserRun && browserTargetForRun(browserRun, activeId, runId) && reviewTarget?.kind !== "browser"
           && <BrowserViewButton onOpen={() => openReview(browserRun)} />}

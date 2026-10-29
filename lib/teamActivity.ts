@@ -25,6 +25,17 @@ export function taskActivity(chat: Conversation): { kind: ActivityKind; label: s
     default: return null;
   }
 }
+/** One task-level label; a finished worker/review never implies the parent task has finished. */
+export function taskActivitySummary(chat: Conversation): { kind: ActivityKind; label: string } | null {
+  const state = taskActivity(chat);
+  if (state?.kind !== "working" || !chat.codingActivity) return state;
+  const { worker, reviewer } = chat.codingActivity;
+  if (reviewer.phase === "reviewing") return { kind: "working", label: "Reviewing" };
+  if (worker.phase === "coding") return { kind: "working", label: "Coding" };
+  if (reviewer.phase === "planning") return { kind: "working", label: "Planning" };
+  if (worker.phase === "completed" && reviewer.phase === "completed") return { kind: "working", label: "Finishing" };
+  return state;
+}
 export function unreadActivity(chat: Conversation, read: ActivityReadState): boolean {
   if (chat.running || chat.awaitingApproval) return true;
   return !!taskActivity(chat) && (chat.lastRunEnded ?? 0) >= read.since && read.seen[chat.id] !== activityToken(chat);

@@ -124,8 +124,8 @@ try {
   };
   await message.waitFor();
   const titleCentered = async () => {
-    const header = await page.locator('.sp-topbar').boundingBox(), title = await page.locator('.sp-page-title').boundingBox();
-    assert.ok(Math.abs(header.x + header.width / 2 - title.x - title.width / 2) < 2, 'Chat title is centered in the header');
+    const header = await page.locator('.sp-topbar').boundingBox(), title = await page.locator('.sp-header-context').boundingBox();
+    assert.ok(Math.abs(header.x + header.width / 2 - title.x - title.width / 2) < 2, 'Chat title and activity are centered together in the header');
   };
   await titleCentered();
   await openTeam();

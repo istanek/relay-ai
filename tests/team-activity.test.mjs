@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activityToken, readActivityState, taskActivity, unreadActivity } from "../lib/teamActivity.ts";
+import { activityToken, readActivityState, taskActivity, taskActivitySummary, unreadActivity } from "../lib/teamActivity.ts";
 
 const chat = { id: "chat", bot_id: "coder", title: "App", lastRunId: "run1", lastRunStatus: "completed", lastRunEnded: 200 };
 test("activity follows real run state, and pending approval takes priority over working", () => {
@@ -27,4 +27,19 @@ test("opening a result survives reload and a later run becomes new again", () =>
 });
 test("broken optional notification storage cannot break the chat", () => {
   for (const raw of ["broken", "null", '{"since":"bad","seen":{}}', '{"since":1,"seen":[]}']) assert.deepEqual(readActivityState(raw, 500), { since: 500, seen: {} });
+});
+
+test("compact coding status follows the active phase without declaring an unfinished parent complete", () => {
+  const coding = (worker, reviewer, extra = {}) => ({ ...chat, running: true, codingActivity: {
+    worker: { phase: worker, label: worker }, reviewer: { phase: reviewer, label: reviewer },
+  }, ...extra });
+  for (const [worker, reviewer, label] of [["waiting", "planning", "Planning"], ["coding", "waiting", "Coding"],
+    ["returned", "reviewing", "Reviewing"], ["completed", "completed", "Finishing"]]) {
+    assert.deepEqual(taskActivitySummary(coding(worker, reviewer)), { kind: "working", label });
+  }
+  assert.deepEqual(taskActivitySummary(coding("completed", "completed", { running: false })), { kind: "completed", label: "Completed" });
+  assert.deepEqual(taskActivitySummary(coding("returned", "completed", { running: false, lastRunStatus: "needs_review" })), { kind: "attention", label: "Review needed" });
+  assert.deepEqual(taskActivitySummary(coding("coding", "waiting", { awaitingApproval: true })), { kind: "attention", label: "Approval needed" });
+  assert.deepEqual(taskActivitySummary(coding("stopping", "waiting")), { kind: "waiting", label: "Stopping" });
+  assert.equal(taskActivitySummary({ ...chat, lastRunStatus: "stopped" }), null);
 });

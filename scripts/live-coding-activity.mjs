@@ -56,13 +56,16 @@ async function captureRoles(name, activity, reviewerPhase, workerPhase) {
   const region = page.getByRole('region', { name: 'Team activity', exact: true });
   if (!await region.isVisible()) await page.getByRole('button', { name: /^Team activity:/ }).click();
   const selector = surface => `[data-coding-surface="${surface}"][data-conversation-id="${conversationId}"]`;
-  for (const surface of ['header', 'activity']) {
+  const header = page.locator(selector('header'));
+  const summary = reviewerPhase === 'reviewing' ? 'Reviewing' : workerPhase === 'coding' ? 'Coding' : 'Working';
+  if (await header.locator('.sp-activity-summary').innerText() !== summary) return false;
+  for (const surface of ['activity']) {
     const scope = page.locator(selector(surface));
     if (!await scope.locator(`[data-coding-role="reviewer"][data-phase="${reviewerPhase}"]`).isVisible()
       || !await scope.locator(`[data-coding-role="worker"][data-phase="${workerPhase}"]`).isVisible()) return false;
   }
   // Match the UI against actual API state, not only against expected wording.
-  for (const surface of ['header', 'activity']) for (const role of ['reviewer', 'worker']) {
+  for (const surface of ['activity']) for (const role of ['reviewer', 'worker']) {
     const chip = page.locator(selector(surface)).locator(`[data-coding-role="${role}"]`);
     // A legitimate UI poll can move to the next phase between locator reads.
     // Retry that observation; permanently incorrect output still fails the required captures.
@@ -77,7 +80,7 @@ async function captureRoles(name, activity, reviewerPhase, workerPhase) {
     const workerStatus = workerPhase === 'coding' ? 'working' : 'waiting';
     const reviewerStatus = reviewerPhase === 'reviewing' ? 'working' : 'waiting';
     botMenu = {
-      selectedWorkerLabel: await page.locator('.sp-bot-current small').innerText(),
+      selectedWorkerLabel: await page.locator('.sp-bot-trigger').getAttribute('aria-description'),
       workerStatus: await worker.getAttribute('data-bot-status'), workerLabel: await worker.getAttribute('data-bot-status-label'),
       workerWorkingIcon: await worker.getByRole('img', { name: 'Bot is working', exact: true }).count(),
       reviewerStatus: await reviewer.getAttribute('data-bot-status'), reviewerLabel: await reviewer.getAttribute('data-bot-status-label'),
@@ -197,8 +200,7 @@ try {
     if (!activity || activity.reviewer.phase !== 'completed' || activity.worker.phase !== 'completed') return false;
     // Open the task again if its terminal activity notification has already been marked read.
     const scope = page.locator(`[data-coding-surface="header"][data-conversation-id="${conversationId}"]`);
-    if (!await scope.locator('[data-coding-role="reviewer"][data-phase="completed"]').isVisible()
-      || !await scope.locator('[data-coding-role="worker"][data-phase="completed"]').isVisible()) return false;
+    if (await scope.locator('.sp-activity-summary').innerText() !== 'Completed') return false;
     proof.checks.terminalRoles = activity;
     return true;
   }, 'completed header roles');

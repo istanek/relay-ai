@@ -2,7 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { BotProfile } from "@/lib/botTypes";
 import type { Conversation } from "@/lib/types";
-import { activityToken, codingActivityKind, readActivityState, taskActivity, unreadActivity, type ActivityReadState } from "@/lib/teamActivity";
+import { activityToken, codingActivityKind, readActivityState, taskActivity, taskActivitySummary, unreadActivity, type ActivityReadState } from "@/lib/teamActivity";
 import BotAvatar from "./BotAvatar";
 
 const storageKey = "relay.team-activity.v1";
@@ -40,8 +40,15 @@ export default function TeamActivity({ conversations, bots, visibleConversation,
   const rows = read ? conversations.filter(chat => unreadActivity(chat, read)).sort((a, b) => Number(!!b.awaitingApproval) - Number(!!a.awaitingApproval) || Number(!!b.running) - Number(!!a.running) || (b.lastRunEnded ?? 0) - (a.lastRunEnded ?? 0)) : [];
   const count = (kind: string) => rows.filter(chat => taskActivity(chat)?.kind === kind).length;
   const working = count("working"), completed = count("completed"), attention = count("attention");
-  const current = conversations.find(chat => chat.id === currentConversation && chat.codingActivity);
-  const context = current && !rows.some(chat => chat.id === current.id) ? current : null;
+  const current = conversations.find(chat => chat.id === currentConversation);
+  const currentState = current && taskActivitySummary(current);
+  const context = current && (currentState || current.codingActivity) && !rows.some(chat => chat.id === current.id) ? current : null;
+  const summary = currentState ?? (attention ? { kind: "attention", label: `${attention} need${attention === 1 ? "s" : ""} attention` }
+    : working ? { kind: "working", label: `${working} running` }
+    : completed ? { kind: "completed", label: `${completed} new result${completed === 1 ? "" : "s"}` }
+    : { kind: "waiting", label: "Activity" });
+  const otherTasks = currentState ? rows.filter(chat => chat.id !== current?.id) : [];
+  const otherAttention = otherTasks.some(chat => taskActivity(chat)?.kind === "attention");
   const roles = ["worker", "reviewer"] as const;
   const label = `Team activity: ${working} working, ${completed} new results, ${attention} need attention${current?.codingActivity ? `. ${roles.map(role => `${current.codingActivity![role].bot.name}: ${current.codingActivity![role].label}`).join("; ")}` : ""}`;
   const activityRow = (chat: Conversation) => {
@@ -63,14 +70,12 @@ export default function TeamActivity({ conversations, bots, visibleConversation,
   return <div ref={root} className="sp-team-activity" onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setOpen(false); }} onKeyDown={event => {
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); }
   }}>
-    <button ref={trigger} type="button" className="sp-activity-trigger" aria-label={label} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4" /></svg>
-      {working > 0 && <span className="sp-activity-working">{working}<span className="sp-activity-word"> working</span></span>}
-      {completed > 0 && <span className="sp-activity-completed">✓ {completed}</span>}
-      {attention > 0 && <span className="sp-activity-attention">! {attention}</span>}
-      {current?.codingActivity && <span className="sp-coding-activity-chips" data-coding-surface="header" data-conversation-id={current.id}>
-        {roles.map(role => { const participant = current.codingActivity![role]; return <span key={role} className={`sp-coding-activity-chip sp-activity-${codingActivityKind(participant)}`} data-coding-role={role} data-phase={participant.phase} data-run-id={participant.runId} data-bot-id={participant.bot.id}><strong>{participant.bot.name}</strong><small>{participant.label}</small></span>; })}
-      </span>}
+    <button ref={trigger} type="button" className="sp-activity-trigger" aria-label={`${label}. ${currentState ? "Current task: " : ""}${summary.label}`} aria-expanded={open} aria-controls={id}
+      data-coding-surface={current?.codingActivity ? "header" : undefined} data-conversation-id={current?.id} data-state={summary.kind} onClick={() => setOpen(!open)}>
+      <span className={`sp-activity-indicator sp-activity-${summary.kind}`} aria-hidden="true" />
+      <span className="sp-activity-summary">{summary.label}</span>
+      {otherTasks.length > 0 && <span className={`sp-activity-other${otherAttention ? " sp-activity-attention" : ""}`} aria-hidden="true">+{otherTasks.length}</span>}
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
     </button>
     {open && <section id={id} className="sp-activity-popover" aria-label="Team activity">
       <header><strong>Team activity</strong><button type="button" aria-label="Close activity" onClick={() => { setOpen(false); trigger.current?.focus(); }}>×</button></header>

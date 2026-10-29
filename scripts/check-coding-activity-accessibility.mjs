@@ -61,10 +61,12 @@ try {
   await page.locator(`[data-conversation-id="${conversationId}"] .sp-rail-item`).click();
   const header = page.locator(`[data-coding-surface="header"][data-conversation-id="${conversationId}"]`);
   await header.waitFor();
-  assert.equal(await page.locator(".sp-bot-current small").innerText(), "Implementation completed");
+  assert.equal(await header.locator(".sp-activity-summary").innerText(), "Completed");
+  assert.equal(await header.locator("[data-coding-role]").count(), 0, "Role details stay in the activity popover");
+  assert.equal(await page.locator(".sp-bot-trigger").getAttribute("aria-description"), "Implementation completed");
   await page.getByRole("button", { name: /^Team activity:/ }).click();
   const panel = page.locator(`[data-coding-surface="activity"][data-conversation-id="${conversationId}"]`);
-  for (const surface of [header, panel]) for (const role of ["worker", "reviewer"]) {
+  for (const surface of [panel]) for (const role of ["worker", "reviewer"]) {
     const entry = surface.locator(`[data-coding-role="${role}"]`); await entry.waitFor();
     assert.equal(await entry.getAttribute("data-phase"), "completed");
     assert.ok((await entry.innerText()).includes(activity[role].bot.name));
