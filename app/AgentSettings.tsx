@@ -42,6 +42,16 @@ const presets: Record<string, Pick<Connection, "label" | "baseUrl" | "type" | "m
 
 const ollamaSearchTest = "$ollama-search";
 
+function ConnectionAdvancedOptions({ connection, onChange }: { connection: Connection; onChange: (patch: Partial<Connection>) => void }) {
+  // An empty URL opens the editor initially; typing must not toggle the panel or take focus away.
+  const [open, setOpen] = useState(() => !connection.baseUrl);
+  return <details className="sp-advanced" open={open} onToggle={event => setOpen(event.currentTarget.open)}><summary>Advanced options</summary>
+    <label className="sp-agent-field"><span>Base URL</span><input type="url" placeholder="https://server.example/v1" value={connection.baseUrl} onChange={event => onChange({ baseUrl: event.target.value })} /></label>
+    <label className="sp-agent-field"><span>Model ID (optional)</span><input value={connection.model} placeholder="Auto-discover available models" onChange={event => onChange({ model: event.target.value })} /></label>
+    <p className="sp-modal-note">A manual model ID stays available even if the server does not list it.</p>
+  </details>;
+}
+
 function KeyField({ label, configured, value = "", removed = false, required = false, onChange }: {
   label: string; configured: boolean; value?: string; removed?: boolean; required?: boolean; onChange: (value: string, removed: boolean) => void;
 }) {
@@ -350,11 +360,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
                 <label className="sp-agent-field"><span>Reasoning</span><select aria-label="Reasoning" value={endpoint.type === "anthropic" ? "off" : endpoint.reasoning || "auto"} disabled={endpoint.type === "anthropic"} onChange={event => updateConnection(endpoint.id, { reasoning: event.target.value as ReasoningChoice })}>
                   {reasoning.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
                 <p className="sp-modal-note">{endpoint.type === "anthropic" ? ANTHROPIC_REASONING_NOTE : reasoning.note}</p>
-                <details className="sp-advanced" open={!endpoint.baseUrl || undefined}><summary>Advanced options</summary>
-                  <label className="sp-agent-field"><span>Base URL</span><input type="url" placeholder="https://server.example/v1" value={endpoint.baseUrl} onChange={event => updateConnection(endpoint.id, { baseUrl: event.target.value })} /></label>
-                  <label className="sp-agent-field"><span>Model ID (optional)</span><input value={endpoint.model} placeholder="Auto-discover available models" onChange={event => updateConnection(endpoint.id, { model: event.target.value })} /></label>
-                  <p className="sp-modal-note">A manual model ID stays available even if the server does not list it.</p>
-                </details>
+                <ConnectionAdvancedOptions connection={endpoint} onChange={patch => updateConnection(endpoint.id, patch)} />
                 <div className="sp-connection-test"><button type="button" disabled={Boolean(testing)} onClick={() => void testConnection(endpoint)}>{testing === endpoint.id ? "Checking…" : "Test connection"}</button><span role="status">{testResults[endpoint.id]}</span>
                   <button type="button" className="sp-settings-link" disabled={connections.endpoints.length === 1} onClick={() => setConnections({ ...connections, endpoints: connections.endpoints.filter(item => item.id !== endpoint.id), xSearchEndpoint: connections.xSearchEndpoint === endpoint.id ? "" : connections.xSearchEndpoint, imageEndpoint: connections.imageEndpoint === endpoint.id ? "" : connections.imageEndpoint })}>Remove connection</button>
                 </div>
