@@ -45,8 +45,11 @@ Old runs without snapshots show that activity is unavailable instead of invented
 timestamps. Failed/timeout polling labels the previous report as out of date.
 
 This is not a process-health watchdog: a frozen or stopped backend cannot answer
-its own diagnostic endpoint. The next architecture step is a separate backend
-with an independent supervisor. Auxiliary non-streaming model requests retain
+its own diagnostic endpoint. An independent supervisor and separate backend are
+still required for process recovery. The next agreed priority is subagent
+communication with richer Spectre diagnostics, followed by bounded recovery;
+see the [prioritized roadmap](REMOTE-LINUX-ROADMAP.md). These are planned changes,
+not capabilities of the current passive view. Auxiliary non-streaming model requests retain
 the surrounding stage description; only the primary streamed request is labelled
 as waiting/responding. Activity is not a guarantee of successful task progress.
 

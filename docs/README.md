@@ -39,8 +39,9 @@ the living document should be corrected.
 
 ## Proposals and reference material
 
-- [REMOTE-LINUX-ROADMAP.md](REMOTE-LINUX-ROADMAP.md): independent backend,
-  Linux ARM64/DGX Spark hosting, mobile web and optional messaging adapters.
+- [REMOTE-LINUX-ROADMAP.md](REMOTE-LINUX-ROADMAP.md): next priority is subagent
+  communication with Spectre and mixed-model reliability; then an independent
+  backend, Linux ARM64/DGX Spark, mobile web and optional messaging adapters.
 
 - [SPARK-ORCHESTRATOR-PROPOSAL.md](SPARK-ORCHESTRATOR-PROPOSAL.md): future
   coordinator design; [ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md](ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md)
