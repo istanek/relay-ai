@@ -65,6 +65,8 @@ async function fresh(bot = spark) {
   await selectBot(bot);
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await until(() => textbox().isEditable(), "fresh editable draft");
+  // New chat may restore the bot's saved unsent draft; each fixture starts with an explicitly empty composer.
+  await textbox().fill("");
   await until(async () => (await textbox().inputValue()) === "", "fresh draft is empty");
 }
 async function propose(prompt, withImage = false) {
@@ -232,8 +234,13 @@ try {
   await fresh(spark);
   let release;
   heldSuggestion = { started: false, promise: new Promise(resolve => { release = resolve; }) };
+  await page.evaluate(() => { document.documentElement.dataset.theme = "black"; });
   await textbox().fill("Research this, but I will navigate before the suggestion."); await sendButton().click();
   await until(() => heldSuggestion.started, "routing response is held");
+  const cancelStyle = await page.getByRole("button", { name: "Cancel routing", exact: true }).evaluate(element => { const style = getComputedStyle(element); return { bg: style.backgroundColor, ink: style.color }; });
+  assert.ok(cancelStyle.bg.match(/\d+/g).slice(0, 3).every(value => Number(value) < 80), `routing cancel has a dark background: ${cancelStyle.bg}`);
+  assert.ok(cancelStyle.ink.match(/\d+/g).slice(0, 3).every(value => Number(value) > 180), `routing cancel has readable text: ${cancelStyle.ink}`);
+  await capture("routing-progress-black.png");
   assert.equal(await page.getByRole("button", { name: "Model", exact: true }).isDisabled(), true, "The model choice is stable while the routing request is in flight.");
   const staleCount = { sent: sent.length, created: created.length };
   await page.getByRole("button", { name: "New chat", exact: true }).click();

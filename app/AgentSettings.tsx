@@ -285,7 +285,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
       <div className="sp-settings-content">
       <header><h2>{sections.find(([id]) => id === tab)?.[1]}</h2><button type="button" onClick={requestClose} aria-label="Close settings" disabled={saving}>×</button></header>
       {error && <p className="sp-modal-warn" role="alert">{error}</p>}
-      {conflict && <button type="button" disabled={saving} onClick={() => void reloadSaved()}>Reload saved values (discard this draft)</button>}
+      {conflict && <button type="button" className="sp-btn sp-settings-reload" disabled={saving} onClick={() => void reloadSaved()}>Reload saved values (discard this draft)</button>}
       {savedNotice && <p className="sp-modal-warn" role="status">{savedNotice}</p>}
       {settings && connections ? <fieldset className="sp-settings-body" disabled={saving}>
         {tab === "local" && localModels}
@@ -328,12 +328,14 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
             const expanded = expandedConnection === endpoint.id, discovered = endpoints.find(item => item.id === endpoint.id);
             // The local llama-server's thinking budgets, while it serves a thinking model that can use them (lib/reasoningMenu.ts).
             const reasoning = connectionReasoningOptions({ type: endpoint.type, localServer: endpoint.localServer, thinking: discovered?.thinking }, endpoint.reasoning);
-            let address = endpoint.baseUrl; try { address = new URL(address).host; } catch { /* A new connection can have no URL yet. */ }
+            let address = endpoint.baseUrl, local = false;
+            try { const url = new URL(address); address = url.host; local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname); } catch { /* A new connection can have no URL yet. */ }
+            const service = endpoint.localServer ? "llama.cpp" : endpoint.type === "ollama" ? "Ollama" : endpoint.type === "anthropic" ? "Anthropic" : "OpenAI-compatible";
             return <section className={`sp-connection-card${expanded ? " is-expanded" : ""}`} key={endpoint.id} aria-label={endpoint.label}>
               <button type="button" className="sp-connection-heading" aria-expanded={expanded} aria-controls={`connection-${endpoint.id}`} onClick={() => setExpandedConnection(expanded ? null : endpoint.id)}>
-                <span className="sp-connection-symbol" aria-hidden="true"><svg viewBox="0 0 24 24">{endpoint.type === "ollama"
+                <span className="sp-connection-symbol" aria-hidden="true"><svg viewBox="0 0 24 24">{endpoint.type === "ollama" && !local
                   ? <path d="M7 18h11a4 4 0 0 0 .5-8 6.5 6.5 0 0 0-12.6-1.5A4.8 4.8 0 0 0 7 18Z" />
-                  : <><rect x="3" y="3" width="18" height="7" rx="2" /><rect x="3" y="14" width="18" height="7" rx="2" /><path d="M7 6.5h.01M7 17.5h.01M12 6.5h5M12 17.5h5" /></>}</svg></span><span><strong>{endpoint.label}</strong><small>{address || "Set a server URL"}{discovered?.models.length ? ` · ${discovered.models.length} ${discovered.models.length === 1 ? "model" : "models"}` : ""}</small></span>
+                  : <><rect x="3" y="3" width="18" height="7" rx="2" /><rect x="3" y="14" width="18" height="7" rx="2" /><path d="M7 6.5h.01M7 17.5h.01M12 6.5h5M12 17.5h5" /></>}</svg></span><span><strong>{endpoint.label}</strong><small>{service} · {local ? "This computer · " : ""}{address || "Set a server URL"}{discovered?.models.length ? ` · ${discovered.models.length} ${discovered.models.length === 1 ? "model" : "models"}` : ""}</small></span>
                 <span className="sp-connection-badges">{selectedConnectionId === endpoint.id && <span className="sp-selected-badge">Selected</span>}<span className="sp-connection-health">{(() => {
                   // A selected or manually entered model is not evidence of availability.
                   const saved = savedDraft?.connections.endpoints.find(item => item.id === endpoint.id);

@@ -9,8 +9,8 @@ the living document should be corrected.
 
 ## Start here
 
-- [2.2.0 release](RELEASE-2.2.0.md): changes since 2.1.0, Windows installation
-  and upgrades, Chrome extension updates, task limits and validation scope.
+- [2.4.0 release](RELEASE-2.4.0.md): Team workspace, Spectre diagnostics, connection
+  and dark-theme fixes, Windows ARM64/x64 and separate macOS distribution.
 
 - [TECHNICAL-HANDOFF.md](TECHNICAL-HANDOFF.md): setup, code map, engineering
   rules, current release status and open work. Read first on a new machine.

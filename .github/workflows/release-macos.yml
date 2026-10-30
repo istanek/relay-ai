@@ -1,0 +1,99 @@
+name: Build macOS release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version to verify before building
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-macos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXPECTED_VERSION: ${{ inputs.version }}
+      BUILD_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Verify version and native host
+        run: |
+          node --input-type=module -e "import fs from 'node:fs'; if(JSON.parse(fs.readFileSync('package.json')).version !== process.env.EXPECTED_VERSION) throw Error('Version mismatch');"
+          node scripts/check-ci-host.mjs --expected-platform=darwin --expected-arch="$BUILD_ARCH"
+      - name: Install dependencies
+        run: npm ci
+      - name: Verify native dependencies
+        run: node scripts/check-ci-host.mjs --expected-platform=darwin --expected-arch="$BUILD_ARCH" --native-modules
+      - name: Type check and lint
+        run: |
+          npm run typecheck
+          npm run lint
+      - name: Test suite
+        run: npm test
+      - name: Build and audit native packages
+        run: |
+          npm run dist:mac -- --arch="$BUILD_ARCH"
+          app="dist/mac/Relay AI.app"
+          native_arch=x86_64
+          if [[ "$BUILD_ARCH" == arm64 ]]; then app="dist/mac-arm64/Relay AI.app"; native_arch=arm64; fi
+          /usr/bin/lipo -verify_arch "$native_arch" "$app/Contents/MacOS/Relay AI"
+          /usr/bin/codesign --verify --deep --strict "$app"
+      - name: Verify desktop fixes in isolated profiles
+        env:
+          SPARK_BUILD_DIR: .next-release
+        run: |
+          npm run test:ui -- --build-dir=.next-release black-theme connection-advanced
+          node tests/ui-team-panel.mjs
+          node tests/ui-run-health.mjs
+      - name: Upload audited release artifacts
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: macos-${{ matrix.arch }}-${{ inputs.version }}
+          path: |
+            dist/Relay-AI-*.dmg
+            dist/Relay-AI-*.zip
+            dist/SHA256SUMS.txt
+            dist/manifest-darwin-*.json
+            README.md
+            tests/.tmp/ci-host-proof.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: macos-diagnostics-${{ matrix.arch }}-${{ inputs.version }}
+          path: |
+            tests/.tmp/ui-checks/
+            tests/.tmp/ui-black-theme/
+            tests/.tmp/ui-connection-advanced/
+            tests/.tmp/ui-team-panel/
+            tests/.tmp/ui-run-health/
+          if-no-files-found: ignore
+          retention-days: 7

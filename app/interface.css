@@ -59,6 +59,10 @@
 html, body { background: var(--sp-surface); color: var(--sp-ink); color-scheme: inherit; }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { touch-action: manipulation; }
+.sp-btn { appearance: none; border: 1px solid var(--sp-line-strong); border-radius: 8px; background: var(--sp-surface); color: var(--sp-ink); padding: 8px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+.sp-btn:hover:not(:disabled) { background: var(--sp-selected); }
+.sp-btn:disabled { opacity: .5; cursor: default; }
+.sp-settings-reload { align-self: flex-start; max-width: 100%; margin-bottom: 12px; text-align: left; }
 [hidden] { display: none !important; }
 :is(button, input, textarea, select, a, summary):focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; }
 input, select, textarea { accent-color: var(--sp-accent); }

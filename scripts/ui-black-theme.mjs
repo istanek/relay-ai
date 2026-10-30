@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { appWindow, buildDirectory, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
+import electronPath from "electron";
 
 /**
  * Settings > Appearance offers Black: choosing it saves the preference and turns
@@ -12,7 +13,7 @@ import { appWindow, buildDirectory, tempWorkspace, launchFolder } from "../tests
  */
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
-let app;
+let app, page;
 const errors = [], output = join(root, "tests/.tmp/ui-black-theme");
 try {
   const env = { ...process.env };
@@ -24,8 +25,8 @@ try {
   delete env.ELECTRON_RUN_AS_NODE;
   const launcher = join(temp.path, "launch.cjs");
   writeFileSync(launcher, `const { app } = require('electron'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
-  const page = await appWindow(app); page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
+  app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
+  page = await appWindow(app); page.setDefaultTimeout(20000); page.on("pageerror", error => errors.push(error.message));
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Appearance", exact: true }).click();
@@ -41,6 +42,26 @@ try {
   const saved = await page.evaluate(async () => (await fetch("/api/ui-preferences")).json());
   assert.equal(saved.preferences.theme, "black", "the choice is saved");
   mkdirSync(output, { recursive: true });
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await settings.getByRole("button", { name: "Connections", exact: true }).click();
+  assert.match(await settings.getByRole("region", { name: "Fixture", exact: true }).innerText(), /OpenAI-compatible · This computer/);
+  await settings.getByRole("button", { name: "Agent", exact: true }).click();
+  await settings.getByText("Advanced settings", { exact: true }).click();
+  await settings.getByLabel("Model requests per task (0 = no limit)", { exact: true }).fill("159");
+  await page.route("**/api/agent-settings", route => route.request().method() === "POST"
+    ? route.fulfill({ status: 409, json: { error: "Stop active runs before changing agent settings." } }) : route.fallback());
+  await settings.getByRole("button", { name: "Save settings", exact: true }).click();
+  const reload = settings.getByRole("button", { name: "Reload saved values (discard this draft)", exact: true });
+  await reload.waitFor();
+  const control = await reload.evaluate(element => { const style = getComputedStyle(element); return { bg: style.backgroundColor, ink: style.color, width: element.getBoundingClientRect().width, parentWidth: element.parentElement.getBoundingClientRect().width }; });
+  assert.ok(control.bg.match(/\d+/g).slice(0, 3).every(value => Number(value) < 80), `conflict action has a dark background: ${control.bg}`);
+  assert.ok(control.ink.match(/\d+/g).slice(0, 3).every(value => Number(value) > 180), `conflict action has readable text: ${control.ink}`);
+  assert.ok(control.width < control.parentWidth * .9, "the conflict action does not stretch into a full-width bar");
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const conflictShot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
+  writeFileSync(join(output, "settings-conflict.png"), Buffer.from(conflictShot, "base64"));
+  await reload.click(); await reload.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Close settings", exact: true }).click();
   await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined, { stayHidden: true, stayAwake: true }); });
   await page.waitForTimeout(350);
@@ -49,7 +70,11 @@ try {
   await page.reload(); await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "black", "the saved theme survives a reload");
   assert.deepEqual(errors, []);
-  console.log(`Black theme UI passed: saved, applied (${colors.bg} background) and kept after reload.`);
+  console.log(`Black theme UI passed: saved, applied (${colors.bg} background), readable conflict action, local service labels and kept after reload.`);
+} catch (error) {
+  mkdirSync(output, { recursive: true });
+  if (page) writeFileSync(join(output, "failure.txt"), await page.locator("body").innerText().catch(() => ""));
+  throw error;
 } finally {
   await app?.close().catch(() => {});
   temp.cleanup();

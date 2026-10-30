@@ -64,6 +64,17 @@ is not implied by a successful package build.
 
 ## GitLab CI
 
+### Separate macOS release on GitHub
+
+The manual **Build macOS release** GitHub Actions workflow checks the requested
+package version and builds the selected commit on native Apple Silicon and Intel
+hosts. Each job runs the unit suite, lint, type checks, packaging audits, signature
+and executable-architecture checks, and isolated desktop regressions. Its artifacts
+include DMG/ZIP files, SHA-256 checksums, payload manifests and the repository README.
+The workflow does not publish a release. Verify both jobs and both source manifests
+before publishing a separate `v<version>-macos` GitHub release. Its tag must resolve
+to the same commit as the Windows `v<version>` tag; attach the identical README.
+
 The pipeline defaults to one native Windows ARM64 runner tagged `windows-arm64`.
 `verify` checks host/native-module architecture, lint, tests and TypeScript on
 branch, merge-request and tag pipelines. No runner is registered yet, so `verify`

@@ -15,33 +15,71 @@ be produced on a Mac or a macOS CI runner.
 What the app can do, for someone who is going to use it:
 [the feature guide](docs/FEATURES.md).
 
-Version **2.2.0**: [release notes](docs/RELEASE-2.2.0.md).
-The latest source fixes after this release are documented in
-[development status](docs/DEVELOPMENT-STATUS-2026-10-23.md). Build from `main`
-to include them; the existing 2.2.0 installers are unchanged.
-Download the Windows x64 or ARM64 installer and its checksum from the
-[2.2.0 GitLab release](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.2.0).
+Version **2.4.0**: [release notes](docs/RELEASE-2.4.0.md).
+Download Windows **ARM64** or **x64 (Intel/AMD)** installers, checksums and payload
+manifests from the
+[GitLab release](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.4.0).
+macOS **Apple Silicon (arm64)** and **Intel (x64)** packages have their own
+[GitHub macOS release](https://github.com/istanek/relay-ai/releases/tag/v2.4.0-macos).
+Both distributions use the same source revision and README, including the macOS
+fixes from 2.3.0 and all subsequent fixes described below.
 Close Relay AI before upgrading, then use the installer for your computer's
 architecture and keep the existing installation folder. Your profile, bots,
 settings, chats and workspace files are retained. The installers are unsigned.
 
-This release improves Chrome tab sharing, Spark-to-Mia coding work, verified
-website previews, Stop, interrupted connections, saved drafts and settings.
+### New in 2.4.0: Team workspace and Spectre
+
+The resizable workspace has **Team**, **Browser** and **Code & files** tabs.
+Team shows actual assignments, live worker status, returned results and retrieved
+context. Selecting an agent exposes its task and source chats. Background browser
+and file previews preserve your selected tab; unsaved file edits are protected.
+After a worker reaches its limit, unambiguous sequential work by the same bot
+reuses its card. **Previous attempts** retains earlier chats; concurrent work stays
+separate. See [Team activity](docs/TEAM-ACTIVITY-PANEL.md).
+
+**Spectre** is the passive run-diagnostics view in **Run details**. It distinguishes
+model waiting/output, tool execution, review, approvals, working children and
+terminal states. It can flag prolonged silence, repeated steps without new
+evidence and uncertain action outcomes. Silence alone does not prove failure, and
+generated text alone does not prove progress. Spectre reads recorded state while
+the view is open. It does **not** restart bots, reset limits, retry actions or make
+background model calls. New worker attempts are decisions by the coordinator,
+subject to the existing limits and permissions. See [Spectre](docs/RUN-HEALTH.md).
+
+![Relay AI architecture with Spectre and Jev](docs/images/relay-ai-architecture-spectre-en.png)
+
+Advanced connection options now preserve focus and stay open while you type or
+paste a URL. Settings conflict recovery and routing cancellation have readable
+buttons in dark/black themes. Connections identify their service and mark local
+addresses: **Ollama** on port 11434 and **llama.cpp** on port 8080 are separate
+services. **Local models** manages downloaded models and the app's llama.cpp
+runtime; it is not a duplicate connection.
+
+Bounded, interruptible web-read retries honor Retry-After. Windows model publication
+handles transient sharing conflicts without overwriting unrelated files. Expanded
+mock reliability checks cover process cleanup, dispatch and tool policy; these
+reports do not measure live-model quality. Existing Chrome sharing, Jev recovery,
+revised-answer history, verified previews and macOS packaging fixes remain included.
+
+### Task limits
+
 Long tasks can run without a fixed request or time limit. Existing saved limits
 are retained: to change them, open **Settings → Agent → Advanced settings**, choose
 **Remove request and time limits**, review **Apply the request limit to unfinished
 tasks too**, and save. This sets task requests and run time to `0` (unlimited),
 and attempt rounds to `0` (Auto); it does not restart a stopped task or remove
-model context limits and approval requirements.
+model context limits and approval requirements. Delegated consultation workers
+currently have a separate five-minute time limit. Creating a new worker attempt
+does not reset the parent task's allowance.
 
 Use **Chrome** to connect your browser tab, **Screenshot** for a single image, or
 the **Share screen** icon for a window or display. After updating the Relay Tab
 extension files, choose **Reload** in `chrome://extensions`; saved pairing can
 be kept. See the [Chrome tab guide](docs/CHROME-TAB-CONTROL.md).
 
-Native desktop validation for this release is on Windows x64. ARM64 is
-cross-built and checked structurally; execution on an ARM64 computer has not
-been validated for this release.
+Windows x64 and ARM64 payloads are checked separately. An architecture/payload
+audit does not prove native execution on the other architecture. macOS packages
+are built on native Mac hosts; validation details accompany the release.
 
 Fixer joins the default team with read-only computer diagnostics and individually
 approved repairs. Task-transfer suggestions let you keep the current bot/model,
