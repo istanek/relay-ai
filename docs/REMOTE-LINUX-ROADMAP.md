@@ -42,7 +42,28 @@ delivery points. Keep coordinator handling limited to communication while the
 read-only batch is active; preserve the workspace mutation barrier. Do not simply
 remove `Promise.all` and allow concurrent writes. Deliver actionable questions and
 results at safe boundaries, without model calls for every poll, receipt or
-heartbeat. Keep direct worker-to-worker conversations for a later slice.
+heartbeat. Add direct worker-to-worker messages after this foundation, within
+the same communication/Spectre priority and behind the same runtime checks.
+
+### Proactive collaboration within the current task
+
+Agents should volunteer relevant findings, ask for missing context or help, and
+raise concrete blockers during their assigned work without requiring a new user
+prompt for every exchange. Start with coordinator-mediated messages; subsequently
+allow authorized teammates to address each other with task-scoped context and
+evidence references. Keep the coordinator informed of consequential decisions.
+
+An actionable message may wake a waiting recipient at a safe execution boundary.
+The runtime owns admission, ordering and cancellation; a stopped task remains
+stopped. Receiving a message does not grant permissions, create an unrestricted
+new task, or authorize tool actions. Follow-up attempts retain the parent's
+allowance and workspace ownership rules.
+
+Bound exchanges per task, recipient and cause, coalesce duplicate findings, and
+track causal chains to stop acknowledgement loops or agents repeatedly waking
+each other. Use the existing execution for observation; schedule model calls only
+for actionable events. Evaluate usefulness and unnecessary messages as well as
+delivery reliability, especially when a weaker model initiates an exchange.
 
 ### Alongside it: Spectre explains the actual communication state
 
@@ -87,8 +108,10 @@ invariants and mixed-model evaluation pass. Validate:
   out-of-order arrival, without duplicate tool actions.
 - Malformed/truncated messages, false completion claims and missing evidence
   from a weaker worker; bounded repair or escalation, never silent success.
-- Clarification during an active batch, slow inference, approval waits, cycles,
-  cancelled parents and late results from an earlier attempt.
+- Proactive findings and clarification during an active batch, useful teammate
+  responses, duplicate wake-ups, message storms and escalation loops.
+- Slow inference, approval waits, dependency cycles, cancelled parents and late
+  results from an earlier attempt.
 - Parent write exclusion while workers are active; no permission expansion,
   stale approval reuse, budget reset or replay of an unknown operation.
 - Team/Spectre accuracy, polling failure/recovery and bounded history on macOS
