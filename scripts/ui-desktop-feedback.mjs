@@ -101,7 +101,7 @@ try {
   assert.equal(await page.getByRole("complementary", { name: "Code review", exact: true }).count(), 0);
   await blocks.nth(2).getByRole("button", { name: "Open code review", exact: true }).click();
   await page.getByRole("complementary", { name: "Code review", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Close code review", exact: true }).click();
+  await page.getByRole("button", { name: "Close task panel", exact: true }).click();
 
   // Completion survives reopening, but a failed newer task must clear green.
   await page.reload();

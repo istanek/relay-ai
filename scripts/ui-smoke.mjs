@@ -201,16 +201,9 @@ smoke: try {
   await page.getByText("Created ui-result.txt and verified its contents.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
   assert.equal(readFileSync(join(temp.path, "ui-result.txt"), "utf8"), "UI smoke verified");
-  const activity = page.getByRole("region", { name: "Agent activity", exact: true });
-  await activity.waitFor();
-  // The strip reports; it no longer opens. The steps are in the transcript under the round that made them,
-  // and in Run details once the run is history.
-  assert.equal(await activity.getByRole("button").count(), 0);
-  assert.equal(await activity.locator(".sp-tool-current strong").innerText(), "Run history");
-  assert.match(await activity.innerText(), /Steps · \d+ steps?/);
-  assert.equal(await page.locator(".sp-stream .sp-steps, .sp-stream .sp-activity").count(), 0);
-  const barY = (await activity.boundingBox()).y;
-  assert.ok(barY < (await page.locator(".sp-stream").boundingBox()).y);
+  await page.getByRole("heading", { name: "Team activity", exact: true }).waitFor();
+  assert.equal(await page.getByRole("tab", { name: "Team", exact: true }).getAttribute("aria-selected"), "true");
+  assert.equal(await page.locator(".sp-tool-activity").count(), 0, "The old activity strip is replaced by the team panel.");
   await page.locator(".sp-receipt > summary").click();
   await page.getByRole("list", { name: "Tool history" }).last().getByText("Writing a file", { exact: true }).waitFor();
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));

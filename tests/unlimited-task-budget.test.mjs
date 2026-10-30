@@ -53,7 +53,7 @@ test("additive unlimited migration preserves legacy task rows, foreign keys, imm
   const tmp = tempWorkspace(); cleanups.push(() => tmp.cleanup());
   const handle = new DatabaseSync(join(tmp.path, "legacy.db"));
   try {
-    handle.exec("PRAGMA foreign_keys=ON; CREATE TABLE conversations(id TEXT PRIMARY KEY); CREATE TABLE runs(id TEXT PRIMARY KEY); INSERT INTO conversations VALUES('conversation'); INSERT INTO runs VALUES('run')");
+    handle.exec("PRAGMA foreign_keys=ON; CREATE TABLE conversations(id TEXT PRIMARY KEY); CREATE TABLE runs(id TEXT PRIMARY KEY); CREATE TABLE messages(id TEXT PRIMARY KEY); INSERT INTO conversations VALUES('conversation'); INSERT INTO runs VALUES('run')");
     migrateTaskSchema(handle);
     handle.exec("ALTER TABLE agent_tasks DROP COLUMN request_limit_unlimited");
     handle.exec("INSERT INTO agent_tasks(id,conversation_id,owner_bot_id,round_limit,rounds_used,created,updated) VALUES('task','conversation','spark',160,40,1,1); INSERT INTO task_attempts(run_id,task_id,work_key,attempt_no,state,started) VALUES('run','task','conversation',1,'interrupted',1); INSERT INTO task_contracts VALUES('task',1,'hash','original','run',1); INSERT INTO task_usage VALUES('usage','task','run','fixture','none','none',3,2,'reported','',1)");

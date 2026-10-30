@@ -435,7 +435,8 @@ try {
   await box.waitFor();
   const liveRequestsFrom = requests.length;
   await send("Watch the live view of the local app.");
-  // The run's open shows the view by itself: the page, its scope, the line and a frame.
+  // The run opens Team; Browser shows the cached live view on request.
+  await page.getByRole("tab", { name: "Browser" }).click();
   await view.locator("img").waitFor({ timeout: 60000 });
   await lineIs(/^Loaded http:\/\/127\.0\.0\.1:\d+\/app\/index\.html in \d+\.\d s · 0 console errors · 0 failed requests/);
   const liveChat = (await api("/api/conversations")).conversations.find(chat => chat.running);
@@ -507,7 +508,7 @@ try {
   await view.locator("[data-ended]").waitFor({ state: "detached" });
   await newFrame();
   // × closes the panel only; the run's next open does not bring it back, and main keeps no frame without a viewer.
-  await view.getByRole("button", { name: "Close the browser view", exact: true }).click();
+  await page.getByRole("button", { name: "Close task panel", exact: true }).click();
   await view.waitFor({ state: "detached" });
   const asksAtClose = frameAsks.length;
   live.reopened.open();

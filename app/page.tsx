@@ -37,7 +37,8 @@ import ModelPicker from "./ModelPicker";
 import ScreenShare, { type ScreenShareHandle } from "./ScreenShare";
 import ResizableChatLayout from "./ResizableChatLayout";
 import ResizableReviewLayout from "./ResizableReviewLayout";
-import ActivityBar from "./ActivityBar";
+import TaskPanel from "./TaskPanel";
+import type { TaskPanelTab } from "@/lib/taskPanelState";
 import WorkspaceBrowser from "./WorkspaceBrowser";
 import RunReceiptView from "./RunReceiptView";
 import DeleteConversationRecovery, { type DeleteRecovery } from "./DeleteConversationRecovery";
@@ -46,7 +47,7 @@ import ToolApproval from "./ToolApproval";
 import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
 import TurnResponses, { replyLanguage, StepRows } from "./TurnResponses";
 import { botConversationTurns, handoffTakeoverIndex } from "@/lib/botConversationView";
-import CodeReview, { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
+import { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
 import { BrowserViewButton } from "./BrowserView";
 import { browserTargetForRun } from "@/lib/browserViewTarget";
 import { loadConversationList } from "@/lib/conversationList";
@@ -248,7 +249,7 @@ export default function Home() {
   // lives in one reducer (lib/chatView.ts); detachView dispatches a single reset.
   // The race guards below stay refs checked at the call sites.
   const [view, dispatch] = useReducer(chatViewReducer, EMPTY_CHAT_VIEW);
-  const { openedConversation, conversationLoading, turns, running, stopping, runId, plan, contract, contextInfo, elapsed, reviewTarget, reviewNotice, routingChecking } = view;
+  const { openedConversation, conversationLoading, turns, running, stopping, runId, plan, contract, contextInfo, panel, reviewNotice, routingChecking } = view;
   const currentConversation = openedConversation?.id === activeId ? openedConversation : conversations.find(item => item.id === activeId);
   const conversationOwner = currentConversation?.bot_id || activeBotId;
   const historicalBotView = Boolean(activeId && conversationOwner !== activeBotId);
@@ -333,7 +334,7 @@ export default function Home() {
   const [browserRun, setBrowserRun] = useState<BrowserViewTarget | null>(null);
   const browserSeen = useRef<{ runId: string; navigation: number } | null>(null);
   const reviewLocked = useRef(false);
-  const onEditLockChange = useCallback((locked: boolean) => { reviewLocked.current = locked; if (!locked) dispatch({ type: "notice", notice: "" }); }, []);
+  const onEditLockChange = useCallback((locked: boolean) => { reviewLocked.current = locked; dispatch({ type: "editorLock", locked }); if (!locked) dispatch({ type: "notice", notice: "" }); }, []);
   const canLeaveEditor = useCallback(() => {
     if (!reviewLocked.current) return true;
     dispatch({ type: "notice", notice: "Save or cancel editing before closing this file or changing views. Your edits are still here." }); return false;
@@ -393,7 +394,12 @@ export default function Home() {
     if (!canLeaveEditor() || !canLeaveSettings()) return;
     reviewOpener.current = document.activeElement as HTMLElement | null;
     dispatch({ type: "reviewOpened", target }); setAgentSettingsOpen(false);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.sp-task-panel [role="tab"][aria-selected="true"]')?.focus());
   }, [canLeaveEditor, canLeaveSettings]);
+  const selectPanelTab = useCallback((tab: TaskPanelTab) => {
+    if (!canLeaveEditor()) return false;
+    dispatch({ type: "panelTab", tab }); return true;
+  }, [canLeaveEditor]);
   const closeReview = useCallback(() => {
     if (!canLeaveEditor()) return;
     dispatch({ type: "previewClosed" });
@@ -922,7 +928,7 @@ export default function Home() {
       });
     };
     if ((!question && !attachments.length) || delegation || historicalBotView || running || view.transport === "reconnecting" || (activeId && (commandInbox.get(activeId) || queueInbox.get(activeId) || stopIntents.pending(activeId).length)) || botSaving || uploading || conversationLoading || routingRequest.current) { retainFollowUp(); return; }
-    if (automaticFollowUp?.stopped) { retainFollowUp(); return; }
+    if (automaticFollowUp?.stopped || !canLeaveEditor()) { retainFollowUp(); return; }
     if (!automaticFollowUp && activeId) stopIntents.userSend(activeId);
     setCodingRoutingNotice("");
 
@@ -981,7 +987,7 @@ export default function Home() {
       routingRequest.current = null;
     }
 
-    if (automaticFollowUp?.stopped) { retainFollowUp(); return; }
+    if (automaticFollowUp?.stopped || !canLeaveEditor()) { retainFollowUp(); return; }
 
     const codingOrchestrator = codingPair ? bots.find(bot => bot.id === codingPair!.orchestratorBotId) : undefined;
     const orchestrated = Boolean(codingPair);
@@ -994,7 +1000,7 @@ export default function Home() {
     const sameCodingTeam = conversationCoding?.workerBotId === codingPair?.workerBotId && conversationCoding?.orchestratorBotId === codingPair?.orchestratorBotId;
     const newCodingChat = orchestrated && !sameCodingTeam;
     if (switchingBot || newCodingChat) await screenShare.current?.stop({ reason: "chat_changed" });
-    if ((switchingBot || newCodingChat) && !canLeaveEditor()) { retainFollowUp(); return; }
+    if (!canLeaveEditor()) { retainFollowUp(); return; }
     navigationRef.current += 1;
     stopSpeaking();
     submittedCommand.current = null;
@@ -1543,7 +1549,13 @@ export default function Home() {
         <TeamActivity conversations={conversations} bots={bots} currentConversation={!agentSettingsOpen && !tasksOpen && !botEditor && !conversationLoading && openedConversation?.id === activeId ? activeId : null} visibleConversation={!agentSettingsOpen && !tasksOpen && !botEditor && !conversationLoading && !running && openedConversation?.id === activeId ? activeId : null} disabled={botSaving || routingBusy || (running && !runId)} onOpen={async id => { const opened = await openConversation(id); if (opened) setTasksOpen(false); return opened; }} />
         </div>
         <div className="sp-header-actions">
-        {!agentSettingsOpen && !tasksOpen && running && browserRun && browserTargetForRun(browserRun, activeId, runId) && reviewTarget?.kind !== "browser"
+        {!agentSettingsOpen && !tasksOpen && (running || shownRun) && <button className="sp-team-open" type="button" aria-pressed={panel.open && panel.tab === "team"} onClick={() => {
+          if (!canLeaveEditor()) return;
+          reviewOpener.current = document.activeElement as HTMLElement | null;
+          dispatch({ type: "panelTab", tab: "team", runId: runId || shownRun?.id });
+          requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.sp-task-panel [role="tab"][aria-selected="true"]')?.focus());
+        }}><span aria-hidden="true">◇</span>Team{running && <i aria-hidden="true" />}</button>}
+        {!agentSettingsOpen && !tasksOpen && running && browserRun && browserTargetForRun(browserRun, activeId, runId) && !(panel.open && panel.tab === "browser")
           && <BrowserViewButton onOpen={() => openReview(browserRun)} />}
         {!agentSettingsOpen && !tasksOpen && activeId && <ExportObsidianButton key={activeId} kind="chat" conversationId={activeId} label="Export chat" disabled={running} compact />}
 
@@ -1636,13 +1648,12 @@ export default function Home() {
       {agentSettingsOpen && <AgentSettings selectedConnectionId={pickedModel?.endpoint} onBotsImported={setBots} workspace={shownRun?.workspace || workspace?.root} onOpenConversation={id => { void openConversation(id); }} leaveAsked={settingsLeaveAsked} onDirtyChange={onSettingsDirty} localModels={localModelsPanel} localConnection={localConnection} endpoints={endpoints ?? []} onModelsOpen={() => { void refreshLocal(); }} section={settingsSection} onClose={() => setAgentSettingsOpen(false)} onSaved={() => { catalogRequest.current?.abort(); setLocalConnection(null); setSettingsRevision(value => value + 1); }} />}
           {deleteRecovery && <DeleteConversationRecovery key={`${deleteRecovery.id}:${deleteRecovery.forget}`} recovery={deleteRecovery} disabled={running}
             onClose={() => setDeleteRecovery(null)} onOpenConversation={id => { setTasksOpen(false); void openConversation(id); }} onRetry={() => removeConversation(deleteRecovery.id, { forget: deleteRecovery.forget, backups: deleteRecovery.backups })} />}
-          <ResizableReviewLayout hidden={agentSettingsOpen || tasksOpen} panel={reviewTarget && <CodeReview target={reviewTarget} onClose={closeReview} onEditLockChange={onEditLockChange} notice={reviewNotice} />}>
+          <ResizableReviewLayout hidden={agentSettingsOpen || tasksOpen} panel={panel.open && <TaskPanel panel={panel} runId={panel.pending ? null : panel.runId || shownRun?.id || null} running={running} bot={activeBot} notice={reviewNotice} active={!agentSettingsOpen && !tasksOpen} onTab={selectPanelTab} onClose={closeReview} onEditLockChange={onEditLockChange} onOpenConversation={openConversationById} />}>
           <div className={cx("sp-panel", visibleTurns.length === 0 && !loadingChat && !delegation && !historicalBotView && "sp-chat-empty")}>
             {delegation && <div className="sp-delegated-session" role="region" aria-label="Delegated session">
               <div><strong>Delegated session · Read-only</strong><small>{running ? "Live work updates here. " : ""}Continue or stop this task in the parent chat.</small></div>
               <button type="button" onClick={() => void openConversation(delegation.parentConversationId)}>← Back to parent chat</button>
             </div>}
-            {!historicalBotView && <ActivityBar key={`${activeId || "new-chat"}:${activeBotId}`} turns={visibleTurns} running={running} elapsed={elapsed} promptCost={contextInfo?.promptCost} />}
             {incomingHandoff && <div className="sp-delegated-context"><div><strong>Task from {incomingHandoff.from.name}</strong><small>{turnsBeforeTakeover > 0 ? `${turnsBeforeTakeover} earlier ${turnsBeforeTakeover === 1 ? "turn stays" : "turns stay"} in ${incomingHandoff.from.name}'s history. ` : ""}The original request, work and task history remain available to {activeBot.name}.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId, incomingHandoff.from.id)}>View {incomingHandoff.from.name} history</button></div>}
             <div className="sp-stream" ref={stick.scrollerRef}>
               <div className={cx("sp-stream-content", visibleTurns.length === 0 && "empty")} ref={stick.contentRef}>

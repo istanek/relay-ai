@@ -137,7 +137,7 @@ try {
   const open = async id => { await rail(id).click(); await page.getByText(`${id} reply`, { exact: true }).waitFor(); };
   const clean = async () => {
     await page.getByRole("heading", { name: "What shall we work on?", exact: true }).waitFor();
-    assert.equal(await page.locator(".sp-agent-plan,.sp-context-note,.sp-tool-activity,.sp-code-review,.sp-turn").count(), 0, "Empty chat must not retain a plan, task, activity, review, or response");
+    assert.equal(await page.locator(".sp-agent-plan,.sp-context-note,.sp-tool-activity,.sp-task-panel,.sp-code-review,.sp-turn").count(), 0, "Empty chat must not retain a plan, task, activity, review, or response");
     assert.equal(await page.getByRole("button", { name: "Stop agent", exact: true }).count(), 0);
     assert.equal(await page.getByRole("region", { name: "Approval required", exact: true }).count(), 0);
     assert.doesNotMatch(await page.locator(".sp-composer-meta").innerText(), /Context ≈/, "Context usage belongs only to the previous run");
@@ -152,7 +152,7 @@ try {
   // The user's report: delete a finished chat with one of four plan steps done.
   await open("partial");
   assert.match(await page.locator(".sp-agent-plan").innerText(), /1\/4 complete/);
-  await page.getByRole("region", { name: "Agent activity", exact: true }).getByText(/\d+ steps?$/).waitFor();
+  await page.getByRole("button", { name: "Team", exact: true }).waitFor();
   await capture("partial-plan-before-delete.png");
   await input.fill("Unsent draft belongs to partial");
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
@@ -256,9 +256,10 @@ try {
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     await page.waitForFunction(count => window.__resetStreams.length === count, index + 1);
     await emit(index, events);
+    await page.getByRole("tab", { name: "Code & files" }).click();
     await page.getByRole("complementary", { name: "Code review", exact: true }).waitFor();
     await page.getByText("Task: Live task objective", { exact: true }).waitFor();
-    assert.match(await page.getByRole("region", { name: "Agent activity", exact: true }).innerText(), /Reading old task/);
+    assert.match(await page.locator(".sp-stream").innerText(), /Reading old task/);
     await emit(index, [imageEvent]);
     await page.waitForFunction(path => document.querySelector(".sp-image-preview img")?.getAttribute("alt") === path && document.querySelector(".sp-image-preview img").naturalWidth === 160, imagePath);
     assert.deepEqual(artifactReads.at(-1), { file: imagePath, root: temp.path, runId: "stream-run" }, "Saved Windows image paths must reach the existing artifact API intact");
@@ -280,7 +281,7 @@ try {
   await bot("Elon").click(); await open("other");
   await page.waitForFunction(() => document.querySelector(".sp-image-preview img")?.naturalWidth === 160);
   assert.equal(artifactReads.at(-1).runId, "other-run");
-  await page.getByRole("button", { name: "Close code review", exact: true }).click();
+  await page.getByRole("button", { name: "Close task panel", exact: true }).click();
   assert.equal(await page.locator(".sp-code-review").count(), 0, "User can dismiss the automatic preview");
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
 

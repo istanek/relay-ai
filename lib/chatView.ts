@@ -1,4 +1,5 @@
 import type { Attachment, Conversation, PlanStep, ReviewTarget, StreamEvent, TaskContract } from "./types";
+import { EMPTY_TASK_PANEL, observeTaskPanel, previewTaskPanel, startTaskPanel, type TaskPanelState, type TaskPanelTab } from "./taskPanelState";
 import type { BotIdentity } from "./botTypes";
 import { isBrowserScreenshot } from "./browserTypes";
 import { findActiveRun, newTurn, reconcileTurns, type ConversationSnapshot, type Stage, type Turn } from "./chatTurns";
@@ -43,6 +44,7 @@ export type ChatViewState = {
   openedConversation: Conversation | null; conversationLoading: boolean; turns: Turn[];
   running: boolean; stopping: boolean; runId: string | null; plan: PlanStep[]; contract: TaskContract | null; contextInfo: ContextInfo | null; elapsed: number;
   transport: "idle" | "streaming" | "reconnecting";
+  panel: TaskPanelState;
   reviewTarget: ReviewTarget | null; reviewNotice: string; closedPreviewRunId: string | null;
   routingChecking: boolean; routingOffer: RoutingOffer | null;
   /** A message delivered during a run starts a new turn; stream events addressed to the send's turn follow it there. */
@@ -52,6 +54,7 @@ export const EMPTY_CHAT_VIEW: ChatViewState = Object.freeze({
   openedConversation: null, conversationLoading: false, turns: Object.freeze([] as Turn[]) as Turn[],
   running: false, stopping: false, runId: null, plan: Object.freeze([] as PlanStep[]) as PlanStep[], contract: null, contextInfo: null, elapsed: 0,
   transport: "idle",
+  panel: EMPTY_TASK_PANEL,
   reviewTarget: null, reviewNotice: "", closedPreviewRunId: null,
   routingChecking: false, routingOffer: null,
   turnRedirects: Object.freeze({}) as Record<string, string>,
@@ -79,6 +82,8 @@ export type ChatViewAction =
   | { type: "previewShown"; target: ReviewTarget }
   | { type: "reviewOpened"; target: ReviewTarget }
   | { type: "previewClosed" }
+  | { type: "editorLock"; locked: boolean }
+  | { type: "panelTab"; tab: TaskPanelTab; runId?: string }
   | { type: "notice"; notice: string };
 
 const samePreview = (current: ReviewTarget | null, target: ReviewTarget) => (current?.kind === "file" && target.kind === "file"
@@ -91,7 +96,7 @@ const targetTurn = (state: ChatViewState, turnId: string) => state.turnRedirects
 const cancelled = (run: { id: string; cancel_requested?: number | null } | undefined) => Boolean(run?.cancel_requested);
 function observedRun(state: ChatViewState, snapshot: ConversationSnapshot) {
   const active = findActiveRun(snapshot.runs), same = Boolean(active && state.runId === active.id);
-  return { runId: active?.id ?? null, running: Boolean(active), stopping: Boolean(active && (cancelled(active) || (same && state.stopping))),
+  return { panel: active ? observeTaskPanel(state.panel, active.id, true) : state.panel, runId: active?.id ?? null, running: Boolean(active), stopping: Boolean(active && (cancelled(active) || (same && state.stopping))),
     elapsed: active && same ? state.elapsed : 0, transport: "idle" as const };
 }
 const mapTurn = (state: ChatViewState, turnId: string, change: (turn: Turn) => Turn): ChatViewState => {
@@ -163,7 +168,7 @@ function applyStreamEvent(state: ChatViewState, action: Extract<ChatViewAction, 
       }) }));
     }
     case "stats": return mapTurn(state, turnId, turn => ({ ...turn, stats: event.stats }));
-    case "run": if (!event.run) return state; return { ...mapTurn(state, turnId, turn => ({ ...turn, run: event.run, done: event.run.status !== "running" })), runId: event.run.id,
+    case "run": if (!event.run) return state; return { ...mapTurn(state, turnId, turn => ({ ...turn, run: event.run, done: event.run.status !== "running" })), runId: event.run.id, panel: observeTaskPanel(state.panel, event.run.id, event.run.status === "running"),
       running: event.run.status === "running", stopping: event.run.status === "running" && (cancelled(event.run) || (state.runId === event.run.id && state.stopping)) };
     case "plan": return { ...state, plan: event.steps };
     case "contract": return { ...state, contract: event.contract };
@@ -189,7 +194,7 @@ export function chatViewReducer(state: ChatViewState, action: ChatViewAction): C
     case "routingFinished": return { ...state, routingChecking: false, routingOffer: action.offer };
     case "routingCleared": return { ...state, routingOffer: null };
     // A fresh request clears the previous task's plan and contract; Continue keeps them.
-    case "runStarted": return { ...state, running: true, stopping: false, runId: null, transport: "streaming", ...(action.resume ? {} : { contract: null, plan: [] }) };
+    case "runStarted": return { ...state, panel: startTaskPanel(), reviewTarget: null, closedPreviewRunId: null, running: true, stopping: false, runId: null, transport: "streaming", ...(action.resume ? {} : { contract: null, plan: [] }) };
     // Switching to the recipient bot mid-send: only the turns and the preview leave; the run and its abort controller stay alive.
     case "botSwitched": return { ...state, turns: [], reviewTarget: null };
     case "turnAdded": return { ...state, turns: [...state.turns, newTurn(action.id, action.question, action.attachments)], running: true };
@@ -221,10 +226,15 @@ export function chatViewReducer(state: ChatViewState, action: ChatViewAction): C
     // An automatic preview never reopens the run the user closed, and an identical file target or live view keeps its
     // reference so the panel does not refetch; the run's own browser screenshots leave its live view in place.
     case "previewShown":
-      if (action.target.kind !== "snippet" && action.target.runId === state.closedPreviewRunId) return state;
-      return samePreview(state.reviewTarget, action.target) || shownLive(state.reviewTarget, action.target) ? state : { ...state, reviewTarget: action.target };
-    case "reviewOpened": return { ...state, reviewTarget: action.target, closedPreviewRunId: null, reviewNotice: "" };
-    case "previewClosed": return { ...state, closedPreviewRunId: state.reviewTarget && state.reviewTarget.kind !== "snippet" ? state.reviewTarget.runId || null : state.closedPreviewRunId, reviewTarget: null };
+      if (action.target.kind !== "snippet" && action.target.runId === state.closedPreviewRunId) {
+        const cached = action.target.kind === "browser" ? state.panel.browser : state.panel.code;
+        return samePreview(cached, action.target) ? state : { ...state, panel: previewTaskPanel(state.panel, action.target, false) };
+      }
+      return samePreview(state.reviewTarget, action.target) || shownLive(state.reviewTarget, action.target) ? state : { ...state, reviewTarget: action.target, panel: previewTaskPanel(state.panel, action.target, false) };
+    case "reviewOpened": return { ...state, panel: previewTaskPanel(state.panel, action.target, true), reviewTarget: action.target, closedPreviewRunId: null, reviewNotice: "" };
+    case "previewClosed": return { ...state, panel: { ...state.panel, open: false, dismissed: true }, closedPreviewRunId: state.reviewTarget && state.reviewTarget.kind !== "snippet" ? state.reviewTarget.runId || null : state.closedPreviewRunId, reviewTarget: null };
+    case "editorLock": return { ...state, panel: { ...state.panel, locked: action.locked } };
+    case "panelTab": return { ...state, closedPreviewRunId: null, panel: { ...state.panel, open: true, dismissed: false, tab: action.tab, runId: action.runId ?? state.panel.runId }, reviewNotice: "" };
     case "notice": return { ...state, reviewNotice: action.notice };
     default: { const never: never = action; return never; }
   }

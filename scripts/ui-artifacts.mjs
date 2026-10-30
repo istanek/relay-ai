@@ -201,7 +201,7 @@ try {
   await approval.getByRole("button", { name: "Approve once" }).click();
   await approval.getByText("index.html", { exact: true }).waitFor();
   await approval.getByRole("button", { name: "Approve once" }).click();
-  await page.getByRole("region", { name: "Agent activity", exact: true }).getByText("Generating an image", { exact: true }).waitFor();
+  await page.locator(".sp-team-node .sp-team-status").filter({ hasText: "Generating an image" }).waitFor();
   await page.locator(".sp-receipt summary").click();
   const toolHistory = page.getByRole("list", { name: "Tool history", exact: true });
   await toolHistory.getByText("Generating an image", { exact: true }).waitFor();
@@ -272,7 +272,7 @@ try {
   await page.getByRole("button", { name: "Review index.html", exact: true }).click();
   await panel.getByRole("button", { name: "Current file", exact: true }).click();
   await panel.getByRole("button", { name: "Open index.html in default app" }).waitFor();
-  await panel.getByRole("button", { name: "Close code review" }).click();
+  await page.getByRole("button", { name: "Close task panel" }).click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const library = { settings: { directory: join(temp.path,"agent/models"), llamaExecutable: join(temp.path,"missing-server.exe"), runtimeInstalled: false, tokenConfigured: false, native: { platform:"win32", arch:"arm64", automatic:true, install:{phase:"idle",message:"",downloaded:0,total:0} } }, externalModels: [], downloads: [{id:"old-transfer",repo:"Earlier GGUF model",status:"completed",downloaded:2048,total:2048,file:"old.gguf",destination:join(temp.path,"agent/models/old"),error:"",created:Date.now()}] };
   let downloadRequest;

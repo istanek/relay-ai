@@ -147,6 +147,7 @@ try {
   await until(() => opened, "the delegated worker opens its workspace file through the native bridge");
   const windows = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(window => ({ offscreen: window.webContents.isOffscreen(), url: window.webContents.getURL() })));
   assert.equal(windows.filter(window => window.offscreen && /tasks\.html$/.test(window.url)).length, 1, "A real offscreen browser loaded the worker's HTML.");
+  await page.getByRole("tab", { name: "Browser" }).click();
   const panel = page.getByRole("complementary", { name: "Agent browser", exact: true });
   await panel.getByRole("heading", { name: "Coding browser fixture", exact: true }).waitFor();
   await panel.getByRole("img", { name: "Live view of Coding browser fixture", exact: true }).waitFor();
@@ -154,7 +155,7 @@ try {
   const pendingParent = (await api(`/api/conversations/${submitted.conversationId}`)).runs.at(-1);
   const pendingChild = (await api(`/api/runs/${pendingParent.id}/workers`)).workers[0];
   assert.ok(browserQueries.some(query => query.conversationId === pendingChild.conversation_id && query.runId === pendingChild.id), "The visible parent panel requests the actual child session.");
-  await panel.getByRole("button", { name: "Close the browser view", exact: true }).click();
+  await page.getByRole("button", { name: "Close task panel", exact: true }).click();
   await panel.waitFor({ state: "hidden" });
   const queriesBeforeReopen = browserQueries.length;
   await page.getByRole("button", { name: "Agent browser", exact: true }).click();

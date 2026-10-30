@@ -143,7 +143,7 @@ try {
   assert.equal(readFileSync(mainPath, "utf8"), final);
   proof.runId = run.id; proof.changes = changes.map(({ id, path, kind }) => ({ id, path, kind }));
 
-  if (await panel().count()) await panel().getByRole("button", { name: "Close code review" }).click();
+  if (await panel().count()) await page.getByRole("button", { name: "Close task panel" }).click();
   await page.getByRole("button", { name: "Review main.ts", exact: true }).click();
   assert.equal(await panel().getByRole("button", { name: "Changes", exact: true }).getAttribute("aria-pressed"), "true", "Receipt opens its recorded change.");
   await expectDiff("version = 2", "version = 3");
@@ -168,7 +168,7 @@ try {
   for (let step = 0; step < 5; step++) await splitter().press("Shift+ArrowLeft");
   await expectPanelWidth(520);
   assert.equal(await page.evaluate(() => localStorage.getItem("spark-chat.review-width")), "520");
-  await panel().getByRole("button", { name: "Close code review" }).click();
+  await page.getByRole("button", { name: "Close task panel" }).click();
   await page.getByRole("button", { name: "Review main.ts", exact: true }).click(); await expectPanelWidth(520);
   await page.reload();
   await page.locator(`[data-conversation-id="${conversation.id}"] .sp-rail-item`).click();

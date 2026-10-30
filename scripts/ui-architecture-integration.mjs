@@ -114,7 +114,7 @@ try {
   for(const item of evidence){
     await page.locator(`[data-conversation-id="${item.conversationId}"]`).getByRole('button').first().click();
     const site=page.getByRole('group',{name:'Website',exact:true});await site.getByRole('button',{name:`Open ${item.path} in default app`,exact:true}).waitFor();
-    await page.getByRole('region',{name:'Agent activity',exact:true}).getByText('Run history',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Team',exact:true}).waitFor();
     await site.getByRole('button',{name:`Review ${item.path}`,exact:true}).click();
     await page.locator('.sp-code-review').waitFor();
     const snapshot=await api(`/api/conversations/${item.conversationId}`),run=snapshot.runs.find(run=>run.id===item.runId),receipt=typeof run.receipt==='string'?JSON.parse(run.receipt):run.receipt;
@@ -122,7 +122,7 @@ try {
     await screenshot(page,`${item.producer}-website.png`);await page.reload();
     await page.locator(`[data-conversation-id="${item.conversationId}"]`).getByRole('button').first().click();await page.locator('.sp-code-review').waitFor();
   }
-  proof.checks.actualShellMcpWebsiteReviewAndReopen=true;proof.checks.completedActivityShowsRunHistory=true;
+  proof.checks.actualShellMcpWebsiteReviewAndReopen=true;proof.checks.completedTaskCanOpenTeam=true;
   phase('actual chat deletion and asynchronous cleanup completion');
   const removed=evidence.find(item=>item.producer==='mcp_call'), beforeHash=createHash('sha256').update(readFileSync(join(workspace,removed.path))).digest('hex');
   let cleanupPolls=0;page.on('request',request=>{if(new URL(request.url()).pathname==='/api/backups'&&request.url().includes('cleanupId='))cleanupPolls++;});

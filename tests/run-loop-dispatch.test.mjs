@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
-import { closeDb, createConversation, finishRun, getAgentState, listMessages } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { SUMMARY_TIME_REASON } from "../lib/runBudget.ts";
 import { dispatchToolCall, isRepeatedActionLoop, observeProgress, parseArguments } from "../lib/runLoopDispatch.ts";
+import { teamActivitySnapshot } from "../lib/teamActivitySnapshot.ts";
 import { waitDeadline } from "../lib/runLoopState.ts";
 
 const initial = { ...process.env }, cleanups = [];
@@ -152,4 +153,17 @@ test("observeProgress warns once after four reads without new evidence and marks
   observeProgress(rested.ctx, rested.verdict, "read_file", { path: "other.md" }, fresh, "done", "fresh");
   observeProgress(rested.ctx, rested.verdict, "read_file", { path: "notes.md" }, result, "done", "later");
   assert.equal(rested.verdict.stagnating, false, "Fresh evidence before the stop threshold resets the stall count.");
+});
+
+
+test("a real session_search dispatch records only the permitted delivered source", async () => {
+  const f = setup();
+  const ownChat = createConversation("Prior Spark context", "spark"), otherChat = createConversation("Private other bot context", "reviewer");
+  const source = addMessage(ownChat.id, "assistant", "Useful fixture context", { botSnapshot: JSON.stringify({ id: "spark", name: "Spark", avatar: "S", color: "#aa88ff" }) });
+  const privateSource = addMessage(otherChat.id, "assistant", "Private fixture context");
+  await dispatchToolCall(call("session_search", { message_id: source.id, scope: "all" }), f.deps());
+  assert.equal(f.rows()[0].state, "done");
+  assert.equal(teamActivitySnapshot(f.ctx.runId).edges.filter(edge => edge.kind === "context").length, 1);
+  await dispatchToolCall(call("session_search", { message_id: privateSource.id, scope: "all" }, "second"), f.deps());
+  assert.equal(teamActivitySnapshot(f.ctx.runId).edges.filter(edge => edge.kind === "context").length, 1, "another bot's inaccessible history never enters the map");
 });

@@ -24,7 +24,7 @@ function activityLine(status: BrowserViewStatus | null): string {
   return status.activity || "Waiting for the agent";
 }
 
-export default function BrowserView({ target, onClose }: { target: BrowserViewTarget; onClose: () => void }) {
+export default function BrowserView({ target, onClose, embedded }: { embedded?: boolean; target: BrowserViewTarget; onClose: () => void }) {
   const [status, setStatus] = useState<BrowserViewStatus | null>(null);
   const [frame, setFrame] = useState<string | null>(null);
   const [problem, setProblem] = useState("");
@@ -121,7 +121,7 @@ export default function BrowserView({ target, onClose }: { target: BrowserViewTa
     if (event.key === "Escape") { event.stopPropagation(); onClose(); }
   }}>
     <header className="sp-review-header"><div><span>Agent browser · View only</span><h2>{title}</h2></div>
-      <button type="button" onClick={onClose} aria-label="Close the browser view">&times;</button>
+      {!embedded && <button type="button" onClick={onClose} aria-label="Close the browser view">&times;</button>}
     </header>
     <div className={styles.bar}>
       {scope && <span className={styles.scope} data-scope={scope}>{SCOPES[scope]}</span>}

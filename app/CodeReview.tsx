@@ -118,13 +118,13 @@ function CurrentFileReview({ target, onEditLockChange }: { target: ReviewFile; o
   </>;
 }
 
-type ReviewProps = { onClose: () => void; onEditLockChange: (locked: boolean) => void; notice?: string };
+type ReviewProps = { embedded?: boolean; onClose: () => void; onEditLockChange: (locked: boolean) => void; notice?: string };
 /** The review panel: a run's live browser view (app/BrowserView.tsx), or a file, draft or snippet. */
 export default function CodeReview({ target, ...props }: ReviewProps & { target: ReviewTarget }) {
-  return target.kind === "browser" ? <BrowserView key={`${target.conversationId}:${target.runId}`} target={target} onClose={props.onClose} /> : <CodeReviewPanel target={target} {...props} />;
+  return target.kind === "browser" ? <BrowserView key={`${target.conversationId}:${target.runId}`} target={target} embedded={props.embedded} onClose={props.onClose} /> : <CodeReviewPanel target={target} {...props} />;
 }
 
-function CodeReviewPanel({ target, onClose, onEditLockChange, notice }: ReviewProps & { target: Exclude<ReviewTarget, BrowserViewTarget> }) {
+function CodeReviewPanel({ target, onClose, onEditLockChange, notice, embedded }: ReviewProps & { target: Exclude<ReviewTarget, BrowserViewTarget> }) {
   const close = useRef<HTMLButtonElement>(null);
   // A draft keeps the caret where the user put it; everything else takes focus when a different thing is shown.
   const focusKey = target.kind === "file" ? target.path : target.kind === "draft" ? null : target.language ?? "";
@@ -134,7 +134,7 @@ function CodeReviewPanel({ target, onClose, onEditLockChange, notice }: ReviewPr
     if (event.key === "Escape") { event.stopPropagation(); onClose(); }
   }}>
     <header className="sp-review-header"><div><span>{target.kind === "file" && (isMarkdown(target.path) || isImage(target.path)) ? "File preview" : "Code review"}</span><h2>{title}</h2></div>
-      <button ref={close} type="button" onClick={onClose} aria-label="Close code review">&times;</button>
+      {!embedded && <button ref={close} type="button" onClick={onClose} aria-label="Close code review">&times;</button>}
     </header>
     {notice && <p className="sp-review-notice" role="status">{notice}</p>}
     {target.kind === "draft" ? <><div className="sp-review-toolbar"><span>{target.phase === "not-saved" ? "Generation stopped · Not saved" : target.operation === "edit" ? "Generating a replacement · Not saved yet" : "Generating code · Not saved yet"}</span></div><CodeContent content={target.content} language={fileLanguage(target.path)} follow /><footer className="sp-review-footer">{target.content.split("\n").length} lines · Editing becomes available after the file is written</footer></> : target.kind === "file" && isImage(target.path) ? <ImagePreview key={`${target.root}:${target.path}`} target={target} /> : target.kind === "file" ? <FileReview key={`${target.runId || target.root}:${target.path}:${target.changeId || ""}:${target.view || ""}`} target={target} onEditLockChange={onEditLockChange} /> : <>

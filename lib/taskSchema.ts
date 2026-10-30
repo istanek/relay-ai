@@ -40,6 +40,15 @@ export function migrateTaskSchema(handle: DatabaseSync) {
       phase TEXT NOT NULL, phase_since INTEGER NOT NULL, last_signal INTEGER NOT NULL,
       last_evidence INTEGER, stalled_steps INTEGER NOT NULL DEFAULT 0, step_label TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS run_context_events (
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      delivery_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+      source_key TEXT NOT NULL,
+      source_message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
+      source_run_id TEXT REFERENCES runs(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK(kind IN ('retrieved','result')), created INTEGER NOT NULL,
+      PRIMARY KEY(run_id,delivery_id,source_key)
+    );
     CREATE TABLE IF NOT EXISTS task_events (
       task_id TEXT NOT NULL REFERENCES agent_tasks(id) ON DELETE CASCADE, sequence INTEGER NOT NULL,
       run_id TEXT, type TEXT NOT NULL, payload TEXT NOT NULL, created INTEGER NOT NULL,

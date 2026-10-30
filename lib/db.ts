@@ -282,6 +282,7 @@ export function db(): DatabaseSync {
   addColumn(handle, "messages", "name", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "messages", "detail", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "messages", "run_id", "TEXT NOT NULL DEFAULT ''");
+  handle.exec("CREATE INDEX IF NOT EXISTS messages_by_run_activity ON messages(run_id,created DESC)");
   addColumn(handle, "messages", "reasoning", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "messages", "state", "TEXT NOT NULL DEFAULT 'done'");
   addColumn(handle, "observations", "summary", "TEXT NOT NULL DEFAULT ''");

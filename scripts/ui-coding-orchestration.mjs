@@ -501,7 +501,7 @@ try {
   await shot("generated-html-link.png");
   await parentReply.getByRole("button", { name: "Missing file", exact: true }).click();
   await codePanel.getByRole("alert").waitFor();
-  await codePanel.getByRole("button", { name: "Close code review", exact: true }).click();
+  await page.getByRole("button", { name: "Close task panel", exact: true }).click();
   assert.equal(page.url(), shellUrl); assert.equal(await composer.inputValue(), "Unsent draft survives artifact links");
   await parentReply.getByRole("link", { name: "Documentation", exact: true }).click();
   await until(async () => (await app.evaluate(() => globalThis.__fixtureExternalLinks)).includes("https://example.com/docs"), "external docs use the native external-link policy");

@@ -12,6 +12,7 @@ import type { Attachment } from "./types";
 import { inspectExternalContent } from "./jevAssistance";
 import { assertReviewRecoveryTool, currentReviewRecovery } from "./reviewRecovery";
 import { withReviewRecoveryScope } from "./reviewRecoveryScope";
+import { recordRunContext } from "./runContextEvents";
 import { runActivity } from "./runActivity";
 import { INSPECTION_TOOLS, waitDeadline, type LoopVerdict, type RepeatGuard, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
@@ -128,6 +129,10 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
   if (packed.handle) ctx.progress.registerArchive(packed.handle, name, payload);
   if (packed.handle) detail += `; saved as ${packed.handle}`;
   const toolMessage = addMessage(ctx.conversationId, "tool", withHandle(payload, packed.handle), { toolCallId: call.id, name, detail, runId: ctx.runId, state, botSnapshot: JSON.stringify(actingBot) });
+  if (state === "done" && ctx.runId) {
+    try { recordRunContext(ctx.runId, toolMessage.id, name, JSON.parse(payload)); }
+    catch { log("warn", "run.context_record_failed", { runId: ctx.runId, tool: name }); }
+  }
   for (const image of images) addAttachment(toolMessage.id, image);
   ctx.emit({ type: "stage", id: call.id, label, detail, icon, state, ...(images.length ? { attachments: images } : {}) });
   observeProgress(ctx, verdict, name, args, JSON.parse(payload), state, call.id);

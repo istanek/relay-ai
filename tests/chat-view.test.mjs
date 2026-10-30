@@ -37,7 +37,7 @@ test("detach returns the frozen initial state, so a new per-conversation field c
     { type: "reviewOpened", target: { kind: "snippet", content: "x", language: "ts" } }, { type: "routingFinished", offer: { bot: mia, reason: "r", question: "q", attachments: [] } }, { type: "tick", seconds: 3 });
   assert.equal(chatViewReducer(busy, { type: "detach" }), EMPTY_CHAT_VIEW, "Same reference, not a copy.");
   assert.ok(Object.isFrozen(EMPTY_CHAT_VIEW)); assert.ok(Object.isFrozen(EMPTY_CHAT_VIEW.turns)); assert.ok(Object.isFrozen(EMPTY_CHAT_VIEW.plan));
-  assert.deepEqual(Object.keys(EMPTY_CHAT_VIEW).sort(), ["closedPreviewRunId", "contextInfo", "contract", "conversationLoading", "elapsed", "openedConversation", "plan", "reviewNotice", "reviewTarget", "routingChecking", "routingOffer", "runId", "running", "stopping", "transport", "turnRedirects", "turns"]);
+  assert.deepEqual(Object.keys(EMPTY_CHAT_VIEW).sort(), ["closedPreviewRunId", "contextInfo", "contract", "conversationLoading", "elapsed", "openedConversation", "panel", "plan", "reviewNotice", "reviewTarget", "routingChecking", "routingOffer", "runId", "running", "stopping", "transport", "turnRedirects", "turns"]);
   assert.ok(Object.isFrozen(EMPTY_CHAT_VIEW.turnRedirects));
 });
 
@@ -227,4 +227,48 @@ test("transport loss preserves task activity until a server snapshot resolves it
   assert.equal(finished.running, false); assert.equal(finished.stopping, false); assert.equal(finished.runId, null);
   const opened = chatViewReducer(EMPTY_CHAT_VIEW, { type: "opened", snapshot: snapshot([run("r3", "running", { cancel_requested: 456 })]), turns: [] });
   assert.equal(opened.stopping, true, "Reload observes durable cancellation without a renderer-local veto");
+});
+
+test("task panel starts on Team, binds the server id without stealing tabs, and retains independent previews", () => {
+  let state = started();
+  assert.equal(state.panel.open, true); assert.equal(state.panel.tab, 'team'); assert.equal(state.panel.pending, true);
+  state = reduce(state, { type: 'panelTab', tab: 'code' });
+  state = stream(state, { type: 'run', run: run('panel-1', 'running') });
+  assert.equal(state.panel.tab, 'code'); assert.equal(state.panel.runId, 'panel-1');
+  const code = { kind: 'snippet', content: 'hello', language: 'text' }, browser = { kind: 'browser', runId: 'child', conversationId: 'child-chat' };
+  state = reduce(state, { type: 'previewShown', target: code }, { type: 'previewShown', target: browser });
+  assert.equal(state.panel.tab, 'code'); assert.equal(state.panel.code, code); assert.equal(state.panel.browser, browser);
+  state = reduce(state, { type: 'panelTab', tab: 'browser' }, { type: 'previewShown', target: { ...code, content: 'changed' } });
+  assert.equal(state.panel.tab, 'browser'); assert.equal(state.panel.code.content, 'changed');
+  assert.equal(reduce(state, { type: 'detach' }), EMPTY_CHAT_VIEW);
+});
+
+test("closing before the run id arrives stays closed through child previews and completion; a new task reopens Team", () => {
+  let state = reduce(started(), { type: 'previewClosed' });
+  state = stream(state, { type: 'run', run: run('panel-2', 'running') });
+  state = reduce(state, { type: 'previewShown', target: { kind: 'browser', runId: 'child', conversationId: 'child-chat' } });
+  assert.equal(state.panel.open, false);
+  state = stream(state, { type: 'run', run: run('panel-2', 'completed') });
+  assert.equal(state.panel.open, false);
+  state = reduce(state, { type: 'runStarted', resume: true });
+  assert.equal(state.panel.open, true); assert.equal(state.panel.tab, 'team'); assert.equal(state.panel.browser, null);
+});
+
+test("observing a new run opens Team once, but preserves an unsaved editor", () => {
+  let state = reduce(EMPTY_CHAT_VIEW, { type: 'opened', snapshot: snapshot([run('live', 'running')]), turns: [] });
+  assert.equal(state.panel.open, true); assert.equal(state.panel.runId, 'live');
+  state = reduce(state, { type: 'previewClosed' }, { type: 'polled', snapshot: snapshot([run('live', 'running')]), turns: [] });
+  assert.equal(state.panel.open, false);
+  const file = { kind: 'file', root: '/workspace', path: 'test.txt' };
+  state = reduce(state, { type: 'reviewOpened', target: file }, { type: 'editorLock', locked: true }, { type: 'polled', snapshot: snapshot([run('new-live', 'running')]), turns: [] });
+  assert.equal(state.panel.tab, 'code'); assert.equal(state.panel.code, file); assert.equal(state.panel.runId, 'new-live');
+});
+
+test('a closed task panel caches changed files without reopening and resuming it restores live previews', () => {
+  const first = { kind: 'file', root: '/workspace', path: 'index.html', runId: 'r1', sha256: 'first' };
+  const second = { ...first, sha256: 'second' };
+  let state = reduce(started(), { type: 'previewShown', target: first }, { type: 'previewClosed' }, { type: 'previewShown', target: second });
+  assert.equal(state.panel.open, false); assert.equal(state.panel.code, second); assert.equal(state.reviewTarget, null);
+  state = reduce(state, { type: 'panelTab', tab: 'code' });
+  assert.equal(state.closedPreviewRunId, null); assert.equal(state.panel.code, second);
 });

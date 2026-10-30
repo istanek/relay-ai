@@ -59,7 +59,7 @@ test("reconcileTurns shares every unchanged turn, keeps ids at the same position
 });
 
 test("an unchanged poll returns the same state, and recovery after a run keeps the live turn's id", () => {
-  const live = { ...EMPTY_CHAT_VIEW, running: true, runId: "r1", openedConversation: conversation, plan: [{ step: "Read", status: "completed" }], turns: [turn("turn-0", "First", "One"), turn("turn-99", "Second", "Two")] };
+  const live = { ...EMPTY_CHAT_VIEW, panel: { ...EMPTY_CHAT_VIEW.panel, open: true, runId: "r1" }, running: true, runId: "r1", openedConversation: conversation, plan: [{ step: "Read", status: "completed" }], turns: [turn("turn-0", "First", "One"), turn("turn-99", "Second", "Two")] };
   const same = copy(live.turns); same[1].id = "turn-1";
   assert.equal(chatViewReducer(live, { type: "polled", snapshot: snapshot([run("r1", "running")]), turns: same }), live, "Nothing new: the page does not render.");
   const moved = copy(same); moved[1].reply = "Two, continued"; moved[1].responses[0].content = "Two, continued";

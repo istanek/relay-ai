@@ -1,3 +1,4 @@
+import electronPath from "electron";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -51,7 +52,7 @@ async function start() {
   assert.ok(ready, "The isolated server must start.");
   const electronEnv = { ...env, SPARK_UI_URL: url, SPARK_UI_PROFILE: join(temp.path, "profile") };
   delete electronEnv.ELECTRON_RUN_AS_NODE;
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], cwd: launchFolder(electronEnv.SPARK_UI_PROFILE), env: electronEnv });
+  app = await _electron.launch({ executablePath: electronPath, args: [join(root, "scripts/ui-shell.cjs")], cwd: launchFolder(electronEnv.SPARK_UI_PROFILE), env: electronEnv });
   page = await app.firstWindow(); page.on("pageerror", error => errors.push(error.message));
   await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
 }
@@ -78,12 +79,11 @@ try {
   const chat = (await (await sessionFetch(env, url + "/api/conversations")).json()).conversations[0];
   const row = page.locator('[data-conversation-id="' + chat.id + '"] .sp-rail-item');
   const panel = page.getByRole("complementary", { name: "Code review", exact: true });
-  const close = panel.getByRole("button", { name: "Close code review" });
+  const close = page.getByRole("button", { name: "Close task panel" });
   const code = panel.locator(".sp-review-source");
   const blocks = page.locator(".sp-code");
-  // A run that wrote a file opens its review by itself now (snapshotPreview, app/page.tsx), so the panel is up
-  // before anything here clicks anything. Closed first, or "Copy must not open review" below is answered by
-  // the run rather than by the copy.
+  // Automatic previews are cached in Code & files while the Team map stays selected.
+  await page.getByRole("tab", { name: "Code & files" }).click();
   await panel.waitFor();
   await close.click();
   await panel.waitFor({ state: "detached" });
