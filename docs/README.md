@@ -29,7 +29,7 @@ the living document should be corrected.
 | [BROWSER.md](BROWSER.md) | The agent's built-in browser: sessions, request policy, approvals at the network, agent guidance, bots' toolsets and validation. |
 | [HTTP-PERIMETER.md](HTTP-PERIMETER.md) | Loopback session, per-route policy and browser origin rules. |
 | [COMMAND-LIFETIME.md](COMMAND-LIFETIME.md) | Windows Job Objects, termination proof and uncertain operations. |
-| [RUN-HEALTH.md](RUN-HEALTH.md) | Passive Sentinel diagnostics, activity versus evidence, waits and limits. |
+| [RUN-HEALTH.md](RUN-HEALTH.md) | Passive Spectre diagnostics, activity versus evidence, waits and limits. |
 | [MODEL-COMPATIBILITY.md](MODEL-COMPATIBILITY.md) | Hardware fit checks, GGUF/runtime pairing, image projectors. |
 | [THINKING-BUDGET.md](THINKING-BUDGET.md) | Low and Medium as per-request thinking budgets on local llama.cpp, the probe and the Laguna-XS measurements of the budgets and of the closing message in rounds with a tool. |
 | [GOOGLE-WORKSPACE.md](GOOGLE-WORKSPACE.md) | Google account setup, grants and read tools. |

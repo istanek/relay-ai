@@ -37,7 +37,7 @@ try {
     const data = await response.json(); if (!response.ok) throw new Error(JSON.stringify(data)); return data;
   }, { path, body, method });
   await api('/api/ui-preferences', { theme: 'black' }, 'PATCH');
-  const chat = (await api('/api/conversations', { title: 'Sentinel test', bot_id: 'spark' })).conversation;
+  const chat = (await api('/api/conversations', { title: 'Spectre test', bot_id: 'spark' })).conversation;
   await page.evaluate(conversationId => {
     window.healthFixture = fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ conversationId, endpoint: 'fixture', model: 'fixture', message: { content: 'Say hello.' } }) }).then(response => response.text());

@@ -1,6 +1,6 @@
-# Run health (Sentinel)
+# Run health (Spectre)
 
-The first Sentinel slice is passive diagnostics in **Run details**. Opening the
+The first Spectre slice is passive diagnostics in **Run details**. Opening the
 details polls the existing task endpoint every two seconds; closing them stops
 polling. The compact chat header is unchanged. There are no background model
 requests, notifications, automatic restarts or action retries.

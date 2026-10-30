@@ -4,7 +4,7 @@ Agreed direction, 30 October 2026. These are follow-on milestones, not features
 already shipped. The user has manually validated the previous harness and
 compact activity changes on both macOS and Windows.
 
-## 1. Passive Sentinel — current implementation
+## 1. Passive Spectre — current implementation
 
 See [RUN-HEALTH.md](RUN-HEALTH.md). Establish trustworthy activity/evidence
 diagnostics before adding recovery or sending remote notifications.
