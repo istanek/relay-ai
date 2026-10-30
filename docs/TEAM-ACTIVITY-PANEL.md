@@ -17,6 +17,8 @@ Starting a task opens the existing resizable side panel on **Team**. The persist
 
 Solid edges come from actual parent/child run records. Worker status, pending approval and Stop are read from durable state. A completed worker does not complete its parent. Coding workers use the Implementation role; other delegated workers use Consultation. Selecting a card exposes its task, current status and related context sources. Worker/source chat links use the recorded conversation ID.
 
+The displayed map folds sequential limit recovery into the existing agent card when exactly one earlier limited run has the same bot, parent and role and ended before the new run started. The card keeps its selection and shows the latest status and chat link; **Previous attempts** retains links to the earlier chats. Concurrent work, completed work, ambiguous predecessors and context-only source cards stay separate. This is a display grouping, not a restart or a claim that the backend resumed the earlier run. The recorded endpoint and execution history remain unchanged.
+
 Dashed edges are stored in `run_context_events` only after successful tool results are persisted:
 
 - `session_search`: source message IDs from the permission-filtered result, labeled **Context retrieved**. This records retrieval, not a claim that the recipient used the excerpt. A source card does not imply that its agent is running.

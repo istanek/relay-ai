@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { BotIdentity } from "@/lib/botTypes";
 import type { TeamActivityNode, TeamActivitySnapshot } from "@/lib/teamActivityTypes";
 import BotAvatar from "./BotAvatar";
+import { teamActivityPresentation } from "@/lib/teamActivityPresentation";
 
 const duration = (ms: number) => { const seconds = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`; };
 const phases = [{ id: "intake", label: "Intake" }, { id: "assign", label: "Assign" }, { id: "work", label: "Work" }, { id: "review", label: "Review" }, { id: "done", label: "Done" }];
@@ -22,7 +23,7 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
         const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/activity`, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) });
         if (!response.ok) throw new Error("Activity unavailable");
         const snapshot: TeamActivitySnapshot = await response.json();
-        if (!controller.signal.aborted) { live = snapshot.running; setData(snapshot); setStale(false); }
+        if (!controller.signal.aborted) { live = snapshot.running; setData(teamActivityPresentation(snapshot)); setStale(false); }
       } catch { if (!controller.signal.aborted) setStale(true); }
       finally { if (!controller.signal.aborted && live) timer = setTimeout(read, 2000); }
     };
@@ -49,6 +50,9 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
       {node && <section ref={detail} id={detailId} className="sp-team-detail" aria-label="Selected agent details">
         <header><BotAvatar bot={node.bot} /><h3>{node.bot.name}</h3><span className={`sp-team-status ${node.state}`}>{node.status}</span></header>
         <p>{node.detail}</p><p className="sp-team-assignment">{owner ? `Assigned by ${owner.bot.name} · ` : ""}{node.task}</p>
+        {!!node.previousAttempts?.length && <details className="sp-team-attempts"><summary>Previous attempts ({node.previousAttempts.length})</summary>
+          {node.previousAttempts.map((attempt, index) => <p key={attempt.runId ?? index}><button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(attempt.conversationId)}>{attempt.status} · {attempt.task}<span aria-hidden="true">↗</span></button></p>)}
+        </details>}
         {context.length > 0 && <div className="sp-team-sources">{context.map(edge => { const source = data.nodes.find(item => item.id === edge.from); return source && <button key={edge.id} type="button" aria-controls={detailId} onClick={() => selectNode(source.id)}>{source.bot.name}<span>{edge.label}</span></button>; })}</div>}
         {node.lastSignal && <small>Last activity {new Date(node.lastSignal).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</small>}
         {node.id !== data.runId && <button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(node.conversationId)}>{node.state === "source" ? "Open source chat" : "Open worker chat"}<span aria-hidden="true">↗</span></button>}

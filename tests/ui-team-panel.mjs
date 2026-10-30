@@ -54,13 +54,19 @@ try {
     if (mode === 'error') return route.fulfill({ status: 503, json: { error: 'Fixture unavailable' } });
     const response = await route.fetch({ headers: { ...route.request().headers(), 'x-spark-desktop-session': sessionToken } });
     const data = await response.json();
-    if ((mode === 'team' || mode === 'large') && data.nodes) {
+    if ((mode === 'team' || mode === 'large' || mode === 'retry') && data.nodes) {
       const rootNode = data.nodes[0];
       rootNode.bot = { id: 'spark', name: 'Spark', avatar: '♧', color: '#8bceb3' }; rootNode.role = 'Orchestrator'; rootNode.status = 'Coordinating';
       const worker = (id, name, role, status, state, avatar, color) => ({ ...rootNode, id, runId: id, bot: { id, name, avatar, color }, role, status, state, detail: id === 'mia' ? 'Connecting tasks, filters, and storage. Working from the shared design and storage guidance.' : 'Recorded activity for the layout fixture.', task: 'Build a simple task list app.' });
       data.title = 'Task list · build'; data.phase = 'work';
       data.nodes = [rootNode, worker('picaso', 'Picaso', 'UI design', 'Design shared', 'completed', '♧', '#d9b058'), worker('mia', 'Mia', 'Implementation', 'Building app', 'working', 'M', '#b49af9'), worker('einstein', 'Einstein', 'From another chat', 'Context retrieved', 'source', 'E', '#9b9ba6')];
       data.edges = [{ id: 'a', from: data.runId, to: 'picaso', kind: 'assignment', label: 'Assigned task' }, { id: 'b', from: data.runId, to: 'mia', kind: 'assignment', label: 'Assigned task' }, { id: 'c', from: 'picaso', to: 'mia', kind: 'context', label: 'Context retrieved' }, { id: 'd', from: 'einstein', to: 'mia', kind: 'context', label: 'Context retrieved' }];
+      if (mode === 'retry') {
+        Object.assign(data.nodes[1], { status: 'Limit reached', state: 'attention', ended: Date.now() - 1000 });
+        data.nodes.push({ ...worker('picaso-retry', 'Picaso', 'UI design', 'Responding', 'working', '♧', '#d9b058'),
+          bot: data.nodes[1].bot, started: Date.now(), ended: null });
+        data.edges.push({ id: 'retry', from: data.runId, to: 'picaso-retry', kind: 'assignment', label: 'Assigned task' });
+      }
       if (mode === 'large') {
         data.nodes.push(worker('fixer', 'Fixer', 'Verification', 'Review completed', 'completed', 'F', '#8bceb3'), worker('mia-followup', 'Mia', 'Implementation', 'Applying review', 'working', 'M', '#b49af9'));
         data.edges.push({ id: 'e', from: 'mia', to: 'fixer', kind: 'assignment', label: 'Assigned task' }, { id: 'f', from: 'fixer', to: 'mia-followup', kind: 'assignment', label: 'Assigned task' });
@@ -80,6 +86,15 @@ try {
   await page.locator('[data-agent-id="mia"]').click(); await page.getByRole('region', { name: 'Selected agent details' }).getByText(/Connecting tasks/).waitFor();
   assert.equal(await page.locator('.sp-team-connections > path').count(), 4);
   await capture('team-wide'); checks.push('synthetic collaboration map and selected context sources');
+  await page.locator('[data-agent-id="picaso"]').click();
+  mode = 'retry'; await details.getByText('Responding', { exact: true }).waitFor();
+  assert.equal(await page.locator('.sp-team-node').count(), 4, 'limit recovery reuses the existing agent card');
+  assert.equal(await page.locator('[data-agent-id="picaso-retry"]').count(), 0);
+  assert.equal(await page.locator('[data-agent-id="picaso"]').getAttribute('aria-pressed'), 'true', 'selection survives recovery');
+  await details.getByText('Previous attempts (1)', { exact: true }).click();
+  await details.getByRole('button', { name: /Limit reached/ }).waitFor();
+  await capture('team-retry'); checks.push('limit recovery replaces the original card and preserves selection and attempt history');
+  mode = 'team'; await details.getByText('Previous attempts (1)', { exact: true }).waitFor({ state: 'hidden' });
   await resize(1680, 900); mode = 'large'; await page.locator('[data-agent-id="mia-followup"]').waitFor();
   const overview = page.locator('.sp-team-overview');
   assert.ok(await overview.evaluate(node => node.scrollHeight > node.clientHeight), 'deep team map needs scrolling');
