@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import electronPath from "electron";
 import { appWindow, buildDirectory, fakeProvider, launchFolder, tempWorkspace } from "../tests/helpers.mjs";
 
 // Exercise real typing through the empty/nonempty URL transition in an isolated desktop profile.
@@ -19,7 +20,7 @@ try {
   delete env.ELECTRON_RUN_AS_NODE;
   const launcher = join(temp.path, "launch.cjs");
   writeFileSync(launcher, `const { app } = require('electron'); app.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); }); import(${JSON.stringify(pathToFileURL(join(root, "electron/main.js")).href)});`);
-  app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
+  app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   const page = await appWindow(app), errors = [];
   page.setDefaultTimeout(15000);
   page.on("pageerror", error => errors.push(error.message));
@@ -55,6 +56,14 @@ try {
   assert.equal(await advanced.evaluate(element => element.open), false, "Other edits keep it collapsed");
   await advanced.locator("summary").click();
   await checkOpen("The user can reopen the panel");
+  await settings.getByRole("button", { name: "Agent", exact: true }).click();
+  await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: /^Connections/ }).click();
+  if (!await advanced.evaluate(element => element.open)) await advanced.locator("summary").click();
+  assert.equal(await url.inputValue(), provider.url, "Switching sections keeps the complete draft URL");
+  await url.press("Escape"); assert.equal(await settings.isVisible(), true);
+  await settings.getByRole("button", { name: "Close settings", exact: true }).click();
+  await settings.getByRole("button", { name: "Keep editing", exact: true }).click();
+  assert.equal(await url.inputValue(), provider.url, "Keep editing preserves the draft URL");
 
   const saved = page.waitForResponse(response => response.url().endsWith("/api/agent-settings") && response.request().method() === "POST");
   await settings.getByRole("button", { name: "Save settings", exact: true }).click();
@@ -67,8 +76,13 @@ try {
   assert.equal(await url.inputValue(), provider.url, "The complete URL was saved");
   await url.fill("");
   await typeUrl(provider.url);
+  await card.getByRole("button", { name: "Test connection", exact: true }).click();
+  await card.getByText("Connected · 1 models available", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
-  console.log("Connection Advanced options passed: first character, complete typing, clearing, pasting, model edits, manual toggles, save/reopen and focus.");
+  const output = join(root, "tests/.tmp/ui-connection-advanced"); mkdirSync(output, { recursive: true });
+  writeFileSync(join(output, "proof.json"), JSON.stringify({ passed: true, platform: process.platform, personalProfileUsed: false, provider: "local model-list fixture", errors,
+    checks: ["first character and complete typing retain focus", "clearing and pasting", "model edits", "manual toggles", "section switching and Keep editing preserve draft", "Escape stays in field", "save/reopen", "saved connection editing", "test connection"] }, null, 2));
+  console.log("Connection Advanced options passed: first character, complete typing, clearing, pasting, model edits, manual toggles, section switching, Escape, Keep editing, save/reopen, focus and connection test.");
 } finally {
   await app?.close().catch(() => {});
   await provider.close();
