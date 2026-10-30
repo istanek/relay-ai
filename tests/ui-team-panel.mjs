@@ -94,7 +94,13 @@ try {
   assert.ok(Math.abs(await overview.evaluate(node => node.scrollTop) - scrollBefore) < 2, 'polling preserves map scroll and selection');
   await capture('team-deep-selected'); checks.push('deep map keeps clicked, keyboard-selected and context-source details visible; polling preserves selection');
   mode = 'team'; await page.locator('[data-agent-id="mia-followup"]').waitFor({ state: 'detached' });
-  mode = 'error'; await page.getByText(/Updates unavailable/).waitFor(); mode = 'team'; await page.getByRole('button', { name: 'Retry', exact: true }).click(); await page.getByText(/Updates unavailable/).waitFor({ state: 'hidden' }); checks.push('stale state and retry');
+  mode = 'error'; await page.getByText(/Updates unavailable/).waitFor();
+  // Keep the failure active through the click: background polling must not remove Retry before it can be used.
+  const retryRequest = page.waitForRequest('**/api/runs/*/activity');
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await retryRequest;
+  mode = 'team';
+  await page.getByText(/Updates unavailable/).waitFor({ state: 'hidden' }); checks.push('stale state and retry');
   await resize(390, 844); await page.waitForTimeout(300);
   assert.ok(await page.locator('.sp-team-view').evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'map fits 390px');
   await page.locator('[data-agent-id="picaso"]').click(); await assertSelectedVisible('Picaso');
