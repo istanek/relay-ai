@@ -11,6 +11,7 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
 }) {
   const [data, setData] = useState<TeamActivitySnapshot | null>(null), [stale, setStale] = useState(false), [selected, setSelected] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const detail = useRef<HTMLElement>(null), detailId = useId();
   useEffect(() => {
     if (!runId || !active) return;
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined;
@@ -32,28 +33,35 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
   const parent = node && data?.edges.find(edge => edge.kind === "assignment" && edge.to === node.id);
   const owner = parent && data?.nodes.find(item => item.id === parent.from);
   const context = node ? data?.edges.filter(edge => edge.kind === "context" && edge.to === node.id) || [] : [];
+  const selectNode = (id: string) => { setSelected(id); detail.current?.scrollTo({ top: 0 }); };
   return <div className="sp-team-view">
+    <div className="sp-team-overview">
     <header className="sp-team-heading"><div><h2>Team activity</h2><p>Who’s working on what</p></div><span className={data?.running || running ? "is-live" : ""}><i />{data ? data.running ? "Live" : "Recorded" : running ? "Starting" : "Recorded"}</span></header>
     {stale && <div className="sp-team-stale" role="status">Updates unavailable. {data ? "Showing the last recorded activity." : "The chat remains available."}<button type="button" onClick={() => setRefresh(value => value + 1)}>Retry</button></div>}
     {data ? <>
       <div className="sp-team-task"><span aria-hidden="true">⑂</span><span>{data.title}</span><time aria-label="Run duration">{duration((data.ended ?? data.checkedAt) - data.started)}</time></div>
-      <CollaborationMap data={data} selected={node?.id ?? null} onSelect={setSelected} />
+      <CollaborationMap data={data} selected={node?.id ?? null} detailId={detailId} onSelect={selectNode} />
       <div className="sp-team-legend"><span><i />Work assignment</span>{data.edges.some(edge => edge.kind === "context") && <span><i className="context" />Shared context</span>}</div>
       {data.limited && <p className="sp-team-footnote">Showing a bounded activity record. Open the chats for the full history.</p>}
-      {node && <section className="sp-team-detail" aria-label="Selected agent details">
+    </> : <div className="sp-team-wait"><BotAvatar bot={bot} /><h3>{bot.name}</h3><p>{runId ? stale ? "Activity could not be loaded." : "Loading task activity…" : running ? "Receiving your task…" : "No run was started. See the chat for details."}</p></div>}
+    </div>
+    {data && <>
+      {node && <section ref={detail} id={detailId} className="sp-team-detail" aria-label="Selected agent details">
         <header><BotAvatar bot={node.bot} /><h3>{node.bot.name}</h3><span className={`sp-team-status ${node.state}`}>{node.status}</span></header>
         <p>{node.detail}</p><p className="sp-team-assignment">{owner ? `Assigned by ${owner.bot.name} · ` : ""}{node.task}</p>
-        {context.length > 0 && <div className="sp-team-sources">{context.map(edge => { const source = data.nodes.find(item => item.id === edge.from); return source && <button key={edge.id} type="button" onClick={() => setSelected(source.id)}>{source.bot.name}<span>{edge.label}</span></button>; })}</div>}
+        {context.length > 0 && <div className="sp-team-sources">{context.map(edge => { const source = data.nodes.find(item => item.id === edge.from); return source && <button key={edge.id} type="button" aria-controls={detailId} onClick={() => selectNode(source.id)}>{source.bot.name}<span>{edge.label}</span></button>; })}</div>}
         {node.lastSignal && <small>Last activity {new Date(node.lastSignal).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</small>}
         {node.id !== data.runId && <button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(node.conversationId)}>{node.state === "source" ? "Open source chat" : "Open worker chat"}<span aria-hidden="true">↗</span></button>}
       </section>}
-      <ol className="sp-team-phases" aria-label="Task stages">{phases.map(phase => <li key={phase.id} aria-current={data.phase === phase.id ? "step" : undefined}><i />{phase.label}</li>)}</ol>
-      <footer className="sp-team-footnote">This run only · Select an agent for details</footer>
-    </> : <div className="sp-team-wait"><BotAvatar bot={bot} /><h3>{bot.name}</h3><p>{runId ? stale ? "Activity could not be loaded." : "Loading task activity…" : running ? "Receiving your task…" : "No run was started. See the chat for details."}</p></div>}
+      <footer className="sp-team-footer">
+        <ol className="sp-team-phases" aria-label="Task stages">{phases.map(phase => <li key={phase.id} aria-current={data.phase === phase.id ? "step" : undefined}><i />{phase.label}</li>)}</ol>
+        <div className="sp-team-footnote">This run only · Select an agent for details</div>
+      </footer>
+    </>}
   </div>;
 }
 
-function CollaborationMap({ data, selected, onSelect }: { data: TeamActivitySnapshot; selected: string | null; onSelect: (id: string) => void }) {
+function CollaborationMap({ data, selected, detailId, onSelect }: { data: TeamActivitySnapshot; selected: string | null; detailId: string; onSelect: (id: string) => void }) {
   const map = useRef<HTMLDivElement>(null), marker = useId().replaceAll(":", "");
   const [paths, setPaths] = useState<{ id: string; d: string; context: boolean }[]>([]);
   const depth = (id: string, seen = new Set<string>()): number => {
@@ -94,7 +102,7 @@ function CollaborationMap({ data, selected, onSelect }: { data: TeamActivitySnap
     element.querySelectorAll("[data-agent-id]").forEach(card => observer.observe(card));
     return () => observer.disconnect();
   }, [data]);
-  const card = (node: TeamActivityNode) => <button key={node.id} type="button" className={`sp-team-node ${node.state}${selected === node.id ? " selected" : ""}`} data-agent-id={node.id} aria-pressed={selected === node.id} onClick={() => onSelect(node.id)}>
+  const card = (node: TeamActivityNode) => <button key={node.id} type="button" className={`sp-team-node ${node.state}${selected === node.id ? " selected" : ""}`} data-agent-id={node.id} aria-controls={detailId} aria-pressed={selected === node.id} onClick={() => onSelect(node.id)}>
     <div><BotAvatar bot={node.bot} /><span><strong>{node.bot.name}</strong><small>{node.role}</small></span></div>
     <span className={`sp-team-status ${node.state}`}><span className="sp-team-state-icon" aria-hidden="true">{node.state === "working" ? "ϟ" : node.state === "completed" ? "✓" : node.state === "attention" ? "!" : node.state === "source" ? "↗" : "○"}</span>{node.status}</span>
   </button>;

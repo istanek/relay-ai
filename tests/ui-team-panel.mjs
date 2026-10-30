@@ -33,6 +33,16 @@ try {
   const page = await appWindow(app); page.setDefaultTimeout(15000); page.on('pageerror', error => errors.push(error.message));
   const resize = (width, height) => app.evaluate(({ BrowserWindow }, size) => { const win = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http')); win.setMinimumSize(320, 500); win.setContentSize(size.width, size.height); }, { width, height });
   const capture = async name => { const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http')).webContents.capturePage()).toPNG().toString('base64')); writeFileSync(join(output, name + '.png'), Buffer.from(png, 'base64')); };
+  const details = page.getByRole('region', { name: 'Selected agent details' });
+  const assertSelectedVisible = async name => {
+    await details.getByRole('heading', { name, exact: true }).waitFor();
+    assert.ok(await details.evaluate(element => {
+      const header = element.querySelector('header'), rect = header.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return rect.top >= 0 && rect.bottom <= innerHeight && header.contains(hit);
+    }), `${name}'s details are visible without scrolling after selection`);
+    assert.equal(await page.getByRole('tab', { name: 'Team', exact: true }).getAttribute('aria-selected'), 'true');
+  };
   await page.getByRole('button', { name: 'New chat', exact: true }).waitFor();
   await page.evaluate(() => fetch('/api/ui-preferences', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ theme: 'black' }) }));
   await page.evaluate(() => localStorage.setItem('spark-chat.choice', JSON.stringify({ endpoint: 'fixture', model: 'fixture' })));
@@ -44,13 +54,17 @@ try {
     if (mode === 'error') return route.fulfill({ status: 503, json: { error: 'Fixture unavailable' } });
     const response = await route.fetch({ headers: { ...route.request().headers(), 'x-spark-desktop-session': sessionToken } });
     const data = await response.json();
-    if (mode === 'team' && data.nodes) {
+    if ((mode === 'team' || mode === 'large') && data.nodes) {
       const rootNode = data.nodes[0];
       rootNode.bot = { id: 'spark', name: 'Spark', avatar: '♧', color: '#8bceb3' }; rootNode.role = 'Orchestrator'; rootNode.status = 'Coordinating';
       const worker = (id, name, role, status, state, avatar, color) => ({ ...rootNode, id, runId: id, bot: { id, name, avatar, color }, role, status, state, detail: id === 'mia' ? 'Connecting tasks, filters, and storage. Working from the shared design and storage guidance.' : 'Recorded activity for the layout fixture.', task: 'Build a simple task list app.' });
       data.title = 'Task list · build'; data.phase = 'work';
       data.nodes = [rootNode, worker('picaso', 'Picaso', 'UI design', 'Design shared', 'completed', '♧', '#d9b058'), worker('mia', 'Mia', 'Implementation', 'Building app', 'working', 'M', '#b49af9'), worker('einstein', 'Einstein', 'From another chat', 'Context retrieved', 'source', 'E', '#9b9ba6')];
       data.edges = [{ id: 'a', from: data.runId, to: 'picaso', kind: 'assignment', label: 'Assigned task' }, { id: 'b', from: data.runId, to: 'mia', kind: 'assignment', label: 'Assigned task' }, { id: 'c', from: 'picaso', to: 'mia', kind: 'context', label: 'Context retrieved' }, { id: 'd', from: 'einstein', to: 'mia', kind: 'context', label: 'Context retrieved' }];
+      if (mode === 'large') {
+        data.nodes.push(worker('fixer', 'Fixer', 'Verification', 'Review completed', 'completed', 'F', '#8bceb3'), worker('mia-followup', 'Mia', 'Implementation', 'Applying review', 'working', 'M', '#b49af9'));
+        data.edges.push({ id: 'e', from: 'mia', to: 'fixer', kind: 'assignment', label: 'Assigned task' }, { id: 'f', from: 'fixer', to: 'mia-followup', kind: 'assignment', label: 'Assigned task' });
+      }
     }
     return route.fulfill({ response, json: data });
   });
@@ -66,9 +80,26 @@ try {
   await page.locator('[data-agent-id="mia"]').click(); await page.getByRole('region', { name: 'Selected agent details' }).getByText(/Connecting tasks/).waitFor();
   assert.equal(await page.locator('.sp-team-connections > path').count(), 4);
   await capture('team-wide'); checks.push('synthetic collaboration map and selected context sources');
+  await resize(1680, 900); mode = 'large'; await page.locator('[data-agent-id="mia-followup"]').waitFor();
+  const overview = page.locator('.sp-team-overview');
+  assert.ok(await overview.evaluate(node => node.scrollHeight > node.clientHeight), 'deep team map needs scrolling');
+  await page.locator('[data-agent-id="picaso"]').click(); await assertSelectedVisible('Picaso');
+  await page.locator('[data-agent-id="mia"]').focus(); await page.locator('[data-agent-id="mia"]').press('Enter'); await assertSelectedVisible('Mia');
+  await details.getByRole('button', { name: /Einstein/ }).click(); await assertSelectedVisible('Einstein');
+  await details.getByRole('button', { name: 'Open source chat' }).waitFor();
+  await page.locator('[data-agent-id="mia-followup"]').click(); await assertSelectedVisible('Mia');
+  await details.getByText('Applying review', { exact: true }).waitFor();
+  const scrollBefore = await overview.evaluate(node => node.scrollTop);
+  await page.waitForTimeout(2400); await assertSelectedVisible('Mia');
+  assert.ok(Math.abs(await overview.evaluate(node => node.scrollTop) - scrollBefore) < 2, 'polling preserves map scroll and selection');
+  await capture('team-deep-selected'); checks.push('deep map keeps clicked, keyboard-selected and context-source details visible; polling preserves selection');
+  mode = 'team'; await page.locator('[data-agent-id="mia-followup"]').waitFor({ state: 'detached' });
   mode = 'error'; await page.getByText(/Updates unavailable/).waitFor(); mode = 'team'; await page.getByRole('button', { name: 'Retry', exact: true }).click(); await page.getByText(/Updates unavailable/).waitFor({ state: 'hidden' }); checks.push('stale state and retry');
   await resize(390, 844); await page.waitForTimeout(300);
   assert.ok(await page.locator('.sp-team-view').evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'map fits 390px');
+  await page.locator('[data-agent-id="picaso"]').click(); await assertSelectedVisible('Picaso');
+  await page.locator('[data-agent-id="mia"]').click(); await assertSelectedVisible('Mia');
+  assert.ok(await overview.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'scrolling map fits 390px');
   await capture('team-narrow'); checks.push('390px layout');
   await resize(1680, 1100); mode = 'real'; await browser.click();
   assert.ok(stream, 'real fake model request arrived');
