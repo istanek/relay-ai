@@ -201,8 +201,13 @@ try {
   assert.equal((await fetch(base + "/api/conversations")).status, 401, "Packaged production API must reject an unauthenticated native client");
   assert.equal((await (await appFetch("/api/conversations")).json()).conversations.length, 0);
   assert.equal((await (await appFetch("/api/tasks")).json()).tasks.length, 0);
-  const info = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, arch: process.arch, version: app.getVersion() }));
+  const info = await app.evaluate(({ app, Menu }) => ({ packaged: app.isPackaged, arch: process.arch, version: app.getVersion(),
+    appName: app.getName(), processTitle: process.title, applicationMenuLabel: Menu.getApplicationMenu()?.items[0]?.label ?? null }));
   assert.equal(info.packaged, true);
+  if (process.platform === "darwin") {
+    assert.equal(info.processTitle, info.appName, "The embedded Next server must not rename the macOS application process");
+    assert.equal(info.applicationMenuLabel, info.appName, "The macOS application menu uses the product name");
+  }
   if (allowEmulated) {
     assert.equal(info.arch, "x64", "--allow-emulated only permits an x64 package on this Windows ARM64 host");
   } else {
@@ -339,6 +344,7 @@ try {
   await page.getByRole("tabpanel").getByRole("heading", { name: "Code & files" }).waitFor();
   await page.getByRole("tab", { name: "Team", exact: true }).click();
   await page.locator(".sp-team-node").waitFor();
+  if (process.platform === "darwin") assert.equal(await app.evaluate(() => process.title), info.appName, "The application name remains stable after model and tool requests");
   const output = join(root, "tests/.tmp/ui-packaged"); mkdirSync(output, { recursive: true });
   // A hidden window can have a stale compositor surface even after DOM checks
   // succeed. Prime capture and allow the requested frame to paint before saving.
@@ -349,7 +355,7 @@ try {
   assert.deepEqual(errors, []);
   writeFileSync(join(output, `${info.arch}-proof.json`), JSON.stringify({ passed: true, ...info, hostArch: process.arch, nativeArchitectureMatched, executionMode,
     nativeImage, normalizedPdf, fixer, installedProfileUsed: false, bundleCopiedOutsideCheckout: true, provider: "isolated mock", externalInferenceRequests: false,
-    checks: [architectureCheck, "unauthenticated HTTP rejected", "fresh history and tasks", "default restricted Fixer", "packaged folder picker bridge (OS dialog results mocked)", "native encrypted Google vault", "private main-process bridge", "public accounts API", "packaged sharp resize and PNG decode", "native PDF render", "DOCX/text upload", "fixture chat", "automatic Team panel with real owner", "Team/Browser/Code tabs"] }, null, 2));
+    checks: [architectureCheck, ...(process.platform === "darwin" ? ["macOS application process and menu retain product name"] : []), "unauthenticated HTTP rejected", "fresh history and tasks", "default restricted Fixer", "packaged folder picker bridge (OS dialog results mocked)", "native encrypted Google vault", "private main-process bridge", "public accounts API", "packaged sharp resize and PNG decode", "native PDF render", "DOCX/text upload", "fixture chat", "automatic Team panel with real owner", "Team/Browser/Code tabs"] }, null, 2));
   console.log(`PASS: packaged ${executionMode} ${info.arch} ${info.version} on ${process.arch} host; fresh profile, empty history/tasks, default restricted Fixer and real packaged folder-picker bridge (OS dialog results mocked), native Google vault and encrypted credentials, private main-process bridge, public accounts API, packaged sharp resize/PNG decode, native PDF rendering, DOCX/text upload and mock chat.`);
 } catch (error) {
   const output = join(root, "tests/.tmp/ui-packaged"); mkdirSync(output, { recursive: true });

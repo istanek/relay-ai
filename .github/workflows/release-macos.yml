@@ -71,6 +71,12 @@ jobs:
           npm run test:ui -- --build-dir=.next-release black-theme connection-advanced
           node tests/ui-team-panel.mjs
           node tests/ui-run-health.mjs
+      - name: Verify the packaged app and native application name
+        run: |
+          app="dist/mac/Relay AI.app"
+          if [[ "$BUILD_ARCH" == arm64 ]]; then app="dist/mac-arm64/Relay AI.app"; fi
+          export SPARK_PLAYWRIGHT_MODULE="$PWD/node_modules/playwright/index.mjs"
+          node --experimental-strip-types --import ./tests/register.mjs scripts/ui-packaged.mjs "$app/Contents/MacOS/Relay AI"
       - name: Upload audited release artifacts
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -82,6 +88,7 @@ jobs:
             dist/manifest-darwin-*.json
             README.md
             tests/.tmp/ci-host-proof.json
+            tests/.tmp/ui-packaged/*-proof.json
           if-no-files-found: error
           retention-days: 30
       - name: Upload diagnostics
@@ -95,5 +102,6 @@ jobs:
             tests/.tmp/ui-connection-advanced/
             tests/.tmp/ui-team-panel/
             tests/.tmp/ui-run-health/
+            tests/.tmp/ui-packaged/
           if-no-files-found: ignore
           retention-days: 7
