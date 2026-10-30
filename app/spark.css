@@ -63,6 +63,14 @@
 .sp-receipt code { word-break: break-word; }
 .sp-receipt a { color: var(--sp-accent); }
 .sp-receipt-contract { padding-top: 10px; }
+.sp-run-health { margin-top: 12px; padding: 12px; border: 1px solid var(--sp-line); border-radius: 8px; overflow-wrap: anywhere; }
+.sp-run-health > strong { color: var(--sp-ink); }
+.sp-run-health p { margin: 6px 0; line-height: 1.5; }
+.sp-run-health dl { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 10px 0 0; }
+.sp-run-health dl > div { display: flex; gap: 8px; }
+.sp-run-health dd { margin: 0; color: var(--sp-ink); }
+.sp-run-health ul { margin: 12px 0 0; padding: 0; list-style: none; }
+.sp-run-health li { border-left: 2px solid var(--sp-line-strong); padding-left: 10px; }
 .sp-agent-field input[type="checkbox"] { width: 18px; height: 18px; justify-self: start; }
 .sp-settings-card { width: min(760px, 96vw) !important; }
 .sp-settings-tabs { display: flex; gap: 6px; margin-top: 20px; border-bottom: 1px solid var(--sp-line); padding-bottom: 16px; }

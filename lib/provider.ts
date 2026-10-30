@@ -10,7 +10,8 @@ import { OutputLimitError } from "./outputBudget";
 import { streamAnthropic, completeAnthropic } from "./anthropicChat";
 import { hostedProtocol, isOllamaEndpoint, providerHeaders } from "./providerProtocol";
 import { systemMessagesFirst } from "./messageOrder";
-import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
+import { taskModelFetch, reportTaskResponseUsage, taskUsageRunId } from "./taskUsageContext";
+import { runActivity } from "./runActivity";
 import { isPortableFixer, portableEndpoint } from "./portableFixer";
 import { isTaskBudgetError } from "./taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
@@ -258,11 +259,19 @@ export const sendsSystemFirst = (cfg: TurnConfig): boolean => cfg.endpoint.type 
   || (!cfg.ollamaContext && (Boolean(cfg.systemMessagesFirst) || leadingSystemEndpoints.has(cfg.endpoint.baseUrl)));
 export async function streamTurn(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
   assertImageInputSupported(messages, cfg);
-  if (cfg.endpoint.type === "anthropic") return streamAnthropic(messages, cfg, options);
-  if (cfg.ollamaContext) return streamOllama(messages, cfg, options);
-  const telemetry = options.telemetry ?? newTurnTelemetry();
-  telemetry.source = isOllamaEndpoint(cfg.endpoint) ? "ollama-v1" : "openai";
-  try { return await streamCompatible(messages, cfg, options, telemetry); } finally { markEnd(telemetry); }
+  const activity = runActivity(taskUsageRunId())?.model();
+  const watched: StreamCallbacks = activity ? { ...options,
+    onDelta: text => { if (text) activity.output(); options.onDelta(text); },
+    onThinking: text => { if (text) activity.output(); options.onThinking(text); },
+    onToolArguments: (index, name, raw, force) => { if (name || raw) activity.output(); options.onToolArguments?.(index, name, raw, force); },
+  } : options;
+  try {
+    if (cfg.endpoint.type === "anthropic") return await streamAnthropic(messages, cfg, watched);
+    if (cfg.ollamaContext) return await streamOllama(messages, cfg, watched);
+    const telemetry = options.telemetry ?? newTurnTelemetry();
+    telemetry.source = isOllamaEndpoint(cfg.endpoint) ? "ollama-v1" : "openai";
+    try { return await streamCompatible(messages, cfg, watched, telemetry); } finally { markEnd(telemetry); }
+  } finally { activity?.end(); }
 }
 
 /**

@@ -3,6 +3,7 @@ import { taskContext, taskEvents } from "@/lib/taskCoordinator";
 import { operationsForRun } from "@/lib/toolOperations";
 import { getBot } from "@/lib/bots";
 import { jevUsageForRun, jevUsageForTask } from "@/lib/jevUsage";
+import { runHealth } from "@/lib/runHealth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,9 +12,10 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const { id } = await context.params, run = getRun(id);
   if (!run) return Response.json({ error: "No such run." }, { status: 404 });
   const task = taskContext(id);
-  if (!task) return Response.json({ task: null, attempts: [], events: [], operations: [], jevUsage: jevUsageForRun(id) });
+  const health = runHealth(id);
+  if (!task) return Response.json({ task: null, attempts: [], events: [], operations: [], health, jevUsage: jevUsageForRun(id) }, { headers: { "cache-control": "no-store" } });
   const after = Number(new URL(request.url).searchParams.get("after") || 0);
   return Response.json({ task: { ...task, ownerBotName: getBot(task.ownerBotId).name },
     attempts: db().prepare("SELECT run_id,work_key,attempt_no,previous_run_id,parent_run_id,state,started,ended FROM task_attempts WHERE task_id=? ORDER BY started,run_id").all(task.taskId),
-    events: taskEvents(id, Number.isFinite(after) ? after : 0), operations: operationsForRun(id), jevUsage: jevUsageForTask(id) }, { headers: { "cache-control": "no-store" } });
+    events: taskEvents(id, Number.isFinite(after) ? after : 0), operations: operationsForRun(id), health, jevUsage: jevUsageForTask(id) }, { headers: { "cache-control": "no-store" } });
 }

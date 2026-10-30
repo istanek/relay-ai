@@ -34,6 +34,12 @@ export function migrateTaskSchema(handle: DatabaseSync) {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS one_task_attempt_active ON task_attempts(task_id,work_key) WHERE state='running';
     CREATE INDEX IF NOT EXISTS task_attempts_by_root ON task_attempts(task_id,started);
+    CREATE INDEX IF NOT EXISTS task_attempts_by_parent ON task_attempts(parent_run_id);
+    CREATE TABLE IF NOT EXISTS run_activity (
+      run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+      phase TEXT NOT NULL, phase_since INTEGER NOT NULL, last_signal INTEGER NOT NULL,
+      last_evidence INTEGER, stalled_steps INTEGER NOT NULL DEFAULT 0, step_label TEXT NOT NULL DEFAULT ''
+    );
     CREATE TABLE IF NOT EXISTS task_events (
       task_id TEXT NOT NULL REFERENCES agent_tasks(id) ON DELETE CASCADE, sequence INTEGER NOT NULL,
       run_id TEXT, type TEXT NOT NULL, payload TEXT NOT NULL, created INTEGER NOT NULL,

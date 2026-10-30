@@ -12,6 +12,7 @@ import type { Attachment } from "./types";
 import { inspectExternalContent } from "./jevAssistance";
 import { assertReviewRecoveryTool, currentReviewRecovery } from "./reviewRecovery";
 import { withReviewRecoveryScope } from "./reviewRecoveryScope";
+import { runActivity } from "./runActivity";
 import { INSPECTION_TOOLS, waitDeadline, type LoopVerdict, type RepeatGuard, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
 /**
@@ -37,6 +38,7 @@ export function observeProgress(ctx: RunContext, verdict: LoopVerdict, name: str
     if (archived?.conversation_id === ctx.conversationId) ctx.progress.registerArchive(archived.handle, archived.tool, archived.content);
   }
   const measured = ctx.progress.observe(name, args, result, state);
+  runActivity(ctx.runId)?.evidence(measured.fresh, measured.stalled);
   if (measured.warning) ctx.emit({ type: "stage", id: `progress_${id}`, label: "Changing approach after repeated inspection", icon: "list", state: "warning",
     detail: "Repeated calls returned no new evidence. The agent can summarize supported findings, retrieve genuinely missing evidence, make a concrete repair or identify a blocker." });
   if (measured.stop) verdict.stagnating = true;
