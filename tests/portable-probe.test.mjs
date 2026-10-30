@@ -194,12 +194,17 @@ test("active tasks prevent testing before sending any inference", async () => {
   finally { stopRun(run.run.id); finishRun(run.run.id, "stopped"); run.dispose(); }
 });
 
-test("a silent provider times out without retries and releases the settings lock", async () => {
+test("a silent provider times out without retries and releases the settings lock", { timeout: 10_000 }, async () => {
   setup();
-  const server = await provider(() => {}); save({ baseUrl: server.url });
-  const actualTimeout = AbortSignal.timeout.bind(AbortSignal);
-  mock.method(AbortSignal, "timeout", ms => { assert.equal(ms, 30_000); return actualTimeout(60); });
-  const response = await POST(request()); assert.equal(response.status, 200);
+  let received; const arrived = new Promise(resolve => { received = resolve; });
+  const server = await provider(() => received()); save({ baseUrl: server.url });
+  const deadline = new AbortController();
+  mock.method(AbortSignal, "timeout", ms => { assert.equal(ms, 30_000); return deadline.signal; });
+  const pending = POST(request());
+  // Slow CI can spend more than 60 ms connecting. Expire only after the fixture has
+  // received its one request, so this tests a silent provider rather than host speed.
+  await arrived; deadline.abort(new DOMException("Fixture deadline reached", "TimeoutError"));
+  const response = await pending; assert.equal(response.status, 200);
   const result = await response.json(); assert.equal(result.test.status, "timeout"); noLeak(result);
   assert.equal(server.requests.length, 1); assert.equal(globalThis.__sparkPortableSettingsBusy, false);
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
@@ -150,7 +151,9 @@ async function checkPackagedFixer(app, page, appFetch) {
 try {
   // Test outside the checkout: a missing dependency must not silently resolve
   // from the developer's ancestor node_modules directory.
-  cpSync(sourceBundle, copiedBundle, { recursive: true, dereference: true });
+  // macOS framework links are part of the signed bundle structure.
+  cpSync(sourceBundle, copiedBundle, { recursive: true, dereference: process.platform !== "darwin", verbatimSymlinks: process.platform === "darwin" });
+  if (process.platform === "darwin") execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", copiedBundle], { stdio: "pipe" });
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (/^(?:LLM_|LLAMA_|TYPESAFE_|AGENT_|SPARK_|OLLAMA_|X_SEARCH_|IMAGE_GENERATOR_|SEARCH_|REDUCER_)|KEY|TOKEN|SECRET|PASSWORD/i.test(key)) delete env[key];
   delete env.ELECTRON_RUN_AS_NODE;
@@ -208,7 +211,7 @@ try {
   const executionMode = allowEmulated ? "emulated" : "native";
   const nativeArchitectureMatched = info.arch === process.arch;
   const architectureCheck = allowEmulated ? "x64 package runs emulated on Windows ARM64" : "native architecture matches host";
-  assert.equal(info.version, JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version);
+  assert.equal(info.version, process.env.SPARK_PACKAGED_EXPECT_VERSION || JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version);
   const fixer = await checkPackagedFixer(app, page, appFetch);
   const nativeImage = await app.evaluate(async ({ app }) => {
     const { createRequire } = process.getBuiltinModule("node:module");
@@ -326,6 +329,16 @@ try {
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Check this packaged test app.");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByText("The packaged app is connected to the isolated mock provider.", { exact: true }).waitFor({ timeout: 30000 });
+  await page.getByRole("heading", { name: "Team activity", exact: true }).waitFor();
+  await page.locator(".sp-team-node").waitFor();
+  assert.equal(await page.locator(".sp-team-node").count(), 1, "A real packaged run shows its actual single owner.");
+  assert.equal(await page.getByRole("tab", { name: "Team", exact: true }).getAttribute("aria-selected"), "true");
+  await page.getByRole("tab", { name: "Browser" }).click();
+  await page.getByText("When the agent opens a browser, its live view will appear here.").waitFor();
+  await page.getByRole("tab", { name: "Code & files" }).click();
+  await page.getByRole("tabpanel").getByRole("heading", { name: "Code & files" }).waitFor();
+  await page.getByRole("tab", { name: "Team", exact: true }).click();
+  await page.locator(".sp-team-node").waitFor();
   const output = join(root, "tests/.tmp/ui-packaged"); mkdirSync(output, { recursive: true });
   // A hidden window can have a stale compositor surface even after DOM checks
   // succeed. Prime capture and allow the requested frame to paint before saving.
@@ -336,7 +349,7 @@ try {
   assert.deepEqual(errors, []);
   writeFileSync(join(output, `${info.arch}-proof.json`), JSON.stringify({ passed: true, ...info, hostArch: process.arch, nativeArchitectureMatched, executionMode,
     nativeImage, normalizedPdf, fixer, installedProfileUsed: false, bundleCopiedOutsideCheckout: true, provider: "isolated mock", externalInferenceRequests: false,
-    checks: [architectureCheck, "unauthenticated HTTP rejected", "fresh history and tasks", "default restricted Fixer", "packaged folder picker bridge (OS dialog results mocked)", "native encrypted Google vault", "private main-process bridge", "public accounts API", "packaged sharp resize and PNG decode", "native PDF render", "DOCX/text upload", "fixture chat"] }, null, 2));
+    checks: [architectureCheck, "unauthenticated HTTP rejected", "fresh history and tasks", "default restricted Fixer", "packaged folder picker bridge (OS dialog results mocked)", "native encrypted Google vault", "private main-process bridge", "public accounts API", "packaged sharp resize and PNG decode", "native PDF render", "DOCX/text upload", "fixture chat", "automatic Team panel with real owner", "Team/Browser/Code tabs"] }, null, 2));
   console.log(`PASS: packaged ${executionMode} ${info.arch} ${info.version} on ${process.arch} host; fresh profile, empty history/tasks, default restricted Fixer and real packaged folder-picker bridge (OS dialog results mocked), native Google vault and encrypted credentials, private main-process bridge, public accounts API, packaged sharp resize/PNG decode, native PDF rendering, DOCX/text upload and mock chat.`);
 } catch (error) {
   const output = join(root, "tests/.tmp/ui-packaged"); mkdirSync(output, { recursive: true });
