@@ -78,6 +78,8 @@ export async function fakeProvider(handler, { metadata = false } = {}) {
   const requests = [];
   const server = createServer(async (request, response) => {
     try {
+      // Decode across TCP chunks, which may split a multibyte character in a model's history.
+      request.setEncoding("utf8");
       let text = "";
       for await (const chunk of request) text += chunk;
       const body = text ? JSON.parse(text) : {};
