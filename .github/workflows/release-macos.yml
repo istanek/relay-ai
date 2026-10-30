@@ -81,6 +81,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: macos-${{ matrix.arch }}-${{ inputs.version }}
+          include-hidden-files: true
           path: |
             dist/Relay-AI-*.dmg
             dist/Relay-AI-*.zip
@@ -96,6 +97,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: macos-diagnostics-${{ matrix.arch }}-${{ inputs.version }}
+          include-hidden-files: true
           path: |
             tests/.tmp/ui-checks/
             tests/.tmp/ui-black-theme/
