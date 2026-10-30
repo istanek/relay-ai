@@ -37,6 +37,15 @@ than claiming exactly-once tool execution. Context and artifact references retai
 their source permissions and provenance; messages confer no additional grants.
 Reuse existing run/task records instead of introducing a second owner of state.
 
+Give each worker a compact task brief: goal, scope, acceptance criteria, relevant
+context/artifact references, output requirements and remaining allowance. After
+context compaction or a model change, reconstruct confirmed outcomes, pending
+messages, open criteria and uncertain operations from durable records. A summary
+helps orientation; it cannot replace operation receipts or authorize replay.
+The need for explicit progress artifacts and end-to-end checks is also illustrated
+by [Anthropic's long-running harness experiments](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents).
+Their results do not establish reliability for our local models.
+
 Allow communication while workers are active through explicit runtime wait and
 delivery points. Keep coordinator handling limited to communication while the
 read-only batch is active; preserve the workspace mutation barrier. Do not simply
@@ -123,6 +132,14 @@ the same tasks, recording accepted-result correctness, false completion,
 message-format errors, recovery frequency, latency and token usage. Agree the
 task-specific quality floor from those baselines before enabling automatic
 routing; mock success is not evidence of live-model reliability.
+
+Evaluate the complete sequence of messages, tool actions, permission decisions
+and evidence, including restart and compaction boundaries. Report latency and
+token usage per verified successful task, alongside failures and unverified
+outcomes, so extra communication cannot look successful merely by generating
+more activity. Use the [PrompTessor harness overview](https://promptessor.com/blog/ai-agent-harness)
+as supporting design background; its illustrative loop is not a completion policy
+for Relay.
 
 ## 3. Independent backend and Linux ARM64 host
 
