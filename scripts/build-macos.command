@@ -22,7 +22,7 @@ app="dist/mac/Relay AI.app"
 if [[ "$arch" == "arm64" ]]; then app="dist/mac-arm64/Relay AI.app"; fi
 native_arch="$arch"
 if [[ "$arch" == "x64" ]]; then native_arch="x86_64"; fi
-/usr/bin/lipo -verify_arch "$native_arch" "$app/Contents/MacOS/Relay AI"
+/usr/bin/lipo "$app/Contents/MacOS/Relay AI" -verify_arch "$native_arch"
 /usr/bin/codesign --verify --deep --strict "$app"
 echo "The DMG/ZIP packages and checksums are in the dist folder."
 echo "These preview packages use ad-hoc signing and are not Apple-notarized."

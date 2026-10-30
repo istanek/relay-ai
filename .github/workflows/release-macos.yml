@@ -62,7 +62,7 @@ jobs:
           app="dist/mac/Relay AI.app"
           native_arch=x86_64
           if [[ "$BUILD_ARCH" == arm64 ]]; then app="dist/mac-arm64/Relay AI.app"; native_arch=arm64; fi
-          /usr/bin/lipo -verify_arch "$native_arch" "$app/Contents/MacOS/Relay AI"
+          /usr/bin/lipo "$app/Contents/MacOS/Relay AI" -verify_arch "$native_arch"
           /usr/bin/codesign --verify --deep --strict "$app"
       - name: Verify desktop fixes in isolated profiles
         env:
