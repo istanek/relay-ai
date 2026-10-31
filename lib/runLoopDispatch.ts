@@ -1,4 +1,6 @@
-import { addAttachment, addMessage, getObservation } from "./db";
+import { addAttachment, addMessage, db, getObservation } from "./db";
+import { taskTransaction } from "./taskSchema";
+import { recordAgentReplyReceipt } from "./agentCommunication";
 import { archiveIfLarge, withHandle } from "./observations";
 import { STAGE_ICONS, STAGE_LABELS, availableTools, executeTool } from "./tools";
 import { classifyFailure } from "./failures";
@@ -128,7 +130,11 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
   const packed = name === "handoff_to_bot" ? { handle: null } : archiveIfLarge(ctx.conversationId, name, payload, deps.requestIndex);
   if (packed.handle) ctx.progress.registerArchive(packed.handle, name, payload);
   if (packed.handle) detail += `; saved as ${packed.handle}`;
-  const toolMessage = addMessage(ctx.conversationId, "tool", withHandle(payload, packed.handle), { toolCallId: call.id, name, detail, runId: ctx.runId, state, botSnapshot: JSON.stringify(actingBot) });
+  const toolMessage = taskTransaction(db(), () => {
+    const row = addMessage(ctx.conversationId, "tool", withHandle(payload, packed.handle), { toolCallId: call.id, name, detail, runId: ctx.runId, state, botSnapshot: JSON.stringify(actingBot) });
+    if (name === "team_message" && state === "done" && ctx.runId) recordAgentReplyReceipt(ctx.runId, row.id, JSON.parse(payload));
+    return row;
+  });
   if (state === "done" && ctx.runId) {
     try { recordRunContext(ctx.runId, toolMessage.id, name, JSON.parse(payload)); }
     catch { log("warn", "run.context_record_failed", { runId: ctx.runId, tool: name }); }

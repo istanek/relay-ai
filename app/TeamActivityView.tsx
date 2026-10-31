@@ -34,6 +34,7 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
   const parent = node && data?.edges.find(edge => edge.kind === "assignment" && edge.to === node.id);
   const owner = parent && data?.nodes.find(item => item.id === parent.from);
   const context = node ? data?.edges.filter(edge => edge.kind === "context" && edge.to === node.id) || [] : [];
+  const messages = node ? (data?.messages ?? []).filter(message => message.senderRunId === node.runId || message.recipientRunId === node.runId) : [];
   const selectNode = (id: string) => { setSelected(id); detail.current?.scrollTo({ top: 0 }); };
   return <div className="sp-team-view">
     <div className="sp-team-overview">
@@ -54,6 +55,14 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
           {node.previousAttempts.map((attempt, index) => <p key={attempt.runId ?? index}><button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(attempt.conversationId)}>{attempt.status} · {attempt.task}<span aria-hidden="true">↗</span></button></p>)}
         </details>}
         {context.length > 0 && <div className="sp-team-sources">{context.map(edge => { const source = data.nodes.find(item => item.id === edge.from); return source && <button key={edge.id} type="button" aria-controls={detailId} onClick={() => selectNode(source.id)}>{source.bot.name}<span>{edge.label}</span></button>; })}</div>}
+        {messages.length > 0 && <div className="sp-team-messages" aria-label="Agent messages">
+          <h4>Team messages</h4>
+          {messages.slice(0, 8).map(message => <details key={message.id}>
+            <summary><span>{data.nodes.find(item => item.runId === message.senderRunId)?.bot.name ?? "Worker"} · {message.kind}</span><small>{message.status}</small></summary>
+            <p>{message.body}</p>{message.reply && <><strong>Coordinator reply</strong><p>{message.reply}</p></>}
+          </details>)}
+          <small>Messages are agent reports. A received reply does not verify the result.</small>
+        </div>}
         {node.lastSignal && <small>Last activity {new Date(node.lastSignal).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</small>}
         {node.id !== data.runId && <button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(node.conversationId)}>{node.state === "source" ? "Open source chat" : "Open worker chat"}<span aria-hidden="true">↗</span></button>}
       </section>}

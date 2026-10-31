@@ -1,6 +1,6 @@
 # Run health (Spectre)
 
-The first Spectre slice is passive diagnostics in **Run details**. Opening the
+Spectre provides passive diagnostics in **Run details**. Opening the
 details polls the existing task endpoint every two seconds; closing them stops
 polling. The compact chat header is unchanged. There are no background model
 requests, notifications, automatic restarts or action retries.
@@ -13,6 +13,7 @@ requests, notifications, automatic restarts or action retries.
 - The latest activity and the last new evidence observed by the existing
   measured-progress guard. Model output alone never counts as new evidence.
 - Pending approval, committed Stop, current-attempt workers and terminal state.
+- Worker questions awaiting their coordinator and questions without a confirmed reply.
 - At least five minutes without a recorded update, four or more steps without
   new evidence, and operations with unknown outcomes.
 
@@ -46,14 +47,54 @@ timestamps. Failed/timeout polling labels the previous report as out of date.
 
 This is not a process-health watchdog: a frozen or stopped backend cannot answer
 its own diagnostic endpoint. An independent supervisor and separate backend are
-still required for process recovery. The next agreed priority is subagent
-communication with richer Spectre diagnostics, followed by bounded recovery;
-see the [prioritized roadmap](REMOTE-LINUX-ROADMAP.md). These are planned changes,
-not capabilities of the current passive view. Auxiliary non-streaming model requests retain
+still required for process recovery. The first communication implementation below
+is a development candidate; peer messaging and recovery remain in the
+[prioritized roadmap](REMOTE-LINUX-ROADMAP.md). Auxiliary non-streaming model requests retain
 the surrounding stage description; only the primary streamed request is labelled
 as waiting/responding. Activity is not a guarantee of successful task progress.
 
+## Coordinator communication — development candidate, 31 October 2026
+
+While `delegate_tasks` or `dispatch_coding_worker` awaits its children, a worker
+can use `team_message` to report a finding/blocker or ask a question. This is
+internal worker protocol (including workers with restricted data-tool lists),
+not a general messaging permission. The runtime chooses the original coordinator,
+task and attempt; arbitrary recipients and additional tool access are unavailable.
+The Team panel shows expandable exchanges and distinguishes a generated reply
+from one committed to the worker's tool history. Neither state means understood
+or verified. Spectre explains the wait without declaring silence a failure.
+
+Messages persist in `agent_messages` and share the existing task event sequence.
+Identical kind/text from the same worker deduplicates. Each worker has eight
+messages, including at most two questions; the task retains limits of 48 messages
+and 12 questions across Continue. Questions expire after five minutes. Stop or
+ending either participant prevents a new reply. Recovery retains records but
+never replays a question or delivers it into a different attempt. Deleting the
+task deletes its exchanges through foreign keys.
+
+Questions are answered serially using the coordinator's selected model and a
+compact excerpt of the objective, assigned brief and acceptance contract.
+The reply request has no tools, inherits model reasoning/capacity handling and
+is charged to the worker's shared task allowance, preserving parent review and
+closing reserves. A missing, cut-off, oversized or failed reply remains explicitly
+unavailable. No cloud fallback or autonomous retry is added. Pending user steering
+prevents a reply based on superseded instructions. Findings need no model request;
+the parent's next normal round receives bounded excerpts in a committed context
+note. Full exchanges remain in the Team record. Message traffic is not new evidence.
+
+This slice preserves the parent workspace barrier and existing worker policies.
+It does not provide peer-to-peer wake-ups, autonomous recovery, automatic model
+routing or full reconstruction after compaction. Live strong/weak local-model
+evaluation is still required; mock-server checks establish runtime behavior only.
+
 ## Verification
+
+`npm test -- agent-communication` covers real parent/worker loops against a mock
+provider, duplicate questions, durable transcript receipts, source-account ACLs,
+bounded queues across Continue, shared request reserves, incomplete replies,
+concurrent questions, Stop and process-loss recovery. The same scenarios run with
+`--electron-node`. The Team desktop test expands an exchange and verifies the
+question, reply and receipt label in the selected agent details.
 
 `npm test -- run-health` uses controlled clocks, isolated databases and local
 mock model servers. It covers silence boundaries, approvals, cancellation,

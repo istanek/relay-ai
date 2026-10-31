@@ -46,6 +46,7 @@ import { missingRequestBrief } from "./requestBrief";
 import { hasSelectedSharedScreen } from "./sharedScreen";
 import { chromeReadRequested, shouldSelectCurrentChromeTab } from "./chromeAuto";
 import { pinBrowserTarget } from "./browserTarget";
+import { deliverAgentMessages } from "./agentCommunication";
 import type { ModelReasoning } from "./uiPreferenceTypes";
 export { parseArguments } from "./runLoopDispatch";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
@@ -421,6 +422,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     // request meter protects its final slot from actions, retries and reducers.
     for (let round = 0; round <= maxRounds; round += 1) {
       options.signal?.throwIfAborted();
+      deliverAgentMessages(options.runId);
       if (summaryTimeReached() && !verdict.finalReason) verdict.finalReason = SUMMARY_TIME_REASON;
       const shared = taskRequestAllowance(options.runId);
       if (shared && shared.usableRequests !== null && shared.usableRequests <= 1 && !verdict.finalReason) verdict.finalReason = shared.parentReserve

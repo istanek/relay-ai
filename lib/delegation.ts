@@ -11,6 +11,7 @@ import { resolveEndpoint } from "./provider";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./googleWorkspacePolicy";
 import { attachmentImageEvidence, MAX_DELEGATED_IMAGES, readImageEvidence } from "./imageEvidence";
 import { NOT_VERIFIED, reviewRoute, runReview } from "./reviewPresentation";
+import { withCoordinatorCommunication } from "./agentCommunicationRuntime";
 
 export type DelegatedTask = { title: string; prompt: string; bot_id?: string; image_paths?: string[]; image_attachment_ids?: string[] };
 
@@ -90,7 +91,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
   } catch (error) {
     db().exec("ROLLBACK"); for (const { entry } of entries) entry.dispose(); throw error;
   }
-  return Promise.all(entries.map(async ({ entry, task }) => {
+  return withCoordinatorCommunication(context, () => Promise.all(entries.map(async ({ entry, task }) => {
     const cancel = () => entry.controller.abort(context.signal!.reason);
     context.signal!.addEventListener("abort", cancel, { once: true });
     if (context.signal!.aborted) cancel();
@@ -114,7 +115,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       entry.dispose();
       return { title: task.title, runId: entry.run.id, conversationId: entry.run.conversation_id, status: "failed", error: message, answer: "", truncated: false, usage: null };
     } finally { context.signal!.removeEventListener("abort", cancel); }
-  }));
+  })));
 }
 
 export function workerResult(runId: string) {

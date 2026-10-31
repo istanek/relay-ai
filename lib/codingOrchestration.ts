@@ -1,6 +1,7 @@
 import { addMessage, createConversation, db, finishRun, getAgentState, getRun, listMessages, saveContract, saveVerification } from "./db";
 import { beginRun, stopRun } from "./runs";
 import { asCodingWorker, isWorker } from "./workerPolicy";
+import { withCoordinatorCommunication } from "./agentCommunicationRuntime";
 import { getBot } from "./bots";
 import { resolveEndpoint } from "./provider";
 import { localModelChanging } from "./localModels";
@@ -85,7 +86,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   try {
     // Loaded only after the loop/catalog have initialized; completion also imports the evidence gate below.
     const { executeRun } = await import("./execution");
-    const result = await asCodingWorker(() => executeRun(child, event => {
+    const result = await withCoordinatorCommunication(context, () => asCodingWorker(() => executeRun(child, event => {
       if (event.type === "code_preview") context.emit?.(event);
       if (event.type === "browser_view" && event.runId === child.run.id && event.conversationId === child.run.conversation_id) {
         context.emit?.({ type: "browser_view", conversationId: child.run.conversation_id, runId: child.run.id,
@@ -94,7 +95,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
     // The normal configured/Auto attempt limit still applies in executeRun. Do not
     // impose a hidden 12-round ceiling on interactive UI tests; reserve the parent's
     // source review and closing requests within the original shared task allowance.
-    }, { maxRounds: remainingRequests === null ? undefined : remainingRequests - parentReserve - 1, modelReasoning: context.modelReasoning }));
+    }, { maxRounds: remainingRequests === null ? undefined : remainingRequests - parentReserve - 1, modelReasoning: context.modelReasoning })));
     context.signal.throwIfAborted();
     if (result.run.status === "stopped") { stopRun(parent.id); context.signal.throwIfAborted(); }
     const uncertain = operationsForRun(child.run.id).some(operation => ["executing", "outcome_unknown"].includes(operation.state));

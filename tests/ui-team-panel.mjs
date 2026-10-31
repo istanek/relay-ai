@@ -59,6 +59,9 @@ try {
       rootNode.bot = { id: 'spark', name: 'Spark', avatar: '♧', color: '#8bceb3' }; rootNode.role = 'Orchestrator'; rootNode.status = 'Coordinating';
       const worker = (id, name, role, status, state, avatar, color) => ({ ...rootNode, id, runId: id, bot: { id, name, avatar, color }, role, status, state, detail: id === 'mia' ? 'Connecting tasks, filters, and storage. Working from the shared design and storage guidance.' : 'Recorded activity for the layout fixture.', task: 'Build a simple task list app.' });
       data.title = 'Task list · build'; data.phase = 'work';
+      data.messages = [{ id: 'question-fixture', senderRunId: 'mia', recipientRunId: data.runId, kind: 'question',
+        body: 'Should tasks survive a browser reload?', reply: 'Yes. Verify saved tasks after reloading the actual page.',
+        status: 'Reply received', created: Date.now(), waiting: false }];
       data.nodes = [rootNode, worker('picaso', 'Picaso', 'UI design', 'Design shared', 'completed', '♧', '#d9b058'), worker('mia', 'Mia', 'Implementation', 'Building app', 'working', 'M', '#b49af9'), worker('einstein', 'Einstein', 'From another chat', 'Context retrieved', 'source', 'E', '#9b9ba6')];
       data.edges = [{ id: 'a', from: data.runId, to: 'picaso', kind: 'assignment', label: 'Assigned task' }, { id: 'b', from: data.runId, to: 'mia', kind: 'assignment', label: 'Assigned task' }, { id: 'c', from: 'picaso', to: 'mia', kind: 'context', label: 'Context retrieved' }, { id: 'd', from: 'einstein', to: 'mia', kind: 'context', label: 'Context retrieved' }];
       if (mode === 'retry') {
@@ -84,8 +87,14 @@ try {
   await browser.press('ArrowRight'); assert.equal(await code.getAttribute('aria-selected'), 'true'); await code.press('Home'); assert.equal(await team.getAttribute('aria-selected'), 'true'); checks.push('keyboard tab navigation');
   mode = 'team'; await page.locator('[data-agent-id="mia"]').waitFor();
   await page.locator('[data-agent-id="mia"]').click(); await page.getByRole('region', { name: 'Selected agent details' }).getByText(/Connecting tasks/).waitFor();
+  const exchange = details.locator('.sp-team-messages details');
+  await exchange.getByText('Reply received', { exact: true }).click();
+  await exchange.getByText('Should tasks survive a browser reload?', { exact: true }).waitFor();
+  await exchange.getByText('Yes. Verify saved tasks after reloading the actual page.', { exact: true }).waitFor();
+  checks.push('selected agent shows the recorded question, reply and receipt state');
   assert.equal(await page.locator('.sp-team-connections > path').count(), 4);
   await capture('team-wide'); checks.push('synthetic collaboration map and selected context sources');
+  await exchange.getByText('Reply received', { exact: true }).click();
   await page.locator('[data-agent-id="picaso"]').click();
   mode = 'retry'; await details.getByText('Responding', { exact: true }).waitFor();
   assert.equal(await page.locator('.sp-team-node').count(), 4, 'limit recovery reuses the existing agent card');
@@ -151,4 +160,12 @@ try {
 } catch (error) {
   if (app) { const page = await appWindow(app); writeFileSync(join(output, 'failure.txt'), await page.locator('body').innerText()); }
   throw error;
-} finally { if (app) await app.close(); await provider.close(); temp.cleanup(); }
+} finally {
+  if (app) {
+    // Let an in-flight polling fixture finish reading its response before Electron
+    // disposes the request context; otherwise cleanup can fail after every assertion passed.
+    for (const page of app.windows()) await page.unrouteAll({ behavior: 'wait' });
+    await app.close();
+  }
+  await provider.close(); temp.cleanup();
+}

@@ -16,9 +16,15 @@ diagnostics before adding recovery or sending remote notifications.
 
 ## 2. Next priority: subagent communication and Spectre
 
+**Development candidate, 31 October 2026:** coordinator-worker findings and bounded
+clarification replies now have a first implementation, with durable records and
+Spectre/Team views. See [implementation and limits](RUN-HEALTH.md#coordinator-communication--development-candidate-31-october-2026).
+This has not been released or qualified with live mixed-model teams. Direct peer
+messages, wake-ups and automatic recovery remain later steps in this milestone.
+
 ### First: reliable messages between a coordinator and its workers
 
-Today `lib/delegation.ts::delegateTasks` awaits the whole consultation batch and
+`lib/delegation.ts::delegateTasks` still awaits the whole consultation batch and
 returns structured final outcomes. Workers are read-only, and the parent waits
 before resuming workspace mutations. Spectre currently observes activity and
 evidence; it is not an active recovery controller.
