@@ -266,6 +266,8 @@ export type CheckResult = { check: AcceptanceCheck; passed: boolean; detail: str
 export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number; contractHash?: string; artifacts?: { path: string; sha256: string; bytes: number }[];
   projectChecks?: { notes: string[]; configFiles: { path: string; sha256: string; bytes: number; missing?: true }[] } };
 export type RunReceipt = {
+  /** Current task-wide history added on download; does not replace this run's saved evidence. */
+  taskHistory?: import("./taskReport").TaskReport | null;
   jevUsage?: import("./jevUsageTypes").JevUsageSummary;
   /** An explicit workflow exemption, not a successful semantic judgment or a test result. */
   jevReview?: { applicability: "not_applicable"; reason: "coding_orchestration" | "screen_evidence" };

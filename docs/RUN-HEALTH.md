@@ -87,6 +87,26 @@ It does not provide peer-to-peer wake-ups, autonomous recovery, automatic model
 routing or full reconstruction after compaction. Live strong/weak local-model
 evaluation is still required; mock-server checks establish runtime behavior only.
 
+## Downloaded run reports
+
+The run receipt download adds `receipt.taskHistory`, a read-only view of all
+retained attempts explicitly bound to the selected run's task. It includes root
+Continue attempts, consultation/coding workers, parent and predecessor IDs,
+recorded bot identity, model, timing, status/error and saved verification summaries.
+The selected run's original checks, changes and worker list keep their original
+scope. Downloading an older receipt includes later continuations too, labelled by
+`generatedAt`; it does not overwrite the saved receipt or rebuild its evidence
+from the conversation's current state.
+
+`taskHistory.messages` contains full recorded findings, blockers, questions and
+coordinator replies in chronological order, with state/reason and transcript
+receipt IDs. `replyReceived` means committed to the worker's tool history, not
+understood, acted on or independently verified. This export uses the task ledger,
+not the Team panel's visible-node limits. Known secrets are masked by the existing
+download boundary, including new history fields. A legacy run without a task
+binding explicitly reports `coverage: selected_run_only`; missing receipts or
+verification remain unknown. Deleted history cannot be reconstructed.
+
 ## Verification
 
 `npm test -- agent-communication` covers real parent/worker loops against a mock
