@@ -1,7 +1,7 @@
 import { getSetting } from "./db";
 import { httpSession } from "./httpPerimeter";
-import { llamaBaseUrl } from "./localModelConnection";
-import { ownServerGeneration } from "./localModels";
+import { llamaBaseUrl } from "./localServerAddress";
+import { ownServerGeneration } from "./localServerProcess";
 import { readConfig } from "./provider";
 import { blockedOriginsFor } from "./browserPolicy";
 
@@ -9,6 +9,8 @@ type Discovery = { sparkOllamaDiscovery?: { results?: { baseUrl?: string }[] } }
 /** Model servers outside configured connections: our running llama-server,
  * local Ollama, and saved/latest LAN discovery. Loopback aliases share a port. */
 export function knownModelServers(): string[] {
+  // The observer does not initialize the model loader or import its tool catalog.
+  // With no owned server or configured connection, this port may host a dev app.
   const known = [...(ownServerGeneration() !== undefined ? [llamaBaseUrl()] : []), "http://127.0.0.1:11434"];
   try {
     const saved: unknown = JSON.parse(getSetting("ollama.discovered") || "[]");

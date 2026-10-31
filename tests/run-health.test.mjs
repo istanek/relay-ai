@@ -164,6 +164,27 @@ test('unknown operations remain visible after completion and diagnosis does not 
   assert.equal(db().prepare('SELECT total_changes() AS n').get().n, before);
 });
 
+test('Continue retains an earlier worker uncertainty without inheriting ordinary old failures or another task', () => {
+  const root = setup(), parent = begin(root), child = begin(root, { parentRunId: parent.run.id }), ordinary = begin(root, { parentRunId: parent.run.id });
+  operationsForRun(child.run.id);
+  db().prepare("INSERT INTO tool_operations(id,run_id,scope,tool,input_hash,state,started) VALUES ('old-unknown',?,?,'run_command','hash','outcome_unknown',?)")
+    .run(child.run.id, root, child.run.started);
+  db().prepare('INSERT INTO workspace_write_owners VALUES (?,?,?)').run(root, child.run.id, child.run.started);
+  finishRun(child.run.id, 'interrupted'); finishRun(ordinary.run.id, 'failed'); finishRun(parent.run.id, 'needs_review'); parent.dispose();
+  const next = begin(root, { resume: true }, { id: parent.run.conversation_id }); activity(next);
+  const before = db().prepare('SELECT total_changes() AS n').get().n, report = runHealth(next.run.id);
+  assert.equal(report.activeWorkers, 0); assert.deepEqual(report.issues.map(row => row.runId), [child.run.id]);
+  assert.match(report.issues[0].title, /earlier attempt/); assert.equal(report.issues[0].code, 'unknown_action');
+  assert.equal(db().prepare('SELECT total_changes() AS n').get().n, before);
+  assert.equal(db().prepare('SELECT run_id FROM workspace_write_owners').get().run_id, child.run.id);
+  db().prepare("UPDATE tool_operations SET state='failed' WHERE id='old-unknown'").run();
+  assert.deepEqual(runHealth(next.run.id).issues, [], 'a confirmed failure no longer has an unknown outcome');
+  db().prepare("UPDATE tool_operations SET state='outcome_unknown' WHERE id='old-unknown'").run();
+  finishRun(next.run.id, 'stopped'); next.dispose();
+  const separate = begin(root, {}, { id: parent.run.conversation_id });
+  assert.deepEqual(runHealth(separate.run.id).issues, [], 'same chat/workspace is not a task binding');
+});
+
 test('older runs have no invented live timestamps; the task API exposes current health without caching', async () => {
   const entry = begin(setup());
   const report = runHealth(entry.run.id, entry.run.started + QUIET_RUN_MS);

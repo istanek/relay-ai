@@ -45,14 +45,14 @@ function database() {
 /** A llama.cpp-style server: /props names a chat template, so the app treats it as llama.cpp; streamed chat bodies are kept.
  * `template`: the chat template /props reports for the model it serves (`served`); `build`: its build_info, or a function
  * returning it now, where null means /props does not answer (503). */
-async function llamaServer(handler = (_body, response) => reply(response, { content: "Done." }), env = {}, { template = "{% if enable_thinking is defined and enable_thinking is false %}<think></think>{% endif %}", served = "qwen-thinking", build } = {}) {
+async function llamaServer(handler = (_body, response) => reply(response, { content: "Done." }), env = {}, { template = "{% if enable_thinking is defined and enable_thinking is false %}<think></think>{% endif %}", served = "qwen-thinking", listedModels = [served], build } = {}) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const bodies = [];
   const server = await fakeProvider(async (body, response, _count, request) => {
     const named = typeof build === "function" ? build() : build;
     if (request.url === "/props" && named === null) { response.writeHead(503); return response.end("Loading model"); }
     if (request.url === "/props") return response.end(JSON.stringify({ chat_template: template, default_generation_settings: { n_ctx: 32768 }, total_slots: 4, model_alias: served, ...(named ? { build_info: named } : {}) }));
-    if (request.url === "/v1/models") return response.end(JSON.stringify({ data: [{ id: served }] }));
+    if (request.url === "/v1/models") return response.end(JSON.stringify({ data: listedModels.map(id => ({ id })) }));
     if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "A title" }, finish_reason: "stop" }] }));
     bodies.push(body);
     await handler(body, response, bodies.length);
@@ -470,7 +470,7 @@ test("a bot's own model uses that model's choice, as a handoff recipient and in 
 });
 
 test("a scheduled run and a delegated worker use their model's choice", async () => {
-  const fixture = await llamaServer((body, response) => reply(response, { content: `${body.model} done.` }));
+  const fixture = await llamaServer((body, response) => reply(response, { content: `${body.model} done.` }), {}, { listedModels: ['qwen-thinking', 'digest-model', 'review-model'] });
   choose(["test", "digest-model", "off"], ["test", "review-model", "off"]);
   createTask({ name: "Nightly digest", prompt: "Summarize the day.", endpoint: "test", model: "digest-model", next_run: Date.now(), interval_minutes: 0, bot_id: "researcher" });
   tickTasks(Date.now()); await settleTasks();

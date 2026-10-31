@@ -98,8 +98,7 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
   const reasoningNotes = [reasoning?.note ?? "", runActive ? "A task is running: this applies from the next message." : ""].filter(Boolean);
   return <div className="sp-model-control" ref={root} onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) close(); }}>
     <button type="button" ref={trigger} className="sp-model-trigger" aria-label="Model" aria-haspopup="dialog" aria-expanded={open} aria-controls={id} aria-describedby={choice ? `${id}-current` : undefined} disabled={disabled}
-      title={localIssue(endpoint) || (localIdle(endpoint) ? "The local model is not loaded. Open the model menu, then Load local model… to choose and load one." : undefined)}
- onClick={() => { setQuery(""); setExpanded({}); setOpen(value => !value); }}>
+      onClick={() => { setQuery(""); setExpanded({}); setOpen(value => !value); }}>
       <span className="sp-model-mark" aria-hidden="true">◈</span><span className="sp-model-current"><strong>{choice ? modelDisplayName(choice.model) : endpoints ? "Choose a model" : "Finding models…"}</strong>
         <small id={`${id}-current`}><span className="sp-model-endpoint">{choice ? `${endpoint?.label || choice.endpoint}${available ? "" : unavailableLabel(endpoint)}` : "Local and cloud models"}</span>
           {reasoning?.marker && <span className="sp-model-reasoning-mark"> · {reasoning.marker}</span>}</small></span><span aria-hidden="true">⌄</span>
@@ -129,7 +128,7 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
               <span className="sp-model-chevron" aria-hidden="true">›</span><span className="sp-model-server">{group.label}</span><small>{localStatus(group)?.loading ? "Loading…" : localIdle(group) ? "Not loaded" : localStatus(group)?.error ? "Error" : group.total ? `${filter ? `${group.models.length} of ${group.total}` : group.total} models` : group.error ? "Offline" : "No models"}</small>
             </button>
             {localIssue(group) && <p className="sp-model-reasoning-note">{localIssue(group)}</p>}
-            {onManageLocal && localStatus(group) && <button type="button" className="sp-model-group-manage" title={localIdle(group) ? "Opens Settings → Local models to choose and load a model." : undefined} onClick={() => { close(); onManageLocal(); }}>{localIdle(group) ? "Load local model…" : "Manage local models"}</button>}
+            {onManageLocal && localStatus(group) && <button type="button" className="sp-model-group-manage" onClick={() => { close(); onManageLocal(); }}>{localIdle(group) ? "Load local model…" : "Manage local models"}</button>}
             <div id={listId} role="listbox" aria-label={`${group.label} models`} hidden={!isExpanded}>{isExpanded && group.models.map(model => row({ endpoint: group.id, model }))}</div>
           </div>;
         })}

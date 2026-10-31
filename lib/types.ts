@@ -260,7 +260,8 @@ export type SemanticReview = {
   detail: string; inputHash: string; ms: number; usage: { input_tokens: number; output_tokens: number } | null;
 };
 export type AcceptanceCheck = { kind: "command" | "file_exists" | "file_contains" | "source_url" | "browser"; target: string; expected?: string; description: string;
-  assertion?: "visible" | "images_loaded" | "webgl_rendered"; selector?: string; minCount?: number; animated?: boolean };
+  assertion?: "visible" | "images_loaded" | "webgl_rendered" | "flow"; selector?: string; minCount?: number; animated?: boolean;
+  steps?: import("./browserAcceptance").BrowserFlowStep[] };
 export type TaskContract = { objective: string; scope: string[]; constraints: string[]; acceptance: string[]; checks: AcceptanceCheck[]; decisions: string[]; risks: string[]; proposedBy: "agent"; runId: string };
 export type CheckResult = { check: AcceptanceCheck; passed: boolean; detail: string; evidence: unknown };
 export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number; contractHash?: string; artifacts?: { path: string; sha256: string; bytes: number }[];

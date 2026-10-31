@@ -126,7 +126,7 @@ function CollaborationMap({ data, selected, detailId, onSelect }: { data: TeamAc
   }, [data]);
   const card = (node: TeamActivityNode) => <button key={node.id} type="button" className={`sp-team-node ${node.state}${selected === node.id ? " selected" : ""}`} data-agent-id={node.id} aria-controls={detailId} aria-pressed={selected === node.id} onClick={() => onSelect(node.id)}>
     <div><BotAvatar bot={node.bot} /><span><strong>{node.bot.name}</strong><small>{node.role}</small></span></div>
-    {node.task && <span className="sp-team-node-task" title={node.task}>{node.task}</span>}
+    {node.task && <span className="sp-team-node-task">{node.task}</span>}
     <span className={`sp-team-status ${node.state}`}><span className="sp-team-state-icon" aria-hidden="true">{node.state === "working" ? "ϟ" : node.state === "completed" ? "✓" : node.state === "attention" ? "!" : node.state === "source" ? "↗" : "○"}</span>{node.status}</span>
   </button>;
   return <div className="sp-team-map" ref={map} aria-label="Team collaboration map">

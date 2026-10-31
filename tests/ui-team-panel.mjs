@@ -29,7 +29,8 @@ writeFileSync(launcher, `const {app}=require('electron');app.on('browser-window-
 let app;
 const errors = [], checks = [];
 try {
-  app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
+  // This disposable UI fixture must not access the user's macOS Keychain.
+  app = await _electron.launch({ executablePath: electronPath, args: [...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []), launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   const page = await appWindow(app); page.setDefaultTimeout(15000); page.on('pageerror', error => errors.push(error.message));
   const resize = (width, height) => app.evaluate(({ BrowserWindow }, size) => { const win = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http')); win.setMinimumSize(320, 500); win.setContentSize(size.width, size.height); }, { width, height });
   const capture = async name => { const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http')).webContents.capturePage()).toPNG().toString('base64')); writeFileSync(join(output, name + '.png'), Buffer.from(png, 'base64')); };
@@ -81,12 +82,18 @@ try {
   await input.fill('Create a file named panel-fixture.txt with a short greeting.');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   const team = page.getByRole('tab', { name: 'Team', exact: true }), browser = page.getByRole('tab', { name: 'Browser' }), code = page.getByRole('tab', { name: 'Code & files' });
+  await page.getByRole('button', { name: 'Team details', exact: true }).waitFor();
+  assert.equal(await team.isVisible(), false, 'a new task preserves the quiet chat instead of opening a panel');
+  await page.getByRole('button', { name: 'Team details', exact: true }).click();
   await team.waitFor(); assert.equal(await team.getAttribute('aria-selected'), 'true');
-  await page.locator('.sp-team-node').first().waitFor(); assert.equal(await page.locator('.sp-team-node').count(), 1); checks.push('send opens Team with the real single owner');
+  await page.locator('.sp-team-node').first().waitFor(); assert.equal(await page.locator('.sp-team-node').count(), 1); checks.push('send keeps the quiet chat; explicit Team opens the real single owner');
   await browser.click(); await page.getByText('When the agent opens a browser, its live view will appear here.').waitFor();
   await browser.press('ArrowRight'); assert.equal(await code.getAttribute('aria-selected'), 'true'); await code.press('Home'); assert.equal(await team.getAttribute('aria-selected'), 'true'); checks.push('keyboard tab navigation');
   mode = 'team'; await page.locator('[data-agent-id="mia"]').waitFor();
-  await page.locator('[data-agent-id="mia"]').click(); await page.getByRole('region', { name: 'Selected agent details' }).getByText(/Connecting tasks/).waitFor();
+  await page.locator('[data-agent-id="mia"]').click();
+  assert.equal(await details.getByRole('button', { name: 'Expand details', exact: true }).getAttribute('aria-expanded'), 'false', 'selection preserves collapsed details');
+  await details.getByRole('button', { name: 'Expand details', exact: true }).click();
+  await details.getByText(/Connecting tasks/).waitFor();
   const exchange = details.locator('.sp-team-messages details');
   await exchange.getByText('Reply received', { exact: true }).click();
   await exchange.getByText('Should tasks survive a browser reload?', { exact: true }).waitFor();
@@ -151,7 +158,9 @@ try {
   await page.getByRole('button', { name: 'Stop agent', exact: true }).click(); await page.locator('.sp-team-node .sp-team-status').filter({ hasText: 'Stopped' }).waitFor(); checks.push('real Stop stays available and updates graph');
   await code.click(); await page.getByRole('button', { name: 'Edit file', exact: true }).click(); await editor.fill('Saved fixture edit'); await page.getByRole('button', { name: 'Save file', exact: true }).click(); await editor.waitFor({ state: 'hidden' }); checks.push('file saves after the agent stops');
   await page.getByRole('button', { name: 'Close task panel', exact: true }).click();
-  await input.fill('Say hello again.'); await page.getByRole('button', { name: 'Send message', exact: true }).click(); await team.waitFor(); assert.equal(await team.getAttribute('aria-selected'), 'true'); checks.push('next task reopens Team');
+  await input.fill('Say hello again.'); await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await page.getByRole('button', { name: 'Stop agent', exact: true }).waitFor(); assert.equal(await team.isVisible(), false, 'next task does not reopen a closed panel');
+  await page.getByRole('button', { name: 'Team details', exact: true }).click(); await team.waitFor(); assert.equal(await team.getAttribute('aria-selected'), 'true'); checks.push('next task respects the closed panel until explicitly opened');
   await page.getByRole('button', { name: 'Stop agent', exact: true }).click();
   await capture('single-owner');
   assert.deepEqual(errors, []);

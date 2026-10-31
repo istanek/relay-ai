@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { servedVerificationUrl, servedSubresourceAllowed } from '../electron/browser-policy.js';
 import { browserAssertion } from '../lib/browserAcceptance.ts';
+import { browserBlockedOrigins } from '../lib/browserOrigins.ts';
 import { codingContractRequirement } from '../lib/codingContract.ts';
 import { artifactPaths } from '../lib/artifactVerification.ts';
 import { closeDb, createConversation, finishRun } from '../lib/db.ts';
@@ -33,6 +34,20 @@ test('served browser targets are explicit loopback URLs and preserve app/model e
   for (const url of ['https://example.com/', 'http://192.168.1.20:8741/', 'http://localhost.evil.test/', 'http://127.0.0.1.evil.test/',
     'file:///index.html', 'http://user:secret@localhost:8741/', 'http://localhost:8741/?token=secret', 'http://localhost:8741/#page']) assert.throws(() => browserAssertion(check(url)), undefined, url);
   for (const url of ['http://localhost:8741/', 'https://127.0.0.1:8741/', 'http://[::1]:8741/']) assert.throws(() => servedVerificationUrl(url, ['http://127.0.0.1:8741']), /app or a model server/);
+});
+
+test('the owned model address is excluded across aliases without loading model-management code', () => {
+  const previous = process.env.LLAMA_PORT, previousProcess = globalThis.sparkChatLlama;
+  try {
+    process.env.LLAMA_PORT = '48723';
+    globalThis.sparkChatLlama = { pid: process.pid, generation: 3 };
+    const blocked = browserBlockedOrigins();
+    for (const host of ['127.0.0.1', 'localhost', '[::1]']) assert.throws(() => servedVerificationUrl(`http://${host}:48723/`, blocked), /app or a model server/);
+    assert.doesNotThrow(() => servedVerificationUrl('http://127.0.0.1:48724/', blocked));
+  } finally {
+    if (previous === undefined) delete process.env.LLAMA_PORT; else process.env.LLAMA_PORT = previous;
+    if (previousProcess === undefined) delete globalThis.sparkChatLlama; else globalThis.sparkChatLlama = previousProcess;
+  }
 });
 
 test('served resources allow same-origin GET but deny files, other origins, methods, frames and sockets', () => {

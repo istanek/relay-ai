@@ -18,6 +18,7 @@ afterEach(() => {
   for (const entry of entries.splice(0)) { finishRun(entry.run.id, "stopped"); releaseWorkspaceWriter(entry.run.id); entry.dispose(); }
   closeDb(); temporary?.cleanup(); temporary = undefined;
   delete globalThis.__sparkChatOpenFile;
+  delete globalThis.__sparkChatOpenHtml;
   for (const key of Object.keys(process.env)) if (!(key in initialEnv)) delete process.env[key];
   Object.assign(process.env, initialEnv);
 });
@@ -93,7 +94,7 @@ test("real worker file and parent verification survive conversation reload; expl
   const snapshot = await response.json(), run = snapshot.runs.find(item => item.id === parent.run.id), target = websiteArtifactsFromRun(run)[0];
   assert.equal(target.path, "site/index.html"); assert.equal(target.runId, parent.run.id); assert.equal(target.sha256, written.result.sha256);
   assert.deepEqual(snapshotPreview(snapshot.runs, snapshot.codePreview), target);
-  const opened = []; globalThis.__sparkChatOpenFile = async path => { opened.push(path); return ""; };
+  const opened = []; globalThis.__sparkChatOpenHtml = async path => { opened.push(path); return { url: 'http://127.0.0.1:43210/', preview: 'website' }; };
   const request = extra => new Request("http://localhost/api/artifacts", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ file: target.path, root: target.root, runId: target.runId, sha256: target.sha256, ...extra }) });
   assert.equal((await openArtifact(request())).status, 200);

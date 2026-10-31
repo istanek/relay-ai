@@ -1,5 +1,60 @@
 # Built-in browser
 
+## Functional acceptance flows — development candidate, 31 October 2026
+
+`set_task_contract` can declare `kind: "browser", assertion: "flow"` with an
+explicit loopback HTTP(S) target and 1–12 structured `steps`. A flow must end with
+an expectation. Actions are `fill`, `select`, `click` and `reload`; observations
+are `expect_text`, `expect_value` and `expect_count`. Each flow gets a fresh
+isolated session; reload retains storage only within that flow. Other scenarios
+and the user's browser/app storage are independent. Static browser checks retain
+their existing shared-page behavior.
+
+Example check (declare it with the original task contract before mutation):
+
+```json
+{
+  "kind": "browser",
+  "target": "http://127.0.0.1:4173/",
+  "description": "Adding a task survives reload",
+  "assertion": "flow",
+  "steps": [
+    { "action": "expect_count", "selector": ".task", "count": 0 },
+    { "action": "fill", "selector": "#task-name", "value": "First task" },
+    { "action": "click", "selector": "#add-task" },
+    { "action": "expect_text", "selector": ".task", "value": "First task" },
+    { "action": "reload" },
+    { "action": "expect_text", "selector": ".task", "value": "First task" }
+  ]
+}
+```
+
+Text comparisons are exact after whitespace normalization; value comparisons are
+exact. Counts include visible matches. Actions and text/value expectations require
+one visible element, and disabled/inert controls are refused. Fill supports editable
+text/number inputs and textareas; select supports native selects. A failed step
+stops the flow, and the receipt retains the observed step results. Missing desktop
+verification is a failed/unavailable check, never a syntax-check substitute.
+
+These are application-owned DOM interactions with native accessors captured before
+page scripts, not trusted keyboard/pointer events or proof of all semantics. They
+do not cover iframe/shadow-DOM controls, drag-and-drop, dialogs, authentication or
+server-side writes. Existing same-origin GET-only policy stays in force: POST,
+redirects, unrelated navigation, downloads and app/model server origins remain
+blocked. There is no model-provided JavaScript or configurable arbitrary wait.
+Expectations retry observations for at most 1.5 seconds; actions are not retried.
+The verifier's total timeout and Stop still destroy the owned window and clear
+its session. A declared local server must be running for the check.
+
+Validation: `npm test -- browser-flow browser-acceptance served-browser-acceptance`
+and `node scripts/check-browser-flows.mjs`. The latter uses real Electron/Chromium
+with a disposable profile and an owned local task board, testing add/filter/reload,
+fresh storage, wrong results, prototype overrides, ambiguous/disabled controls,
+blocked writes/navigation and cancellation. It writes
+`tests/.tmp/browser-flows-proof.json`; it makes no model calls.
+
+## Existing browser implementation
+
 Status 2026-10-02, branch `feature/agent-browser`: steps B1–B10 of the browser
 plan are in. That is the shared request policy (`electron/browser-policy.js`),
 the HTML verifier built on it, the main-process sessions

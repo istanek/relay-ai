@@ -29,7 +29,8 @@ writeFileSync(launcher, `const {app}=require('electron');app.on('browser-window-
 let app;
 const errors = [], checks = [];
 try {
-  app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
+  // This disposable UI fixture must not access the user's macOS Keychain.
+  app = await _electron.launch({ executablePath: electronPath, args: [...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []), launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   const page = await appWindow(app); page.setDefaultTimeout(15000); page.on('pageerror', error => errors.push(error.message));
   await page.getByRole('button', { name: 'New chat', exact: true }).waitFor();
   const api = (path, body, method = 'POST') => page.evaluate(async ({ path, body, method }) => {

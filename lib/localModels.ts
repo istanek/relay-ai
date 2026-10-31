@@ -16,6 +16,7 @@ import { hiddenExternalModels, isExternalModel, modelPathKey } from "./localMode
 import { forgetBuild, rememberBuild } from "./reasoning";
 import { log } from "./log";
 export { llamaBaseUrl, llamaPort } from "./localModelConnection";
+export { ownServerGeneration } from "./localServerProcess";
 
 const changes = globalThis as typeof globalThis & { sparkLocalModelChanging?: boolean };
 export function localModelChanging(baseUrl: string) {
@@ -354,10 +355,6 @@ export async function localServerState(): Promise<LocalServerState> {
 }
 
 const whole = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
-
-/** While a server this app started runs: a number that changes whenever the app stops or starts it, whose prompt cache
- * then starts empty (lib/reasoningEcho.ts). Undefined while none of its own runs, a server on the same port included. */
-export const ownServerGeneration = (): number | undefined => { const current = state(); return isAlive(current.pid) ? current.generation ?? 0 : undefined; };
 
 /** How this app started the server that is running now; null when none of its own runs. */
 export function localLaunch(): LocalLaunch | null {

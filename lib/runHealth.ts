@@ -23,7 +23,8 @@ const terminal: Record<Exclude<RunStatus, "running">, [string, string]> = {
 
 /** Read-only, per-attempt diagnosis. Never infer failure from elapsed time, release a lock,
  * reopen a run or replay an action. Worker activity belongs only to this attempt's descendants;
- * an old failed child from an earlier Continue must not diagnose the current attempt. */
+ * an old failed child from an earlier Continue must not diagnose the current attempt.
+ * Unsettled side effects are the exception: Continue cannot erase their uncertainty. */
 export function runHealth(runId: string, now = Date.now()): RunHealthReport | null {
   const store = db();
   const root = store.prepare("SELECT id,conversation_id,status,started,ended,cancel_requested FROM runs WHERE id=?").get(runId) as RunRow | undefined;
@@ -53,6 +54,7 @@ export function runHealth(runId: string, now = Date.now()): RunHealthReport | nu
     WHERE run_id IN (${slots(liveIds)}) AND state='pending' AND expires>? GROUP BY run_id ORDER BY created`).all(...liveIds, now) as { run_id: string; created: number }[] : [];
   const approval = approvals[0];
   const issues: RunHealthIssue[] = [];
+  let operationsLimited = false;
   if (root.status === "running" && root.cancel_requested === null) for (const question of questions) {
     if (liveIds.includes(question.senderRunId) && ["Question expired", "Reply unavailable"].includes(question.status)) {
       issues.push({ id: `${question.id}:team_reply`, runId: question.senderRunId, code: "team_reply", since: question.created,
@@ -61,11 +63,16 @@ export function runHealth(runId: string, now = Date.now()): RunHealthReport | nu
   }
   // tool_operations is installed lazily. Inspection must not create it or run its recovery routines.
   if (store.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_operations'").get()) {
+    const task = root.status === "running" ? store.prepare(`SELECT a.task_id FROM task_attempts a JOIN agent_tasks t ON t.id=a.task_id
+      WHERE a.run_id=? AND a.parent_run_id IS NULL AND t.conversation_id=?`).get(runId, root.conversation_id) as { task_id: string } | undefined : undefined;
     const unknown = store.prepare(`SELECT o.run_id,min(o.started) AS since FROM tool_operations o JOIN runs r ON r.id=o.run_id
-      WHERE o.run_id IN (${slots(ids)}) AND (o.state='outcome_unknown' OR (o.state='executing' AND r.status<>'running'))
-      GROUP BY o.run_id ORDER BY since`).all(...ids) as { run_id: string; since: number }[];
-    for (const row of unknown) issues.push({ id: `${row.run_id}:unknown_action`, runId: row.run_id, code: "unknown_action", since: row.since,
-      title: "An action's result needs review", detail: "An action has no confirmed outcome. Review its record before repeating it or releasing the workspace." });
+      LEFT JOIN task_attempts a ON a.run_id=o.run_id
+      WHERE (o.run_id IN (${slots(ids)}) OR a.task_id=?) AND (o.state='outcome_unknown' OR (o.state='executing' AND r.status<>'running'))
+      GROUP BY o.run_id ORDER BY since LIMIT 101`).all(...ids, task?.task_id ?? null) as { run_id: string; since: number }[];
+    operationsLimited = unknown.length > 100;
+    for (const row of unknown.slice(0, 100)) issues.push({ id: `${row.run_id}:unknown_action`, runId: row.run_id, code: "unknown_action", since: row.since,
+      title: ids.includes(row.run_id) ? "An action's result needs review" : "An earlier attempt still has an uncertain action",
+      detail: "An action has no confirmed outcome. Continue does not resolve it. Review its record before repeating it or releasing the workspace." });
   }
   const observed = workers.length ? workers : [own];
   // Approval and Stop are deliberate waits. A working child also explains a silent parent.
@@ -98,5 +105,5 @@ export function runHealth(runId: string, now = Date.now()): RunHealthReport | nu
   else if (own.phase === "step") { code = own.phase; label = own.step_label || "Step running"; detail = "This step is active. Its output and result appear in the tool history."; }
   else if (own.phase === "finishing") { code = own.phase; label = "Finishing the run"; detail = "The agent loop has ended. Cleanup and the final record are still being completed."; }
   else { code = own.phase || "unavailable"; label = own.phase ? "Preparing the next step" : "Live activity unavailable"; detail = own.phase ? "The run is preparing its next step." : "This run has no detailed activity record. Its saved status and approvals are still shown."; }
-  return { checkedAt: now, code, label, detail, lastSignalAt: latest("last_signal"), lastEvidenceAt: latest("last_evidence"), activeWorkers: workers.length, issues, limited: limited || communication.limited };
+  return { checkedAt: now, code, label, detail, lastSignalAt: latest("last_signal"), lastEvidenceAt: latest("last_evidence"), activeWorkers: workers.length, issues, limited: limited || communication.limited || operationsLimited };
 }

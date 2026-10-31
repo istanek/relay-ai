@@ -22,6 +22,15 @@ Spectre/Team views. See [implementation and limits](RUN-HEALTH.md#coordinator-co
 This has not been released or qualified with live mixed-model teams. Direct peer
 messages, wake-ups and automatic recovery remain later steps in this milestone.
 
+**Next development slice, 31 October 2026:** task-wide coordinator recovery is
+now projected from the ledger for Continue and context compaction. Spectre keeps
+earlier uncertain operations visible during Continue without replaying them.
+Structured browser flows add functional input/click/filter/reload acceptance
+checks in isolated desktop sessions; see [browser flows](BROWSER.md#functional-acceptance-flows--development-candidate-31-october-2026).
+These changes require live Windows/macOS qualification with the selected models.
+The next gate remains measured mixed-model results, followed by a bounded recovery
+policy; unattended wake-ups and direct worker-to-worker messages are not enabled.
+
 ### First: reliable messages between a coordinator and its workers
 
 `lib/delegation.ts::delegateTasks` still awaits the whole consultation batch and

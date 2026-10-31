@@ -47,6 +47,7 @@ import { hasSelectedSharedScreen } from "./sharedScreen";
 import { chromeReadRequested, shouldSelectCurrentChromeTab } from "./chromeAuto";
 import { pinBrowserTarget } from "./browserTarget";
 import { deliverAgentMessages } from "./agentCommunication";
+import { teamRecoveryInstruction } from "./teamRecovery";
 import type { ModelReasoning } from "./uiPreferenceTypes";
 export { parseArguments } from "./runLoopDispatch";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
@@ -213,6 +214,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   // model, and where, so a note that compaction takes away is told again (lib/runContext.ts).
   const anchor = options.runId ? undefined : rowsAtStart.filter(row => row.role === "user").at(-1)?.id;
   let blockParts: Omit<RunBlockParts, "firstRoundNote"> | undefined, firstNote = "";
+  // The full ledger stays on disk. Small model windows get a shorter projection
+  // with omission counts, before the usual prompt/response budgeting runs.
+  const recoverTeam = () => teamRecoveryInstruction(options.runId, speaker.bot.id, Math.max(1600, Math.floor((cfg.contextTokens ?? 32768) / 8)));
   let baseline: NoteState = { correction: "", handoffReference: "" }, statements: Statement[] = [];
   const setBlock = (limit: number | undefined | null) => {
     const block = runContextBlock({ ...blockParts!, firstRoundNote: [firstNote, limit === null ? "" : limitNote(limit)].filter(Boolean).join("\n\n") });
@@ -249,11 +253,11 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   };
   /** A later request tells what changed since the previous one in a note on the run's last rendered row before this
    * round's steering rows. omitted: the rows it is expected to compact away; what they told counts as untold. */
-  const tellInNote = (requestIndex: number, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>, extra: number, cap: number) => {
+  const tellInNote = (requestIndex: number, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>, extra: number, cap: number, teamRecovery?: string) => {
     const told = visibleTold(statements, omitted);
     const config = preparedConfig(requestIndex, pressure);
     const now: NoteState = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progress.instruction().trim(), repair: verdict.repairNote,
-      handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim() };
+      handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(), teamRecovery };
     let facts = runtimeNote(told, now);
     // Facts that would leave the response less than 128 tokens wait for a later round; the note tells only the limit.
     // A withdrawn answer is still told, briefly, when the full reason does not fit: the repair round needs it.
@@ -282,10 +286,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
    * limit line itself takes room above 1 KiB, so a limit rounded down from the room before it was written can still exceed
    * the max_tokens after it (6,144 stated and 6,135 sent at 32k with a deep workspace path): the next attempt states at
    * most this attempt's max_tokens, and its line is no longer. */
-  const noteRound = (requestIndex: number, first: boolean, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>): TurnConfig => {
+  const noteRound = (requestIndex: number, first: boolean, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>, teamRecovery?: string): TurnConfig => {
     for (let attempt = 1, extra = 0, cap = Infinity; ; attempt += 1) {
       startDraft(requestIndex);
-      const config = first ? tellInBlock(requestIndex, pressure, extra, cap) : tellInNote(requestIndex, steering, pressure, omitted, extra, cap);
+      const config = first ? tellInBlock(requestIndex, pressure, extra, cap) : tellInNote(requestIndex, steering, pressure, omitted, extra, cap, teamRecovery);
       const shortfall = (visibleTold(statements, omitted).limit ?? budget.outputCeiling) - cfg.maxTokens;
       if (shortfall <= 0 || attempt === 3) return config;
       extra += shortfall; cap = Math.min(cap, cfg.maxTokens);
@@ -302,10 +306,13 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     cfg.restoreHistory = first;
     // A compaction step's summaries are written before the response limit is planned, so its views are the size planned.
     await summarizeForCompaction(conversationId, { ...budgetedConfig(), maxTokens: budget.outputCeiling }, root, pressure, speaker.bot, options.signal, emit);
+    let teamRecovery = !first && assumed.size ? recoverTeam() : baseline.teamRecovery;
     for (let pass = 1; ; pass += 1) {
-      const prepared = await prepareMessages(conversationId, requestIndex, noteRound(requestIndex, first, steering, pressure, assumed), root, options.signal, emit, pressure, speaker.bot);
+      const prepared = await prepareMessages(conversationId, requestIndex, noteRound(requestIndex, first, steering, pressure, assumed, teamRecovery), root, options.signal, emit, pressure, speaker.bot);
       const omitted = lastOmitted = new Set(prepared.omittedIds);
-      if (first || pass === 3 || sameTold(visibleTold(statements, assumed), visibleTold(statements, omitted))) {
+      const newlyCompacted = !first && omitted.size > 0 && assumed.size === 0;
+      if (newlyCompacted) teamRecovery = recoverTeam();
+      if (first || pass === 3 || (!newlyCompacted && sameTold(visibleTold(statements, assumed), visibleTold(statements, omitted)))) {
         const stated = visibleTold(statements, omitted).limit ?? budget.outputCeiling;
         if (stated > cfg.maxTokens) log("warn", "run.guard", { runId: options.runId, guard: "stated-limit", stated, maxTokens: cfg.maxTokens });
         return prepared;
@@ -409,12 +416,13 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     blockParts = { startJudgment, runStart, taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
       contract: startState.contract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",
       recovery: options.resume ? recoveryInstruction(conversationId, options.runId) : "", handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(),
+      teamRecovery: options.resume ? recoverTeam() : "",
       outputRecovery: budget.resumedFromCutoff ? OUTPUT_RECOVERY_HINT : "" };
     // A limit an earlier run's note or block stated may still be in the prompt, after the head: the block states the current one.
     const earlierLimit = rowsAtStart.some(row => row.runtime_note?.includes(LIMIT_NOTE_PREFIX))
       || [...runContextBlocks(conversationId)].some(([runId, block]) => runId !== options.runId && block.includes(LIMIT_NOTE_PREFIX));
     baseline = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progress.instruction().trim(), handoffReference: blockParts.handoffReference,
-      limit: earlierLimit ? Infinity : undefined };
+      limit: earlierLimit ? Infinity : undefined, teamRecovery: blockParts.teamRecovery };
     firstNote = baseline.correction;
     setBlock(null);
     statements = [{ told: { ...baseline } }];

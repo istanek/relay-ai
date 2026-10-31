@@ -24,6 +24,10 @@ for the whole attempt. Working descendants explain a quiet parent. Other workers
 can still have findings while one worker awaits approval. Terminal status wins
 over stale activity, while unknown action outcomes remain visible for review.
 An earlier attempt's workers do not become the current Continue's workers.
+An unresolved operation from an earlier attempt of the same task does remain a
+Spectre finding during Continue, labelled **An earlier attempt still has an
+uncertain action**. Ordinary old failures do not carry over as current health
+issues. This read does not release a workspace owner or retry the operation.
 An approval decision starts a fresh silence interval, so a long wait for the
 user does not become a warning immediately after they approve the action.
 
@@ -125,6 +129,36 @@ It does not provide peer-to-peer wake-ups, autonomous recovery, automatic model
 routing or full reconstruction after compaction. Live strong/weak local-model
 evaluation is still required; mock-server checks establish runtime behavior only.
 
+## Team recovery across Continue and compaction — development candidate, 31 October 2026
+
+`lib/teamRecovery.ts` projects the existing task ledger into a bounded coordinator
+context. Continue includes prior attempts, worker outcomes, typed questions and
+replies, recorded artifact references and unsettled operations. During a run,
+actual history compaction adds the current projection through the existing
+append-only runtime notes; unchanged facts are not repeated unless their note
+was itself omitted. No extra model request or second task-state store is created.
+
+The snapshot includes at most eight records per category and 10,000 serialized
+characters, reduced for smaller model windows, with explicit omission counts. Latest worker outcomes precede
+superseded attempts; unknown operations retain their own section. The full task
+report is still the complete retained history. The original task contract and
+shared request allowance remain authoritative, and recorded checks/hashes are
+historical evidence, not proof about current workspace bytes.
+
+Only the task's coordinator gets this projection. It does not expose raw worker
+transcripts or private prompts to peers. Source-account access is checked before
+selection and inherited before derived text is copied into the coordinator's
+context. Revoking access also protects those copied notes. Expired questions stay
+historical, a stored answer is not a worker receipt, and neither is proof that the
+worker understood it. Continue does not grant permission to replay an uncertain
+action or reset approval state.
+
+`npm test -- team-recovery run-health` covers restart with a reopened database,
+expired questions, unknown actions/retained workspace ownership, separate tasks
+in the same chat, ACL revocation, bounded stable snapshots, and a real run loop
+that compacts history and restores a worker finding against a mock provider.
+This establishes runtime behavior; live mixed-model qualification is still due.
+
 ## Downloaded run reports
 
 The run receipt download adds `receipt.taskHistory`, a read-only view of all
@@ -166,6 +200,18 @@ For visual verification, build the app, then run
 The script uses a disposable profile and a local mock model, never a configured
 personal model or profile. It checks live state and quiet/approval findings,
 polling failure/recovery, collapsed details, and narrow-screen layout.
+
+Validation of the recovery/browser-flow development slice on macOS, 31 October
+2026: the complete suite passed 2,810 tests with 75 conditional skips and no
+failures. The recovery, communication, health and flow tests also passed 37/37 on
+Electron's Node. Production build and type checks passed; ESLint reported zero
+errors and the existing 47 warnings. Eight mock reliability scenarios passed.
+Actual Electron Team and Spectre checks passed, including explicit panel/detail
+opening, grouped attempts, message receipts, 390px layout, stale polling and Stop.
+Those UI fixtures use disposable profiles, local mock providers and a test
+keychain on macOS. Ten isolated Chromium flow scenarios also passed. These checks
+do not qualify live mixed-model quality, the real macOS Keychain, or the new
+features on Windows. The manual follow-up is in `harness-recovery-test.txt`.
 
 ## Choosing the team and model before sending
 

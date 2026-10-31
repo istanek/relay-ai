@@ -131,11 +131,14 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
         const verifier = htmlVerifier();
         if (!verifier) throw new Error("Browser acceptance checks require the desktop browser verifier; syntax checks cannot prove this behavior.");
         const related = (contract?.checks ?? []).filter(candidate => candidate.kind === "browser"
-          && resolveBrowserTarget(candidate.target) === actualTarget);
-        let runtime = browserResults.get(actualTarget);
+          && resolveBrowserTarget(candidate.target) === actualTarget && (check.assertion === "flow" ? candidate === check : candidate.assertion !== "flow"));
+        // Each interactive scenario gets fresh isolated storage. Static checks
+        // still share one load; one flow must never seed another one's result.
+        const browserKey = check.assertion === "flow" ? `${actualTarget}\0flow:${index}` : actualTarget;
+        let runtime = browserResults.get(browserKey);
         if (!runtime) {
           runtime = await verifier({ ...(served ? { url: actualTarget, blockedOrigins } : { file: resolveInside(actualTarget, root) }), root, assertions: related.map(browserAssertion) }, signal);
-          browserResults.set(actualTarget, runtime);
+          browserResults.set(browserKey, runtime);
         }
         const observed = runtime.assertions?.[related.indexOf(check)];
         passed = runtime.pagePassed === true && observed?.passed === true;

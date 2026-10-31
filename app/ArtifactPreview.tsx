@@ -15,7 +15,7 @@ export function artifactUrl(target: ReviewFile) {
 export function OpenFileButton({ target, label = "Open ↗" }: { target: ReviewFile; label?: string }) {
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   if (!isHtml(target.path) && !isImage(target.path)) return null;
-  return <span className="sp-open-artifact"><button type="button" disabled={busy} title={isHtml(target.path) ? "Open website preview in browser" : undefined} aria-label={`Open ${target.path} in default app`} onClick={async () => {
+  return <span className="sp-open-artifact"><button type="button" disabled={busy} aria-label={isHtml(target.path) ? `Open website preview for ${target.path} in browser` : `Open ${target.path} in default app`} onClick={async () => {
     setBusy(true); setError("");
     try {
       const response = await fetch("/api/artifacts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file: target.path, root: target.root, runId: target.runId, ...(target.sha256 ? { sha256: target.sha256 } : {}) }) });

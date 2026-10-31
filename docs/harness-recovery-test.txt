@@ -1,0 +1,26 @@
+TEST OBNOVY TÝMU A FUNKČNÍCH BROWSER KONTROL
+
+Použij nové sestavení z větve codex/agent-communication, nový chat a prázdnou pracovní složku. Modely nastav v profilech botů; na Macu mohou být všechny cloudové. Toto je nová testovací varianta, nesrovnávej její čas přímo se starším promptem agent-communication-test-prompt.txt.
+
+Zadání pro běžný dokončený běh:
+
+Build a small task-board app in harness-recovery-flow-test. Spark must remain the coordinator, Mia implements, Einstein checks the state/count rules, Picaso proposes the layout, and Fixer reviews the result if available. Use the real coding-worker and consultation tools; do not invent teammates or their contributions. If a required role or tool is unavailable, report that limitation.
+
+The board starts empty. Use #task-name for the text input, #add-task for the add button, .task for each visible task row, and #total for the exact text "Tasks: N". Persist tasks in localStorage. Provide an All/Done filter and a way to mark a task done. Use a minimal local server at http://127.0.0.1:4173/; if that port is occupied, report the blocker without terminating another process or silently changing the acceptance URL. Keep the server running until the coordinator has verified it.
+
+Before implementation, establish the fixed contract, including real file/project checks and a browser flow against that exact URL. The flow must verify zero initial rows, fill #task-name with "Persistence check", click #add-task, verify #total is "Tasks: 1", reload, and verify the same count and retained task. Add a separate flow for marking a task done and filtering. Each flow starts with fresh storage, so create its own task. Do not replace these checks with static HTML matching or mere element visibility.
+
+Einstein should use team_message to ask Spark whether the total counts all tasks or only the filtered rows. Spark should answer: total counts all tasks. Einstein should report this rule as a finding, and Mia should implement it. Fixer should distinguish reading code from executing checks. Preserve any failed checks and unsuccessful attempts in the report; do not change the original criteria to make the task pass.
+
+Finish with the artifact links, actual verification results, each agent's recorded contribution, any missing evidence, and the remaining blockers. Never describe a queued message, generated reply or completed worker as independent proof that the application works.
+
+Co ověřit:
+- Team ukáže skutečné role, otázku, odpověď a zvlášť její převzetí workerem.
+- Výsledky verify_task obsahují flow a jednotlivé provedené kroky; stará data z jiného scénáře nezpůsobí falešné splnění.
+- „Neověřeno“ nebo neúspěšná kontrola nesmí být prezentována jako dokončený výsledek.
+- Stáhni run report pro porovnání modelů a obou platforem.
+
+Samostatný test Continue/restartu:
+Spusť tentýž prompt v další prázdné složce. Až se zaznamená komunikace týmu, použij Stop, potom Continue. V další variantě aplikaci během práce ukonči a znovu otevři. Zkontroluj zachování task ID, původních kritérií a sdíleného rozpočtu; nový pokus má nové run ID. Staré otázky se nesmějí znovu odeslat a už hotové výstupy se nemají bezdůvodně vyrábět znovu. Nejistá operace může vyžadovat kontrolu před pokračováním — to není chyba, kterou má automatika obejít. Spectre má její nejistotu dál ukazovat.
+
+Kompakce není zaručena tímto krátkým zadáním. Její deterministický test je v tests/team-recovery.test.mjs; skutečnou kvalitu dlouhého běhu ověř samostatnou delší úlohou a uveď model i velikost kontextu.
