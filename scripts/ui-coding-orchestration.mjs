@@ -441,7 +441,7 @@ try {
   await openTaskDetails();
   const workerActivity = page.getByRole("region", { name: "Coding worker activity", exact: true });
   await workerActivity.getByText("I am building result.cjs in the coding workspace now.", { exact: false }).waitFor();
-  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await page.getByRole("button", { name: "Team details", exact: true }).click();
   await page.getByRole("tab", { name: "Code & files", exact: true }).click();
   const codePanel = page.getByRole("complementary", { name: "Code review", exact: true });
   await codePanel.waitFor();

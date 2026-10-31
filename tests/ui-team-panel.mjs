@@ -147,7 +147,7 @@ try {
   await team.click(); await page.locator('.sp-team-node').first().waitFor();
   await page.getByRole('button', { name: 'Close task panel', exact: true }).click(); await team.waitFor({ state: 'hidden' });
   await page.waitForTimeout(400); const before = polls; await page.waitForTimeout(2400); assert.equal(polls, before); checks.push('manual close stays closed and stops polling');
-  await page.getByRole('button', { name: 'Team', exact: true }).click(); await team.waitFor();
+  await page.getByRole('button', { name: 'Team details', exact: true }).click(); await team.waitFor();
   await page.getByRole('button', { name: 'Stop agent', exact: true }).click(); await page.locator('.sp-team-node .sp-team-status').filter({ hasText: 'Stopped' }).waitFor(); checks.push('real Stop stays available and updates graph');
   await code.click(); await page.getByRole('button', { name: 'Edit file', exact: true }).click(); await editor.fill('Saved fixture edit'); await page.getByRole('button', { name: 'Save file', exact: true }).click(); await editor.waitFor({ state: 'hidden' }); checks.push('file saves after the agent stops');
   await page.getByRole('button', { name: 'Close task panel', exact: true }).click();

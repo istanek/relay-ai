@@ -184,7 +184,7 @@ try {
   const input = page.getByRole("textbox", { name: "Message", exact: true });
   await input.fill("Create notes.md, index.html and an image.");
   await page.getByRole("button", { name: "Send message" }).click();
-  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await page.getByRole("button", { name: "Team details", exact: true }).click();
   await page.getByRole("tab", { name: "Code & files", exact: true }).click();
   const panel = page.getByRole("complementary", { name: "Code review", exact: true });
   await panel.getByText("Generating code · Not saved yet", { exact: true }).waitFor();
@@ -200,7 +200,7 @@ try {
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.locator(`[data-conversation-id="${activeChat.id}"] .sp-rail-item`).click();
   await approval.getByText("notes.md", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await page.getByRole("button", { name: "Team details", exact: true }).click();
   await page.getByRole("tab", { name: "Code & files", exact: true }).click();
   await approval.getByRole("button", { name: "Approve once" }).click();
   await approval.getByText("index.html", { exact: true }).waitFor();

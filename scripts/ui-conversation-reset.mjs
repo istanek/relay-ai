@@ -143,7 +143,7 @@ try {
     return details.getByRole("region", { name: "Detailed task activity", exact: true });
   };
   const openFiles = async () => {
-    if (!await page.locator(".sp-task-panel").isVisible()) await page.getByRole("button", { name: "Team", exact: true }).click();
+    if (!await page.locator(".sp-task-panel").isVisible()) await page.getByRole("button", { name: "Team details", exact: true }).click();
     await page.getByRole("tab", { name: "Code & files", exact: true }).click();
   };
   const clean = async () => {
@@ -168,7 +168,7 @@ try {
   assert.equal(await partialActivity.locator("li[data-status]").count(), 4);
   assert.equal(await partialActivity.locator('li[data-status="completed"]').count(), 1);
   assert.equal(await partialActivity.locator('li[data-status="pending"]').count(), 3);
-  await page.getByRole("button", { name: "Team", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Team details", exact: true }).waitFor();
   await capture("partial-plan-before-delete.png");
   await input.fill("Unsent draft belongs to partial");
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();

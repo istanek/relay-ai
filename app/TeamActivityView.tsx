@@ -52,8 +52,10 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
       {node && <section id={detailId} className={`sp-team-detail${detailsExpanded ? "" : " collapsed"}`} aria-label="Selected agent details">
         <header><BotAvatar bot={node.bot} /><h3>{node.bot.name}</h3><span className={`sp-team-status ${node.state}`}>{node.status}</span>
           <button className="sp-team-detail-toggle" type="button" aria-expanded={detailsExpanded} aria-controls={`${detailId}-body`}
-            aria-label={detailsExpanded ? "Collapse agent details" : "Expand agent details"} title={detailsExpanded ? "Collapse agent details" : "Expand agent details"}
-            onClick={() => setDetailsExpanded(value => !value)}><span aria-hidden="true">{detailsExpanded ? "⌄" : "⌃"}</span></button>
+            onClick={() => setDetailsExpanded(value => !value)}>
+            <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"><path d={detailsExpanded ? "m4 6 4 4 4-4" : "m4 10 4-4 4 4"} /></svg>
+            <span>{detailsExpanded ? "Collapse details" : "Expand details"}</span>
+          </button>
         </header>
         <div ref={detail} id={`${detailId}-body`} className="sp-team-detail-body" hidden={!detailsExpanded}>
         <p>{node.detail}</p><p className="sp-team-assignment">{owner ? `Assigned by ${owner.bot.name} · ` : ""}{node.task}</p>
