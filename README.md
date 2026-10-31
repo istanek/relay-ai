@@ -32,8 +32,10 @@ settings, chats and workspace files are retained. The installers are unsigned.
 Before sending, the composer shows the selected bot, model and connection. Longer
 tasks on a local model can offer available cloud alternatives; switching requires
 an explicit choice and keeps the draft unsent. Coding-team confirmation names the
-coordinator and implementation worker. Team cards show each assignment, including
-separate consultations by the same bot. Read-only consultations return findings
+coordinator and implementation worker. Team cards show the latest assignment;
+sequential work by the same bot under the same parent and role shares a card with
+earlier assignments under **Previous work**. Concurrent or ambiguous work stays
+separate. Read-only consultations return findings
 without attempting executable checks reserved for the parent or coding worker.
 Chat stays focused on the response; **Details** reveals the plan, tool history,
 worker activity, verification and Spectre, with a collapse button at the bottom
@@ -51,7 +53,12 @@ Opening an HTML result uses a local static preview, so JavaScript modules and lo
 assets load in the browser after the run ends. It stays available while Relay AI
 is open; projects with a backend still need their own server. Existing project
 checks that cannot run because their runtime or dependencies are missing now block
-a successful verification instead of appearing only as a note.
+a successful verification instead of appearing only as a note. When a worker
+intentionally removes a temporary output, verification can record its previous
+hash and the cleanup reason. Coordinator review and continued attempts retain
+that evidence instead of requiring placeholder files. Missing outputs still fail
+unless cleanup is explicitly recorded; required results and pinned project checks
+remain protected. Recreating a removed file invalidates its removal evidence.
 Local model selection and loading are separate: after restart, the last model is
 loaded only when **Settings → Local models → Load the last local model when Relay AI starts** is enabled.
 Before accepting a chat submission or consultation/coding worker, the app checks that its managed local connection
@@ -64,11 +71,12 @@ See [run behavior](docs/RUN-HEALTH.md) and the
 
 The resizable workspace has **Team**, **Browser** and **Code & files** tabs.
 Team shows actual assignments, live worker status, returned results and retrieved
-context. Selecting an agent exposes its task and source chats. Background browser
+context. Selecting an agent updates its heading; **Expand details** reveals its
+task and source chats. Background browser
 and file previews preserve your selected tab; unsaved file edits are protected.
-After a worker reaches its limit, unambiguous sequential work by the same bot
-reuses its card. **Previous attempts** retains earlier chats; concurrent work stays
-separate. See [Team activity](docs/TEAM-ACTIVITY-PANEL.md).
+Unambiguous sequential work by the same bot reuses its card after completion,
+review, failure or a limit. **Previous work** retains earlier tasks, outcomes and
+chat links; concurrent work stays separate. See [Team activity](docs/TEAM-ACTIVITY-PANEL.md).
 
 **Spectre** is the passive run-diagnostics view in **Run details**. It distinguishes
 model waiting/output, tool execution, review, approvals, working children and

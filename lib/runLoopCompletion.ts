@@ -73,7 +73,7 @@ function verificationInputs(ctx: RunContext) {
     const sourceChecks = plan.contract?.checks.some(check => check.kind === "source_url");
     const sources = sourceChecks ? listMessages(ctx.conversationId).filter(row => row.name === "fetch_page" && row.state === "done").map(row => row.content) : [];
     const fingerprint = createHash("sha256").update(JSON.stringify({ contract: plan.contractHash, files,
-      projectChecks: plan.projectChecks.checks, projectInputs: plan.projectChecks.inputs, sources })).digest("hex");
+      projectChecks: plan.projectChecks.checks, projectInputs: plan.projectChecks.inputs, removedArtifacts: plan.removedArtifacts, sources })).digest("hex");
     const verification = getAgentState(ctx.conversationId).verification;
     const started = ctx.runId ? getRun(ctx.runId)?.started : undefined;
     const currentFailure = Boolean(verification && !verification.passed && started !== undefined && verification.checkedAt >= started

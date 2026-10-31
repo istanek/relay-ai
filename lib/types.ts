@@ -264,6 +264,7 @@ export type AcceptanceCheck = { kind: "command" | "file_exists" | "file_contains
 export type TaskContract = { objective: string; scope: string[]; constraints: string[]; acceptance: string[]; checks: AcceptanceCheck[]; decisions: string[]; risks: string[]; proposedBy: "agent"; runId: string };
 export type CheckResult = { check: AcceptanceCheck; passed: boolean; detail: string; evidence: unknown };
 export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number; contractHash?: string; artifacts?: { path: string; sha256: string; bytes: number }[];
+  removedArtifacts?: import("./artifactRegistry").ArtifactRemoval[];
   projectChecks?: { notes: string[]; configFiles: { path: string; sha256: string; bytes: number; missing?: true }[] } };
 export type RunReceipt = {
   /** Current task-wide history added on download; does not replace this run's saved evidence. */

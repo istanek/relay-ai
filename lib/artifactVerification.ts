@@ -8,7 +8,7 @@ import { resolveInside } from "./workspace";
 import type { CheckResult, Verification } from "./types";
 import { isCodeArtifact, projectCheckInputsCurrent } from "./projectChecks";
 import { codingArtifactPaths } from "./codingOrchestrationState";
-import { registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
+import { activeArtifactPaths, artifactRemovals, assertArtifactRemovals, registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { htmlVerifier, isBrowserUrl, type HtmlRuntimeResult } from "./browserAcceptance";
 
@@ -40,7 +40,11 @@ export function artifactPaths(conversationId: string, runId?: string): string[] 
     if (!contractRun && activeRun && !attempts.has(row.run_id ?? "")) continue;
     try { const value = JSON.parse(splitHandle(row.content).content); if (typeof value.path === "string") paths.add(value.path); } catch { /* Archived/missing evidence is not invented. */ }
   }
-  return uniqueArtifactPaths([...paths]);
+  const active = new Set(activeArtifactPaths(registryRun, [...paths]));
+  // A frozen explicit output remains required even if a later caller supplies removal evidence.
+  for (const check of state.contract?.checks ?? []) if (["file_exists", "file_contains", "browser"].includes(check.kind)
+    && !(check.kind === "browser" && isBrowserUrl(check.target))) active.add(check.target);
+  return uniqueArtifactPaths([...active]);
 }
 
 const supportedArtifact = (path: string) => [".json", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extname(path).toLowerCase());
@@ -64,7 +68,12 @@ export function verificationIsCurrent(conversationId: string, root: string): boo
   if (!verification?.passed || !verification.contractHash || !verification.artifacts) return false;
   if (contractDigest(conversationId) !== verification.contractHash) return false;
   if (verification.projectChecks && !projectCheckInputsCurrent(verification.projectChecks.configFiles, root)) return false;
-  try { return JSON.stringify(artifactManifest(verification.artifacts.map(file => file.path), root)) === JSON.stringify(verification.artifacts); }
+  try {
+    const removed = artifactRemovals(listRuns(conversationId).at(-1)?.id);
+    if (JSON.stringify(removed) !== JSON.stringify(verification.removedArtifacts ?? [])) return false;
+    assertArtifactRemovals(removed, root);
+    return JSON.stringify(artifactManifest(verification.artifacts.map(file => file.path), root)) === JSON.stringify(verification.artifacts);
+  }
   catch { return false; }
 }
 

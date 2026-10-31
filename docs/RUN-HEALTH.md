@@ -68,6 +68,23 @@ parent-folder assets and backend apps still require their actual project server.
 Repeated opens of the same folder retain their origin/localStorage in the current
 app session; restarting Relay AI creates a new preview origin.
 
+Deliberately deleted temporary outputs can be recorded with `verify_task`
+`removed_outputs` entries containing `path`, its recorded `previous_hash`, and a
+cleanup `reason`. This records absence; it never deletes files. The missing-file
+diagnostic supplies saved hashes, so workers need not invent or reconstruct them.
+Frozen required outputs, project configuration and pinned test runners cannot be
+retired. Already pinned conventional tests and literal script globs are protected
+as well; this is not a recursive scan of every transitive test dependency.
+
+Removal evidence is shared across the task's workers and Continue attempts, so
+historical write messages do not require recreating obsolete helper files. A
+parent can record an earlier worker's real cleanup and then review the surviving
+sources. The saved verification retains previous hashes/reasons and checks that
+removed files stay absent. Reappearance invalidates verification; a new output
+declaration or observed rewrite makes that path required again. Only the removed
+temporary source's syntax check is dropped from a pinned handoff; actual project
+test commands and their inputs stay fixed. Unrecorded disappearance still fails.
+
 ## Coordinator communication — development candidate, 31 October 2026
 
 While `delegate_tasks` or `dispatch_coding_worker` awaits its children, a worker

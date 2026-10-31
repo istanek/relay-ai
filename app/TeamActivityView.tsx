@@ -59,14 +59,14 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
         </header>
         <div ref={detail} id={`${detailId}-body`} className="sp-team-detail-body" hidden={!detailsExpanded}>
         <p>{node.detail}</p><p className="sp-team-assignment">{owner ? `Assigned by ${owner.bot.name} · ` : ""}{node.task}</p>
-        {!!node.previousAttempts?.length && <details className="sp-team-attempts"><summary>Previous attempts ({node.previousAttempts.length})</summary>
+        {!!node.previousAttempts?.length && <details className="sp-team-attempts"><summary>Previous work ({node.previousAttempts.length})</summary>
           {node.previousAttempts.map((attempt, index) => <p key={attempt.runId ?? index}><button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(attempt.conversationId)}>{attempt.status} · {attempt.task}<span aria-hidden="true">↗</span></button></p>)}
         </details>}
         {context.length > 0 && <div className="sp-team-sources">{context.map(edge => { const source = data.nodes.find(item => item.id === edge.from); return source && <button key={edge.id} type="button" aria-controls={detailId} onClick={() => selectNode(source.id)}>{source.bot.name}<span>{edge.label}</span></button>; })}</div>}
         {messages.length > 0 && <div className="sp-team-messages" aria-label="Agent messages">
           <h4>Team messages</h4>
           {messages.slice(0, 8).map(message => <details key={message.id}>
-            <summary><span>{data.nodes.find(item => item.runId === message.senderRunId)?.bot.name ?? "Worker"} · {message.kind}</span><small>{message.status}</small></summary>
+            <summary><span>{data.nodes.find(item => item.runId === message.senderRunId || item.previousAttempts?.some(attempt => attempt.runId === message.senderRunId))?.bot.name ?? "Worker"} · {message.kind}</span><small>{message.status}</small></summary>
             <p>{message.body}</p>{message.reply && <><strong>Coordinator reply</strong><p>{message.reply}</p></>}
           </details>)}
           <small>Messages are agent reports. A received reply does not verify the result.</small>

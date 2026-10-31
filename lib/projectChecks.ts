@@ -1,20 +1,60 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, extname, join, relative, resolve } from "node:path";
+import { basename, dirname, extname, join, normalize, relative, resolve } from "node:path";
 import { resolveInside, startWorkspaceCommand } from "./workspace";
 import { findDevelopmentExecutable, findNpmCli } from "./runtimePaths";
 import { excerpt } from "./limits";
 import type { AcceptanceCheck, CheckResult, Emit } from "./types";
 
 export type ProjectCheckInput = { path: string; sha256: string; bytes: number; missing?: true };
-export type ProjectCheck = { check: AcceptanceCheck; cwd: string; timeoutMs: number; script?: string; kind: "syntax" | "project" };
-export type ProjectCheckPlan = { checks: ProjectCheck[]; notes: string[]; inputs: ProjectCheckInput[]; unavailable?: CheckResult[] };
+export type ProjectCheck = { check: AcceptanceCheck; cwd: string; timeoutMs: number; script?: string; source?: string; kind: "syntax" | "project" };
+export type ProjectCheckPlan = { checks: ProjectCheck[]; notes: string[]; inputs: ProjectCheckInput[]; unavailable?: CheckResult[]; protectedInputs?: string[]; checkScripts?: { script: string; cwd: string }[] };
 const MAX_CHECKS = 8, MAX_PROJECTS = 3, MAX_TOTAL_MS = 120_000, MAX_INPUT_BYTES = 2 * 1024 * 1024;
 const codeExtensions = new Set([".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".py", ".pyw", ".html", ".htm", ".css", ".vue", ".svelte", ".go", ".rs", ".java", ".cs", ".c", ".cpp", ".h"]);
 export const isCodeArtifact = (path: string) => codeExtensions.has(extname(path).toLowerCase()) || /(?:^|[/\\])package\.json$/i.test(path);
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const quote = (value: string) => process.platform === "win32" ? `'${value.replace(/'/g, "''")}'` : `'${value.replace(/'/g, `'"'"'`)}'`;
 const invoke = (exe: string, args: string[]) => `${process.platform === "win32" ? "& " : ""}${quote(exe)} ${args.map(quote).join(" ")}`;
+const inputKey = (path: string) => process.platform === "win32" ? normalize(path).toLowerCase() : normalize(path);
+const configInput = (path: string) => /^(?:package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|tsconfig\.json|\.npmrc)$/i.test(basename(path));
+function scriptEntries(script: string, cwd: string, includePatterns = false): string[] {
+  // Script-file arguments only; glob discovery and shell expressions are not executed.
+  const entries: string[] = [];
+  for (const match of script.matchAll(/(?:^|[\s;&|])(?:"([^"\r\n]+\.(?:[cm]?js|py|ps1|sh|cmd|bat))"|'([^'\r\n]+\.(?:[cm]?js|py|ps1|sh|cmd|bat))'|([^\s;&|"']+\.(?:[cm]?js|py|ps1|sh|cmd|bat)))(?=$|[\s;&|])/gi)) {
+    const entry = match[1] || match[2] || match[3];
+    if ((includePatterns || !/[?*]/.test(entry)) && !entry.startsWith("-")) entries.push(join(cwd, entry));
+  }
+  return entries;
+}
+/** Check runners/configuration stay pinned; ordinary source files only have syntax pins.
+ * Derive the same distinction for handoffs saved before protectedInputs was added. */
+export function protectedProjectCheckInputs(plan: ProjectCheckPlan): string[] {
+  const scripts = [...(plan.checkScripts ?? []), ...plan.checks.filter(check => check.kind === "project").map(check => ({ script: check.script ?? "", cwd: check.cwd })),
+    ...(plan.unavailable ?? []).map(result => {
+      const evidence = result.evidence as { script?: string; cwd?: string } | undefined;
+      return { script: evidence?.script ?? "", cwd: evidence?.cwd ?? "." };
+    })];
+  // Keep conventional/discovered tests from disappearing into a zero-test pass.
+  // These are only already pinned paths, not a recursive/transitive test scanner.
+  const patterns = scripts.flatMap(item => scriptEntries(item.script, item.cwd, true)).filter(path => /[?*]/.test(path)).map(path =>
+    new RegExp(`^${[...inputKey(path)].map(char => char === "*" ? ".*" : char === "?" ? "." : /[\\^$.[\]{}()+|]/.test(char) ? `\\${char}` : char).join("")}$`));
+  const testSource = (path: string) => /(?:^|[/\\])(?:__tests__|tests?)(?:[/\\]|$)|(?:^|[/\\])(?:test[-_.]|[^/\\]+\.(?:test|spec)\.)/i.test(path);
+  return [...new Set([...(plan.protectedInputs ?? []), ...plan.inputs.filter(input => configInput(input.path)
+    || scripts.length > 0 && (testSource(input.path) || patterns.some(pattern => pattern.test(inputKey(input.path))))).map(input => input.path),
+    ...scripts.flatMap(item => scriptEntries(item.script, item.cwd))])];
+}
+/** Explicit cleanup removes only that temporary source's syntax pin. Project test commands and
+ * their inputs retain their original bytes; the verifier separately pins continued absence. */
+export function projectChecksAfterRemovals(plan: ProjectCheckPlan, removedPaths: readonly string[]): ProjectCheckPlan {
+  if (!removedPaths.length) return plan;
+  const removed = new Set(removedPaths.map(inputKey)), protectedKeys = new Set(protectedProjectCheckInputs(plan).map(inputKey));
+  if ([...removed].some(path => protectedKeys.has(path))) throw new Error("Recorded cleanup conflicts with pinned project check inputs; keep the checks and report this blocker.");
+  return { ...plan, inputs: plan.inputs.filter(input => !removed.has(inputKey(input.path))), checks: plan.checks.filter(item => {
+    if (item.kind !== "syntax") return true;
+    const source = item.source ?? plan.inputs.find(input => item.check.description === `Syntax only: ${input.path}`)?.path;
+    return !source || !removed.has(inputKey(source));
+  }) };
+}
 
 /** These are applicability filters, not an OS sandbox or a safety proof of project scripts. */
 function skipScript(script: string): string | null {
@@ -50,11 +90,12 @@ export function assertProjectCheckInputs(plan: ProjectCheckPlan, root: string): 
 
 /** Read-only discovery. No scripts are run, no runtime or dependency is installed. */
 export function planProjectChecks(paths: string[], root: string, contractCommands: string[] = []): ProjectCheckPlan {
-  const plan: ProjectCheckPlan = { checks: [], notes: [], inputs: [] };
+  const plan: ProjectCheckPlan = { checks: [], notes: [], inputs: [], protectedInputs: [], checkScripts: [] };
   const code = [...new Set(paths.filter(isCodeArtifact))].sort();
   if (!code.length) return plan;
   const pinned = new Set<string>(), inspectable = new Set<string>(), projects = new Map<string, { scripts: Record<string, unknown>; hasDependencies: boolean }>();
-  const pin = (path: string) => {
+  const pin = (path: string, protect = false) => {
+    if (protect && !plan.protectedInputs!.includes(path)) plan.protectedInputs!.push(path);
     if (pinned.has(path)) return;
     plan.inputs.push(inputAt(path, root)); pinned.add(path);
   };
@@ -67,7 +108,7 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
       let directory = dirname(resolveInside(path, root));
       for (let depth = 0; depth < 12; depth++) {
         const manifest = relative(root, join(directory, "package.json")) || "package.json";
-        pin(manifest);
+        pin(manifest, true);
         if (existsSync(resolveInside(manifest, root))) {
           const pkg = JSON.parse(readFileSync(resolveInside(manifest, root), "utf8"));
           const cwd = relative(root, directory) || ".";
@@ -85,7 +126,7 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
     const directory = resolveInside(cwd, root);
     for (const name of ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", "tsconfig.json", ".npmrc"]) {
       // Large lockfiles are not required to select commands. Record the limitation rather than read unbounded data.
-      try { pin(relative(root, join(directory, name))); } catch (error) { plan.notes.push(String(error)); }
+      try { pin(relative(root, join(directory, name)), true); } catch (error) { plan.notes.push(String(error)); }
     }
     let selected = 0;
     // An eligible existing check that cannot start is missing verification, not a passing check.
@@ -102,6 +143,9 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
       if (typeof script !== "string" || !script.trim()) continue;
       const reason = skipScript(script);
       if (reason) { plan.notes.push(`${cwd} / ${name}: not run — ${reason}.`); continue; }
+      // Covered commands still own their test inputs, even when no duplicate automatic
+      // invocation is planned. Cleanup must not turn the fixed command into a zero-test pass.
+      plan.checkScripts!.push({ script, cwd });
       if (contractCommands.some(command => command.trim() === script.trim() || new RegExp(`\\b(?:npm(?:\\.cmd)?|pnpm|yarn|bun)\\s+(?:run\\s+)?${name}\\b`).test(command) && (cwd === "." || command.includes(cwd)))) {
         plan.notes.push(`${cwd} / ${name}: covered by the task's explicit command checks.`); continue;
       }
@@ -110,10 +154,7 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
       if (plan.checks.length >= MAX_CHECKS) { unavailable(name, script, "automatic check count limit reached."); continue; }
       // Pin directly named script entries, in addition to the manifest. This is not a recursive dependency scanner.
       try {
-        for (const match of script.matchAll(/\b(?:node(?:\.exe)?|python(?:3)?(?:\.exe)?)\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/g)) {
-          const entry = match[1] || match[2] || match[3];
-          if (/\.(?:[cm]?js|py)$/i.test(entry)) pin(relative(root, resolve(directory, entry)));
-        }
+        for (const entry of scriptEntries(script, cwd)) pin(entry, true);
       } catch (error) { unavailable(name, script, error instanceof Error ? error.message : String(error)); continue; }
       const extra = /^\s*vitest(?:\s|$)/.test(script) && !/\brun\b/.test(script) ? ["--run"]
         : /^\s*(?:jest|react-scripts\s+test)(?:\s|$)/.test(script) ? ["--watchAll=false", "--runInBand"] : [];
@@ -131,7 +172,7 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
     if (!exe) { plan.notes.push(`${path}: syntax check not run — ${ext.startsWith(".py") ? "Python" : "Node.js"} is unavailable; nothing was installed.`); continue; }
     const file = resolveInside(path, root);
     const args = ext.startsWith(".py") ? ["-I", "-c", "import ast,sys,tokenize; p=sys.argv[1]; f=tokenize.open(p); s=f.read(); f.close(); ast.parse(s,filename=p)", file] : ["--check", file];
-    plan.checks.push({ check: { kind: "command", target: invoke(exe, args), description: `Syntax only: ${path}` }, cwd: ".", timeoutMs: 10_000, kind: "syntax" });
+    plan.checks.push({ check: { kind: "command", target: invoke(exe, args), description: `Syntax only: ${path}` }, cwd: ".", timeoutMs: 10_000, kind: "syntax", source: path });
   }
   if (!plan.checks.length) plan.notes.push("No automatic project command was run. Only the explicitly recorded artifact/acceptance checks apply.");
   plan.notes.push("Syntax, build and existing tests check only what they exercise; untested requested behavior is not proven. Project commands run with the user's privileges, not in an OS sandbox.");

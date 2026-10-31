@@ -201,10 +201,20 @@ try {
     activityPolls++;
     snapshot.running = true;
     snapshot.nodes[0].status = `Fixture update ${activityPolls}`;
-    snapshot.nodes.push({ ...snapshot.nodes[0], id: 'fixture-worker', runId: 'fixture-worker',
-      bot: { ...snapshot.nodes[0].bot, id: 'fixture-worker', name: 'Fixture worker' },
-      role: 'Consultation', task: 'Review the saved fixture notes.', detail: 'Recorded worker result for the selection fixture.' });
-    snapshot.edges.push({ id: 'fixture-assignment', from: snapshot.runId, to: 'fixture-worker', kind: 'assignment', label: 'Assigned task' });
+    const worker = { ...snapshot.nodes[0], bot: { ...snapshot.nodes[0].bot, id: 'fixture-worker', name: 'Mia' },
+      role: 'Implementation', detail: 'Recorded worker result for the selection fixture.' };
+    const assignments = [
+      { id: 'fixture-worker-first', task: 'First implementation fixture', status: 'Review needed', state: 'attention', started: worker.started + 1, ended: worker.started + 10 },
+      { id: 'fixture-worker-second', task: 'Follow-up implementation fixture', status: 'Review needed', state: 'attention', started: worker.started + 20, ended: worker.started + 30 },
+      { id: 'fixture-worker-latest', task: 'Latest implementation fixture', status: worker.status, state: 'completed', started: worker.started + 40, ended: worker.started + 50 },
+    ];
+    for (const assignment of assignments) {
+      snapshot.nodes.push({ ...worker, ...assignment, runId: assignment.id, conversationId: `chat-${assignment.id}` });
+      snapshot.edges.push({ id: `assign-${assignment.id}`, from: snapshot.runId, to: assignment.id, kind: 'assignment', label: 'Assigned task' },
+        { id: `result-${assignment.id}`, from: assignment.id, to: snapshot.runId, kind: 'context', label: 'Result delivered' });
+    }
+    snapshot.messages = [...(snapshot.messages ?? []), { id: 'earlier-mia-message', senderRunId: 'fixture-worker-first', recipientRunId: snapshot.runId,
+      kind: 'finding', body: 'Earlier Mia fixture finding.', reply: '', status: 'Recorded', created: worker.started + 5, waiting: false }];
     await route.fulfill({ response, json: snapshot });
   });
   await resize(1680, 1100);
@@ -214,9 +224,13 @@ try {
   await expandDetails.waitFor();
   assert.equal(await expandDetails.getAttribute('aria-expanded'), 'false', 'agent details start collapsed');
   const overview = panel.locator('.sp-team-overview');
-  const workerCard = panel.locator('[data-agent-id="fixture-worker"]');
+  assert.equal(await panel.locator('.sp-team-node').count(), 2, 'three sequential Mia assignments share one card beside Spark');
+  const workerCard = panel.locator('[data-agent-id="fixture-worker-first"]');
+  await workerCard.getByText('Latest implementation fixture', { exact: true }).waitFor();
+  await panel.locator('.sp-team-connections > path.context').waitFor();
+  assert.equal(await panel.locator('.sp-team-connections > path.context').count(), 1, 'historical result edges remain available without duplicate lines');
   await workerCard.click();
-  await selected.getByRole('heading', { name: 'Fixture worker', exact: true }).waitFor();
+  await selected.getByRole('heading', { name: 'Mia', exact: true }).waitFor();
   assert.equal(await expandDetails.getAttribute('aria-expanded'), 'false', 'selecting a different agent keeps details collapsed');
   assert.equal(await selected.getByText('Recorded worker result for the selection fixture.', { exact: true }).isVisible(), false);
   const previousPoll = activityPolls;
@@ -224,8 +238,16 @@ try {
   assert.equal(await expandDetails.getAttribute('aria-expanded'), 'false', 'poll updates do not expand collapsed details');
   await expandDetails.focus(); await expandDetails.press('Enter');
   await selected.getByText('Recorded worker result for the selection fixture.', { exact: true }).waitFor();
+  await selected.getByText('Previous work (2)', { exact: true }).click();
+  const previousWork = selected.locator('.sp-team-attempts');
+  assert.equal(await previousWork.getByRole('button').count(), 2);
+  await previousWork.getByRole('button', { name: /Review needed · First implementation fixture/ }).waitFor();
+  await previousWork.getByRole('button', { name: /Review needed · Follow-up implementation fixture/ }).waitFor();
+  checks.push('three sequential Mia assignments render one latest card with two retained previous-work chat links and one result edge');
   await panel.locator('.sp-team-node').first().click();
   await selected.getByRole('heading', { name: 'Spark', exact: true }).waitFor();
+  await selected.getByText('Mia · finding', { exact: true }).waitFor();
+  assert.equal(await selected.getByText('Worker · finding', { exact: true }).count(), 0, 'the coordinator retains the sender identity of earlier grouped work');
   const collapseDetails = selected.getByRole('button', { name: 'Collapse details', exact: true });
   assert.equal(await collapseDetails.getAttribute('aria-expanded'), 'true', 'switching agents preserves an explicitly expanded detail pane');
   const expandedHeight = await overview.evaluate(node => node.clientHeight);

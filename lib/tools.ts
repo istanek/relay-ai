@@ -18,7 +18,8 @@ import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand } f
 import { assertTaskContractMutable, recordTaskContract, markTaskAction, taskContext } from "./taskCoordinator";
 import { codingContractRequirement } from "./codingContract";
 import { codingCoordinatorToolAllowed, assertCodingChecks } from "./codingCapabilities";
-import { acknowledgeArtifactScope, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, recordRunArtifacts } from "./artifactRegistry";
+import { acknowledgeArtifactScope, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, recordArtifactRemovals, recordRunArtifacts } from "./artifactRegistry";
+import { protectedProjectCheckInputs } from "./projectChecks";
 import { notStarted } from "./failures";
 import type { BotProfile, BotHandoff } from "./botTypes";
 import { RECALL_PAGE_BYTES, recall, recallImage, splitHandle } from "./observations";
@@ -144,7 +145,12 @@ export const tools: ToolDefinition[] = [
       animated: { type: "boolean", description: "WebGL pixel changes, not CSS motion." },
     }, required: ["kind", "target", "description"] } },
   }, ["objective", "scope", "constraints", "acceptance", "checks", "decisions", "risks"]),
-  define("verify_task", "Run acceptance/artifact checks. For a server-backed app, start its server at the URL declared in the original browser check; file-preview success does not verify served resources. Repair missing command/MCP output declarations with outputs without replaying actions. Checks do not prove all semantic requirements.", { outputs }),
+  define("verify_task", "Run acceptance/artifact checks. For a server-backed app use its original declared server URL. outputs repairs missing output declarations without replaying actions. After genuine cleanup, removed_outputs records already deleted temporary artifacts using their saved hashes; it never deletes files or weakens required outputs/pinned checks. Do not recreate placeholder files just to satisfy historical writes. Checks do not prove all semantic requirements.", { outputs,
+    removed_outputs: { type: "array", maxItems: 32, description: "Already removed temporary outputs only. Preserve required deliverables and check runners. The missing-artifact error supplies saved hashes.", items: { type: "object", properties: {
+      path: { ...str("Recorded relative workspace path."), maxLength: 512 }, previous_hash: { ...str("Exact SHA-256 from the recorded output, not invented or recalculated from a replacement."), minLength: 64, maxLength: 64 },
+      reason: { ...str("Why this temporary output was deliberately removed."), maxLength: 500 },
+    }, required: ["path", "previous_hash", "reason"] } },
+  }),
   define("web_search", "Search for current or specific facts. Follow relevant results with fetch_page; cite source URLs in your answer.", { query: str("Search query."), count: integer("Result count; default 6.", 1, 10) }, ["query"]),
   define("x_search", "Research X.com posts, profiles and threads using the configured X Search service. Cite returned source URLs and distinguish reported claims from facts. Read-only: cannot post, like, follow or send messages. May require configuration in Settings.", {
     query: { ...str("Specific research question or X thread URL."), maxLength: 4000 }, from_date: str("Optional YYYY-MM-DD start date."), to_date: str("Optional YYYY-MM-DD end date."),
@@ -464,6 +470,11 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       }
       return { result, detail: `${action.action} sent to ${operation.source}; inspect the screen to verify` };
     } finally { operation.release(); }
+  }
+  if (name === "verify_task" && args.removed_outputs !== undefined) {
+    if (!context.runId) throw new Error("Recording removed outputs requires an active task.");
+    const prior = prepareVerificationPlan(context.conversationId, root, context.runId);
+    recordArtifactRemovals(context.runId, root, args.removed_outputs, protectedProjectCheckInputs(prior.projectChecks));
   }
   if (name === "verify_task" && parentCoding && context.runId && context.verificationIntent !== "resume") {
     const { codingReviewState } = await import("./codingOrchestration");

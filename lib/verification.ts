@@ -1,11 +1,11 @@
 import { statSync } from "node:fs";
-import { getAgentState, listMessages, saveVerification } from "./db";
+import { getAgentState, listMessages, listRuns, saveVerification } from "./db";
 import { splitHandle } from "./observations";
 import { readWorkspaceFile, resolveInside, runWorkspaceCommand } from "./workspace";
 import { excerpt } from "./limits";
 import type { CheckResult, Emit, Verification } from "./types";
 import { artifactPaths, artifactManifest, contractDigest, independentArtifactChecks, retainVerificationEvidence, hasVerifiableArtifacts } from "./artifactVerification";
-import { assertProjectCheckInputs, planProjectChecks, runProjectChecks } from "./projectChecks";
+import { assertProjectCheckInputs, planProjectChecks, projectChecksAfterRemovals, runProjectChecks } from "./projectChecks";
 import { acceptanceCommandSyntax } from "./acceptanceCommandSyntax";
 import { sourcePageIssue } from "./sourcePageQuality";
 import { sameSourceDocument } from "./sourceUrlIdentity";
@@ -14,7 +14,7 @@ import { htmlVersionEvidence, htmlVerificationTarget, HTML_VERSION_COMMAND_BLOCK
 import { codingTask } from "./codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
 import { assertCodingChecks } from "./codingCapabilities";
-import { artifactScopeAcknowledged, unresolvedArtifactScope } from "./artifactRegistry";
+import { artifactRemovals, assertArtifactRemovals, artifactScopeAcknowledged, missingArtifactRemovalHint, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { browserAssertion, htmlVerifier, isBrowserUrl, validateBrowserChecks, type HtmlRuntimeResult } from "./browserAcceptance";
 import { browserBlockedOrigins } from "./browserOrigins";
@@ -28,8 +28,10 @@ export function prepareVerificationPlan(conversationId: string, root: string, ru
   if (coordinator) assertCodingChecks(contract?.checks ?? []);
   const versions = htmlVersionEvidence(conversationId, root, runId);
   const paths = uniqueArtifactPaths(artifactPaths(conversationId, runId).map(path => htmlVerificationTarget(path, root, versions)), root);
-  return { contract, paths, versions, contractHash: contractDigest(conversationId), projectChecks: coordinator ? coordinatorProjectChecks(runId!) : planProjectChecks(paths, root,
-    (contract?.checks ?? []).filter(check => check.kind === "command").map(check => check.target)) };
+  const removedArtifacts = artifactRemovals(runId ?? listRuns(conversationId).at(-1)?.id);
+  const projectChecks = coordinator ? coordinatorProjectChecks(runId!) : planProjectChecks(paths, root,
+    (contract?.checks ?? []).filter(check => check.kind === "command").map(check => check.target));
+  return { contract, paths, versions, removedArtifacts, contractHash: contractDigest(conversationId), projectChecks: projectChecksAfterRemovals(projectChecks, removedArtifacts.map(removal => removal.path)) };
 }
 export type VerificationPlan = ReturnType<typeof prepareVerificationPlan>;
 
@@ -49,6 +51,7 @@ export function verificationForModel(verification: Verification) {
       return { ...result, evidence };
     }),
     ...(verification.projectChecks ? { projectChecks: { notes: verification.projectChecks.notes } } : {}),
+    ...(verification.removedArtifacts?.length ? { removedArtifacts: verification.removedArtifacts } : {}),
   };
 }
 
@@ -64,12 +67,19 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
     if (!contract?.checks.length && !hasVerifiableArtifacts(conversationId, runId) && !artifactScopeAcknowledged(runId)) throw new Error(NO_ACCEPTANCE_CHECKS);
     assertProjectCheckInputs(plan.projectChecks, root);
     if (plan.contractHash !== contractDigest(conversationId)) throw new Error("Acceptance criteria changed after verification was prepared. Prepare a new verification.");
+    if (JSON.stringify(plan.removedArtifacts) !== JSON.stringify(artifactRemovals(runId ?? listRuns(conversationId).at(-1)?.id))) throw new Error("Recorded cleanup changed after verification was prepared. Prepare a new verification.");
     if (JSON.stringify(plan.versions) !== JSON.stringify(htmlVersionEvidence(conversationId, root, runId))) throw new Error("The HTML version changed after verification was prepared. Prepare a new verification.");
     // The fixed syntax parser never invokes the candidate commands. No task
     // check has started yet, so refusal here cannot leave a workspace writer.
     commandIssues = await acceptanceCommandSyntax(contract?.checks ?? [], signal, root);
   } catch (error) { throw notStarted(error); }
   const results: CheckResult[] = [];
+  if (plan.removedArtifacts.length) {
+    let passed = true, detail = "Recorded temporary outputs remain absent; prior hashes and cleanup reasons are retained.";
+    try { assertArtifactRemovals(plan.removedArtifacts, root); }
+    catch (error) { passed = false; detail = String(error); }
+    results.push({ check: { kind: "file_exists", target: ".", description: "Recorded output removals" }, passed, detail, evidence: { removedArtifacts: plan.removedArtifacts } });
+  }
   if (unresolvedArtifactScope(runId)) results.push({ check: { kind: "file_exists", target: ".", description: "Declared output scope" }, passed: false,
     detail: "A command or MCP action did not declare its file outputs. Call verify_task with outputs listing its deliverables, or [] if it produced no files. Do not repeat the action.",
     evidence: { outputScopeUnspecified: true } });
@@ -164,13 +174,16 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
     const before = artifactManifest(paths, root);
     results.push(...await independentArtifactChecks(paths, root, signal, browserResults));
     artifacts = artifactManifest(paths, root);
+    assertArtifactRemovals(plan.removedArtifacts, root);
     if (initialArtifacts !== JSON.stringify(artifacts) || JSON.stringify(before) !== JSON.stringify(artifacts) || contractHash !== contractDigest(conversationId)
+      || JSON.stringify(plan.removedArtifacts) !== JSON.stringify(artifactRemovals(runId ?? listRuns(conversationId).at(-1)?.id))
       || JSON.stringify(plan.versions) !== JSON.stringify(htmlVersionEvidence(conversationId, root, runId))) throw new Error("Artifacts, version targets or criteria changed during verification. Verify the current version again.");
   } catch (error) {
     signal?.throwIfAborted();
-    results.push({ check: { kind: "file_exists", target: ".", description: "Stable artifact evidence" }, passed: false, detail: String(error), evidence: {} });
+    results.push({ check: { kind: "file_exists", target: ".", description: "Stable artifact evidence" }, passed: false, detail: String(error) + missingArtifactRemovalHint(runId, root, paths), evidence: {} });
   }
   const verification: Verification = { passed: results.every(result => result.passed), results, checkedAt: Date.now(), contractHash, artifacts,
+    ...(plan.removedArtifacts.length ? { removedArtifacts: plan.removedArtifacts } : {}),
     ...(plan.projectChecks.inputs.length || project.notes.length ? { projectChecks: { notes: project.notes, configFiles: plan.projectChecks.inputs } } : {}) };
   try { retainVerificationEvidence(conversationId, root, verification); }
   catch (error) { verification.passed = false; verification.results.push({ check: { kind: "file_exists", target: ".", description: "Retain evidence" }, passed: false, detail: String(error), evidence: {} }); }

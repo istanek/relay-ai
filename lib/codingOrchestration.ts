@@ -28,6 +28,7 @@ import { codingContractRequirement } from "./codingContract";
 import { isBrowserUrl } from "./browserAcceptance";
 import { harnessSettings } from "./harnessSettings";
 import { assertLocalModelReady } from "./localModelReadiness";
+import { artifactRemovals, assertArtifactRemovals, missingArtifactRemovalHint } from "./artifactRegistry";
 
 /** One synchronous reservation and an awaited child: the parent never executes tools alongside its writer. */
 export async function dispatchCodingWorker(input: { title: string; prompt: string }, context: ToolContext) {
@@ -117,7 +118,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
     catch (error) { evidenceError = error instanceof Error ? error.message : String(error); }
     context.emit?.({ type: "stage", id: child.run.id, label: input.title, icon: "draft", state: result.run.status === "completed" ? "done" : "warning", detail: `Worker ${result.run.status}; main bot must read artifacts and verify.` });
     return { result: { runId: child.run.id, conversationId: child.run.conversation_id, workerBotId: worker.id, status: result.run.status,
-      error: result.run.error, answer: result.answer.slice(0, 4000), truncated: result.answer.length > 4000, artifacts, evidenceError,
+      error: result.run.error, answer: result.answer.slice(0, 4000), truncated: result.answer.length > 4000, artifacts, evidenceError, removedArtifacts: artifactRemovals(parent.id),
       workerEvidence: codingWorkerEvidence(listMessages(child.run.conversation_id), child.run.id,
         getAgentState(child.run.conversation_id).verification, verificationIsCurrent(child.run.conversation_id, parent.workspace)),
       ...(config.repairPolicy === "budget" ? { repairPolicy: "orchestrator_decides_within_shared_budget", remainingRequests: taskContext(parent.id)?.roundsRemaining } : { remainingRepairs: config.maxRepairs - children.length }),
@@ -213,7 +214,8 @@ export function codingReviewState(runId: string, requireVerification = false): C
   catch { return gap("blocked", "A resulting artifact path is outside the workspace or unavailable. Inspect the actual files before review."); }
   if (!paths.length) return gap("blocked", "No resulting artifact paths are recorded. Inspect and record the actual resulting files; worker prose alone is insufficient.");
   let current;
-  try { current = artifactManifest(paths, parent.workspace); } catch { return gap("blocked", "A resulting artifact is missing or unreadable. Inspect the actual files and report or repair the failure."); }
+  try { assertArtifactRemovals(artifactRemovals(runId), parent.workspace); current = artifactManifest(paths, parent.workspace); }
+  catch (error) { return gap("blocked", `A resulting artifact is missing, unreadable or contradicts recorded cleanup. ${String(error)}${missingArtifactRemovalHint(runId, parent.workspace, paths)}`); }
   const inspectedRows = listMessages(parent.conversation_id).filter(row => row.run_id === runId && row.state === "done" && row.created >= child.ended!);
   const reads = inspectedRows.filter(row => row.name === "read_file");
   const canonical = (path: string) => { const value = realpathSync(resolveInside(path, parent.workspace)); return process.platform === "win32" ? value.toLowerCase() : value; };

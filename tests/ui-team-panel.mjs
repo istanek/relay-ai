@@ -100,10 +100,10 @@ try {
   assert.equal(await page.locator('.sp-team-node').count(), 4, 'limit recovery reuses the existing agent card');
   assert.equal(await page.locator('[data-agent-id="picaso-retry"]').count(), 0);
   assert.equal(await page.locator('[data-agent-id="picaso"]').getAttribute('aria-pressed'), 'true', 'selection survives recovery');
-  await details.getByText('Previous attempts (1)', { exact: true }).click();
+  await details.getByText('Previous work (1)', { exact: true }).click();
   await details.getByRole('button', { name: /Limit reached/ }).waitFor();
   await capture('team-retry'); checks.push('limit recovery replaces the original card and preserves selection and attempt history');
-  mode = 'team'; await details.getByText('Previous attempts (1)', { exact: true }).waitFor({ state: 'hidden' });
+  mode = 'team'; await details.getByText('Previous work (1)', { exact: true }).waitFor({ state: 'hidden' });
   await resize(1680, 900); mode = 'large'; await page.locator('[data-agent-id="mia-followup"]').waitFor();
   const overview = page.locator('.sp-team-overview');
   assert.ok(await overview.evaluate(node => node.scrollHeight > node.clientHeight), 'deep team map needs scrolling');
