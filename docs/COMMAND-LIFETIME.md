@@ -1,13 +1,37 @@
-# Workspace command lifetime on Windows
+# Workspace command lifetime
+
+## macOS and Linux process groups
+
+On Unix, each workspace command has its own process group. Primary-process exit
+now triggers group cleanup as well as Stop and timeout. Waiting until output pipes
+close is insufficient: redirected descendants can become orphans, and inherited
+pipes can keep the result pending after the primary has exited. A cleanup notice
+directs the model to `run_command` with `background: true` and a foreground server
+command instead of `nohup` or shell backgrounding. The primary exit code and output
+remain intact; natural completion is not labelled cancellation or timeout.
+
+`tests/workspace.test.mjs` reproduces both variants with real descendant processes
+and filesystem heartbeats. Both failed before this fix on macOS: one left a process
+alive, and the other waited until the timeout. Existing managed-server tests cover
+run-end cleanup and worker-to-coordinator handoff. This is process-group lifecycle
+management, not a Windows Job Object proof or an OS security sandbox. A deliberate
+new session/process group or work launched through another service can escape;
+a hard-killed owning app still cannot run its cleanup handlers.
+
+Validation on macOS, 31 October 2026: 48 targeted workspace, command environment,
+background lifecycle and coding-handoff tests passed, with one Windows-only skip.
+All 12 workspace tests also passed on Electron's Node. Type checks and targeted
+lint passed. This follow-up does not claim new Windows or Linux execution evidence.
+
+## Windows Job Objects
 
 `runWorkspaceCommand` in `lib/workspace.ts` delegates Windows commands to
 `lib/windowsJob.ts`. A command has a bounded lifetime: ordinary descendants are
 terminated when the primary shell finishes, is cancelled, or reaches its timeout.
 Starting a background server from a command does not keep that server alive after
 the command returns; only `run_command` with `background` does, until its run
-ends (see "Background commands" below). Unix retains its existing process-group
-cancellation path; the Windows evidence below does not establish Unix descendant
-containment.
+ends (see "Background commands" below). The Windows evidence below does not
+establish Unix descendant containment.
 
 The Windows launcher creates an unnamed Job Object with
 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. It creates PowerShell suspended, assigns it

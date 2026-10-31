@@ -376,11 +376,14 @@ export function startWorkspaceCommand(command: string, timeoutMs: number, root: 
     }
     child.stdout.on("data", (chunk: Buffer) => append("stdout", decoders.stdout.write(chunk)));
     child.stderr.on("data", (chunk: Buffer) => append("stderr", decoders.stderr.write(chunk)));
-    const kill = () => {
+    const kill = (primaryEnded = false) => {
       if (killing || !child.pid) return;
       const pid = child.pid;
       killing = new Promise<void>((done) => {
-        try { process.kill(-pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
+        try {
+          process.kill(-pid, "SIGKILL");
+          if (primaryEnded) append("stderr", "\nThe primary command ended; its remaining background processes were stopped. To keep a server running, use run_command with background: true and a foreground server command, without nohup or shell backgrounding (&).\n");
+        } catch { child.kill("SIGKILL"); }
         done();
       });
     };
@@ -389,6 +392,11 @@ export function startWorkspaceCommand(command: string, timeoutMs: number, root: 
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
     child.on("error", error => append("stderr", `\n${error.message}`));
+    // A shell can exit while `server >log 2>&1 &` keeps running in its group.
+    // Cleanup must happen on primary exit, before close: inherited output pipes
+    // can keep close pending, while redirected pipes can close with an orphan alive.
+    // Managed background commands keep their primary alive until run cleanup/handoff.
+    child.once("exit", () => kill(true));
     child.on("close", async code => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);

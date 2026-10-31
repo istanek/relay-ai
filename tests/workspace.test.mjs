@@ -128,6 +128,33 @@ test("command timeout returns a bounded result with the timeout status", { timeo
   try { process.kill(Number(readFileSync(join(root, "slow.pid"), "utf8"))); } catch { /* Already gone. */ }
 });
 
+for (const [stdio, code] of [["ignore", 0], ["inherit", 7]]) test(`Unix primary exit cleans background descendants with ${stdio} stdio`, { skip: process.platform === "win32", timeout: 15000 }, async () => {
+  const root = temp(), worker = join(root, "orphan-worker.cjs"), parent = join(root, "exiting-parent.cjs");
+  writeFileSync(worker, `const fs=require('node:fs'); fs.writeFileSync('worker.pid', String(process.pid));
+setInterval(()=>fs.appendFileSync('heartbeat.txt','x'),25);`);
+  writeFileSync(parent, `const fs=require('node:fs');
+const child=require('node:child_process').spawn(process.execPath,[${JSON.stringify(worker)}],{stdio:${JSON.stringify(stdio)}}); child.unref();
+const ready=setInterval(()=>{if(fs.existsSync('heartbeat.txt')){clearInterval(ready); console.log('primary finished'); process.exit(${code});}},20);`);
+  try {
+    const result = await runWorkspaceCommand(runNode(parent), 3000, root);
+    assert.equal(result.exitCode, code, 'cleanup preserves the actual primary exit status');
+    assert.equal(result.timedOut, false, 'inherited pipes must not hold the result until the timeout');
+    assert.equal(result.cancelled, false); assert.equal(result.terminationError, '');
+    assert.match(result.stdout, /primary finished/);
+    assert.match(result.stderr, /background: true/, 'the model is told how to start a managed server');
+    const pid = Number(readFileSync(join(root, 'worker.pid'), 'utf8'));
+    let alive = true;
+    for (const deadline = Date.now() + 2000; alive && Date.now() < deadline;) {
+      try { process.kill(pid, 0); await delay(25); } catch { alive = false; }
+    }
+    assert.equal(alive, false, 'ordinary background descendants cannot outlive the returned command');
+    const before = readFileSync(join(root, 'heartbeat.txt'), 'utf8'); await delay(100);
+    assert.equal(readFileSync(join(root, 'heartbeat.txt'), 'utf8'), before);
+  } finally {
+    try { process.kill(Number(readFileSync(join(root, 'worker.pid'), 'utf8')), 'SIGKILL'); } catch { /* Fixture already ended. */ }
+  }
+});
+
 test("a replace waits out a target another process is holding, and fails at once on anything else", () => {
   // Found by running the suite four files at a time: on Windows, renaming over a file something else still has
   // open fails with EPERM, and under load that happened to about one write in a thousand - which the caller
