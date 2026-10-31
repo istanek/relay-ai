@@ -443,14 +443,14 @@ export function failureNotice(reason: string, connections = "Settings → Connec
     if (status === 404) return { title: "Model not found", message: `${named} does not serve this model. Choose another model, or check the model ID in ${connections}.`, canContinue: false };
     if (status === 429 || status >= 500) return { title: "Model server error", message: `${named} answered ${status}${status === 429 ? ", busy or over its quota" : ""}. Continue once it is available again.`, canContinue: true };
     const parameter = /[`'"]?\b(temperature|top_p|reasoning_effort|max_tokens|max_completion_tokens|tools|chat_template_kwargs|think)\b[`'"]?[^\n.]{0,40}\b(?:deprecated|not supported|unsupported|not permitted)/i.exec(reason)?.[1];
-    return { title: "Request rejected", message: `${named} rejected the request${parameter ? `: it does not accept ${parameter}` : ""} (${status}). The technical detail is in Run details.`, canContinue: true };
+    return { title: "Request rejected", message: `${named} rejected the request${parameter ? `: it does not accept ${parameter}` : ""} (${status}). Open Details for the technical information.`, canContinue: true };
   }
   const unreachable = /Could not reach the model connection "([^"]+)"/.exec(reason);
   if (unreachable || /\bfetch failed\b|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT/.test(reason)) {
     return { title: "Model server unreachable", message: `${connection(unreachable?.[1])} did not answer. Check that its server is running (the local model, or the Tailscale connection to it), then continue.`, canContinue: true };
   }
   if (/model stream ended before a completion marker/i.test(reason)) return { title: "Model stream interrupted", message: "The model stopped in the middle of its answer. Continue picks up from the last completed action.", canContinue: true };
-  return { title: "Task failed", message: "The agent could not finish this task. The technical detail is in Run details.", canContinue: true };
+  return { title: "Task failed", message: "The agent could not finish this task. Open Details for the technical information.", canContinue: true };
 }
 
 /**

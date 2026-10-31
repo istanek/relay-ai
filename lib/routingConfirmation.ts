@@ -1,8 +1,8 @@
 export type RoutingDecision = "transfer" | "stay" | "cancel";
 
-/** Confirm only a change of assigned bot; work already in the right bot's chat proceeds normally. */
-export function needsRoutingConfirmation(currentBotId: string, targetBotId: string): boolean {
-  return targetBotId !== currentBotId;
+/** A worker-hosted chat still changes responsibility when another bot becomes its coordinator. */
+export function needsRoutingConfirmation(currentBotId: string, targetBotId: string, coordinatorBotId?: string): boolean {
+  return targetBotId !== currentBotId || Boolean(coordinatorBotId && coordinatorBotId !== currentBotId);
 }
 
 /** One user decision for one send. Navigation cancels it; neither a timer nor a second click can approve it. */

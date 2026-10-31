@@ -1,14 +1,18 @@
 import type { AcceptanceCheck } from "./types";
+import { servedVerificationUrl } from "../electron/browser-policy.js";
 
 export type BrowserAssertion = { assertion: "visible" | "images_loaded" | "webgl_rendered"; selector: string; minCount?: number; animated?: boolean };
 export type BrowserAssertionResult = { passed: boolean; assertion: BrowserAssertion; matched: number; detail: string; elements: Record<string, unknown>[] };
 export type HtmlRuntimeResult = { passed: boolean; pagePassed?: boolean; errors: string[]; blockedRequests?: number; externalRequests?: string[]; assertions?: BrowserAssertionResult[] };
-export type HtmlVerifier = (options: { file: string; root: string; selectors?: string[]; assertions?: BrowserAssertion[] }, signal?: AbortSignal) => Promise<HtmlRuntimeResult>;
+export type HtmlVerifier = (options: ({ file: string; url?: never } | { url: string; file?: never; blockedOrigins: string[] }) & { root: string; selectors?: string[]; assertions?: BrowserAssertion[] }, signal?: AbortSignal) => Promise<HtmlRuntimeResult>;
+
+export const isBrowserUrl = (target: string) => /^https?:/i.test(target);
 
 /** Structured, application-owned browser checks only. Never accept executable page expressions. */
 export function browserAssertion(check: AcceptanceCheck): BrowserAssertion {
   if (check.kind !== "browser" || !["visible", "images_loaded", "webgl_rendered"].includes(check.assertion ?? "")) throw new Error("browser checks require assertion: visible, images_loaded or webgl_rendered.");
-  if (!/\.html?$/i.test(check.target)) throw new Error("browser checks require a workspace .html or .htm file as target.");
+  if (isBrowserUrl(check.target)) servedVerificationUrl(check.target);
+  else if (!/\.html?$/i.test(check.target) || /^[a-z][a-z\d+.-]*:\/\//i.test(check.target)) throw new Error("browser checks require a workspace HTML file or an explicit loopback http(s) URL as target.");
   if (typeof check.selector !== "string" || !check.selector.trim() || check.selector.length > 300) throw new Error("browser checks require a CSS selector of at most 300 characters.");
   if (check.expected !== undefined) throw new Error("browser checks do not use expected text; choose the structured assertion and selector.");
   if (check.minCount !== undefined && (!Number.isInteger(check.minCount) || check.minCount < 1 || check.minCount > 32)) throw new Error("browser minCount must be an integer from 1 to 32.");

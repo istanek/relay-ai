@@ -30,7 +30,7 @@ test("an unreachable server, a busy one and a dropped stream say so and keep Con
 test("a rejected request names the parameter it rejected, and anything else stays a plain failure with Continue", () => {
   const rejected = failureNotice('Model endpoint "NVIDIA Inference" returned 400. {"error":{"message":"litellm.BadRequestError: `temperature` is deprecated for this model."}}');
   assert.equal(rejected.title, "Request rejected"); assert.match(rejected.message, /it does not accept temperature \(400\)/);
-  assert.deepEqual(failureNotice("Something unexpected"), { title: "Task failed", message: "The agent could not finish this task. The technical detail is in Run details.", canContinue: true });
+  assert.deepEqual(failureNotice("Something unexpected"), { title: "Task failed", message: "The agent could not finish this task. Open Details for the technical information.", canContinue: true });
   assert.equal(runNotice(undefined, 'Model endpoint "X" returned 401.').canContinue, false, "the live error event reads the same way");
 });
 

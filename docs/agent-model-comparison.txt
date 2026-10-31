@@ -1,6 +1,10 @@
 JAK POROVNAT MODELY AGENTŮ
 
-Použij prompt ze souboru agent-communication-test-prompt.txt. Modely a jejich spojení nastav před každým během v profilech botů; samotný text promptu jejich výběr nezmění. Spark má být koordinátor a Mia implementátor. V povolených spolupracovnících Sparka musí být Einstein, Picaso a Fixer. Při směrování coding úkolu zachovej tento tým.
+Otevři nový chat Sparka a vlož prompt ze souboru agent-communication-test-prompt.txt. Prompt zůstává stručný; zadání o 3 001–12 000 znacích nově posoudí celé vybraný model místo Jevu. Delší zadání automatický výběr týmu přeskočí s oznámením, nikdy se neposuzuje jen zkrácená část. Modely a jejich spojení nastav před každým během v profilech botů; samotný text promptu jejich výběr nezmění. Spark má být koordinátor a Mia implementátor. V povolených spolupracovnících Sparka musí být Mia, Einstein, Picaso a dostupný Fixer.
+
+Po směrování ověř zobrazený tým Spark jako orchestrátor a Mia jako coding worker. Coding chat se může otevřít pod Miou, ale vedení musí zůstat Sparkovi. Pokud tým není aktivní a dispatch_coding_worker chybí, prompt má běh zastavit před implementací. Běžná Consultation přes delegate_tasks je pouze read-only, není náhradou coding workera. Potvrzení předání celého úkolu Spark → Mia by změnilo vedení a tento test; odmítni je. Nezaměňuj to s povolením spuštění nástroje.
+
+Režim Approvals: Auto neodstraňuje všechna potvrzení. Předání úkolu jinému botovi vyžaduje souhlas; ukončování procesů nebo jiná riziková akce může také vyžadovat potvrzení. Test proto zvolí port před uložením kritérií a nemá řešit jeho případný konflikt přes taskkill. Kontrola musí otevřít skutečnou HTTP adresu dodaného serveru; náhled HTML souboru neověří, zda server poskytuje importované moduly. Každé potvrzení a důvod zapiš do výsledku, protože čekání ovlivňuje dobu běhu. Pokud Fixer není dostupný nebo nemůže číst požadované soubory, uveď chybějící nezávislou kontrolu; nenech Miu předstírat Fixera.
 
 Nejdříve proveď referenční běh A s ověřenými modely. Potom vždy změň pouze jednu roli proti A:
 A — všechny role na svých referenčních modelech.
@@ -8,7 +12,7 @@ B — pouze Einstein dostane malý lokální model: schopnost použít nástroj,
 C — pouze Mia dostane malý lokální model: implementace, opravy a ověření.
 D — pouze Spark dostane malý lokální model: delegování, odpovědi pracovníkům, rozpoznání jejich chyb a závěrečná kontrola.
 E — pouze Picaso dostane malý lokální model: kvalita stručného návrhu a předání požadavků.
-F — pouze Fixer dostane malý lokální model: schopnost odhalit chyby a odlišit kontrolu kódu od skutečného spuštění testu.
+F — pouze dostupný Fixer dostane malý lokální model: schopnost odhalit chyby a odlišit kontrolu kódu od skutečného spuštění testu. Pokud nemůže tuto kontrolu provést už v A, F vynech.
 
 Pro první porovnání stačí A a B. Pak můžeš u stejné role zkoušet postupně menší lokální modely, například své dostupné modely kolem 7–8B, 3–4B a 1B. Velikost sama o sobě neurčuje kvalitu; zapisuj přesný model, kvantizaci a skutečnou velikost kontextu. Kombinace více malých modelů současně zkoušej až po jednotlivých rolích, jinak nepoznáš, odkud se zhoršení vzalo.
 

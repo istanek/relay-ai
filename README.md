@@ -27,6 +27,24 @@ Close Relay AI before upgrading, then use the installer for your computer's
 architecture and keep the existing installation folder. Your profile, bots,
 settings, chats and workspace files are retained. The installers are unsigned.
 
+### Current preview
+
+Before sending, the composer shows the selected bot, model and connection. Longer
+tasks on a local model can offer available cloud alternatives; switching requires
+an explicit choice and keeps the draft unsent. Coding-team confirmation names the
+coordinator and implementation worker. Team cards show each assignment, including
+separate consultations by the same bot. Read-only consultations return findings
+without attempting executable checks reserved for the parent or coding worker.
+Chat stays focused on the response; **Details** reveals the plan, tool history,
+worker activity, verification and Spectre. Side panels open when requested.
+Server-backed web tasks can declare their actual loopback URL in browser acceptance
+checks. Missing HTTP resources and browser errors then fail verification even when
+the same files pass a local preview. A coding worker's managed server stays available
+for coordinator review and stops with the task. Checks still cover their recorded
+criteria; a file preview alone does not establish server or functional correctness.
+See [run behavior](docs/RUN-HEALTH.md) and the
+[mixed-model test guide](docs/agent-model-comparison.txt).
+
 ### New in 2.4.0: Team workspace and Spectre
 
 The resizable workspace has **Team**, **Browser** and **Code & files** tabs.

@@ -3,16 +3,16 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ICONS, type IconName } from "@/lib/icons";
 import { cancelChatCommand, chatCommand, ChatCommandRejected, createPendingChatCommands, observeConversation, recoverChatCommand, recoverQueuedCommand, submitChatCommand } from "@/lib/conversationClient";
-import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot, type Stage, type Turn } from "@/lib/chatTurns";
+import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot, type Turn } from "@/lib/chatTurns";
 import { keepIfEqual } from "@/lib/deepEqual";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
 import { needsRoutingConfirmation, routingDecisionGate, type RoutingDecision } from "@/lib/routingConfirmation";
 import RoutingConfirmation, { type RoutingProposal } from "./RoutingConfirmation";
 import RoutingProgress from "./RoutingProgress";
+import TaskModelAdvice from "./TaskModelAdvice";
 import { createRunStopIntents, mayAutoSendFollowUp, requestRunStop, type RunStopIntent } from "@/lib/runStop";
 import { consumeSentDraft, restoreUnsentDraft, retainQueuedMessages } from "@/lib/composerDraft";
 import { useComposerDrafts } from "./useComposerDrafts";
-import { stepSummary } from "@/lib/responsePresentation";
 import { CONTINUE_PROMPT, isContinuePrompt } from "@/lib/continuePrompt";
 import { stopSpeaking } from "./speakPlayer";
 import { useStreamingReadAloud } from "./useStreamingReadAloud";
@@ -172,6 +172,7 @@ type PendingChatDelete = { id: string; title: string; forget: boolean; backups: 
 type ChatTurnProps = {
   turn: Turn; bot: BotProfile; historical: boolean; canContinue: boolean;
   coding?: CodingPair;
+  plan?: { step: string; status: string }[]; objective?: string;
   onOpenBot: (botId: string) => void; onReviewFile: (target: ReviewTarget) => void; onOpenConversation: (id: string) => void; onContinue: (brief?: string) => void;
   /** The latest finished exchange only: take it back and send it again, edited or as it was (lib/turnRewind.ts). */
   onEdit?: (turn: Turn) => void; onRegenerate?: (turn: Turn) => void;
@@ -182,27 +183,7 @@ type ChatTurnProps = {
  * tick; a long chat must not render with it, because each reply is markdown with highlighted code (0.35-0.42 s for
  * 40 long turns, scripts/ui-scroll-perf.mjs). A turn renders again only when the reducer gives it a new object.
  */
-/**
- * What a finished turn did, in one line under its answer, with the list one click away in place.
- *
- * It used to vanish: the steps were on screen while the run worked and then only a count in the summary of a closed
- * "Run details", which also holds the receipt, the review and the task ledger - three clicks and a lot of scrolling
- * from the answer they explain. They are a turn's rather than a round's, because by the time a turn is finished the
- * rounds that made them are themselves folded into the run history.
- *
- * The rows are not in the page until the line is opened: forty turns of steps is what made this fold in the first
- * place, and a chat that renders them all is what scripts/ui-scroll-perf.mjs measures.
- */
-function StepHistory({ stages }: { stages: Stage[] }) {
-  const [open, setOpen] = useState(false);
-  if (!stages.length) return null;
-  return <details className="sp-done-steps" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{stepSummary(stages)}</summary>
-    {open && <StepRows steps={stages} />}
-  </details>;
-}
-
-const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, coding: liveCoding, onOpenBot, onReviewFile, onOpenConversation, onContinue, onEdit, onRegenerate, searchMessageId }: ChatTurnProps & { searchMessageId?: string }) {
+const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, coding: liveCoding, plan, objective, onOpenBot, onReviewFile, onOpenConversation, onContinue, onEdit, onRegenerate, searchMessageId }: ChatTurnProps & { searchMessageId?: string }) {
   const parts = useMemo(() => turn.responses?.length ? turn.responses : [{ id: turn.id, bot, content: turn.reply, thinking: turn.thinking }],
     [turn.responses, turn.id, turn.reply, turn.thinking, bot]);
   const coding = turn.run?.coding ?? liveCoding;
@@ -211,13 +192,19 @@ const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, co
       tabIndex={searchMessageId && turn.questionMessageId === searchMessageId ? -1 : undefined}>{isContinuePrompt(turn.question) ? <ContinuedMarker text={turn.question} />
         : <><p className="sp-said" lang={replyLanguage(turn.question)}>{turn.question}</p><div className="sp-message-actions"><CopyCodeButton content={turn.question} label="Copy prompt" iconOnly />{onEdit && <button type="button" className="sp-copy-icon" aria-label="Edit and resend" onClick={() => onEdit(turn)}><Glyph name="pencil" /></button>}</div></>}</div>}
     <AttachmentChips items={turn.attachments} root={turn.run?.workspace} />
-    {coding && turn.run && !historical
-      ? <CodingWorkerActivity run={turn.run} parts={parts} running={!turn.done} workerId={coding.workerBotId} onOpenConversation={onOpenConversation} onOpenBot={onOpenBot} searchMessageId={searchMessageId} />
-      : <TurnResponses parts={parts} done={turn.done || historical} onOpenBot={onOpenBot} run={turn.run} searchMessageId={searchMessageId} />}
-    {(turn.done || historical) && <StepHistory stages={turn.stages} />}
+    <TurnResponses parts={parts} done={turn.done || historical} compact onOpenBot={onOpenBot} run={turn.run} searchMessageId={searchMessageId} />
+    {historical && <details className="sp-receipt"><summary>Details</summary><TurnResponses parts={parts} done preserveUpdates onOpenBot={onOpenBot} run={turn.run} /><StepRows steps={turn.stages} /></details>}
+    {!turn.done && !historical && <p className="sp-compact-activity" role="status">{turn.stages.slice().reverse().find(stage => stage.state === "active")?.label || "Working…"}</p>}
     {onRegenerate && <div className="sp-message-actions sp-regenerate"><button type="button" onClick={() => onRegenerate(turn)}><span aria-hidden="true">↻ </span>Regenerate</button></div>}
 
     {!historical && <RunReceiptView onReviewFile={onReviewFile} onOpenConversation={onOpenConversation} run={turn.run} stats={turn.stats} error={turn.error} steps={turn.stages.length} stages={turn.stages}
+      activity={<section className="sp-detailed-activity" aria-label="Detailed task activity">
+        {!!plan?.length && <><h4>Plan</h4><ol>{plan.map((step, index) => <li key={index} data-status={step.status}>{step.step}</li>)}</ol></>}
+        {objective && <p>{objective}</p>}
+        <h4>Conversation activity</h4>
+        {coding && turn.run ? <CodingWorkerActivity run={turn.run} parts={parts} running={!turn.done} workerId={coding.workerBotId} onOpenConversation={onOpenConversation} onOpenBot={onOpenBot} />
+          : <TurnResponses parts={parts} done={turn.done} preserveUpdates onOpenBot={onOpenBot} run={turn.run} />}
+      </section>}
       onContinue={canContinue ? onContinue : undefined} />}
   </article>;
 });
@@ -964,7 +951,8 @@ export default function Home() {
       finally { clearTimeout(timeout); }
       if (navigation !== navigationRef.current || routingRequest.current !== controller) { retainFollowUp(); return; }
       dispatch({ type: "routingFinished", offer: null });
-      if (needsRoutingConfirmation(activeBotId, targetBot.id)) {
+      const continuingTeam = codingPair && conversationCoding?.workerBotId === codingPair.workerBotId && conversationCoding?.orchestratorBotId === codingPair.orchestratorBotId;
+      if (!continuingTeam && needsRoutingConfirmation(activeBotId, targetBot.id, codingPair?.orchestratorBotId)) {
         const participant = (bot: BotProfile) => {
           const model = bot.endpoint && bot.model ? { endpoint: bot.endpoint, model: bot.model } : choice;
           return { bot, model: model?.model ?? "", connection: endpoints?.find(endpoint => endpoint.id === model?.endpoint)?.label ?? model?.endpoint ?? "" };
@@ -1666,6 +1654,7 @@ export default function Home() {
                 loadingChat ? <div className="sp-transcript-loading" role="status"><span className="sp-visually-hidden">Loading chat…</span><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /></div> : null
               ) : (
                 visibleTurns.map(turn => <ChatTurn key={turn.id} turn={turn} bot={activeBot} historical={historicalBotView} coding={turn.id === lastVisibleTurnId ? displayedCoding ?? undefined : undefined} searchMessageId={searchTarget?.conversationId === activeId ? searchTarget.messageId : undefined}
+                  plan={turn.id === lastVisibleTurnId ? plan : undefined} objective={turn.id === lastVisibleTurnId ? contract?.objective : undefined}
                   canContinue={!delegation && !running && turn.id === lastVisibleTurnId} onOpenBot={openBotView} onReviewFile={openReview}
                   onOpenConversation={openConversationById} onContinue={continueTask}
                   onEdit={canRewind(turn) ? editLast : undefined} onRegenerate={canRewind(turn) ? regenerateLast : undefined} />)
@@ -1673,13 +1662,6 @@ export default function Home() {
               </div>
             </div>
 
-            {!historicalBotView && plan.length > 0 && (
-              <details className="sp-agent-plan" open={running}>
-                <summary>Plan · {plan.filter(step => step.status === "completed").length}/{plan.length} complete</summary>
-                <ol>{plan.map((step, index) => <li key={index} data-status={step.status}><span>{step.status === "completed" ? "✓" : step.status === "in_progress" ? "→" : "○"}</span>{step.step}</li>)}</ol>
-              </details>
-            )}
-            {!historicalBotView && running && contract && <p className="sp-context-note">Task: {contract.objective}</p>}
             {historicalBotView && <div className="sp-delegated-context"><div><strong>Task transferred to {bots.find(bot => bot.id === conversationOwner)?.name || conversationOwner}</strong><small>This is {activeBot.name}'s handoff history. Continue in the recipient's chat.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId)}>Open current task</button></div>}
             {!delegation && !historicalBotView && <div className="sp-composer-wrap">
               {visibleTurns.length === 0 && !loadingChat && (                <div className="sp-intro">
@@ -1705,6 +1687,12 @@ export default function Home() {
                   setConversations(current => [data.conversation!, ...current]);
                   return data.conversation.id;
                 }} />
+              {!running && <p className="sp-composer-recipient">Selected: <strong>{activeBot.name}</strong> · {pickedModel?.model || "Choose a model"}
+                {pickedModel && <span> · {endpoints?.find(endpoint => endpoint.id === pickedModel.endpoint)?.label || pickedModel.endpoint}</span>}
+                {hostedCoding && <span className="sp-composer-team">Existing coding team: {bots.find(bot => bot.id === hostedCoding.orchestratorBotId)?.name || "Coordinator"} coordinates · {bots.find(bot => bot.id === hostedCoding.workerBotId)?.name || "Worker"} implements</span>}
+              </p>}
+              {!running && !!draft.trim() && <TaskModelAdvice key={`${activeBotId}:${pickedModel?.endpoint}:${pickedModel?.model}`} botName={activeBot.name} message={draft} choice={pickedModel} endpoints={endpoints}
+                disabled={botSaving || routingBusy || conversationLoading || uploading} onChoose={saveBotModel} />}
               <div className="sp-composer">
                 {(pending.length > 0 || uploading || uploadError || draftWarning || backupNote || view.transport === "reconnecting") && <div className="sp-staged">
                   {view.transport === "reconnecting" && <p className="sp-staged-note" role="status">Reconnecting to the saved task…</p>}

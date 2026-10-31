@@ -10,7 +10,7 @@ import { isCodeArtifact, projectCheckInputsCurrent } from "./projectChecks";
 import { codingArtifactPaths } from "./codingOrchestrationState";
 import { registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
-import { htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
+import { htmlVerifier, isBrowserUrl, type HtmlRuntimeResult } from "./browserAcceptance";
 
 export type ArtifactManifest = { path: string; sha256: string; bytes: number }[];
 const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
@@ -22,7 +22,8 @@ export function artifactPaths(conversationId: string, runId?: string): string[] 
   const state = getAgentState(conversationId), paths = new Set<string>(codingArtifactPaths(runId ?? listRuns(conversationId).at(-1)?.id));
   const registryRun = runId ?? listRuns(conversationId).at(-1)?.id;
   if (registryRun) for (const artifact of registeredArtifacts(registryRun, true)) paths.add(artifact.path);
-  for (const check of state.contract?.checks ?? []) if (["file_exists", "file_contains", "browser"].includes(check.kind)) paths.add(check.target);
+  for (const check of state.contract?.checks ?? []) if (["file_exists", "file_contains", "browser"].includes(check.kind)
+    && !(check.kind === "browser" && isBrowserUrl(check.target))) paths.add(check.target);
   const messages = listMessages(conversationId);
   const contractRun = state.contract?.runId;
   const start = contractRun ? messages.find(message => message.run_id === contractRun)?.created ?? 0 : 0;
@@ -108,9 +109,10 @@ export async function independentArtifactChecks(paths: string[], root: string, s
           const runtime = browserResults?.get(path) ?? await verifier({ file, root }, signal); evidence.runtime = runtime;
           // Every failure names its reason: a blocked or failed request is listed in errors, never only counted.
           const reasons = runtime.errors.join("; ") || `${runtime.blockedRequests ?? 0} blocked request(s)`;
-          passed = runtime.passed; detail += passed ? `; isolated browser loaded without JavaScript errors${externalDetail(runtime.externalRequests)}` : `; browser check failed: ${reasons.slice(0, 1200)}`;
+          passed = runtime.passed; detail += passed ? `; isolated file preview loaded without JavaScript errors${externalDetail(runtime.externalRequests)}` : `; file preview check failed: ${reasons.slice(0, 1200)}`;
         } else { evidence.runtime = "unavailable"; detail += "; browser behavior not checked in this process"; }
-        evidence.limit = "Syntax and page-load checks do not prove requested functional behavior; acceptance checks must exercise it.";
+        evidence.coverage = "file-preview";
+        evidence.limit = "A file preview does not check HTTP server routes or prove requested functional behavior. Server-backed apps require a browser acceptance check at their actual served URL; functional requirements need matching acceptance evidence.";
       } else {
         const { default: sharp } = await import("sharp");
         const image = sharp(bytes, { limitInputPixels: 40_000_000 });

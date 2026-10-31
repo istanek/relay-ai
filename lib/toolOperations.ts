@@ -12,7 +12,7 @@ import { settledCancelledImageOperations } from "./cancelledImageOperations";
 import { assertRunMayAct } from "./runLifecycle";
 import { taskTransaction } from "./taskSchema";
 import { operationEffects } from "./operationEffects";
-import { runOwnerAlive } from "./processOwner";
+import { currentProcessOwner, runOwnerAlive } from "./processOwner";
 
 /** Durable exclusion is deliberately conservative after an uncertain side effect.
  * This coordinates this application's writers; a shell is not an OS sandbox. */
@@ -29,6 +29,12 @@ function schema() {
   if (!columns.has("dispatch_state")) store.exec("ALTER TABLE tool_operations ADD COLUMN dispatch_state TEXT NOT NULL DEFAULT ''");
   if (!columns.has("local_settled")) store.exec("ALTER TABLE tool_operations ADD COLUMN local_settled INTEGER NOT NULL DEFAULT 0");
   if (!columns.has("local_write_started")) store.exec("ALTER TABLE tool_operations ADD COLUMN local_write_started INTEGER NOT NULL DEFAULT 0");
+  store.exec(`CREATE TABLE IF NOT EXISTS background_operation_handoffs (
+    source_operation_id TEXT PRIMARY KEY REFERENCES tool_operations(id) ON DELETE CASCADE,
+    target_operation_id TEXT NOT NULL UNIQUE REFERENCES tool_operations(id) ON DELETE CASCADE,
+    child_run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    parent_run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    pid INTEGER NOT NULL, created INTEGER NOT NULL)`);
   return store;
 }
 
@@ -213,6 +219,50 @@ export function operationsForRun(runId: string) {
 /** An action that outlived its tool call (a background process) settles its operation when it has ended. */
 export function settleOperation(id: string, unknown: boolean, detail: string) {
   schema().prepare("UPDATE tool_operations SET state=?,ended=?,detail=? WHERE id=? AND state='executing'").run(unknown ? "outcome_unknown" : "completed", Date.now(), detail, id);
+}
+
+/** Transfer only already-running, app-owned coding processes. The child keeps its provenance;
+ * the parent gets a linked executing operation and the writer in the same transaction. */
+export function handoffCodingBackgroundOperations(childRunId: string, parentRunId: string,
+  processes: { operationId: string; pid: number }[]): { sourceOperationId: string; targetOperationId: string }[] {
+  if (!processes.length) return [];
+  const store = schema(), owner = currentProcessOwner();
+  return taskTransaction(store, () => {
+    assertRunMayAct(store, childRunId); assertRunMayAct(store, parentRunId);
+    if (!store.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='coding_workers'").get()) throw new Error("Background handoff requires a recorded coding worker.");
+    const relationship = store.prepare(`SELECT c.workspace AS child_workspace,p.workspace AS parent_workspace FROM coding_workers w
+      JOIN task_attempts a ON a.run_id=w.run_id JOIN task_attempts b ON b.run_id=w.parent_run_id
+      JOIN runs c ON c.id=w.run_id JOIN runs p ON p.id=w.parent_run_id
+      WHERE w.run_id=? AND w.parent_run_id=? AND a.parent_run_id=p.id AND a.task_id=w.task_id AND b.task_id=w.task_id AND b.parent_run_id IS NULL
+        AND c.owner_pid=? AND p.owner_pid=? AND c.owner_instance=? AND p.owner_instance=?`).get(childRunId, parentRunId,
+      process.pid, process.pid, owner.instance, owner.instance) as { child_workspace: string; parent_workspace: string } | undefined;
+    if (!relationship || canonical(relationship.child_workspace) !== canonical(relationship.parent_workspace)) throw new Error("Background handoff requires this app's active coding child and parent in the same workspace.");
+    const scope = canonical(relationship.child_workspace);
+    if (!store.prepare("SELECT 1 FROM workspace_write_owners WHERE scope=? AND run_id=?").get(scope, childRunId)) throw new Error("The coding child no longer owns its workspace.");
+    const unique = new Set(processes.map(item => item.operationId));
+    if (unique.size !== processes.length || processes.some(item => !Number.isSafeInteger(item.pid) || item.pid <= 0)) throw new Error("Invalid background handoff process identity.");
+    const active = store.prepare("SELECT id,tool,state,scope,input_hash,detail FROM tool_operations WHERE run_id=? AND state IN ('executing','outcome_unknown')")
+      .all(childRunId) as { id: string; tool: string; state: string; scope: string; input_hash: string; detail: string }[];
+    if (active.length !== processes.length || active.some(operation => {
+      const live = processes.find(item => item.operationId === operation.id);
+      return !live || operation.tool !== "run_command" || operation.state !== "executing" || operation.scope !== scope
+        || !operation.detail.startsWith(`${BACKGROUND_OPERATION} (pid ${live.pid});`);
+    })) throw new Error("The worker has an unowned or uncertain operation; background handoff was refused.");
+    // Do not hide an earlier parent operation behind the transferred writer.
+    if (store.prepare("SELECT 1 FROM tool_operations WHERE run_id=? AND state IN ('executing','outcome_unknown')").get(parentRunId)) throw new Error("The parent has an unsettled operation; background handoff was refused.");
+    const now = Date.now(), transferred = active.map(operation => {
+      const targetOperationId = randomUUID(), live = processes.find(item => item.operationId === operation.id)!;
+      store.prepare("INSERT INTO tool_operations(id,run_id,scope,tool,input_hash,state,started,detail) VALUES (?,?,?,'run_command',?,'executing',?,?)")
+        .run(targetOperationId, parentRunId, scope, operation.input_hash, now,
+          `${BACKGROUND_OPERATION} (pid ${live.pid}); transferred from coding worker ${childRunId}, operation ${operation.id}; stops with the coordinator.`);
+      store.prepare("INSERT INTO background_operation_handoffs VALUES (?,?,?,?,?,?)").run(operation.id, targetOperationId, childRunId, parentRunId, live.pid, now);
+      store.prepare("UPDATE tool_operations SET state='transferred',ended=?,detail=? WHERE id=? AND state='executing'")
+        .run(now, `Live background process transferred to coordinator ${parentRunId}, operation ${targetOperationId}; it has not stopped.`, operation.id);
+      return { sourceOperationId: operation.id, targetOperationId };
+    });
+    store.prepare("UPDATE workspace_write_owners SET run_id=?,acquired=? WHERE scope=? AND run_id=?").run(parentRunId, now, scope, childRunId);
+    return transferred;
+  });
 }
 
 /** `holdOperation`: the action keeps running after this call returns (a background process). Its operation stays

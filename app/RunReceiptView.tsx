@@ -5,7 +5,7 @@ import StageAttachments from "./StageAttachments";
 import ReleaseWorkspace from "./ReleaseWorkspace";
 import WorkspaceBlockers from "./WorkspaceBlockers";
 import ResearchChecksView, { sourceCheckIds } from "./ResearchChecksView";
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from "@/lib/types";
 import type { ReviewFile } from "./CodeReview";
@@ -17,7 +17,7 @@ import { continuationBrief, isReviewReason, reviewGapNotes, reviewRows, receiptR
 const NO_STAGES: Stage[] = [];
 
 /** Memoised with ChatTurn: a long chat renders its receipts again only when that turn changes. */
-export default memo(function RunReceiptView({ run, stats, error, steps, stages = NO_STAGES, onContinue, onReviewFile, onOpenConversation }: { run?: AgentRun; stats?: RunStats | null; error?: string | null; steps: number; stages?: Stage[]; onContinue?: (brief?: string) => void; onReviewFile?: (target: ReviewFile) => void; onOpenConversation?: (id: string) => void }) {
+export default memo(function RunReceiptView({ run, stats, error, steps, stages = NO_STAGES, activity, onContinue, onReviewFile, onOpenConversation }: { run?: AgentRun; stats?: RunStats | null; error?: string | null; steps: number; stages?: Stage[]; activity?: ReactNode; onContinue?: (brief?: string) => void; onReviewFile?: (target: ReviewFile) => void; onOpenConversation?: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   const receipt = useMemo(() => {
     try { return JSON.parse(run?.receipt || "null") as RunReceipt | null; } catch { return null; /* Retain the outcome even without a valid receipt. */ }
@@ -36,7 +36,9 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   const researchIds = useMemo(() => receipt?.semanticReview ? sourceCheckIds(receipt.semanticReview) : new Set<string>(), [receipt]);
   // tokensPerSecond divides by the whole run, tools and review included; the model's own rate is shown beside it when measured.
   const generation = typeof stats?.speed?.decodeTps === "number" ? stats.speed.decodeTps : null;
-  if (!run && !stats && !error) return null;
+  // Steering moves the run metadata to the newest turn. Earlier turns still
+  // need their disclosure: compact chat folds their prose and steps into it.
+  if (!run && !stats && !error && !activity && !steps) return null;
   // A run the reviewer held back resumes with what the reviewer said, not with the same sentence every other run gets.
   // Beside the banner that tells the owner to use it, not inside the closed details; and not at all where it would meet
   // the same refused key or missing setting again (runNotice canContinue).
@@ -49,6 +51,14 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     {!!outputs.length && <div className="sp-changed-files" role="group" aria-label="Outputs"><strong>Outputs</strong>{outputs.map(target =>
       <div className="sp-artifact-chip" key={target.path}>{onReviewFile ? <button type="button" className="sp-review-file" aria-label={`Review ${target.path}`} onClick={() => onReviewFile(target)}><span>{target.path}</span><small>Review</small></button> : <span>{target.path}</span>}<OpenFileButton target={target} /></div>
     )}</div>}
+    {notice && <div className="sp-run-outcome" data-tone={notice.tone} role="status"><span className="sp-outcome-icon" aria-hidden="true">{notice.tone === "error" ? "!" : notice.tone === "warning" ? "ⓘ" : "○"}</span><span><strong>{notice.title}</strong><span> · {notice.message}</span></span>{continueButton}</div>}
+    {!notice && continueButton}
+    {run && (/Workspace busy:/.test(run.error || error || "") || receipt?.failures?.some(failure => failure.class === "workspace_busy"))
+      && <WorkspaceBlockers runId={run.id} onOpenConversation={onOpenConversation} />}
+    <details className="sp-receipt" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>Details</summary>
+      {open && activity}
+      {(steps > 0 || review) && <p>{steps > 0 && `${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone}>{review.label}</span>}</p>}
     {!!receipt?.changes.length && run && onReviewFile && <div className="sp-changed-files" aria-label="Changed files">{Array.from(new Map(receipt.changes.map(change => [change.path, change])).values()).filter(change => !websitePaths.has(change.path.replaceAll("\\", "/"))).map(change =>
       <div className="sp-artifact-chip" key={change.path}><button type="button" className="sp-review-file" aria-label={`Review ${change.path}`} onClick={() => onReviewFile({ kind: "file", path: change.path, root: run.workspace, runId: run.id, sha256: change.sha256, changeId: change.changeId, view: isMarkdown(change.path) || isImage(change.path) || !change.changeId ? "current" : "changes" })}><span aria-hidden="true">‹/›</span><span>{change.path}</span><small>{isMarkdown(change.path) || isImage(change.path) ? "Preview" : change.changeId ? "Changes" : "Review"}</small></button><OpenFileButton target={{ kind: "file", path: change.path, root: run.workspace, runId: run.id }} /></div>
     )}</div>}
@@ -62,14 +72,8 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
         <div className="sp-artifact-chip" key={picture.path}><button type="button" className="sp-review-file" aria-label={`Preview ${picture.path}`} onClick={() => onReviewFile({ kind: "file", path: picture.path, root: run.workspace, runId: run.id, sha256: picture.sha256 })}><span aria-hidden="true">▣</span><span>{picture.path}</span><small>Preview</small></button><OpenFileButton target={{ kind: "file", path: picture.path, root: run.workspace, runId: run.id }} /></div>
       )}</div>;
     })()}
-    {notice && <div className="sp-run-outcome" data-tone={notice.tone} role="status"><span className="sp-outcome-icon" aria-hidden="true">{notice.tone === "error" ? "!" : notice.tone === "warning" ? "ⓘ" : "○"}</span><span><strong>{notice.title}</strong><span> · {notice.message}</span></span><button type="button" onClick={() => setOpen(value => !value)}>{open ? "Hide details" : "View details"}</button>{continueButton}</div>}
-    {!notice && continueButton}
-    {run && (/Workspace busy:/.test(run.error || error || "") || receipt?.failures?.some(failure => failure.class === "workspace_busy"))
-      && <WorkspaceBlockers runId={run.id} onOpenConversation={onOpenConversation} />}
-    <details className="sp-receipt" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary>Run details{steps > 0 && ` · ${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone}>{review.label}</span>}</summary>
-      {/* Why the badge says what it says, in the open details rather than in a tooltip nobody can keep on screen. It
-          is the first thing under the summary because the badge is what made somebody open this. */}
+      {/* Review explanations stay with the optional diagnostics.
+          Outcome notices and continuation controls remain visible above. */}
       {review && <p className="sp-review-reason" data-tone={review.tone}>{review.detail}</p>}
       {stages.length > 0 && <ol className="sp-run-steps" aria-label="Tool history">{stages.map(stage => <li key={stage.id} data-state={stage.state}><span aria-hidden="true">{stage.state === "active" ? "◌" : stage.state === "queued" ? "○" : stage.state === "done" ? "✓" : stage.state === "unverified" ? "?" : "!"}</span><div><strong>{stage.label}</strong><small>{stage.state === "queued" ? "Queued · waiting for the preceding step" : stage.detail || (stage.state === "active" ? "Working…" : stage.state === "done" ? "Completed" : stage.state)}</small><StageAttachments attachments={stage.attachments} /></div></li>)}</ol>}
       {open && run && <WorkerResults run={run} onOpenConversation={onOpenConversation} />}

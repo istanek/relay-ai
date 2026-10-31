@@ -62,9 +62,9 @@ export function StepRows({ steps }: { steps: NonNullable<ResponsePart["steps"]> 
 
 /** A review replaces the presentation, never the archived prose. Only a complete,
  * explicitly linked candidate closes this disclosure; ordinary progress cannot. */
-function EarlierAnswer({ part, searchMatch }: { part: PresentedResponse; searchMatch: boolean }) {
+function EarlierAnswer({ part, searchMatch, compact = false }: { part: PresentedResponse; searchMatch: boolean; compact?: boolean }) {
   const superseded = part.earlierVersion === "superseded";
-  const [open, setOpen] = useState(!superseded || searchMatch);
+  const [open, setOpen] = useState((!compact && !superseded) || searchMatch);
   const touched = useRef(false);
   useEffect(() => { if (superseded && !touched.current && !searchMatch) setOpen(false); }, [superseded, searchMatch]);
   useEffect(() => { if (searchMatch) setOpen(true); }, [searchMatch]);
@@ -86,23 +86,29 @@ function EarlierAnswer({ part, searchMatch }: { part: PresentedResponse; searchM
   </>;
 }
 
-function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, afterPart, searchMessageId }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void; run?: Pick<AgentRun, "id" | "workspace">; preserveUpdates?: boolean; afterPart?: (part: ResponsePart) => ReactNode; searchMessageId?: string }) {
+function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, compact = false, afterPart, searchMessageId }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void; run?: Pick<AgentRun, "id" | "workspace">; preserveUpdates?: boolean; compact?: boolean; afterPart?: (part: ResponsePart) => ReactNode; searchMessageId?: string }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const runId = run?.id, workspace = run?.workspace;
   const artifactContext = useMemo(() => runId && workspace ? { id: runId, workspace } : undefined, [runId, workspace]);
   // Live: every round the agent has written stays on screen, in order. Finished: the answer, with the rest in history.
   // A coding timeline keeps its dispatch rounds as durable insertion points for the worker and subsequent review.
   const keepTimeline = Boolean(afterPart);
-  const { visible, history, activeMessageId } = useMemo(() => presentResponses(parts, !done || preserveUpdates || keepTimeline, !done), [parts, done, preserveUpdates, keepTimeline]);
+  const presentation = useMemo(() => presentResponses(parts, !done || preserveUpdates || keepTimeline, !done), [parts, done, preserveUpdates, keepTimeline]);
+  const quiet = compact && !searchMessageId;
+  const currentAnswer = [...presentation.visible].reverse().find(part => part.content.trim() && !part.withdrawn && part.earlierVersion !== "superseded");
+  const visible = quiet ? presentation.visible.filter(part => part.id === currentAnswer?.id
+    || (part.earlierVersion === "pending" || part.earlierVersion === "unfinished")) : presentation.visible;
+  const { history, activeMessageId } = presentation;
   // A round folded into Run activity at the end of the turn can still be being read aloud; its Stop is on the answer.
   const answerId = [...visible].reverse().find(part => part.content.trim() && !part.withdrawn && part.earlierVersion !== "superseded")?.id;
-  const folded = useMemo(() => [...history.filter(part => part.content.trim()).map(part => part.id), ...visible.filter(part => part.earlierVersion === "superseded").map(part => part.id)], [history, visible]);
+  const folded = [...new Set([...history.filter(part => part.content.trim()).map(part => part.id),
+    ...presentation.visible.filter(part => part.earlierVersion === "superseded" || (quiet && !visible.some(shown => shown.id === part.id))).map(part => part.id)])];
   useEffect(() => { if (searchMessageId && history.some(part => part.id === searchMessageId && part.content.trim())) setHistoryOpen(true); }, [searchMessageId, history]);
   return <ChatArtifactContext.Provider value={artifactContext}>
     {visible.map(part => <Fragment key={part.id}><section className={part.content.trim() && !part.withdrawn ? "sp-bot-response" : undefined} data-bot-id={part.bot.id} data-response-id={part.id}
       data-message-id={part.content.trim() && !part.withdrawn ? part.id : undefined} data-review-revision={part.reviewRevision?.action} data-search-match={part.id === searchMessageId || undefined} tabIndex={part.id === searchMessageId ? -1 : undefined}>
       {/* Taken back mid-run. It is folded rather than removed, because it was on screen being read. */}
-      {part.earlierVersion ? <EarlierAnswer part={part} searchMatch={part.id === searchMessageId} /> : part.withdrawn
+      {part.earlierVersion ? <EarlierAnswer part={part} searchMatch={part.id === searchMessageId} compact={quiet} /> : part.withdrawn
         ? preserveUpdates ? <div className={styles.unconfirmed} data-response-status="not-final">
             <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong></div>
             <p className={styles.corrected} role="note"><strong>Not accepted as final</strong> · {part.withdrawn}</p>
@@ -114,19 +120,19 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
           </details>
         : part.content.trim() && <>
         <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!done && part.id === activeMessageId && <small>Working</small>}</div>
-        {part.revisionLabel && <p className={styles.revision} data-review-revision-label role="note"><strong>{part.revisionLabel}</strong></p>}
+        {!quiet && part.revisionLabel && <p className={styles.revision} data-review-revision-label role="note"><strong>{part.revisionLabel}</strong></p>}
         <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`} lang={replyLanguage(part.content)}><ResponseText content={part.content} live={!done && part.id === activeMessageId} /></div>
         <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" iconOnly /><SpeechPlayback id={part.id} covers={part.id === answerId ? folded : undefined} /></div>
         {/* Non-Jev verification notes retain their existing presentation. */}
-        {part.corrected && <p className={styles.corrected} role="note">{part.corrected}</p>}
+        {!quiet && part.corrected && <p className={styles.corrected} role="note">{part.corrected}</p>}
       </>}
       {/* What the round did, under what it said, while the run is working; the pairing comes from lib/chatTurns.ts.
           A finished turn shows them once for the whole turn instead (StepHistory, app/page.tsx), because by then the
           rounds that made them are themselves folded into the run history above. */}
-      {!done && part.steps?.length ? <div className="sp-live-steps"><StepRows steps={part.steps} /></div> : null}
-      {part.handoff && <div className="sp-handoff" role="status"><BotAvatar bot={part.handoff.from} /><span>{part.handoff.from.name} → {part.handoff.to.name}<small>{part.handoff.reason}</small></span><BotAvatar bot={part.handoff.to} />{onOpenBot && <button type="button" onClick={() => onOpenBot(part.handoff!.to.id)}>Open {part.handoff.to.name} task</button>}</div>}
+      {!quiet && !done && part.steps?.length ? <div className="sp-live-steps"><StepRows steps={part.steps} /></div> : null}
+      {!quiet && part.handoff && <div className="sp-handoff" role="status"><BotAvatar bot={part.handoff.from} /><span>{part.handoff.from.name} → {part.handoff.to.name}<small>{part.handoff.reason}</small></span><BotAvatar bot={part.handoff.to} />{onOpenBot && <button type="button" onClick={() => onOpenBot(part.handoff!.to.id)}>Open {part.handoff.to.name} task</button>}</div>}
     </section>{afterPart?.(part)}</Fragment>)}
-    {history.length > 0 && <details className={styles.history} aria-label="Run activity" open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}>
+    {!quiet && history.length > 0 && <details className={styles.history} aria-label="Run activity" open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}>
       <summary>Run activity <span>· {history.length} {history.length === 1 ? "entry" : "entries"}</span></summary>
       {historyOpen && <ol className={styles.entries}>
         {history.map(part => <li key={part.id} data-bot-id={part.bot.id} data-message-id={part.content.trim() ? part.id : undefined}

@@ -16,7 +16,9 @@ import { coordinatorProjectChecks } from "./codingVerification";
 import { assertCodingChecks } from "./codingCapabilities";
 import { artifactScopeAcknowledged, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
-import { browserAssertion, htmlVerifier, validateBrowserChecks, type HtmlRuntimeResult } from "./browserAcceptance";
+import { browserAssertion, htmlVerifier, isBrowserUrl, validateBrowserChecks, type HtmlRuntimeResult } from "./browserAcceptance";
+import { browserBlockedOrigins } from "./browserOrigins";
+import { servedVerificationUrl } from "../electron/browser-policy.js";
 import { assertReviewRecoveryVerification } from "./reviewRecoveryScope";
 
 /** Freeze discovery before the approval dialog; execution never substitutes a newly discovered command. */
@@ -111,21 +113,25 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
         passed = file.content.includes(check.expected);
         evidence = { path: file.path, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), sha256: file.sha256, expected: check.expected }; detail = passed ? "Expected text found" : "Expected text is missing";
       } else if (check.kind === "browser") {
-        const actualTarget = uniqueArtifactPaths([htmlVerificationTarget(check.target, root, plan.versions)], root)[0];
+        const blockedOrigins = browserBlockedOrigins();
+        const resolveBrowserTarget = (target: string) => isBrowserUrl(target) ? servedVerificationUrl(target)
+          : uniqueArtifactPaths([htmlVerificationTarget(target, root, plan.versions)], root)[0];
+        const actualTarget = resolveBrowserTarget(check.target), served = isBrowserUrl(actualTarget);
+        if (served) servedVerificationUrl(actualTarget, blockedOrigins);
         const verifier = htmlVerifier();
         if (!verifier) throw new Error("Browser acceptance checks require the desktop browser verifier; syntax checks cannot prove this behavior.");
         const related = (contract?.checks ?? []).filter(candidate => candidate.kind === "browser"
-          && uniqueArtifactPaths([htmlVerificationTarget(candidate.target, root, plan.versions)], root)[0] === actualTarget);
+          && resolveBrowserTarget(candidate.target) === actualTarget);
         let runtime = browserResults.get(actualTarget);
         if (!runtime) {
-          runtime = await verifier({ file: resolveInside(actualTarget, root), root, assertions: related.map(browserAssertion) }, signal);
+          runtime = await verifier({ ...(served ? { url: actualTarget, blockedOrigins } : { file: resolveInside(actualTarget, root) }), root, assertions: related.map(browserAssertion) }, signal);
           browserResults.set(actualTarget, runtime);
         }
         const observed = runtime.assertions?.[related.indexOf(check)];
         passed = runtime.pagePassed === true && observed?.passed === true;
         detail = observed?.detail ?? "The browser did not return evidence for this assertion.";
         if (!passed && runtime.errors.length) detail += `; ${runtime.errors.join("; ").slice(0, 1000)}`;
-        evidence = { path: actualTarget, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), assertion: observed ?? null,
+        evidence = { ...(served ? { url: actualTarget, coverage: "served-url" } : { path: actualTarget, coverage: "file-preview" }), ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), assertion: observed ?? null,
           runtimeErrors: runtime.errors, blockedRequests: runtime.blockedRequests ?? 0, externalRequests: runtime.externalRequests ?? [] };
       } else {
         const pages = listMessages(conversationId).filter(row => row.role === "tool" && row.name === "fetch_page" && row.state === "done").map(row => {

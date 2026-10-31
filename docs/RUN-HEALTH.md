@@ -134,3 +134,41 @@ For visual verification, build the app, then run
 The script uses a disposable profile and a local mock model, never a configured
 personal model or profile. It checks live state and quiet/approval findings,
 polling failure/recovery, collapsed details, and narrow-screen layout.
+
+## Choosing the team and model before sending
+
+The composer shows the selected bot, model and connection. Longer or multi-step drafts on a local model offer cloud alternatives already listed by connected hosted providers. This is an optional draft hint, not a model quality ranking. Keeping the current model preserves mixed-model tests. Choosing a cloud alternative explicitly updates that bot's saved model, leaves the draft intact and does not send the task. No prompt is sent to the alternative provider merely to display the offer.
+
+A coding-team confirmation names the coordinator, implementation worker and their models, including when the chat stays under the same worker. Keeping Spark responsible while explicitly requesting a coding worker is a coordinated workflow; asking the current bot to work alone still stays with that bot.
+
+The copy-ready communication test remains concise. Requests of 3,001–12,000 characters bypass Jev's shorter classification input and reach the selected model in full, including final constraints. Longer requests retain the current bot with a notice; no partial brief is classified. The test declares its local server URL before any mutation, checks that served URL, and reports port conflicts without terminating other processes.
+
+Team cards display their assignment so separate consultations by the same bot remain distinguishable. Read-only consultations return findings without attempting executable verification of the parent's artifacts. Parent and coding-worker checks still run. Auto approvals continue to require explicit consent for bot handoffs and risky process-termination commands.
+
+## Quiet chat by default
+
+The chat shows the latest response and a compact work status. One **Details** disclosure keeps plans, prior updates, worker transcripts, tool history, changed files, checks, Spectre and report downloads available on request. Approval requests, actionable failure notices and Continue remain visible. Starting, reopening or continuing a task does not open the Team/Browser/Code panel; previews are cached until the user opens them. Explicitly opened tabs and unsaved editor contents remain protected.
+
+## Reviewing a served application
+
+For server-backed web tasks, declare the fixed loopback HTTP URL as a browser
+acceptance target before the first mutation, alongside expected output files and
+the required behavior. The independent desktop browser loads the real server:
+missing scripts/modules, HTTP failures and JavaScript errors fail that check.
+File previews retain separate evidence and cannot certify HTTP routes. Structured
+browser assertions cover their declared behavior, not every possible interaction.
+See [the browser perimeter](HTTP-PERIMETER.md) for permitted requests.
+
+A coding worker's already running, managed background commands can transfer to
+its active coordinator in the same task and workspace. The durable operation
+record keeps both owners linked; transfer does not claim the process stopped.
+The coordinator can verify the original URL after the child finishes. Stop, task
+completion and app shutdown clean up transferred commands; a repair worker waits
+for their confirmed termination. Unknown process outcomes retain the workspace
+barrier. This is a review-time server, not permanent hosting after task completion.
+
+If an original contract was rejected because work already froze the task, passing
+generated checks no longer establish completion: the task needs review, including
+after Continue. Read-only consultations still return findings without running the
+parent's executable checks. These are runtime verification gates; Spectre reports
+the evidence and state rather than independently repairing or approving output.

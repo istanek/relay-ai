@@ -12,6 +12,11 @@ import { bots, getBot } from "../lib/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { evaluateFinalAnswer, runResumeVerification } from "../lib/runLoopCompletion.ts";
 import { executeTool } from "../lib/tools.ts";
+import { asWorker, asCodingWorker } from "../lib/workerPolicy.ts";
+import { recordRunArtifacts } from "../lib/artifactRegistry.ts";
+import { hasVerifiableArtifacts } from "../lib/artifactVerification.ts";
+import { markTaskAction, recordTaskContract, taskContext } from "../lib/taskCoordinator.ts";
+import { FIXER_BOT } from "../lib/fixerBot.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -37,6 +42,82 @@ function setup() {
   const round = (content, extra = {}) => ({ round: 0, storedId: "stored-1", content, retractCandidate: () => calls.retract++, markCorrected: reason => calls.corrected.push(reason), ...extra });
   return { temp, conversation, entry, events, calls, ctx, speaker, guard, verdict, ledger, deps, round, rows: () => listMessages(conversation.id) };
 }
+
+async function rejectedLateContract(s, { originalContract = false } = {}) {
+  const contract = { objective: "Produce the requested JSON", scope: [], constraints: [], acceptance: ["The requested behavior is present"], decisions: [], risks: [], proposedBy: "agent", runId: s.ctx.runId,
+    checks: [{ kind: "file_exists", target: "result.json", description: "The output exists" }] };
+  if (originalContract) recordTaskContract(s.ctx.runId, contract);
+  // The real failure began with a harmless mkdir that nonetheless started the task's action phase.
+  markTaskAction(s.ctx.runId);
+  let detail;
+  const { proposedBy: _proposedBy, runId: _runId, ...proposal } = contract;
+  await assert.rejects(executeTool("set_task_contract", proposal,
+    { conversationId: s.ctx.conversationId, workspace: s.temp.path, runId: s.ctx.runId, bot: s.speaker.bot }), error => {
+    detail = error.message; return /acceptance criteria are frozen/.test(detail);
+  });
+  addMessage(s.ctx.conversationId, "tool", JSON.stringify({ error: detail }), { name: "set_task_contract", state: "error", detail, runId: s.ctx.runId });
+  writeFileSync(join(s.temp.path, "result.json"), '{"syntax":"valid"}');
+  recordRunArtifacts(s.ctx.runId, s.temp.path, ["result.json"], "write_file");
+  const verified = await executeTool("verify_task", {}, { conversationId: s.ctx.conversationId, workspace: s.temp.path, runId: s.ctx.runId, bot: s.speaker.bot });
+  assert.equal(verified.result.passed, true, "The generated artifact checks really pass.");
+  return structuredClone(getAgentState(s.ctx.conversationId).verification);
+}
+
+test("passing generated checks cannot hide a rejected first acceptance contract after actions started", async () => {
+  const s = setup(), evidence = await rejectedLateContract(s);
+  assert.equal(taskContext(s.ctx.runId).contractVersion, 0);
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("All requested behavior is complete.")), "break");
+  assert.equal(s.verdict.status, "needs_review"); assert.equal(s.verdict.closingStatus, "needs_review");
+  assert.match(s.verdict.finalReason, /Original acceptance criteria were not recorded before work started; generated checks do not establish all requested behavior/);
+  assert.equal(s.ledger.toolCount, 0, "No generated check is rerun to manufacture missing acceptance evidence.");
+  assert.equal(getAgentState(s.conversation.id).contract, null); assert.deepEqual(getAgentState(s.conversation.id).verification, evidence);
+  assert.equal(s.calls.corrected.length, 1); assert.equal(s.calls.retract, 0);
+});
+
+test("Continue and a coding child retain a missing frozen-contract limitation from earlier root attempts", async () => {
+  const s = setup(); await rejectedLateContract(s);
+  const originalTask = taskContext(s.ctx.runId).taskId;
+  finishRun(s.entry.run.id, "needs_review"); s.entry.dispose();
+  const continued = beginRun(s.conversation.id, s.temp.path, "test", "test-model", 60, { resume: true });
+  cleanups.push(() => { finishRun(continued.run.id, "stopped"); continued.dispose(); });
+  const resumed = { ...s.deps, ctx: { ...s.ctx, runId: continued.run.id }, verdict: { ...s.verdict } };
+  assert.equal(taskContext(continued.run.id).taskId, originalTask);
+  assert.equal(await evaluateFinalAnswer(resumed, s.round("The generated checks still pass.")), "break");
+  assert.equal(resumed.verdict.status, "needs_review"); assert.match(resumed.verdict.finalReason, /Original acceptance criteria/);
+  const childChat = createConversation("Coding child", "coder");
+  const child = beginRun(childChat.id, s.temp.path, "test", "test-model", 60, { parentRunId: continued.run.id });
+  cleanups.push(() => { finishRun(child.run.id, "stopped"); child.dispose(); });
+  const coding = { ...s.deps, ctx: { ...s.ctx, runId: child.run.id, conversationId: childChat.id }, verdict: { ...s.verdict } };
+  assert.equal(await asCodingWorker(() => evaluateFinalAnswer(coding, s.round("The result is ready."))), "break");
+  assert.equal(coding.verdict.status, "needs_review"); assert.match(coding.verdict.finalReason, /Original acceptance criteria/);
+});
+
+test("a new task in the same chat is not blocked by an earlier task's rejected contract", async () => {
+  const s = setup(); await rejectedLateContract(s);
+  const originalTask = taskContext(s.ctx.runId).taskId;
+  finishRun(s.entry.run.id, "needs_review"); s.entry.dispose();
+  const next = beginRun(s.conversation.id, s.temp.path, "test", "test-model", 60);
+  cleanups.push(() => { finishRun(next.run.id, "stopped"); next.dispose(); });
+  assert.notEqual(taskContext(next.run.id).taskId, originalTask);
+  markTaskAction(next.run.id); recordRunArtifacts(next.run.id, s.temp.path, ["result.json"], "write_file");
+  const deps = { ...s.deps, ctx: { ...s.ctx, runId: next.run.id }, verdict: { ...s.verdict } };
+  assert.equal(await evaluateFinalAnswer(deps, s.round("The new task's generated checks pass.")), "break");
+  assert.equal(deps.verdict.status, "completed"); assert.equal(deps.verdict.finalReason, "");
+});
+
+test("a rejected revision preserves existing acceptance checks and read-only or protected work stays exempt", async () => {
+  const s = setup(); await rejectedLateContract(s, { originalContract: true });
+  const saved = structuredClone(getAgentState(s.conversation.id).contract);
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("The original checks passed.")), "break");
+  assert.equal(s.verdict.status, "completed"); assert.deepEqual(getAgentState(s.conversation.id).contract, saved);
+  const readOnly = setup(); await rejectedLateContract(readOnly);
+  assert.equal(await asWorker(() => evaluateFinalAnswer(readOnly.deps, readOnly.round("The artifact is readable; original acceptance checks are missing."))), "break");
+  assert.equal(readOnly.verdict.status, "completed"); assert.equal(readOnly.ledger.toolCount, 0);
+  const protectedRun = setup(); await rejectedLateContract(protectedRun);
+  protectedRun.speaker.bot = FIXER_BOT;
+  assert.equal(await evaluateFinalAnswer(protectedRun.deps, protectedRun.round("The approved diagnostic result is retained.")), "break");
+  assert.equal(protectedRun.verdict.status, "completed"); assert.equal(protectedRun.ledger.toolCount, 0);
+});
 
 test("a legacy placeholder check stops at the first completion without another worker, command or withdrawn answer", { skip: process.platform !== "win32" }, async () => {
   const s = setup();
@@ -66,6 +147,54 @@ test("a plain answer without a contract or artifacts ends the run; an empty answ
   assert.equal(await evaluateFinalAnswer(deps, round("Here is the answer.")), "break");
   assert.equal(rows().length, 0); assert.equal(calls.retract, 0); assert.deepEqual(events, []);
   await assert.rejects(evaluateFinalAnswer(deps, round("   ")), /The model returned no answer\./);
+});
+
+test("read-only consultation returns findings without running shared artifact checks; the parent still must verify", async () => {
+  const s = setup();
+  writeFileSync(join(s.temp.path, "result.json"), "not valid JSON");
+  saveContract(s.conversation.id, { objective: "Produce JSON", scope: [], constraints: [], acceptance: [], decisions: [], risks: [], proposedBy: "agent", runId: s.ctx.runId,
+    checks: [{ kind: "file_exists", target: "result.json", description: "The output exists" }] });
+  recordRunArtifacts(s.ctx.runId, s.temp.path, ["result.json"], "write_file");
+  const conversation = createConversation("Read-only consultation", "reviewer");
+  const entry = beginRun(conversation.id, s.temp.path, "test", "test-model", 60, { parentRunId: s.ctx.runId });
+  cleanups.push(() => { finishRun(entry.run.id, "stopped"); entry.dispose(); });
+  const deps = { ...s.deps, ctx: { ...s.ctx, conversationId: conversation.id, runId: entry.run.id }, ledger: { ...s.ledger }, verdict: { ...s.verdict } };
+  assert.equal(hasVerifiableArtifacts(conversation.id, entry.run.id), true, "The parent's artifact is visible to the consultation.");
+  assert.equal(await asWorker(() => evaluateFinalAnswer(deps, s.round("result.json contains invalid JSON; the parent must repair and verify it."))), "break");
+  await asWorker(() => runResumeVerification(deps));
+  assert.equal(deps.verdict.status, "completed"); assert.equal(deps.verdict.finalReason, ""); assert.equal(deps.ledger.toolCount, 0);
+  assert.deepEqual(listMessages(conversation.id), []); assert.deepEqual(s.calls.corrected, []);
+  assert.equal(getAgentState(conversation.id).verification, null, "A completed consultation does not claim passing verification.");
+  assert.equal(getAgentState(s.conversation.id).verification, null);
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("The output is ready.", { round: 7 })), "break");
+  assert.equal(s.verdict.status, "needs_review"); assert.equal(s.ledger.toolCount, 1);
+  assert.equal(getAgentState(s.conversation.id).verification.passed, false, "The parent's invalid artifact remains a real failure.");
+});
+
+test("coding workers still run automatic completion and resume verification", async () => {
+  const s = setup();
+  saveContract(s.conversation.id, { objective: "Write output", scope: [], constraints: [], acceptance: [], decisions: [], risks: [], proposedBy: "agent", runId: s.ctx.runId,
+    checks: [{ kind: "file_exists", target: "missing.txt", description: "Required output exists" }] });
+  assert.equal(await asCodingWorker(() => evaluateFinalAnswer(s.deps, s.round("Ready for review.", { round: 7 }))), "break");
+  assert.equal(s.verdict.status, "needs_review"); assert.equal(s.ledger.toolCount, 1);
+  assert.equal(getAgentState(s.conversation.id).verification.passed, false);
+  await asCodingWorker(() => runResumeVerification(s.deps));
+  assert.equal(s.ledger.toolCount, 2);
+  assert.equal(s.rows().filter(row => row.name === "verify_task").length, 2);
+});
+
+test("a read-only consultation with saved checks still receives Jev review without executable verification", async () => {
+  const s = setup();
+  saveContract(s.conversation.id, { objective: "Review output", scope: [], constraints: [], acceptance: [], decisions: [], risks: [], proposedBy: "agent", runId: s.ctx.runId,
+    checks: [{ kind: "file_exists", target: "missing.txt", description: "Required output exists" }] });
+  const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { unsupported_completion: .95 }, "jev-test"))));
+  cleanups.push(() => jev.close());
+  Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-secret", TYPESAFE_BASE_URL: jev.url });
+  assert.equal(await asWorker(() => evaluateFinalAnswer(s.deps, s.round("Everything passed."))), "break");
+  assert.equal(jev.requests.length, 1); assert.equal(s.ledger.toolCount, 0);
+  assert.equal(s.rows().filter(row => row.name === "verify_task").length, 0);
+  assert.equal(getAgentState(s.conversation.id).verification, null);
+  assert.equal(s.verdict.status, "needs_review"); assert.match(s.verdict.finalReason, /completion claim without supporting evidence/);
 });
 
 test("a stale transfer acknowledgement after an approved handoff is retracted and corrected once, then needs review", async () => {

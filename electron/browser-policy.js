@@ -227,6 +227,37 @@ const VERIFIER_FILE_TYPES = new Set([".js", ".mjs", ".cjs", ".css", ".json", ".m
 const VERIFIER_FILE_LIMIT = 8 * MIB;
 const NOT_A_FETCH = { webSocket: "websocket", object: "plugin object", ping: "ping", cspReport: "CSP report" };
 
+/** Explicit served-page acceptance is confined to one loopback origin, without
+ * credentials or redirects. The caller supplies the current app/model denylist.
+ * @param {string} value @param {string[]=} blockedOrigins @returns {string}
+ */
+export function servedVerificationUrl(value, blockedOrigins = []) {
+  let url;
+  try { url = new URL(value); } catch { throw new Error("Browser server checks require an explicit loopback http(s) URL."); }
+  if (!/^https?:$/.test(url.protocol) || hostKind(url) !== "loopback") throw new Error("Browser server checks require an explicit loopback http(s) URL.");
+  if (url.username || url.password || url.search || url.hash) throw new Error("Browser server checks cannot include credentials, a query or a fragment.");
+  if (matchesBlockedOrigin(url, blockedOrigins)) throw new Error("Browser server checks cannot access the app or a model server.");
+  return url.href;
+}
+
+/** Served-page checks cannot read workspace files or contact another origin.
+ * @param {{url:string, resourceType:string, method?:string}} details
+ * @param {{target:string, blockedOrigins:string[]}} context
+ * @returns {{allowed:boolean, reason?:string}}
+ */
+export function servedSubresourceAllowed(details, { target, blockedOrigins }) {
+  if (["mainFrame", "subFrame"].includes(details.resourceType)) return deny("navigation or frame");
+  if (Object.hasOwn(NOT_A_FETCH, details.resourceType)) return deny(NOT_A_FETCH[details.resourceType]);
+  if (String(details.method || "GET").toUpperCase() !== "GET") return deny("only GET requests are allowed");
+  let url, origin;
+  try { url = new URL(details.url); origin = new URL(servedVerificationUrl(target, blockedOrigins)).origin; } catch { return deny("invalid or blocked URL"); }
+  if (url.protocol === "data:") return ALLOW;
+  if (url.protocol === "blob:") return url.origin === origin ? ALLOW : deny("different origin");
+  if (!/^https?:$/.test(url.protocol)) return deny("only same-origin HTTP assets are allowed");
+  if (url.username || url.password || matchesBlockedOrigin(url, blockedOrigins)) return deny("credentials, app or model server");
+  return url.origin === origin ? ALLOW : deny("different origin");
+}
+
 /**
  * The HTML verifier's rule for everything except its own main frame: files
  * inside the root, data: and blob:, and GET subresources (scripts, styles,

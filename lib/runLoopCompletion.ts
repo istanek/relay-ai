@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { addMessage, appendRuntimeNote, getAgentState, getRun, listMessages, nextRequestIndex, saveJevSkip } from "./db";
+import { addMessage, appendRuntimeNote, db, getAgentState, getRun, listMessages, nextRequestIndex, saveJevSkip } from "./db";
 import { codingReviewState, type CodingReviewState } from "./codingOrchestration";
 import { archiveIfLarge, withHandle } from "./observations";
 import { executeTool } from "./tools";
@@ -22,6 +22,8 @@ import { log } from "./log";
 import { addTime } from "./runTelemetry";
 import { activateReviewRecovery, currentReviewRecovery, decideReviewRecovery, reviewRecoveryInstruction, reviewRecoveryIntent } from "./reviewRecovery";
 import { hasQueuedMessages } from "./steering";
+import { workerToolAllowed } from "./workerPolicy";
+import { taskContext } from "./taskCoordinator";
 import { withReviewRecoveryScope } from "./reviewRecoveryScope";
 import { waitDeadline, type HandoffGuard, type LoopVerdict, type RecoveryCounters, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
@@ -45,6 +47,20 @@ export type FinalAnswerRound = { round: number; storedId: string; content: strin
   markCorrected: (reason: string, reviewCorrection?: ReviewCorrection) => void; markRevision?: (revision: ReviewRevision) => void };
 const codingReminders = new WeakMap<RunContext, Set<string>>();
 const verificationReminders = new WeakMap<RunContext, Map<string, { reason: string; checkedAt?: number }>>();
+
+/** Keep a rejected first contract visible across Continue; unrelated tasks and later rejected revisions do not count. */
+function originalAcceptanceWasRejected(runId?: string): boolean {
+  const task = taskContext(runId);
+  if (!task || task.contractVersion || !task.actionsStarted) return false;
+  const rows = db().prepare(`SELECT m.content,m.detail FROM messages m JOIN task_attempts a ON a.run_id=m.run_id
+    WHERE a.task_id=? AND a.parent_run_id IS NULL AND m.role='tool' AND m.name='set_task_contract' AND m.state='error'`).all(task.taskId) as { content: string; detail: string }[];
+  const frozen = (value: unknown) => typeof value === "string" && (value.startsWith("The task's acceptance criteria are frozen after its first action")
+    || value.startsWith("The task contract is frozen after action execution."));
+  return rows.some(row => {
+    if (frozen(row.detail)) return true;
+    try { return frozen(JSON.parse(row.content)?.error); } catch { return false; }
+  });
+}
 
 /** A failed result never proves success. These hashes only prevent retrying unchanged inputs automatically. */
 function verificationInputs(ctx: RunContext) {
@@ -145,8 +161,18 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   // Computer troubleshooting verifies each repair with explicit approved commands.
   // Never discover and execute unrelated package scripts or replay a coding contract
   // from this workspace automatically for a protected computer-access profile.
-  if (!speaker.bot.computerAccess) {
+  // Read-only consultations can see their parent's artifacts, but cannot execute
+  // its checks. Their findings return to the parent; coding workers still verify.
+  if (!speaker.bot.computerAccess && workerToolAllowed("verify_task")) {
   const task = getAgentState(ctx.conversationId);
+  if (!task.contract && originalAcceptanceWasRejected(ctx.runId) && hasVerifiableArtifacts(ctx.conversationId, ctx.runId)) {
+    const reason = "Original acceptance criteria were not recorded before work started; generated checks do not establish all requested behavior. Existing test results are retained, but completion needs review. Keep the frozen task history; a new scope requires a new user task.";
+    round.markCorrected(reason);
+    verdict.status = "needs_review"; verdict.closingStatus = "needs_review"; verdict.finalReason = reason;
+    ctx.emit({ type: "error", message: reason });
+    log("info", "run.guard", { runId: ctx.runId, guard: "missing-original-acceptance" });
+    return "break";
+  }
   const recordedCheckerFailure = invalidCheckerReason(task.verification);
   if (recordedCheckerFailure) return requirePassingVerification(deps, round, verificationInputs(ctx).fingerprint);
   // Older runs may already contain a frozen prose placeholder or malformed shell
@@ -267,7 +293,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
 /** Continue reruns the saved checks under the same tool approvals. The actual latest result is appended to history before asking the model to repair it. */
 export async function runResumeVerification(deps: { ctx: RunContext; speaker: Speaker; ledger: RunLedger; verdict: LoopVerdict }): Promise<void> {
   const { ctx, speaker, ledger, verdict } = deps;
-  if (speaker.bot.computerAccess) return;
+  if (speaker.bot.computerAccess || !workerToolAllowed("verify_task")) return;
   const id = `resume_verify_${ctx.runId ?? Date.now()}`;
   addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "verify_task", arguments: "{}" } }]) });
   ctx.emit({ type: "stage", id, label: "Checking the unfinished task", icon: "chart", state: "active" });

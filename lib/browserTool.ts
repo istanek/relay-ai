@@ -2,17 +2,15 @@ import { resolve } from "node:path";
 import { displayUrl, urlScope } from "../electron/browser-policy.js";
 import { keyLabel, parseKey } from "../electron/browser-page.js";
 import { saveBrowserScreenshot } from "./artifacts";
-import { blockedOriginsFor, classifyAction, decide, decideRequest, normalizeTarget, requestLabel, requestReason, sendsWithoutAsking } from "./browserPolicy";
+import { classifyAction, decide, decideRequest, normalizeTarget, requestLabel, requestReason, sendsWithoutAsking } from "./browserPolicy";
+import { browserBlockedOrigins } from "./browserOrigins";
+export { knownModelServers } from "./browserOrigins";
 import { type BrowserAction, type BrowserActed, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CancelledEntry, type CanvasFigure, type ConsoleEntry, type ElementFacts, type HeldRequest, type PageSnapshot, type RefusedRequest, type RequestEntry, type SnapshotElement } from "./browserTypes";
 import { botIdentity } from "./botTypes";
 import { browserAvailable, browserBridge } from "./browserGuidance";
 import { publishCodeProgress } from "./codeProgress";
-import { getSetting } from "./db";
 import { harnessSettings } from "./harnessSettings";
-import { httpSession } from "./httpPerimeter";
 import { readImageEvidence } from "./imageEvidence";
-import { llamaBaseUrl } from "./localModelConnection";
-import { ownServerGeneration } from "./localModels";
 import { log } from "./log";
 import { modelContext } from "./modelContext";
 import { contextLimit, readConfig, resolveEndpoint } from "./provider";
@@ -182,25 +180,6 @@ export async function closeBrowserSession(runId: string): Promise<void> {
   if (!had || !bridge) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([bridge.close(runId), new Promise<void>(done => { timer = setTimeout(done, 5000); })]).finally(() => clearTimeout(timer));
-}
-
-type Discovery = { sparkOllamaDiscovery?: { results?: { baseUrl?: string }[] } };
-/**
- * Model servers the app knows beyond its connections, which the browser never loads (blockedOriginsFor): the
- * llama-server this app started, while it runs (its port, LLAMA_PORT, is 8080 by default, a common port for other
- * apps too: without a running server or a connection to it, a page there opens), Ollama's own port on this computer
- * (127.0.0.1:11434; every loopback name on the port counts) and every Ollama server LAN discovery found, saved or in
- * its latest scan (lib/ollamaDiscovery.ts). Configured connections are blocked by blockedOriginsFor itself. Main gets
- * the list on every open.
- */
-export function knownModelServers(): string[] {
-  const known = [...(ownServerGeneration() !== undefined ? [llamaBaseUrl()] : []), "http://127.0.0.1:11434"];
-  try {
-    const saved: unknown = JSON.parse(getSetting("ollama.discovered") || "[]");
-    if (Array.isArray(saved)) for (const ip of saved) if (typeof ip === "string" && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) known.push(`http://${ip}:11434`);
-  } catch { /* Malformed: the latest scan below still counts. */ }
-  for (const result of (globalThis as typeof globalThis & Discovery).sparkOllamaDiscovery?.results ?? []) if (typeof result?.baseUrl === "string") known.push(result.baseUrl);
-  return known;
 }
 
 // ---- Arguments ----------------------------------------------------------------------------------------------
@@ -848,7 +827,7 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
   switch (args.action) {
     case "open": {
       ensureWorkspace(root);
-      const blockedOrigins = blockedOriginsFor(readConfig().endpoints, httpSession()?.origin, knownModelServers());
+      const blockedOrigins = browserBlockedOrigins();
       const target = normalizeTarget(args.url!, { root, blockedOrigins });
       doing(state, "loading", `Opening ${target.display}`);
       // Every page the run opens shows its live view in the review panel while it loads, unless the user closed the
