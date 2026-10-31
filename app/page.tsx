@@ -1545,7 +1545,7 @@ export default function Home() {
           dispatch({ type: "panelTab", tab: "team", runId: runId || shownRun?.id });
           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.sp-task-panel [role="tab"][aria-selected="true"]')?.focus());
         }}><span aria-hidden="true">◇</span>Team details{running && <i aria-hidden="true" />}</button>}
-        {!agentSettingsOpen && !tasksOpen && running && browserRun && browserTargetForRun(browserRun, activeId, runId) && !(panel.open && panel.tab === "browser")
+        {!agentSettingsOpen && !tasksOpen && !panel.open && running && browserRun && browserTargetForRun(browserRun, activeId, runId)
           && <BrowserViewButton onOpen={() => openReview(browserRun)} />}
         {!agentSettingsOpen && !tasksOpen && activeId && <ChatExportButton key={activeId} conversationId={activeId} label="Export chat" disabled={running} />}
 
