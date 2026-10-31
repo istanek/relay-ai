@@ -9,7 +9,7 @@ import { taskContext } from '../lib/taskCoordinator.ts';
 import { withTaskUsageContext } from '../lib/taskUsageContext.ts';
 import { resolveEndpoint, streamTurn } from '../lib/provider.ts';
 import { RunActivityRecorder, runActivity, startRunActivity } from '../lib/runActivity.ts';
-import { runHealth, QUIET_RUN_MS } from '../lib/runHealth.ts';
+import { runHealth, QUIET_RUN_MS, LONG_MODEL_RESPONSE_MS } from '../lib/runHealth.ts';
 import { operationsForRun } from '../lib/toolOperations.ts';
 import { GET as taskRoute } from '../app/api/runs/[id]/task/route.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
@@ -99,9 +99,56 @@ test('five minutes of silence is a qualified finding, never a failed run or an a
   assert.equal(getRun(entry.run.id).status, 'running');
   assert.equal(db().prepare('SELECT total_changes() AS n').get().n, before, 'diagnosis is read-only');
   assert.deepEqual(runHealth(entry.run.id, at + QUIET_RUN_MS + 1).issues.map(row => row.id), report.issues.map(row => row.id));
-  activity(entry, { phase: 'model_output', last_signal: at + QUIET_RUN_MS });
+  activity(entry, { phase: 'model_output', phase_since: at + QUIET_RUN_MS, last_signal: at + QUIET_RUN_MS });
   assert.equal(runHealth(entry.run.id, at + QUIET_RUN_MS).issues.length, 0, 'new output clears silence, without inventing evidence');
   assert.equal(runHealth(entry.run.id).lastEvidenceAt, null);
+});
+
+test('a live reasoning stream cannot conceal a long unfinished response, and diagnosis never cancels it', () => {
+  const entry = begin(setup()), at = entry.run.started, now = at + LONG_MODEL_RESPONSE_MS;
+  activity(entry, { phase: 'model_output', last_signal: now, last_evidence: at - 1000 });
+  assert.deepEqual(runHealth(entry.run.id, now - 1).issues, []);
+  const before = db().prepare('SELECT total_changes() AS n').get().n;
+  const report = runHealth(entry.run.id, now);
+  assert.equal(report.code, 'model_output');
+  assert.deepEqual(report.issues.map(row => row.code), ['long_response']);
+  assert.equal(report.issues[0].since, at);
+  assert.match(report.issues[0].detail, /still sending output/);
+  assert.equal(report.lastSignalAt, now); assert.equal(report.lastEvidenceAt, at - 1000);
+  assert.equal(db().prepare('SELECT total_changes() AS n').get().n, before);
+  assert.equal(getRun(entry.run.id).status, 'running');
+  assert.equal(getRun(entry.run.id).cancel_requested, null);
+  activity(entry, { phase: 'model_output', last_signal: now + 10000, last_evidence: at - 1000 });
+  assert.deepEqual(runHealth(entry.run.id, now + 10000).issues.map(row => row.id), report.issues.map(row => row.id));
+  assert.deepEqual(runHealth(entry.run.id, now + 10000 + QUIET_RUN_MS).issues.map(row => row.code), ['quiet'], 'silence replaces the live-stream finding');
+  activity(entry, { phase: 'model_output', last_signal: now, last_evidence: now });
+  assert.deepEqual(runHealth(entry.run.id, now).issues, [], 'new evidence starts a fresh interval');
+  activity(entry, { phase: 'model_output', phase_since: now, last_signal: now, last_evidence: at });
+  assert.deepEqual(runHealth(entry.run.id, now).issues, [], 'a new response is not blamed for an old one');
+  activity(entry, { phase: 'step', phase_since: at, last_signal: now });
+  assert.deepEqual(runHealth(entry.run.id, now).issues, [], 'a long running command is not a model response');
+});
+
+test('long worker responses remain visible from the coordinator, respecting approval, Stop and Continue', () => {
+  const root = setup(), parent = begin(root), child = begin(root, { parentRunId: parent.run.id });
+  const at = child.run.started, now = at + LONG_MODEL_RESPONSE_MS;
+  activity(parent, { phase: 'step' }); activity(child, { phase: 'model_output', last_signal: now });
+  let report = runHealth(parent.run.id, now);
+  assert.equal(report.code, 'workers'); assert.equal(report.activeWorkers, 1);
+  assert.deepEqual(report.issues.map(row => [row.runId, row.code]), [[child.run.id, 'long_response']]);
+  approval(child);
+  report = runHealth(parent.run.id, now);
+  assert.equal(report.code, 'approval'); assert.deepEqual(report.issues, []);
+  db().prepare("UPDATE task_approvals SET state='consumed',decided=?,consumed=? WHERE run_id=?").run(now, now, child.run.id);
+  assert.deepEqual(runHealth(parent.run.id, now + 1000).issues, [], 'approval wait does not count as response time');
+  activity(child, { phase: 'model_output', last_signal: now + LONG_MODEL_RESPONSE_MS });
+  assert.equal(runHealth(parent.run.id, now + LONG_MODEL_RESPONSE_MS).issues[0].code, 'long_response');
+  stopRun(parent.run.id);
+  assert.deepEqual(runHealth(parent.run.id, now + LONG_MODEL_RESPONSE_MS).issues, []);
+  finishRun(child.run.id, 'stopped'); finishRun(parent.run.id, 'stopped'); parent.dispose();
+  const next = begin(root, { resume: true }, { id: parent.run.conversation_id }); activity(next);
+  assert.equal(taskContext(next.run.id).taskId, taskContext(parent.run.id).taskId);
+  assert.deepEqual(runHealth(next.run.id).issues, [], 'old workers cannot taint the resumed attempt');
 });
 
 test('approval and Stop have priority; late evidence cannot change the terminal result', () => {

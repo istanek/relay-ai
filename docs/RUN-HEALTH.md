@@ -16,6 +16,8 @@ requests, notifications, automatic restarts or action retries.
 - Worker questions awaiting their coordinator and questions without a confirmed reply.
 - At least five minutes without a recorded update, four or more steps without
   new evidence, and operations with unknown outcomes.
+- A model response that keeps streaming for at least five minutes without
+  finishing or producing new measured task evidence, including a worker's response.
 
 Silence is described as **No recent update**, never proof that a run failed.
 Local model loading, prompt processing and quiet commands can be slow. Approval
@@ -30,6 +32,23 @@ uncertain action**. Ordinary old failures do not carry over as current health
 issues. This read does not release a workspace owner or retry the operation.
 An approval decision starts a fresh silence interval, so a long wait for the
 user does not become a warning immediately after they approve the action.
+
+Continuous output is separately described as **Long model response without new
+evidence**. A fresh token does not reset this interval. A new response, measured
+evidence or an approval decision does. Silence replaces this finding when output
+also stops. The finding does not claim the model is stuck and never cancels a
+request, changes a budget or restarts a worker; it lets the user distinguish a
+long response from completed work. Approval, pending worker questions and Stop
+retain priority. This is visible in Run details; the compact header is unchanged.
+
+Live macOS Stop/Continue observation, 31 October 2026: the second coordinator
+attempt retained its task ID and generated file. A frozen flow then created two
+rows but clicked a selector matching both Done buttons. The verifier correctly
+refused the ambiguous click; the worker kept streaming for over five minutes
+without a completed response, so the old silence-only diagnostic showed no
+finding. The long-response observation above covers that gap. It does not repair
+the existing frozen contract. The test prompt now names the intended first-row
+button and checks the all-task total while Done hides a second, incomplete task.
 
 ## Implementation and limits
 

@@ -36,6 +36,13 @@ text/number inputs and textareas; select supports native selects. A failed step
 stops the flow, and the receipt retains the observed step results. Missing desktop
 verification is a failed/unavailable check, never a syntax-check substitute.
 
+Define selectors for the DOM state at each step before freezing the contract.
+For example, after adding two task rows, `.task .done-toggle` matches two buttons;
+`#task-list > .task:first-child .done-toggle` identifies the intended first row.
+The verifier never chooses an arbitrary match. A conflicting frozen selector must
+be reported to the coordinator, rather than hiding legitimate controls or changing
+the checks to manufacture a pass. The task's failed evidence remains recorded.
+
 These are application-owned DOM interactions with native accessors captured before
 page scripts, not trusted keyboard/pointer events or proof of all semantics. They
 do not cover iframe/shadow-DOM controls, drag-and-drop, dialogs, authentication or

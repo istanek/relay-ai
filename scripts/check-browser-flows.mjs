@@ -20,9 +20,11 @@ const page = `<!doctype html><link rel="icon" href="data:,"><h1>Task board</h1>
 let tasks=JSON.parse(localStorage.getItem('tasks')||'[]');
 const nameInput=document.querySelector('#name'), list=document.querySelector('#tasks'), filter=document.querySelector('#filter');
 function render(){ document.querySelector('#total').textContent='Tasks: '+tasks.length; list.replaceChildren();
-for(const task of tasks){ const li=document.createElement('li'); li.className='task'; li.textContent=task;
-li.hidden=filter.value==='done'; list.append(li); } }
-document.querySelector('#add').onclick=()=>{ tasks.push(nameInput.value); localStorage.setItem('tasks',JSON.stringify(tasks)); render(); };
+for(const task of tasks){ const li=document.createElement('li'); li.className='task'; li.textContent=task.name;
+const toggle=document.createElement('button'); toggle.className='done-toggle'; toggle.setAttribute('aria-label','Mark done'); toggle.style.cssText='width:24px;height:24px';
+toggle.onclick=()=>{ task.done=!task.done; localStorage.setItem('tasks',JSON.stringify(tasks)); render(); }; li.append(toggle);
+li.hidden=filter.value==='done'&&!task.done; list.append(li); } }
+document.querySelector('#add').onclick=()=>{ tasks.push({name:nameInput.value,done:false}); localStorage.setItem('tasks',JSON.stringify(tasks)); render(); };
 filter.onchange=render;
 document.querySelector('#post').onclick=()=>fetch('/write',{method:'POST',body:'blocked'}).catch(()=>{});
 document.querySelector('#navigate').onclick=()=>location.href='/other';
@@ -42,7 +44,7 @@ let app;
 try {
   await new Promise((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done); });
   const url = `http://127.0.0.1:${server.address().port}/`;
-  app = await _electron.launch({ executablePath: require('electron'), args: [join(root, 'scripts/browser-acceptance-shell.cjs')], cwd: launchFolder(profile), env, timeout: 30000 });
+  app = await _electron.launch({ executablePath: require('electron'), args: [...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []), join(root, 'scripts/browser-acceptance-shell.cjs')], cwd: launchFolder(profile), env, timeout: 30000 });
   await app.firstWindow();
   proof.runtime = await app.evaluate(() => ({ electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node }));
   const verify = steps => app.evaluate(async (_electron, input) => globalThis.__sparkChatVerifyHtml(input), { root: workspace, url, blockedOrigins: [], assertions: [{ assertion: 'flow', steps }] });
@@ -53,6 +55,13 @@ try {
       { action: 'click', selector: '#add' }, total(1), count(1), { action: 'select', selector: '#filter', value: 'done' }, count(0),
       { action: 'reload' }, count(1), { action: 'expect_text', selector: '.task', value: 'Retained task' }], true],
     ['freshStorage', [total(0), count(0)], true],
+    ['twoTaskFilter', [count(0), { action: 'fill', selector: '#name', value: 'Alpha' }, { action: 'click', selector: '#add' },
+      { action: 'fill', selector: '#name', value: 'Beta' }, { action: 'click', selector: '#add' },
+      { action: 'click', selector: '.task:first-child .done-toggle' }, { action: 'select', selector: '#filter', value: 'done' },
+      count(1), total(2), { action: 'expect_text', selector: '.task', value: 'Alpha' }, { action: 'select', selector: '#filter', value: 'all' }, count(2)], true],
+    ['ambiguousTaskToggle', [{ action: 'fill', selector: '#name', value: 'Alpha' }, { action: 'click', selector: '#add' },
+      { action: 'fill', selector: '#name', value: 'Beta' }, { action: 'click', selector: '#add' },
+      { action: 'click', selector: '.task .done-toggle' }, count(2)], false],
     ['wrongResult', [total(99), { action: 'click', selector: '#add' }, total(1)], false],
     ['forgedText', [{ action: 'expect_text', selector: 'h1', value: 'FORGED' }], false],
     ['ambiguousClick', [{ action: 'click', selector: '.ambiguous' }, total(0)], false],
@@ -66,6 +75,10 @@ try {
     assert.equal(result.passed, expected, `${name}: ${JSON.stringify(result)}`);
   }
   assert.equal(proof.checks.wrongResult.assertions[0].elements.length, 1, 'no action after failed expectation');
+  const ambiguous = proof.checks.ambiguousTaskToggle.assertions[0];
+  assert.equal(ambiguous.elements.length, 5, 'a conflicting frozen selector stops before later checks');
+  assert.equal(ambiguous.elements.at(-1).matched, 2);
+  assert.match(ambiguous.detail, /report the check conflict to the coordinator/);
   assert.ok(!hits.some(hit => hit.method !== 'GET' || hit.url !== '/'), 'no write/navigation request reached the local server');
   proof.checks.stop = await app.evaluate(async (_electron, input) => {
     const controller = new AbortController(), started = Date.now(), timer = setTimeout(() => controller.abort(new Error('Flow stopped')), 500);

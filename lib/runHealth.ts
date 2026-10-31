@@ -4,9 +4,10 @@ import type { RunStatus } from "./types";
 import { agentCommunicationView } from "./agentCommunicationView";
 
 export const QUIET_RUN_MS = 5 * 60 * 1000;
+export const LONG_MODEL_RESPONSE_MS = 5 * 60 * 1000;
 type RunRow = { id: string; conversation_id: string; status: RunStatus; started: number; ended: number | null; cancel_requested: number | null };
 type ObservedRun = RunRow & Partial<RunActivitySnapshot>;
-export type RunHealthIssue = { id: string; runId: string; code: "quiet" | "repetition" | "unknown_action" | "team_reply"; title: string; detail: string; since: number };
+export type RunHealthIssue = { id: string; runId: string; code: "quiet" | "long_response" | "repetition" | "unknown_action" | "team_reply"; title: string; detail: string; since: number };
 export type RunHealthReport = {
   checkedAt: number; code: string; label: string; detail: string; lastSignalAt: number | null; lastEvidenceAt: number | null;
   activeWorkers: number; issues: RunHealthIssue[]; limited: boolean;
@@ -88,6 +89,15 @@ export function runHealth(runId: string, now = Date.now()): RunHealthReport | nu
         detail: row.phase === "model_wait" || row.phase === "model_output"
           ? "The model has sent no new update for at least 5 minutes. Loading or processing a large prompt can take time. Keep waiting, or use Stop if you want to end the run."
           : "No new activity was recorded for at least 5 minutes. A long command can be quiet. Check the current step before deciding whether to use Stop." });
+      // A stream can stay busy for minutes without completing a response or a tool step.
+      // Diagnose that separately from silence; output is not measured task evidence.
+      // New requests, evidence and approval decisions each start a fresh interval.
+      else if (row.phase === "model_output" && row.phase_since != null && signal !== null) {
+        const since = Math.max(row.phase_since, row.last_evidence ?? 0, decisions.get(row.id) ?? 0);
+        if (now - since >= LONG_MODEL_RESPONSE_MS) issues.push({ id: `${row.id}:long_response`, runId: row.id, code: "long_response", since,
+          title: row.id === runId ? "Long model response without new evidence" : "A worker has a long model response without new evidence",
+          detail: "The model is still sending output, but this response has not finished and no new task evidence has been recorded for at least 5 minutes. Complex work can take time; inspect the current step or use Stop. This finding does not prove a failure or stop the run automatically." });
+      }
     }
   }
   const latest = (field: "last_signal" | "last_evidence") => {

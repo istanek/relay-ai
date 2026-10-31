@@ -43,7 +43,8 @@ function installFlow(key) {
     try {
       const elements = [...query.call(document, step.selector)].filter(visible), matched = elements.length;
       if (step.action === "expect_count") return { passed: matched === step.count, matched, actual: matched, detail: `Visible count ${matched}; expected ${step.count}.` };
-      if (matched !== 1) return { passed: false, matched, detail: `Expected one visible element; found ${matched}.` };
+      if (matched !== 1) return { passed: false, matched, detail: `Expected one visible element; found ${matched}.` + (matched > 1
+        ? " The selector is ambiguous. A step must identify one intended element. If this selector is already frozen in the contract, report the check conflict to the coordinator; do not hide valid controls or choose an arbitrary match to make it pass." : "") };
       const element = elements[0];
       if (!(element instanceof HTMLElement)) return { passed: false, matched, detail: "This step requires an HTML element." };
       if (step.action === "expect_text") {
