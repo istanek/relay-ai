@@ -38,7 +38,8 @@ without attempting executable checks reserved for the parent or coding worker.
 Chat stays focused on the response; **Details** reveals the plan, tool history,
 worker activity, verification and Spectre, with a collapse button at the bottom
 of long records. Side panels open when requested; the **Team details** button toggles the panel,
-and agent details can collapse to leave more room for the diagram.
+and agent details start collapsed to leave more room for the diagram. Switching
+agents preserves the expanded or collapsed state; the detail button changes it.
 **Export chat → Download Markdown** saves a readable transcript without configuring
 Obsidian. Vault exports remain available as an explicit option in the same dialog.
 Server-backed web tasks can declare their actual loopback URL in browser acceptance

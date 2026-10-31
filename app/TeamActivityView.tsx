@@ -12,7 +12,7 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
 }) {
   const [data, setData] = useState<TeamActivitySnapshot | null>(null), [stale, setStale] = useState(false), [selected, setSelected] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
-  const [detailsExpanded, setDetailsExpanded] = useState(true);
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
   const detail = useRef<HTMLDivElement>(null), detailId = useId();
   useEffect(() => {
     if (!runId || !active) return;
@@ -36,7 +36,7 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
   const owner = parent && data?.nodes.find(item => item.id === parent.from);
   const context = node ? data?.edges.filter(edge => edge.kind === "context" && edge.to === node.id) || [] : [];
   const messages = node ? (data?.messages ?? []).filter(message => message.senderRunId === node.runId || message.recipientRunId === node.runId) : [];
-  const selectNode = (id: string) => { setSelected(id); setDetailsExpanded(true); detail.current?.scrollTo({ top: 0 }); };
+  const selectNode = (id: string) => { setSelected(id); detail.current?.scrollTo({ top: 0 }); };
   return <div className="sp-team-view">
     <div className="sp-team-overview">
     <header className="sp-team-heading"><div><h2>Team activity</h2><p>Who’s working on what</p></div><span className={data?.running || running ? "is-live" : ""}><i />{data ? data.running ? "Live" : "Recorded" : running ? "Starting" : "Recorded"}</span></header>

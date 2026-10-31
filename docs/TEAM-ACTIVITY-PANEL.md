@@ -7,7 +7,7 @@ The resizable side panel opens on request. Its persistent tabs are **Team**, **B
 - Starting a new attempt (including Continue) keeps the panel closed until requested. Binding the first server run ID preserves a tab choice or close made during startup.
 - Automatic browser/file previews update independent cached targets without selecting their tabs. Closing the workspace suppresses automatic reopening for that attempt; changed file targets can still be cached.
 - The header's **Team details** button toggles the Team workspace. Explicit file/browser links select the corresponding tab. Tabs support arrow keys, Home and End; Escape closes the panel and restores the opener or composer.
-- The selected agent's detail pane can collapse to its heading, giving the diagram more space. Polling preserves that choice; selecting an agent card opens its detail again.
+- The selected agent's detail pane starts collapsed to its heading, giving the diagram more space. **Expand details** and **Collapse details** control its visibility; polling and selecting another agent preserve that choice.
 - Long chat records have a **Collapse details** button at their bottom, returning focus and the scroll position to their **Details** heading.
 - Unsaved file editing blocks changing tabs, closing the workspace or starting another task. A newly observed background run also preserves the open editor. The existing workspace writer checks still control when edits can be saved.
 - Conversation detachment clears the entire panel state. Hidden Team views stop polling. Visible activity refreshes every two seconds while the family is active, aborts requests on leaving, and exposes stale data and Retry after a failed read.
