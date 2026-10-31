@@ -56,6 +56,14 @@ try {
     '--input-type=module', '-e', seed], { cwd: temp.path, env, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   const page = await appWindow(app); page.setDefaultTimeout(20000); page.on('pageerror', error => errors.push(error.message));
+  const capture = async name => {
+    const snapshot = () => app.evaluate(async ({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith('http'));
+      return (await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString('base64');
+    });
+    await snapshot(); await page.waitForTimeout(250);
+    writeFileSync(join(output, name), Buffer.from(await snapshot(), 'base64'));
+  };
   await page.route(/\/api\/models(?:\?.*)?$/, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(catalog) }));
   await page.route(/\/api\/local-models(?:\?.*)?$/, route => {
     if (route.request().method() !== 'GET') throw new Error('This fixture must not load or configure a local model.');
@@ -85,6 +93,7 @@ try {
   assert.equal(await localGroup.getByRole('button', { name: 'Expand Local fixture', exact: true }).isDisabled(), true);
   assert.equal(await localGroup.getByRole('option').count(), 0, 'A stale positive catalog cannot make an unloaded local model selectable.');
   await localGroup.getByRole('button', { name: 'Load local model…', exact: true }).waitFor();
+  await capture('local-model-not-loaded.png');
   await refreshHealth({ loading: localChoice.model, occupied: true });
   await model.filter({ hasText: 'loading…' }).waitFor();
   await localGroup.getByText('Loading…', { exact: true }).waitFor();
@@ -120,12 +129,12 @@ try {
   await input.fill(draft); await advice.waitFor();
   assert.equal(await advice.locator('details').getAttribute('open'), null);
   assert.equal(await advice.getByLabel('Available cloud models').isVisible(), false);
-  await page.screenshot({ path: join(output, 'advice-collapsed.png'), fullPage: true });
+  await capture('advice-collapsed.png');
   await advice.locator('summary').click();
   assert.equal(await advice.getByRole('button', { name: 'Use for Mia', exact: true }).isDisabled(), true);
   await advice.getByText('Consider a cloud model for this task', { exact: true }).waitFor();
   assert.equal(await advice.getByLabel('Available cloud models').locator('option').allTextContents().then(options => options.includes('cloud-fixture · Cloud fixture')), true);
-  await page.screenshot({ path: join(output, 'advice-expanded.png'), fullPage: true });
+  await capture('advice-expanded.png');
   checks.push('the composer shows Mia and its local model; a complex draft offers an available cloud choice');
   await advice.getByRole('button', { name: 'Keep current model', exact: true }).click();
   await advice.waitFor({ state: 'detached' });
@@ -156,7 +165,7 @@ try {
   assert.equal(botWrites().length, 1); assert.equal(taskWrites().length, 0); assert.equal(generationRequests.length, 0);
   checks.push('reload restores the selected cloud model and unsent draft without a model generation or task request');
   assert.deepEqual(errors, []);
-  writeFileSync(join(output, 'proof.json'), JSON.stringify({ passed: true, checks, errors, modelUpdates: botWrites().length, taskRequests: taskWrites().length, personalProfileUsed: false }, null, 2));
+  writeFileSync(join(output, 'proof.json'), JSON.stringify({ passed: true, checks, errors, modelUpdates: botWrites().length, taskRequests: taskWrites().length, modelRequests: generationRequests.length, personalProfileUsed: false }, null, 2));
   console.log('PASS ' + checks.join('; '));
 } catch (error) {
   if (app) { const page = await appWindow(app); writeFileSync(join(output, 'failure.txt'), await page.locator('body').innerText()); }

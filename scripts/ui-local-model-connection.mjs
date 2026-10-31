@@ -78,7 +78,7 @@ try {
   await page.getByRole("navigation",{name:"Settings sections"}).getByRole("button",{name:/^Connections\b/}).click();
   assert.equal(await page.getByLabel("Name",{exact:true}).inputValue(),"Kept draft");
   // The model menu's Local · llama.cpp group opens Settings > Local models, here switching Settings that is already open.
-  const manageLocal = () => page.getByRole("group",{name:"Local · llama.cpp",exact:true}).getByRole("button",{name:"Manage local models",exact:true});
+  const manageLocal = () => page.getByRole("group",{name:"Local · llama.cpp",exact:true}).getByRole("button",{name:/^(?:Manage local models|Load local model…)$/});
   // The menu that held focus closes: focus moves into Settings, as when Settings opens, never to the page.
   const focusInSettings = async what => {
     await page.waitForFunction(()=>document.activeElement?.closest(".sp-settings-view"),null,{timeout:5000}).catch(()=>{});
@@ -165,7 +165,8 @@ try {
   await page.getByRole("button",{name:"Local models",exact:true}).click();
   await page.locator(".sp-local-status").filter({hasText:"Serving local-fixture"}).waitFor();
   process.kill(reloaded.server.pid);
-  await page.waitForFunction(()=>document.querySelector(".sp-model-current small")?.textContent.includes("unavailable"));
+  await page.waitForFunction(()=>document.querySelector(".sp-model-current small")?.textContent.includes("error"));
+  assert.ok(await page.getByRole("button",{name:"Model",exact:true}).getAttribute("title"),"the model picker retains the runtime failure detail");
   await page.locator(".sp-modal-warn[role=alert]").filter({hasText:/local-fixture|llama-server/}).waitFor();
   assert.ok(!(await page.locator(".sp-local-status").innerText()).includes("Serving"));
   await page.reload();
