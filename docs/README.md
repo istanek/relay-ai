@@ -17,6 +17,9 @@ the living document should be corrected.
 - [FEATURES.md](FEATURES.md): what the app does, for someone using it rather than
   building it. Bots, tools, approvals, memory, schedules, models, and the limits.
 - [TESTING.md](TESTING.md): tester guide for the installed desktop app.
+- [Agent communication test prompt](agent-communication-test-prompt.txt) and
+  [model comparison procedure](agent-model-comparison.txt): a Czech copy-ready
+  workflow test and controlled comparisons of smaller local models across roles.
 - [RELEASING.md](RELEASING.md): building and publishing installers.
 
 ## Living documents

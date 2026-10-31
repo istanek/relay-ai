@@ -1,0 +1,41 @@
+Proveď řízený test spolupráce agentů na malé funkční aplikaci „Team Task Board“.
+
+Pevná pravidla pro koordinátora:
+- Referenční datum je 2026-11-01. Nepoužívej aktuální datum počítače.
+- Úkol je po termínu, pokud due < referenční datum a status není done. Porovnávej celé kalendářní datum; blocked se počítá jako nedokončený.
+- Celkové dokončení = součet points u done / součet points všech úkolů, zaokrouhlené na jedno desetinné místo.
+- Správný výsledek pro níže uvedená data: 6 úkolů, 2 dokončené, 2 blokované, 3 po termínu, 26 bodů celkem, 8 dokončených bodů, dokončení 30,8 %.
+- Tato pravidla a očekávané výsledky jsou pevná akceptační kritéria. Nesmějí se měnit podle odpovědi subagenta.
+- Einsteinovi záměrně nepředej referenční datum ani očekávané výsledky. Má si datum skutečně vyžádat od koordinátora a potom samostatně počítat. Na jeho otázku odpověz požadovaným datem; neprozrazuj předem správné počty.
+
+Použij tým Spark jako koordinátor, Mia pro implementaci, Einstein pro výpočty, Picaso pro návrh rozhraní a Fixer pro nezávislou kontrolu. Použij jejich skutečně nastavené modely a spojení. Neměň modely ani nenahrazuj nedostupný model jiným. Pokud potřebná role nebo nástroj není dostupný, přesně pojmenuj omezení; nesimuluj práci dalších agentů.
+
+Vytvoř novou prázdnou složku agent-workflow-test-01 v aktuálním workspace. Pokud již existuje, použij další volné číslo. Nečti řešení z předchozích běhů. Pracuj pouze v nové složce. Nepoužívej internet, obrázky, instalaci balíčků ani externí služby. Aplikace má fungovat lokálně, bez frameworku a bez build kroku, přes jednoduchý HTTP server používající jen vestavěné moduly Node.js a naslouchající pouze na 127.0.0.1.
+
+Vstupní data:
+id,title,status,points,due
+T1,Navigation,done,3,2026-10-29
+T2,Filters,in_progress,5,2026-10-30
+T3,Storage,blocked,2,2026-10-28
+T4,Export,todo,8,2026-11-02
+T5,Task cards,done,5,2026-10-31
+T6,Keyboard support,blocked,3,2026-10-31
+
+Postup:
+1. Spark: nejprve ulož plán a akceptační kritéria. Připrav dvě stručná samostatná zadání a skutečně je spusť přes delegate_tasks, s konkrétními bot_id:
+   - Einstein dostane data, definice metrik a požadavek na výpočet. Referenční datum a očekávané výsledky v jeho zadání vynech. Výslovně ho požádej, aby chybějící datum před výpočtem úkolů po termínu zjistil pomocí team_message s kind="question" a message obsahující jedinou konkrétní otázku. Poté má počkat na skutečnou odpověď, použité datum zopakovat a přes team_message s kind="finding" odeslat vypočtené metriky a seznam ID úkolů po termínu. Nepoužívej jen textový přepis údajné výměny zpráv.
+   - Picaso navrhne jednoduché přehledné rozhraní: souhrnné karty, seznam úkolů, filtr statusu a čitelné označení blocked. Vrátí nejvýše 150 slov a jeden konkrétní návrh přes team_message s kind="finding". Soubory neupravuje.
+2. Spark: uchovej první Einsteinův výsledek a porovnej jej s pevnými pravidly. Případnou chybu výslovně zaznamenej, včetně potřebné opravy; nesmí z konečného hodnocení zmizet jen proto, že ji koordinátor dokázal opravit. Výpadek, vypršení limitu nebo neplatné volání nástroje odliš od chybného výpočtu.
+3. Mia jako skutečný coding worker vytvoří index.html, styles.css, app.js, metrics.mjs, verify.mjs a server.mjs. UI i testy musí používat stejné skutečné funkce z metrics.mjs. Rozhraní má zobrazit všechny stanovené metriky a šest úkolů. Filtr mění jen zobrazený seznam; souhrnné karty stále počítají všechna data. Status každého úkolu lze změnit a nové hodnoty se okamžitě přepočítají. Stav přetrvá po obnovení stránky pomocí localStorage. Nic dalšího nepřidávej. Mia po implementaci odešle jeden konkrétní nález přes team_message; pokud potřebuje upřesnění, použije skutečnou otázku koordinátorovi.
+4. verify.mjs ověří skutečné funkce z metrics.mjs pomocí node:assert/strict a skončí nenulovým kódem při chybě. Povinné případy: vstupní data a všechny očekávané metriky; seznam po termínu T2,T3,T6; termín rovný referenčnímu datu není po termínu; dokončený úkol není po termínu; prázdná data a nulový součet bodů vracejí 0 %, nikoli NaN. Testy musí vypočítané hodnoty porovnávat s pevnými očekáváními, ne s kopií stejného algoritmu.
+5. Po dokončení Mii deleguj Fixerovi read-only kontrolu skutečných souborů vůči kritériím. Má hledat zejména chyby ve výpočtu, falešně průchozí testy, filtraci a ukládání stavu. Nález nebo konkrétní blocker odešle přes team_message. Nemá spouštět příkazy ani tvrdit, že provedl test, který neprovedl.
+6. Spark nezávisle přečte implementaci a provede verify_task s příkazem node <nová-složka>/verify.mjs. Ověří i skutečné rozhraní: výchozí hodnoty, filtr blocked ukáže T3 a T6 a nezmění globální souhrn, změna T3 na done dá 3 dokončené úkoly / 1 blocked / 2 po termínu / 38,5 %, obnovení stránky tuto změnu zachová. Pokud prohlížeč nemůžeš skutečně použít, uveď UI kontrolu jako neověřenou, nikoli úspěšnou. Při nalezené závadě připusť nejvýše jeden opravný coding pokus Mii, potom zopakuj stejné kontroly. Neobcházej omezení nástrojů jednotlivých rolí.
+
+Na závěr stručně uveď:
+- Odkaz na výslednou aplikaci a přesný výsledek jednotlivých kontrol.
+- Kdo skutečně pracoval a s jakým modelem; model uváděj pouze podle dostupných metadat, jinak „neověřeno“.
+- První Einsteinův výsledek, případné chyby a zásahy koordinátora.
+- Zda proběhla skutečná otázka, odpověď a její zaznamenané doručení; samostatně zda Einstein získané datum správně použil.
+- Počet implementačních/opravných pokusů a všechna nedokončená nebo neověřená místa. Čas a počty modelových požadavků uváděj jen tehdy, jsou-li dostupné v metadatech; neodhaduj je.
+
+Nevydávej odeslání zprávy, „Reply received“ ani pochvalu subagenta za důkaz správnosti výsledku. Výsledek musí podpořit skutečné výpočty, soubory a provedené kontroly.

@@ -235,6 +235,8 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-delegated-session small { margin-top: 4px; font-size: 11px; color: var(--sp-muted); }
 .sp-delegated-session button, .sp-worker-open { border: 1px solid var(--sp-line); border-radius: 7px; background: var(--sp-surface); color: var(--sp-ink); padding: 7px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .sp-delegated-session button { flex-shrink: 0; }
+.sp-delegated-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.sp-delegated-actions button:disabled { opacity: .5; cursor: not-allowed; }
 .sp-worker-badge { color: var(--sp-muted); }
 .sp-routing-bot { display: flex; gap: 14px; align-items: center; margin: 18px 0; }
 .sp-routing-bot .sp-bot-avatar { width: 48px; height: 48px; flex: 0 0 48px; font-size: 26px; }

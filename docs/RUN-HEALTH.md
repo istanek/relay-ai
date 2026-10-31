@@ -64,6 +64,12 @@ The Team panel shows expandable exchanges and distinguishes a generated reply
 from one committed to the worker's tool history. Neither state means understood
 or verified. Spectre explains the wait without declaring silence a failure.
 
+Finished worker chats can be deleted from their sidebar entry or the opened
+worker chat's **Delete worker chat** action. Confirmation explains that the parent
+and other workers remain, including findings already copied into the parent.
+The normal Undo period still applies. Deletion is refused while the connected
+parent/worker workflow is running, including a later Continue attempt.
+
 Messages persist in `agent_messages` and share the existing task event sequence.
 Identical kind/text from the same worker deduplicates. Each worker has eight
 messages, including at most two questions; the task retains limits of 48 messages

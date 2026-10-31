@@ -1,4 +1,4 @@
-import { getConversation, getConversationDelegation } from "@/lib/db";
+import { getConversation } from "@/lib/db";
 import { holdDeletion, releaseDeletion } from "@/lib/heldDeletions";
 import { chatDeleteQuery } from "@/lib/undoableDelete";
 import { DELETE as deleteConversationRoute } from "../route";
@@ -17,7 +17,6 @@ type Context = { params: Promise<{ id: string }> };
 export async function POST(request: Request, context: Context) {
   const { id } = await context.params;
   if (!getConversation(id)) return Response.json({ error: "No such conversation." }, { status: 404 });
-  if (getConversationDelegation(id)) return Response.json({ error: "Delegated worker chats are read-only. Manage this chat from its parent." }, { status: 409 });
   const choice = new URL(request.url).searchParams;
   const query = chatDeleteQuery({ forget: choice.get("forget") === "1", backups: choice.get("backups") === "1" });
   // The chat's own DELETE, with every check it makes: a run still going or an operation with an unknown outcome keeps it.

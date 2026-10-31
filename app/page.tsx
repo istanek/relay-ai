@@ -231,8 +231,8 @@ export default function Home() {
   const [botEditor, setBotEditor] = useState<BotProfile | "new" | null>(null);
   const [botSaving, setBotSaving] = useState(false);
   const [taskToEdit, setTaskToEdit] = useState<string | undefined>();
-  /** A chat whose deletion is waiting to be confirmed, because it taught the active bot something. */
-  const [chatToDelete, setChatToDelete] = useState<{ id: string; title: string; memories: number; keys: string[] } | null>(null);
+  /** Confirm learned memories and the narrower scope of deleting a worker chat. */
+  const [chatToDelete, setChatToDelete] = useState<{ id: string; title: string; memories: number; keys: string[]; worker?: boolean } | null>(null);
   const [forgetToo, setForgetToo] = useState(false);
   const [backupsToo, setBackupsToo] = useState(false);
   const [deleteRecovery, setDeleteRecovery] = useState<DeleteRecovery | null>(null);
@@ -1208,7 +1208,8 @@ export default function Home() {
    * Deleting a chat does not unlearn what it taught: `agent_memories` keeps its rows and only forgets where they
    * came from, which is the point of a memory that outlives a chat - and a surprise to anybody who deleted the chat
    * to be rid of what was in it. So a chat that taught something asks first and offers to forget it too. One that
-   * taught nothing has nothing to say, and goes straight away.
+   * taught nothing goes straight away, except a worker chat: its confirmation
+   * explains which history is removed and which parent records remain.
    *
    * Either way it leaves the list at once and is deleted UNDO_DELETE_MS later, with Undo until then: one click on ×
    * used to delete the chat, its runs and its undo snapshots for good (lib/undoableDelete.ts, audit 2026-10-21).
@@ -1252,16 +1253,16 @@ export default function Home() {
     const timer = setInterval(renew, UNDO_HOLD_RENEW_MS);
     return () => clearInterval(timer);
   }, [pendingDelete, toastHeld, holdOnServer]);
-  const askToRemove = useCallback(async (id: string, title: string) => {
+  const askToRemove = useCallback(async (id: string, title: string, worker = false) => {
     if (running || !canLeaveEditor()) return;
     let learned = { memories: 0, keys: [] as string[] };
     try {
       const response = await fetch(`/api/conversations/${id}?memories=1`, { cache: "no-store" });
       if (response.ok) learned = await response.json();
     } catch { /* Unreadable: delete as before rather than block on a count. */ }
-    if (!learned.memories) { scheduleRemove({ id, title, forget: false, backups: false }); return; }
+    if (!learned.memories && !worker) { scheduleRemove({ id, title, forget: false, backups: false }); return; }
     setForgetToo(false); setBackupsToo(false);
-    setChatToDelete({ id, title, memories: learned.memories, keys: learned.keys || [] });
+    setChatToDelete({ id, title, memories: learned.memories, keys: learned.keys || [], worker });
   }, [running, canLeaveEditor, scheduleRemove]);
 
   useEffect(() => {
@@ -1609,8 +1610,8 @@ export default function Home() {
                     <BotAvatar bot={activeBot} />
                     <span>{conversation.title}</span>{conversation.delegation && <small className="sp-worker-badge" aria-label="Delegated session">↳</small>}{conversation.running && <small className="sp-background-dot" aria-label="Agent is running">●</small>}
                   </button>
-                  {!conversation.delegation && <span className="sp-rail-tools">
-                    <button
+                  <span className="sp-rail-tools">
+                    {!conversation.delegation && <button
                       type="button"
                       onClick={() => {
                         setRenameDraft(conversation.title);
@@ -1619,16 +1620,16 @@ export default function Home() {
                       aria-label={`Rename ${conversation.title}`}
                     >
                       <Glyph name="pencil" />
-                    </button>
+                    </button>}
                     <button
                       type="button"
-                      onClick={() => void askToRemove(conversation.id, conversation.title)}
-                      disabled={running}
+                      onClick={() => void askToRemove(conversation.id, conversation.title, Boolean(conversation.delegation))}
+                      disabled={running || conversation.running || Boolean(conversation.delegation && conversations.find(item => item.id === conversation.delegation?.parentConversationId)?.running)}
                       aria-label={`Delete ${conversation.title}`}
                     >
                       &times;
                     </button>
-                  </span>}
+                  </span>
                 </div>
               ),
             )}
@@ -1652,7 +1653,11 @@ export default function Home() {
           <div className={cx("sp-panel", visibleTurns.length === 0 && !loadingChat && !delegation && !historicalBotView && "sp-chat-empty")}>
             {delegation && <div className="sp-delegated-session" role="region" aria-label="Delegated session">
               <div><strong>Delegated session · Read-only</strong><small>{running ? "Live work updates here. " : ""}Continue or stop this task in the parent chat.</small></div>
-              <button type="button" onClick={() => void openConversation(delegation.parentConversationId)}>← Back to parent chat</button>
+              <div className="sp-delegated-actions">
+                <button type="button" onClick={() => void openConversation(delegation.parentConversationId)}>← Back to parent chat</button>
+                {activeId && <button type="button" disabled={running || Boolean(conversations.find(item => item.id === delegation.parentConversationId)?.running)}
+                  onClick={() => void askToRemove(activeId, currentConversation?.title || "Worker chat", true)}>Delete worker chat</button>}
+              </div>
             </div>}
             {incomingHandoff && <div className="sp-delegated-context"><div><strong>Task from {incomingHandoff.from.name}</strong><small>{turnsBeforeTakeover > 0 ? `${turnsBeforeTakeover} earlier ${turnsBeforeTakeover === 1 ? "turn stays" : "turns stay"} in ${incomingHandoff.from.name}'s history. ` : ""}The original request, work and task history remain available to {activeBot.name}.</small></div><button type="button" onClick={() => activeId && void openConversation(activeId, incomingHandoff.from.id)}>View {incomingHandoff.from.name} history</button></div>}
             <div className="sp-stream" ref={stick.scrollerRef}>
@@ -1767,6 +1772,7 @@ export default function Home() {
         <div className="sp-modal-card">
           <header><h2>Delete this chat?</h2><button type="button" aria-label="Close delete confirmation" onClick={() => setChatToDelete(null)}>×</button></header>
           <p><strong>{chatToDelete.title}</strong></p>
+          {chatToDelete.worker && <p className="sp-modal-note">This deletes the worker chat and any subchats it created. The parent chat and other workers stay available. Findings already included in the parent chat remain there.</p>}
           <p className="sp-modal-note">
             The messages and the run records are erased from the chat database. Copies remain in the last 7 daily
             backups — one is taken on each day the app starts, so they can reach back weeks — unless you also remove

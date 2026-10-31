@@ -10,6 +10,8 @@ import {
   getAgentState,
   repairInterruptedCalls,
   ConversationDeletionBlocked,
+  ConversationDeletionRunning,
+  conversationWorkflowRunning,
 } from "@/lib/db";
 import type { Attachment, ChatMessage } from "@/lib/types";
 import { activeRun } from "@/lib/runs";
@@ -166,9 +168,8 @@ export async function DELETE(request: Request, context: Context) {
   const { id } = await context.params;
   // The page's own DELETE ends a hold on it (./hold/route.ts), whatever the answer: a refusal is the page's to show.
   (await import("@/lib/heldDeletions")).releaseDeletion(id);
-  if (getConversationDelegation(id)) return Response.json({ error: "Delegated worker chats are read-only. Manage this chat from its parent." }, { status: 409 });
   const family = conversationFamily(id);
-  if (family.some(member => activeRun(member))) return Response.json({ error: "Stop the running agent and its workers before deleting this conversation." }, { status: 409 });
+  if (conversationWorkflowRunning(id) || family.some(member => activeRun(member))) return Response.json({ error: new ConversationDeletionRunning().message }, { status: 409 });
   const runs = family.flatMap(member => listRuns(member));
   // Deletion can be the first operation after reopening an old chat. Apply the
   // same evidence-based legacy repair as writer acquisition before deciding it
@@ -182,7 +183,11 @@ export async function DELETE(request: Request, context: Context) {
   const choice = new URL(request.url).searchParams, forget = choice.get("forget") === "1";
   let deleted;
   try { deleted = deleteConversation(id, { forgetMemories: forget, removeBackups: choice.get("backups") === "1" }); }
-  catch (error) { if (error instanceof ConversationDeletionBlocked) return refusal(); throw error; }
+  catch (error) {
+    if (error instanceof ConversationDeletionBlocked) return refusal();
+    if (error instanceof ConversationDeletionRunning) return Response.json({ error: error.message }, { status: 409 });
+    throw error;
+  }
   // DB deletion, projection intent and the optional backup-removal request committed
   // together. Failure below cannot lose either choice or require repeating deletion.
   const { deletionCleanupStatus, resumeDeletionCleanup } = await import("@/lib/deletionOutbox");

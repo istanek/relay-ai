@@ -5,6 +5,12 @@ from the README. Do not package a copied developer profile or distribute the ent
 working directory. The checked release staging pipeline includes only runtime files.
 Do not remove the private-data/credential audit to make a build pass.
 
+Keep development changes synchronized on both GitHub and GitLab. Push the same
+tested source and documentation commits to the matching branch on both servers,
+including preview fixes, and verify that the two remote branch tips agree.
+Synchronizing a feature branch does not imply merging it into `main` or publishing
+a new release. Local profiles, secrets and ignored build artifacts remain local.
+
 After changing the version or its release notes, run
 `node scripts/bundle-feature-guide.mjs` before testing/building. This updates the
 notes embedded in Settings > About; the feature-guide tests enforce that they match.

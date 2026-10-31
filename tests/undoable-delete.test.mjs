@@ -50,9 +50,9 @@ test("the time running out, Delete now, or a second deletion sends it, exactly o
 test("both apps delete through the Undo toast, never straight from ×", () => {
   // The apps have no component harness here, so this pins their wiring at the source.
   const relay = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
-  assert.match(relay, /if \(!learned\.memories\) \{ scheduleRemove\(\{ id, title, forget: false, backups: false \}\); return; \}/);
+  assert.match(relay, /if \(!learned\.memories && !worker\) \{ scheduleRemove\(\{ id, title, forget: false, backups: false \}\); return; \}/, "ordinary chats enter Undo directly; worker chats first confirm their deletion scope");
   assert.match(relay, /setChatToDelete\(null\); scheduleRemove\(\{ id: target\.id, title: target\.title, forget: forgetToo, backups: backupsToo \}\);/);
-  assert.doesNotMatch(relay, /if \(!learned\.memories\) \{ void removeConversation\(id\); return; \}/);
+  assert.doesNotMatch(relay, /if \(!learned\.memories(?: && !worker)?\) \{ void removeConversation\(id\); return; \}/);
   assert.match(relay, /conversation\.id !== pendingDelete\?\.id/, "the chat leaves the list at once");
   assert.match(relay, /className="sp-undo-toast" role="status"[\s\S]*?onClick=\{undoRemove\}>Undo<\/button>.*onClick=\{deletes\.flush\}>Delete now<\/button>/);
   const fixer = readFileSync(new URL("../app/portable/page.tsx", import.meta.url), "utf8");
