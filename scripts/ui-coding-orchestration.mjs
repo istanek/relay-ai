@@ -212,7 +212,7 @@ async function shot(name) {
 }
 async function assertCodingOrder(workerRunId, withReview = false) {
   const order = await page.evaluate(({ workerRunId, parentDispatchText, parentReviewText }) => {
-    const replies = [...document.querySelectorAll(".sp-reply")];
+    const replies = [...document.querySelectorAll(".sp-detailed-activity .sp-reply")];
     const dispatch = replies.find(reply => reply.textContent.trim() === parentDispatchText);
     const review = replies.find(reply => reply.textContent.trim() === parentReviewText);
     const worker = [...document.querySelectorAll("[data-worker-run]")].find(element => element.dataset.workerRun === workerRunId);
@@ -221,6 +221,12 @@ async function assertCodingOrder(workerRunId, withReview = false) {
   }, { workerRunId, parentDispatchText, parentReviewText });
   assert.equal(order.dispatchBeforeWorker, true, "The worker stays below the parent's handoff, not grouped above every parent reply.");
   if (withReview) assert.equal(order.workerBeforeReview, true, "The main review follows the worker's implementation.");
+}
+async function openTaskDetails(turn = page.locator(".sp-turn").last()) {
+  const details = turn.locator(".sp-receipt");
+  await details.waitFor();
+  if (!await details.evaluate(element => element.open)) await details.locator(":scope > summary").click();
+  return details;
 }
 async function checkCodingTimelineScroll(runId, workerActivity) {
   const endpoint = `/api/runs/${runId}/workers`, snapshot = await api(endpoint), child = snapshot.workers[0];
@@ -430,11 +436,16 @@ try {
   assert.equal(first.parentRunId, normal.runId); assert.notEqual(first.runId, normal.runId);
   assert.equal(existsSync(resultPath), false, "The worker must not write before approval.");
   await approvalCard().getByText("The coding worker is requesting this action.", { exact: false }).waitFor();
+  assert.equal(await page.getByRole("region", { name: "Coding worker activity", exact: true }).count(), 0,
+    "Worker history stays behind Details while its approval remains visible in the main chat.");
+  await openTaskDetails();
   const workerActivity = page.getByRole("region", { name: "Coding worker activity", exact: true });
   await workerActivity.getByText("I am building result.cjs in the coding workspace now.", { exact: false }).waitFor();
+  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await page.getByRole("tab", { name: "Code & files", exact: true }).click();
   const codePanel = page.getByRole("complementary", { name: "Code review", exact: true });
   await codePanel.waitFor();
-  await until(async () => (await codePanel.textContent()).includes("module.exports = 42;"), "the worker's pending file content is visible in the automatic code pane");
+  await until(async () => (await codePanel.textContent()).includes("module.exports = 42;"), "the worker's pending file content is visible in the requested code pane");
   await shot("worker-approval.png");
   if (codingTimelineOnly) await checkCodingTimelineScroll(normal.runId, workerActivity);
   if (workerPreviewOnly) await checkWorkerPreviewContinuity(normal.runId, workerActivity);
@@ -469,10 +480,9 @@ try {
   const changes = (await api(`/api/file-changes?runId=${child.id}`)).changes;
   assert.equal(changes.length, 1); assert.equal(changes[0].path, "result.cjs");
   assert.ok(calls.find(call => call.model === "main-model" && call.action === "read_file").at >= child.ended);
-  await page.locator(".sp-reply").filter({ hasText: "Parent independently reviewed result.cjs and its checks passed." }).waitFor();
+  await page.locator(".sp-turn > .sp-bot-response .sp-reply").filter({ hasText: "Parent independently reviewed result.cjs and its checks passed." }).waitFor();
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
-  const details = page.locator(".sp-receipt").last();
-  if (!await details.evaluate(element => element.open)) await details.locator("summary").click();
+  const details = await openTaskDetails();
   await details.getByText(/0 main-bot changes · 1 recorded worker change/).waitFor();
   await details.getByText("Jev: Not applicable", { exact: true }).waitFor();
   await details.getByText("Code is checked by the orchestrator and tests. See their results below.", { exact: true }).waitFor();
@@ -484,7 +494,7 @@ try {
   await workerActivity.getByRole("button", { name: "Worker source", exact: true }).click();
   assert.equal(new URL((await workerFileRequest).url()).searchParams.get("runId"), child.id, "Worker Markdown resolves against the worker's own durable run.");
   await until(async () => (await codePanel.textContent()).includes(source.trim()), "worker source link opens its code");
-  const parentReply = page.locator(`.sp-bot-response[data-bot-id="${main.id}"]`).filter({ hasText: "Parent independently reviewed" });
+  const parentReply = page.locator(`.sp-turn > .sp-bot-response[data-bot-id="${main.id}"]`).filter({ hasText: "Parent independently reviewed" });
   const htmlRequest = page.waitForRequest(request => request.url().includes("/api/workspace?") && new URL(request.url()).searchParams.get("file") === "todo.html");
   await parentReply.getByRole("button", { name: "todo.html", exact: true }).click();
   assert.equal(new URL((await htmlRequest).url()).searchParams.get("runId"), normal.runId);
@@ -544,6 +554,7 @@ try {
     page.waitForResponse(response => response.url().endsWith(`/api/conversations/${normal.conversationId}`) && response.request().method() === "GET"),
     delegatedBanner.getByRole("button", { name: "← Back to parent chat", exact: true }).click(),
   ]);
+  await openTaskDetails();
   await workerActivity.locator(`[data-worker-run="${child.id}"]`).waitFor();
   if (codingTimelineOnly) { await assertCodingOrder(child.id, true); proof.codingTimeline.orderSurvivesReopen = true; }
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
@@ -553,8 +564,7 @@ try {
     approved: approved.map(({ id, runId, parentRunId, tool }) => ({ id, runId, parentRunId, tool })), checksPassed: true, changeId: changes[0].id };
   console.log("PASS: confirmed routing, live worker text/code, child approval and independent source review.");
   if (shortCheck) {
-    const reopenedDetails = page.locator(".sp-receipt").last();
-    if (!await reopenedDetails.evaluate(element => element.open)) await reopenedDetails.locator("summary").click();
+    const reopenedDetails = await openTaskDetails();
     await checkReceiptScroll(reopenedDetails);
     console.log(codingTimelineOnly ? "PASS: handoff, worker and main review stay chronological; polling respects scroll intent and pending review stays explicit." : "PASS: interrupted worker prose stays visible with its warning, repairs append, and Run details scroll normally.");
   } else {
@@ -568,6 +578,7 @@ try {
   await page.getByText("The selected colleague answers this request directly.", { exact: true }).waitFor();
   await selectBot(worker);
   await page.getByText("The coding worker answers directly without starting the review team.", { exact: true }).waitFor();
+  await openTaskDetails(page.locator(".sp-turn").filter({ has: page.locator(".sp-said").filter({ hasText: codingPrompt }) }));
   await page.getByRole("region", { name: "Coding worker activity", exact: true }).locator(`[data-worker-run="${child.id}"]`).waitFor();
   assert.equal(await page.locator(".sp-coding-mode").count(), 0, "Reopening the chat preserves earlier coding work without mislabelling the direct latest reply.");
   proof.hostedCurrentBot.historicalWorkerActivityRestored = true;
@@ -664,8 +675,7 @@ try {
   // Continue resumes the pinned task, rather than asking the router to choose a different team.
   const intentBeforeContinue = intentCalls.length;
   cancelRound = 1; held.started = false; held.closed = false;
-  const stoppedDetails = page.locator(".sp-receipt").last();
-  if (!await stoppedDetails.evaluate(element => element.open)) await stoppedDetails.locator("summary").click();
+  await openTaskDetails();
   const resumedRequest = page.waitForRequest(request => request.url().endsWith("/api/chat") && request.method() === "POST");
   const resumedResponse = page.waitForResponse(response => response.url().endsWith("/api/chat") && response.request().method() === "POST");
   await page.locator(".sp-run-result").last().getByRole("button", { name: "Continue task", exact: true }).click();

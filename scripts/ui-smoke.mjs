@@ -13,6 +13,11 @@ if (!playwrightPath) throw new Error("Set SPARK_PLAYWRIGHT_MODULE to the install
 const { _electron } = await import(pathToFileURL(playwrightPath).href);
 const temp = tempWorkspace();
 let app, server, page;
+async function receiptDetails(open = true) {
+  const receipt = page.locator(".sp-receipt").last();
+  await receipt.waitFor();
+  if ((await receipt.getAttribute("open") !== null) !== open) await receipt.locator(":scope > summary").click();
+}
 let serverLog = "";
 const errors = [];
 const model = await fakeProvider((body, response, _count, req) => {
@@ -201,15 +206,18 @@ smoke: try {
   await page.getByText("Created ui-result.txt and verified its contents.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
   assert.equal(readFileSync(join(temp.path, "ui-result.txt"), "utf8"), "UI smoke verified");
+  assert.equal(await page.getByRole("heading", { name: "Team activity", exact: true }).count(), 0, "The team panel stays closed until requested.");
+  assert.equal(await page.locator(".sp-receipt").getAttribute("open"), null, "Details starts closed.");
+  await page.locator(".sp-team-open").click();
   await page.getByRole("heading", { name: "Team activity", exact: true }).waitFor();
   assert.equal(await page.getByRole("tab", { name: "Team", exact: true }).getAttribute("aria-selected"), "true");
   assert.equal(await page.locator(".sp-tool-activity").count(), 0, "The old activity strip is replaced by the team panel.");
-  await page.locator(".sp-receipt > summary").click();
+  await receiptDetails();
   await page.getByRole("list", { name: "Tool history" }).last().getByText("Writing a file", { exact: true }).waitFor();
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const activityShot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
   writeFileSync(join(output, "activity.png"), Buffer.from(activityShot, "base64"));
-  await page.locator(".sp-receipt > summary").click();
+  await receiptDetails(false);
   assert.ok(model.requests.some(body => body.stream && JSON.stringify(body.messages).includes("Use TypeScript in this project.")));
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await dialog.getByRole("button", { name: "Identity & memory", exact: true }).click();
@@ -246,7 +254,7 @@ smoke: try {
   await dialog.getByLabel("Search chat history").fill("verified"); await dialog.getByRole("button", { name: "Search history", exact: true }).click();
   await dialog.locator(".sp-history-hit").first().waitFor();
   await dialog.getByRole("button", { name: "Done", exact: true }).click(); await dialog.waitFor({ state: "hidden" });
-  await page.locator("summary").filter({ hasText: "Run details" }).click();
+  await receiptDetails();
   await page.getByRole("link", { name: "Download full run record" }).waitFor();
   console.log("UI: file action and receipt passed");
   const firstId = (await (await sessionFetch(env, `${url}/api/conversations`)).json()).conversations[0].id;
@@ -276,16 +284,17 @@ smoke: try {
     run.receipt = JSON.stringify(receipt);
     await route.fulfill({ json: value });
   });
-  // Counted in the DOM, so the checks do not depend on whether Run details is open. A review's reason is never repeated as an error line.
-  const badge = page.locator(".sp-receipt > summary .sp-review-note"), outcome = page.locator(".sp-run-outcome");
+  // Counted in the DOM, so the checks do not depend on whether Details is open. A review's reason is never repeated as an error line.
+  const badge = page.locator(".sp-receipt .sp-review-note"), outcome = page.locator(".sp-run-outcome");
   const reviewState = async () => [await badge.getAttribute("data-tone"), await page.locator(".sp-receipt .sp-review-reason").textContent(), await outcome.count(), await page.locator(".sp-run-result .sp-continue").count(), await page.locator(".sp-run-error-detail").count()];
-  await firstRow.locator(".sp-rail-item").click(); await badge.filter({ hasText: "Jev: not verified" }).waitFor();
-  assert.deepEqual(await reviewState(), ["unverified", partialTip, 0, 0, 0], "completed: the badge with its reason, no banner, no Continue");
-  fixture = "leaning"; await firstRow.locator(".sp-rail-item").click(); await badge.filter({ hasText: "Jev: possible concern" }).waitFor();
+  await firstRow.locator(".sp-rail-item").click(); await badge.filter({ hasText: "Jev: not verified" }).waitFor({ state: "attached" });
+  await receiptDetails(false); assert.equal(await badge.isVisible(), false);
+  assert.deepEqual(await reviewState(), ["unverified", partialTip, 0, 0, 0], "completed: the badge and reason retained inside Details, no banner, no Continue");
+  fixture = "leaning"; await firstRow.locator(".sp-rail-item").click(); await badge.filter({ hasText: "Jev: possible concern" }).waitFor({ state: "attached" });
   assert.deepEqual(await reviewState(), ["warning", "Leans toward a problem: Addresses your request (leaning Flagged). Some inputs were shortened or omitted. Check the answer before relying on it.", 1, 1, 0]);
   assert.deepEqual([await outcome.getAttribute("data-tone"), await outcome.locator("strong").innerText()], ["warning", "Review needed"]);
   await outcome.getByText(leanReason, { exact: false }).waitFor();
-  fixture = "stored"; await firstRow.locator(".sp-rail-item").click(); await badge.filter({ hasText: "Jev: not verified" }).waitFor();
+  fixture = "stored"; await firstRow.locator(".sp-rail-item").click(); await badge.filter({ hasText: "Jev: not verified" }).waitFor({ state: "attached" });
   assert.deepEqual(await reviewState(), ["unverified", partialTip, 0, 1, 0], "stored needs_review before step R: the same badge, no banner, Continue kept");
   await page.unroute(`**/api/conversations/${firstId}`); await firstRow.locator(".sp-rail-item").click();
   await page.getByRole("button", { name: "Browse workspace", exact: true }).click();
@@ -312,12 +321,12 @@ smoke: try {
   console.log("UI: background run survives New chat while another agent completes; reopening restores it");
   await page.getByRole("button", { name: "Stop agent", exact: true }).click();
   await page.locator(".sp-run-outcome").last().waitFor();
-  await page.locator(".sp-receipt").last().locator("summary").click();
+  await receiptDetails();
   await page.getByRole("button", { name: "Continue task", exact: true }).waitFor();
   console.log("UI: Stop passed");
   await page.reload(); await page.locator(`[data-conversation-id="${firstId}"] .sp-rail-item`).click();
   await page.getByText("Partial progress preserved", { exact: true }).waitFor();
-  await page.locator(".sp-receipt").last().locator("summary").click();
+  await receiptDetails();
   await page.getByRole("button", { name: "Continue task", exact: true }).waitFor();
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.locator("textarea").fill("Save profile: Call me Jana and save that in About you.");

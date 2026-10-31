@@ -117,7 +117,10 @@ try {
 
   // The receipt: the model's own generation rate beside the whole-run figure, which also counts tools.
   await page.locator(`[data-conversation-id="${speedChat}"] > button`).click();
-  await page.locator("summary", { hasText: "Run details" }).first().click();
+  const details = page.locator(".sp-receipt").first();
+  await details.waitFor();
+  assert.equal(await details.locator(":scope > summary").innerText(), "Details");
+  if (await details.getAttribute("open") === null) await details.locator(":scope > summary").click();
   const receipt = await page.locator(".sp-stats").first().innerText();
   assert.match(receipt, /42\.5 tok\/s generation · 26\.7 tok\/s overall · 30\.0s/);
   await capture("receipt.png");

@@ -184,6 +184,8 @@ try {
   const input = page.getByRole("textbox", { name: "Message", exact: true });
   await input.fill("Create notes.md, index.html and an image.");
   await page.getByRole("button", { name: "Send message" }).click();
+  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await page.getByRole("tab", { name: "Code & files", exact: true }).click();
   const panel = page.getByRole("complementary", { name: "Code review", exact: true });
   await panel.getByText("Generating code · Not saved yet", { exact: true }).waitFor();
   assert.match(await panel.locator(".sp-review-source").textContent(), /# Project notes/);
@@ -198,10 +200,11 @@ try {
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.locator(`[data-conversation-id="${activeChat.id}"] .sp-rail-item`).click();
   await approval.getByText("notes.md", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Team", exact: true }).click();
+  await page.getByRole("tab", { name: "Code & files", exact: true }).click();
   await approval.getByRole("button", { name: "Approve once" }).click();
   await approval.getByText("index.html", { exact: true }).waitFor();
   await approval.getByRole("button", { name: "Approve once" }).click();
-  await page.locator(".sp-team-node .sp-team-status").filter({ hasText: "Generating an image" }).waitFor();
   await page.locator(".sp-receipt summary").click();
   const toolHistory = page.getByRole("list", { name: "Tool history", exact: true });
   await toolHistory.getByText("Generating an image", { exact: true }).waitFor();
@@ -355,15 +358,17 @@ try {
   await panel.getByRole("button", { name: "Current file", exact: true }).click();
   await panel.getByRole("heading", { name: "Project notes" }).waitFor();
   await shot("markdown-preview-dark.png");
-  // A finished run keeps what it did under the answer: one line, and the list one click away in place rather than
-  // a count inside a closed Run details. The rows are not in the page until it is opened.
-  const steps = page.locator("details.sp-done-steps").first();
-  await steps.waitFor();
-  assert.match(await steps.locator("summary").innerText(), /step/);
-  assert.equal(await steps.locator("li").count(), 0, "the rows wait until the line is opened");
-  await steps.locator("summary").click();
-  await steps.locator("li").first().waitFor();
-  assert.ok(await steps.locator("li").count() >= 1);
+  // Finished tool history is available through the same Details disclosure as live activity.
+  const details = page.locator("details.sp-receipt").last();
+  await details.waitFor();
+  assert.equal(await details.locator(":scope > summary").innerText(), "Details");
+  assert.equal(await page.locator("details.sp-done-steps").count(), 0, "Tool history has one disclosure, not a second steps block.");
+  if (await details.evaluate(element => element.open)) await details.locator(":scope > summary").click();
+  const finishedTools = details.getByRole("list", { name: "Tool history", exact: true });
+  assert.equal(await finishedTools.isVisible(), false, "Closing Details keeps tool history out of the main conversation.");
+  await details.locator(":scope > summary").click();
+  await finishedTools.locator("li").first().waitFor();
+  assert.ok(await finishedTools.locator("li").count() >= 3, "Opening Details restores every recorded artifact step.");
   await shot("finished-run-steps.png");
 
   assert.deepEqual(errors, []);

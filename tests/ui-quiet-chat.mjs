@@ -78,18 +78,36 @@ try {
     '--input-type=module', '-e', seed], { cwd: temp.path, env, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   const page = await appWindow(app); page.setDefaultTimeout(20000); page.on('pageerror', error => errors.push(error.message));
-  await page.setViewportSize({ width: 1440, height: 1050 });
+  // Hidden Electron windows need their compositor awakened for screenshots.
+  // Capture only this fixture's web contents, without showing a desktop window.
+  const capture = async name => {
+    await app.evaluate(async ({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith('http'));
+      await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
+    });
+    await page.waitForTimeout(250);
+    const png = await app.evaluate(async ({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith('http'));
+      return (await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG().toString('base64');
+    });
+    writeFileSync(join(output, name), Buffer.from(png, 'base64'));
+  };
   page.on('request', request => {
-    if (request.method() === 'POST' && /^\/api\/(?:chat(?:\/|$)|bots\/suggest$|conversations$)/.test(new URL(request.url()).pathname)) taskRequests.push(request.url());
+    if (request.method() !== 'POST') return;
+    const path = new URL(request.url()).pathname;
+    // Opening saved history claims any undelivered steering messages. The fixture has none;
+    // a claim neither sends a prompt nor starts a run and is distinct from queue/interrupt.
+    if (path === '/api/chat/queue' && request.postDataJSON()?.action === 'claim') return;
+    if (/^\/api\/(?:chat(?:\/|$)|bots\/suggest$|conversations$)/.test(path)) taskRequests.push(request.url());
   });
   const row = id => page.locator(`.sp-rail-row[data-conversation-id="${id}"]`);
   await row(fixture.completeId).waitFor();
   await row(fixture.completeId).locator('button.sp-rail-item').click();
   const turn = page.locator('.sp-turn'), receipt = turn.locator('details.sp-receipt');
   const panel = page.getByRole('region', { name: 'Task workspace', exact: true });
-  await turn.getByText('Final fixture answer.', { exact: true }).waitFor();
+  await turn.locator(':scope > .sp-bot-response').getByText('Final fixture answer.', { exact: true }).waitFor();
   assert.equal(await receipt.count(), 1);
-  assert.equal(await receipt.locator('summary').innerText(), 'Details');
+  assert.equal(await receipt.locator(':scope > summary').innerText(), 'Details');
   assert.equal(await receipt.getAttribute('open'), null);
   assert.equal(await turn.getByText('Earlier fixture update.', { exact: true }).isVisible(), false);
   assert.equal(await turn.getByRole('heading', { name: 'Plan', exact: true }).isVisible(), false);
@@ -97,33 +115,39 @@ try {
   assert.equal(await turn.getByRole('button', { name: 'Review notes.md', exact: true }).isVisible(), false);
   assert.equal(await panel.count(), 0);
   assert.equal(await page.locator('.sp-team-open').getAttribute('aria-pressed'), 'false');
-  await page.screenshot({ path: join(output, 'default.png'), fullPage: true });
+  await capture('default.png');
   checks.push('the latest answer is visible; one closed Details keeps earlier updates, plan, tools and changed files quiet');
 
   // The native summary is keyboard accessible and reveals all recorded activity in one step.
-  await receipt.locator('summary').focus(); await page.keyboard.press('Enter');
+  await receipt.locator(':scope > summary').focus(); await page.keyboard.press('Enter');
   await receipt.getByText('Earlier fixture update.', { exact: true }).waitFor();
   await receipt.getByRole('heading', { name: 'Plan', exact: true }).waitFor();
   await receipt.getByText('Inspect fixture notes', { exact: true }).waitFor();
   await receipt.getByRole('list', { name: 'Tool history', exact: true }).waitFor();
   await receipt.getByRole('button', { name: 'Review notes.md', exact: true }).waitFor();
   assert.equal(await panel.count(), 0);
-  await page.screenshot({ path: join(output, 'details-open.png'), fullPage: true });
-  await receipt.locator('summary').click();
+  await capture('details-open.png');
+  assert.equal(await receipt.locator(':scope > summary').evaluate(summary => {
+    const stream = summary.closest('.sp-stream');
+    if (!stream) return false;
+    const bounds = summary.getBoundingClientRect(), viewport = stream.getBoundingClientRect();
+    return bounds.top >= viewport.top && bounds.bottom <= viewport.bottom;
+  }), true, 'Opening Details immediately after loading a chat must keep its summary in the stream viewport.');
+  await receipt.locator(':scope > summary').click();
   await receipt.getByRole('list', { name: 'Tool history', exact: true }).waitFor({ state: 'hidden' });
-  await turn.getByText('Final fixture answer.', { exact: true }).waitFor();
+  await turn.locator(':scope > .sp-bot-response').getByText('Final fixture answer.', { exact: true }).waitFor();
   checks.push('keyboard opening Details reveals the earlier update, plan, tool history and file; closing preserves the answer');
 
   await page.locator('.sp-team-open').click(); await panel.waitFor();
   assert.equal(await panel.getByRole('tab', { name: 'Team', exact: true }).getAttribute('aria-selected'), 'true');
   // The automatic artifact preview was cached without opening the workspace.
-  const codeTab = panel.getByRole('tab', { name: 'Code & files', exact: true });
+  const codeTab = panel.getByRole('tab', { name: /^Code & files/ });
   await codeTab.locator('[aria-label="Content available"]').waitFor();
   await codeTab.click(); await panel.getByText('The saved artifact stays available.', { exact: true }).waitFor();
   await panel.getByRole('button', { name: 'Close task panel', exact: true }).click();
   await panel.waitFor({ state: 'detached' });
   await page.locator('.sp-team-open').click(); await panel.waitFor();
-  await panel.getByRole('tab', { name: 'Code & files', exact: true }).click();
+  await codeTab.click();
   await panel.getByText('The saved artifact stays available.', { exact: true }).waitFor();
   await panel.getByRole('button', { name: 'Close task panel', exact: true }).click();
   await panel.waitFor({ state: 'detached' });
@@ -135,7 +159,7 @@ try {
   assert.equal(await receipt.getAttribute('open'), null);
   assert.equal(await turn.getByText('Technical detail:', { exact: true }).isVisible(), false);
   assert.equal(await panel.count(), 0);
-  await page.screenshot({ path: join(output, 'failed-default.png'), fullPage: true });
+  await capture('failed-default.png');
   checks.push('a failed task keeps its actionable notice and Continue visible with diagnostics and workspace closed');
 
   // A steering message moves run/stats/error metadata onto the newest turn.
@@ -148,10 +172,10 @@ try {
   assert.equal(await earlierDetails.count(), 1, 'turn without run metadata retains its Details');
   assert.equal(await earlierDetails.getAttribute('open'), null);
   assert.equal(await earlierTurn.getByText('First update before steering.', { exact: true }).isVisible(), false);
-  await earlierDetails.locator('summary').click();
+  await earlierDetails.locator(':scope > summary').click();
   await earlierDetails.getByText('First update before steering.', { exact: true }).waitFor();
   await earlierDetails.getByRole('list', { name: 'Tool history', exact: true }).waitFor();
-  await page.screenshot({ path: join(output, 'steering-history.png'), fullPage: true });
+  await capture('steering-history.png');
   checks.push('earlier turns without run metadata retain Details, prior prose and tool history after a steering message');
   assert.equal(generationRequests.length, 0); assert.deepEqual(taskRequests, []); assert.deepEqual(errors, []);
   writeFileSync(join(output, 'proof.json'), JSON.stringify({ passed: true, checks, errors, taskRequests: taskRequests.length, modelRequests: generationRequests.length, personalProfileUsed: false }, null, 2));

@@ -91,7 +91,7 @@ try {
   await settings.getByRole("button", { name: "Save settings", exact: true }).click();
   assert.equal((await saved).status(), 200); await settings.waitFor({ state: "hidden" });
   await input.fill("Keep my unrelated draft.");
-  await notice.getByRole("button", { name: "View details" }).click();
+  assert.equal(await page.locator(".sp-receipt").first().getAttribute("open"), null, "Recovery remains available without opening Details.");
   await page.getByRole("button", { name: "Continue task", exact: true }).click();
   await page.getByRole("button", { name: "Review budget.html", exact: true }).waitFor();
   assert.equal(readFileSync(join(temp.path, "budget.html"), "utf8"), source);

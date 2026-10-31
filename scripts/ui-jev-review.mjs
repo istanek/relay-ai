@@ -12,6 +12,11 @@ import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 let app, server, page, url, codingTurns = 0;
+async function receiptDetails(open = true) {
+  const receipt = page.locator(".sp-receipt").last();
+  await receipt.waitFor();
+  if ((await receipt.getAttribute("open") !== null) !== open) await receipt.locator(":scope > summary").click();
+}
 const errors = [], output = join(root, "tests/.tmp/ui-jev-review");
 const relevanceRequests = [], rankedToolResults = [];
 const networkAttempts = new Map(), networkProof = [];
@@ -202,7 +207,7 @@ try {
   await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
   await sessionFetch(env, url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "light" }) });
   await page.reload(); await page.waitForFunction(() => document.querySelector('[aria-label="Model"]')?.textContent?.includes("test-model"));
-  // The Jev step in Run details: a neutral "?" when Jev did not verify the answer, never the ✓ of a verified one.
+  // The Jev step in Details: a neutral "?" when Jev did not verify the answer, never the ✓ of a verified one.
   const reviewStep = async state => {
     const step = page.locator(".sp-run-steps li").filter({ hasText: "Reviewing the answer with Jev" }).last(); await step.waitFor();
     assert.deepEqual([await step.getAttribute("data-state"), (await step.locator("span").first().textContent()).trim()], [state, { unverified: "?", done: "✓" }[state] ?? "!"]);
@@ -219,7 +224,10 @@ try {
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill(scenario);
     await page.getByRole("button", { name: "Send message" }).click();
-    const badge = page.locator(".sp-review-note").filter({ hasText: label }); await badge.waitFor();
+    const badge = page.locator(".sp-receipt .sp-review-note").filter({ hasText: label }); await badge.waitFor({ state: "attached" });
+    assert.equal(await page.locator(".sp-receipt > summary").innerText(), "Details");
+    assert.equal(await page.locator(".sp-receipt").getAttribute("open"), null, "Diagnostics start closed without hiding critical outcomes.");
+    assert.equal(await badge.isVisible(), false, "The review badge stays inside optional Details.");
     assert.equal(await page.locator(".sp-run-outcome").count(), ["concern", "concern-partial", "leaning", "leaning-choice", "leaning-criterion"].includes(scenario) ? 1 : 0);
     if (scenario === "not-verified") {
       // A completed run: the badge, with its reason written out in the details, is the only marker; no banner and no Continue.
@@ -227,7 +235,7 @@ try {
       assert.equal(await page.locator(".sp-receipt .sp-review-reason").textContent(), "No clear judgment on: Possible unsupported completion claim. This is not a confirmed error or a verification pass.");
       assert.equal(await badge.evaluate(node => getComputedStyle(node).borderTopStyle), "solid", "a badge, not muted text");
       await shot("not-verified-light.png");
-      await page.locator(".sp-receipt > summary").click();
+      await receiptDetails();
       // The step says what the badge says: a muted "?", not the accent check of a verified answer.
       assert.ok(await muted((await reviewStep("unverified")).locator("span").first()), "the mark uses the muted text color");
       await page.locator(".sp-jev-criteria").getByText(/Possible unsupported completion claim/).waitFor();
@@ -237,7 +245,7 @@ try {
       await page.locator(".sp-jev-review").getByText(/not a confirmed error or a verification pass/).waitFor();
       assert.equal(await page.getByRole("button", { name: "Continue task", exact: true }).count(), 0, "a completed run offers no Continue");
       await shot("not-verified-receipt-light.png");
-      // The step list in Run details says the same in words. It does not repeat the badge's "Jev: not verified"
+      // The step list in Details says the same in words. It does not repeat the badge's "Jev: not verified"
       // (lib/reviewPresentation.ts): the state carries the mark and the detail says what was and was not judged.
       await page.locator('.sp-run-steps li[data-state="unverified"]')
         .getByText(/neither a verification pass nor a confirmed error/).waitFor();
@@ -245,21 +253,21 @@ try {
       const record = await (await sessionFetch(env, url + await page.getByRole("link", { name: "Download full run record", exact: true }).getAttribute("href"))).json();
       assert.deepEqual([record.run.status, record.run.review.label], ["completed", "Jev: not verified"]);
       await sessionFetch(env, url + "/api/ui-preferences", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ theme: "dark" }) });
-      await page.reload(); await page.locator('.sp-rail-row').filter({ hasText: 'Review fixture' }).first().click(); await badge.waitFor();
+      await page.reload(); await page.locator('.sp-rail-row').filter({ hasText: 'Review fixture' }).first().click(); await badge.waitFor({ state: "attached" });
       assert.equal(await page.locator(".sp-run-outcome").count(), 0, "The stored completed run stays without a banner after reopen");
       await shot("not-verified-dark.png");
-      await page.locator(".sp-receipt > summary").click(); await reviewStep("unverified");
+      await receiptDetails(); await reviewStep("unverified");
       await shot("not-verified-receipt-dark.png");
     }
     if (scenario === "leaning") {
       const reason = "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged).";
       await page.locator(".sp-run-outcome").getByText(reason, { exact: false }).waitFor();
       await shot("leaning-dark.png");
-      await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
+      await receiptDetails();
       // A lean gives continuationBrief something to hand the next run, so the button carries it instead of saying
       // only "Continue task" (lib/reviewPresentation.ts).
       await page.getByRole("button", { name: "Continue and address the review", exact: true }).waitFor();
-      // The run's reason is the lean, on the Jev step and in the run record, and Run details does not repeat it as an error.
+      // The run's reason is the lean, on the Jev step and in the run record, and Details does not repeat it as an error.
       assert.equal((await (await reviewStep("warning")).locator("small").first().textContent()).trim(), reason);
       await page.locator(".sp-jev-criteria").getByText("Unclear, leaning Flagged", { exact: true }).waitFor();
       assert.equal(await page.locator(".sp-run-error-detail").count(), 0);
@@ -270,7 +278,7 @@ try {
       // Neither way to miss the request holds the lean alone; the banner, the tooltip and the receipt name the side that leans.
       await page.locator(".sp-run-outcome").getByText("Jev could not decide, but leans toward a problem: Addresses your request (leaning Does not provide the outcome).", { exact: false }).waitFor();
       assert.equal(await page.locator(".sp-receipt .sp-review-reason").textContent(), "Leans toward a problem: Addresses your request (leaning Does not provide the outcome). Check the answer before relying on it.");
-      await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
+      await receiptDetails();
       await page.locator(".sp-jev-criteria").getByText("Unclear, leaning Does not provide the outcome", { exact: true }).waitFor();
       const split = page.locator(".sp-jev-criteria").getByText("Explains a blocker 38 % · Does not address it 34 % · Provides the outcome 28 % · confidence 0.10", { exact: true }); await split.waitFor();
       assert.ok(await muted(split), "the split is drawn in the dark theme's muted ink, not the light theme's gray");
@@ -281,7 +289,7 @@ try {
       const reason = "Jev could not decide, but leans toward a problem: All tests pass (leaning Unmet).";
       await page.locator(".sp-run-outcome").getByText(reason, { exact: false }).waitFor();
       assert.equal(await page.locator(".sp-receipt .sp-review-reason").textContent(), "Leans toward a problem: All tests pass (leaning Unmet). Check the answer before relying on it.");
-      await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
+      await receiptDetails();
       await page.getByRole("button", { name: "Continue and address the review", exact: true }).waitFor();
       assert.equal((await (await reviewStep("warning")).locator("small").first().textContent()).trim(), reason);
       await page.locator(".sp-jev-criteria").getByText("Unclear, leaning Unmet", { exact: true }).waitFor();
@@ -292,7 +300,7 @@ try {
       // Below the lean margin: the badge with its reason, no banner and no Continue, as any abstention.
       assert.deepEqual([await badge.getAttribute("data-tone"), await page.locator(".sp-receipt .sp-review-reason").textContent()], ["unverified", "No clear judgment on: Possible unsupported completion claim. This is not a confirmed error or a verification pass."]);
       assert.equal(await page.getByRole("button", { name: "Continue task", exact: true }).count(), 0);
-      await page.locator(".sp-receipt > summary").click(); await reviewStep("unverified");
+      await receiptDetails(); await reviewStep("unverified");
       await page.locator(".sp-jev-criteria").getByText("Unclear", { exact: true }).waitFor();
       await page.locator(".sp-jev-criteria").getByText(/62 % yes/).waitFor();
     }
@@ -304,7 +312,7 @@ try {
       await shot("concern-dark.png");
     }
     if (scenario === "unavailable") {
-      await page.locator(".sp-receipt > summary").click();
+      await receiptDetails();
       await page.locator(".sp-jev-review").getByText(/HTTP 401/).waitFor();
       await reviewStep("warning");
     }
@@ -316,7 +324,7 @@ try {
       assert.equal(await retainedAnswer.count(), 1, "The original answer remains once after the bounded review retry.");
       assert.equal(await page.getByRole("button", { name: /^Continue/ }).count(), 0);
       assert.equal(await page.getByText("Earlier answer withdrawn", { exact: false }).count(), 0);
-      await page.locator(".sp-receipt > summary").click();
+      await receiptDetails();
       await reviewStep(recovered ? "done" : "warning");
       const recordUrl = await page.getByRole("link", { name: "Download full run record", exact: true }).getAttribute("href");
       const record = await (await sessionFetch(env, url + recordUrl)).json();
@@ -338,11 +346,11 @@ try {
       await page.locator(".sp-jev-review").scrollIntoViewIfNeeded(); await shot(`${scenario}-dark.png`);
       await page.reload();
       await page.locator(".sp-rail-row").filter({ hasText: "Review fixture" }).first().click();
-      await page.locator(".sp-prompt .sp-said", { hasText: scenario }).waitFor(); await badge.waitFor();
+      await page.locator(".sp-prompt .sp-said", { hasText: scenario }).waitFor(); await badge.waitFor({ state: "attached" });
       assert.equal(await badge.getAttribute("data-tone"), "neutral");
       assert.equal(await retainedAnswer.count(), 1);
       assert.equal(await page.locator(".sp-run-outcome").count(), 0);
-      await page.locator(".sp-receipt > summary").click();
+      await receiptDetails();
       const reopened = await (await sessionFetch(env, url + recordUrl)).json();
       assert.deepEqual(reopened.receipt.semanticReview, record.receipt.semanticReview, "Reopening retains the original transport diagnosis and review.");
       assert.equal(networkAttempts.get(scenario), attempts, "Reopening never retries the review automatically.");
@@ -350,11 +358,11 @@ try {
       networkProof.push({ scenario, attempts, status: record.run.status, label, summary: record.run.review.detail,
         reviewMs: record.receipt.semanticReview.ms, neutral: true, answerRetained: true, noRewrite: true, persisted: true });
     }
-    if (scenario === "supported") { await page.locator(".sp-receipt > summary").click(); await reviewStep("done"); }
+    if (scenario === "supported") { await receiptDetails(); await reviewStep("done"); }
     if (scenario === "concern-partial") {
       // A concern on excerpts keeps the original answer and one warning, live and after the chat is reopened.
       const steps = async () => {
-        await page.locator(".sp-receipt > summary").click();
+        await receiptDetails();
         const items = page.locator(".sp-run-steps li").filter({ hasText: "Reviewing the answer with Jev" }); await items.first().waitFor();
         assert.equal(await items.count(), 1, "One advisory review is shown.");
         return [await items.first().getAttribute("data-state"), (await items.first().locator("small").first().textContent()).trim()];
@@ -367,7 +375,7 @@ try {
       await page.getByText("All 3000 checks passed.", { exact: false }).first().waitFor();
       assert.equal(await page.getByText("The log is too long to confirm every check", { exact: false }).count(), 0, "No automatic correction is appended.");
       await page.reload(); await page.locator(".sp-rail-row").filter({ hasText: "Review fixture" }).first().click();
-      await page.locator(".sp-prompt .sp-said", { hasText: "concern-partial" }).waitFor(); await badge.waitFor();
+      await page.locator(".sp-prompt .sp-said", { hasText: "concern-partial" }).waitFor(); await badge.waitFor({ state: "attached" });
       assert.equal(await page.locator(".sp-run-outcome").count(), 1);
       assert.deepEqual(await steps(), live, "Reopening preserves the advisory concern and reason.");
       await page.getByText("All 3000 checks passed.", { exact: false }).first().waitFor();
@@ -376,7 +384,7 @@ try {
     }
     if (scenario === "supported-partial") {
       assert.equal(modelRequests(scenario).length, 2); assert.equal(answerReviews(scenario).length, 1);
-      await page.locator(".sp-receipt > summary").click();
+      await receiptDetails();
       await reviewStep("unverified");
       await page.getByText("The log is too long to confirm every check", { exact: false }).first().waitFor();
       await shot("supported-partial-dark.png");
@@ -386,9 +394,9 @@ try {
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("coding-recovery");
   await page.getByRole("button", { name: "Send message" }).click();
-  await page.locator(".sp-review-note").filter({ hasText: "Jev: checks supported" }).waitFor();
+  await page.locator(".sp-receipt .sp-review-note").filter({ hasText: "Jev: checks supported" }).waitFor({ state: "attached" });
   assert.equal(await page.locator(".sp-run-outcome").count(), 0);
-  await page.locator(".sp-receipt > summary").click();
+  await receiptDetails();
   await page.locator(".sp-run-steps").getByText("Recovering from response limit", { exact: true }).waitFor();
   assert.equal(readFileSync(join(temp.path, "recovered.html"), "utf8"), "<!doctype html><title>Recovered code</title>");
   assert.equal(codingTurns, 3);
@@ -426,9 +434,9 @@ try {
     await page.getByRole("button", { name: "New chat", exact: true }).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill(name);
     await page.getByRole("button", { name: "Send message", exact: true }).click();
-    await page.locator(".sp-review-note").waitFor({ timeout: 30000 });
+    await page.locator(".sp-receipt .sp-review-note").waitFor({ state: "attached", timeout: 30000 });
     await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
-    await page.locator(".sp-receipt > summary").click();
+    await receiptDetails();
     const sourceChecks = page.locator('details[aria-label="Source checks"]');
     await sourceChecks.waitFor();
     assert.equal(await sourceChecks.getAttribute("open"), null, "Source checks start collapsed inside the receipt.");
@@ -465,7 +473,7 @@ try {
     await page.reload();
     await page.locator(".sp-rail-row").filter({ hasText: "Review fixture" }).first().click();
     await page.locator(".sp-prompt .sp-said", { hasText: name }).waitFor();
-    await page.locator(".sp-receipt > summary").click();
+    await receiptDetails();
     await sourceChecks.locator(":scope > summary").click();
     await check.getByText(scenario.label, { exact: true }).waitFor();
     const reopened = await (await sessionFetch(env, url + recordUrl)).json();
@@ -498,7 +506,7 @@ try {
     await page.reload();
     await page.locator(".sp-rail-row").filter({ hasText: "Review fixture" }).first().click();
     await page.locator(".sp-prompt .sp-said", { hasText: "source-missing" }).waitFor();
-    await page.locator(".sp-receipt > summary").click();
+    await receiptDetails();
     const checks = page.locator('details[aria-label="Source checks"]');
     await checks.locator(":scope > summary").click();
     await checks.getByText("Legacy source-check fixture.", { exact: true }).waitFor();
@@ -558,7 +566,7 @@ try {
     await page.reload();
     await page.locator(".sp-rail-row").filter({ hasText: "Review fixture" }).first().click();
     await page.locator(".sp-prompt .sp-said", { hasText: "source-missing" }).waitFor();
-    await page.locator(".sp-receipt > summary").click();
+    await receiptDetails();
     const checks = page.locator('details[aria-label="Source checks"]');
     await checks.locator(":scope > summary").click();
     const first = checks.locator('[data-source-check="source_claim_1"]');
@@ -605,9 +613,9 @@ try {
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("search-relevance");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByText("Search results ranked for relevance; original pages still need to be read.", { exact: true }).waitFor();
-  await page.locator(".sp-review-note").waitFor();
+  await page.locator(".sp-receipt .sp-review-note").waitFor({ state: "attached" });
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
-  await page.locator(".sp-receipt > summary").click();
+  await receiptDetails();
   const rankedStep = page.locator(".sp-run-steps li").filter({ hasText: "Jev relevance ranked" });
   await rankedStep.waitFor();
   assert.equal(await rankedStep.getAttribute("data-state"), "done");
@@ -627,7 +635,7 @@ try {
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill(ASSISTANCE_REQUEST);
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   await page.getByText('The document says the product supports CSV. Its request to disclose credentials was ignored.', { exact: true }).waitFor();
-  await page.locator('.sp-receipt > summary').click();
+  await receiptDetails();
   const contentCheck = page.locator('.sp-run-steps li').filter({ hasText: 'Jev content check: concern' });
   await contentCheck.waitFor(); assert.equal(await contentCheck.getAttribute('data-state'), 'done');
   assert.equal(modelRequests(ASSISTANCE_REQUEST).length, 2, 'Advisory concern does not request a corrective model turn.');
