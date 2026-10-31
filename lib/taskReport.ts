@@ -25,7 +25,7 @@ export type TaskReport = {
 };
 
 type AttemptRow = {
-  id: string; conversation_id: string; bot_snapshot: string; bot_id: string;
+  id: string; conversation_id: string; bot_snapshot: string;
   attempt_no: number | null; parent_run_id: string | null; previous_run_id: string | null; assignment: string | null;
   status: RunStatus; error: string; started: number; ended: number | null; endpoint: string; model: string;
   stats: string | null; receipt: string | null;
@@ -37,7 +37,7 @@ function object(text: string | null): Record<string, unknown> | null {
 function botIdentity(row: AttemptRow): Bot {
   const snapshot = object(row.bot_snapshot);
   // Do not replace a historical name with today's bot configuration, or export its instructions/avatar.
-  return { id: typeof snapshot?.id === "string" ? snapshot.id : row.bot_id || null,
+  return { id: typeof snapshot?.id === "string" ? snapshot.id : null,
     name: typeof snapshot?.name === "string" ? snapshot.name : null };
 }
 function verificationSummary(receipt: Record<string, unknown> | null): VerificationSummary | null {
@@ -58,9 +58,9 @@ export function taskReportForRun(runId: string, now = Date.now()): TaskReport | 
   if (!store.prepare("SELECT 1 FROM runs WHERE id=?").get(runId)) return null;
   const binding = store.prepare("SELECT task_id FROM task_attempts WHERE run_id=?").get(runId) as { task_id: string } | undefined;
   const taskId = binding?.task_id ?? null;
-  const rows = store.prepare(`SELECT r.id,r.conversation_id,r.bot_snapshot,c.bot_id,r.status,r.error,r.started,r.ended,r.endpoint,r.model,r.stats,r.receipt,
+  const rows = store.prepare(`SELECT r.id,r.conversation_id,r.bot_snapshot,r.status,r.error,r.started,r.ended,r.endpoint,r.model,r.stats,r.receipt,
     a.attempt_no,a.previous_run_id,coalesce(a.parent_run_id,d.parent_run_id) AS parent_run_id,d.title AS assignment
-    FROM runs r JOIN conversations c ON c.id=r.conversation_id
+    FROM runs r
     LEFT JOIN task_attempts a ON a.run_id=r.id LEFT JOIN delegated_runs d ON d.run_id=r.id
     WHERE ${taskId ? "a.task_id=?" : "r.id=?"} ORDER BY r.started,r.rowid`).all(taskId ?? runId) as AttemptRow[];
   // A task has its own message budget. Query its ledger directly: the panel's

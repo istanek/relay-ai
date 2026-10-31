@@ -122,9 +122,12 @@ test('legacy or malformed records remain explicitly unknown; no binding is inven
   const { parent, begin } = setup(); end(parent);
   db().prepare('DELETE FROM agent_tasks WHERE id=?').run(taskContext(parent.run.id).taskId);
   db().prepare("UPDATE runs SET bot_snapshot='broken',stats='broken' WHERE id=?").run(parent.run.id);
+  // A later handoff changes the conversation's bot; it is not the legacy run's historical identity.
+  db().prepare("UPDATE conversations SET bot_id='einstein' WHERE id=?").run(parent.run.conversation_id);
   const legacy = await (await download(parent.run.id)).json();
   assert.equal(legacy.receipt.taskHistory.coverage, 'selected_run_only'); assert.equal(legacy.receipt.taskHistory.taskId, null);
   assert.equal(legacy.receipt.taskHistory.attempts[0].attempt, null); assert.equal(legacy.receipt.taskHistory.attempts[0].bot.name, null);
+  assert.equal(legacy.receipt.taskHistory.attempts[0].bot.id, null, 'the current conversation bot must not be substituted for missing historical identity');
   assert.equal(legacy.receipt.taskHistory.attempts[0].rounds, null); assert.deepEqual(legacy.receipt.taskHistory.messages, []);
   assert.equal(taskContext(parent.run.id), null);
   const next = begin(), child = begin(next);
