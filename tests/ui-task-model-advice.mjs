@@ -8,7 +8,7 @@ import { _electron } from 'playwright';
 import { appWindow, tempWorkspace, launchFolder, fakeProvider, reply } from './helpers.mjs';
 import { selectBot } from '../scripts/bot-menu-driver.mjs';
 
-// Draft advice uses a synthetic catalog, but profile updates and reload use the real app API and disposable SQLite.
+// Model availability/advice use synthetic catalog and local health; profile updates use the real API and disposable SQLite.
 const root = dirname(dirname(fileURLToPath(import.meta.url))), build = process.env.SPARK_BUILD_DIR;
 if (!build) throw new Error('Set SPARK_BUILD_DIR to the production build to verify.');
 const temp = tempWorkspace(), output = join(root, 'tests/.tmp/ui-task-model-advice');
@@ -32,10 +32,12 @@ const launcher = join(temp.path, 'launch.cjs');
 writeFileSync(launcher, `const {app}=require('electron');app.on('browser-window-created',(_event,w)=>{w.show=()=>{};w.showInactive=()=>{};w.webContents.setBackgroundThrottling(false);});import(${JSON.stringify(pathToFileURL(join(root, 'electron/main.js')).href)});`);
 const localChoice = { endpoint: 'fixture_local', model: 'tiny-fixture-3b' }, cloudChoice = { endpoint: 'fixture_cloud', model: 'cloud-fixture' };
 const catalog = { endpoints: [
-  { id: localChoice.endpoint, label: 'Local fixture', type: 'openai', baseUrl: provider.url, models: [localChoice.model], error: null },
+  { id: localChoice.endpoint, label: 'Local fixture', type: 'openai', baseUrl: provider.url, localServer: true, models: [localChoice.model], error: null },
   // Only display metadata is hosted. Both real backend endpoints above target the local fake provider.
   { id: cloudChoice.endpoint, label: 'Cloud fixture', type: 'openai', baseUrl: 'https://api.openai.com/v1', models: [cloudChoice.model], error: null },
 ], defaultModel: localChoice.model, savedChoice: localChoice };
+let localHealth = { baseUrl: provider.url, port: Number(new URL(provider.url).port), running: false, occupied: false,
+  ours: false, pid: null, model: null, loading: null, error: null };
 const draft = 'Build a task board with multiple agents.\n- Coordinate the agents and agree the exact calculation rules.\n- Implement the board, filtering and persistent task status.\n- Verify the calculations and inspect the final page independently.';
 let app;
 const errors = [], checks = [], writes = [];
@@ -55,6 +57,13 @@ try {
   app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   const page = await appWindow(app); page.setDefaultTimeout(20000); page.on('pageerror', error => errors.push(error.message));
   await page.route(/\/api\/models(?:\?.*)?$/, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(catalog) }));
+  await page.route(/\/api\/local-models(?:\?.*)?$/, route => {
+    if (route.request().method() !== 'GET') throw new Error('This fixture must not load or configure a local model.');
+    return route.fulfill({ json: { models: [], server: localHealth, autoRestore: false, connection: true } });
+  });
+  await page.route(/\/api\/model-recommendations(?:\?.*)?$/, route => route.fulfill({ status: 503, json: { error: 'Catalog disabled in this fixture.' } }));
+  // Exercise the same local-health polling as a visible app, without opening a native window.
+  await page.addInitScript(() => Object.defineProperty(document, 'hidden', { get: () => false }));
   page.on('request', request => {
     if (request.method() === 'POST') writes.push({ path: new URL(request.url()).pathname, body: request.postDataJSON() });
   });
@@ -64,6 +73,40 @@ try {
   const input = page.getByRole('textbox', { name: 'Message', exact: true });
   const recipient = page.locator('.sp-composer-recipient');
   await recipient.filter({ hasText: 'Selected: Mia · tiny-fixture-3b · Local fixture' }).waitFor();
+  const model = page.getByRole('button', { name: 'Model', exact: true });
+  const picker = page.getByRole('dialog', { name: 'Choose model', exact: true });
+  const localGroup = picker.getByRole('group', { name: 'Local fixture', exact: true });
+  const refreshHealth = async change => {
+    localHealth = { ...localHealth, ...change };
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  };
+  await model.filter({ hasText: 'not loaded' }).waitFor();
+  await model.click(); await localGroup.getByText('Not loaded', { exact: true }).waitFor();
+  assert.equal(await localGroup.getByRole('button', { name: 'Expand Local fixture', exact: true }).isDisabled(), true);
+  assert.equal(await localGroup.getByRole('option').count(), 0, 'A stale positive catalog cannot make an unloaded local model selectable.');
+  await localGroup.getByRole('button', { name: 'Load local model…', exact: true }).waitFor();
+  await refreshHealth({ loading: localChoice.model, occupied: true });
+  await model.filter({ hasText: 'loading…' }).waitFor();
+  await localGroup.getByText('Loading…', { exact: true }).waitFor();
+  assert.equal(await localGroup.getByRole('button', { name: 'Load local model…', exact: true }).count(), 0);
+  await refreshHealth({ loading: null, error: 'Fixture model failed to load.' });
+  await localGroup.getByText('Fixture model failed to load.', { exact: true }).waitFor();
+  assert.equal(await model.getAttribute('title'), 'Fixture model failed to load.');
+  await refreshHealth({ error: null });
+  await model.filter({ hasText: 'unavailable' }).waitFor();
+  await localGroup.getByText('The local server port is in use, but no model is ready. Open Local models to check it.', { exact: true }).waitFor();
+  assert.equal(await localGroup.getByText('Not loaded', { exact: true }).count(), 0);
+  await refreshHealth({ running: true, model: localChoice.model });
+  await localGroup.getByText('1 models', { exact: true }).waitFor();
+  await localGroup.getByRole('button', { name: 'Expand Local fixture', exact: true }).click();
+  assert.equal(await localGroup.getByRole('option', { name: localChoice.model, exact: true }).isEnabled(), true);
+  await refreshHealth({ running: false, occupied: false, model: null });
+  await localGroup.getByRole('button', { name: 'Load local model…', exact: true }).click();
+  await page.getByRole('heading', { name: 'Local models', level: 2, exact: true }).waitFor();
+  assert.equal(await picker.count(), 0);
+  assert.equal(writes.filter(request => request.path === '/api/local-models').length, 0);
+  await page.getByRole('button', { name: 'Close settings', exact: true }).click();
+  checks.push('fresh local health overrides a stale catalog; idle, loading, error and occupied states differ; Load local model opens its settings without loading');
   const readBots = () => page.evaluate(async () => {
     const response = await fetch('/api/bots'); if (!response.ok) throw new Error('Could not read fixture bots.');
     return (await response.json()).bots;

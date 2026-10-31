@@ -27,6 +27,7 @@ import { codingWorkerEvidence } from "./codingWorkerEvidence";
 import { codingContractRequirement } from "./codingContract";
 import { isBrowserUrl } from "./browserAcceptance";
 import { harnessSettings } from "./harnessSettings";
+import { assertLocalModelReady } from "./localModelReadiness";
 
 /** One synchronous reservation and an awaited child: the parent never executes tools alongside its writer. */
 export async function dispatchCodingWorker(input: { title: string; prompt: string }, context: ToolContext) {
@@ -61,6 +62,8 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   if (localModelChanging(endpoint.baseUrl)) throw new Error("The coding worker's model is still loading.");
   assertGoogleConversationAccess(context.conversationId, config.orchestratorBotId);
   assertGoogleConversationAccess(context.conversationId, worker.id);
+  await assertLocalModelReady(endpoint, config.model, context.signal, worker.name);
+  if (JSON.stringify(getBot(config.workerBotId)) !== JSON.stringify(config.worker) || codingConnectionHash(resolveEndpoint(config.endpoint)) !== config.connectionHash) throw new Error("The pinned worker or connection changed during readiness checks. No worker was started.");
   await stopAdoptedBackgroundCommands(parent.id);
   context.signal.throwIfAborted();
   if (!releaseWorkspaceWriter(parent.id)) throw new Error("The parent's earlier operation is still running or has an unknown outcome. Inspect it before starting a coding worker.");

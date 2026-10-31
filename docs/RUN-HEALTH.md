@@ -145,6 +145,15 @@ The copy-ready communication test remains concise. Requests of 3,001–12,000 ch
 
 Team cards display their assignment so separate consultations by the same bot remain distinguishable. Read-only consultations return findings without attempting executable verification of the parent's artifacts. Parent and coding-worker checks still run. Auto approvals continue to require explicit consent for bot handoffs and risky process-termination commands.
 
+Selecting a local model does not load it. The app stops its owned local server on
+exit; startup loads the remembered model only when the explicit startup preference
+is enabled. The picker distinguishes **not loaded** from loading and errors and
+links to Local models. A bounded, non-generating check of the managed local
+connection runs before accepting a chat submission or reserving consultation/coding workers.
+It requires the selected model ID, leaves remote connections unchanged and never
+loads or substitutes a model. A stopped or mismatched worker is rejected before
+it consumes a worker attempt; a rejected task submission retains its draft.
+
 ## Quiet chat by default
 
 The chat shows the latest response and a compact work status. One **Details** disclosure keeps plans, prior updates, worker transcripts, tool history, changed files, checks, Spectre and report downloads available on request. Approval requests, actionable failure notices and Continue remain visible. Starting, reopening or continuing a task does not open the Team/Browser/Code panel; previews are cached until the user opens them. Explicitly opened tabs and unsaved editor contents remain protected.

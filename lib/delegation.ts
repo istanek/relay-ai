@@ -12,6 +12,7 @@ import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGo
 import { attachmentImageEvidence, MAX_DELEGATED_IMAGES, readImageEvidence } from "./imageEvidence";
 import { NOT_VERIFIED, reviewRoute, runReview } from "./reviewPresentation";
 import { withCoordinatorCommunication } from "./agentCommunicationRuntime";
+import { assertLocalModelReady } from "./localModelReadiness";
 
 export type DelegatedTask = { title: string; prompt: string; bot_id?: string; image_paths?: string[]; image_attachment_ids?: string[] };
 
@@ -63,7 +64,10 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
     if (target.id !== sender.id && !sender.teammates.includes(target.id)) throw new Error("This bot is not an allowed teammate. Check the team settings.");
     assertGoogleConversationAccess(context.conversationId, sender.id);
     assertGoogleConversationAccess(context.conversationId, target.id);
-    prepared.push({ task, images: await taskImages(task, context, parent.workspace) });
+    const endpoint = resolveEndpoint((task.bot_id ? target.endpoint : "") || context.endpoint || parent.endpoint);
+    const model = (task.bot_id ? target.model : "") || context.model || parent.model;
+    await assertLocalModelReady(endpoint, model, context.signal, target.name);
+    prepared.push({ task, target, endpoint, model, images: await taskImages(task, context, parent.workspace) });
   }
   context.signal.throwIfAborted();
   // Reserve the complete batch synchronously, before any provider request.
@@ -72,16 +76,20 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
   try {
     assertGoogleConversationAccess(context.conversationId, sender.id);
     if (delegatedRuns(parent.id).length + tasks.length > 6) throw new Error("This run has reached its budget of six delegated workers. Continue the remaining work yourself.");
-    for (const { task, images } of prepared) {
+    for (const { task, target: checkedTarget, endpoint: checkedEndpoint, model } of prepared) {
       const target = task.bot_id ? getBot(task.bot_id) : sender;
       if (target.id !== sender.id && !sender.teammates.includes(target.id)) throw new Error("This bot is not an allowed teammate. Check the team settings.");
       assertGoogleConversationAccess(context.conversationId, target.id);
       const endpoint = resolveEndpoint((task.bot_id ? target.endpoint : "") || context.endpoint || parent.endpoint);
+      if (JSON.stringify(target) !== JSON.stringify(checkedTarget) || JSON.stringify(endpoint) !== JSON.stringify(checkedEndpoint)
+        || model !== ((task.bot_id ? target.model : "") || context.model || parent.model)) throw new Error("The teammate or its connection changed during readiness checks. Review the selected team and try again; no workers were started.");
       if (localModelChanging(endpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
+    }
+    for (const { task, images, target, endpoint, model } of prepared) {
       const conversation = createConversation(`Worker: ${task.title}`, target.id);
       bindGoogleWorkerConversation(conversation.id);
       inheritGoogleSources(context.conversationId, conversation.id, target.id);
-      const entry = beginRun(conversation.id, parent.workspace, endpoint.id, (task.bot_id ? target.model : "") || context.model || parent.model, 300, { parentRunId: parent.id });
+      const entry = beginRun(conversation.id, parent.workspace, endpoint.id, model, 300, { parentRunId: parent.id });
       entries.push({ entry, task });
       db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, parent.id, task.title);
       const message = addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });

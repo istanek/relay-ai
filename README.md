@@ -42,6 +42,11 @@ checks. Missing HTTP resources and browser errors then fail verification even wh
 the same files pass a local preview. A coding worker's managed server stays available
 for coordinator review and stops with the task. Checks still cover their recorded
 criteria; a file preview alone does not establish server or functional correctness.
+Local model selection and loading are separate: after restart, the last model is
+loaded only when **Settings → Local models → Load the last local model when Relay AI starts** is enabled.
+Before accepting a chat submission or consultation/coding worker, the app checks that its managed local connection
+actually serves the selected model. An unavailable coding worker blocks submission
+with the draft retained instead of creating failed worker attempts.
 See [run behavior](docs/RUN-HEALTH.md) and the
 [mixed-model test guide](docs/agent-model-comparison.txt).
 
