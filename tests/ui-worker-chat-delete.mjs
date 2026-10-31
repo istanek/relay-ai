@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import electronPath from 'electron';
 import { _electron } from 'playwright';
 import { appWindow, tempWorkspace, launchFolder, fakeProvider, reply } from './helpers.mjs';
+import { selectBot } from '../scripts/bot-menu-driver.mjs';
 
 // Real sidebar, confirmation, Undo and DELETE against disposable SQLite history.
 const root = dirname(dirname(fileURLToPath(import.meta.url))), build = process.env.SPARK_BUILD_DIR;
@@ -49,17 +50,15 @@ try {
     '--input-type=module', '-e', seed], { cwd: temp.path, env, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   const page = await appWindow(app); page.setDefaultTimeout(20000); page.on('pageerror', error => errors.push(error.message));
-  await page.getByRole('button', { name: 'New chat', exact: true }).waitFor();
-  const selectBot = async name => {
-    await page.getByRole('button', { name: /^Choose bot:/ }).click();
-    await page.getByRole('region', { name: 'Your team', exact: true }).getByRole('button', { name, exact: true }).click();
-  };
   const [einstein, picaso] = fixture.workers;
-  const row = id => page.locator(`[data-conversation-id="${id}"]`);
-  await selectBot('Picaso'); await row(picaso.id).waitFor();
+  const row = id => page.locator(`.sp-rail-row[data-conversation-id="${id}"]`);
+  // Static navigation appears before hydration; wait for the loaded history
+  // before interacting with a menu whose open state belongs to React.
+  await row(fixture.parent.id).waitFor();
+  await selectBot(page, 'Picaso'); await row(picaso.id).waitFor();
   assert.equal(await row(picaso.id).getByRole('button', { name: `Delete ${picaso.title}`, exact: true }).count(), 1);
   assert.equal(await row(picaso.id).getByRole('button', { name: `Rename ${picaso.title}`, exact: true }).count(), 0);
-  await selectBot('Einstein'); await row(einstein.id).waitFor();
+  await selectBot(page, 'Einstein'); await row(einstein.id).waitFor();
   assert.equal(await row(fixture.independent.id).getByRole('button', { name: `Rename ${einstein.title}`, exact: true }).count(), 1);
   checks.push('both worker bots expose Delete; worker history stays read-only and independent chats keep Rename');
   await row(einstein.id).locator('button.sp-rail-item').click();
