@@ -11,11 +11,11 @@ export const isHtml = (path: string) => /\.html?$/i.test(path);
 export function artifactUrl(target: ReviewFile) {
   return `/api/artifacts?${new URLSearchParams({ file: target.path, root: target.root, ...(target.runId ? { runId: target.runId } : {}) })}`;
 }
-/** Hands the file to the desktop: a page opens in the browser, a picture in the image viewer. */
+/** HTML opens on the app's separate static preview origin; pictures use their native viewer. */
 export function OpenFileButton({ target, label = "Open ↗" }: { target: ReviewFile; label?: string }) {
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   if (!isHtml(target.path) && !isImage(target.path)) return null;
-  return <span className="sp-open-artifact"><button type="button" disabled={busy} aria-label={`Open ${target.path} in default app`} onClick={async () => {
+  return <span className="sp-open-artifact"><button type="button" disabled={busy} title={isHtml(target.path) ? "Open website preview in browser" : undefined} aria-label={`Open ${target.path} in default app`} onClick={async () => {
     setBusy(true); setError("");
     try {
       const response = await fetch("/api/artifacts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file: target.path, root: target.root, runId: target.runId, ...(target.sha256 ? { sha256: target.sha256 } : {}) }) });

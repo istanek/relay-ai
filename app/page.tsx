@@ -30,7 +30,7 @@ import { chatDeleteQuery, deferredDeletes, serverHolds, UNDO_HOLD_RENEW_MS, type
 import { createDeletionCleanupWatcher } from "@/lib/deletionCleanupClient";
 import { ATTACHMENT_ACCEPT } from "@/lib/attachmentTypes";
 import AgentProfile from "./AgentProfile";
-import { ExportObsidianButton } from "./ObsidianSettings";
+import ChatExportButton from "./ChatExportButton";
 import TeamActivity from "./TeamActivity";
 import { botActivity } from "@/lib/botActivity";
 import ModelPicker from "./ModelPicker";
@@ -1539,6 +1539,7 @@ export default function Home() {
         </div>
         <div className="sp-header-actions">
         {!agentSettingsOpen && !tasksOpen && (running || shownRun) && <button className="sp-team-open" type="button" aria-pressed={panel.open && panel.tab === "team"} onClick={() => {
+          if (panel.open && panel.tab === "team") { closeReview(); return; }
           if (!canLeaveEditor()) return;
           reviewOpener.current = document.activeElement as HTMLElement | null;
           dispatch({ type: "panelTab", tab: "team", runId: runId || shownRun?.id });
@@ -1546,7 +1547,7 @@ export default function Home() {
         }}><span aria-hidden="true">◇</span>Team{running && <i aria-hidden="true" />}</button>}
         {!agentSettingsOpen && !tasksOpen && running && browserRun && browserTargetForRun(browserRun, activeId, runId) && !(panel.open && panel.tab === "browser")
           && <BrowserViewButton onOpen={() => openReview(browserRun)} />}
-        {!agentSettingsOpen && !tasksOpen && activeId && <ExportObsidianButton key={activeId} kind="chat" conversationId={activeId} label="Export chat" disabled={running} compact />}
+        {!agentSettingsOpen && !tasksOpen && activeId && <ChatExportButton key={activeId} conversationId={activeId} label="Export chat" disabled={running} />}
 
         <ModelPicker endpoints={endpoints} localServer={localServer} choice={activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice} disabled={botSaving || routingBusy} running={running} runActive={running || conversations.some(chat => chat.running)} onChange={picked => chooseModel(encodeChoice(picked))} onRefresh={() => setSettingsRevision(value => value + 1)} onManage={() => { if (canLeaveEditor()) { setTasksOpen(false); setAgentSettingsOpen(true); } }} onManageLocal={openLocalModels} />
         </div>

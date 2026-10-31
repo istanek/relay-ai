@@ -72,6 +72,7 @@ export const API_POLICIES: Record<string, Policy> = {
 export function apiPolicy(path: string): Policy | undefined {
   if (API_POLICIES[path]) return API_POLICIES[path];
   if (/^\/api\/conversations\/[a-zA-Z0-9_-]+$/.test(path)) return { methods: ["GET", "HEAD", "PATCH", "DELETE"], body: "json" };
+  if (/^\/api\/conversations\/[a-zA-Z0-9_-]+\/export$/.test(path)) return READ;
   // A deletion held back for Undo, and Undo (lib/heldDeletions.ts); the chat is named in the path, forget in the query.
   if (/^\/api\/conversations\/[a-zA-Z0-9_-]+\/hold$/.test(path)) return { methods: ["POST", "DELETE"], body: "none" };
   if (/^\/api\/runs\/[a-zA-Z0-9_-]+\/(receipt|workers|task|activity|workspace-blockers)$/.test(path)) return READ;
@@ -93,6 +94,7 @@ function portablePolicy(path: string): Policy | undefined {
   if (path === "/api/chat/cancel") return JSON_POST;
   if (path === "/api/bots/folders") return JSON_POST;
   if (/^\/api\/conversations\/[a-zA-Z0-9_-]+$/.test(path)) return { methods: ["GET", "HEAD", "DELETE"], body: "none" };
+  if (/^\/api\/conversations\/[a-zA-Z0-9_-]+\/export$/.test(path)) return READ;
   if (/^\/api\/conversations\/[a-zA-Z0-9_-]+\/hold$/.test(path)) return { methods: ["POST", "DELETE"], body: "none" };
   if (/^\/api\/runs\/[a-zA-Z0-9_-]+\/stop$/.test(path)) return { methods: ["POST"], body: "none" };
 }

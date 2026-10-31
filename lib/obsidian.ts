@@ -1,13 +1,14 @@
 import { randomUUID, createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync, unlinkSync } from "node:fs";
 import { isAbsolute, basename, extname, dirname, relative } from "node:path";
-import { db, getConversation, getRun, getSetting, setSetting, listMessages, listAttachments } from "./db";
+import { db, getConversation, getRun, getSetting, setSetting, listMessages } from "./db";
 import { getBot } from "./bots";
 import { agentJournalMetadata, listAgentMemories, memoryBotId, memorySafeText } from "./agentMemory";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { resolveInside, workspaceRoot } from "./workspace";
 import { receiptReviewSummary } from "./reviewPresentation";
 import { maskKnownSecrets } from "./secretValues";
+import { renderChatMarkdown } from "./chatExport";
 import type { RunReceipt } from "./types";
 
 export const OBSIDIAN_FOLDERS = ["Reports", "Markdowns", "Code reviews", "Chats", "Assets", "Agents"];
@@ -99,15 +100,7 @@ export function exportObsidian(input: { kind: "chat" | "report" | "file"; conver
   let chatPath = "";
   if (conversation) {
     chatPath = note("Chats", conversation.title);
-    const messages = listMessages(conversation.id).filter(message => (message.role === "user" || message.role === "assistant") && message.state !== "rejected");
-    const transcript = messages.flatMap(message => {
-      const attachments = listAttachments([message.id]);
-      if (!message.content && !attachments.length) return [];
-      return [`## ${message.role === "user" ? "You" : "Spark"} · ${new Date(message.created).toISOString()}\n\n${message.content}${attachments.length ? `\n\nAttachments (names only): ${attachments.map(item => safeText(item.name)).join(", ")}` : ""}`];
-    }).join("\n\n---\n\n");
-    // A known key that reached the visible transcript (a user pasted it, a model echoed it) is removed by value, as in
-    // receipts and Diagnostics (lib/secretValues.ts): an exported note leaves the app.
-    files.push({ path: chatPath, content: maskKnownSecrets(header("chat", conversation.title) + "Visible conversation text. Internal reasoning and raw tool payloads are excluded.\n\n" + transcript) });
+    files.push({ path: chatPath, content: renderChatMarkdown(conversation, { created, runId: run?.id }) });
   }
   let mainPath = chatPath;
   if (input.kind === "report") {

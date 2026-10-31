@@ -12,7 +12,8 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
 }) {
   const [data, setData] = useState<TeamActivitySnapshot | null>(null), [stale, setStale] = useState(false), [selected, setSelected] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
-  const detail = useRef<HTMLElement>(null), detailId = useId();
+  const [detailsExpanded, setDetailsExpanded] = useState(true);
+  const detail = useRef<HTMLDivElement>(null), detailId = useId();
   useEffect(() => {
     if (!runId || !active) return;
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout> | undefined;
@@ -35,7 +36,7 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
   const owner = parent && data?.nodes.find(item => item.id === parent.from);
   const context = node ? data?.edges.filter(edge => edge.kind === "context" && edge.to === node.id) || [] : [];
   const messages = node ? (data?.messages ?? []).filter(message => message.senderRunId === node.runId || message.recipientRunId === node.runId) : [];
-  const selectNode = (id: string) => { setSelected(id); detail.current?.scrollTo({ top: 0 }); };
+  const selectNode = (id: string) => { setSelected(id); setDetailsExpanded(true); detail.current?.scrollTo({ top: 0 }); };
   return <div className="sp-team-view">
     <div className="sp-team-overview">
     <header className="sp-team-heading"><div><h2>Team activity</h2><p>Who’s working on what</p></div><span className={data?.running || running ? "is-live" : ""}><i />{data ? data.running ? "Live" : "Recorded" : running ? "Starting" : "Recorded"}</span></header>
@@ -48,8 +49,13 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
     </> : <div className="sp-team-wait"><BotAvatar bot={bot} /><h3>{bot.name}</h3><p>{runId ? stale ? "Activity could not be loaded." : "Loading task activity…" : running ? "Receiving your task…" : "No run was started. See the chat for details."}</p></div>}
     </div>
     {data && <>
-      {node && <section ref={detail} id={detailId} className="sp-team-detail" aria-label="Selected agent details">
-        <header><BotAvatar bot={node.bot} /><h3>{node.bot.name}</h3><span className={`sp-team-status ${node.state}`}>{node.status}</span></header>
+      {node && <section id={detailId} className={`sp-team-detail${detailsExpanded ? "" : " collapsed"}`} aria-label="Selected agent details">
+        <header><BotAvatar bot={node.bot} /><h3>{node.bot.name}</h3><span className={`sp-team-status ${node.state}`}>{node.status}</span>
+          <button className="sp-team-detail-toggle" type="button" aria-expanded={detailsExpanded} aria-controls={`${detailId}-body`}
+            aria-label={detailsExpanded ? "Collapse agent details" : "Expand agent details"} title={detailsExpanded ? "Collapse agent details" : "Expand agent details"}
+            onClick={() => setDetailsExpanded(value => !value)}><span aria-hidden="true">{detailsExpanded ? "⌄" : "⌃"}</span></button>
+        </header>
+        <div ref={detail} id={`${detailId}-body`} className="sp-team-detail-body" hidden={!detailsExpanded}>
         <p>{node.detail}</p><p className="sp-team-assignment">{owner ? `Assigned by ${owner.bot.name} · ` : ""}{node.task}</p>
         {!!node.previousAttempts?.length && <details className="sp-team-attempts"><summary>Previous attempts ({node.previousAttempts.length})</summary>
           {node.previousAttempts.map((attempt, index) => <p key={attempt.runId ?? index}><button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(attempt.conversationId)}>{attempt.status} · {attempt.task}<span aria-hidden="true">↗</span></button></p>)}
@@ -65,6 +71,7 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
         </div>}
         {node.lastSignal && <small>Last activity {new Date(node.lastSignal).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</small>}
         {node.id !== data.runId && <button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(node.conversationId)}>{node.state === "source" ? "Open source chat" : "Open worker chat"}<span aria-hidden="true">↗</span></button>}
+        </div>
       </section>}
       <footer className="sp-team-footer">
         <ol className="sp-team-phases" aria-label="Task stages">{phases.map(phase => <li key={phase.id} aria-current={data.phase === phase.id ? "step" : undefined}><i />{phase.label}</li>)}</ol>

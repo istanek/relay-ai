@@ -32,6 +32,21 @@ test("Chrome extension download is authenticated and read-only in Relay and Fixe
   } finally { if (previous === undefined) delete process.env.SPARK_PORTABLE_FIXER; else process.env.SPARK_PORTABLE_FIXER = previous; }
 });
 
+test("chat Markdown download is authenticated, same-origin and read-only in Relay and Fixer", () => {
+  const previous = process.env.SPARK_PORTABLE_FIXER, path = "/api/conversations/chat_id/export";
+  try {
+    for (const mode of ["0", "1"]) {
+      process.env.SPARK_PORTABLE_FIXER = mode;
+      for (const method of ["GET", "HEAD"]) {
+        assert.equal(check(request(path, method)), 200);
+        assert.equal(check(request(path, method, { [SESSION_HEADER]: "" })), 401);
+        assert.equal(check(request(path, method, { origin: "https://other.example" })), 403);
+      }
+      for (const method of ["POST", "PATCH", "DELETE"]) assert.equal(check(request(path, method)), 405);
+    }
+  } finally { if (previous === undefined) delete process.env.SPARK_PORTABLE_FIXER; else process.env.SPARK_PORTABLE_FIXER = previous; }
+});
+
 test("session protects every read, mutation, page and static resource", () => {
   for (const [path, method] of [["/", "GET"], ["/_next/static/app.js", "GET"], ["/api/conversations", "GET"], ["/api/chat", "POST"], ["/api/runs/a/stop", "POST"], ["/api/tool-approvals", "POST"], ["/api/tasks", "POST"], ["/api/bots/transfer", "POST"], ["/api/obsidian", "POST"], ["/api/conversations/a", "DELETE"], ["/api/artifacts?file=hello.png", "GET"]]) {
     assert.equal(check(request(path, method)), 200, path);

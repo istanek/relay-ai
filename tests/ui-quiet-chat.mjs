@@ -78,6 +78,10 @@ try {
     '--input-type=module', '-e', seed], { cwd: temp.path, env, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   const page = await appWindow(app); page.setDefaultTimeout(20000); page.on('pageerror', error => errors.push(error.message));
+  const resize = (width, height) => app.evaluate(({ BrowserWindow }, size) => {
+    const window = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http'));
+    window.setMinimumSize(320, 500); window.setContentSize(size.width, size.height);
+  }, { width, height });
   // Hidden Electron windows need their compositor awakened for screenshots.
   // Capture only this fixture's web contents, without showing a desktop window.
   const capture = async name => {
@@ -133,13 +137,35 @@ try {
     const bounds = summary.getBoundingClientRect(), viewport = stream.getBoundingClientRect();
     return bounds.top >= viewport.top && bounds.bottom <= viewport.bottom;
   }), true, 'Opening Details immediately after loading a chat must keep its summary in the stream viewport.');
-  await receipt.locator(':scope > summary').click();
+  const collapseReceipt = receipt.getByRole('button', { name: 'Collapse details ↑', exact: true });
+  await collapseReceipt.scrollIntoViewIfNeeded(); await collapseReceipt.click();
   await receipt.getByRole('list', { name: 'Tool history', exact: true }).waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => {
+    const summary = document.querySelector('details.sp-receipt > summary');
+    const stream = summary?.closest('.sp-stream');
+    if (!stream || document.activeElement !== summary) return false;
+    const bounds = summary.getBoundingClientRect(), viewport = stream.getBoundingClientRect();
+    return bounds.top >= viewport.top && bounds.bottom <= viewport.bottom;
+  });
+  await receipt.locator(':scope > summary').press('Enter');
+  await collapseReceipt.focus(); await collapseReceipt.press('Enter');
+  assert.equal(await receipt.getAttribute('open'), null);
   await turn.locator(':scope > .sp-bot-response').getByText('Final fixture answer.', { exact: true }).waitFor();
-  checks.push('keyboard opening Details reveals the earlier update, plan, tool history and file; closing preserves the answer');
+  checks.push('Details reveals activity; its bottom collapse button works by mouse and keyboard, returning focus and scroll to the summary');
 
   await page.locator('.sp-team-open').click(); await panel.waitFor();
   assert.equal(await panel.getByRole('tab', { name: 'Team', exact: true }).getAttribute('aria-selected'), 'true');
+  await panel.getByRole('button', { name: 'Close task panel', exact: true }).click();
+  await panel.waitFor({ state: 'detached' });
+  await page.locator('.sp-team-open').click(); await panel.waitFor();
+  await panel.getByRole('tab', { name: 'Team', exact: true }).press('Escape');
+  await panel.waitFor({ state: 'detached' });
+  checks.push('completed Team view closes by X and Escape');
+  await page.locator('.sp-team-open').click(); await panel.waitFor();
+  await page.locator('.sp-team-open').click();
+  await panel.waitFor({ state: 'detached' });
+  checks.push('the pressed Team button closes its view');
+  await page.locator('.sp-team-open').click(); await panel.waitFor();
   // The automatic artifact preview was cached without opening the workspace.
   const codeTab = panel.getByRole('tab', { name: /^Code & files/ });
   await codeTab.locator('[aria-label="Content available"]').waitFor();
@@ -149,9 +175,67 @@ try {
   await page.locator('.sp-team-open').click(); await panel.waitFor();
   await codeTab.click();
   await panel.getByText('The saved artifact stays available.', { exact: true }).waitFor();
+  await panel.getByRole('button', { name: 'Edit file', exact: true }).click();
+  const editor = panel.getByRole('textbox', { name: 'Edit notes.md', exact: true });
+  await editor.fill('# Unsaved fixture edit');
+  await page.locator('.sp-team-open').click();
+  await panel.getByText(/Save or cancel editing before/).waitFor();
+  await panel.getByRole('button', { name: 'Close task panel', exact: true }).click();
+  await editor.press('Escape');
+  assert.equal(await editor.inputValue(), '# Unsaved fixture edit');
+  assert.equal(await codeTab.getAttribute('aria-selected'), 'true');
+  await panel.getByRole('button', { name: 'Cancel edit', exact: true }).click();
+  await panel.getByRole('button', { name: 'Discard edits', exact: true }).click();
+  await editor.waitFor({ state: 'detached' });
   await panel.getByRole('button', { name: 'Close task panel', exact: true }).click();
   await panel.waitFor({ state: 'detached' });
-  checks.push('Team opens the workspace explicitly; cached file content survives closing and reopening the panel');
+  checks.push('cached files survive close/reopen; dirty editing blocks Team, X and Escape until explicitly discarded');
+
+  // Poll a recorded fixture as if it were live. Only its presentation changes;
+  // no task, model call or personal data is involved.
+  const sessionToken = await app.evaluate(() => globalThis.__sparkChatHttpSession.token);
+  let activityPolls = 0;
+  await page.route('**/api/runs/*/activity', async route => {
+    const response = await route.fetch({ headers: { ...route.request().headers(), 'x-spark-desktop-session': sessionToken } });
+    const snapshot = await response.json();
+    activityPolls++;
+    snapshot.running = true;
+    snapshot.nodes[0].status = `Fixture update ${activityPolls}`;
+    await route.fulfill({ response, json: snapshot });
+  });
+  await resize(1680, 1100);
+  await page.locator('.sp-team-open').click(); await panel.waitFor();
+  const selected = panel.getByRole('region', { name: 'Selected agent details', exact: true });
+  await selected.getByRole('button', { name: 'Collapse agent details', exact: true }).waitFor();
+  const overview = panel.locator('.sp-team-overview');
+  const expandedHeight = await overview.evaluate(node => node.clientHeight);
+  await selected.getByRole('button', { name: 'Collapse agent details', exact: true }).click();
+  const expandDetails = selected.getByRole('button', { name: 'Expand agent details', exact: true });
+  assert.equal(await expandDetails.getAttribute('aria-expanded'), 'false');
+  assert.ok(await overview.evaluate(node => node.clientHeight) > expandedHeight + 30, 'collapsing details releases height to the diagram');
+  const previousPoll = activityPolls;
+  await selected.getByText(`Fixture update ${previousPoll + 1}`, { exact: true }).waitFor();
+  assert.equal(await expandDetails.getAttribute('aria-expanded'), 'false', 'poll updates do not expand collapsed details');
+  await expandDetails.focus(); await expandDetails.press('Enter');
+  await selected.getByRole('button', { name: 'Collapse agent details', exact: true }).click();
+  await panel.locator('.sp-team-node').first().click();
+  assert.equal(await selected.getByRole('button', { name: 'Collapse agent details', exact: true }).getAttribute('aria-expanded'), 'true');
+  checks.push('agent details collapse to a header; diagram grows, updates preserve collapse, keyboard toggle and card selection expand');
+  await page.getByRole('separator', { name: 'Side panel width', exact: true }).press('Home');
+  await panel.getByRole('button', { name: 'Close task panel', exact: true }).click();
+  await panel.waitFor({ state: 'detached' });
+  await resize(390, 844);
+  await page.locator('.sp-team-open').click(); await panel.waitFor();
+  await selected.getByRole('button', { name: 'Collapse agent details', exact: true }).click();
+  await capture('team-narrow-collapsed.png');
+  await panel.getByRole('button', { name: 'Close task panel', exact: true }).click();
+  await panel.waitFor({ state: 'detached' });
+  const lastPoll = activityPolls;
+  await page.waitForTimeout(2200);
+  assert.equal(activityPolls, lastPoll, 'closing stops activity polling and stays closed');
+  await page.unrouteAll({ behavior: 'wait' });
+  await resize(1280, 900);
+  checks.push('X closes the minimum-width and narrow stacked Team panel; closing stops polling');
 
   await row(fixture.failedId).locator('button.sp-rail-item').click();
   await turn.getByText('Task failed', { exact: true }).waitFor();
@@ -181,9 +265,12 @@ try {
   writeFileSync(join(output, 'proof.json'), JSON.stringify({ passed: true, checks, errors, taskRequests: taskRequests.length, modelRequests: generationRequests.length, personalProfileUsed: false }, null, 2));
   console.log('PASS ' + checks.join('; '));
 } catch (error) {
-  if (app) { const page = await appWindow(app); writeFileSync(join(output, 'failure.txt'), await page.locator('body').innerText()); }
+  if (app) {
+    const page = app.windows().find(page => !page.isClosed() && page.url().startsWith('http'));
+    if (page) writeFileSync(join(output, 'failure.txt'), await page.locator('body').innerText().catch(() => 'The fixture renderer closed.'));
+  }
   throw error;
 } finally {
-  if (app) await app.close();
+  if (app) { for (const page of app.windows()) await page.unrouteAll({ behavior: 'wait' }); await app.close(); }
   await provider.close(); temp.cleanup();
 }

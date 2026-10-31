@@ -8,7 +8,7 @@ import type { AcceptanceCheck, CheckResult, Emit } from "./types";
 
 export type ProjectCheckInput = { path: string; sha256: string; bytes: number; missing?: true };
 export type ProjectCheck = { check: AcceptanceCheck; cwd: string; timeoutMs: number; script?: string; kind: "syntax" | "project" };
-export type ProjectCheckPlan = { checks: ProjectCheck[]; notes: string[]; inputs: ProjectCheckInput[] };
+export type ProjectCheckPlan = { checks: ProjectCheck[]; notes: string[]; inputs: ProjectCheckInput[]; unavailable?: CheckResult[] };
 const MAX_CHECKS = 8, MAX_PROJECTS = 3, MAX_TOTAL_MS = 120_000, MAX_INPUT_BYTES = 2 * 1024 * 1024;
 const codeExtensions = new Set([".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".py", ".pyw", ".html", ".htm", ".css", ".vue", ".svelte", ".go", ".rs", ".java", ".cs", ".c", ".cpp", ".h"]);
 export const isCodeArtifact = (path: string) => codeExtensions.has(extname(path).toLowerCase()) || /(?:^|[/\\])package\.json$/i.test(path);
@@ -88,6 +88,15 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
       try { pin(relative(root, join(directory, name))); } catch (error) { plan.notes.push(String(error)); }
     }
     let selected = 0;
+    // An eligible existing check that cannot start is missing verification, not a passing check.
+    // Keep exclusions such as watch/placeholder scripts informational; record runtime/setup/limit
+    // failures structurally so the coordinator's normal completion gate can catch them.
+    const unavailable = (name: string, script: string, reason: string) => {
+      const detail = `Not run: ${reason}`;
+      plan.notes.push(`${cwd} / ${name}: ${detail}`);
+      (plan.unavailable ??= []).push({ check: { kind: "command", target: `npm run ${name}`, description: `Existing project ${name}: ${cwd}` },
+        passed: false, detail, evidence: { kind: "project", cwd, script, notRun: true } });
+    };
     for (const name of ["typecheck", "test", "build"]) {
       const script = project.scripts[name];
       if (typeof script !== "string" || !script.trim()) continue;
@@ -96,16 +105,16 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
       if (contractCommands.some(command => command.trim() === script.trim() || new RegExp(`\\b(?:npm(?:\\.cmd)?|pnpm|yarn|bun)\\s+(?:run\\s+)?${name}\\b`).test(command) && (cwd === "." || command.includes(cwd)))) {
         plan.notes.push(`${cwd} / ${name}: covered by the task's explicit command checks.`); continue;
       }
-      if (!node || !npm || !existsSync(npm)) { plan.notes.push(`${cwd} / ${name}: not run — a configured Node.js installation with npm is required; nothing was installed.`); continue; }
-      if (project.hasDependencies && !existsSync(join(directory, "node_modules"))) { plan.notes.push(`${cwd} / ${name}: not run — project dependencies are missing; nothing was installed.`); continue; }
-      if (plan.checks.length >= MAX_CHECKS) { plan.notes.push(`${cwd} / ${name}: not run — automatic check count limit reached.`); continue; }
+      if (!node || !npm || !existsSync(npm)) { unavailable(name, script, "a configured Node.js installation with npm is required; nothing was installed."); continue; }
+      if (project.hasDependencies && !existsSync(join(directory, "node_modules"))) { unavailable(name, script, "project dependencies are missing; nothing was installed."); continue; }
+      if (plan.checks.length >= MAX_CHECKS) { unavailable(name, script, "automatic check count limit reached."); continue; }
       // Pin directly named script entries, in addition to the manifest. This is not a recursive dependency scanner.
       try {
         for (const match of script.matchAll(/\b(?:node(?:\.exe)?|python(?:3)?(?:\.exe)?)\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/g)) {
           const entry = match[1] || match[2] || match[3];
           if (/\.(?:[cm]?js|py)$/i.test(entry)) pin(relative(root, resolve(directory, entry)));
         }
-      } catch (error) { plan.notes.push(`${cwd} / ${name}: not run — ${error instanceof Error ? error.message : String(error)}`); continue; }
+      } catch (error) { unavailable(name, script, error instanceof Error ? error.message : String(error)); continue; }
       const extra = /^\s*vitest(?:\s|$)/.test(script) && !/\brun\b/.test(script) ? ["--run"]
         : /^\s*(?:jest|react-scripts\s+test)(?:\s|$)/.test(script) ? ["--watchAll=false", "--runInBand"] : [];
       const command = invoke(node, [npm, "--prefix", directory, "--ignore-scripts", "--offline", "run", name, ...(extra.length ? ["--", ...extra] : [])]);
@@ -132,10 +141,16 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
 
 /** The exact plan is prepared before approval. Its commands and source bytes cannot be silently rediscovered afterward. */
 export async function runProjectChecks(plan: ProjectCheckPlan, root: string, signal?: AbortSignal, emit?: Emit): Promise<{ results: CheckResult[]; notes: string[] }> {
-  const results: CheckResult[] = [], notes = [...plan.notes], deadline = Date.now() + MAX_TOTAL_MS;
+  signal?.throwIfAborted();
+  const results: CheckResult[] = [...(plan.unavailable ?? [])], notes = [...plan.notes], deadline = Date.now() + MAX_TOTAL_MS;
   for (const [index, item] of plan.checks.entries()) {
     signal?.throwIfAborted();
-    if (deadline - Date.now() < 100) { notes.push(`${item.check.description}: not run — the automatic checks' two-minute allowance was used.`); continue; }
+    if (deadline - Date.now() < 100) {
+      const detail = "Not run: the automatic checks' two-minute allowance was used.";
+      notes.push(`${item.check.description}: ${detail}`);
+      results.push({ check: item.check, passed: false, detail, evidence: { kind: item.kind, cwd: item.cwd, notRun: true } });
+      continue;
+    }
     const id = `project-check-${index}`;
     emit?.({ type: "stage", id, label: item.check.description, icon: "chart", state: "active" });
     let result: CheckResult;

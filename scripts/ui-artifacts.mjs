@@ -254,9 +254,10 @@ try {
   await panel.getByRole("button", { name: "Export to Obsidian", exact: true }).click();
   await savedNote(panel, "Markdowns");
   await page.getByRole("button", { name: "Export chat", exact: true }).click();
-  const chatExport = page.locator(".sp-topbar .sp-export-result");
-  await chatExport.getByRole("status").click();
+  const chatExport = page.getByRole("dialog", { name: "Export chat", exact: true });
+  await chatExport.getByRole("button", { name: "Export to Obsidian", exact: true }).click();
   await savedNote(chatExport, "Chats");
+  await chatExport.getByRole("button", { name: "Close export", exact: true }).click();
   const reportButton = page.getByRole("button", { name: "Export report to Obsidian", exact: true });
   if (!await reportButton.isVisible()) await page.locator(".sp-receipt summary").click();
   await reportButton.click(); await savedNote(page.locator(".sp-receipt"), "Reports");

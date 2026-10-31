@@ -36,12 +36,21 @@ coordinator and implementation worker. Team cards show each assignment, includin
 separate consultations by the same bot. Read-only consultations return findings
 without attempting executable checks reserved for the parent or coding worker.
 Chat stays focused on the response; **Details** reveals the plan, tool history,
-worker activity, verification and Spectre. Side panels open when requested.
+worker activity, verification and Spectre, with a collapse button at the bottom
+of long records. Side panels open when requested; the Team button toggles the panel,
+and agent details can collapse to leave more room for the diagram.
+**Export chat → Download Markdown** saves a readable transcript without configuring
+Obsidian. Vault exports remain available as an explicit option in the same dialog.
 Server-backed web tasks can declare their actual loopback URL in browser acceptance
 checks. Missing HTTP resources and browser errors then fail verification even when
 the same files pass a local preview. A coding worker's managed server stays available
 for coordinator review and stops with the task. Checks still cover their recorded
 criteria; a file preview alone does not establish server or functional correctness.
+Opening an HTML result uses a local static preview, so JavaScript modules and local
+assets load in the browser after the run ends. It stays available while Relay AI
+is open; projects with a backend still need their own server. Existing project
+checks that cannot run because their runtime or dependencies are missing now block
+a successful verification instead of appearing only as a note.
 Local model selection and loading are separate: after restart, the last model is
 loaded only when **Settings → Local models → Load the last local model when Relay AI starts** is enabled.
 Before accepting a chat submission or consultation/coding worker, the app checks that its managed local connection

@@ -1,12 +1,14 @@
 # Team activity workspace
 
-Starting a task opens the existing resizable side panel on **Team**. The persistent tabs are **Team**, **Browser**, and **Code & files**. The previous activity strip above the transcript is no longer mounted. The compact cross-chat activity menu and the chat's Stop/approval controls remain available.
+The resizable side panel opens on request. Its persistent tabs are **Team**, **Browser**, and **Code & files**. The compact cross-chat activity menu and the chat's Stop/approval controls remain available.
 
 ## Interaction
 
-- Starting a new attempt (including Continue) opens Team once. Binding the first server run ID preserves a tab choice or close made during startup.
+- Starting a new attempt (including Continue) keeps the panel closed until requested. Binding the first server run ID preserves a tab choice or close made during startup.
 - Automatic browser/file previews update independent cached targets without selecting their tabs. Closing the workspace suppresses automatic reopening for that attempt; changed file targets can still be cached.
-- The header's Team button reopens the workspace. Explicit file/browser links select the corresponding tab. Tabs support arrow keys, Home and End; Escape closes the panel and restores the opener or composer.
+- The header's Team button toggles the Team workspace. Explicit file/browser links select the corresponding tab. Tabs support arrow keys, Home and End; Escape closes the panel and restores the opener or composer.
+- The selected agent's detail pane can collapse to its heading, giving the diagram more space. Polling preserves that choice; selecting an agent card opens its detail again.
+- Long chat records have a **Collapse details** button at their bottom, returning focus and the scroll position to their **Details** heading.
 - Unsaved file editing blocks changing tabs, closing the workspace or starting another task. A newly observed background run also preserves the open editor. The existing workspace writer checks still control when edits can be saved.
 - Conversation detachment clears the entire panel state. Hidden Team views stop polling. Visible activity refreshes every two seconds while the family is active, aborts requests on leaving, and exposes stale data and Retry after a failed read.
 - Narrow windows use the existing stacked layout. The collaboration map becomes one column when necessary; reduced-motion preferences are respected.

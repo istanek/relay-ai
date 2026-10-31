@@ -4,6 +4,7 @@ import { openableArtifactPath, readImageArtifact } from "@/lib/artifacts";
 import { sameOriginJson } from "@/lib/http";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { extname } from "node:path";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 function rootFor(runId: string | null, expected: string | null) {
@@ -24,12 +25,18 @@ export async function POST(request: Request) {
   if (!sameOriginJson(request)) return Response.json({ error: "Expected same-origin JSON." }, { status: 403 });
   try {
     const body = await request.json();
-    const path = openableArtifactPath(String(body.file || ""), rootFor(body.runId || null, body.root || null));
+    const root = rootFor(body.runId || null, body.root || null);
+    const path = openableArtifactPath(String(body.file || ""), root);
     if (body.sha256 !== undefined) {
       if (typeof body.sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(body.sha256)) throw new Error("Invalid recorded file hash.");
       const hash = createHash("sha256");
       for await (const chunk of createReadStream(/* turbopackIgnore: true */ path)) hash.update(chunk);
       if (hash.digest("hex") !== body.sha256.toLowerCase()) throw new Error("This file changed since this run. Review its current contents in Workspace before opening it.");
+    }
+    if ([".html", ".htm"].includes(extname(path).toLowerCase())) {
+      const openHtml = (globalThis as { __sparkChatOpenHtml?: (path: string, root: string) => Promise<{ url: string; preview: string }> }).__sparkChatOpenHtml;
+      if (!openHtml) throw new Error("Opening a website preview requires the Relay AI desktop app.");
+      return Response.json({ opened: true, ...await openHtml(path, root) });
     }
     const open = (globalThis as { __sparkChatOpenFile?: (path: string) => Promise<string> }).__sparkChatOpenFile;
     if (!open) throw new Error("Opening a file requires the Spark desktop app.");

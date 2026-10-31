@@ -53,6 +53,21 @@ is a development candidate; peer messaging and recovery remain in the
 the surrounding stage description; only the primary streamed request is labelled
 as waiting/responding. Activity is not a guarantee of successful task progress.
 
+Existing eligible project test/typecheck/build scripts that cannot start because
+the runtime or dependencies are missing, or because a check limit was reached,
+now produce a failed verification result. They cannot disappear into an advisory
+note while the coordinator declares all checks passed. Placeholder and watch
+scripts remain explicitly excluded; verification never installs dependencies.
+
+Opening an HTML artifact uses an app-owned static preview on a separate loopback
+origin. Relative JavaScript modules work in a normal browser, and the preview
+survives task completion until Relay AI closes. It serves only web assets under
+that HTML file's directory, behind an unguessable URL prefix; it does not execute
+the generated project's server or certify backend behavior. Root-relative routes,
+parent-folder assets and backend apps still require their actual project server.
+Repeated opens of the same folder retain their origin/localStorage in the current
+app session; restarting Relay AI creates a new preview origin.
+
 ## Coordinator communication — development candidate, 31 October 2026
 
 While `delegate_tasks` or `dispatch_coding_worker` awaits its children, a worker
