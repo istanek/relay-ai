@@ -59,6 +59,14 @@
 .sp-agent-field input, .sp-agent-field select { min-width: 0; width: 100%; padding: 8px; border: 1px solid var(--sp-line-strong); border-radius: 6px; background: var(--sp-surface); color: var(--sp-ink); font: inherit; }
 .sp-receipt { margin-top: 12px; border-top: 1px solid var(--sp-line); padding-top: 10px; font-size: 12px; color: var(--sp-muted); }
 .sp-receipt summary { cursor: pointer; }
+.sp-memory-activity { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--sp-line); border-radius: 10px; font-size: 13px; overflow-wrap: anywhere; }
+.sp-memory-activity summary { cursor: pointer; color: var(--sp-muted); }
+.sp-memory-activity > section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--sp-line); }
+.sp-memory-activity ul { padding-left: 20px; }
+.sp-memory-activity li { margin: 10px 0; }
+.sp-memory-entry-title { display: block; font-weight: 600; }
+.sp-memory-activity small { display: block; color: var(--sp-muted); }
+.sp-memory-activity li p { margin: 5px 0; white-space: pre-wrap; }
 .sp-receipt ul { padding-left: 20px; display: grid; gap: 5px; }
 .sp-receipt code { word-break: break-word; }
 .sp-receipt a { color: var(--sp-accent); }

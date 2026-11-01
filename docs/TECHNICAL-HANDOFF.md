@@ -1,5 +1,13 @@
 # Technical handoff: Relay AI
 
+## Persistent bot memory — 1 November 2026
+
+Local work on `feat/persistent-learning`, based on 2.4.0 `d3c488b07027`, adds
+current-task recall, learning from corrections/failures and participating bots,
+source-linked procedures, and a per-bot Memory footer after each run. Read
+[the memory implementation and validation boundaries](PERSISTENT-MEMORY-2026-11-01.md).
+This work does not publish an installer or update the installed application's files.
+
 ## Jev evidence workflow — 23 October 2026
 
 Changes after the published 2.2.0 release were developed on

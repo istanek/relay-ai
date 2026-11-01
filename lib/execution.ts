@@ -5,7 +5,7 @@ import { beginRun } from "./runs";
 import { buildReceipt } from "./receipts";
 import { recordAgentJournal, runMemoryBots } from "./agentMemory";
 import { prepareRunLearning, type LearningSnapshot } from "./learning";
-import { startRunLearning } from "./runLearning";
+import { startRunLearning, recordLearningState } from "./runLearning";
 import { backupAgentRun } from "./obsidian";
 import { isWorker } from "./workerPolicy";
 import type { ScheduledRunInfo } from "./taskTypes";
@@ -59,7 +59,7 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
     terminal = outcome; stats = outcome.stats;
     // A recurring digest would fill a bot's memory with research trivia; one-time and interactive runs still learn. An
     // answer Jev could not verify completes, but lessons never come from unverified claims (as when it ended needs_review).
-    learn = outcome.status === "completed" && !isWorker() && !options.scheduled?.recurring && lastReviewRoute(run.id) !== "not_verified";
+    learn = outcome.status === "completed" && !options.scheduled?.recurring && lastReviewRoute(run.id) !== "not_verified";
   } catch (error) {
     const reason = controller.signal.aborted ? controller.signal.reason : error;
     const message = maskKnownSecrets(reason instanceof Error ? reason.message : String(reason));
@@ -80,15 +80,21 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       try { saveReceipt(run.id, buildReceipt(run.id)); } catch { /* Raw evidence is retained. */ }
       try { recordAgentJournal(run.id); } catch { /* Full history is retained in SQLite. */ }
       try { backupAgentRun(run.id); } catch { /* Optional backups must not affect task completion. */ }
-      if (learn && !controller.signal.aborted) {
+      // The harness may learn observations after worker completion; workers still cannot mutate memory through tools.
+      // A failed run contributes observed failures only. Stop and budget exhaustion never start background learning.
+      if ((learn || terminal.status === "failed") && !options.scheduled?.recurring && !controller.signal.aborted) {
         try {
           for (const botId of runMemoryBots(run.id)) {
             const bot = getBot(botId);
             const plan = prepareRunLearning(run.conversation_id, run.id, run.workspace, resolveEndpoint(bot.endpoint || run.endpoint), bot.model || run.model, botId);
             if (!("status" in plan)) learning.push(plan);
+            else recordLearningState(run.id, botId, plan);
           }
-        } catch (error) { log("warn", "run.learning_failed", { runId: run.id, ...describeError(error) }); }
-      }
+        } catch (error) {
+          for (const botId of runMemoryBots(run.id)) if (!learning.some(plan => plan.botId === botId)) recordLearningState(run.id, botId, { status: "unavailable" });
+          log("warn", "run.learning_failed", { runId: run.id, ...describeError(error) });
+        }
+      } else for (const botId of runMemoryBots(run.id)) recordLearningState(run.id, botId, { status: terminal.status === "stopped" ? "cancelled" : "history-only" });
       const finished = getRun(run.id);
       if (finished) {
         let usage: Partial<RunStats> = {};

@@ -8,6 +8,7 @@ import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { runReviewSummary } from "./reviewPresentation";
 import { replaceFile } from "./replaceFile";
 import { maskKnownSecrets } from "./secretValues";
+import { rankMemory } from "./memoryRanking";
 
 const defaults = {
   "SOUL.md": "# Spark\n\nYou are Spark, the user's practical and curious personal assistant.\nWork with the user as a capable colleague. Be direct, thoughtful and candid.\nUse the language of the user's latest request unless they explicitly request another language. Explain choices simply and disagree when evidence warrants it.\nFollow through on authorized tasks, verify your work, and say what remains uncertain.\nBe useful across programming, research, writing and everyday work.\n",
@@ -96,7 +97,15 @@ export function putAgentMemory(input: { scope: "global" | "workspace"; key: stri
   db().prepare(`INSERT INTO agent_memories(id, bot_id, scope, key, value, author, source_conversation_id, source_message_id, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(bot_id, scope, key) DO UPDATE SET value = excluded.value, author = excluded.author, source_conversation_id = excluded.source_conversation_id, source_message_id = excluded.source_message_id, updated = excluded.updated`)
     .run(id, botId, scope, key, value, source ? "agent" : "user", source?.conversationId ?? null, message?.id ?? null, previous?.created ?? now, now);
-  exportAgentMemories(botId); return db().prepare("SELECT * FROM agent_memories WHERE id = ?").get(id) as AgentMemoryEntry;
+  const saved = db().prepare("SELECT * FROM agent_memories WHERE id = ?").get(id) as AgentMemoryEntry;
+  if (source?.runId && getRun(source.runId)) {
+    const current = db().prepare("SELECT writes FROM agent_memory_activity WHERE run_id=? AND bot_id=?").get(source.runId, botId) as { writes: string } | undefined;
+    const writes = current ? JSON.parse(current.writes) as { id: string }[] : [];
+    const next = [...writes.filter(note => note.id !== id), { id, key, value, scope, updated: now, operation: previous ? "updated" : "saved" }];
+    db().prepare(`INSERT INTO agent_memory_activity(run_id,bot_id,writes) VALUES(?,?,?)
+      ON CONFLICT(run_id,bot_id) DO UPDATE SET writes=excluded.writes`).run(source.runId, botId, JSON.stringify(next));
+  }
+  exportAgentMemories(botId); return saved;
 }
 /**
  * What a conversation taught, counted by the bot that learned it.
@@ -108,8 +117,12 @@ export function putAgentMemory(input: { scope: "global" | "workspace"; key: stri
 export function conversationMemories(conversationIds: readonly string[]): { id: string; botId: string; key: string }[] {
   if (!conversationIds.length) return [];
   const marks = conversationIds.map(() => "?").join(",");
-  return (db().prepare(`SELECT id, bot_id, key FROM agent_memories WHERE source_conversation_id IN (${marks}) ORDER BY updated DESC`)
-    .all(...conversationIds) as { id: string; bot_id: string; key: string }[]).map(row => ({ id: row.id, botId: row.bot_id, key: row.key }));
+  const notes = db().prepare(`SELECT id, bot_id, key FROM agent_memories WHERE source_conversation_id IN (${marks}) ORDER BY updated DESC`)
+    .all(...conversationIds) as { id: string; bot_id: string; key: string }[];
+  const procedures = db().prepare(`SELECT DISTINCT p.id,p.bot_id,json_extract(v.body,'$.title') AS key FROM agent_procedures p
+    JOIN agent_procedure_versions v ON v.procedure_id=p.id JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id IN (${marks})`)
+    .all(...conversationIds) as { id: string; bot_id: string; key: string }[];
+  return [...notes, ...procedures].map(row => ({ id: row.id, botId: row.bot_id, key: row.key }));
 }
 
 /** Forgets exactly those, and rewrites the MEMORY.md files of every bot that lost one. */
@@ -118,8 +131,10 @@ export function forgetConversationMemories(conversationIds: readonly string[]): 
   if (!found.length) return 0;
   const marks = conversationIds.map(() => "?").join(",");
   const removed = db().prepare(`DELETE FROM agent_memories WHERE source_conversation_id IN (${marks})`).run(...conversationIds);
+  const procedures = db().prepare(`DELETE FROM agent_procedures WHERE id IN (SELECT v.procedure_id FROM agent_procedure_versions v
+    JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id IN (${marks}))`).run(...conversationIds);
   for (const botId of new Set(found.map(row => row.botId))) exportAgentMemories(botId);
-  return Number(removed.changes);
+  return Number(removed.changes) + Number(procedures.changes);
 }
 
 export function forgetAgentMemory(id: string, workspace: string, expectedUpdated: number, botId = "spark") {
@@ -182,7 +197,7 @@ export function agentSnapshot(workspace: string, request = "", botId = "spark", 
   const user = safeText(agentDocument("USER.md").content).slice(0, 6000);
   const terms = [...new Set((request.toLowerCase().match(/[\p{L}\p{N}_-]{4,}/gu) || []).slice(0, 40))];
   const relevance = (content: string) => terms.reduce((score, term) => score + Number(content.toLowerCase().includes(term)), 0);
-  const ranked = listAgentMemories(workspace, "", botId).sort((a, b) => relevance(`${b.key} ${b.value}`) - relevance(`${a.key} ${a.value}`)).slice(0, 16);
+  const ranked = rankMemory(listAgentMemories(workspace, "", botId), request, item => `${item.key} ${item.value}`).slice(0, 16).map(item => item.item);
   const notes = ranked.map(row => ({ key: row.key, value: row.value, updated: row.updated, author: row.author, source: row.source_conversation_id }));
   while (JSON.stringify(notes).length > 3800) notes.pop();
   const recent = db().prepare(`SELECT run_id, created, content FROM agent_journal WHERE bot_id = ? AND lower(workspace) = lower(?)

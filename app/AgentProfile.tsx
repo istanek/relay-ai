@@ -1,9 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { AgentMemoryEntry } from "@/lib/types";
+import type { LearnedProcedure } from "@/lib/learnedProcedures";
 type Doc = { name: string; content: string; sha256: string; path: string | null };
 type Journal = { run_id: string; content: string; created: number; conversation_id: string; status: string; workspace: string };
-type Data = { home: string | null; documents: Doc[]; memories: AgentMemoryEntry[]; journal: Journal[]; automaticLearning: boolean };
+type Data = { home: string | null; documents: Doc[]; memories: AgentMemoryEntry[]; journal: Journal[]; automaticLearning: boolean; semanticRecall: boolean; procedures: LearnedProcedure[] };
 type Hit = { id: string; conversation_id: string; title: string; role: string; content: string; state: string; created: number };
 type BotOption = { id: string; name: string; avatar: string };
 export default function AgentProfile({ workspace, botId, onOpenConversation }: { workspace?: string; botId?: string; onOpenConversation: (id: string) => void }) {
@@ -78,7 +79,7 @@ export default function AgentProfile({ workspace, botId, onOpenConversation }: {
   };
   return <div className="sp-agent-profile">
     <p className="sp-modal-note">{botId ? "This bot's own notes and task history. Changes here have separate Save buttons and apply to future tasks." : "A shared personal profile (Soul, About you), plus each bot's own notes and task history: pick the bot under Memory or History."}</p>
-    <nav className="sp-profile-tabs" aria-label="Agent memory sections">{(botId ? [["memory", "Memory"], ["history", "History"]] : [["soul", "Soul"], ["user", "About you"], ["memory", "Memory"], ["history", "History"]]).map(([id, label]) => <button type="button" key={id} aria-current={section === id ? "page" : undefined} onClick={() => { setSection(id); setError(""); setNotice(""); }}>{label}</button>)}</nav>
+    <nav className="sp-profile-tabs" aria-label="Agent memory sections">{(botId ? [["memory", "Memory"], ["procedures", "Learned procedures"], ["history", "History"]] : [["soul", "Soul"], ["user", "About you"], ["memory", "Memory"], ["procedures", "Learned procedures"], ["history", "History"]]).map(([id, label]) => <button type="button" key={id} aria-current={section === id ? "page" : undefined} onClick={() => { setSection(id); setError(""); setNotice(""); }}>{label}</button>)}</nav>
     {error && <p role="alert" className="sp-modal-warn">{error}</p>}{notice && <p role="status" className="sp-modal-note">{notice}</p>}
     {!data ? <p>Loading agent profile…</p> : <>
       {["soul", "user"].includes(section) && <>
@@ -90,7 +91,9 @@ export default function AgentProfile({ workspace, botId, onOpenConversation }: {
       {section === "memory" && <>
         {botPicker}
         <label className="sp-agent-field"><span>Automatically learn from completed tasks</span><input type="checkbox" checked={data.automaticLearning} disabled={busy} onChange={event => void mutate({ action: "learning", enabled: event.target.checked })} /></label>
-        <p className="sp-modal-note">Uses a short extra model request after successful work with at least one tool result. Saves up to three source-linked lessons for this bot (workspace facts and working methods) and retires its own earlier notes that the new evidence contradicts; recheck lessons before reuse. Completed, failed and stopped tasks always enter history, even with learning off. Relevant notes and history help with future tasks. This does not train model weights.</p>
+        <p className="sp-modal-note">Learns from completed work, explicit user corrections and observed tool failures, including specialist work. Saves up to three source-linked notes and may propose a reusable procedure. Failed work records observations, not an invented fix. Stop cancels learning. History remains available with learning off. This does not train model weights.</p>
+        <label className="sp-agent-field"><span>Find related memories by meaning</span><input type="checkbox" checked={data.semanticRecall ?? false} disabled={busy} onChange={event => void mutate({ action: "semantic-recall", enabled: event.target.checked })} /></label>
+        <p className="sp-modal-note">Optional: uses this bot’s model to select relevant saved notes across wording and languages. Adds a short model request per task, with a local-search fallback. Local recall always follows the current task.</p>
         <p className="sp-modal-note">Workspace notes apply to this folder; global notes follow this bot across folders. Other bots keep separate notes. Personal facts copied to About you are explicitly shared with every bot.</p>
         <div className="sp-memory-form">
           <label>Topic<input aria-label="Memory topic" maxLength={100} value={note.key} disabled={Boolean(note.expectedUpdated)} onChange={event => setNote({ ...note, key: event.target.value })} /></label>
@@ -101,6 +104,21 @@ export default function AgentProfile({ workspace, botId, onOpenConversation }: {
         <div className="sp-memory-list">{data.memories.map(item => <article key={item.id}><header><strong>{item.key}</strong><small>{item.scope === "global" ? "All chats" : "This workspace"} · {item.author === "agent" ? "Agent note" : "Your note"}</small></header><p>{item.value}</p>
           <footer><span className="sp-memory-source"><time dateTime={new Date(item.updated).toISOString()}>{new Date(item.updated).toLocaleDateString()}</time>{item.source_conversation_id && <button type="button" onClick={() => onOpenConversation(item.source_conversation_id!)}>Source chat</button>}</span><span className="sp-memory-actions"><button type="button" disabled={busy || inProfile(item)} onClick={() => copyToProfile(item)}>{inProfile(item) ? "Copied to About you" : "Copy to About you"}</button><button type="button" disabled={busy} onClick={() => setNote({ key: item.key, value: item.value, scope: item.scope === "global" ? "global" : "workspace", expectedUpdated: item.updated })}>Edit</button><button type="button" disabled={busy} onClick={() => void mutate({ action: "forget", id: item.id, expectedUpdated: item.updated })}>Forget</button></span></footer>
         </article>)}{!data.memories.length && <p className="sp-modal-note">No saved notes yet. Tell the agent what to remember, or add a note above.</p>}</div>
+      </>}
+      {section === "procedures" && <>
+        {botPicker}
+        <p className="sp-modal-note">Reusable workflows learned by this bot in this workspace. “Source checks passed” describes the original run; every new use still needs its own checks. Candidates and archived procedures are not recalled automatically.</p>
+        <div className="sp-memory-list">{(data.procedures ?? []).map(item => <article key={item.id}>
+          <header><strong>{item.title}</strong><small>{item.status === "checked" ? "Source checks passed" : item.status === "archived" ? "Archived" : "Candidate · not checked"} · Revision {item.revision}</small></header>
+          <p>{item.when}</p><small>Observed on {item.platform} · {item.arch}</small>
+          <details><summary>Steps and evidence</summary><ol>{item.steps.map((step, index) => <li key={index}>{step}</li>)}</ol>
+            <strong>Check the new result</strong><ul>{item.checks.map((check, index) => <li key={index}>{check}</li>)}</ul>
+            {item.validation && <><strong>Checks recorded in the source run</strong><ul>{item.validation.descriptions.map((check, index) => <li key={index}>{check}</li>)}</ul></>}
+            {item.evidence.map((evidence, index) => <blockquote key={index}>{evidence.quote}</blockquote>)}
+            <small>{item.sourceRunId ? `Source run: ${item.sourceRunId}` : "Source run removed; automatic recall is disabled."}</small>
+          </details>
+          <footer><button type="button" disabled={busy} onClick={() => void mutate({ action: "procedure", id: item.id, expectedRevision: item.revision, operation: item.status === "archived" ? "restore" : "archive" })}>{item.status === "archived" ? "Restore" : "Archive"}</button></footer>
+        </article>)}{!(data.procedures ?? []).length && <p>No learned procedures for this workspace yet.</p>}</div>
       </>}
       {section === "history" && <>
         {botPicker}

@@ -1,18 +1,28 @@
-import { addMessage, getRun } from "./db";
+import { addMessage, db, getRun } from "./db";
 import { recordAgentJournal } from "./agentMemory";
 import { backupAgentRun } from "./obsidian";
 import { learnFromSnapshot, type LearningSnapshot } from "./learning";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { describeError, log } from "./log";
+import { runFamilyIds } from "./runFamily";
 
 type Job = { conversationId: string; controller: AbortController; done: Promise<void> };
 // One owner across Next server chunks. These jobs never count as active chat runs.
 const shared = globalThis as typeof globalThis & { sparkRunLearning?: Map<string, Job> };
 const jobs = () => shared.sparkRunLearning ??= new Map<string, Job>();
-export const pendingRunLearning = () => jobs().size;
+export const pendingRunLearning = (runId?: string) => runId ? Number(jobs().has(runId)) : jobs().size;
+export function recordLearningState(runId: string, botId: string, outcome: object) {
+  if (!getRun(runId)) return;
+  db().prepare(`INSERT INTO agent_memory_activity(run_id,bot_id,learning) VALUES(?,?,?)
+    ON CONFLICT(run_id,bot_id) DO UPDATE SET learning=excluded.learning`).run(runId, botId, JSON.stringify({ saved: 0, retired: 0, ...outcome, at: Date.now() }));
+}
 
 export function cancelRunLearning(options: { runId?: string; conversationId?: string } = {}) {
-  for (const [runId, job] of jobs()) if ((!options.runId || options.runId === runId) && (!options.conversationId || options.conversationId === job.conversationId)) {
+  if (!jobs().size) return;
+  const roots = options.runId ? [options.runId] : options.conversationId
+    ? (db().prepare("SELECT id FROM runs WHERE conversation_id=?").all(options.conversationId) as { id: string }[]).map(row => row.id) : null;
+  const family = roots ? new Set(roots.flatMap(runFamilyIds)) : null;
+  for (const [runId, job] of jobs()) if (!family || family.has(runId)) {
     job.controller.abort(new DOMException("Optional learning was superseded or the app is closing.", "AbortError"));
   }
 }
@@ -29,6 +39,7 @@ export function startRunLearning(plans: LearningSnapshot[]) {
   const timer = setTimeout(() => controller.abort(new DOMException("Optional learning reached its time limit.", "TimeoutError")), 45_000);
   timer.unref?.();
   const job: Job = { conversationId, controller, done: Promise.resolve() };
+  for (const plan of plans) recordLearningState(runId, plan.botId, { status: "pending" });
   jobs().set(runId, job);
   job.done = withTaskUsageContext(runId, async () => {
     let status = "finished";
@@ -36,22 +47,27 @@ export function startRunLearning(plans: LearningSnapshot[]) {
       for (const plan of plans) {
         controller.signal.throwIfAborted();
         const learned = await withTaskUsagePhase("learning", () => learnFromSnapshot(plan, controller.signal), true);
+        recordLearningState(runId, plan.botId, learned);
         if (["nothing-to-learn", "disabled", "history-only", "account-history-only"].includes(learned.status)) continue;
         // A deletion can occur while the provider is answering. Never recreate its rows or exported journal.
         const run = getRun(runId);
-        if (!run || run.status !== "completed" || run.conversation_id !== conversationId) break;
+        if (!run || !["completed", "failed"].includes(run.status) || run.conversation_id !== conversationId) break;
         const id = `learn_${runId}_${plan.botId}`, detail = learned.status === "unavailable" ? "No lesson saved; memory extraction was unavailable."
-          : [`${learned.saved} source-linked lesson${learned.saved === 1 ? "" : "s"} saved for this bot`, learned.retired ? `${learned.retired} contradicted note${learned.retired === 1 ? "" : "s"} retired` : ""].filter(Boolean).join("; ");
+          : [`${learned.saved} source-linked lesson${learned.saved === 1 ? "" : "s"} saved for this bot`, learned.procedures ? `${learned.procedures} procedure proposed` : "", learned.retired ? `${learned.retired} contradicted note${learned.retired === 1 ? "" : "s"} retired` : ""].filter(Boolean).join("; ");
         addMessage(conversationId, "assistant", "", { runId, botSnapshot: JSON.stringify({ id: plan.botId }), toolCalls: JSON.stringify([{ id, type: "function", function: { name: "learn_run", arguments: "{}" } }]) });
         addMessage(conversationId, "tool", JSON.stringify(learned), { runId, botSnapshot: JSON.stringify({ id: plan.botId }), toolCallId: id, name: "learn_run", detail, state: "done" });
       }
       // Journals read this run's rows and the already frozen receipt, never the next turn's contract/verification.
-      if (getRun(runId)?.status === "completed") {
+      if (["completed", "failed"].includes(getRun(runId)?.status ?? "")) {
         try { recordAgentJournal(runId); } catch { /* Original history remains in SQLite. */ }
         try { backupAgentRun(runId); } catch { /* Optional backup cannot change task completion. */ }
       }
     } catch (error) {
       status = controller.signal.aborted ? "cancelled" : "unavailable";
+      if (getRun(runId)) for (const plan of plans) {
+        const stored = db().prepare("SELECT learning FROM agent_memory_activity WHERE run_id=? AND bot_id=?").get(runId, plan.botId) as { learning: string } | undefined;
+        if (stored && JSON.parse(stored.learning).status === "pending") recordLearningState(runId, plan.botId, { status });
+      }
       log("warn", "run.learning_failed", { runId, status, ...describeError(error) });
     } finally {
       clearTimeout(timer);

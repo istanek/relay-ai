@@ -74,7 +74,7 @@ export function apiPolicy(path: string): Policy | undefined {
   if (/^\/api\/conversations\/[a-zA-Z0-9_-]+$/.test(path)) return { methods: ["GET", "HEAD", "PATCH", "DELETE"], body: "json" };
   // A deletion held back for Undo, and Undo (lib/heldDeletions.ts); the chat is named in the path, forget in the query.
   if (/^\/api\/conversations\/[a-zA-Z0-9_-]+\/hold$/.test(path)) return { methods: ["POST", "DELETE"], body: "none" };
-  if (/^\/api\/runs\/[a-zA-Z0-9_-]+\/(receipt|workers|task|activity|workspace-blockers)$/.test(path)) return READ;
+  if (/^\/api\/runs\/[a-zA-Z0-9_-]+\/(receipt|workers|task|activity|memory|workspace-blockers)$/.test(path)) return READ;
   // Stop, and the user's release of a workspace an unconfirmed action reserved (lib/toolOperations.ts). Both act on
   // the run named in the path and carry nothing else.
   if (/^\/api\/runs\/[a-zA-Z0-9_-]+\/(stop|release)$/.test(path)) return { methods: ["POST"], body: "none" };

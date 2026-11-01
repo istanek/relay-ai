@@ -7,6 +7,7 @@ import { log } from "./log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./provider";
 import { modelContext, reportedContextLimit } from "./modelContext";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "./promptHead";
+import { recallTaskMemory } from "./memoryRecall";
 import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "./runContext";
 import { judgeCheckableOutcome, judgePlan } from "./typesafe";
 import { codingReviewApplicability } from "./reviewApplicability";
@@ -116,6 +117,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   // The state records are shared by reference with the runLoop* modules; a
   // handoff or a recovery mutates the object every closure reads.
   const speaker: Speaker = { bot: options.bot ?? getBot(), endpoint: initialEndpoint, model: initialModel, handoffs: 0 };
+  // Local recall is immediate. Opt-in semantic selection overlaps model discovery and has its own short deadline.
+  // Always handle the promise even if discovery/Stop exits before the first provider round.
+  const memoryRecall = recallTaskMemory({ root, botId: speaker.bot.id, conversationId, runId: options.runId,
+    endpoint: initialEndpoint, model: initialModel, signal: options.signal }).catch(() => null);
   const guard: HandoffGuard = { pendingReply: false, repair: false, repairs: 0 };
   // The identity and memory snapshot is frozen per conversation and bot (lib/promptHead.ts) and read once per bot and
   // run. Memory changed since then goes in the run block; a bot joining by handoff gets a head with its current memory,
@@ -404,6 +409,12 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       ? "This new chat has no identified target yet. If the user means the page or form they are using in their already paired Chrome, you may call read_chrome_tab once to identify it. Otherwise ask one short clarification question in their language. No other tool or action is permitted until this read succeeds. Do not infer a previous project's task, open a substitute browser, or claim to have inspected or completed anything without evidence."
       : "The current request has no identified target in this new chat. Ask one short clarification question in the user's language. No tools may run in this turn; do not claim to have inspected, repaired or completed anything."
       : await askCheckable(), assistance].filter(Boolean).join("\n\n");
+    const recalled = await memoryRecall;
+    options.signal?.throwIfAborted();
+    if (recalled) {
+      heads.set(startBot, conversationHead(conversationId, root, startBot, MAX_MEMORY_CHANGE_CHARS, options.runId, recalled));
+      identity();
+    }
     // After the resume verification, so the recovery packet reports the current check results.
     blockParts = { startJudgment, runStart, taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
       contract: startState.contract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",

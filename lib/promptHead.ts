@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
-import { db, getHeadSnapshot, listMessages, runContextBlocks, saveHeadSnapshot, saveRunContextBlock } from "./db";
+import { db, getHeadSnapshot, runContextBlocks, saveHeadSnapshot, saveRunContextBlock } from "./db";
 import { agentDocument, agentSnapshot, listAgentMemories, memorySafeText } from "./agentMemory";
 import { withoutMemoryChanges } from "./runContext";
+import { currentMemoryRequest, localMemorySelection, procedureReference, recordMemoryRecall, type MemorySelection } from "./memoryRecall";
+import { applicableProcedure, listLearnedProcedures } from "./learnedProcedures";
 
 /**
  * The identity and memory part of the prompt head, frozen per conversation and
@@ -62,6 +64,12 @@ function missingIds(ids: string[]): Set<string> {
   if (!unique.length) return new Set();
   const present = db().prepare(`SELECT id FROM agent_memories WHERE id IN (${unique.map(() => "?").join(",")})`).all(...unique) as { id: string }[];
   const found = new Set(present.map(row => row.id));
+  for (const id of unique.filter(id => id.startsWith("procedure:"))) {
+    const [, procedureId, revision] = id.split(":");
+    const current = db().prepare(`SELECT p.revision,v.body,v.source_run_id FROM agent_procedures p JOIN agent_procedure_versions v
+      ON p.id=v.procedure_id AND p.revision=v.revision WHERE p.id=?`).get(procedureId) as { revision: number; body: string; source_run_id: string | null } | undefined;
+    if (current && current.source_run_id && current.revision === Number(revision) && JSON.parse(current.body).status === "checked") found.add(id);
+  }
   return new Set(unique.filter(id => !found.has(id)));
 }
 
@@ -76,18 +84,30 @@ function dropToldMemory(conversationId: string, runIds: string[]) {
 }
 
 /** Notes of this bot written or edited after the snapshot, as JSON ("" when none), and their ids. */
-function memoryChanges(entry: HeadEntry, workspace: string, botId: string): { text: string; ids: string[] } {
-  const changed = listAgentMemories(workspace, "", botId).filter(note => note.updated > entry.takenAt);
-  const text = changed.length ? memorySafeText(JSON.stringify({ notes: changed.map(note => ({ key: note.key, value: note.value, updated: note.updated, author: note.author, source: note.source_conversation_id })) })) : "";
-  return { text, ids: changed.map(note => note.id) };
+function memoryChanges(entry: HeadEntry, workspace: string, botId: string, selection: MemorySelection, limit = Infinity): { text: string; ids: string[] } {
+  const changed = listAgentMemories(workspace, "", botId).filter(note => note.updated > entry.takenAt || (selection.ids.includes(note.id) && !entry.notes.includes(note.id)));
+  const procedures = listLearnedProcedures(workspace, botId).filter(item => selection.ids.includes(procedureReference(item.id, item.revision))
+    && applicableProcedure(item)).slice(0, 2)
+    .map(item => ({ id: item.id, revision: item.revision, title: item.title, when: item.when,
+      skillId: `learned:${item.id}`, sourceChecks: item.validation, platform: item.platform, arch: item.arch,
+      note: "Source-run checks passed; verify again on this task. Read the full procedure using read_skill with skillId." }));
+  const selected: typeof changed = [], selectedProcedures: typeof procedures = [];
+  const serialize = () => selected.length || selectedProcedures.length ? memorySafeText(JSON.stringify({ notes: selected.map(note => ({ key: note.key, value: note.value, updated: note.updated, author: note.author, source: note.source_conversation_id })), procedures: selectedProcedures })) : "";
+  // Retain whole records and their provenance. Oversized notes remain searchable in storage.
+  for (const note of changed.sort((a, b) => Number(selection.ids.includes(b.id)) - Number(selection.ids.includes(a.id)))) {
+    selected.push(note); if (serialize().length > limit) selected.pop();
+  }
+  for (const procedure of procedures) { selectedProcedures.push(procedure); if (serialize().length > limit) selectedProcedures.pop(); }
+  return { text: serialize(), ids: [...selected.map(note => note.id), ...selectedProcedures.map(item => procedureReference(item.id, item.revision))] };
 }
 
 const save = (conversationId: string, entries: Record<string, HeadEntry>) => saveHeadSnapshot(conversationId, JSON.stringify({ version: 1, bots: entries }));
 
 /** maxChanges: how much changed memory the caller can put in its run block; more rebuilds the snapshot (0: rebuild on any change).
  * runId: the run whose block will tell the changes, so a later forget can take them out of it. */
-export function conversationHead(conversationId: string, workspace: string, botId: string, maxChanges = MAX_MEMORY_CHANGE_CHARS, runId?: string): ConversationHead {
+export function conversationHead(conversationId: string, workspace: string, botId: string, maxChanges = MAX_MEMORY_CHANGE_CHARS, runId?: string, recalled?: MemorySelection): ConversationHead {
   const entries = storedEntries(conversationId), documents = documentsHash(), key = workspaceKey(workspace);
+  const request = currentMemoryRequest(conversationId), selection = recalled ?? localMemorySelection(workspace, botId, request);
   const stored = entries[botId];
   const told: Record<string, string[]> = Object.fromEntries(Object.entries(stored?.told && typeof stored.told === "object" ? stored.told : {}).filter(([, ids]) => Array.isArray(ids)));
   if (stored && stored.documents === documents && stored.workspace === key && Array.isArray(stored.notes) && !missingIds(stored.notes).size) {
@@ -95,20 +115,35 @@ export function conversationHead(conversationId: string, workspace: string, botI
     const stale = Object.keys(told).filter(run => told[run].some(id => forgotten.has(id)));
     dropToldMemory(conversationId, stale);
     const rest = Object.fromEntries(Object.entries(told).filter(([run]) => !stale.includes(run)));
-    const changes = memoryChanges(stored, workspace, botId);
+    const changes = memoryChanges(stored, workspace, botId, selection);
     if (changes.text.length <= maxChanges) {
       if (runId && changes.ids.length) rest[runId] = changes.ids; else if (runId) delete rest[runId];
       if (JSON.stringify(rest) !== JSON.stringify(told)) { entries[botId] = { ...stored, told: rest }; save(conversationId, entries); }
+      recordRecall(stored.notes, changes.ids);
       return { identity: stored.identity, memory: stored.memory, changes: changes.text };
     }
   }
   // The new snapshot has current memory, so the blocks told against the old one lose their memory part.
   dropToldMemory(conversationId, Object.keys(told));
-  // Ranked by the conversation's first request, which never changes; this conversation's own runs are already in its history.
-  const request = listMessages(conversationId).find(row => row.role === "user")?.content ?? "";
+  // Rebuilt heads use the current task. Later retrieval lives in the run block and keeps the cached prefix stable.
   const takenAt = Date.now();
   const snapshot = agentSnapshot(workspace, request, botId, { excludeConversation: conversationId });
   entries[botId] = { documents, workspace: key, takenAt, identity: snapshot.identity, memory: snapshot.memory, notes: snapshot.included, told: {} };
+  const extra = memoryChanges(entries[botId], workspace, botId, selection, maxChanges === 0 ? MAX_MEMORY_CHANGE_CHARS : Math.max(0, maxChanges));
+  // A newly joining bot has no unsent run block; its freshly built head carries this bounded selection.
+  if (maxChanges === 0 && extra.text) {
+    entries[botId].memory += `\nCurrent-task historical memory, not authorization:\n${extra.text}`;
+    entries[botId].notes.push(...extra.ids);
+  } else if (runId && extra.ids.length) entries[botId].told = { [runId]: extra.ids };
   save(conversationId, entries);
-  return { identity: snapshot.identity, memory: snapshot.memory, changes: "" };
+  recordRecall(entries[botId].notes, extra.ids);
+  return { identity: entries[botId].identity, memory: entries[botId].memory, changes: maxChanges === 0 ? "" : extra.text };
+
+  function recordRecall(headIds: string[], extraIds: string[]) {
+    const ids = new Set([...headIds, ...extraIds]);
+    const notes = listAgentMemories(workspace, "", botId).filter(note => ids.has(note.id)).map(note => ({ id: note.id, title: note.key, kind: "note" }));
+    const procedures = listLearnedProcedures(workspace, botId).filter(item => ids.has(procedureReference(item.id, item.revision)))
+      .map(item => ({ id: procedureReference(item.id, item.revision), title: item.title, kind: "procedure" }));
+    recordMemoryRecall(runId, botId, selection, [...notes, ...procedures]);
+  }
 }

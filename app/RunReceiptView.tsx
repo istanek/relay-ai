@@ -14,6 +14,7 @@ import { declaredArtifactsFromRun, websiteArtifactsFromRun } from "@/lib/chatTur
 type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
 import { continuationBrief, isReviewReason, reviewGapNotes, reviewRows, receiptReviewSummary, runNotice } from "@/lib/reviewPresentation";
 
+import MemoryActivity from "./MemoryActivity";
 const NO_STAGES: Stage[] = [];
 
 /** Memoised with ChatTurn: a long chat renders its receipts again only when that turn changes. */
@@ -66,6 +67,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     {!notice && continueButton}
     {run && (/Workspace busy:/.test(run.error || error || "") || receipt?.failures?.some(failure => failure.class === "workspace_busy"))
       && <WorkspaceBlockers runId={run.id} onOpenConversation={onOpenConversation} />}
+    {run && run.status !== "running" && <MemoryActivity key={run.id} runId={run.id} />}
     <details className="sp-receipt" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>Run details{steps > 0 && ` · ${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone}>{review.label}</span>}</summary>
       {/* Why the badge says what it says, in the open details rather than in a tooltip nobody can keep on screen. It

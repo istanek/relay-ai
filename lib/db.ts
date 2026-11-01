@@ -355,6 +355,25 @@ export function db(): DatabaseSync {
       COMMIT;`);
   }
   handle.exec("CREATE INDEX IF NOT EXISTS journal_by_bot ON agent_journal(bot_id, created)");
+  handle.exec(`
+    CREATE TABLE IF NOT EXISTS agent_procedures (
+      id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, workspace TEXT NOT NULL,
+      topic TEXT NOT NULL, revision INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+      UNIQUE(bot_id, workspace, topic)
+    );
+    CREATE TABLE IF NOT EXISTS agent_procedure_versions (
+      procedure_id TEXT NOT NULL REFERENCES agent_procedures(id) ON DELETE CASCADE,
+      revision INTEGER NOT NULL, body TEXT NOT NULL,
+      source_run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
+      created INTEGER NOT NULL, PRIMARY KEY(procedure_id, revision)
+    );
+    CREATE TABLE IF NOT EXISTS agent_memory_activity (
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      bot_id TEXT NOT NULL, recall TEXT NOT NULL DEFAULT '', learning TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY(run_id, bot_id)
+    );
+  `);
+  addColumn(handle, "agent_memory_activity", "writes", "TEXT NOT NULL DEFAULT '[]'");
 
   const indexed = handle.prepare("SELECT name FROM sqlite_master WHERE name = 'session_fts'").get();
   handle.exec(`
@@ -612,6 +631,8 @@ function deleteConversationRows(handle: DatabaseSync, family: readonly string[],
     const bots = handle.prepare("SELECT DISTINCT bot_id FROM agent_memories WHERE source_conversation_id=?").all(member) as { bot_id: string }[];
     for (const bot of bots) forgottenBots.add(bot.bot_id);
     forgotten += Number(handle.prepare("DELETE FROM agent_memories WHERE source_conversation_id=?").run(member).changes);
+    forgotten += Number(handle.prepare(`DELETE FROM agent_procedures WHERE id IN (SELECT v.procedure_id FROM agent_procedure_versions v
+      JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id=?)`).run(member).changes);
   }
   for (const { sql, params } of conversationRowDeletes(handle, family)) handle.prepare(sql).run(...params);
   return { forgotten, forgottenBots: [...forgottenBots] };

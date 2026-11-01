@@ -169,6 +169,12 @@ conversations keep source permissions and use metadata-only journals; their
 content is excluded from automatic memory and history backups. See the
 [release notes](docs/RELEASE-1.0.2.md) for the X search and packaging changes.
 
+The current development branch adds a collapsed **Memory** footer to each run,
+showing what each participating bot actually saved, including working procedures.
+Recall follows the current request; optional meaning-based selection, evidence
+checks, Archive/Restore and validation are described in
+[persistent bot memory](docs/PERSISTENT-MEMORY-2026-11-01.md).
+
 ### Local models
 
 **Settings > Local models** has three views under one row that stays in place

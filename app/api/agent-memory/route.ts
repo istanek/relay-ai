@@ -3,6 +3,9 @@ import { learningEnabled, setLearningEnabled } from "@/lib/learning";
 import { sameOriginJson } from "@/lib/http";
 import { workspaceRoot } from "@/lib/workspace";
 import { isAbsolute, resolve } from "node:path";
+import { listLearnedProcedures, reviseLearnedProcedure } from "@/lib/learnedProcedures";
+import { semanticRecallEnabled } from "@/lib/memoryRecall";
+import { setSetting } from "@/lib/db";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "cache-control": "no-store" };
@@ -19,7 +22,8 @@ export async function GET(request: Request) {
     const documents = [agentDocument("SOUL.md"), agentDocument("USER.md")];
     exportAgentMemories(botId);
     const journal = listAgentJournal(botId);
-    return Response.json({ home: agentHome(), botId, workspace: root, documents, memories: listAgentMemories(root, "", botId), journal, automaticLearning: learningEnabled(botId) }, { headers });
+    return Response.json({ home: agentHome(), botId, workspace: root, documents, memories: listAgentMemories(root, "", botId), journal,
+      automaticLearning: learningEnabled(botId), semanticRecall: semanticRecallEnabled(botId), procedures: listLearnedProcedures(root, botId) }, { headers });
   } catch (error) { return Response.json({ error: (error as Error).message }, { status: 400, headers }); }
 }
 export async function POST(request: Request) {
@@ -27,6 +31,11 @@ export async function POST(request: Request) {
   try {
     const body = await request.json(), root = workspace(body.workspace), botId = memoryBotId(body.botId || "spark");
     if (body.action === "learning") { if (typeof body.enabled !== "boolean") throw new Error("Expected enabled flag."); setLearningEnabled(body.enabled, botId); return Response.json({ automaticLearning: learningEnabled(botId) }, { headers }); }
+    if (body.action === "semantic-recall") { if (typeof body.enabled !== "boolean") throw new Error("Expected enabled flag."); setSetting(`memory.semanticRecall.${botId}`, String(body.enabled)); return Response.json({ semanticRecall: body.enabled }, { headers }); }
+    if (body.action === "procedure") {
+      if (!["archive", "restore"].includes(body.operation)) throw new Error("Choose archive or restore.");
+      return Response.json({ procedure: reviseLearnedProcedure(String(body.id), root, botId, Number(body.expectedRevision), body.operation) }, { headers });
+    }
     if (body.action === "document") {
       if (!["SOUL.md", "USER.md"].includes(body.name)) throw new Error("Unknown document.");
       return Response.json({ document: saveAgentDocument(body.name as AgentDocument, body.content, body.sha256) }, { headers });

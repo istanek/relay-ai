@@ -155,7 +155,7 @@ export function reserveTaskRound(runId?: string, options: { allowCompleted?: boo
   const reserved = parentReserve + ownClosingReserve;
   const reservation = taskTransaction(db(), () => {
     if (getRun(runId)?.status === "running") assertRunMayAct(db(), runId);
-    const allowedStates = options.allowCompleted ? ["running", "completed"] : ["running"];
+    const allowedStates = options.allowCompleted ? ["running", "completed", ...(options.request?.purpose === "learning" ? ["failed"] : [])] : ["running"];
     if (!allowedStates.includes(getRun(runId)?.status ?? "") || !allowedStates.includes(binding(runId)?.state ?? "")) throw new Error("This task attempt is no longer running.");
     const changed = db().prepare("UPDATE agent_tasks SET rounds_used=rounds_used+1 WHERE id=? AND (request_limit_unlimited=1 OR rounds_used<round_limit-?)").run(context.taskId, reserved);
     const requestId = changed.changes && options.request ? recordTaskUsage(runId, options.request) : undefined;
