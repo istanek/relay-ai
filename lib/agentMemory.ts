@@ -122,7 +122,11 @@ export function conversationMemories(conversationIds: readonly string[]): { id: 
   const procedures = db().prepare(`SELECT DISTINCT p.id,p.bot_id,json_extract(v.body,'$.title') AS key FROM agent_procedures p
     JOIN agent_procedure_versions v ON v.procedure_id=p.id JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id IN (${marks})`)
     .all(...conversationIds) as { id: string; bot_id: string; key: string }[];
-  return [...notes, ...procedures].map(row => ({ id: row.id, botId: row.bot_id, key: row.key }));
+  const shared = db().prepare(`SELECT id,source_bot_id AS bot_id,title AS key FROM project_knowledge
+    WHERE source_conversation_id IN (${marks}) OR source_note_id IN
+      (SELECT id FROM agent_memories WHERE source_conversation_id IN (${marks})) ORDER BY updated DESC`)
+    .all(...conversationIds, ...conversationIds) as { id: string; bot_id: string; key: string }[];
+  return [...notes, ...procedures, ...shared].map(row => ({ id: row.id, botId: row.bot_id, key: row.key }));
 }
 
 /** Forgets exactly those, and rewrites the MEMORY.md files of every bot that lost one. */
@@ -130,11 +134,13 @@ export function forgetConversationMemories(conversationIds: readonly string[]): 
   const found = conversationMemories(conversationIds);
   if (!found.length) return 0;
   const marks = conversationIds.map(() => "?").join(",");
+  const shared = db().prepare(`DELETE FROM project_knowledge WHERE source_conversation_id IN (${marks}) OR source_note_id IN
+    (SELECT id FROM agent_memories WHERE source_conversation_id IN (${marks}))`).run(...conversationIds, ...conversationIds);
   const removed = db().prepare(`DELETE FROM agent_memories WHERE source_conversation_id IN (${marks})`).run(...conversationIds);
   const procedures = db().prepare(`DELETE FROM agent_procedures WHERE id IN (SELECT v.procedure_id FROM agent_procedure_versions v
     JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id IN (${marks}))`).run(...conversationIds);
   for (const botId of new Set(found.map(row => row.botId))) exportAgentMemories(botId);
-  return Number(removed.changes) + Number(procedures.changes);
+  return Number(removed.changes) + Number(procedures.changes) + Number(shared.changes);
 }
 
 export function forgetAgentMemory(id: string, workspace: string, expectedUpdated: number, botId = "spark") {

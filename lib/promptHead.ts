@@ -5,6 +5,7 @@ import { agentDocument, agentSnapshot, listAgentMemories, memorySafeText } from 
 import { withoutMemoryChanges } from "./runContext";
 import { currentMemoryRequest, localMemorySelection, procedureReference, recordMemoryRecall, type MemorySelection } from "./memoryRecall";
 import { applicableProcedure, listLearnedProcedures } from "./learnedProcedures";
+import { listProjectKnowledge, projectKnowledgeReference } from "./projectKnowledge";
 
 /**
  * The identity and memory part of the prompt head, frozen per conversation and
@@ -59,16 +60,18 @@ function storedEntries(conversationId: string): Record<string, HeadEntry> {
   } catch { return {}; }
 }
 
-function missingIds(ids: string[]): Set<string> {
+function missingIds(ids: string[], workspace: string): Set<string> {
   const unique = [...new Set(ids)];
   if (!unique.length) return new Set();
   const present = db().prepare(`SELECT id FROM agent_memories WHERE id IN (${unique.map(() => "?").join(",")})`).all(...unique) as { id: string }[];
   const found = new Set(present.map(row => row.id));
+  for (const item of listProjectKnowledge(workspace)) found.add(projectKnowledgeReference(item.id, item.revision));
   for (const id of unique.filter(id => id.startsWith("procedure:"))) {
     const [, procedureId, revision] = id.split(":");
     const current = db().prepare(`SELECT p.revision,v.body,v.source_run_id FROM agent_procedures p JOIN agent_procedure_versions v
       ON p.id=v.procedure_id AND p.revision=v.revision WHERE p.id=?`).get(procedureId) as { revision: number; body: string; source_run_id: string | null } | undefined;
-    if (current && current.source_run_id && current.revision === Number(revision) && JSON.parse(current.body).status === "checked") found.add(id);
+    if (current && current.revision === Number(revision)
+      && applicableProcedure({ ...JSON.parse(current.body), sourceRunId: current.source_run_id })) found.add(id);
   }
   return new Set(unique.filter(id => !found.has(id)));
 }
@@ -91,14 +94,20 @@ function memoryChanges(entry: HeadEntry, workspace: string, botId: string, selec
     .map(item => ({ id: item.id, revision: item.revision, title: item.title, when: item.when,
       skillId: `learned:${item.id}`, sourceChecks: item.validation, platform: item.platform, arch: item.arch,
       note: "Source-run checks passed; verify again on this task. Read the full procedure using read_skill with skillId." }));
-  const selected: typeof changed = [], selectedProcedures: typeof procedures = [];
-  const serialize = () => selected.length || selectedProcedures.length ? memorySafeText(JSON.stringify({ notes: selected.map(note => ({ key: note.key, value: note.value, updated: note.updated, author: note.author, source: note.source_conversation_id })), procedures: selectedProcedures })) : "";
+  const project = listProjectKnowledge(workspace).filter(note => selection.ids.includes(projectKnowledgeReference(note.id, note.revision))
+    && !entry.notes.includes(projectKnowledgeReference(note.id, note.revision)))
+    .map(note => ({ id: note.id, revision: note.revision, title: note.title, content: note.content, updated: note.updated,
+      sourceBotId: note.sourceBotId, source: note.sourceConversationId, sharedBy: "user" }));
+  const selected: typeof changed = [], selectedProcedures: typeof procedures = [], selectedProject: typeof project = [];
+  const serialize = () => selected.length || selectedProcedures.length || selectedProject.length ? memorySafeText(JSON.stringify({ notes: selected.map(note => ({ key: note.key, value: note.value, updated: note.updated, author: note.author, source: note.source_conversation_id })), procedures: selectedProcedures, project: selectedProject })) : "";
   // Retain whole records and their provenance. Oversized notes remain searchable in storage.
+  for (const note of project) { selectedProject.push(note); if (serialize().length > limit) selectedProject.pop(); }
   for (const note of changed.sort((a, b) => Number(selection.ids.includes(b.id)) - Number(selection.ids.includes(a.id)))) {
     selected.push(note); if (serialize().length > limit) selected.pop();
   }
   for (const procedure of procedures) { selectedProcedures.push(procedure); if (serialize().length > limit) selectedProcedures.pop(); }
-  return { text: serialize(), ids: [...selected.map(note => note.id), ...selectedProcedures.map(item => procedureReference(item.id, item.revision))] };
+  return { text: serialize(), ids: [...selected.map(note => note.id), ...selectedProcedures.map(item => procedureReference(item.id, item.revision)),
+    ...selectedProject.map(item => projectKnowledgeReference(item.id, item.revision))] };
 }
 
 const save = (conversationId: string, entries: Record<string, HeadEntry>) => saveHeadSnapshot(conversationId, JSON.stringify({ version: 1, bots: entries }));
@@ -110,8 +119,8 @@ export function conversationHead(conversationId: string, workspace: string, botI
   const request = currentMemoryRequest(conversationId), selection = recalled ?? localMemorySelection(workspace, botId, request);
   const stored = entries[botId];
   const told: Record<string, string[]> = Object.fromEntries(Object.entries(stored?.told && typeof stored.told === "object" ? stored.told : {}).filter(([, ids]) => Array.isArray(ids)));
-  if (stored && stored.documents === documents && stored.workspace === key && Array.isArray(stored.notes) && !missingIds(stored.notes).size) {
-    const forgotten = missingIds(Object.values(told).flat());
+  if (stored && stored.documents === documents && stored.workspace === key && Array.isArray(stored.notes) && !missingIds(stored.notes, workspace).size) {
+    const forgotten = missingIds(Object.values(told).flat(), workspace);
     const stale = Object.keys(told).filter(run => told[run].some(id => forgotten.has(id)));
     dropToldMemory(conversationId, stale);
     const rest = Object.fromEntries(Object.entries(told).filter(([run]) => !stale.includes(run)));
@@ -144,6 +153,8 @@ export function conversationHead(conversationId: string, workspace: string, botI
     const notes = listAgentMemories(workspace, "", botId).filter(note => ids.has(note.id)).map(note => ({ id: note.id, title: note.key, kind: "note" }));
     const procedures = listLearnedProcedures(workspace, botId).filter(item => ids.has(procedureReference(item.id, item.revision)))
       .map(item => ({ id: procedureReference(item.id, item.revision), title: item.title, kind: "procedure" }));
-    recordMemoryRecall(runId, botId, selection, [...notes, ...procedures]);
+    const project = listProjectKnowledge(workspace).filter(item => ids.has(projectKnowledgeReference(item.id, item.revision)))
+      .map(item => ({ id: projectKnowledgeReference(item.id, item.revision), title: item.title, kind: "project" }));
+    recordMemoryRecall(runId, botId, selection, [...notes, ...procedures, ...project]);
   }
 }

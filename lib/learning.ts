@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { getRun, getSetting, setSetting } from "./db";
+import { db, getRun, getSetting, setSetting } from "./db";
 import { forgetAgentMemory, listAgentMemories, putAgentMemory, memorySafeText, memoryBotId, messagesForMemoryBot, runMemoryBot } from "./agentMemory";
 import { completeText, type Endpoint } from "./provider";
 import { combinedSignal } from "./limits";
@@ -143,6 +143,9 @@ export async function learnFromSnapshot(snapshot: LearningSnapshot, signal?: Abo
       const source = evidence.find(item => item.id === candidate.sourceId);
       if (!note || !source || !supported(source.excerpt, candidate.quote) || typeof candidate.reason !== "string" || candidate.reason.trim().length < 10) continue;
       signal?.throwIfAborted();
+      // Sharing is an explicit user choice. Automatic cleanup must not cascade-delete
+      // that project copy (which the user may also have edited). Explicit Forget still can.
+      if (db().prepare("SELECT 1 FROM project_knowledge WHERE source_note_id=?").get(note.id)) continue;
       try { forgetAgentMemory(note.id, workspace, note.updated, botId); retired++; retiredNotes.push(note.key); }
       catch { /* A concurrent edit keeps the note. */ }
     }

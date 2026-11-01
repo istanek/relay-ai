@@ -36,6 +36,7 @@ export const API_POLICIES: Record<string, Policy> = {
   "/api/portable-export": READ_POST,
   "/api/portable-app-export": READ_POST,
   "/api/accounts": READ_POST, "/api/agent-memory": READ_POST,
+  "/api/project-knowledge": READ_POST,
   // Listing the daily copies, taking one, and putting one back: the restore replaces the live database, so it is
   // a POST the user makes from Settings > Diagnostics and never a GET anything could follow into.
   "/api/backups": READ_POST,

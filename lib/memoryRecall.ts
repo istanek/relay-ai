@@ -6,6 +6,7 @@ import { completeText, type Endpoint } from "./provider";
 import { combinedSignal } from "./limits";
 import { withTaskUsagePhase } from "./taskUsageContext";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
+import { listProjectKnowledge, projectKnowledgeReference } from "./projectKnowledge";
 
 export type MemorySelection = { ids: string[]; method: "local" | "semantic"; semantic: "not-needed" | "disabled" | "selected" | "unavailable"; ms: number };
 export const procedureReference = (id: string, revision: number) => `procedure:${id}:${revision}`;
@@ -17,14 +18,17 @@ function candidates(root: string, botId: string) {
     ...listAgentMemories(root, "", botId).map(note => ({ id: note.id, text: `${note.key}\n${note.value}` })),
     ...listLearnedProcedures(root, botId).filter(applicableProcedure)
       .map(item => ({ id: procedureReference(item.id, item.revision), text: `${item.title}\n${item.when}\n${item.steps.join("\n")}` })),
+    ...listProjectKnowledge(root).map(item => ({ id: projectKnowledgeReference(item.id, item.revision), text: `${item.title}\n${item.content}` })),
   ];
 }
 export function localMemorySelection(root: string, botId: string, request: string): MemorySelection {
   const ranked = rankMemory(candidates(root, botId), request, item => item.text);
-  return { ids: ranked.filter(item => item.score > 0).slice(0, 12).map(item => item.item.id), method: "local", semantic: "not-needed", ms: 0 };
+  // A few explicit project decisions remain available even for a short follow-up without lexical matches.
+  const project = ranked.filter(item => item.item.id.startsWith("project:")).slice(0, 4).map(item => item.item.id);
+  return { ids: [...new Set([...project, ...ranked.filter(item => item.score > 0).map(item => item.item.id)])].slice(0, 12), method: "local", semantic: "not-needed", ms: 0 };
 }
 
-/** Optional meaning-based reranking uses only the bot's configured model and own scoped notes. Never a new service.
+/** Optional meaning-based reranking uses the bot's configured model, own scoped notes and explicitly shared project knowledge. Never a new service.
  * Off by default: local recall is immediate; the owner may opt into the extra bounded request per task. */
 export async function recallTaskMemory(input: { root: string; botId: string; conversationId: string; runId?: string; endpoint: Endpoint; model: string; signal?: AbortSignal }): Promise<MemorySelection> {
   const start = performance.now(), request = currentMemoryRequest(input.conversationId);

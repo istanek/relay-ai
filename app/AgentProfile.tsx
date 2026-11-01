@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import type { AgentMemoryEntry } from "@/lib/types";
 import type { LearnedProcedure } from "@/lib/learnedProcedures";
+import ProjectKnowledge, { ShareProjectNoteButton } from "./ProjectKnowledge";
 type Doc = { name: string; content: string; sha256: string; path: string | null };
 type Journal = { run_id: string; content: string; created: number; conversation_id: string; status: string; workspace: string };
 type Data = { home: string | null; documents: Doc[]; memories: AgentMemoryEntry[]; journal: Journal[]; automaticLearning: boolean; semanticRecall: boolean; procedures: LearnedProcedure[] };
@@ -11,6 +12,7 @@ export default function AgentProfile({ workspace, botId, onOpenConversation }: {
   const [data, setData] = useState<Data | null>(null), [section, setSection] = useState(botId ? "memory" : "soul");
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [projectOpened, setProjectOpened] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, { content: string; sha256: string }>>({});
   const [note, setNote] = useState<{ key: string; value: string; scope: "global" | "workspace"; expectedUpdated?: number }>({ key: "", value: "", scope: "workspace" });
   const [query, setQuery] = useState(""), [hits, setHits] = useState<Hit[]>([]), [searched, setSearched] = useState(false), [page, setPage] = useState(1), [more, setMore] = useState(false);
@@ -78,10 +80,10 @@ export default function AgentProfile({ workspace, botId, onOpenConversation }: {
     } catch (error) { setError((error as Error).message); } finally { setBusy(false); }
   };
   return <div className="sp-agent-profile">
-    <p className="sp-modal-note">{botId ? "This bot's own notes and task history. Changes here have separate Save buttons and apply to future tasks." : "A shared personal profile (Soul, About you), plus each bot's own notes and task history: pick the bot under Memory or History."}</p>
-    <nav className="sp-profile-tabs" aria-label="Agent memory sections">{(botId ? [["memory", "Memory"], ["procedures", "Learned procedures"], ["history", "History"]] : [["soul", "Soul"], ["user", "About you"], ["memory", "Memory"], ["procedures", "Learned procedures"], ["history", "History"]]).map(([id, label]) => <button type="button" key={id} aria-current={section === id ? "page" : undefined} onClick={() => { setSection(id); setError(""); setNotice(""); }}>{label}</button>)}</nav>
+    <p className="sp-modal-note">{botId ? "This bot's own notes and task history, plus project knowledge you choose to share with the team. Changes here have separate Save buttons and apply to future tasks." : "A shared personal profile (Soul, About you), each bot's own notes and history, and project knowledge you choose to share with the team."}</p>
+    <nav className="sp-profile-tabs" aria-label="Agent memory sections">{(botId ? [["memory", "Memory"], ["project", "Shared project knowledge"], ["procedures", "Learned procedures"], ["history", "History"]] : [["soul", "Soul"], ["user", "About you"], ["memory", "Memory"], ["project", "Shared project knowledge"], ["procedures", "Learned procedures"], ["history", "History"]]).map(([id, label]) => <button type="button" key={id} aria-current={section === id ? "page" : undefined} onClick={() => { setSection(id); if (id === "project") setProjectOpened(true); setError(""); setNotice(""); }}>{label}</button>)}</nav>
     {error && <p role="alert" className="sp-modal-warn">{error}</p>}{notice && <p role="status" className="sp-modal-note">{notice}</p>}
-    {!data ? <p>Loading agent profile…</p> : <>
+    {!data ? section === "project" ? null : <p>Loading agent profile…</p> : <>
       {["soul", "user"].includes(section) && <>
         <p className="sp-modal-note">{section === "soul" ? "Set the agent's personality, tone and working style. The agent cannot change this through its memory tool." : "Your language, communication preferences and stable background. You can edit this yourself or ask the agent to get to know you and save your answers here. Leave out passwords and API keys."}</p>
         {section === "user" && data.memories.length > 0 && <p className="sp-profile-hint">Already answered questions in an earlier chat? Open Memory and use <strong>Copy to About you</strong> on your personal notes. Their original notes and source chats stay available.</p>}
@@ -94,7 +96,7 @@ export default function AgentProfile({ workspace, botId, onOpenConversation }: {
         <p className="sp-modal-note">Learns from completed work, explicit user corrections and observed tool failures, including specialist work. Saves up to three source-linked notes and may propose a reusable procedure. Failed work records observations, not an invented fix. Stop cancels learning. History remains available with learning off. This does not train model weights.</p>
         <label className="sp-agent-field"><span>Find related memories by meaning</span><input type="checkbox" checked={data.semanticRecall ?? false} disabled={busy} onChange={event => void mutate({ action: "semantic-recall", enabled: event.target.checked })} /></label>
         <p className="sp-modal-note">Optional: uses this bot’s model to select relevant saved notes across wording and languages. Adds a short model request per task, with a local-search fallback. Local recall always follows the current task.</p>
-        <p className="sp-modal-note">Workspace notes apply to this folder; global notes follow this bot across folders. Other bots keep separate notes. Personal facts copied to About you are explicitly shared with every bot.</p>
+        <p className="sp-modal-note">Workspace notes apply to this folder; global notes follow this bot across folders. Other bots keep separate notes. Share with project makes a workspace note available to all bots working here. Personal facts copied to About you are shared with every bot across projects.</p>
         <div className="sp-memory-form">
           <label>Topic<input aria-label="Memory topic" maxLength={100} value={note.key} disabled={Boolean(note.expectedUpdated)} onChange={event => setNote({ ...note, key: event.target.value })} /></label>
           <label>Applies to<select aria-label="Memory scope" disabled={Boolean(note.expectedUpdated)} value={note.scope} onChange={event => setNote({ ...note, scope: event.target.value as "global" | "workspace" })}><option value="workspace">This workspace</option><option value="global">All chats</option></select></label>
@@ -102,7 +104,7 @@ export default function AgentProfile({ workspace, botId, onOpenConversation }: {
         </div>
         <div className="sp-profile-actions"><span>{note.expectedUpdated ? <button type="button" onClick={() => setNote({ key: "", value: "", scope: "workspace" })}>Cancel edit</button> : ""}</span><button type="button" disabled={busy || !note.key.trim() || !note.value.trim()} onClick={() => void mutate({ action: "remember", ...note })}>{note.expectedUpdated ? "Update note" : "Add note"}</button></div>
         <div className="sp-memory-list">{data.memories.map(item => <article key={item.id}><header><strong>{item.key}</strong><small>{item.scope === "global" ? "All chats" : "This workspace"} · {item.author === "agent" ? "Agent note" : "Your note"}</small></header><p>{item.value}</p>
-          <footer><span className="sp-memory-source"><time dateTime={new Date(item.updated).toISOString()}>{new Date(item.updated).toLocaleDateString()}</time>{item.source_conversation_id && <button type="button" onClick={() => onOpenConversation(item.source_conversation_id!)}>Source chat</button>}</span><span className="sp-memory-actions"><button type="button" disabled={busy || inProfile(item)} onClick={() => copyToProfile(item)}>{inProfile(item) ? "Copied to About you" : "Copy to About you"}</button><button type="button" disabled={busy} onClick={() => setNote({ key: item.key, value: item.value, scope: item.scope === "global" ? "global" : "workspace", expectedUpdated: item.updated })}>Edit</button><button type="button" disabled={busy} onClick={() => void mutate({ action: "forget", id: item.id, expectedUpdated: item.updated })}>Forget</button></span></footer>
+          <footer><span className="sp-memory-source"><time dateTime={new Date(item.updated).toISOString()}>{new Date(item.updated).toLocaleDateString()}</time>{item.source_conversation_id && <button type="button" onClick={() => onOpenConversation(item.source_conversation_id!)}>Source chat</button>}</span><span className="sp-memory-actions">{item.scope !== "global" && <ShareProjectNoteButton note={item} botId={activeBot} workspace={workspace} disabled={busy} onShared={() => { setNotice("Shared with every bot working in this project. The original bot note is kept."); setSection("project"); setProjectOpened(true); }} />}<button type="button" disabled={busy || inProfile(item)} onClick={() => copyToProfile(item)}>{inProfile(item) ? "Copied to About you" : "Copy to About you"}</button><button type="button" disabled={busy} onClick={() => setNote({ key: item.key, value: item.value, scope: item.scope === "global" ? "global" : "workspace", expectedUpdated: item.updated })}>Edit</button><button type="button" disabled={busy} onClick={() => void mutate({ action: "forget", id: item.id, expectedUpdated: item.updated })}>Forget</button></span></footer>
         </article>)}{!data.memories.length && <p className="sp-modal-note">No saved notes yet. Tell the agent what to remember, or add a note above.</p>}</div>
       </>}
       {section === "procedures" && <>
@@ -130,7 +132,8 @@ export default function AgentProfile({ workspace, botId, onOpenConversation }: {
         <h3>Recent tasks for this bot</h3>{data.journal.map(item => <details className="sp-journal-entry" key={item.run_id}><summary>{new Date(item.created).toLocaleString()} · {item.status}</summary><p className="sp-modal-note">{item.workspace}</p><button type="button" onClick={() => onOpenConversation(item.conversation_id)}>Open chat</button><pre>{item.content}</pre></details>)}
         {!data.journal.length && <p className="sp-modal-note">The journal starts with your next run. Earlier chats remain searchable above.</p>}
       </>}
-      <p className="sp-profile-path">{data.home ? `Agent files: ${data.home}` : "Agent state is stored in the test database."}</p>
+      <p className="sp-profile-path" hidden={section === "project"}>{data.home ? `Agent files: ${data.home}` : "Agent state is stored in the test database."}</p>
     </>}
+    {projectOpened && <div hidden={section !== "project"}><ProjectKnowledge key={workspace ?? "default-workspace"} workspace={workspace} active={section === "project"} /></div>}
   </div>;
 }

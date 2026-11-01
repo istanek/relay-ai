@@ -61,6 +61,20 @@ mock reliability checks cover process cleanup, dispatch and tool policy; these
 reports do not measure live-model quality. Existing Chrome sharing, Jev recovery,
 revised-answer history, verified previews and macOS packaging fixes remain included.
 
+### New in source after 2.4.0: bot memory and shared project knowledge
+
+Finished runs have a **Memory** footer showing what each participating bot
+actually saved. Bots can recall relevant prior notes and source-linked learned
+procedures; procedures still require fresh checks when reused. In a bot's
+**Instructions → Memory & history**, **Shared project knowledge** lets you add
+conventions for every bot working in the same folder or explicitly share a bot's
+workspace note. Personal bot notes remain separate. This source update does not
+change an already installed 2.4.0 application.
+
+See [persistent learning](docs/PERSISTENT-MEMORY-2026-11-01.md),
+[shared knowledge and forgetting](docs/SHARED-PROJECT-KNOWLEDGE.md), and
+[real runtime evaluation](docs/MEMORY-EVALUATION-2026-11-02.md).
+
 ### Task limits
 
 Long tasks can run without a fixed request or time limit. Existing saved limits

@@ -308,6 +308,9 @@ function removalPlan(file: string, requests: readonly RemovalRequest[]) {
     const statements: SqlStatement[] = [];
     // As the DELETE route does before deleting (lib/agentMemory.ts forgetConversationMemories): with the chat gone,
     // nothing else would find them.
+    if (forgotten.length && hasTable(handle, "project_knowledge")) {
+      statements.push({ sql: `DELETE FROM project_knowledge WHERE source_conversation_id IN (${marks(forgotten)})`, params: forgotten });
+    }
     if (forgotten.length && hasTable(handle, "agent_memories")) {
       statements.push({ sql: `DELETE FROM agent_memories WHERE source_conversation_id IN (${marks(forgotten)})`, params: forgotten });
     }

@@ -1,5 +1,24 @@
 # Technical handoff: Relay AI
 
+## Shared project knowledge — 2 November 2026
+
+The persistent-learning source update now includes explicitly shared project
+conventions, separate from private bot notes. Read
+[SHARED-PROJECT-KNOWLEDGE.md](SHARED-PROJECT-KNOWLEDGE.md) for UI, scope, revision,
+forgetting and backup semantics, and
+[MEMORY-EVALUATION-2026-11-02.md](MEMORY-EVALUATION-2026-11-02.md) for real runtime
+evidence and the limits of the current Jev sample. This does not enable dynamic
+model switching or corporate subscription OAuth. The independent backend and
+remote Linux/mobile work remains a separate
+[agreed roadmap](REMOTE-LINUX-ROADMAP.md).
+
+The tested local morning preview is
+`.release/memory-project-preview-2026-11-02-v2`, build
+`aQQrM38FuQWi5u7q7Bp2A`, selected by `Spustit-Relay-AI-Nahled.cmd`.
+Use the [morning checklist](MORNING-CHECK-2026-11-02.md).
+No installer is produced by this source update. Real Windows x64 tests passed;
+native macOS/ARM64 checks remain outstanding.
+
 ## Persistent bot memory — 1 November 2026
 
 Local work on `feat/persistent-learning`, based on 2.4.0 `d3c488b07027`, adds

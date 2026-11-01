@@ -15,6 +15,7 @@ import { resolveEndpoint } from "../lib/provider.ts";
 import { GET as activity } from "../app/api/runs/[id]/memory/route.ts";
 import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from "../lib/obsidian.ts";
 import { readFileSync } from "node:fs";
+import { recordGoogleSource } from "../lib/googleWorkspacePolicy.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -139,6 +140,22 @@ test("procedures require genuine matching check records; revisions, bot scope an
   assert.equal(reviseLearnedProcedure(checked.id, root, "spark", 2, "restore").revision, 3);
   deleteConversation(t.conversation.id);
   assert.throws(() => readLearnedProcedure(checked.id, root, "spark"), /No applicable|no longer/);
+});
+
+test("cached procedure references recheck source protection before another task", () => {
+  const root = setup(), sourceTask = task(root, "spark", "running");
+  const source = result(sourceTask, '{"stdout":"renderer output matches","exitCode":0}');
+  const verification = { passed: true, checkedAt: Date.now(), results: [{ passed: true, check: { type: "file_exists", path: "renderer.html", description: "Renderer exists" }, detail: "found" }] };
+  result(sourceTask, JSON.stringify({ passed: true, results: verification.results }), "verify_task");
+  saveReceipt(sourceTask.run.id, { verification }); finishRun(sourceTask.run.id, "completed"); sourceTask.entry.dispose();
+  const saved = saveLearnedProcedure(procedure(source), root, "spark", sourceTask.run.id);
+  assert.equal(saved.status, "checked");
+  const target = task(root, "spark", "completed", "Check local renderer");
+  const first = conversationHead(target.conversation.id, root, "spark", 0, target.run.id);
+  assert.match(first.memory, /learned:/);
+  recordGoogleSource(sourceTask.conversation.id, "fixture-account", "gmail");
+  const next = conversationHead(target.conversation.id, root, "spark", 0, target.run.id);
+  assert.ok(!(next.memory + next.changes).includes(`learned:${saved.id}`));
 });
 
 test("the root footer includes actual writes from every child, and later updates keep a run-time snapshot", async () => {

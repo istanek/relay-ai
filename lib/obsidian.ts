@@ -10,6 +10,7 @@ import { receiptReviewSummary } from "./reviewPresentation";
 import { maskKnownSecrets } from "./secretValues";
 import type { RunReceipt } from "./types";
 import { listLearnedProcedures } from "./learnedProcedures";
+import { listProjectKnowledge } from "./projectKnowledge";
 
 export const OBSIDIAN_FOLDERS = ["Reports", "Markdowns", "Code reviews", "Chats", "Assets", "Agents"];
 const setting = "obsidian.vault";
@@ -35,11 +36,14 @@ export function backupAgentRun(runId: string) {
       const botId = memoryBotId(journal.bot_id);
       const notes = restricted ? [] : listAgentMemories(run.workspace, "", botId);
       const procedures = restricted ? [] : listLearnedProcedures(run.workspace, botId);
+      const shared = restricted ? [] : listProjectKnowledge(run.workspace);
+      const projectBackup = shared.length ? `\n## Shared project knowledge at task completion\n\nUser-curated project notes available to all bots in this workspace; this snapshot does not prove use in this run.\n\n${shared.map(item =>
+        `### ${item.title}\n\n${item.content}\n\nRevision: ${item.revision}\nSource bot: ${item.sourceBotId || "user settings"}\nSource conversation: ${item.sourceConversationId || "user settings or deleted source"}\n`).join("\n")}` : "";
       const procedureBackup = procedures.length ? `\n## Learned procedures at task completion\n\n${procedures.map(item =>
         `### ${item.title}\n\nRevision: ${item.revision} · ${item.status} · ${item.platform}/${item.arch}\nSource run: ${item.sourceRunId || "removed"}\n\nWhen: ${item.when}\n\n${item.steps.map((step, i) => `${i + 1}. ${step}`).join("\n")}\n\nChecks: ${item.checks.join("; ")}\nEvidence: ${item.evidence.map(value => `${value.sourceId}: ${value.quote}`).join("; ")}\n`).join("\n")}` : "";
       // memorySafeText masks key-named variables; maskKnownSecrets adds the MCP tokens and env values (lib/secretValues.ts).
       const content = restricted ? agentJournalMetadata(runId, botId) : maskKnownSecrets(memorySafeText(`---\nsource: Relay AI\ntype: agent-history\nbot_id: ${JSON.stringify(botId)}\nrun_id: ${JSON.stringify(runId)}\nstatus: ${JSON.stringify(run.status)}\n---\n\n${journal.content}\n## Bot memory at task completion\n\n${notes.map(note => `### ${note.key}\n\n${note.value}\n\nScope: ${note.scope}\nSource conversation: ${note.source_conversation_id || "user settings"}\n`).join("\n") || "No saved notes."}\n`));
-      const snapshot = content + maskKnownSecrets(memorySafeText(procedureBackup));
+      const snapshot = content + maskKnownSecrets(memorySafeText(procedureBackup + projectBackup));
       const digest = createHash("sha256").update(snapshot).digest("hex").slice(0, 16);
       // The same folder an export writes to, so one bot is one folder in the vault rather than two - the id here and
       // the display name there. The id remains the fallback for a bot that has since been deleted.

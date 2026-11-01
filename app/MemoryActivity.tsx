@@ -61,7 +61,7 @@ export default function MemoryActivity({ runId }: { runId: string }) {
       </div>)}
     </section>)}
     {!!data?.activity.some(item => item.recall?.supplied.length) && <details><summary>Memory supplied to this run</summary>
-      {data.activity.filter(item => item.recall?.supplied.length).map(item => <p key={`${item.runId}:${item.botId}`}><strong>{item.botName}</strong>: {item.recall!.supplied.map(note => note.title).join("; ")}</p>)}
+      {data.activity.filter(item => item.recall?.supplied.length).map(item => <p key={`${item.runId}:${item.botId}`}><strong>{item.botName}</strong>: {item.recall!.supplied.map(note => `${note.kind === "project" ? "Shared project: " : note.kind === "procedure" ? "Procedure: " : ""}${note.title}`).join("; ")}</p>)}
       <p className="sp-modal-note">Historical context supplied to the model, not confirmation that it used every note.</p>
     </details>}
     {!!saved && <p className="sp-modal-note">These are the writes made during this run. Current memories and learned procedures can be reviewed in the bot’s profile.</p>}

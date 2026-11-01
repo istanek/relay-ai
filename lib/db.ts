@@ -372,6 +372,14 @@ export function db(): DatabaseSync {
       bot_id TEXT NOT NULL, recall TEXT NOT NULL DEFAULT '', learning TEXT NOT NULL DEFAULT '',
       PRIMARY KEY(run_id, bot_id)
     );
+    CREATE TABLE IF NOT EXISTS project_knowledge (
+      id TEXT PRIMARY KEY, workspace TEXT NOT NULL, title TEXT NOT NULL, title_key TEXT NOT NULL,
+      content TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0),
+      created INTEGER NOT NULL, updated INTEGER NOT NULL,
+      source_bot_id TEXT, source_note_id TEXT REFERENCES agent_memories(id) ON DELETE CASCADE,
+      source_note_updated INTEGER, source_conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+      UNIQUE(workspace, title_key), UNIQUE(workspace, source_note_id)
+    );
   `);
   addColumn(handle, "agent_memory_activity", "writes", "TEXT NOT NULL DEFAULT '[]'");
 
@@ -604,6 +612,12 @@ export type SqlStatement = { sql: string; params: string[] };
  */
 export function conversationRowDeletes(handle: DatabaseSync, family: readonly string[], inBackup = false): SqlStatement[] {
   const statements: SqlStatement[] = [];
+  // A source that later acquired account data must not become an unrestricted
+  // shared note when deleting its source would otherwise clear the FK.
+  if (handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_knowledge'").get()) {
+    for (const member of family) statements.push({ sql: `DELETE FROM project_knowledge WHERE source_conversation_id=?
+      AND EXISTS (SELECT 1 FROM settings WHERE key=? AND trim(value) NOT IN ('','[]'))`, params: [member, `google.sources.${member}`] });
+  }
   // Operation evidence intentionally has no cascading FK: uncertain external
   // effects must survive lost owners. Do not orphan that evidence on deletion.
   if (hasToolOperations(handle)) for (const member of family) statements.push(
@@ -630,6 +644,9 @@ function deleteConversationRows(handle: DatabaseSync, family: readonly string[],
   if (options.forgetMemories) for (const member of family) {
     const bots = handle.prepare("SELECT DISTINCT bot_id FROM agent_memories WHERE source_conversation_id=?").all(member) as { bot_id: string }[];
     for (const bot of bots) forgottenBots.add(bot.bot_id);
+    forgotten += Number(handle.prepare("DELETE FROM project_knowledge WHERE source_conversation_id=?").run(member).changes);
+    forgotten += Number((handle.prepare(`SELECT count(*) AS n FROM project_knowledge WHERE source_note_id IN
+      (SELECT id FROM agent_memories WHERE source_conversation_id=?)`).get(member) as { n: number }).n);
     forgotten += Number(handle.prepare("DELETE FROM agent_memories WHERE source_conversation_id=?").run(member).changes);
     forgotten += Number(handle.prepare(`DELETE FROM agent_procedures WHERE id IN (SELECT v.procedure_id FROM agent_procedure_versions v
       JOIN runs r ON r.id=v.source_run_id WHERE r.conversation_id=?)`).run(member).changes);

@@ -1,0 +1,94 @@
+# Shared project knowledge
+
+Added after Relay AI 2.4.0, alongside the persistent-learning source update.
+This is an explicit, user-managed layer above each bot's private memory. It is
+not automatic publication of everything a bot has learned.
+
+## Use it
+
+Open a bot's **Settings → Instructions → Memory & history → Shared project
+knowledge**, or **Settings → Identity & memory → Shared project knowledge**.
+Add a short title and a project convention, then select **Add project note**.
+Every bot working in that folder may retrieve the note on its next task.
+
+Alternatively, choose **Share with project** on an existing bot workspace note.
+Global personal notes cannot be shared this way. The source note remains in the
+bot's own memory. The shared copy is an explicit snapshot, not a live mirror;
+later changes to the original are not silently published.
+
+For example, share a site's name, accent color, file layout or agreed build
+command. Keep credentials in Connections. Notes are project context, not
+permissions to execute commands or bypass approvals.
+
+Editing requires the displayed revision. A conflicting edit preserves the draft
+and offers the latest saved text for comparison. Switching between the memory
+sections preserves an open project-note draft. Removing a shared note leaves its
+private source unchanged. Explicitly forgetting the source note also removes its
+shared copy. Automatic learning cannot retire a source note that the user shared,
+so it cannot silently delete a user-edited project copy.
+
+## Retrieval and isolation
+
+Storage is local SQLite in the user's existing Relay profile. Workspace identity
+resolves existing symbolic-link/junction aliases and normalizes Windows casing.
+Notes never become global or cross-device knowledge. Bot-private notes continue
+to be scoped to their original bot.
+
+Up to four shared project conventions participate in local selection, including
+when a Czech request has no exact terms in common with an English note. They are
+packed as complete records within the existing 3,800-character changed-memory
+budget, before private changed notes. Relevant content and available space still
+bound what is supplied; saving a note is not a guarantee of model compliance.
+Optional semantic reranking uses the existing per-bot opt-in and configured model.
+Sharing itself does not add a model call.
+
+The run's **Memory → Memory supplied to this run** lists shared project context
+separately from private notes and procedures. It records supplied context, not
+proof that the bot followed it. User changes in Settings are not falsely reported
+as notes written by a bot during a run.
+
+Revision-bearing references invalidate stale frozen prompt heads and old memory
+portions of run blocks after updates, deletion or a source becoming protected.
+Previously written chat replies are still chat history: deleting memory does
+not erase a fact already quoted in an answer. Start a new chat when testing recall
+after forgetting.
+
+## Provenance, deletion and backups
+
+Shared copies retain source bot, note version and conversation identifiers.
+Protected Google-account sources cannot be promoted; a source that subsequently
+becomes protected stops appearing in shared recall. Deleting that source chat
+cannot make the protected copy public again.
+
+Ordinary chat deletion preserves explicitly shared nonprotected knowledge, with
+its conversation link cleared. **Forget learned memories** also removes related
+shared copies. Choosing to remove a chat from local database backups applies the
+same forgetting choice to the selected backup copies. Automatic Obsidian backup,
+when enabled, includes a clearly labelled snapshot of shared project knowledge
+alongside bot history and procedures. Obsidian snapshots remain independent
+exports; deleting a Relay note does not edit previously exported Markdown files.
+
+The additive `project_knowledge` table stores revisioned current notes. It does
+not keep an edit-history archive of old content. Each project has a 100-note
+storage bound, with titles up to 100 characters and content up to 800 characters.
+The authenticated `/api/project-knowledge` endpoint requires same-origin JSON for
+mutations, rejects stale revisions and validates source/version/workspace before
+sharing. No agent tool automatically writes to this store.
+
+## Validation and next work
+
+`tests/project-knowledge.test.mjs` covers cross-bot and cross-project isolation,
+revision/deletion invalidation, language mismatch, protected sources, source
+forgetting, duplicate conflicts, persisted SQLite data, workspace aliases and
+the HTTP boundary. `tests/project-knowledge-storage.test.mjs` covers actual
+Obsidian files and rewritten SQLite backups. `tests/learning.test.mjs` guards
+against automatic retirement deleting explicit user shares.
+
+The real Electron/model driver and measurement boundaries are documented in
+[MEMORY-EVALUATION-2026-11-02.md](MEMORY-EVALUATION-2026-11-02.md).
+Native macOS and Windows ARM64 execution must be checked on those machines;
+Windows x64 results do not establish native execution elsewhere.
+
+This work does not add cross-device synchronization or change Jev routing
+thresholds. The separately agreed independent backend, Linux ARM64/DGX host and
+mobile access milestones remain in [REMOTE-LINUX-ROADMAP.md](REMOTE-LINUX-ROADMAP.md).

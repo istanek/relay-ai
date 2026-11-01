@@ -8,6 +8,7 @@ import { beginRun } from "../lib/runs.ts";
 import { learnFromRun, setLearningEnabled } from "../lib/learning.ts";
 import { listAgentMemories, putAgentMemory } from "../lib/agentMemory.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
+import { shareProjectKnowledge, saveProjectKnowledge, listProjectKnowledge } from "../lib/projectKnowledge.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); closeDb(); for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial); });
@@ -65,6 +66,19 @@ test("the run's evidence can retire the bot's own stale note, but never a user n
   const outcome = await learnFromRun(conversation.id, run.id, root, resolveEndpoint("test"), "test", undefined, "spark");
   assert.deepEqual([outcome.status, outcome.saved, outcome.retired], ["saved", 0, 1]);
   assert.deepEqual(listAgentMemories(root, "", "spark").map(note => note.key).sort(), ["layout", "team_rule"]);
+});
+
+test("automatic retirement preserves a source note explicitly shared and edited by the user", async () => {
+  const root = setup(), { conversation, run } = completed(root, "spark"); setLearningEnabled(true, "spark");
+  const note = putAgentMemory({ scope: "workspace", key: "build command", value: "Use legacy-build for the renderer." }, root, { conversationId: conversation.id }, "spark");
+  const shared = shareProjectKnowledge(root, { botId: "spark", noteId: note.id, expectedUpdated: note.updated });
+  saveProjectKnowledge(root, { id: shared.id, expectedRevision: shared.revision, title: shared.title, content: "The user selected npm run build instead." });
+  const source = addMessage(conversation.id, "tool", '{"stderr":"legacy-build: command not found","exitCode":127}', { name: "run_command", state: "done", runId: run.id });
+  await model(JSON.stringify({ lessons: [], retire: [{ id: note.id, reason: "The old build command is unavailable.", sourceId: source.id, quote: "legacy-build: command not found" }] }));
+  const outcome = await learnFromRun(conversation.id, run.id, root, resolveEndpoint("test"), "test", undefined, "spark");
+  assert.equal(outcome.retired, 0);
+  assert.ok(listAgentMemories(root).some(item => item.id === note.id));
+  assert.equal(listProjectKnowledge(root)[0].content, "The user selected npm run build instead.");
 });
 
 test("bookkeeping rows are not evidence, and a fenced or padded JSON answer still parses", async () => {

@@ -14,7 +14,7 @@ export type ProcedureBody = {
 export type LearnedProcedure = ProcedureBody & { id: string; botId: string; workspace: string; topic: string; revision: number; sourceRunId: string | null; updated: number };
 const scope = (root: string) => process.platform === "win32" ? resolve(root).toLowerCase() : resolve(root);
 const normalize = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
-export function applicableProcedure(item: LearnedProcedure) {
+export function applicableProcedure(item: Pick<LearnedProcedure, "status" | "platform" | "arch" | "sourceRunId">) {
   const run = item.sourceRunId ? getRun(item.sourceRunId) : null;
   return item.status === "checked" && item.platform === process.platform && item.arch === process.arch
     && Boolean(run && !hasGoogleSources(run.conversation_id));
