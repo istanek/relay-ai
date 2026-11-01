@@ -27,15 +27,66 @@ Close Relay AI before upgrading, then use the installer for your computer's
 architecture and keep the existing installation folder. Your profile, bots,
 settings, chats and workspace files are retained. The installers are unsigned.
 
+### Current preview
+
+Development is synchronized on `codex/agent-communication`. See the
+[1 November live test results and preview build](docs/HARNESS-VALIDATION-2026-11-01.md)
+and the [prioritized development plan](docs/REMOTE-LINUX-ROADMAP.md#next-implementation-order--1-november-2026).
+Basic macOS Stop/Continue and a separate recorded question/reply exchange passed;
+worker instruction compliance, running-server Stop and latest Windows behavior
+still need the follow-up described there. These preview results do not change
+the published release or qualify unrestricted autonomous recovery.
+
+Before sending, the composer shows the selected bot, model and connection. Longer
+tasks on a local model can offer available cloud alternatives; switching requires
+an explicit choice and keeps the draft unsent. Coding-team confirmation names the
+coordinator and implementation worker. Team cards show the latest assignment;
+sequential work by the same bot under the same parent and role shares a card with
+earlier assignments under **Previous work**. Concurrent or ambiguous work stays
+separate. Read-only consultations return findings
+without attempting executable checks reserved for the parent or coding worker.
+Chat stays focused on the response; **Details** reveals the plan, tool history,
+worker activity, verification and Spectre, with a collapse button at the bottom
+of long records. Side panels open when requested; the **Team details** button toggles the panel,
+and agent details start collapsed to leave more room for the diagram. Switching
+agents preserves the expanded or collapsed state; the detail button changes it.
+The top-bar **Agent browser** shortcut reopens a closed panel; an open panel
+already provides its **Browser** tab for the same agent browser.
+**Export chat → Download Markdown** saves a readable transcript without configuring
+Obsidian. Vault exports remain available as an explicit option in the same dialog.
+Server-backed web tasks can declare their actual loopback URL in browser acceptance
+checks. Missing HTTP resources and browser errors then fail verification even when
+the same files pass a local preview. A coding worker's managed server stays available
+for coordinator review and stops with the task. Checks still cover their recorded
+criteria; a file preview alone does not establish server or functional correctness.
+Opening an HTML result uses a local static preview, so JavaScript modules and local
+assets load in the browser after the run ends. It stays available while Relay AI
+is open; projects with a backend still need their own server. Existing project
+checks that cannot run because their runtime or dependencies are missing now block
+a successful verification instead of appearing only as a note. When a worker
+intentionally removes a temporary output, verification can record its previous
+hash and the cleanup reason. Coordinator review and continued attempts retain
+that evidence instead of requiring placeholder files. Missing outputs still fail
+unless cleanup is explicitly recorded; required results and pinned project checks
+remain protected. Recreating a removed file invalidates its removal evidence.
+Local model selection and loading are separate: after restart, the last model is
+loaded only when **Settings → Local models → Load the last local model when Relay AI starts** is enabled.
+Before accepting a chat submission or consultation/coding worker, the app checks that its managed local connection
+actually serves the selected model. An unavailable coding worker blocks submission
+with the draft retained instead of creating failed worker attempts.
+See [run behavior](docs/RUN-HEALTH.md) and the
+[mixed-model test guide](docs/agent-model-comparison.txt).
+
 ### New in 2.4.0: Team workspace and Spectre
 
 The resizable workspace has **Team**, **Browser** and **Code & files** tabs.
 Team shows actual assignments, live worker status, returned results and retrieved
-context. Selecting an agent exposes its task and source chats. Background browser
+context. Selecting an agent updates its heading; **Expand details** reveals its
+task and source chats. Background browser
 and file previews preserve your selected tab; unsaved file edits are protected.
-After a worker reaches its limit, unambiguous sequential work by the same bot
-reuses its card. **Previous attempts** retains earlier chats; concurrent work stays
-separate. See [Team activity](docs/TEAM-ACTIVITY-PANEL.md).
+Unambiguous sequential work by the same bot reuses its card after completion,
+review, failure or a limit. **Previous work** retains earlier tasks, outcomes and
+chat links; concurrent work stays separate. See [Team activity](docs/TEAM-ACTIVITY-PANEL.md).
 
 **Spectre** is the passive run-diagnostics view in **Run details**. It distinguishes
 model waiting/output, tool execution, review, approvals, working children and

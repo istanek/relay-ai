@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 import { createDesktopHttpSession, trustedAppSession, protectAppNavigation, SESSION_HEADER } from "./http-session.js";
 import { installHtmlVerifier } from "./html-verifier.js";
+import { createArtifactPreviewHost } from "./artifact-preview.js";
 import { createPageRenderer } from "./page-renderer.js";
 import { installAgentBrowser } from "./browser-sessions.js";
 import { lockPortableSession, preparePortableMode } from "./portable-mode.js";
@@ -260,6 +261,9 @@ function installTaskPausedAlert() {
 }
 
 function installFolderPicker() {
+  const previews = createArtifactPreviewHost(url => shell.openExternal(url));
+  globalThis.__sparkChatOpenHtml = previews.open;
+  globalThis.__sparkChatStopArtifactPreviews = previews.shutdown;
   globalThis.__sparkChatOpenFile = (path) => shell.openPath(path);
   globalThis.__sparkChatPickFolder = async (current, title = "Choose the agent's workspace") => {
     // The app window, never a hidden reader or an offscreen agent browser window.
@@ -309,7 +313,13 @@ async function startServer() {
   // but the OS working directory must be a physical folder.
   process.chdir(portable && projectRoot.endsWith(".asar") ? portable.workspace : standalone);
 
-  await import(pathToFileURL(join(standalone, "server.js")).href);
+  try {
+    await import(pathToFileURL(join(standalone, "server.js")).href);
+  } finally {
+    // Next names its host process "next-server". It shares Electron's process,
+    // whose name macOS uses in the application menu, including on startup failure.
+    process.title = displayName;
+  }
 
   const url = `http://127.0.0.1:${port}`;
   if (!(await waitForServer(url))) {
@@ -577,7 +587,7 @@ let readyToQuit = false;
 let shutdownStarted = false;
 app.on("before-quit", (event) => {
   if (portable) lockPortableSession();
-  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel || globalThis.__sparkChatStopGoogle || globalThis.__sparkChatStopBrowser || globalThis.__sparkShutdownPortableExport)) {
+  if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel || globalThis.__sparkChatStopGoogle || globalThis.__sparkChatStopBrowser || globalThis.__sparkShutdownPortableExport || globalThis.__sparkChatStopArtifactPreviews)) {
     event.preventDefault();
     if (!shutdownStarted) {
       shutdownStarted = true;
@@ -594,7 +604,7 @@ app.on("before-quit", (event) => {
         desktopLog("warn", "app.portable_shutdown_timeout", {});
         finish();
       }, 12000) : null;
-      const stops = [globalThis.__sparkChatShutdown, globalThis.__sparkChatStopDownloads, globalThis.__sparkChatStopRuntime, globalThis.__sparkChatStopMcp, globalThis.__sparkChatStopDevelopment, globalThis.__sparkChatStopLocalModel, globalThis.__sparkChatStopGoogle, globalThis.__sparkChatStopBrowser, globalThis.__sparkShutdownPortableExport];
+      const stops = [globalThis.__sparkChatShutdown, globalThis.__sparkChatStopDownloads, globalThis.__sparkChatStopRuntime, globalThis.__sparkChatStopMcp, globalThis.__sparkChatStopDevelopment, globalThis.__sparkChatStopLocalModel, globalThis.__sparkChatStopGoogle, globalThis.__sparkChatStopBrowser, globalThis.__sparkShutdownPortableExport, globalThis.__sparkChatStopArtifactPreviews];
       const cleanup = stops.map(stop => Promise.resolve().then(() => stop?.()));
       // Portable cleanup runs every hook even if one throws synchronously.
       (portable ? Promise.allSettled(cleanup) : Promise.all(cleanup)).catch(() => {}).finally(finish);

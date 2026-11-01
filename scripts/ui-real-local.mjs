@@ -77,7 +77,12 @@ try {
     await page.getByRole("button", { name: /^Choose bot:/ }).click();
     await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: bot.name, exact: true }).click();
     await page.locator(`[data-conversation-id="${actual.conversation.id}"] > button`).click();
-    await page.locator(".sp-agent-plan").waitFor();
+    const details = page.locator(".sp-receipt").last();
+    await details.waitFor();
+    if (!await details.evaluate(element => element.open)) await details.locator(":scope > summary").click();
+    const activity = details.getByRole("region", { name: "Detailed task activity", exact: true });
+    await activity.getByRole("heading", { name: "Plan", exact: true }).waitFor();
+    assert.deepEqual(await activity.locator("li[data-status]").allTextContents(), actual.plan.map(step => step.step));
     assert.ok(await page.locator(".sp-turn").count());
     await capture("real-model-plan-before-delete.png");
     proof.realModelHistory = { sourceDb, conversationId: actual.conversation.id, runId: actual.runs.at(-1).id, model: actual.runs.at(-1).model, plan: actual.plan };
@@ -98,7 +103,7 @@ try {
     await page.getByRole("button", { name: "Delete now", exact: true }).click();
     for (let tries = 0; tries < 50 && (await fetch(`${base}/api/conversations/${actual.conversation.id}`)).status !== 404; tries++) await page.waitForTimeout(100);
     await page.getByRole("heading", { name: "What shall we work on?", exact: true }).waitFor();
-    assert.equal(await page.locator(".sp-agent-plan,.sp-context-note,.sp-tool-activity,.sp-code-review,.sp-turn").count(), 0);
+    assert.equal(await page.locator(".sp-agent-plan,.sp-detailed-activity,.sp-receipt,.sp-compact-activity,.sp-context-note,.sp-tool-activity,.sp-code-review,.sp-turn").count(), 0);
     assert.equal((await fetch(`${base}/api/conversations/${actual.conversation.id}`)).status, 404);
     proof.checks.actualModelPlanDelete = true;
     await capture("real-model-plan-deleted-clean.png");
@@ -128,7 +133,7 @@ try {
   await page.getByRole("button", { name: "Delete now", exact: true }).click(); assert.equal((await deleted).status(), 200);
   await page.locator(`[data-conversation-id="${conversation.id}"]`).waitFor({ state: "hidden" });
   assert.equal((await fetch(`${base}/api/conversations/${conversation.id}`)).status, 404);
-  assert.equal(await page.locator(".sp-agent-plan,.sp-tool-activity,.sp-code-review,.sp-turn").count(), 0);
+  assert.equal(await page.locator(".sp-agent-plan,.sp-detailed-activity,.sp-receipt,.sp-compact-activity,.sp-tool-activity,.sp-code-review,.sp-turn").count(), 0);
   proof.checks.actualEmptyChatDelete = true;
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(0, 0); window.setContentSize(800, 480); });
   await page.getByRole("button", { name: "Bot settings", exact: true }).click();

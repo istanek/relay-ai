@@ -570,6 +570,18 @@ export function conversationFamily(id: string, handle: DatabaseSync = db()): str
   ) SELECT id FROM family`).all(id) as { id: string }[]).map(row => row.id);
 }
 
+/** Deletion admission includes the parent and siblings: an idle worker still
+ * supplies evidence to its running coordinator. This scope is never deleted;
+ * conversationFamily remains the selected chat and its descendants only. */
+export function conversationWorkflowRunning(id: string, handle: DatabaseSync = db()): boolean {
+  return Boolean(handle.prepare(`WITH RECURSIVE pairs(child,parent) AS (
+    SELECT child.conversation_id,parent.conversation_id FROM delegated_runs d
+      JOIN runs child ON child.id=d.run_id JOIN runs parent ON parent.id=d.parent_run_id
+  ), edges(source,target) AS (SELECT child,parent FROM pairs UNION SELECT parent,child FROM pairs),
+  related(id) AS (SELECT id FROM conversations WHERE id=? UNION SELECT e.target FROM edges e JOIN related r ON e.source=r.id)
+  SELECT 1 FROM runs WHERE status='running' AND conversation_id IN (SELECT id FROM related) LIMIT 1`).get(id));
+}
+
 export type SqlStatement = { sql: string; params: string[] };
 
 /**
@@ -600,6 +612,9 @@ const hasToolOperations = (handle: DatabaseSync) => Boolean(handle.prepare("SELE
 export class ConversationDeletionBlocked extends Error {
   constructor() { super("Review and resolve the operation with an unknown outcome before deleting this conversation."); this.name = "ConversationDeletionBlocked"; }
 }
+export class ConversationDeletionRunning extends Error {
+  constructor() { super("Stop the running agent and its workers before deleting this conversation."); this.name = "ConversationDeletionRunning"; }
+}
 type DeleteConversationOptions = { forgetMemories?: boolean; removeBackups?: boolean };
 
 function deleteConversationRows(handle: DatabaseSync, family: readonly string[], options: DeleteConversationOptions) {
@@ -625,7 +640,7 @@ export function deleteConversation(id: string, options: DeleteConversationOption
       const prior = handle.prepare("SELECT id,payload FROM deletion_outbox WHERE root_id=? ORDER BY created DESC LIMIT 1").get(id) as { id: string; payload: string } | undefined;
       return { forgotten: 0, forgottenBots: [] as string[], cleanupId: prior?.id ?? null, deletedConversationIds: prior ? JSON.parse(prior.payload).conversationIds as string[] : [] };
     }
-    if (family.some(member => handle.prepare("SELECT 1 FROM runs WHERE conversation_id=? AND status='running'").get(member))) throw new Error("Stop the running agent and its workers before deleting this conversation.");
+    if (conversationWorkflowRunning(id, handle)) throw new ConversationDeletionRunning();
     const deleted = deleteConversationRows(handle, family, options);
     const cleanupId = enqueueDeletionProjection(handle, id, { conversationIds: family, journals, forgottenBots: deleted.forgottenBots,
       backups: Boolean(options.removeBackups && dbPath() !== ":memory:") }, Boolean(options.forgetMemories));

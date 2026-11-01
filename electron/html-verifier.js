@@ -2,8 +2,9 @@ import { BrowserWindow, session } from "electron";
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { displayUrl, inside, subresourceAllowed } from "./browser-policy.js";
+import { displayUrl, inside, servedVerificationUrl, servedSubresourceAllowed, subresourceAllowed } from "./browser-policy.js";
 import { assessBrowserAssertions, browserProbeSource } from "./html-verifier-probe.js";
+import { browserFlowSource, executeBrowserFlow, validateBrowserFlow } from "./browser-flow.js";
 
 const MAX_LISTED = 10, MAX_EXTERNAL = 20;
 
@@ -13,20 +14,32 @@ const MAX_LISTED = 10, MAX_EXTERNAL = 20;
  * externalRequests, so the check needs the network for such pages. Every reason
  * a page fails is a line in errors: console errors, blocked and failed requests,
  * missing selectors.
- * @param {{file:string, root:string, selectors?:string[], assertions?:Array<{assertion:string,selector:string,minCount?:number,animated?:boolean}>, timeoutMs?:number}} input
+ * A served URL checks the actual HTTP app, with only same-origin GET resources;
+ * a file preview cannot establish that the app's server serves those resources.
+ * @param {{file?:string, url?:string, blockedOrigins?:string[], root:string, selectors?:string[], assertions?:import('../lib/browserAcceptance').BrowserAssertion[], timeoutMs?:number}} input
  * @param {AbortSignal=} signal
  */
 export async function verifyHtml(input, signal) {
   signal?.throwIfAborted();
-  const root = realpathSync(input.root), file = inside(input.file, root);
-  if (!/\.html?$/i.test(file) || statSync(file).size > 2 * 1024 * 1024) throw new Error("Verifier requires an HTML file up to 2 MiB.");
+  const root = realpathSync(input.root), served = input.url !== undefined;
+  if (served === (input.file !== undefined)) throw new Error("Verifier requires exactly one file or served URL target.");
+  if (served && (!Array.isArray(input.blockedOrigins) || input.blockedOrigins.some(value => typeof value !== "string"))) throw new Error("Server verification requires the current app/model origin policy.");
+  const blockedOrigins = [...(input.blockedOrigins ?? []), ...(globalThis.__sparkChatHttpSession?.origin ? [globalThis.__sparkChatHttpSession.origin] : [])];
+  const file = served ? null : inside(input.file, root);
+  if (file && (!/\.html?$/i.test(file) || statSync(file).size > 2 * 1024 * 1024)) throw new Error("Verifier requires an HTML file up to 2 MiB.");
+  const target = served ? servedVerificationUrl(input.url, blockedOrigins) : pathToFileURL(file).href;
   const selectors = input.selectors ?? [];
   if (!Array.isArray(selectors) || selectors.length > 32 || selectors.some(value => typeof value !== "string" || !value || value.length > 300)) throw new Error("Invalid HTML verification selectors.");
   const assertions = input.assertions ?? [];
-  if (!Array.isArray(assertions) || assertions.length > 8 || assertions.some(value => !value || !["visible", "images_loaded", "webgl_rendered"].includes(value.assertion)
+  const flow = Array.isArray(assertions) ? assertions.find(value => value?.assertion === "flow") : undefined;
+  if (flow) {
+    if (!served || assertions.length !== 1 || selectors.length || [flow.selector, flow.minCount, flow.animated].some(value => value !== undefined)) throw new Error("A browser flow requires its own served-URL verification session.");
+    validateBrowserFlow(flow.steps);
+  }
+  if (!Array.isArray(assertions) || assertions.length > 8 || assertions.some(value => !value || value.assertion !== "flow" && (!["visible", "images_loaded", "webgl_rendered"].includes(value.assertion)
     || typeof value.selector !== "string" || !value.selector.trim() || value.selector.length > 300
     || value.minCount !== undefined && (!Number.isInteger(value.minCount) || value.minCount < 1 || value.minCount > 32)
-    || value.animated !== undefined && (typeof value.animated !== "boolean" || value.assertion !== "webgl_rendered"))) throw new Error("Invalid browser acceptance assertion.");
+    || value.steps !== undefined || value.animated !== undefined && (typeof value.animated !== "boolean" || value.assertion !== "webgl_rendered")))) throw new Error("Invalid browser acceptance assertion.");
   const timeoutMs = Math.max(250, Math.min(15000, Number(input.timeoutMs) || 5000));
   const isolated = session.fromPartition(`spark-verify-${randomUUID()}`, { cache: false });
   isolated.setPermissionCheckHandler(() => false);
@@ -34,17 +47,15 @@ export async function verifyHtml(input, signal) {
   isolated.on("will-download", event => event.preventDefault());
   const errors = [], failed = [], blocked = [], selectorResults = [], external = new Set(), denied = new Set();
   let assertionResults = [];
-  const blockedOrigins = globalThis.__sparkChatHttpSession?.origin ? [globalThis.__sparkChatHttpSession.origin] : [];
   let blockedRequests = 0, finished = false, initializing = assertions.length > 0;
-  const target = pathToFileURL(file).href;
   const block = (url, reason) => { blockedRequests++; if (blocked.length < MAX_LISTED) blocked.push(`blocked: ${displayUrl(url, root)} (${reason})`); };
   const fail = (url, reason) => { if (!finished && failed.length < MAX_LISTED) failed.push(`failed to load ${displayUrl(url, root)} (${reason})`); };
   isolated.webRequest.onBeforeRequest((details, callback) => {
     let allowed = false;
     try {
-      if (details.resourceType === "mainFrame") { allowed = details.url === target || initializing && details.url === "about:blank"; if (!allowed) block(details.url, "navigation"); }
+      if (details.resourceType === "mainFrame") { allowed = (details.url === target && (!served || details.method === "GET")) || initializing && details.url === "about:blank"; if (!allowed) block(details.url, "navigation or non-GET request"); }
       else {
-        const verdict = subresourceAllowed(details, { root, blockedOrigins });
+        const verdict = served ? servedSubresourceAllowed(details, { target, blockedOrigins }) : subresourceAllowed(details, { root, blockedOrigins });
         allowed = verdict.allowed;
         if (verdict.external && external.size < MAX_EXTERNAL) external.add(displayUrl(details.url));
         if (!allowed) { if (verdict.missing) fail(details.url, "file not found"); else block(details.url, verdict.reason); }
@@ -55,7 +66,12 @@ export async function verifyHtml(input, signal) {
   });
   // A CDN that is down or unreachable, or answers 404: the page may show no error of its own.
   isolated.webRequest.onErrorOccurred(details => { if (!denied.has(details.id) && details.error !== "net::ERR_ABORTED") fail(details.url, details.error); });
-  isolated.webRequest.onCompleted(details => { if (details.resourceType !== "mainFrame" && details.statusCode >= 400) fail(details.url, `HTTP ${details.statusCode}`); });
+  isolated.webRequest.onCompleted(details => { if (details.statusCode >= 400) fail(details.url, `HTTP ${details.statusCode}`); });
+  if (served) isolated.webRequest.onHeadersReceived((details, callback) => {
+    const redirect = details.statusCode >= 300 && details.statusCode < 400 && details.statusCode !== 304;
+    if (redirect) { block(details.url, "redirect"); denied.add(details.id); }
+    callback({ cancel: redirect });
+  });
   const view = new BrowserWindow({ show: false, width: 1024, height: 768,
     webPreferences: { session: isolated, sandbox: true, nodeIntegration: false, contextIsolation: true, webSecurity: true, allowRunningInsecureContent: false, backgroundThrottling: false, offscreen: true } });
   // The verifier never shows a desktop window. Offscreen painting keeps genuine
@@ -90,7 +106,7 @@ export async function verifyHtml(input, signal) {
         initializing = false;
         view.webContents.debugger.attach("1.3");
         await view.webContents.debugger.sendCommand("Page.enable");
-        await view.webContents.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: browserProbeSource(probe, assertions) });
+        await view.webContents.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: flow ? browserFlowSource(probe) : browserProbeSource(probe, assertions) });
       }
       phase = "page load";
       await view.loadURL(target);
@@ -98,7 +114,10 @@ export async function verifyHtml(input, signal) {
       // Only application-owned selector evaluation; never run model-supplied JS.
       const values = await view.webContents.executeJavaScript(`(${JSON.stringify(selectors)}).map(selector => { try { return { selector, found: !!document.querySelector(selector) }; } catch { return { selector, found: false, error: "Invalid selector" }; } })`);
       selectorResults.push(...values);
-      if (assertions.length) {
+      if (flow) {
+        phase = "browser flow";
+        assertionResults = [{ assertion: flow, ...await executeBrowserFlow(view, target, probe, flow.steps, signal) }];
+      } else if (assertions.length) {
         phase = "browser observations";
         const observe = (armAnimation = false) => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}](${JSON.stringify(assertions)},${armAnimation})`);
         const first = await observe(assertions.some(assertion => assertion.animated));
@@ -118,6 +137,7 @@ export async function verifyHtml(input, signal) {
     isolated.webRequest.onBeforeRequest(null);
     isolated.webRequest.onErrorOccurred(null);
     isolated.webRequest.onCompleted(null);
+    isolated.webRequest.onHeadersReceived(null);
     await isolated.closeAllConnections();
     await isolated.clearStorageData();
   }
@@ -125,8 +145,8 @@ export async function verifyHtml(input, signal) {
   const reasons = [...errors, ...failed, ...blocked, ...missing];
   const pagePassed = !reasons.length;
   if (assertionResults.length !== assertions.length) reasons.push("Browser assertion observations were incomplete");
-  for (const assertion of assertionResults) if (!assertion.passed) reasons.push(`${assertion.assertion.assertion} (${assertion.assertion.selector}): ${assertion.detail}`);
-  return { passed: !reasons.length, pagePassed, errors: reasons, selectors: selectorResults, assertions: assertionResults, blockedRequests, externalRequests: [...external] };
+  for (const assertion of assertionResults) if (!assertion.passed) reasons.push(`${assertion.assertion.assertion}${assertion.assertion.selector ? ` (${assertion.assertion.selector})` : ""}: ${assertion.detail}`);
+  return { passed: !reasons.length, pagePassed, errors: reasons, coverage: served ? "served-url" : "file-preview", target: displayUrl(target, root), selectors: selectorResults, assertions: assertionResults, blockedRequests, externalRequests: [...external] };
 }
 
 export function installHtmlVerifier() { globalThis.__sparkChatVerifyHtml = verifyHtml; }

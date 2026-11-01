@@ -260,12 +260,16 @@ export type SemanticReview = {
   detail: string; inputHash: string; ms: number; usage: { input_tokens: number; output_tokens: number } | null;
 };
 export type AcceptanceCheck = { kind: "command" | "file_exists" | "file_contains" | "source_url" | "browser"; target: string; expected?: string; description: string;
-  assertion?: "visible" | "images_loaded" | "webgl_rendered"; selector?: string; minCount?: number; animated?: boolean };
+  assertion?: "visible" | "images_loaded" | "webgl_rendered" | "flow"; selector?: string; minCount?: number; animated?: boolean;
+  steps?: import("./browserAcceptance").BrowserFlowStep[] };
 export type TaskContract = { objective: string; scope: string[]; constraints: string[]; acceptance: string[]; checks: AcceptanceCheck[]; decisions: string[]; risks: string[]; proposedBy: "agent"; runId: string };
 export type CheckResult = { check: AcceptanceCheck; passed: boolean; detail: string; evidence: unknown };
 export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number; contractHash?: string; artifacts?: { path: string; sha256: string; bytes: number }[];
+  removedArtifacts?: import("./artifactRegistry").ArtifactRemoval[];
   projectChecks?: { notes: string[]; configFiles: { path: string; sha256: string; bytes: number; missing?: true }[] } };
 export type RunReceipt = {
+  /** Current task-wide history added on download; does not replace this run's saved evidence. */
+  taskHistory?: import("./taskReport").TaskReport | null;
   jevUsage?: import("./jevUsageTypes").JevUsageSummary;
   /** An explicit workflow exemption, not a successful semantic judgment or a test result. */
   jevReview?: { applicability: "not_applicable"; reason: "coding_orchestration" | "screen_evidence" };

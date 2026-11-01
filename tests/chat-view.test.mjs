@@ -229,21 +229,23 @@ test("transport loss preserves task activity until a server snapshot resolves it
   assert.equal(opened.stopping, true, "Reload observes durable cancellation without a renderer-local veto");
 });
 
-test("task panel starts on Team, binds the server id without stealing tabs, and retains independent previews", () => {
+test("task panel starts closed, caches independent previews, and preserves an explicitly opened tab", () => {
   let state = started();
-  assert.equal(state.panel.open, true); assert.equal(state.panel.tab, 'team'); assert.equal(state.panel.pending, true);
-  state = reduce(state, { type: 'panelTab', tab: 'code' });
-  state = stream(state, { type: 'run', run: run('panel-1', 'running') });
-  assert.equal(state.panel.tab, 'code'); assert.equal(state.panel.runId, 'panel-1');
+  assert.equal(state.panel.open, false); assert.equal(state.panel.tab, 'team'); assert.equal(state.panel.pending, true);
   const code = { kind: 'snippet', content: 'hello', language: 'text' }, browser = { kind: 'browser', runId: 'child', conversationId: 'child-chat' };
   state = reduce(state, { type: 'previewShown', target: code }, { type: 'previewShown', target: browser });
+  assert.equal(state.panel.open, false, 'Automatic code and browser previews do not interrupt the chat.');
+  assert.equal(state.panel.tab, 'team'); assert.equal(state.panel.code, code); assert.equal(state.panel.browser, browser);
+  state = reduce(state, { type: 'panelTab', tab: 'code' });
+  state = stream(state, { type: 'run', run: run('panel-1', 'running') });
+  assert.equal(state.panel.open, true); assert.equal(state.panel.runId, 'panel-1');
   assert.equal(state.panel.tab, 'code'); assert.equal(state.panel.code, code); assert.equal(state.panel.browser, browser);
   state = reduce(state, { type: 'panelTab', tab: 'browser' }, { type: 'previewShown', target: { ...code, content: 'changed' } });
   assert.equal(state.panel.tab, 'browser'); assert.equal(state.panel.code.content, 'changed');
   assert.equal(reduce(state, { type: 'detach' }), EMPTY_CHAT_VIEW);
 });
 
-test("closing before the run id arrives stays closed through child previews and completion; a new task reopens Team", () => {
+test("closing before the run id arrives stays closed through child previews, completion and Continue", () => {
   let state = reduce(started(), { type: 'previewClosed' });
   state = stream(state, { type: 'run', run: run('panel-2', 'running') });
   state = reduce(state, { type: 'previewShown', target: { kind: 'browser', runId: 'child', conversationId: 'child-chat' } });
@@ -251,16 +253,20 @@ test("closing before the run id arrives stays closed through child previews and 
   state = stream(state, { type: 'run', run: run('panel-2', 'completed') });
   assert.equal(state.panel.open, false);
   state = reduce(state, { type: 'runStarted', resume: true });
-  assert.equal(state.panel.open, true); assert.equal(state.panel.tab, 'team'); assert.equal(state.panel.browser, null);
+  assert.equal(state.panel.open, false); assert.equal(state.panel.tab, 'team'); assert.equal(state.panel.browser, null);
+  state = stream(state, { type: 'run', run: run('panel-continued', 'running') });
+  assert.equal(state.panel.open, false); assert.equal(state.panel.runId, 'panel-continued');
 });
 
-test("observing a new run opens Team once, but preserves an unsaved editor", () => {
+test("observing or recovering a running chat keeps panels closed, but preserves an explicitly opened unsaved editor", () => {
   let state = reduce(EMPTY_CHAT_VIEW, { type: 'opened', snapshot: snapshot([run('live', 'running')]), turns: [] });
-  assert.equal(state.panel.open, true); assert.equal(state.panel.runId, 'live');
-  state = reduce(state, { type: 'previewClosed' }, { type: 'polled', snapshot: snapshot([run('live', 'running')]), turns: [] });
+  assert.equal(state.panel.open, false); assert.equal(state.panel.runId, 'live');
+  state = reduce(state, { type: 'recovered', snapshot: snapshot([run('live', 'running')]), turns: null },
+    { type: 'polled', snapshot: snapshot([run('live', 'running')]), turns: [] });
   assert.equal(state.panel.open, false);
   const file = { kind: 'file', root: '/workspace', path: 'test.txt' };
   state = reduce(state, { type: 'reviewOpened', target: file }, { type: 'editorLock', locked: true }, { type: 'polled', snapshot: snapshot([run('new-live', 'running')]), turns: [] });
+  assert.equal(state.panel.open, true); assert.equal(state.panel.locked, true);
   assert.equal(state.panel.tab, 'code'); assert.equal(state.panel.code, file); assert.equal(state.panel.runId, 'new-live');
 });
 
@@ -270,5 +276,19 @@ test('a closed task panel caches changed files without reopening and resuming it
   let state = reduce(started(), { type: 'previewShown', target: first }, { type: 'previewClosed' }, { type: 'previewShown', target: second });
   assert.equal(state.panel.open, false); assert.equal(state.panel.code, second); assert.equal(state.reviewTarget, null);
   state = reduce(state, { type: 'panelTab', tab: 'code' });
-  assert.equal(state.closedPreviewRunId, null); assert.equal(state.panel.code, second);
+  assert.equal(state.panel.open, true); assert.equal(state.closedPreviewRunId, null); assert.equal(state.panel.code, second);
+});
+
+test('explicit artifact and browser opens reveal cached content without automatic previews stealing focus', () => {
+  const file = { kind: 'file', root: '/workspace', path: 'index.html', runId: 'r1' };
+  const browser = { kind: 'browser', runId: 'r1', conversationId: 'c1' };
+  let state = reduce(started(), { type: 'previewShown', target: file }, { type: 'previewShown', target: browser });
+  assert.equal(state.panel.open, false);
+  state = reduce(state, { type: 'reviewOpened', target: file });
+  assert.equal(state.panel.open, true); assert.equal(state.panel.tab, 'code'); assert.equal(state.panel.code, file);
+  state = reduce(state, { type: 'previewShown', target: { ...browser, path: 'latest.png' } });
+  assert.equal(state.panel.tab, 'code'); assert.equal(state.panel.code, file);
+  state = reduce(state, { type: 'previewClosed' }, { type: 'reviewOpened', target: browser });
+  assert.equal(state.panel.open, true); assert.equal(state.panel.tab, 'browser'); assert.equal(state.panel.browser, browser);
+  assert.equal(state.panel.code, file, 'Explicitly opening Browser does not discard the available artifact.');
 });

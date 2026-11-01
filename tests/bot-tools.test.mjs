@@ -45,7 +45,7 @@ test("a bot's allow-list narrows the catalog it sees, a bot that cannot hand off
   assert.ok(!names(availableTools({ ...research, teammates: [] })).includes("handoff_to_bot"), "no teammates, no transfer tool");
   assert.ok(names(availableTools({ tools: undefined, handoffs: true, teammates: ["coder"] })).includes("write_file"), "an absent list means every tool");
   const worker = asWorker(() => names(availableTools({ tools: toolsInGroups(["research", "editing"]), handoffs: true, teammates: [] })));
-  assert.deepEqual(worker, ["web_search", "x_search", "fetch_page", "obs_recall"], "worker policy intersects the bot's list");
+  assert.deepEqual(worker, ["team_message", "web_search", "x_search", "fetch_page", "obs_recall"], "worker protocol adds only communication with its assigned coordinator; data tools still intersect the bot's list");
   const bytes = list => Buffer.byteLength(JSON.stringify(list));
   assert.ok(bytes(availableTools(research)) < bytes(availableTools()) * 0.6, "a research bot sends well under two thirds of the catalog");
 });

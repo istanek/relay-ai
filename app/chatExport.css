@@ -1,0 +1,10 @@
+.sp-chat-export-dialog { box-sizing: border-box; width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow-y: auto; padding: 22px; background: var(--sp-surface); color: var(--sp-ink); border: 1px solid var(--sp-line-strong); border-radius: 16px; box-shadow: var(--sp-lift); }
+.sp-chat-export-dialog::backdrop { background: rgb(0 0 0 / .45); }
+.sp-chat-export-dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.sp-chat-export-dialog h2 { margin: 0; font-size: 19px; }
+.sp-chat-export-dialog p, .sp-chat-export-dialog small { white-space: normal; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; }
+.sp-chat-export-dialog p { margin: 16px 0; }
+.sp-chat-export-dialog > header button { flex: 0 0 auto; padding: 4px 10px; font-size: 22px; }
+.sp-chat-export-dialog .sp-chat-download { color: var(--sp-ink); border-color: var(--sp-accent); }
+.sp-chat-export-vault { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--sp-line); }
+.sp-chat-export-vault > small { color: var(--sp-muted); }

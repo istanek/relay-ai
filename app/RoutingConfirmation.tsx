@@ -30,10 +30,10 @@ export default function RoutingConfirmation({ proposal, onDecide }: {
       <button type="button" className={styles.close} aria-label="Cancel transfer" onClick={() => onDecide("cancel")}>
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
       </button></header>
-    <p id="routing-confirmation-description">{proposal.reviewer ? `${proposal.target.bot.name} writes the code. ${proposal.reviewer.bot.name} reviews it.` : "Jev recommends this teammate for your request."}</p>
-    <div className={styles.options}>{participant(proposal.current, "Current bot")}{participant(proposal.target, proposal.reviewer ? "Suggested coder" : "Suggested bot")}</div>
-    {proposal.reviewer && <div className={styles.reviewer}>{participant(proposal.reviewer, "Code review")}</div>}
+    <p id="routing-confirmation-description">{proposal.reviewer ? `${proposal.reviewer.bot.name} coordinates the task and reviews the result. ${proposal.target.bot.name} implements it. The chat opens under ${proposal.target.bot.name}.` : "This teammate is suggested for your request."}</p>
+    <div className={styles.options}>{participant(proposal.current, "Current bot")}{participant(proposal.target, proposal.reviewer ? "Implementation" : "Suggested bot")}</div>
+    {proposal.reviewer && <div className={styles.reviewer}>{participant(proposal.reviewer, "Coordinator and review")}</div>}
     <footer><button type="button" onClick={() => onDecide("stay")}>Stay with {proposal.current.bot.name}</button>
-      <button type="button" className={styles.transfer} onClick={() => onDecide("transfer")}>Transfer to {proposal.target.bot.name}</button></footer>
+      <button type="button" className={styles.transfer} onClick={() => onDecide("transfer")}>{proposal.reviewer ? `Use ${proposal.reviewer.bot.name} + ${proposal.target.bot.name}` : `Transfer to ${proposal.target.bot.name}`}</button></footer>
   </dialog>;
 }

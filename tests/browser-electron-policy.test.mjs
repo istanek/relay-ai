@@ -152,12 +152,14 @@ test("verify_task states every reason a page failed and the CDN origins a passin
   try {
     const [passing] = await independentArtifactChecks(["page.html"], root);
     assert.equal(passing.passed, true);
-    assert.match(passing.detail, /isolated browser loaded without JavaScript errors; loaded 3 external resources from https:\/\/cdn\.jsdelivr\.net, https:\/\/fonts\.gstatic\.com$/);
+    assert.match(passing.detail, /isolated file preview loaded without JavaScript errors; loaded 3 external resources from https:\/\/cdn\.jsdelivr\.net, https:\/\/fonts\.gstatic\.com$/);
+    assert.equal(passing.evidence.coverage, "file-preview");
+    assert.match(passing.evidence.limit, /does not check HTTP server routes/);
     const [offline] = await independentArtifactChecks(["page.html"], root);
     assert.equal(offline.passed, false);
-    assert.match(offline.detail, /; browser check failed: failed to load https:\/\/cdn\.jsdelivr\.net\/npm\/three\/build\/three\.module\.js \(net::ERR_NAME_NOT_RESOLVED\)$/);
+    assert.match(offline.detail, /; file preview check failed: failed to load https:\/\/cdn\.jsdelivr\.net\/npm\/three\/build\/three\.module\.js \(net::ERR_NAME_NOT_RESOLVED\)$/);
     const [counted] = await independentArtifactChecks(["page.html"], root);
-    assert.match(counted.detail, /; browser check failed: 2 blocked request\(s\)$/);
+    assert.match(counted.detail, /; file preview check failed: 2 blocked request\(s\)$/);
   } finally { delete globalThis.__sparkChatVerifyHtml; }
 });
 

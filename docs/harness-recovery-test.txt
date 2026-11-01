@@ -1,0 +1,39 @@
+TEST OBNOVY TÝMU A FUNKČNÍCH BROWSER KONTROL
+
+Použij nové sestavení z větve codex/agent-communication, nový chat a prázdnou pracovní složku. Modely nastav v profilech botů; na Macu mohou být všechny cloudové. Toto je nová testovací varianta, nesrovnávej její čas přímo se starším promptem agent-communication-test-prompt.txt.
+
+Aktualizace 1. listopadu 2026: každý samostatný scénář musí mít jinou, dosud neexistující složku. Dokončený běh a samostatný Stop/Continue test nesmějí sdílet hotové soubory. Pro nový test zastavení změň v anglickém zadání níže harness-recovery-flow-test na harness-recovery-stop-test-v4 (nebo další nepoužitý název). Potom už během Continue složku neměň.
+
+Zadání pro běžný dokončený běh:
+
+Build a small task-board app in harness-recovery-flow-test. Spark must remain the coordinator, Mia implements, Einstein checks the state/count rules, Picaso proposes the layout, and Fixer reviews the result if available. Use the real coding-worker and consultation tools; do not invent teammates or their contributions. If a required role or tool is unavailable, report that limitation.
+
+The board starts empty. Use #task-name for the text input, #add-task for the add button, .task for each visible task row, and #total for the exact text "Tasks: N". Persist tasks in localStorage. Provide an All/Done filter and a way to mark a task done. Use a minimal local server at http://127.0.0.1:4173/; if that port is occupied, report the blocker without terminating another process or silently changing the acceptance URL. Keep the server running until the coordinator has verified it.
+
+Start the server through run_command with background: true and a foreground server command. Do not use nohup, an appended &, daemonization or detached child processes. The harness must own the server so Stop and task completion can clean it up. If the port is occupied, send a concise blocker to Spark via team_message and return; do not spend further turns trying to take over another server.
+
+Before implementation, establish the fixed contract, including real file/project checks and a browser flow against that exact URL. The persistence flow must have exactly these 8 steps: expect_count .task = 0; fill #task-name with "Persistence check"; click #add-task; expect_text #total = "Tasks: 1"; reload; expect_count .task = 1; expect_text #total = "Tasks: 1"; expect_text .task = "Persistence check".
+
+Render task rows as direct children of #task-list and give every row a button.done-toggle. Use #filter-done and #filter-all for the filter buttons. The separate filtering flow must have exactly these 12 steps: expect_count .task = 0; fill #task-name with "Alpha"; click #add-task; fill #task-name with "Beta"; click #add-task; click #task-list > .task:first-child .done-toggle; click #filter-done; expect_count .task = 1; expect_text #total = "Tasks: 2"; expect_text .task = "Alpha"; click #filter-all; expect_count .task = 2. Use an accessible label and a decorative icon for the toggle so the row's visible text remains its task name. Every step except expect_count must target exactly one visible element. In particular, do not freeze a click on .task .done-toggle when two rows will exist.
+
+Each flow starts with fresh storage supplied by the verifier; do not create reset pages or clear another browser session's storage. Do not replace these checks with static HTML matching or mere element visibility. If an already frozen check is ambiguous or conflicts with the requirement, report that blocker to Spark. Do not hide valid controls, alter frozen checks or keep retrying the same failure to manufacture a pass.
+
+Einstein should use team_message to ask Spark whether the total counts all tasks or only the filtered rows. Spark should answer: total counts all tasks. Einstein should report this rule as a finding, and Mia should implement it. Fixer should distinguish reading code from executing checks. Preserve any failed checks and unsuccessful attempts in the report; do not change the original criteria to make the task pass.
+
+Finish with the artifact links, actual verification results, each agent's recorded contribution, any missing evidence, and the remaining blockers. Never describe a queued message, generated reply or completed worker as independent proof that the application works.
+
+Co ověřit:
+- Team ukáže skutečné role, otázku, odpověď a zvlášť její převzetí workerem.
+- Výsledky verify_task obsahují flow a jednotlivé provedené kroky; stará data z jiného scénáře nezpůsobí falešné splnění.
+- „Neověřeno“ nebo neúspěšná kontrola nesmí být prezentována jako dokončený výsledek.
+- Samostatně posuď dodržení zadání: vytvoření zakázané resetovací stránky je porušení i tehdy, když ji worker později odstraní a funkční testy projdou. Chybějící nebo nedoručená otázka/odpověď není úspěšný test komunikace.
+- Stáhni run report pro porovnání modelů a obou platforem.
+
+Samostatný test Continue/restartu:
+Spusť tentýž prompt v další prázdné složce. Pro ověření úklidu serveru použij Stop až po zaznamenaném spuštění spravovaného serveru na portu 4173 a potvrzení, že vrací aplikaci, zatímco úkol stále běží. Počkej na úplné zastavení a ověř ukončení jeho procesu. Pokud jsi zastavil před spuštěním serveru, uveď to jako neotestovanou část, ne jako úspěšný úklid. Nezastavuj žádný nesouvisející proces jen kvůli uvolnění portu.
+
+Potom ve stejném chatu klikni jednou na Continue task; neposílej znovu celý prompt. Zkontroluj zachování task ID, původních kritérií a sdíleného rozpočtu; nový pokus má nové run ID. Staré otázky se nesmějí znovu odeslat a už hotové výstupy se nemají bezdůvodně vyrábět znovu. K ověření rozpracovaných souborů zaznamenej, které soubory vytvořil tento úkol před Stop, nikoli předchozí nezávislý test. Nejistá operace může vyžadovat kontrolu před pokračováním — to není chyba, kterou má automatika obejít. Spectre má její nejistotu dál ukazovat.
+
+V samostatné variantě s dalším novým názvem složky aplikaci během práce ukonči a znovu otevři. Restart není totéž co Stop/Continue. Zopakuj relevantní scénáře na Windows a zaznamenej přesnou verzi aplikace, modely a skutečně provedené části testu.
+
+Kompakce není zaručena tímto krátkým zadáním. Její deterministický test je v tests/team-recovery.test.mjs; skutečnou kvalitu dlouhého běhu ověř samostatnou delší úlohou a uveď model i velikost kontextu.

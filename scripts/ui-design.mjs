@@ -13,6 +13,11 @@ const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorksp
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 const errors = [], usedPorts = new Set();
 let app, server, page, url, modelAvailable = true;
+async function receiptDetails(open = true) {
+  const receipt = page.locator(".sp-receipt").last();
+  await receipt.waitFor();
+  if ((await receipt.getAttribute("open") !== null) !== open) await receipt.locator(":scope > summary").click();
+}
 const provider = await fakeProvider((body, response, _count, request) => {
   if (request.method === "GET") return response.end(JSON.stringify({ data: ["qwen3.6:27b", ...(modelAvailable ? ["xai/xai/grok-4.6"] : [])].map(id => ({ id })) }));
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Session test" }, finish_reason: "stop" }] }));
@@ -92,37 +97,40 @@ try {
     data.messages.find(message => message.role === "assistant").toolCalls = [{ id: "review-fixture", name: "review_answer", state: step, detail: reason }];
     await route.fulfill({ json: data });
   });
-  const row = page.locator('[data-conversation-id="' + chat.id + '"] .sp-rail-item'), badge = page.locator(".sp-receipt > summary .sp-review-note");
-  await row.click(); await badge.filter({ hasText: "Jev: not verified" }).waitFor();
-  // An abstention is no warning: the badge, with Jev's reason as its tooltip, is the only marker, and a completed run has no Continue.
+  const row = page.locator('[data-conversation-id="' + chat.id + '"] .sp-rail-item'), badge = page.locator(".sp-receipt .sp-review-note");
+  await row.click(); await badge.filter({ hasText: "Jev: not verified" }).waitFor({ state: "attached" });
+  // An abstention is no warning: its badge and reason stay in Details, and a completed run has no Continue.
+  assert.equal(await page.locator(".sp-receipt > summary").innerText(), "Details");
+  assert.equal(await badge.isVisible(), false);
   assert.deepEqual([await badge.getAttribute("data-tone"), await page.locator(".sp-receipt .sp-review-reason").textContent()], ["unverified", "No clear judgment on: Addresses your request. This is not a confirmed error or a verification pass."]);
   assert.deepEqual([await page.locator(".sp-run-outcome").count(), await page.locator(".sp-run-result .sp-continue").count()], [0, 0]);
   fixture = "leaning"; await row.click(); await page.locator('.sp-run-outcome[data-tone="warning"]').waitFor();
   assert.equal(await page.locator(".sp-run-outcome").count(), 1);
   await page.locator(".sp-run-outcome").getByText(leanReason, { exact: false }).waitFor();
-  assert.deepEqual([await badge.innerText(), await badge.getAttribute("data-tone"), await page.locator(".sp-receipt .sp-review-reason").textContent()], ["Jev: possible concern", "warning", "Leans toward a problem: Addresses your request (leaning Flagged). Check the answer before relying on it."]);
+  assert.deepEqual([(await badge.textContent()).trim(), await badge.getAttribute("data-tone"), await page.locator(".sp-receipt .sp-review-reason").textContent()], ["Jev: possible concern", "warning", "Leans toward a problem: Addresses your request (leaning Flagged). Check the answer before relying on it."]);
   assert.equal(await page.getByText("Failed", { exact: true }).count(), 0);
   assert.equal(await page.locator(".sp-receipt[open]").count(), 0);
   assert.equal(await page.locator(".sp-page-title").evaluate(node => getComputedStyle(node).fontSize), "12px");
   await shot("design-light.png");
-  await page.getByRole("button", { name: "View details" }).click();
-  // The Jev step gives the run's reason; Run details does not repeat it as an error line.
+  await receiptDetails();
+  // The Jev step gives the run's reason; Details does not repeat it as an error line.
   const reviewStep = page.locator(".sp-run-steps li").filter({ hasText: "Reviewing the answer with Jev" });
   assert.deepEqual([await reviewStep.getAttribute("data-state"), (await reviewStep.locator("small").first().textContent()).trim()], ["warning", leanReason]);
   assert.equal(await page.locator(".sp-run-error-detail").count(), 0);
   // This fixture's review leans toward a problem, so continuationBrief has something to hand the next run and the
   // button says so (lib/reviewPresentation.ts). "Continue task" is the label when there is no brief to carry.
   await page.getByRole("button", { name: "Continue and address the review", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Hide details" }).click();
+  await receiptDetails(false);
   fixture = "failed"; await row.click(); await page.locator('.sp-run-outcome[data-tone="error"]').waitFor();
   assert.equal(await page.locator(".sp-run-outcome").count(), 1);
   assert.equal(await page.locator(".sp-error").count(), 0);
-  // A real run error, unlike Jev's reason, is spelled out in Run details: once, under the banner's general message.
-  await page.getByRole("button", { name: "View details" }).click();
+  // A real run error, unlike Jev's reason, is spelled out in Details: once, under the banner's general message.
+  assert.equal(await page.locator(".sp-receipt[open]").count(), 0);
+  await receiptDetails();
   const runError = page.locator(".sp-receipt[open] .sp-run-error-detail");
   await runError.waitFor();
   assert.deepEqual([await runError.count(), (await runError.textContent()).trim(), await page.getByText("Technical detail: Test provider disconnected.", { exact: true }).count()], [1, "Technical detail: Test provider disconnected.", 1]);
-  await page.getByRole("button", { name: "Hide details" }).click();
+  await receiptDetails(false);
   fixture = "leaning"; await row.click(); await page.locator('.sp-run-outcome[data-tone="warning"]').waitFor();
 
   assert.equal(await page.locator(".sp-connected, .sp-tools").count(), 0);
@@ -184,7 +192,7 @@ try {
   assert.ok(await settings.locator(".sp-settings-card").evaluate(node => node.scrollWidth <= node.clientWidth));
   await shot("design-narrow.png");
   assert.deepEqual(errors, []);
-  console.log("Design: light/dark/system appearance, persisted pins per connection, collapsed settings with retained edits, hidden capability strip, outcome hierarchy (a Jev abstention only a badge with its tooltip, a lean one warning banner, a failure one error banner with its run error in Run details), draft preservation and narrow layout passed. App-only screenshots saved.");
+  console.log("Design: light/dark/system appearance, persisted pins per connection, collapsed settings with retained edits, hidden capability strip, quiet Details with retained Jev badges/reasons, a lean warning and a failure error visible while Details is closed, draft preservation and narrow layout passed. App-only screenshots saved.");
 } catch (error) {
   console.error({ error: String(error), errors }); throw error;
 } finally {

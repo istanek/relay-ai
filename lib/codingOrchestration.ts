@@ -1,6 +1,8 @@
 import { addMessage, createConversation, db, finishRun, getAgentState, getRun, listMessages, saveContract, saveVerification } from "./db";
 import { beginRun, stopRun } from "./runs";
+import { stopAdoptedBackgroundCommands } from "./backgroundCommands";
 import { asCodingWorker, isWorker } from "./workerPolicy";
+import { withCoordinatorCommunication } from "./agentCommunicationRuntime";
 import { getBot } from "./bots";
 import { resolveEndpoint } from "./provider";
 import { localModelChanging } from "./localModels";
@@ -23,7 +25,10 @@ import { invalidCheckerReason } from "./verificationFailure";
 import { codingParentReviewReserve } from "./codingReviewBudget";
 import { codingWorkerEvidence } from "./codingWorkerEvidence";
 import { codingContractRequirement } from "./codingContract";
+import { isBrowserUrl } from "./browserAcceptance";
 import { harnessSettings } from "./harnessSettings";
+import { assertLocalModelReady } from "./localModelReadiness";
+import { artifactRemovals, assertArtifactRemovals, missingArtifactRemovalHint } from "./artifactRegistry";
 
 /** One synchronous reservation and an awaited child: the parent never executes tools alongside its writer. */
 export async function dispatchCodingWorker(input: { title: string; prompt: string }, context: ToolContext) {
@@ -39,7 +44,8 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   if (checkerFailure) throw new Error(`The saved checker could not run: ${checkerFailure}. No worker was started. Report this verification blocker; do not manufacture a replacement command or wrapper to turn it into a pass.`);
   const invalidCheck = (await acceptanceCommandSyntax(contract.checks, context.signal, parent.workspace))[0];
   if (invalidCheck) throw new Error(`The saved acceptance command in check ${invalidCheck.checkIndex + 1} is invalid: ${invalidCheck.message}. No worker was started. Do not create a replacement executable just to satisfy a placeholder check. If the contract is frozen, report the blocker and start a new task with an executable check.`);
-  if (!contract.checks.some(check => ["file_exists", "file_contains", "browser"].includes(check.kind) && check.target.trim()) && !codingArtifactPaths(parent.id).length) {
+  if (!contract.checks.some(check => ["file_exists", "file_contains", "browser"].includes(check.kind) && check.target.trim()
+    && !(check.kind === "browser" && isBrowserUrl(check.target))) && !codingArtifactPaths(parent.id).length) {
     const frozen = taskContext(parent.id)?.actionsStarted;
     throw new Error(frozen
       ? "This coding task has no expected output file check or recorded worker artifact, and its acceptance criteria are already frozen. No worker was started. Start a new task with explicit file_exists/file_contains targets to establish reviewable scope."
@@ -57,6 +63,10 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   if (localModelChanging(endpoint.baseUrl)) throw new Error("The coding worker's model is still loading.");
   assertGoogleConversationAccess(context.conversationId, config.orchestratorBotId);
   assertGoogleConversationAccess(context.conversationId, worker.id);
+  await assertLocalModelReady(endpoint, config.model, context.signal, worker.name);
+  if (JSON.stringify(getBot(config.workerBotId)) !== JSON.stringify(config.worker) || codingConnectionHash(resolveEndpoint(config.endpoint)) !== config.connectionHash) throw new Error("The pinned worker or connection changed during readiness checks. No worker was started.");
+  await stopAdoptedBackgroundCommands(parent.id);
+  context.signal.throwIfAborted();
   if (!releaseWorkspaceWriter(parent.id)) throw new Error("The parent's earlier operation is still running or has an unknown outcome. Inspect it before starting a coding worker.");
   let entry: ReturnType<typeof beginRun> | undefined;
   try {
@@ -85,7 +95,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   try {
     // Loaded only after the loop/catalog have initialized; completion also imports the evidence gate below.
     const { executeRun } = await import("./execution");
-    const result = await asCodingWorker(() => executeRun(child, event => {
+    const result = await withCoordinatorCommunication(context, () => asCodingWorker(() => executeRun(child, event => {
       if (event.type === "code_preview") context.emit?.(event);
       if (event.type === "browser_view" && event.runId === child.run.id && event.conversationId === child.run.conversation_id) {
         context.emit?.({ type: "browser_view", conversationId: child.run.conversation_id, runId: child.run.id,
@@ -94,7 +104,8 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
     // The normal configured/Auto attempt limit still applies in executeRun. Do not
     // impose a hidden 12-round ceiling on interactive UI tests; reserve the parent's
     // source review and closing requests within the original shared task allowance.
-    }, { maxRounds: remainingRequests === null ? undefined : remainingRequests - parentReserve - 1, modelReasoning: context.modelReasoning }));
+    }, { maxRounds: remainingRequests === null ? undefined : remainingRequests - parentReserve - 1, modelReasoning: context.modelReasoning,
+      backgroundParent: { runId: parent.id, signal: context.signal! } })));
     context.signal.throwIfAborted();
     if (result.run.status === "stopped") { stopRun(parent.id); context.signal.throwIfAborted(); }
     const uncertain = operationsForRun(child.run.id).some(operation => ["executing", "outcome_unknown"].includes(operation.state));
@@ -107,11 +118,11 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
     catch (error) { evidenceError = error instanceof Error ? error.message : String(error); }
     context.emit?.({ type: "stage", id: child.run.id, label: input.title, icon: "draft", state: result.run.status === "completed" ? "done" : "warning", detail: `Worker ${result.run.status}; main bot must read artifacts and verify.` });
     return { result: { runId: child.run.id, conversationId: child.run.conversation_id, workerBotId: worker.id, status: result.run.status,
-      error: result.run.error, answer: result.answer.slice(0, 4000), truncated: result.answer.length > 4000, artifacts, evidenceError,
+      error: result.run.error, answer: result.answer.slice(0, 4000), truncated: result.answer.length > 4000, artifacts, evidenceError, removedArtifacts: artifactRemovals(parent.id),
       workerEvidence: codingWorkerEvidence(listMessages(child.run.conversation_id), child.run.id,
         getAgentState(child.run.conversation_id).verification, verificationIsCurrent(child.run.conversation_id, parent.workspace)),
       ...(config.repairPolicy === "budget" ? { repairPolicy: "orchestrator_decides_within_shared_budget", remainingRequests: taskContext(parent.id)?.roundsRemaining } : { remainingRepairs: config.maxRepairs - children.length }),
-      requiredNext: "Read current files yourself, inspect recorded workerEvidence, then run verify_task. Use the browser to cover gaps and check risky behavior; do not blindly repeat every worker step. Missing, excerpted or stale evidence is not proof. Verify before your final answer; worker completion is only a handback for your review." }, detail: `Coding worker returned ${result.run.status}; parent review and verification are required.` };
+      requiredNext: "Read current files yourself, inspect recorded workerEvidence, then run verify_task. Live worker background processes are owned by this coordinator during review; they stop before another repair worker or when this run ends. Use the browser to cover gaps and check risky behavior; do not blindly repeat every worker step. Missing, excerpted or stale evidence is not proof. Verify before your final answer; worker completion is only a handback for your review." }, detail: `Coding worker returned ${result.run.status}; parent review and verification are required.` };
   } catch (error) {
     if (getRun(child.run.id)?.status === "running") finishRun(child.run.id, context.signal.aborted ? "stopped" : "failed", String(error));
     throw error;
@@ -198,11 +209,13 @@ export function codingReviewState(runId: string, requireVerification = false): C
   if (!child.ended || child.status === "running") return gap("blocked", "The coding worker has not finished.");
   if (children.some(run => operationsForRun(run.id).some(op => ["executing", "outcome_unknown"].includes(op.state)))) return gap("blocked", "A coding worker operation has an unknown outcome and needs user review.");
   let paths: string[];
-  try { paths = uniqueArtifactPaths([...codingArtifactPaths(runId), ...(getAgentState(parent.conversation_id).contract?.checks ?? []).filter(check => ["file_exists", "file_contains", "browser"].includes(check.kind)).map(check => check.target)], parent.workspace); }
+  try { paths = uniqueArtifactPaths([...codingArtifactPaths(runId), ...(getAgentState(parent.conversation_id).contract?.checks ?? []).filter(check => ["file_exists", "file_contains", "browser"].includes(check.kind)
+    && !(check.kind === "browser" && isBrowserUrl(check.target))).map(check => check.target)], parent.workspace); }
   catch { return gap("blocked", "A resulting artifact path is outside the workspace or unavailable. Inspect the actual files before review."); }
   if (!paths.length) return gap("blocked", "No resulting artifact paths are recorded. Inspect and record the actual resulting files; worker prose alone is insufficient.");
   let current;
-  try { current = artifactManifest(paths, parent.workspace); } catch { return gap("blocked", "A resulting artifact is missing or unreadable. Inspect the actual files and report or repair the failure."); }
+  try { assertArtifactRemovals(artifactRemovals(runId), parent.workspace); current = artifactManifest(paths, parent.workspace); }
+  catch (error) { return gap("blocked", `A resulting artifact is missing, unreadable or contradicts recorded cleanup. ${String(error)}${missingArtifactRemovalHint(runId, parent.workspace, paths)}`); }
   const inspectedRows = listMessages(parent.conversation_id).filter(row => row.run_id === runId && row.state === "done" && row.created >= child.ended!);
   const reads = inspectedRows.filter(row => row.name === "read_file");
   const canonical = (path: string) => { const value = realpathSync(resolveInside(path, parent.workspace)); return process.platform === "win32" ? value.toLowerCase() : value; };

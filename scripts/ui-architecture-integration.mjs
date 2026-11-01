@@ -114,7 +114,7 @@ try {
   for(const item of evidence){
     await page.locator(`[data-conversation-id="${item.conversationId}"]`).getByRole('button').first().click();
     const site=page.getByRole('group',{name:'Website',exact:true});await site.getByRole('button',{name:`Open ${item.path} in default app`,exact:true}).waitFor();
-    await page.getByRole('button',{name:'Team',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Team details',exact:true}).waitFor();
     await site.getByRole('button',{name:`Review ${item.path}`,exact:true}).click();
     await page.locator('.sp-code-review').waitFor();
     const snapshot=await api(`/api/conversations/${item.conversationId}`),run=snapshot.runs.find(run=>run.id===item.runId),receipt=typeof run.receipt==='string'?JSON.parse(run.receipt):run.receipt;

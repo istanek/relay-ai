@@ -29,7 +29,8 @@ writeFileSync(launcher, `const {app}=require('electron');app.on('browser-window-
 let app;
 const errors = [], checks = [];
 try {
-  app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
+  // This disposable UI fixture must not access the user's macOS Keychain.
+  app = await _electron.launch({ executablePath: electronPath, args: [...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []), launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   const page = await appWindow(app); page.setDefaultTimeout(15000); page.on('pageerror', error => errors.push(error.message));
   const resize = (width, height) => app.evaluate(({ BrowserWindow }, size) => { const win = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http')); win.setMinimumSize(320, 500); win.setContentSize(size.width, size.height); }, { width, height });
   const capture = async name => { const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http')).webContents.capturePage()).toPNG().toString('base64')); writeFileSync(join(output, name + '.png'), Buffer.from(png, 'base64')); };
@@ -59,6 +60,9 @@ try {
       rootNode.bot = { id: 'spark', name: 'Spark', avatar: '♧', color: '#8bceb3' }; rootNode.role = 'Orchestrator'; rootNode.status = 'Coordinating';
       const worker = (id, name, role, status, state, avatar, color) => ({ ...rootNode, id, runId: id, bot: { id, name, avatar, color }, role, status, state, detail: id === 'mia' ? 'Connecting tasks, filters, and storage. Working from the shared design and storage guidance.' : 'Recorded activity for the layout fixture.', task: 'Build a simple task list app.' });
       data.title = 'Task list · build'; data.phase = 'work';
+      data.messages = [{ id: 'question-fixture', senderRunId: 'mia', recipientRunId: data.runId, kind: 'question',
+        body: 'Should tasks survive a browser reload?', reply: 'Yes. Verify saved tasks after reloading the actual page.',
+        status: 'Reply received', created: Date.now(), waiting: false }];
       data.nodes = [rootNode, worker('picaso', 'Picaso', 'UI design', 'Design shared', 'completed', '♧', '#d9b058'), worker('mia', 'Mia', 'Implementation', 'Building app', 'working', 'M', '#b49af9'), worker('einstein', 'Einstein', 'From another chat', 'Context retrieved', 'source', 'E', '#9b9ba6')];
       data.edges = [{ id: 'a', from: data.runId, to: 'picaso', kind: 'assignment', label: 'Assigned task' }, { id: 'b', from: data.runId, to: 'mia', kind: 'assignment', label: 'Assigned task' }, { id: 'c', from: 'picaso', to: 'mia', kind: 'context', label: 'Context retrieved' }, { id: 'd', from: 'einstein', to: 'mia', kind: 'context', label: 'Context retrieved' }];
       if (mode === 'retry') {
@@ -78,23 +82,35 @@ try {
   await input.fill('Create a file named panel-fixture.txt with a short greeting.');
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   const team = page.getByRole('tab', { name: 'Team', exact: true }), browser = page.getByRole('tab', { name: 'Browser' }), code = page.getByRole('tab', { name: 'Code & files' });
+  await page.getByRole('button', { name: 'Team details', exact: true }).waitFor();
+  assert.equal(await team.isVisible(), false, 'a new task preserves the quiet chat instead of opening a panel');
+  await page.getByRole('button', { name: 'Team details', exact: true }).click();
   await team.waitFor(); assert.equal(await team.getAttribute('aria-selected'), 'true');
-  await page.locator('.sp-team-node').first().waitFor(); assert.equal(await page.locator('.sp-team-node').count(), 1); checks.push('send opens Team with the real single owner');
+  await page.locator('.sp-team-node').first().waitFor(); assert.equal(await page.locator('.sp-team-node').count(), 1); checks.push('send keeps the quiet chat; explicit Team opens the real single owner');
   await browser.click(); await page.getByText('When the agent opens a browser, its live view will appear here.').waitFor();
   await browser.press('ArrowRight'); assert.equal(await code.getAttribute('aria-selected'), 'true'); await code.press('Home'); assert.equal(await team.getAttribute('aria-selected'), 'true'); checks.push('keyboard tab navigation');
   mode = 'team'; await page.locator('[data-agent-id="mia"]').waitFor();
-  await page.locator('[data-agent-id="mia"]').click(); await page.getByRole('region', { name: 'Selected agent details' }).getByText(/Connecting tasks/).waitFor();
+  await page.locator('[data-agent-id="mia"]').click();
+  assert.equal(await details.getByRole('button', { name: 'Expand details', exact: true }).getAttribute('aria-expanded'), 'false', 'selection preserves collapsed details');
+  await details.getByRole('button', { name: 'Expand details', exact: true }).click();
+  await details.getByText(/Connecting tasks/).waitFor();
+  const exchange = details.locator('.sp-team-messages details');
+  await exchange.getByText('Reply received', { exact: true }).click();
+  await exchange.getByText('Should tasks survive a browser reload?', { exact: true }).waitFor();
+  await exchange.getByText('Yes. Verify saved tasks after reloading the actual page.', { exact: true }).waitFor();
+  checks.push('selected agent shows the recorded question, reply and receipt state');
   assert.equal(await page.locator('.sp-team-connections > path').count(), 4);
   await capture('team-wide'); checks.push('synthetic collaboration map and selected context sources');
+  await exchange.getByText('Reply received', { exact: true }).click();
   await page.locator('[data-agent-id="picaso"]').click();
   mode = 'retry'; await details.getByText('Responding', { exact: true }).waitFor();
   assert.equal(await page.locator('.sp-team-node').count(), 4, 'limit recovery reuses the existing agent card');
   assert.equal(await page.locator('[data-agent-id="picaso-retry"]').count(), 0);
   assert.equal(await page.locator('[data-agent-id="picaso"]').getAttribute('aria-pressed'), 'true', 'selection survives recovery');
-  await details.getByText('Previous attempts (1)', { exact: true }).click();
+  await details.getByText('Previous work (1)', { exact: true }).click();
   await details.getByRole('button', { name: /Limit reached/ }).waitFor();
   await capture('team-retry'); checks.push('limit recovery replaces the original card and preserves selection and attempt history');
-  mode = 'team'; await details.getByText('Previous attempts (1)', { exact: true }).waitFor({ state: 'hidden' });
+  mode = 'team'; await details.getByText('Previous work (1)', { exact: true }).waitFor({ state: 'hidden' });
   await resize(1680, 900); mode = 'large'; await page.locator('[data-agent-id="mia-followup"]').waitFor();
   const overview = page.locator('.sp-team-overview');
   assert.ok(await overview.evaluate(node => node.scrollHeight > node.clientHeight), 'deep team map needs scrolling');
@@ -138,11 +154,13 @@ try {
   await team.click(); await page.locator('.sp-team-node').first().waitFor();
   await page.getByRole('button', { name: 'Close task panel', exact: true }).click(); await team.waitFor({ state: 'hidden' });
   await page.waitForTimeout(400); const before = polls; await page.waitForTimeout(2400); assert.equal(polls, before); checks.push('manual close stays closed and stops polling');
-  await page.getByRole('button', { name: 'Team', exact: true }).click(); await team.waitFor();
+  await page.getByRole('button', { name: 'Team details', exact: true }).click(); await team.waitFor();
   await page.getByRole('button', { name: 'Stop agent', exact: true }).click(); await page.locator('.sp-team-node .sp-team-status').filter({ hasText: 'Stopped' }).waitFor(); checks.push('real Stop stays available and updates graph');
   await code.click(); await page.getByRole('button', { name: 'Edit file', exact: true }).click(); await editor.fill('Saved fixture edit'); await page.getByRole('button', { name: 'Save file', exact: true }).click(); await editor.waitFor({ state: 'hidden' }); checks.push('file saves after the agent stops');
   await page.getByRole('button', { name: 'Close task panel', exact: true }).click();
-  await input.fill('Say hello again.'); await page.getByRole('button', { name: 'Send message', exact: true }).click(); await team.waitFor(); assert.equal(await team.getAttribute('aria-selected'), 'true'); checks.push('next task reopens Team');
+  await input.fill('Say hello again.'); await page.getByRole('button', { name: 'Send message', exact: true }).click();
+  await page.getByRole('button', { name: 'Stop agent', exact: true }).waitFor(); assert.equal(await team.isVisible(), false, 'next task does not reopen a closed panel');
+  await page.getByRole('button', { name: 'Team details', exact: true }).click(); await team.waitFor(); assert.equal(await team.getAttribute('aria-selected'), 'true'); checks.push('next task respects the closed panel until explicitly opened');
   await page.getByRole('button', { name: 'Stop agent', exact: true }).click();
   await capture('single-owner');
   assert.deepEqual(errors, []);
@@ -151,4 +169,12 @@ try {
 } catch (error) {
   if (app) { const page = await appWindow(app); writeFileSync(join(output, 'failure.txt'), await page.locator('body').innerText()); }
   throw error;
-} finally { if (app) await app.close(); await provider.close(); temp.cleanup(); }
+} finally {
+  if (app) {
+    // Let an in-flight polling fixture finish reading its response before Electron
+    // disposes the request context; otherwise cleanup can fail after every assertion passed.
+    for (const page of app.windows()) await page.unrouteAll({ behavior: 'wait' });
+    await app.close();
+  }
+  await provider.close(); temp.cleanup();
+}

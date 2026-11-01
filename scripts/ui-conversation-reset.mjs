@@ -134,10 +134,21 @@ try {
     await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name, exact: true }).click();
   } });
   const input = page.getByRole("textbox", { name: "Message", exact: true });
-  const open = async id => { await rail(id).click(); await page.getByText(`${id} reply`, { exact: true }).waitFor(); };
+  const answer = text => page.locator(".sp-turn > .sp-bot-response").getByText(text, { exact: true });
+  const open = async id => { await rail(id).click(); await answer(`${id} reply`).waitFor(); };
+  const openDetails = async () => {
+    const details = page.locator(".sp-receipt").last();
+    await details.waitFor();
+    if (!await details.evaluate(element => element.open)) await details.locator(":scope > summary").click();
+    return details.getByRole("region", { name: "Detailed task activity", exact: true });
+  };
+  const openFiles = async () => {
+    if (!await page.locator(".sp-task-panel").isVisible()) await page.getByRole("button", { name: "Team details", exact: true }).click();
+    await page.getByRole("tab", { name: "Code & files", exact: true }).click();
+  };
   const clean = async () => {
     await page.getByRole("heading", { name: "What shall we work on?", exact: true }).waitFor();
-    assert.equal(await page.locator(".sp-agent-plan,.sp-context-note,.sp-tool-activity,.sp-task-panel,.sp-code-review,.sp-turn").count(), 0, "Empty chat must not retain a plan, task, activity, review, or response");
+    assert.equal(await page.locator(".sp-agent-plan,.sp-detailed-activity,.sp-receipt,.sp-compact-activity,.sp-context-note,.sp-tool-activity,.sp-task-panel,.sp-code-review,.sp-turn").count(), 0, "Empty chat must not retain a plan, task, activity, review, or response");
     assert.equal(await page.getByRole("button", { name: "Stop agent", exact: true }).count(), 0);
     assert.equal(await page.getByRole("region", { name: "Approval required", exact: true }).count(), 0);
     assert.doesNotMatch(await page.locator(".sp-composer-meta").innerText(), /Context ≈/, "Context usage belongs only to the previous run");
@@ -151,15 +162,20 @@ try {
 
   // The user's report: delete a finished chat with one of four plan steps done.
   await open("partial");
-  assert.match(await page.locator(".sp-agent-plan").innerText(), /1\/4 complete/);
-  await page.getByRole("button", { name: "Team", exact: true }).waitFor();
+  assert.equal(await page.locator(".sp-detailed-activity").count(), 0, "A saved plan stays behind Details until requested.");
+  const partialActivity = await openDetails();
+  await partialActivity.getByRole("heading", { name: "Plan", exact: true }).waitFor();
+  assert.equal(await partialActivity.locator("li[data-status]").count(), 4);
+  assert.equal(await partialActivity.locator('li[data-status="completed"]').count(), 1);
+  assert.equal(await partialActivity.locator('li[data-status="pending"]').count(), 3);
+  await page.getByRole("button", { name: "Team details", exact: true }).waitFor();
   await capture("partial-plan-before-delete.png");
   await input.fill("Unsent draft belongs to partial");
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
   assert.equal(await input.inputValue(), "");
   await open("partial"); assert.equal(await input.inputValue(), "Unsent draft belongs to partial", "Navigating preserves that chat's draft");
   await bot("Mia").click(); await clean();
-  await bot("Elon").click(); await page.getByText("partial reply", { exact: true }).waitFor();
+  await bot("Elon").click(); await answer("partial reply").waitFor();
   holdList = true;
   await waitFor(() => pendingList, "A pre-delete sidebar response must be held");
   // A deleted chat waits ten seconds for Undo (lib/undoableDelete.ts); Delete now in its toast sends it at once.
@@ -177,7 +193,7 @@ try {
   // assertions, which measured 11 passes and 9 failures over twenty runs. The same two steps ten lines above
   // already do it correctly: clean() for Mia, wait for the content for Elon.
   await bot("Mia").click(); await clean();
-  await bot("Elon").click(); await page.getByText("other reply", { exact: true }).waitFor();
+  await bot("Elon").click(); await answer("other reply").waitFor();
   assert.equal(await rail("partial").count(), 0, "Switching bots must not bring the deleted chat back");
 
   // A stopped image action with an unknown outcome keeps its evidence until the user explicitly reviews it.
@@ -191,7 +207,7 @@ try {
   assert.ok(snapshots.has("stopped-image")); assert.deepEqual(reviewedRuns, []);
   await page.getByRole("button", { name: "Delete stopped-image task", exact: true }).click(); await deleteNow(); await recovery.waitFor();
   await recovery.getByRole("button", { name: "Open chat to inspect", exact: true }).click();
-  await recovery.waitFor({ state: "hidden" }); await page.getByText("stopped-image reply", { exact: true }).waitFor();
+  await recovery.waitFor({ state: "hidden" }); await answer("stopped-image reply").waitFor();
   await page.getByRole("button", { name: "Review and finish deleting", exact: true }).click(); await recovery.waitFor();
   await recovery.getByRole("button", { name: "I have reviewed it · release", exact: true }).click();
   await recovery.getByText(/record as reviewed, not confirmed/).waitFor();
@@ -206,8 +222,8 @@ try {
   await confirmation.getByRole("checkbox", { name: "Also forget what was learned here", exact: true }).check();
   await confirmation.getByRole("button", { name: "Delete and forget", exact: true }).click(); await deleteNow(); await recovery.waitFor();
   await recovery.getByRole("button", { name: "Open chat to inspect", exact: true }).click();
-  await recovery.waitFor({ state: "hidden" }); await page.getByText("forget-image reply", { exact: true }).waitFor();
-  await page.locator(".sp-receipt > summary").click();
+  await recovery.waitFor({ state: "hidden" }); await answer("forget-image reply").waitFor();
+  await openDetails();
   await page.getByRole("button", { name: "I have reviewed it · release", exact: true }).click();
   await page.getByText(/record as reviewed, not confirmed/).waitFor();
   await page.getByRole("button", { name: "Review and finish deleting", exact: true }).click();
@@ -227,8 +243,9 @@ try {
   await waitFor(() => pendingDelete, "DELETE must be waiting");
   await open("other"); await pendingDelete(); pendingDelete = null;
   await rail("delete-race").waitFor({ state: "hidden" });
-  assert.match(await page.locator(".sp-agent-plan").textContent(), /other: Read context/);
-  assert.equal(await page.getByText("other reply", { exact: true }).count(), 1, "A late delete must preserve the newly selected conversation");
+  const otherActivity = await openDetails();
+  assert.match(await otherActivity.textContent(), /other: Read context/);
+  assert.equal(await answer("other reply").count(), 1, "A late delete must preserve the newly selected conversation");
 
   // Opening a conversation also races with New chat and bot navigation.
   holdDetail = "slow"; await rail("slow").click();
@@ -256,9 +273,11 @@ try {
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     await page.waitForFunction(count => window.__resetStreams.length === count, index + 1);
     await emit(index, events);
-    await page.getByRole("tab", { name: "Code & files" }).click();
+    assert.equal(await page.locator(".sp-task-panel").count(), 0, "Streamed progress caches previews without opening the panel.");
+    await openFiles();
     await page.getByRole("complementary", { name: "Code review", exact: true }).waitFor();
-    await page.getByText("Task: Live task objective", { exact: true }).waitFor();
+    const liveActivity = await openDetails();
+    await liveActivity.getByText("Live task objective", { exact: true }).waitFor();
     assert.match(await page.locator(".sp-stream").innerText(), /Reading old task/);
     await emit(index, [imageEvent]);
     await page.waitForFunction(path => document.querySelector(".sp-image-preview img")?.getAttribute("alt") === path && document.querySelector(".sp-image-preview img").naturalWidth === 160, imagePath);
@@ -279,10 +298,12 @@ try {
   const finished = snapshots.get("other");
   finished.runs[0].receipt = JSON.stringify({ changes: [{ path: imagePath, operation: "generate_image", sha256: "fixture-sha" }], commands: [], sources: [], failures: [] });
   await bot("Elon").click(); await open("other");
+  assert.equal(await page.locator(".sp-task-panel").count(), 0, "Reopening a chat preserves the quiet view until files are requested.");
+  await openFiles();
   await page.waitForFunction(() => document.querySelector(".sp-image-preview img")?.naturalWidth === 160);
   assert.equal(artifactReads.at(-1).runId, "other-run");
   await page.getByRole("button", { name: "Close task panel", exact: true }).click();
-  assert.equal(await page.locator(".sp-code-review").count(), 0, "User can dismiss the automatic preview");
+  assert.equal(await page.locator(".sp-code-review").count(), 0, "User can dismiss the requested preview");
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
 
   // Defensive client check for an older server snapshot: the first run's
@@ -290,21 +311,24 @@ try {
   const later = { ...run("other", "running"), id: "other-later-run" };
   finished.runs.push(later); finished.codePreview = { ...imageEvent.preview, runId: "other-run" };
   await open("other"); await page.getByRole("button", { name: "Stop agent", exact: true }).waitFor();
+  await openFiles();
   assert.equal(await page.locator(".sp-code-review").count(), 0, "Stale preview run IDs must be ignored");
   const beforeLatest = artifactReads.length;
   finished.codePreview = { ...imageEvent.preview, runId: later.id };
   await open("other");
+  await openFiles();
   await page.waitForFunction(() => document.querySelector(".sp-image-preview img")?.naturalWidth === 160);
   assert.equal(artifactReads.at(-1).runId, later.id);
   assert.ok(artifactReads.slice(beforeLatest).every(read => read.runId === later.id), "Reopening a newer run must fetch only that run's artifact");
   later.status = "completed"; later.ended = Date.now();
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
   await open("other");
+  await openFiles();
   assert.equal(await page.locator(".sp-code-review").count(), 0, "A newer completed run without artifacts must not reopen the first run's image");
   await page.getByRole("button", { name: "New chat", exact: true }).click(); await clean();
   assert.deepEqual(stops, [], "Leaving a chat only detaches its observer; background work continues");
   assert.deepEqual(errors, []);
-  console.log("PASS: stopped-image deletion recovery, explicit review with both controls, retained Delete and forget, precise server errors, partial-plan delete, activity/reset, New chat, bot switch, per-chat drafts, stale sidebar/snapshot/stream guards, delayed DELETE, generated image auto-preview/reopen, Windows paths, and late image protection. Hidden Electron, mocked UI, no inference.");
+  console.log("PASS: stopped-image deletion recovery, explicit review with both controls, retained Delete and forget, precise server errors, partial-plan delete, activity/reset, New chat, bot switch, per-chat drafts, stale sidebar/snapshot/stream guards, delayed DELETE, requested generated-image preview/reopen, Windows paths, and late image protection. Hidden Electron, mocked UI, no inference.");
 } catch (error) {
   console.error(log.slice(-3000));
   if (app) { const page = await app.firstWindow(); console.error((await page.locator("body").innerText()).slice(-6000)); console.error(errors); }

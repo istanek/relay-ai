@@ -131,20 +131,26 @@ The main process installs:
 
 ```ts
 __sparkChatVerifyHtml(
-  input: { file: string; root: string; selectors?: string[]; timeoutMs?: number },
+  input: ({ file: string } | { url: string; blockedOrigins: string[] }) & {
+    root: string; selectors?: string[]; timeoutMs?: number;
+    assertions?: { assertion: "visible" | "images_loaded" | "webgl_rendered";
+      selector: string; minCount?: number; animated?: boolean }[];
+  },
   signal?: AbortSignal,
 ): Promise<{
   passed: boolean;
   errors: string[];
+  coverage: "file-preview" | "served-url";
   selectors: { selector: string; found: boolean; error?: string }[];
   blockedRequests: number;
   externalRequests: string[];
 }>
 ```
 
-It resolves a regular HTML file under a canonical allowed root (maximum 2 MiB),
-creates a fresh sandboxed, hidden BrowserWindow and session, and grants neither
-app authentication nor native/permission/storage access. The request rule lives
+Each check creates a fresh sandboxed, hidden BrowserWindow and session, and grants
+neither app authentication nor native/permission/storage access. A file preview
+resolves a regular HTML file under a canonical allowed root (maximum 2 MiB).
+Its request rule lives
 in `electron/browser-policy.js` (`subresourceAllowed`), shared with the agent
 browser and unit-tested in `tests/browser-electron-policy.test.mjs`:
 
@@ -161,6 +167,23 @@ browser and unit-tested in `tests/browser-electron-policy.test.mjs`:
   other than GET, WebSockets, plugin objects and pings, loopback and private
   addresses (127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, IPv6
   loopback, unique-local and link-local, IPv4 inside IPv6) and the app origin.
+
+A structured `browser` acceptance check can instead target an explicit loopback
+HTTP(S) URL such as `http://127.0.0.1:8741/`. This checks the actual server response
+and its resources. It allows GET only on that exact origin, refuses redirects,
+frames, popups, WebSockets, workspace `file:` access and other origins, and keeps
+the same app/configured/discovered model-server exclusions as the agent browser.
+The internal caller must supply the current exclusions; missing policy fails
+closed. Targets cannot carry credentials, queries or fragments. This deliberately
+does not cover apps needing cross-origin resources or write requests.
+
+Declare the planned server URL in the original contract before actions, alongside
+the expected output files, then start the server at that URL before verification.
+An OS-assigned port discovered after launch cannot replace frozen criteria. File
+and served-URL results use separate caches and explicit `coverage`; a passing file
+preview cannot certify HTTP routes. For example, an imported module present on
+disk but missing from the server's routes fails with its HTTP 404. The real
+Electron regression is `node scripts/check-served-browser-acceptance.mjs`.
 
 Every reason a page fails is a line in `errors`, so the `verify_task` detail is
 never empty: console errors with their source and line, `blocked: <origin+path>

@@ -4,6 +4,7 @@ import { maskKnownSecrets } from "@/lib/secretValues";
 import { jevUsageForRun } from "@/lib/jevUsage";
 import { recoverWorkspaceWriters } from "@/lib/toolOperations";
 import { runWithCurrentOperations } from "@/lib/runOperationView";
+import { taskReportForRun } from "@/lib/taskReport";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
@@ -19,7 +20,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   // app, so a key that reached a command line or an error text is removed by value (lib/secretValues.ts).
   return new Response(maskKnownSecrets(JSON.stringify({ run: { id: run.id, started: run.started, ended: run.ended,
     status: run.status, ...(review ? { review: { label: review.label, detail: review.detail } } : {}), error: run.error, endpoint: run.endpoint, model: run.model },
-    receipt: { ...receipt, jevUsage: jevUsageForRun(id), ...(run.error ? { error: run.error } : {}) } }, null, 2)), {
+    receipt: { ...receipt, jevUsage: jevUsageForRun(id), taskHistory: taskReportForRun(id), ...(run.error ? { error: run.error } : {}) } }, null, 2)), {
     headers: { "content-type": "application/json", "content-disposition": `attachment; filename="run-${id.replace(/[^A-Za-z0-9_-]/g, "")}.json"` },
   });
 }

@@ -29,7 +29,8 @@ writeFileSync(launcher, `const {app}=require('electron');app.on('browser-window-
 let app;
 const errors = [], checks = [];
 try {
-  app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
+  // This disposable UI fixture must not access the user's macOS Keychain.
+  app = await _electron.launch({ executablePath: electronPath, args: [...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []), launcher], cwd: launchFolder(env.SPARK_CHAT_PROFILE), env, timeout: 60000 });
   const page = await appWindow(app); page.setDefaultTimeout(15000); page.on('pageerror', error => errors.push(error.message));
   await page.getByRole('button', { name: 'New chat', exact: true }).waitFor();
   const api = (path, body, method = 'POST') => page.evaluate(async ({ path, body, method }) => {
@@ -61,6 +62,12 @@ try {
         h.lastSignalAt = h.checkedAt - 360000;
         h.issues = [{ id: 'fixture:quiet', runId: 'fixture', code: 'quiet', since: h.lastSignalAt, title: 'No recent update',
           detail: 'The model has sent no new update for at least 5 minutes. Loading or processing a large prompt can take time. Keep waiting, or use Stop if you want to end the run.' }];
+      } else if (mode === 'long_response') {
+        h.code = 'workers'; h.label = 'Waiting for a worker'; h.activeWorkers = 1;
+        h.lastSignalAt = h.checkedAt; h.lastEvidenceAt = h.checkedAt - 360000;
+        h.issues = [{ id: 'fixture:long_response', runId: 'fixture', code: 'long_response', since: h.lastEvidenceAt,
+          title: 'A worker has a long model response without new evidence',
+          detail: 'The model is still sending output, but this response has not finished and no new task evidence has been recorded for at least 5 minutes. Complex work can take time; inspect the current step or use Stop. This finding does not prove a failure or stop the run automatically.' }];
       } else if (mode === 'approval') { h.code = 'approval'; h.label = 'Waiting for approval'; h.detail = 'Review the pending action in this chat. Waiting for your decision is expected.'; }
     }
     return route.fulfill({ response, json: data });
@@ -76,10 +83,14 @@ try {
   assert.equal(await health.getByRole('listitem').count(), 1); await page.waitForTimeout(2200);
   assert.equal(await health.getByRole('listitem').count(), 1, 'refresh does not duplicate findings'); checks.push('quiet finding without duplicate alerts');
   await capture('quiet');
+  mode = 'long_response'; await health.getByText('A worker has a long model response without new evidence', { exact: true }).waitFor();
+  await health.getByText('Waiting for a worker', { exact: true }).waitFor();
+  assert.equal(await health.getByRole('listitem').count(), 1); await capture('long-response');
+  checks.push('live worker output remains distinct from new evidence');
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http')); window.setMinimumSize(320, 500); window.setContentSize(390, 844); });
   await health.scrollIntoViewIfNeeded();
   assert.ok(await health.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'health fits narrow screen');
-  await capture('quiet-390'); checks.push('390px layout');
+  await capture('long-response-390'); checks.push('390px layout');
   mode = 'approval'; await health.getByText('Waiting for approval', { exact: true }).waitFor();
   assert.equal(await health.getByRole('listitem').count(), 0); checks.push('approval view replaces silence finding');
   mode = 'error'; await health.getByText(/Live updates are unavailable/).waitFor(); checks.push('failed polling marks stale state');
@@ -98,6 +109,6 @@ try {
   }, run.id);
   await health.getByText('Stopped', { exact: true }).waitFor(); checks.push('real Stop wins over model state');
   assert.deepEqual(errors, []);
-  writeFileSync(join(output, 'proof.json'), JSON.stringify({ passed: true, checks, errors, personalProfileUsed: false, model: 'local mock', syntheticViews: ['quiet age', 'approval', 'poll error'] }, null, 2));
+  writeFileSync(join(output, 'proof.json'), JSON.stringify({ passed: true, checks, errors, personalProfileUsed: false, model: 'local mock', syntheticViews: ['quiet age', 'long worker response age', 'approval', 'poll error'] }, null, 2));
   console.log('PASS ' + checks.join(', '));
 } finally { if (app) await app.close(); await provider.close(); temp.cleanup(); }

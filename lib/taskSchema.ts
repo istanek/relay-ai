@@ -35,6 +35,20 @@ export function migrateTaskSchema(handle: DatabaseSync) {
     CREATE UNIQUE INDEX IF NOT EXISTS one_task_attempt_active ON task_attempts(task_id,work_key) WHERE state='running';
     CREATE INDEX IF NOT EXISTS task_attempts_by_root ON task_attempts(task_id,started);
     CREATE INDEX IF NOT EXISTS task_attempts_by_parent ON task_attempts(parent_run_id);
+    CREATE TABLE IF NOT EXISTS agent_messages (
+      id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES agent_tasks(id) ON DELETE CASCADE,
+      sender_run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      recipient_run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK(kind IN ('finding','blocker','question')),
+      body TEXT NOT NULL, digest TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL,
+      state TEXT NOT NULL CHECK(state IN ('queued','answering','answered','unavailable','expired')),
+      reply TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '',
+      parent_message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+      reply_message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+      UNIQUE(sender_run_id,digest)
+    );
+    CREATE INDEX IF NOT EXISTS agent_messages_recipient ON agent_messages(recipient_run_id,created);
+    CREATE INDEX IF NOT EXISTS agent_messages_task ON agent_messages(task_id);
     CREATE TABLE IF NOT EXISTS run_activity (
       run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
       phase TEXT NOT NULL, phase_since INTEGER NOT NULL, last_signal INTEGER NOT NULL,
@@ -112,6 +126,10 @@ export function finishTaskAttempt(handle: DatabaseSync, runId: string, state: st
     if (!updated.changes) return;
     if (!attempt.parent_run_id) handle.prepare("UPDATE agent_tasks SET state=? WHERE id=?").run(state, attempt.task_id);
     handle.prepare("UPDATE task_approvals SET state='expired',reason=? WHERE run_id=? AND state IN ('pending','approved')").run(`Run ${state}; a new attempt requires a new approval.`, runId);
+    // Completed workers' findings still belong in their parent's next prompt. Questions
+    // cannot outlive either participant, and no pending message moves to a new attempt.
+    handle.prepare(`UPDATE agent_messages SET state='expired',reason='The participating run ended.'
+      WHERE (recipient_run_id=? OR (sender_run_id=? AND kind='question')) AND state IN ('queued','answering')`).run(runId, runId);
     appendTaskEvent(handle, attempt.task_id, runId, "attempt_finished", { state, error });
   });
 }

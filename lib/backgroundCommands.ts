@@ -1,14 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { ActionNotStarted, notStarted } from "./failures";
 import { log } from "./log";
-import { settleOperation } from "./toolOperations";
+import { handoffCodingBackgroundOperations, settleOperation } from "./toolOperations";
 import { startWorkspaceCommand, type CommandResult } from "./workspace";
+import { getRun } from "./db";
+import { activeRunSignal } from "./runs";
 
 /**
  * run_command with `background`: a dev server or a watcher keeps running while the agent tests against it.
  * Same path as a foreground command (approvals and lib/commandSafety.ts before it, the && rewrite, the Windows job
  * or the process group), but the call returns with the pid and the first output, and the process belongs to its
- * run: lib/execution.ts stops it when the run ends. It does not outlive the app either: the app's shutdown stops it,
+ * run: lib/execution.ts stops it when the run ends. A coding worker may transfer its live processes to its
+ * coordinator for review; they then stop with that coordinator or before its next repair worker.
+ * It does not outlive the app either: the app's shutdown stops it,
  * an exit hook kills it, and on Windows even a killed app ends the job (lib/windowsJob.ts); lib/db.ts then settles
  * its operation. Only an app killed hard on macOS or Linux leaves its process group running, as it would a
  * foreground command. Repeating the exact call reads the output since the last report instead of starting a copy.
@@ -20,6 +24,7 @@ type Entry = {
   out: Record<Stream, string>; total: Record<Stream, number>; reported: Record<Stream, number>; lastOutput: number; readyAt: number;
   controller: AbortController; done?: Promise<CommandResult>; result?: CommandResult; endReported: boolean;
   stopping: boolean; operationId?: string; killNow?: () => void; wake?: () => void;
+  adoptedFromRunId?: string; removeOwnerAbort?: () => void;
 };
 
 export const BACKGROUND_PER_RUN = 4;
@@ -89,7 +94,7 @@ async function waitWhile(entry: Entry, until: () => number, signal?: AbortSignal
 function settle(entry: Entry) {
   const result = entry.result!;
   const detail = result.terminationError ? "Background process termination was not confirmed; writer ownership retained."
-    : entry.stopping ? "Background process stopped when its run ended." : `Background process ended by itself with exit code ${result.exitCode ?? "unknown"}.`;
+    : entry.stopping ? "Background process stopped by its owning run." : `Background process ended by itself with exit code ${result.exitCode ?? "unknown"}.`;
   settleOperation(entry.operationId!, Boolean(result.terminationError), detail);
 }
 
@@ -143,9 +148,10 @@ export async function startBackgroundCommand(command: string, root: string, runI
     reported: { stdout: 0, stderr: 0 }, lastOutput: 0, readyAt: 0, controller: new AbortController(), endReported: false, stopping: false };
   const ended = (result: CommandResult) => {
     entry.result = result;
+    entry.removeOwnerAbort?.(); entry.removeOwnerAbort = undefined;
     // After its run has ended no call reports on it; while the run goes on, its last output waits for one.
     if (entry.stopping) registry().delete(entry.id);
-    else for (const old of ofRun(runId).filter(item => item.result).slice(0, -ENDED_KEPT)) registry().delete(old.id);
+    else for (const old of ofRun(entry.runId).filter(item => item.result).slice(0, -ENDED_KEPT)) registry().delete(old.id);
     if (entry.operationId) settle(entry);
     entry.wake?.();
     return result;
@@ -181,17 +187,54 @@ export async function startBackgroundCommand(command: string, root: string, runI
   };
 }
 
+/** A synchronous durable handoff before the coding child becomes terminal; never adopts a PID found outside this registry. */
+export function handoffCodingBackgroundCommands(childRunId: string, parentRunId: string, parentSignal: AbortSignal): number {
+  parentSignal.throwIfAborted();
+  const entries = ofRun(childRunId).filter(entry => !entry.result);
+  if (!entries.length) return 0;
+  const child = getRun(childRunId), parent = getRun(parentRunId);
+  if (!child || !parent) throw new Error("The coding handoff's child or parent no longer exists.");
+  activeRunSignal(childRunId, child.conversation_id).throwIfAborted();
+  const ownerSignal = AbortSignal.any([parentSignal, activeRunSignal(parentRunId, parent.conversation_id)]);
+  ownerSignal.throwIfAborted();
+  if (entries.some(entry => entry.stopping || entry.controller.signal.aborted || !entry.operationId || !entry.pid || !entry.killNow || !entry.done)) {
+    throw new Error("A worker background process is not live and fully owned; handoff was refused.");
+  }
+  if (ofRun(parentRunId).filter(entry => !entry.result).length + entries.length > BACKGROUND_PER_RUN) throw new Error("The coordinator's background process limit would be exceeded.");
+  const transferred = handoffCodingBackgroundOperations(childRunId, parentRunId, entries.map(entry => ({ operationId: entry.operationId!, pid: entry.pid! })));
+  // No await separates the database commit from cleanup ownership. Exit handlers
+  // keep the same OS job/controller and settle the new parent's operation.
+  for (const entry of entries) {
+    const adopted = transferred.find(item => item.sourceOperationId === entry.operationId)!;
+    entry.runId = parentRunId; entry.operationId = adopted.targetOperationId; entry.adoptedFromRunId = childRunId;
+    const stop = () => { entry.stopping = true; entry.controller.abort(ownerSignal.reason); entry.wake?.(); };
+    entry.removeOwnerAbort = () => ownerSignal.removeEventListener("abort", stop);
+    ownerSignal.addEventListener("abort", stop, { once: true });
+    if (ownerSignal.aborted) stop();
+  }
+  log("info", "command.background_handoff", { childRunId, parentRunId, count: entries.length });
+  return entries.length;
+}
+
 /**
  * The run has ended: stop its processes and wait until each one's operation is settled. Never throws, and never
  * holds the run's end longer than STOP_WAIT_MS: a process whose end is not confirmed by then keeps its operation
  * executing, so the workspace stays reserved for it (Windows confirms or force-closes within about 8 s).
  */
 export async function stopBackgroundCommands(runId: string): Promise<void> {
-  const entries = ofRun(runId);
+  return stopEntries(runId, ofRun(runId));
+}
+
+/** A new repair cannot run alongside the previous worker's server/watcher. Unknown termination keeps the writer held. */
+export async function stopAdoptedBackgroundCommands(runId: string): Promise<void> {
+  return stopEntries(runId, ofRun(runId).filter(entry => entry.adoptedFromRunId));
+}
+
+async function stopEntries(runId: string, entries: Entry[]): Promise<void> {
   if (!entries.length) return;
   for (const entry of entries) {
     entry.stopping = true;
-    if (entry.result) registry().delete(entry.id);
+    if (entry.result) { entry.removeOwnerAbort?.(); registry().delete(entry.id); }
     else entry.controller.abort(new DOMException("The run ended.", "AbortError"));
   }
   let timer: ReturnType<typeof setTimeout> | undefined;

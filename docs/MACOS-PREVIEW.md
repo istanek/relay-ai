@@ -1,4 +1,27 @@
-# Relay AI on Mac: first preview
+# Relay AI on Mac
+
+## Current development preview — 1 November 2026
+
+The latest local test package is **Relay AI Preview 2.4.0-spectre.554ad06**, built
+from `554ad06` on native Apple Silicon. Its build ID is
+`_E1lWWRS1exWHBLXCwL5z`. It includes Unix command-descendant cleanup and the
+deduplicated agent-browser shortcut. The Preview identity/profile is retained
+from the preceding Preview, separately from the ordinary Relay AI installation.
+
+Native packaged startup and 15 smoke checks passed in a disposable profile with
+a mock provider/keychain. DMG integrity, deep/strict signature verification and
+18,007 packaged file hashes passed. The package uses ad-hoc signing without
+Apple notarization. Actual live task results and limitations are in
+[the 1 November validation report](HARNESS-VALIDATION-2026-11-01.md).
+
+Local artifacts and proofs are in `dist/spectre-preview-20261101/`. They are not
+part of a Git checkout or a newly published release. Close Preview before
+replacing it in Applications, then check the exact version in Settings > About.
+The current source and [future plan](REMOTE-LINUX-ROADMAP.md) are synchronized
+through the GitHub branch `codex/agent-communication`; use platform-native
+dependencies when switching between Mac and Windows.
+
+## Historical first-preview setup
 
 This prepares the main Relay AI desktop application for macOS, Apple Silicon
 first. The changes were prepared and checked on Windows. A native Mac build and

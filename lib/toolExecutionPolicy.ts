@@ -35,7 +35,7 @@ export const TOOL_EXECUTION_POLICIES: Readonly<Record<string, ToolExecutionPolic
   mcp_list_servers: read, mcp_list_tools: mixed, browser: mixed,
   memory: mixed, user_profile: mixed, create_bot: write, update_bot: write,
   set_task_contract: control, update_plan: control, handoff_to_bot: control,
-  delegate_tasks: control, dispatch_coding_worker: control, schedule_task: write,
+  delegate_tasks: control, dispatch_coding_worker: control, team_message: control, schedule_task: write,
 });
 const unknown = policy("unknown", true, true);
 export function toolExecutionPolicy(name: string): ToolExecutionPolicy {

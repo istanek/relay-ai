@@ -1,0 +1,14 @@
+.advice { margin: 8px 3px; color: var(--sp-ink); font-size: 12px; line-height: 1.5; }
+.advice details[open] { padding: 14px 16px; border: 1px solid var(--sp-line); border-radius: 14px; background: var(--sp-surface); }
+.advice strong { font-size: 13px; }
+.advice summary { cursor: pointer; color: var(--sp-muted); }
+.advice p { margin: 6px 0 10px; color: var(--sp-muted); }
+.advice label { display: block; margin-bottom: 6px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.actions select, .actions button { font: inherit; color: var(--sp-ink); background: var(--sp-inset); border: 1px solid var(--sp-line); border-radius: 8px; padding: 8px 10px; }
+.actions select { flex: 1 1 220px; min-width: 0; max-width: 100%; }
+.actions button { cursor: pointer; }
+.actions button:hover:not(:disabled) { border-color: var(--sp-accent); }
+.actions :disabled { opacity: .55; cursor: default; }
+.actions :focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 2px; }
+.advice small { display: block; margin-top: 8px; color: var(--sp-muted); }

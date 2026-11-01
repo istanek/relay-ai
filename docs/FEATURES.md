@@ -319,8 +319,11 @@ run commands.
 **Workspace browser** in the sidebar shows what is there. Clicking a code file the agent changed
 opens **Changes** beside the chat, showing recorded before/after text and individual edits.
 **Current file** retains syntax highlighting, editing and copy. Markdown and images open in preview.
-File links in answers also open this side panel. For HTML, use **Open** to launch it in
-the default application. **Open coding details** shows the worker's own recorded chat;
+File links in answers also open this side panel. For HTML, **Open website** launches
+a local static preview in your default browser, so JavaScript modules and relative
+assets load correctly. This preview remains available after the task ends, while
+Relay AI is open. It does not start a project's backend; backend features need the
+project's own server. **Open coding details** shows the worker's own recorded chat;
 **Back to parent chat** returns to the main task.
 
 Drag the divider between the chat and side panel to adjust their widths. The app remembers
@@ -680,8 +683,12 @@ the copy it was editing is deleted first. A backup that cannot be rewritten is r
 **Settings → Diagnostics** shows which and why. A database an earlier restore set aside is not
 changed.
 
-Set up **Obsidian** export in **Settings → Obsidian**, then use **Export chat** at the top of a
-chat, or the export buttons on a run's details and on a file: reports, notes and code
+Use **Export chat**, then **Download Markdown**, at the top of a chat to save a readable
+transcript, without any Obsidian setup. It includes visible messages and attachment
+names, excluding internal reasoning and raw tool payloads.
+
+For vault exports, set up **Obsidian** in **Settings → Obsidian**, then choose
+**Export chat → Export to Obsidian**, or the export buttons on a run's details and on a file: reports, notes and code
 reviews land in your vault under the bot that produced them, dated —
 `Agents/Einstein/Reports/2026-10-05 Plague in Siberia.md`. Exporting the same thing twice in a day
 gives `(2)`; nothing is overwritten.

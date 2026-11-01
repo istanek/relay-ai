@@ -4,7 +4,7 @@ import { getBot } from "./bots";
 import { resolveEndpoint } from "./provider";
 import { taskContext } from "./taskCoordinator";
 import { splitHandle } from "./observations";
-import { registeredArtifacts } from "./artifactRegistry";
+import { activeArtifactPaths, registeredArtifacts } from "./artifactRegistry";
 import type { BotProfile } from "./botTypes";
 
 export type CodingOrchestrationConfig = { orchestratorBotId: string; workerBotId: string; maxRepairs: number; autoRouting: boolean };
@@ -82,7 +82,7 @@ export function codingArtifactPaths(runId?: string): string[] {
     if (row.run_id !== child.id || row.role !== "tool" || !["write_file", "edit_file"].includes(row.name)) continue;
     try { const value = JSON.parse(splitHandle(row.content).content); if (typeof value.path === "string") paths.add(value.path); } catch { /* Missing evidence stays missing. */ }
   }
-  return [...paths];
+  return activeArtifactPaths(runId, [...paths]);
 }
 export function codingInstruction(runId?: string): string {
   const config = codingTask(runId); if (!config) return "";

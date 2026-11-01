@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { agentCommunicationView } from "./agentCommunicationView";
 import { getBot } from "./bots";
 import { botIdentity, type BotIdentity } from "./botTypes";
 import type { TeamActivityNode, TeamActivityEdge, TeamActivitySnapshot } from "./teamActivityTypes";
@@ -53,6 +54,17 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
   });
   for (const row of family) if (row.parent_id && nodes.some(node => node.id === row.parent_id)) edges.push({ id: `assigned:${row.id}`, from: row.parent_id, to: row.id, kind: "assignment", label: "Assigned task" });
   const ids = family.map(row => row.id);
+  const communication = agentCommunicationView(ids, now);
+  for (const message of communication.messages) {
+    const worker = nodes.find(node => node.runId === message.senderRunId);
+    if (message.waiting && worker?.state === "working" && !family.find(row => row.id === worker.runId)?.cancel_requested) {
+      worker.status = "Waiting for coordinator";
+      worker.detail = "A clarification is pending. The coordinator can reply within the current task; this does not grant new permissions.";
+    }
+    if (ids.includes(message.senderRunId) && ids.includes(message.recipientRunId)
+      && !edges.some(edge => edge.id === `communication:${message.senderRunId}`)) edges.push({ id: `communication:${message.senderRunId}`,
+        from: message.senderRunId, to: message.recipientRunId, kind: "context", label: "Team messages" });
+  }
   const sources = store.prepare(`SELECT e.*,m.conversation_id AS message_conversation,m.bot_snapshot AS message_bot,
     r.conversation_id AS run_conversation,r.bot_snapshot AS run_bot,c.bot_id,c.title
     FROM run_context_events e LEFT JOIN messages m ON m.id=e.source_message_id LEFT JOIN runs r ON r.id=e.source_run_id
@@ -73,5 +85,5 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
   const phase = root.status === "completed" ? "done" : children.some(row => row.status === "running") ? children.filter(row => row.status === "running").every(row => !row.phase || row.phase === "preparing") ? "assign" : "work"
     : children.some(row => row.coding && row.status === "completed") ? "review" : children.length ? "work"
     : root.phase === "preparing" || !root.phase ? "intake" : "work";
-  return { runId, title: root.title, running: family.some(row => row.status === "running"), checkedAt: now, started: root.started, ended: root.ended, phase, nodes, edges, limited: rows.length > 64 || sources.length > 64 };
+  return { runId, title: root.title, running: family.some(row => row.status === "running"), checkedAt: now, started: root.started, ended: root.ended, phase, nodes, edges, messages: communication.messages, limited: rows.length > 64 || sources.length > 64 || communication.limited };
 }

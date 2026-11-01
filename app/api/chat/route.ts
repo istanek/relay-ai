@@ -12,7 +12,7 @@ import { assertGoogleConversationAccess } from "@/lib/googleWorkspacePolicy";
 import { discardPendingUploads, isUploadId, ORIGINAL_NOT_KEPT, saveUploads, type AttachmentFileResult } from "@/lib/attachmentFiles";
 import { harnessSettings } from "@/lib/harnessSettings";
 import { log } from "@/lib/log";
-import { codingTask, pinCodingConfig, prepareCodingConfig } from "@/lib/codingOrchestrationState";
+import { codingConnectionHash, codingTask, pinCodingConfig, prepareCodingConfig } from "@/lib/codingOrchestrationState";
 import { assertCodingConversation } from "@/lib/codingRouting";
 import { codingRoute } from "@/lib/codingRouteContext";
 import { bindRoutingUsageToRun } from "@/lib/jevRoutingUsage";
@@ -20,6 +20,7 @@ import { isPortableFixer, portableBot } from "@/lib/portableFixer";
 import { commandDigest, commandId, commandProjection, commandStore, CommandConflict, consumeRetainedCommands, existingCommand, getUserCommand, queuedCommandIds, recordChatCommand } from "@/lib/userCommands";
 import { taskTransaction } from "@/lib/taskSchema";
 import { normalizeImageAttachments } from "@/lib/attachmentNormalization";
+import { assertLocalModelReady, LocalModelNotReadyError } from "@/lib/localModelReadiness";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -96,6 +97,18 @@ export async function POST(request: Request) {
     if (localModelChanging(endpoint.baseUrl)) throw new Error("The local model is loading. Wait for it to finish, or select another server.");
     const pinned = coding && !continuingCoding ? prepareCodingConfig(coding, { endpoint: endpoint.id, model }, body.codingMode === "automatic" || codingRoute(conversationId)?.automatic === 2) : null;
     if (coding) assertGoogleConversationAccess(conversationId, coding.workerBotId);
+    await assertLocalModelReady(endpoint, model, request.signal, bot.name);
+    const worker = pinned ?? continuingCoding;
+    if (worker) await assertLocalModelReady(resolveEndpoint(worker.endpoint), worker.model, request.signal, worker.worker.name);
+    request.signal.throwIfAborted();
+    if (JSON.stringify(getBot(bot.id)) !== JSON.stringify(bot) || codingConnectionHash(resolveEndpoint(bot.endpoint || body?.endpoint)) !== codingConnectionHash(endpoint)) throw new Error("The selected bot or connection changed during readiness checks. Review its model and send again; your message has not been sent.");
+    if (worker && (JSON.stringify(getBot(worker.workerBotId)) !== JSON.stringify(worker.worker)
+      || codingConnectionHash(resolveEndpoint(worker.endpoint)) !== worker.connectionHash)) throw new Error("The coding worker or connection changed during readiness checks. Review the selected team and send again; your message has not been sent.");
+    if (coding && !continuingCoding && JSON.stringify(assertCodingConversation(conversationId, body.codingMode)) !== JSON.stringify(coding)) throw new Error("The coding team changed during readiness checks. Send again with the selected team; your message has not been sent.");
+    if (approvedOwner) assertGoogleConversationAccess(conversationId, approvedOwner);
+    else assertBotRoutingConversation(conversationId);
+    if (coding) assertGoogleConversationAccess(conversationId, coding.workerBotId);
+    if (localModelChanging(endpoint.baseUrl) || worker && localModelChanging(resolveEndpoint(worker.endpoint).baseUrl)) throw new Error("The local model is loading. Wait for it to finish, then send again; your message has not been sent.");
     const workspace = ensureWorkspace(isPortableFixer() ? workspaceRoot() : previous?.workspace || workspaceRoot());
     commandStore();
     entry = taskTransaction(db(), () => {
@@ -119,7 +132,7 @@ export async function POST(request: Request) {
     if (reservation.entry) { finishRun(reservation.entry.run.id, "failed", String(error)); reservation.entry.dispose(); }
     const accepted = getUserCommand(intentId);
     if (accepted?.conversation_id === conversationId && accepted.payload_hash === intentHash) return Response.json({ ...commandProjection(accepted), duplicate: true });
-    return Response.json({ ...(error instanceof CommandConflict ? { code: error.code } : {}), error: error instanceof Error ? error.message : String(error) }, { status: error instanceof CommandConflict ? 409 : 400 });
+    return Response.json({ ...(error instanceof CommandConflict || error instanceof LocalModelNotReadyError ? { code: error.code } : {}), error: error instanceof Error ? error.message : String(error) }, { status: error instanceof CommandConflict || error instanceof LocalModelNotReadyError ? 409 : 400 });
   }
   if (!entry) return Response.json({ error: "The request was not accepted." }, { status: 500 });
   const { run, controller: runController, dispose } = entry;

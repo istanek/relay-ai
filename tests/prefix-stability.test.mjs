@@ -82,7 +82,7 @@ async function scriptedConversation({ llama, env = {}, runs, between, ctx = 2621
   await between?.({ conversationId, workspace });
   provider.nextRun();
   await send(conversationId, FOLLOWUP_REQUEST);
-  return { captured: provider.captured, conversationId, workspace, statuses: listRuns(conversationId).map(run => run.status) };
+  return { captured: provider.captured, conversationId, workspace, statuses: listRuns(conversationId).map(run => run.status), errors: listRuns(conversationId).map(run => run.error) };
 }
 
 /** The history as sent; on cloud the trailing runtime system messages are not history and may change. */
@@ -215,11 +215,12 @@ for (const [llama, steer, path] of [[true, true], [false, true], [true, false], 
 // in the first case: 1 is the first (its limit is in the run block), 10 the second run_command after one retry (a note),
 // 14 the final answer after two. In the second, the final answer's retry is left less than 1 KiB: there the labels and
 // limit lines of the block and notes use the context margin. Explicit fixture instructions keep that case below
-// 1 KiB after the tool descriptions were shortened; the precondition below guards the intended boundary.
+// 1 KiB. The filler is calibrated for the current tool catalog (including browser flows);
+// the unchanged 400..1023-token precondition below guards the intended boundary.
 for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_command", "final answer 4 KB"], false], [[12], ["final answer 4 KB"], true]])
   for (const [llama, path] of [[true], [false], [true, LONG_PATH], [false, LONG_PATH]]) test(`16k ${llama ? "llama.cpp" : "cloud"}, context rejections at ${reject.join(", ")}${deep(path)}: every retry states a limit no larger than max_tokens, and the run completes`, async () => {
-    const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, reject, path, pressureHead: small ? 16 : false });
-    assert.deepEqual(statuses, ["completed", "completed"]);
+    const { captured, statuses, errors } = await scriptedConversation({ llama, ctx: 16384, reject, path, pressureHead: small ? 4 : false });
+    assert.deepEqual(statuses, ["completed", "completed"], JSON.stringify(errors));
     assertStatedLimits(captured);
     const rejected = captured.flatMap((entry, index) => entry.step === "rejected (context)" ? [[entry, captured[index + 1]]] : []);
     assert.deepEqual(rejected.map(([, retry]) => retry.step), retried);

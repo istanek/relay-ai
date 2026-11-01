@@ -99,6 +99,12 @@ export function useStickToBottom(active: boolean) {
       if ((event.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]")) return;
       if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Tab"].includes(event.key)) intent();
     };
+    // Opening a disclosure is an explicit request to read it. A native summary
+    // click also covers Enter/Space, before toggle grows the transcript. Do not
+    // follow that growth, even during streaming or the initial settle interval.
+    const onDisclosure = (event: MouseEvent) => {
+      if ((event.target as Element | null)?.closest?.("summary")) pause();
+    };
     // Held while a button is down inside the chat: selecting text past the edge and dragging the scrollbar scroll slowly.
     let held = false;
     const onPress = () => { held = true; intentUntil.current = Infinity; };
@@ -112,6 +118,7 @@ export function useStickToBottom(active: boolean) {
     };
     node.addEventListener("wheel", onWheel, { passive: true });
     node.addEventListener("pointerdown", onPress);
+    node.addEventListener("click", onDisclosure);
     node.addEventListener("focusin", intent);
     node.addEventListener("touchmove", intent, { passive: true });
     node.addEventListener("scroll", onScroll, { passive: true });
@@ -122,6 +129,7 @@ export function useStickToBottom(active: boolean) {
       observer.disconnect();
       node.removeEventListener("wheel", onWheel);
       node.removeEventListener("pointerdown", onPress);
+      node.removeEventListener("click", onDisclosure);
       node.removeEventListener("focusin", intent);
       node.removeEventListener("touchmove", intent);
       node.removeEventListener("scroll", onScroll);
@@ -129,7 +137,7 @@ export function useStickToBottom(active: boolean) {
       document.removeEventListener("pointercancel", onRelease);
       document.removeEventListener("keydown", onKey);
     };
-  }, [toBottom]);
+  }, [toBottom, pause]);
 
   return { scrollerRef, contentRef, jump, pause };
 }

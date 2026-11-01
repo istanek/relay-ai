@@ -3,18 +3,8 @@ import { envKey, readConfig, type Endpoint } from "./provider";
 import { harnessSettings } from "./harnessSettings";
 import { boundedNumber } from "./limits";
 import { minimumLocalWindow } from "./localWindowMinimum";
-
-export const llamaPort = () => Number(process.env.LLAMA_PORT ?? 8080);
-export const llamaBaseUrl = () => `http://127.0.0.1:${llamaPort()}/v1`;
-
-function normalizedUrl(value: string) {
-  const url = new URL(value);
-  if (url.hostname === "localhost") url.hostname = "127.0.0.1";
-  return url.href.replace(/\/+$/, "");
-}
-const sameServer = (a: string, b: string) => { try { return normalizedUrl(a) === normalizedUrl(b); } catch { return false; } };
-/** Whether an address is the llama-server this app starts (LLAMA_PORT on loopback). */
-export const isLocalServerUrl = (baseUrl: string): boolean => sameServer(baseUrl, llamaBaseUrl());
+import { isLocalServerUrl, normalizedLocalUrl as normalizedUrl } from "./localServerAddress";
+export { llamaPort, llamaBaseUrl, isLocalServerUrl } from "./localServerAddress";
 
 /** The connection that talks to the llama-server this app starts, if one exists. */
 export function localServerConnection(endpoints: Endpoint[] = readConfig().endpoints): Endpoint | undefined {

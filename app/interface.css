@@ -235,6 +235,8 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-delegated-session small { margin-top: 4px; font-size: 11px; color: var(--sp-muted); }
 .sp-delegated-session button, .sp-worker-open { border: 1px solid var(--sp-line); border-radius: 7px; background: var(--sp-surface); color: var(--sp-ink); padding: 7px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .sp-delegated-session button { flex-shrink: 0; }
+.sp-delegated-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.sp-delegated-actions button:disabled { opacity: .5; cursor: not-allowed; }
 .sp-worker-badge { color: var(--sp-muted); }
 .sp-routing-bot { display: flex; gap: 14px; align-items: center; margin: 18px 0; }
 .sp-routing-bot .sp-bot-avatar { width: 48px; height: 48px; flex: 0 0 48px; font-size: 26px; }
@@ -288,6 +290,12 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-turn .sp-chip { max-width: min(100%, 520px); }
 .sp-staged-error { color: var(--sp-danger); }
 .sp-composer-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 9px 3px 0; color: var(--sp-muted); font-size: 10px; }
+.sp-composer-recipient { margin: 10px 3px; color: var(--sp-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.sp-composer-recipient strong { color: var(--sp-ink); }
+.sp-composer-team { display: block; }
+.sp-compact-activity { margin: 8px 0; color: var(--sp-muted); font-size: 12px; }
+.sp-detailed-activity { margin: 14px 0; padding-bottom: 12px; border-bottom: 1px solid var(--sp-line); }
+.sp-detailed-activity h4 { font-size: 12px; color: var(--sp-muted); margin: 12px 0; }
 /* Model picker: compact selection, pinned items, collapsed connections. */
 .sp-model-control { max-width: min(340px, 44vw); }
 .sp-model-trigger { min-width: 178px; max-width: 340px; border-color: var(--sp-line); background: var(--sp-surface); padding: 8px 12px; border-radius: 10px; gap: 10px; }

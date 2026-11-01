@@ -16,7 +16,7 @@ import { bindRunToTask, isTaskBudgetError } from "./taskCoordinator";
 import { withTaskUsageContext } from "./taskUsageContext";
 import { describeError, log } from "./log";
 import { runFinishedFields } from "./runTelemetry";
-import { stopBackgroundCommands } from "./backgroundCommands";
+import { handoffCodingBackgroundCommands, stopBackgroundCommands } from "./backgroundCommands";
 import { closeBrowserSession } from "./browserTool";
 import { maskKnownSecrets } from "./secretValues";
 import { releaseWorkspaceWriter } from "./toolOperations";
@@ -32,6 +32,7 @@ function lastReviewRoute(runId: string): ReviewRoute | null {
 /** Shared lifecycle for interactive chats, scheduled tasks and delegated work. */
 export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit = () => {}, options: {
   resume?: boolean; maxRounds?: number; beforeFinish?: () => Promise<void>; scheduled?: ScheduledRunInfo; modelReasoning?: readonly ModelReasoning[];
+  backgroundParent?: { runId: string; signal: AbortSignal };
 } = {}) {
   return withTaskUsageContext(entry.run.id, async () => {
   const { run, controller, dispose } = entry;
@@ -44,15 +45,21 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
     emit({ type: "run", run });
     log("info", "run.started", { runId: run.id, conversationId: run.conversation_id, endpoint: run.endpoint, model: run.model, resume: Boolean(options.resume), worker: isWorker() });
     bindRunToTask(run.id, { resume: options.resume });
-    // The agent can no longer use a background process once its loop has ended, whichever way: it is stopped
-    // here, before the title, lessons and receipt, and before the run releases its workspace writer.
+    // Stop every process before completion, except a successful coding handback's
+    // explicitly recorded transfer to its still-running coordinator for review.
     const outcome = await runChat(run.conversation_id, event => {
       activity.recorder.event(event);
       if (event.type === "stats") stats = event.stats;
       emit(event);
     }, { endpoint: run.endpoint, model: run.model, workspace: run.workspace, runId: run.id,
       signal: controller.signal, remainingMs: entry.remainingMs, resume: options.resume, maxRounds: options.maxRounds, bot: run.bot_snapshot ? JSON.parse(run.bot_snapshot) : undefined, scheduled: options.scheduled,
-      modelReasoning: options.modelReasoning }).finally(() => { activity.recorder.finish(); return stopBackgroundCommands(run.id); });
+      modelReasoning: options.modelReasoning }).then(outcome => {
+        controller.signal.throwIfAborted();
+        if (options.backgroundParent && ["completed", "needs_review"].includes(outcome.status)) {
+          handoffCodingBackgroundCommands(run.id, options.backgroundParent.runId, options.backgroundParent.signal);
+        }
+        return outcome;
+      }).finally(() => { activity.recorder.finish(); return stopBackgroundCommands(run.id); });
     controller.signal.throwIfAborted();
     if (["completed", "needs_review"].includes(outcome.status)) await options.beforeFinish?.();
     controller.signal.throwIfAborted();

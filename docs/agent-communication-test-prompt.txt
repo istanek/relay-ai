@@ -1,0 +1,21 @@
+Řízený test: vytvoř Team Task Board. Spark koordinuje, Mia implementuje přes dispatch_coding_worker. Bez tohoto nástroje zastav a uveď důvod. Nepředávej vedení. Použij skutečná bot_id a nastavené modely; role ani modely nenahrazuj.
+
+Pracuj jen v nové složce agent-workflow-test-01 (obsazená: další číslo), bez čtení minulých řešení, internetu, balíčků a frameworku. Vytvoř index.html, styles.css, app.js, metrics.mjs, verify.mjs, server.mjs a package.json bez závislostí se scripts.test="node verify.mjs". Server: vestavěné moduly Node, pouze 127.0.0.1. Port zvol předem; při kolizi nic nezabíjej a uveď blokaci. Před první změnou ulož set_task_contract: file_exists index.html a browser skutečné HTTP URL (visible pro karty a 6 řádků). Náhled souboru neověří server.
+
+Pevné datum: 2026-11-01. Po termínu: due < datum a status != done. Dokončení: body done / všechny body, na jedno desetinné místo; nulový součet = 0 %.
+id,title,status,points,due
+T1,Navigation,done,3,2026-10-29
+T2,Filters,in_progress,5,2026-10-30
+T3,Storage,blocked,2,2026-10-28
+T4,Export,todo,8,2026-11-02
+T5,Task cards,done,5,2026-10-31
+T6,Keyboard support,blocked,3,2026-10-31
+Očekávání: 6 úkolů, 2 done, 2 blocked, 3 po termínu (T2,T3,T6), 26 bodů, 8 done bodů, 30,8 %. Neměň kritéria podle výsledků.
+
+1. Spark uloží plán a pevná kritéria (nejvýše 8 strukturovaných kontrol; bez shellových command checks). Přes delegate_tasks spusť paralelně Einsteinovu výpočtovou a Picasovu návrhovou konzultaci.
+Einsteinovi předej data a definice, ale VYNECH datum i očekávané výsledky. Požaduj skutečné team_message kind=question na chybějící datum. Odpověz datem, bez správných počtů. Einstein musí odpověď použít, zopakovat datum a poslat metriky a ID přes kind=finding. Picaso pošle návrh UI do 150 slov přes kind=finding; soubory nemění.
+2. Uchovej první Einsteinův výsledek i případné chyby. Spark přes dispatch_coding_worker zadá Mie implementaci. UI i verify.mjs používají stejné funkce z metrics.mjs. Filtr mění jen seznam, souhrn stále počítá všechna data. Změna statusu přepočítá metriky a přetrvá přes localStorage.
+3. Mia spustí node verify.mjs s node:assert/strict: pevné metriky výše, termín rovný datu není po termínu, done není po termínu, prázdná data a nulové body = 0 %. Spustí server jako spravovaný background příkaz a předá ho rodiči; pošle nález přes team_message. Dostupný Fixer provede jen read-only kontrolu; nedostupnost výslovně zaznamenej, nenahrazuj ho Miou.
+4. Spark přečte soubory a testy, provede verify_task (včetně připnutého npm test) a UI kontrolu přes HTTP URL předaného serveru: blocked ukáže T3,T6 bez změny souhrnu; T3→done dá done=3,blocked=1,overdue=2,body done=10,38,5 %; reload změnu zachová. Nejvýše jedna oprava Mii, pak stejné kontroly.
+
+Závěr: URL, kontroly, první výpočet, otázka/odpověď/doručení a použití data, chyby a opravy koordinátora. Modely, časy a požadavky jen z metadat. Neprovedené kontroly označ neověřeno; dokončení ani přijetí zprávy není důkaz správnosti.

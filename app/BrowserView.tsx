@@ -146,8 +146,8 @@ export default function BrowserView({ target, onClose, embedded }: { embedded?: 
 }
 
 /**
- * "Agent browser" in the top bar while the shown run has browsed and its view is not in the panel: × only closes the
- * panel, and the run's later pages do not bring it back by themselves, so this is how the user asks for it again.
+ * "Agent browser" reopens the closed panel after the shown run has browsed. An open panel already has its Browser
+ * tab; later pages do not reopen a closed panel automatically, so the top-bar shortcut remains available there.
  */
 export function BrowserViewButton({ onOpen }: { onOpen: () => void }) {
   return <button type="button" className={styles.reopen} onClick={onOpen}>

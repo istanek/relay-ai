@@ -536,6 +536,26 @@ test("worker prose or its own verification cannot satisfy current parent artifac
   assert.match(codingReviewGap(p.entry.run.id), /main bot must read/);
 });
 
+test("served browser criteria stay separate from coding source files during parent review", async () => {
+  const s = await setup(goodWorker()), p = parent(s, { checks: false });
+  const url = 'http://127.0.0.1:8741/';
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [...contract(p.entry.run.id).checks,
+    { kind: 'browser', target: url, assertion: 'visible', selector: '#summary', description: 'Dashboard over HTTP' }] });
+  globalThis.__sparkChatVerifyHtml = async input => {
+    assert.equal(input.url, url); assert.equal(input.file, undefined);
+    return { passed: true, pagePassed: true, errors: [], assertions: input.assertions.map(assertion => ({ assertion, passed: true, matched: 1, detail: 'Visible', elements: [] })) };
+  };
+  cleanup.push(() => { delete globalThis.__sparkChatVerifyHtml; });
+  const out = await dispatchCodingWorker(task, p.context);
+  assert.equal(out.result.status, 'completed');
+  assert.equal(codingReviewState(p.entry.run.id).phase, 'read', 'URL is not an unavailable source file');
+  addMessage(p.conv.id, 'tool', JSON.stringify(readWorkspaceFile('sort.cjs', s.root)), { name: 'read_file', runId: p.entry.run.id, state: 'done' });
+  assert.equal(codingReviewState(p.entry.run.id), null, 'source review needs only actual output files');
+  const verified = await executeTool('verify_task', {}, p.context);
+  assert.equal(verified.result.passed, true);
+  assert.equal(codingReviewState(p.entry.run.id, true), null);
+});
+
 test("parent review normalizes path spellings and requires complete line coverage at the current hash", async () => {
   const s = await setup(goodWorker()), p = parent(s);
   mkdirSync(join(s.root, "src")); writeFileSync(join(s.root, "src/extra.cjs"), "// first\n// second\n// third\n");

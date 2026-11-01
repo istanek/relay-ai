@@ -189,6 +189,8 @@
 .sp-export-result > summary::-webkit-details-marker { display: none; }
 .sp-export-result > summary[role=alert] { color: var(--sp-danger, #d96969); }
 .sp-export-result > span { position: absolute; z-index: 40; top: calc(100% + 8px); right: 0; width: min(320px, calc(100vw - 32px)); padding: 12px; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; background: var(--sp-surface); color: var(--sp-ink); border: 1px solid var(--sp-line); border-radius: 8px; box-shadow: var(--sp-lift); }
+.sp-collapse-details { display: block; margin-top: 18px; padding: 6px 10px; color: var(--sp-muted); background: var(--sp-surface); border: 1px solid var(--sp-line); border-radius: 8px; cursor: pointer; font: inherit; }
+.sp-collapse-details:hover, .sp-collapse-details:focus-visible { color: var(--sp-accent); border-color: var(--sp-accent); }
 .sp-bot-current { display: flex; flex-direction: column; min-width: 0; text-align: left; }
 .sp-topbar { position: relative; }
 .sp-team-activity { min-width: 0; max-width: 100%; flex: 0 1 auto; }

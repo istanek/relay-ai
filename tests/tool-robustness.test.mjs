@@ -268,7 +268,7 @@ test("a background command returns its pid and first output, keeps running throu
   for (const pid of pids(root)) await until(() => gone(pid), "the run's end stopped the server and its detached grandchild");
   assert.equal(await stillBeating(root, false), true);
   const operations = operationsForRun(entry.run.id);
-  assert.equal(operations.length, 1); assert.equal(operations[0].state, "completed"); assert.match(operations[0].detail, /stopped when its run ended/);
+  assert.equal(operations.length, 1); assert.equal(operations[0].state, "completed"); assert.match(operations[0].detail, /stopped (?:when its run ended|by its owning run)/);
   const receipt = JSON.parse(getRun(entry.run.id).receipt);
   assert.deepEqual(receipt.operations.map(operation => operation.state), ["completed"], "the receipt was written after the process was stopped");
   assert.equal(receipt.commands[0].background, true);

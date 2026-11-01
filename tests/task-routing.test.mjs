@@ -128,6 +128,99 @@ test("current specialist can enter reviewed coding; renamed main and disabled le
   assert.deepEqual(await automaticTaskRoute({ ...source, message: "Explain physics" }), { automatic: true, coding: null, suggestion: null });
 });
 
+test("both classifiers distinguish retaining the coordinator with a worker from explicit no-delegation", async () => {
+  const { judge, server } = await setup();
+  // Fixed provider decisions verify the supplied policy/role evidence and route handling,
+  // not a live model's understanding of these English and Czech requests.
+  for (const jev of [true, false]) {
+    process.env.TYPESAFE_ENABLED = String(jev);
+    for (const [message, coding] of [
+      ["Coordinator, remain coordinator; Sky should implement the app as a coding worker. Do not transfer leadership to Sky.", true],
+      ["Zůstaň koordinátorem, implementaci aplikace deleguj Sky jako coding worker. Nepředávej mu vedení.", true],
+      ["Build the app yourself. Do not delegate; keep all work with the current bot.", false],
+    ]) {
+      const choose = body => {
+        const state = body.questions ? body.state : JSON.parse(body.messages.at(-1).content);
+        const policy = body.questions
+          ? body.questions.task_route.instructions + body.questions.task_route.criteria.stay
+          : body.messages[0].content;
+        assert.equal(state.user_request, message);
+        assert.match(policy, /Explicit no-delegation or work-alone requests require stay/);
+        assert.match(policy, /Keeping the current bot as coordinator while explicitly assigning/);
+        assert.match(policy, /coding_coordinator and worker match the requested roles/);
+        assert.doesNotMatch(policy, /Explicit requests to stay with the current bot or not delegate require stay/);
+        const worker = state.bots.find(bot => bot.description === description.code);
+        assert.equal(worker.name, "Sky"); assert.equal(worker.coding_coordinator, "Coordinator");
+        return coding ? worker.code_option : "stay";
+      };
+      judge.select = choose;
+      judge.model = body => JSON.stringify({ choice: choose(body), clear: true });
+      const before = server.requests.length;
+      const result = await automaticTaskRoute({ botId: "spark", message });
+      assert.deepEqual(result.coding, coding ? existingPair : null);
+      assert.equal(result.suggestion, null, "Keeping leadership does not become a specialist transfer.");
+      assert.equal(server.requests.length, before + 1);
+      assert.equal(Boolean(server.requests.at(-1).questions), jev);
+    }
+  }
+  assert.equal(listConversations().length, 0, "Classification alone does not start a worker or transfer a chat.");
+});
+
+test("long routing briefs reach only the selected model whole, including final delegation limits", async () => {
+  const { judge, server, temp } = await setup();
+  // Mock decisions test complete request transport, policy and selected routes;
+  // they do not establish live classifier accuracy for long assignments.
+  for (const [length, tail, coding] of [
+    [5739, "Coordinator stays in charge; Sky implements as the coding worker. Do not transfer leadership.", true],
+    [5739, "Do not delegate. Work alone and keep all work with the current bot.", false],
+    [12000, "Coordinator stays in charge; Sky implements as the coding worker.", true],
+  ]) {
+    const message = "Create an app. LONG_ROUTING_PRIVATE_START\n".padEnd(length - tail.length, " ") + tail;
+    judge.model = body => {
+      assert.equal(body.questions, undefined);
+      const state = JSON.parse(body.messages.at(-1).content);
+      assert.equal(state.user_request, message, "Neither the beginning nor final restrictions are excerpted.");
+      assert.match(body.messages[0].content, /Explicit no-delegation or work-alone requests require stay/);
+      assert.ok(Buffer.byteLength(JSON.stringify(state)) <= 8000 + Buffer.byteLength(JSON.stringify(message)));
+      const worker = state.bots.find(bot => bot.description === description.code);
+      assert.equal(worker.coding_coordinator, "Coordinator");
+      return JSON.stringify({ choice: coding ? worker.code_option : "stay", clear: true });
+    };
+    const before = server.requests.length;
+    const result = await automaticTaskRoute({ botId: "spark", message });
+    assert.deepEqual(result.coding, coding ? existingPair : null);
+    assert.equal(result.suggestion, null); assert.equal(server.requests.length, before + 1);
+  }
+  assert.ok(server.requests.every(body => !body.questions), "Long briefs never enter Jev's truncating request path.");
+  const before = server.requests.length;
+  const oversized = await automaticTaskRoute({ botId: "spark", message: "x".repeat(12001) });
+  assert.equal(oversized.coding, null); assert.match(oversized.notice, /12,000/);
+  const cancelled = new AbortController(); cancelled.abort();
+  assert.equal((await automaticTaskRoute({ botId: "spark", message: "x".repeat(5739) }, cancelled.signal)).coding, null);
+  assert.equal(server.requests.length, before, "Oversized and cancelled requests do not call either classifier.");
+  const log = readFileSync(join(temp.path, "logs", "spark-chat.log"), "utf8");
+  assert.doesNotMatch(log, /LONG_ROUTING_PRIVATE_START|Do not transfer leadership/);
+  const decisions = log.trim().split("\n").map(line => JSON.parse(line)).filter(event => event.event === "routing.task_decision");
+  assert.ok(decisions.slice(0, 3).every(event => event.source === "current_model" && event.jevStatus === "skipped_prompt_size" && event.jevMs === 0));
+});
+
+test("long selected-model routing keeps full trailing scope after masking known secrets", async () => {
+  const { judge, server } = await setup();
+  const secret = "ROUTING_PRIVATE_SECRET_" + "q".repeat(80);
+  process.env.ROUTING_FIXTURE_SECRET = secret;
+  const tail = "Do not delegate; this is a question only.";
+  const message = (`Compare the code. ${secret}\n` + "Context only. ".repeat(300)) + tail;
+  judge.model = body => {
+    const state = JSON.parse(body.messages.at(-1).content);
+    assert.equal(state.user_request, message.replace(secret, "[REDACTED]"));
+    assert.ok(state.user_request.endsWith(tail));
+    assert.doesNotMatch(JSON.stringify(body), /ROUTING_PRIVATE_SECRET_/);
+    return JSON.stringify({ choice: "stay", clear: true });
+  };
+  assert.equal((await automaticTaskRoute({ botId: "spark", message })).coding, null);
+  assert.equal(server.requests.length, 1); assert.equal(server.requests[0].questions, undefined);
+});
+
 test("overlapping research roles expose depth and output evidence without depending on names, legacy IDs or order", async () => {
   const { judge, server } = await setup();
   // The fixture supplies each decision. It checks transport and execution of the decision, not live Jev accuracy.
@@ -372,7 +465,7 @@ test("unavailable Jev and unusable selected-model routing cannot infer coding fr
   const other = createConversation("Unrelated chat", "writer");
   assert.equal((await automaticTaskRoute({ ...input, conversationId: other.id })).coding, null);
   assert.equal(server.requests.filter(body => body.questions).length, 1);
-  assert.equal(server.requests.filter(body => body.messages).length, 4); assert.equal(listConversations().length, 2);
+  assert.equal(server.requests.filter(body => body.messages).length, 5); assert.equal(listConversations().length, 2);
 });
 
 test("uncertain artifact questions do not require a worker just because this chat used one", async () => {
@@ -432,7 +525,7 @@ test("Jev errors use one selected-model fallback; oversized prompts cannot class
   const count = server.requests.length; delete process.env.TYPESAFE_API_KEY;
   assert.equal((await automaticTaskRoute(source)).coding, null); process.env.TYPESAFE_ENABLED = "false";
   assert.equal((await automaticTaskRoute(source)).suggestion, null); process.env.TYPESAFE_ENABLED = "true"; process.env.TYPESAFE_API_KEY = "task-routing-fixture-key";
-  assert.match((await automaticTaskRoute({ ...source, message: "x".repeat(3001) })).notice, /3,000/);
+  assert.match((await automaticTaskRoute({ ...source, message: "x".repeat(12001) })).notice, /12,000/);
   assert.match((await automaticTaskRoute({ ...source, message: "界".repeat(2800) })).notice, /size limit/); assert.equal(server.requests.length, count + 2);
 });
 

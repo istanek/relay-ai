@@ -22,7 +22,7 @@ import { jevAnswers, fakeProvider, tempWorkspace, useProvider } from "./helpers.
 const initialEnv = { ...process.env }, cleanups = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
-  closeDb(); delete globalThis.sparkModelDownloads; delete globalThis.sparkNativeRuntime; delete globalThis.__sparkChatOpenFile;
+  closeDb(); delete globalThis.sparkModelDownloads; delete globalThis.sparkNativeRuntime; delete globalThis.__sparkChatOpenFile; delete globalThis.__sparkChatOpenHtml;
   for (const key of Object.keys(process.env)) if (!(key in initialEnv)) delete process.env[key]; Object.assign(process.env, initialEnv);
 });
 function setup() { const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider("http://127.0.0.1:1/v1"); Object.assign(process.env, { SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path, SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), NODE_ENV: "test", LLAMA_MODEL_DIRS: join(temp.path, "external") }); return temp.path; }
@@ -68,7 +68,8 @@ test("image integration rejects invalid responses and private download URLs with
 test("artifact opening is an explicit same-origin HTML action pinned to the run's workspace", async () => {
   const root=setup(), other=join(root,"other");mkdirSync(other);writeFileSync(join(root,"index.html"),"<h1>Hi</h1>");writeFileSync(join(root,"run.exe"),"no");
   const conv=createConversation("HTML"), entry=beginRun(conv.id,root,"test","test-model"); cleanups.push(()=>{finishRun(entry.run.id,"completed");entry.dispose();});
-  process.env.AGENT_WORKSPACE=other; let opened="";globalThis.__sparkChatOpenFile=async path=>{opened=path;return "";};
+  process.env.AGENT_WORKSPACE=other; let opened="";globalThis.__sparkChatOpenHtml=async (path, workspace)=>{assert.equal(workspace,root);opened=path;return {url:"http://127.0.0.1:12345/private/index.html",preview:"static"};};
+  globalThis.__sparkChatOpenFile=async()=>{throw new Error("HTML must not be opened as file://");};
   assert.equal((await openHtml(jsonRequest({file:"index.html",root,runId:entry.run.id}))).status,200);assert.equal(opened,join(root,"index.html"));opened="";
   for(const file of ["../index.html","run.exe"]) assert.equal((await openHtml(jsonRequest({file,root,runId:entry.run.id}))).status,400);
   assert.equal((await openHtml(jsonRequest({file:"index.html",root}))).status,400);

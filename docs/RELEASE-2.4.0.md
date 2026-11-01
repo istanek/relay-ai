@@ -36,6 +36,8 @@ failed attempt, subject to the existing permissions and limits. See
 
 ## Connection and appearance fixes
 
+- The macOS application menu retains **Relay AI** after the embedded server starts,
+  instead of displaying the internal `next-server` process name.
 - **Advanced options** remains open while typing or pasting a server URL, clearing
   it and editing the model. Focus, manual toggles and unsaved drafts are retained.
 - Conflict recovery in Settings and **Cancel routing** use readable theme-aware

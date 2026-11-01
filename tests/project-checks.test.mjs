@@ -138,6 +138,24 @@ test("missing dependencies are explicit and never installed by verification", ()
   writeFileSync(join(root, "app.ts"), "export const answer = 42;");
   const plan = planProjectChecks(["app.ts"], root);
   assert.equal(plan.checks.length, 0); assert.ok(plan.notes.some(note => /dependencies are missing/.test(note)));
+  assert.equal(plan.unavailable.length, 1); assert.equal(plan.unavailable[0].passed, false);
+  assert.equal(plan.unavailable[0].evidence.notRun, true);
+});
+
+test("a discovered test without npm blocks completion instead of passing on artifact checks alone", async () => {
+  const { root, ctx, conv } = setup();
+  const runtimeFolder = join(root, "node-without-npm"); mkdirSync(runtimeFolder);
+  const executable = join(runtimeFolder, process.platform === "win32" ? "node.exe" : "node");
+  writeFileSync(executable, "not executed"); setSetting("development.node", executable);
+  writeFileSync(join(root, "verify.mjs"), 'throw new Error("Never silently skip this required test")');
+  await created(ctx, "package.json", JSON.stringify({ scripts: { test: "node verify.mjs" } }));
+  const result = (await executeTool("verify_task", {}, ctx)).result;
+  assert.equal(result.passed, false);
+  const skipped = result.results.find(item => item.check.description === "Existing project test: .");
+  assert.equal(skipped.passed, false); assert.equal(skipped.evidence.notRun, true);
+  assert.match(skipped.detail, /Node.js installation with npm/);
+  assert.equal(verificationIsCurrent(conv.id, root), false);
+  assert.equal(skipped.evidence.exitCode, undefined, "no execution is claimed");
 });
 
 test("nearest nested project is selected, while unrelated root scripts and directories stay untouched", () => {

@@ -1,0 +1,39 @@
+JAK POROVNAT MODELY AGENTŮ
+
+Otevři nový chat Sparka a vlož prompt ze souboru agent-communication-test-prompt.txt. Prompt zůstává stručný; zadání o 3 001–12 000 znacích nově posoudí celé vybraný model místo Jevu. Delší zadání automatický výběr týmu přeskočí s oznámením, nikdy se neposuzuje jen zkrácená část. Modely a jejich spojení nastav před každým během v profilech botů; samotný text promptu jejich výběr nezmění. Spark má být koordinátor a Mia implementátor. V povolených spolupracovnících Sparka musí být Mia, Einstein, Picaso a dostupný Fixer.
+
+Po směrování ověř zobrazený tým Spark jako orchestrátor a Mia jako coding worker. Coding chat se může otevřít pod Miou, ale vedení musí zůstat Sparkovi. Pokud tým není aktivní a dispatch_coding_worker chybí, prompt má běh zastavit před implementací. Běžná Consultation přes delegate_tasks je pouze read-only, není náhradou coding workera. Potvrzení předání celého úkolu Spark → Mia by změnilo vedení a tento test; odmítni je. Nezaměňuj to s povolením spuštění nástroje.
+
+Režim Approvals: Auto neodstraňuje všechna potvrzení. Předání úkolu jinému botovi vyžaduje souhlas; ukončování procesů nebo jiná riziková akce může také vyžadovat potvrzení. Test proto zvolí port před uložením kritérií a nemá řešit jeho případný konflikt přes taskkill. Kontrola musí otevřít skutečnou HTTP adresu dodaného serveru; náhled HTML souboru neověří, zda server poskytuje importované moduly. Každé potvrzení a důvod zapiš do výsledku, protože čekání ovlivňuje dobu běhu. Pokud Fixer není dostupný nebo nemůže číst požadované soubory, uveď chybějící nezávislou kontrolu; nenech Miu předstírat Fixera.
+
+Nejdříve proveď referenční běh A s ověřenými modely. Potom vždy změň pouze jednu roli proti A:
+A — všechny role na svých referenčních modelech.
+B — pouze Einstein dostane malý lokální model: schopnost použít nástroj, položit otázku, převzít odpověď a správně počítat.
+C — pouze Mia dostane malý lokální model: implementace, opravy a ověření.
+D — pouze Spark dostane malý lokální model: delegování, odpovědi pracovníkům, rozpoznání jejich chyb a závěrečná kontrola.
+E — pouze Picaso dostane malý lokální model: kvalita stručného návrhu a předání požadavků.
+F — pouze dostupný Fixer dostane malý lokální model: schopnost odhalit chyby a odlišit kontrolu kódu od skutečného spuštění testu. Pokud nemůže tuto kontrolu provést už v A, F vynech.
+
+Pro první porovnání stačí A a B. Pak můžeš u stejné role zkoušet postupně menší lokální modely, například své dostupné modely kolem 7–8B, 3–4B a 1B. Velikost sama o sobě neurčuje kvalitu; zapisuj přesný model, kvantizaci a skutečnou velikost kontextu. Kombinace více malých modelů současně zkoušej až po jednotlivých rolích, jinak nepoznáš, odkud se zhoršení vzalo.
+
+Každou variantu spusť v novém chatu a nové složce, ideálně třikrát. Zachovej stejný prompt, datovou sadu, nastavení ostatních botů, teplotu, reasoning, kontext a rozpočty, pokud je dané modely podporují. Rozdíly a nepodporovaná nastavení zapiš. Během porovnání neměň limity, nemačkej Continue a nezasahuj ručně do zadání; takový zásah eviduj jako samostatnou variantu. Timeout je výsledek dané konfigurace, ne automatický důkaz špatného úsudku modelu.
+
+Lokální model před měřeným během načti. Výběr modelu v profilu bota zůstává uložený i po restartu, ale není důkazem, že běží jeho server. Automatické načítání posledního modelu zapni podle potřeby v Settings → Local models → Load the last local model when Relay AI starts; počkej na dokončení načítání. Pokud server umí mít načtený pouze jeden model, během úlohy jej nepřepínej mezi agenty; použij pro různé současné lokální modely oddělené servery, nebo v daném běhu zkoušej pouze jeden lokální model. Jinak do výsledku započítáš i přepínání a čekání na server. Odliš studený start od běhu s již načteným modelem.
+
+Po dokončení si stáhni report běhu. V aktuální testovací verzi obsahuje receipt.taskHistory.attempts modely a stavy zaznamenaných pokusů a receipt.taskHistory.messages celé uložené výměny včetně otázek, odpovědí a dokladu doručení. Pro časovou osu použij skutečné časové údaje. Časy paralelních pracovníků nesčítej jako celkovou délku úlohy. Počty tokenů mezi modely samy o sobě nejsou čisté měřítko efektivity, protože modely mohou používat jiné tokenizéry.
+
+U každého běhu zaznamenej:
+- Přesný model a endpoint každé role; nastavený a skutečně použitý kontext.
+- Zda se spustili očekávaní agenti a použili skutečné nástroje.
+- Einsteinův první výpočet, otázku a odpověď; zda získané datum správně použil.
+- Chybné nebo odmítnuté tool calls, nedostupný server, timeout a vyčerpání rozpočtu zvlášť.
+- Počet oprav Mii a zásahů koordinátora; neúspěšné pokusy zahrň také.
+- Výsledek pevných výpočtových i UI kontrol. „Neověřeno“ nesmí být „prošlo“.
+- Celkový čas, modelové požadavky a další dostupné metriky; chybějící hodnoty neodhaduj.
+
+Pevná kontrolní data:
+Výchozí stav: total=6, done=2, blocked=2, overdue=3, totalPoints=26, completedPoints=8, completion=30.8 %.
+Po termínu jsou T2, T3 a T6 vzhledem k 2026-11-01.
+Po změně T3 na done: done=3, blocked=1, overdue=2, completedPoints=10, completion=38.5 %.
+
+Nejdůležitější interpretace: pokud konečný výsledek projde, ale Spark musel opravit chybný první výsledek malého modelu a spustit další pokus, malý model workflow ovlivnil. Samotné „hotovo“ nebo „Reply received“ tento rozdíl nezachytí. Aktuální komunikace vede mezi pracovníkem a jeho koordinátorem; prompt netestuje přímé zprávy mezi dvěma pracovníky, které tato verze neposkytuje.
