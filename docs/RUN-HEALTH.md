@@ -176,7 +176,9 @@ action or reset approval state.
 expired questions, unknown actions/retained workspace ownership, separate tasks
 in the same chat, ACL revocation, bounded stable snapshots, and a real run loop
 that compacts history and restores a worker finding against a mock provider.
-This establishes runtime behavior; live mixed-model qualification is still due.
+This establishes runtime behavior. The [1 November live macOS sample](HARNESS-VALIDATION-2026-11-01.md)
+confirms a basic Stop/Continue chain with the original contract. Broader mixed-model,
+restart/compaction and latest Windows qualification remain due.
 
 ## Downloaded run reports
 
@@ -197,6 +199,13 @@ not the Team panel's visible-node limits. Known secrets are masked by the existi
 download boundary, including new history fields. A legacy run without a task
 binding explicitly reports `coverage: selected_run_only`; missing receipts or
 verification remain unknown. Deleted history cannot be reconstructed.
+
+The [1 November review](HARNESS-VALIDATION-2026-11-01.md) demonstrates two reporting
+limits: a parent receipt's empty failure list does not mean its workers had no
+failed attempts, and passing functional checks do not establish that every
+instruction was followed. A recorded output removal proves cleanup, not that
+creating the output was permitted. Stronger compliance and child-failure
+assessment is the next planned slice, not a capability already guaranteed here.
 
 ## Verification
 

@@ -1,5 +1,31 @@
 # Technical handoff: Relay AI
 
+## Harness handoff for Windows — 1 November 2026
+
+Continue on `codex/agent-communication`. Runtime commit `554ad06` includes
+durable coordinator/worker communication and recovery context, functional
+browser flows, long-response Spectre findings, Unix command-descendant cleanup
+and the browser shortcut shown only when the side panel is closed.
+
+Start with [the current plan](REMOTE-LINUX-ROADMAP.md#next-implementation-order--1-november-2026)
+and [live validation and remaining gaps](HARNESS-VALIDATION-2026-11-01.md).
+The latest Mac package is `2.4.0-spectre.554ad06`; it was built and checked on
+native ARM64. Earlier Windows confirmation does not qualify these latest
+changes. Use [the revised recovery procedure](harness-recovery-test.txt) in a
+fresh folder for each independent case. Preserve the existing Windows fixes
+and ordinary profile; package for the Windows host through the documented
+release staging workflow rather than copying Mac build output or dependencies.
+
+Immediate implementation priority is worker constraint/scope compliance and
+honest completion assessment, followed by bounded assignment behavior and
+recovery qualification. Stop/Continue retained the original contract, but a
+worker still created a prohibited reset helper. Do not mistake passing final
+browser checks or later deletion for complete instruction compliance.
+
+This sync changes documentation only after `554ad06`; it does not rebuild the
+installer, merge into `main`, publish a release or claim new CI results. Personal
+run exports, profile data and generated installers are not checked into Git.
+
 ## Jev evidence workflow — 23 October 2026
 
 Changes after the published 2.2.0 release were developed on

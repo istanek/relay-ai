@@ -1,13 +1,55 @@
 # Relay harness, Spectre, Remote and Linux roadmap
 
-Agreed direction, 30 October 2026. These are follow-on milestones, not features
-already shipped. The user has manually validated the previous harness and
-compact activity changes on both macOS and Windows.
+Agreed direction, 30 October 2026; updated after live tests on 1 November 2026.
+Implementation and qualification are distinguished below. The user previously
+validated the earlier harness and compact activity changes on macOS and Windows;
+the latest recovery preview still needs its own Windows qualification.
 
 **Priority update, 30 October 2026:** implement subagent communication and the
 next Spectre improvements as one milestone, before backend separation, Linux/DGX,
 remote access and messaging adapters. Mixed teams with weaker local models are a
 required evaluation scenario. This priority does not change the shipped behavior.
+
+## Next implementation order — 1 November 2026
+
+The [latest live validation](HARNESS-VALIDATION-2026-11-01.md) confirms a completed
+macOS Stop/Continue chain with the original contract, plus a separate successful
+question/reply exchange. It also exposes instruction violations despite passing
+functional checks. The immediate next slice is **worker scope and constraint
+compliance, with an honest completion assessment in Spectre and run reports**.
+The following items are planned unless explicitly marked implemented.
+
+| Order | Work | Acceptance before moving on |
+| --- | --- | --- |
+| 1 | Preserve worker scope and assess instruction compliance separately from functional verification. Surface child failures and recovered violations in the coordinator/report. | A worker that creates then deletes a forbidden helper cannot receive an unqualified compliant result solely because browser tests pass. Unknown compliance stays unknown or needs review. |
+| 2 | Keep small worker assignments small; improve tool-format reliability and evidence-based diagnosis. | A server-start subtask reuses a passing app, diagnoses connection refusal directly and does not edit a working filter because it guesses count semantics. Bound repeated malformed calls and unnecessary rechecking; record the cost. |
+| 3 | Complete targeted recovery qualification on macOS and Windows with fresh folders and the intended model combinations. | Stop a confirmed running managed server, verify cleanup, then Continue with the same task/contract. Also test retained partial work, restart, compaction, pending messages, finite budgets and uncertain effects without replaying actions. |
+| 4 | Add bounded recovery policy and then proactive task-scoped communication. | Previous ownership/effects are settled before reassignment; Stop and approvals win. Authorized model fallback and later peer messages/wake-ups stay within parent budgets and cannot create message loops. |
+| 5 | Separate the harness backend and qualify a Linux ARM64/DGX Spark host. | Native headless tasks, browser checks, Stop, restart and credential/capability boundaries work without Electron. Linux x64 and a desktop installer are separate follow-ups. |
+| 6 | Add private mobile web/PWA control, then optional chat adapters. | Authenticated pairing, scoped revocable sessions, reconnect/deduplication, Stop/Continue and exact-action approvals work before notifications or Telegram/Slack control is enabled. |
+
+For item 1, the resumed worker already received the original prohibition. More
+copies of the same prompt are not sufficient. Keep the frozen contract and
+operation history authoritative; record scope/prohibitions and link each finding
+to an actual action or artifact. Add deterministic enforcement where a constraint
+has an explicit, validated machine-checkable representation. Do not claim that
+arbitrary prose can be perfectly enforced, infer new permissions from a model's
+rewrite, or hard-code a single fixture filename as a universal policy. Semantic
+checks may assist review, but model claims or Jev advice do not replace evidence.
+
+For items 1–2, separate final file state from the path taken to get there. Removing
+a forbidden output may be valid cleanup while the earlier violation remains
+recorded. Aggregate available child failure/recovery evidence without treating
+missing/deleted receipts as clean runs. Compare expected and observed behavior
+before allowing a worker to expand a narrow assignment. Measure latency and
+requests per verified outcome, not just how often the task ends as completed.
+
+Current development already includes durable coordinator messages, bounded
+recovery context, functional browser flows, passive long-response diagnostics,
+managed-server transfer and Unix process-group cleanup. It does not yet provide
+the stronger compliance assessment or autonomous recovery policy above. The
+remaining sections describe the broader architecture and constraints for these
+milestones; their future-facing items are not claims of shipped functionality.
 
 ## 1. Passive Spectre — current implementation
 
@@ -19,17 +61,20 @@ diagnostics before adding recovery or sending remote notifications.
 **Development candidate, 31 October 2026:** coordinator-worker findings and bounded
 clarification replies now have a first implementation, with durable records and
 Spectre/Team views. See [implementation and limits](RUN-HEALTH.md#coordinator-communication--development-candidate-31-october-2026).
-This has not been released or qualified with live mixed-model teams. Direct peer
-messages, wake-ups and automatic recovery remain later steps in this milestone.
+This has not been released. The first live mixed-endpoint sample is recorded in
+[the 1 November validation](HARNESS-VALIDATION-2026-11-01.md); broader model and
+platform qualification remains due. Direct peer messages, wake-ups and automatic
+recovery remain later steps in this milestone.
 
 **Next development slice, 31 October 2026:** task-wide coordinator recovery is
 now projected from the ledger for Continue and context compaction. Spectre keeps
 earlier uncertain operations visible during Continue without replaying them.
 Structured browser flows add functional input/click/filter/reload acceptance
 checks in isolated desktop sessions; see [browser flows](BROWSER.md#functional-acceptance-flows--development-candidate-31-october-2026).
-These changes require live Windows/macOS qualification with the selected models.
-The next gate remains measured mixed-model results, followed by a bounded recovery
-policy; unattended wake-ups and direct worker-to-worker messages are not enabled.
+The macOS sample now confirms basic continuation, with the gaps listed above.
+Further live Windows/macOS qualification is required. The next gate is reliable
+scope/compliance assessment and measured mixed-model recovery, followed by a
+bounded recovery policy; unattended wake-ups and direct peer messages are not enabled.
 
 ### First: reliable messages between a coordinator and its workers
 

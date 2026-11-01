@@ -1,5 +1,30 @@
 # What to do next
 
+## Current priorities — 1 November 2026
+
+Use [the current harness roadmap](REMOTE-LINUX-ROADMAP.md#next-implementation-order--1-november-2026)
+as the ordered plan for `codex/agent-communication`. The latest
+[macOS validation](HARNESS-VALIDATION-2026-11-01.md) confirms basic Stop/Continue
+and a separate question/reply exchange, but also shows a worker violating a
+known constraint while the final functional tests pass.
+
+1. Make worker scope, instruction compliance and available child failure evidence
+   part of the final assessment; distinguish them from functional test results.
+2. Keep narrow tasks bounded and improve diagnosis/tool-format reliability,
+   especially with weaker local workers.
+3. Qualify fresh-folder recovery, Stop of a running managed server, retained
+   partial work, restart/compaction and the latest Windows behavior.
+4. Add bounded recovery and proactive communication only after those gates.
+5. Continue with backend separation, Linux/DGX, private mobile web/PWA and
+   optional chat adapters in that order.
+
+The preview installer `2.4.0-spectre.554ad06` includes the Unix cleanup and
+browser-shortcut fixes. No public release or merge to `main` is implied by this
+development checkpoint. The dated entries below are historical, not current
+instructions to stop development or qualification claims for this preview.
+
+## Historical priorities
+
 **20 October 2026 — handoff requested:** the user reports that summarizing the
 paired Chrome page still fails, sharing ends, and the agent starts an unrelated
 earlier HTML project. Further fixes were stopped at the user's request.

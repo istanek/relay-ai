@@ -29,6 +29,14 @@ settings, chats and workspace files are retained. The installers are unsigned.
 
 ### Current preview
 
+Development is synchronized on `codex/agent-communication`. See the
+[1 November live test results and preview build](docs/HARNESS-VALIDATION-2026-11-01.md)
+and the [prioritized development plan](docs/REMOTE-LINUX-ROADMAP.md#next-implementation-order--1-november-2026).
+Basic macOS Stop/Continue and a separate recorded question/reply exchange passed;
+worker instruction compliance, running-server Stop and latest Windows behavior
+still need the follow-up described there. These preview results do not change
+the published release or qualify unrestricted autonomous recovery.
+
 Before sending, the composer shows the selected bot, model and connection. Longer
 tasks on a local model can offer available cloud alternatives; switching requires
 an explicit choice and keeps the draft unsent. Coding-team confirmation names the
@@ -42,6 +50,8 @@ worker activity, verification and Spectre, with a collapse button at the bottom
 of long records. Side panels open when requested; the **Team details** button toggles the panel,
 and agent details start collapsed to leave more room for the diagram. Switching
 agents preserves the expanded or collapsed state; the detail button changes it.
+The top-bar **Agent browser** shortcut reopens a closed panel; an open panel
+already provides its **Browser** tab for the same agent browser.
 **Export chat → Download Markdown** saves a readable transcript without configuring
 Obsidian. Vault exports remain available as an explicit option in the same dialog.
 Server-backed web tasks can declare their actual loopback URL in browser acceptance

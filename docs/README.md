@@ -9,6 +9,12 @@ the living document should be corrected.
 
 ## Start here
 
+- [Current harness plan](REMOTE-LINUX-ROADMAP.md#next-implementation-order--1-november-2026):
+  worker constraints and completion assessment first, then recovery qualification,
+  proactive communication/Spectre, Linux/DGX and remote/mobile control.
+- [1 November live validation](HARNESS-VALIDATION-2026-11-01.md): the latest macOS
+  preview, uninterrupted and Stop/Continue results, instruction violations and
+  the remaining Windows/recovery gates.
 - [2.4.0 release](RELEASE-2.4.0.md): Team workspace, Spectre diagnostics, connection
   and dark-theme fixes, Windows ARM64/x64 and separate macOS distribution.
 
@@ -31,7 +37,7 @@ the living document should be corrected.
 | [AUTONOMY.md](AUTONOMY.md) | Bots, handoffs, delegated workers, schedules, approval modes and their limits. |
 | [BROWSER.md](BROWSER.md) | The agent's built-in browser: sessions, request policy, approvals at the network, agent guidance, bots' toolsets and validation. |
 | [HTTP-PERIMETER.md](HTTP-PERIMETER.md) | Loopback session, per-route policy and browser origin rules. |
-| [COMMAND-LIFETIME.md](COMMAND-LIFETIME.md) | Windows Job Objects, termination proof and uncertain operations. |
+| [COMMAND-LIFETIME.md](COMMAND-LIFETIME.md) | Unix process groups, Windows Job Objects, managed servers, termination proof and uncertain operations. |
 | [RUN-HEALTH.md](RUN-HEALTH.md) | Passive Spectre diagnostics, activity versus evidence, waits and limits. |
 | [MODEL-COMPATIBILITY.md](MODEL-COMPATIBILITY.md) | Hardware fit checks, GGUF/runtime pairing, image projectors. |
 | [THINKING-BUDGET.md](THINKING-BUDGET.md) | Low and Medium as per-request thinking budgets on local llama.cpp, the probe and the Laguna-XS measurements of the budgets and of the closing message in rounds with a tool. |
