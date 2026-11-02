@@ -158,6 +158,20 @@ test("isRepeatedActionLoop trips on the third identical batch of actions but nev
   assert.equal(isRepeatedActionLoop(repeat, [call("read_file", { path: "a" }), call("write_file", { path: "b", content: "" })]), true, "A batch with one action is not exempt.");
 });
 
+test("scroll requests use observed progress instead of the third-identical action guard", () => {
+  const repeat = {previousActions:'',repeated:0};
+  const scroll=()=>[call('browser',{action:'scroll',amount:800})];
+  for(let n=0;n<10;n++)assert.equal(isRepeatedActionLoop(repeat,scroll()),false,'A long page can require more than two identical scroll requests');
+  const targeted=()=>[call('browser',{action:'scroll',ref:'e79'})];
+  for(let n=0;n<4;n++)assert.equal(isRepeatedActionLoop(repeat,targeted()),false,'Unreachable targets still use the measured no-progress guard');
+  const click=()=>[call('browser',{action:'click',ref:'e79'})];
+  assert.equal(isRepeatedActionLoop(repeat,click()),false);assert.equal(isRepeatedActionLoop(repeat,click()),false);assert.equal(isRepeatedActionLoop(repeat,click()),true);
+  const mixed=()=>[call('browser',{action:'scroll',amount:800}),call('write_file',{path:'out.txt',content:'same'})];
+  assert.equal(isRepeatedActionLoop(repeat,mixed()),false);assert.equal(isRepeatedActionLoop(repeat,mixed()),false);assert.equal(isRepeatedActionLoop(repeat,mixed()),true);
+  const malformed=()=>[{id:'bad',type:'function',function:{name:'browser',arguments:'{"action":"scroll"'}}];
+  assert.equal(isRepeatedActionLoop(repeat,malformed()),false);assert.equal(isRepeatedActionLoop(repeat,malformed()),false);assert.equal(isRepeatedActionLoop(repeat,malformed()),true);
+});
+
 test("parseArguments accepts only a complete JSON object", () => {
   assert.deepEqual(parseArguments(""), {}); assert.deepEqual(parseArguments('{"a":1}'), { a: 1 });
   assert.throws(() => parseArguments('{"path":"x","content":"cut'), /incomplete or invalid JSON/);

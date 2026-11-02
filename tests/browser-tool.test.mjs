@@ -590,6 +590,7 @@ test("scroll reports what came into view, and the snapshot's canvas figures say 
   assert.match(opened.page, /\[e1\] canvas 640x400 \(drawn, animating\)\n\(outside the viewport:\)\n\[e2\] button: Far/);
   const scrolled = (await browse({ action: "scroll", amount: 1200 })).result;
   assert.equal(scrolled.summary, "Scrolled · scroll 1200/4000 · 1 element came into view");
+  assert.deepEqual(scrolled.scroll, { x: 0, y: 1200, width: 1280, height: 4000 }, "Progress uses observed scroll, not repeated request arguments");
   assert.deepEqual(scrolled.newElements, ["[e2] button: Far"]);
 });
 

@@ -12,6 +12,9 @@ import { bots, getBot } from "../lib/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { evaluateFinalAnswer, runResumeVerification } from "../lib/runLoopCompletion.ts";
 import { executeTool } from "../lib/tools.ts";
+import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
+import { recordRunArtifacts } from "../lib/artifactRegistry.ts";
+import { hasVerifiableArtifacts } from "../lib/artifactVerification.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -66,6 +69,40 @@ test("a plain answer without a contract or artifacts ends the run; an empty answ
   assert.equal(await evaluateFinalAnswer(deps, round("Here is the answer.")), "break");
   assert.equal(rows().length, 0); assert.equal(calls.retract, 0); assert.deepEqual(events, []);
   await assert.rejects(evaluateFinalAnswer(deps, round("   ")), /The model returned no answer\./);
+});
+
+test("a read-only consultation returns findings despite shared parent artifacts; only the parent verifies the deliverable", async () => {
+  const s = setup();
+  writeFileSync(join(s.temp.path, "result.json"), "not valid JSON");
+  recordRunArtifacts(s.ctx.runId, s.temp.path, ["result.json"], "write_file");
+  const childConversation = createConversation("Read-only review", s.speaker.bot.id);
+  const child = beginRun(childConversation.id, s.temp.path, "test", "test-model", undefined, { parentRunId: s.ctx.runId });
+  cleanups.push(() => { finishRun(child.run.id, "stopped"); child.dispose(); });
+  const childDeps = { ...s.deps, ctx: { ...s.ctx, conversationId: childConversation.id, runId: child.run.id }, ledger: { ...s.ledger }, verdict: { ...s.verdict } };
+  assert.equal(getAgentState(childConversation.id).contract, null);
+  assert.equal(hasVerifiableArtifacts(childConversation.id, child.run.id), true, "The task registry exposes parent outputs to the consultation, as in the reported failure");
+  await asWorker(async () => {
+    assert.equal(await evaluateFinalAnswer(childDeps, s.round("The recorded JSON is malformed. This is a static review; runtime behavior remains unverified.")), "break");
+    await runResumeVerification(childDeps);
+  });
+  assert.equal(childDeps.ledger.toolCount, 0); assert.equal(childDeps.verdict.status, "completed");
+  assert.deepEqual(listMessages(childConversation.id), []); assert.deepEqual(s.events, []); assert.deepEqual(s.calls.corrected, []);
+  assert.equal(getAgentState(childConversation.id).verification, null, "Completing the consultation is not a passing acceptance result");
+  assert.equal(getAgentState(s.conversation.id).verification, null);
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("The parent must verify the deliverable.")), "continue");
+  assert.equal(s.ledger.toolCount, 1); assert.equal(getAgentState(s.conversation.id).verification.passed, false);
+  assert.match(s.calls.corrected[0], /Verification incomplete/);
+});
+
+test("coding workers retain automatic and resume verification under the executable worker policy", async () => {
+  const s = setup();
+  saveContract(s.conversation.id, { objective: "Write out.txt", scope: [], constraints: [], acceptance: [], decisions: [], risks: [], proposedBy: "agent", runId: s.ctx.runId,
+    checks: [{ kind: "file_exists", target: "out.txt", description: "The output exists" }] });
+  assert.equal(await asCodingWorker(() => evaluateFinalAnswer(s.deps, s.round("Ready for parent review."))), "continue");
+  assert.equal(s.ledger.toolCount, 1); assert.equal(getAgentState(s.conversation.id).verification.passed, false);
+  await asCodingWorker(() => runResumeVerification(s.deps));
+  assert.equal(s.ledger.toolCount, 2); assert.equal(getAgentState(s.conversation.id).verification.passed, false);
+  assert.deepEqual(s.rows().filter(row => row.role === "tool").map(row => [row.name, row.state]), [["verify_task", "error"], ["verify_task", "error"]]);
 });
 
 test("a stale transfer acknowledgement after an approved handoff is retracted and corrected once, then needs review", async () => {

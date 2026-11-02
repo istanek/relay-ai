@@ -906,7 +906,8 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       const reply = await call({ session: key, action: "scroll", ...(args.ref ? { ref: args.ref } : args.amount !== undefined ? { amount: args.amount } : {}) });
       if (reply.error || !reply.page) return failed(reply, "the page returned no snapshot");
       if (moved(reply)) return fullReply(reply, state, root, `Scrolled · opened ${displayUrl(reply.url, root)}`, { navigated: true });
-      return deltaReply(reply, state, root, args.ref ? `Scrolled to ${args.ref}` : "Scrolled", { scrolled: true });
+      return deltaReply(reply, state, root, args.ref ? `Scrolled to ${args.ref}` : "Scrolled", { scrolled: true,
+        extra: { scroll: { ...reply.page.scroll } } });
     }
     case "wait": {
       const text = args.text || undefined;

@@ -1,0 +1,111 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages } from "../lib/db.ts";
+import { beginRun, stopRun } from "../lib/runs.ts";
+import { delegateTasks, delegatedRuns } from "../lib/delegation.ts";
+import { taskContext } from "../lib/taskCoordinator.ts";
+import { availableTools, executeTool } from "../lib/tools.ts";
+import { getBot, saveBot } from "../lib/bots.ts";
+
+const initial = { ...process.env }, cleanups = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  closeDb();
+  for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key];
+  Object.assign(process.env, initial);
+});
+async function setup(handler, settings = {}) {
+  const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
+  const provider = await fakeProvider(handler); cleanups.push(() => provider.close());
+  useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"),
+    LLM_MAX_ROUNDS: "0", SPARK_TASK_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "0", ...settings });
+  const conversation = createConversation("Owner"), entry = beginRun(conversation.id, temp.path, "test", "test-model");
+  addMessage(conversation.id, "user", "Review the evidence files.", { runId: entry.run.id });
+  cleanups.push(() => { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); entry.dispose(); });
+  const context = { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal };
+  return { temp, provider, entry, context };
+}
+async function until(predicate) {
+  for (let n = 0; n < 500; n++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); }
+  throw new Error("The delegated request did not start.");
+}
+
+test("the public delegation contract requires an explicit recipient before creating any worker", async () => {
+  const s = await setup((_body, response) => reply(response, { content: "Should not run." }));
+  const definition = availableTools().find(tool => tool.function.name === "delegate_tasks");
+  assert.ok(definition.function.parameters.properties.tasks.items.required.includes("bot_id"));
+  const task = { title: "Review", prompt: "Review these sources." };
+  await assert.rejects(executeTool("delegate_tasks", { tasks: [task] }, s.context), /delegate_tasks\.tasks\[\]\.bot_id is required/);
+  await assert.rejects(executeTool("delegate_tasks", { tasks: [{ ...task, bot_id: "spark" }, task] }, s.context), /bot_id is required/);
+  await assert.rejects(executeTool("delegate_tasks", { tasks: [{ ...task, bot_id: "" }] }, s.context), /bot_id.*at least 1 character/);
+  assert.equal(delegatedRuns(s.entry.run.id).length, 0); assert.equal(s.provider.requests.length, 0);
+});
+
+test("public delegation honors the explicit teammate and allows intentional self-consultation", async () => {
+  const s = await setup((_body, response) => reply(response, { content: "Recorded review findings." }));
+  saveBot({ ...getBot("reviewer"), endpoint: "test", model: "review-model" });
+  const task = { title: "Review", prompt: "Review these sources." };
+  const context = { ...s.context, bot: { ...getBot("spark"), teammates: ["reviewer"] } };
+  const teammate = await executeTool("delegate_tasks", { tasks: [{ ...task, bot_id: "reviewer" }] }, context);
+  assert.equal(teammate.result.workers[0].bot.id, "reviewer");
+  assert.equal(s.provider.requests[0].model, "review-model");
+  const own = await executeTool("delegate_tasks", { tasks: [{ ...task, bot_id: "spark" }] }, context);
+  assert.equal(own.result.workers[0].bot.id, "spark");
+  assert.equal(delegatedRuns(s.entry.run.id).length, 2);
+  await assert.rejects(executeTool("delegate_tasks", { tasks: [{ ...task, bot_id: "reviewer" }] }, { ...context, bot: { ...context.bot, teammates: [] } }), /allowed teammate/);
+  assert.equal(delegatedRuns(s.entry.run.id).length, 2, "An explicit ID does not bypass teammate permissions");
+});
+
+test("an unlimited consultation reads more than eight useful sources and returns findings under the shared task", async () => {
+  let request = 0;
+  const s = await setup((body, response) => {
+    assert.ok(!body.tools?.some(tool => ["write_file", "run_command", "verify_task"].includes(tool.function.name)));
+    request++;
+    reply(response, request <= 10 ? { calls: [{ name: "read_file", args: { path: `source-${request}.txt` } }] } : { content: "Reviewed all ten sources; these are read-only findings." });
+  });
+  for (let n = 1; n <= 10; n++) writeFileSync(join(s.temp.path, `source-${n}.txt`), `Independent evidence for requirement ${n}.`);
+  const [worker] = await delegateTasks([{ title: "Ten-source review", prompt: "Read source-1.txt through source-10.txt and summarize the evidence." }], s.context);
+  assert.equal(worker.status, "completed"); assert.equal(request, 11);
+  assert.match(worker.answer, /all ten sources/);
+  const reads = listMessages(worker.conversationId).filter(row => row.name === "read_file" && row.state === "done");
+  assert.equal(reads.length, 10);
+  assert.ok(reads.every(row => JSON.parse(row.content).content.includes("Independent evidence")));
+  assert.equal(taskContext(worker.runId).taskId, taskContext(s.entry.run.id).taskId);
+  assert.equal(taskContext(s.entry.run.id).roundsUsed, 11); assert.equal(taskContext(worker.runId).roundsRemaining, null);
+});
+
+test("an explicit finite attempt cap still closes a consultation with unfinished work", async () => {
+  let request = 0;
+  const s = await setup((body, response) => {
+    request++;
+    reply(response, body.tools?.length ? { calls: [{ name: "read_file", args: { path: `source-${request}.txt` } }] } : { content: "Two sources inspected; remaining sources are unfinished." });
+  }, { LLM_MAX_ROUNDS: "2" });
+  for (let n = 1; n <= 3; n++) writeFileSync(join(s.temp.path, `source-${n}.txt`), `Evidence ${n}`);
+  const [worker] = await delegateTasks([{ title: "Finite review", prompt: "Read all source files." }], s.context);
+  assert.equal(worker.status, "budget_exhausted"); assert.equal(request, 3);
+  assert.match(worker.error, /limit of 2 tool rounds/);
+  assert.equal(listMessages(worker.conversationId).filter(row => row.name === "read_file").length, 2);
+});
+
+test("unlimited consultations still stop when the owner is stopped during a provider request", async () => {
+  const s = await setup((_body, response) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.write(": waiting\n\n"); });
+  const pending = delegateTasks([{ title: "Awaiting evidence", prompt: "Review the evidence." }], s.context);
+  await until(() => s.provider.requests.length === 1);
+  stopRun(s.entry.run.id);
+  const [worker] = await pending;
+  assert.equal(worker.status, "stopped"); assert.equal(s.provider.requests.length, 1);
+  assert.ok(delegatedRuns(s.entry.run.id).every(run => getRun(run.id).status === "stopped"));
+});
+
+test("unlimited consultations still stop unchanged evidence loops rather than using the removed eight-round cap", async () => {
+  const s = await setup((body, response) => reply(response, body.tools?.length
+    ? { calls: [{ name: "read_file", args: { path: "same.txt" } }] }
+    : { content: "The same evidence was repeated; further work remains." }));
+  writeFileSync(join(s.temp.path, "same.txt"), "Unchanged evidence.");
+  const [worker] = await delegateTasks([{ title: "Repeated evidence", prompt: "Review same.txt." }], s.context);
+  assert.equal(worker.status, "needs_review"); assert.match(worker.error, /repeated inspections/);
+  assert.ok(s.provider.requests.length < 12); assert.doesNotMatch(worker.error, /limit of 8/);
+});

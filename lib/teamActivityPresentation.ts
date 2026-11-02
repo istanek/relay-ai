@@ -1,26 +1,53 @@
-import type { TeamActivityNode, TeamActivitySnapshot } from "./teamActivityTypes";
+import type { TeamActivityAssignment, TeamActivityNode, TeamActivitySnapshot } from "./teamActivityTypes";
 
-/** Fold sequential limit recovery into a stable card; keep the recorded graph untouched. */
+const latest = (nodes: TeamActivityNode[]) => nodes.reduce((chosen, node) => (node.started ?? -1) >= (chosen.started ?? -1) ? node : chosen);
+const maximum = (values: (number | null)[]) => values.some(value => value !== null) ? Math.max(...values.filter((value): value is number => value !== null)) : null;
+const countLabel = (count: number, text: string) => count ? `${count} ${text}` : "";
+
+/** One current-task card per bot; every actual assignment remains inspectable. Never rewrite the saved run graph. */
 export function teamActivityPresentation(snapshot: TeamActivitySnapshot): TeamActivitySnapshot {
-  const nodes: TeamActivityNode[] = [], aliases = new Map<string, string>();
-  const parent = (id: string) => snapshot.edges.find(edge => edge.kind === "assignment" && edge.to === id)?.from;
-  const resolve = (id: string) => aliases.get(id) ?? id;
+  const groups = new Map<string, TeamActivityNode[]>(), aliases = new Map<string, string>();
   for (const node of snapshot.nodes) {
-    const owner = parent(node.id);
-    const candidates = node.id !== snapshot.runId && node.state !== "source" && owner && node.started !== null
-      ? nodes.filter(previous => previous.id !== snapshot.runId && previous.state !== "source"
-        && previous.bot.id === node.bot.id && previous.role === node.role && parent(previous.id) === owner
-        && previous.status === "Limit reached" && previous.ended !== null && previous.ended <= node.started!)
-      : [];
-    // Multiple possible predecessors are ambiguous. Concurrent work remains separate.
-    if (candidates.length !== 1) { nodes.push(node); continue; }
-    const previous = candidates[0];
-    aliases.set(node.id, previous.id);
-    nodes[nodes.indexOf(previous)] = { ...node, id: previous.id,
-      previousAttempts: [...(previous.previousAttempts ?? []), { runId: previous.runId,
-        conversationId: previous.conversationId, task: previous.task, status: previous.status }] };
+    // Retrieved history is context, not another assignment of the current task.
+    const key = node.state === "source" ? `source:${node.id}` : `bot:${node.bot.id}`;
+    const group = groups.get(key) ?? [];
+    group.push(node); groups.set(key, group);
   }
-  const edges = snapshot.edges.map(edge => ({ ...edge, from: resolve(edge.from), to: resolve(edge.to) }))
+  for (const group of groups.values()) {
+    const id = group.find(node => node.id === snapshot.runId)?.id ?? group[0].id;
+    group.forEach(node => aliases.set(node.id, id));
+  }
+  const nodes = [...groups.values()].map(group => {
+    if (group.length === 1) return group[0];
+    const active = group.filter(node => node.state === "working" || node.state === "attention" && node.ended === null);
+    const attention = group.filter(node => node.state === "attention"), completed = group.filter(node => node.state === "completed"), stopped = group.filter(node => node.state === "stopped");
+    const pendingApproval = active.filter(node => node.state === "attention");
+    const focus = latest(pendingApproval.length ? pendingApproval : active.length ? active : attention.length ? attention : group);
+    const root = group.find(node => node.id === snapshot.runId), primary = root ?? focus;
+    const attentionEnded = attention.filter(node => node.ended !== null).length;
+    const counts = [countLabel(active.length, "active"), countLabel(completed.length, "completed"), countLabel(attentionEnded, attentionEnded === 1 ? "needs attention" : "need attention"), countLabel(stopped.length, "stopped")].filter(Boolean).join(" · ");
+    const state = pendingApproval.length ? "attention" : active.length ? "working" : attention.length ? "attention" : stopped.length ? "stopped" : "completed";
+    const status = pendingApproval.length ? "Waiting for your approval" : active.length > 1 ? `${active.length} assignments active` : active.length ? focus.status
+      : attention.length ? "Needs attention" : stopped.length ? completed.length ? "Some assignments stopped" : "Stopped" : "Assignments completed";
+    const roles = [...new Set(group.map(node => node.role))];
+    const assignments: TeamActivityAssignment[] = group.map(node => ({ ...node,
+      assignedBy: snapshot.edges.filter(edge => edge.kind === "assignment" && edge.to === node.id).flatMap(edge => {
+        const source = snapshot.nodes.find(item => item.id === edge.from); return source ? [{ id: source.id, name: source.bot.name }] : [];
+      }),
+      contextSources: snapshot.edges.filter(edge => edge.kind === "context" && edge.to === node.id).flatMap(edge => {
+        const source = snapshot.nodes.find(item => item.id === edge.from); return source ? [{ id: source.id, name: source.bot.name, label: edge.label }] : [];
+      }),
+    }));
+    const starts = group.flatMap(node => node.started === null ? [] : [node.started]);
+    return { ...primary, id: aliases.get(primary.id)!, state, status,
+      role: root?.role ?? (roles.length === 1 ? roles[0] : "Multiple roles"),
+      detail: `${group.length} assignments in this task. Each assignment keeps its own result and evidence.`, assignmentSummary: counts,
+      started: starts.length ? Math.min(...starts) : null,
+      ended: active.length ? null : maximum(group.map(node => node.ended)),
+      lastSignal: maximum(group.map(node => node.lastSignal)), lastEvidence: maximum(group.map(node => node.lastEvidence)), assignments,
+    } satisfies TeamActivityNode;
+  });
+  const edges = snapshot.edges.map(edge => ({ ...edge, from: aliases.get(edge.from) ?? edge.from, to: aliases.get(edge.to) ?? edge.to }))
     .filter((edge, index, all) => edge.from !== edge.to
       && all.findIndex(other => other.from === edge.from && other.to === edge.to && other.kind === edge.kind && other.label === edge.label) === index);
   return { ...snapshot, nodes, edges };

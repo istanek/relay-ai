@@ -150,7 +150,7 @@ test("delegated workers execute concurrently, persist evidence, and exclude muta
   assert.ok(results.every(result => JSON.parse(getRun(result.runId).receipt)));
   assert.ok(availableTools().some(tool => tool.function.name === "write_file"), "Parent context keeps its tools");
   await asWorker(async () => {
-    for (const [name, args] of [["write_file", { path: "no.txt", content: "no", expected_hash: "" }], ["run_command", { command: "echo bad" }], ["delegate_tasks", { tasks: [{ title: "Nested", prompt: "No" }] }]]) {
+    for (const [name, args] of [["write_file", { path: "no.txt", content: "no", expected_hash: "" }], ["run_command", { command: "echo bad" }], ["delegate_tasks", { tasks: [{ bot_id: "spark", title: "Nested", prompt: "No" }] }]]) {
       await assert.rejects(executeTool(name, args, context), /only read and search/);
     }
   });
@@ -239,7 +239,7 @@ test("main model can delegate and then synthesize worker evidence in its normal 
   const { temp } = await setup((body, response) => {
     const worker = body.messages.some(message => message.role === "system" && message.content.includes("You are a delegated research/review worker"));
     if (worker) return reply(response, { content: "A sourced worker finding." });
-    if (!body.messages.some(message => message.role === "tool")) return reply(response, { calls: [{ name: "delegate_tasks", args: { tasks: [{ title: "Review", prompt: "Check the evidence." }] } }] });
+    if (!body.messages.some(message => message.role === "tool")) return reply(response, { calls: [{ name: "delegate_tasks", args: { tasks: [{ bot_id: "spark", title: "Review", prompt: "Check the evidence." }] } }] });
     assert.ok(body.messages.some(message => message.role === "tool" && message.content.includes("A sourced worker finding.")));
     return reply(response, { content: "Synthesized from the worker finding." });
   });

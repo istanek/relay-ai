@@ -23,6 +23,7 @@ import { addTime } from "./runTelemetry";
 import { activateReviewRecovery, currentReviewRecovery, decideReviewRecovery, reviewRecoveryInstruction, reviewRecoveryIntent } from "./reviewRecovery";
 import { hasQueuedMessages } from "./steering";
 import { withReviewRecoveryScope } from "./reviewRecoveryScope";
+import { isCodingWorker, isWorker } from "./workerPolicy";
 import { waitDeadline, type HandoffGuard, type LoopVerdict, type RecoveryCounters, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
 /**
@@ -45,6 +46,7 @@ export type FinalAnswerRound = { round: number; storedId: string; content: strin
   markCorrected: (reason: string, reviewCorrection?: ReviewCorrection) => void; markRevision?: (revision: ReviewRevision) => void };
 const codingReminders = new WeakMap<RunContext, Set<string>>();
 const verificationReminders = new WeakMap<RunContext, Map<string, { reason: string; checkedAt?: number }>>();
+const isReadOnlyConsultation = () => isWorker() && !isCodingWorker();
 
 /** A failed result never proves success. These hashes only prevent retrying unchanged inputs automatically. */
 function verificationInputs(ctx: RunContext) {
@@ -145,7 +147,11 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   // Computer troubleshooting verifies each repair with explicit approved commands.
   // Never discover and execute unrelated package scripts or replay a coding contract
   // from this workspace automatically for a protected computer-access profile.
-  if (!speaker.bot.computerAccess) {
+  // Read-only consultations can see the shared task's registered artifacts, but
+  // return findings rather than verify the parent's deliverable. That executable
+  // gate remains the parent/coding worker's responsibility; skipping it neither
+  // marks their checks passed nor skips optional answer review below.
+  if (!speaker.bot.computerAccess && !isReadOnlyConsultation()) {
   const task = getAgentState(ctx.conversationId);
   const recordedCheckerFailure = invalidCheckerReason(task.verification);
   if (recordedCheckerFailure) return requirePassingVerification(deps, round, verificationInputs(ctx).fingerprint);
@@ -270,7 +276,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
 /** Continue reruns the saved checks under the same tool approvals. The actual latest result is appended to history before asking the model to repair it. */
 export async function runResumeVerification(deps: { ctx: RunContext; speaker: Speaker; ledger: RunLedger; verdict: LoopVerdict }): Promise<void> {
   const { ctx, speaker, ledger, verdict } = deps;
-  if (speaker.bot.computerAccess) return;
+  if (speaker.bot.computerAccess || isReadOnlyConsultation()) return;
   const id = `resume_verify_${ctx.runId ?? Date.now()}`;
   addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "verify_task", arguments: "{}" } }]) });
   ctx.emit({ type: "stage", id, label: "Checking the unfinished task", icon: "chart", state: "active", taskPhase: "review" });

@@ -14,7 +14,7 @@ function graph(workers, extraEdges = []) {
     title: 'Task', running: true, checkedAt: 100, started: 0, ended: null, phase: 'work', limited: false };
 }
 
-test('sequential limit recovery replaces the original card, preserving its identity and previous chat', () => {
+test('sequential assignments share one stable card without losing previous outcomes', () => {
   const before = graph([worker('old', 'picaso', 1, 'Limit reached', 2)]);
   const snapshot = graph([...before.nodes.slice(1), worker('retry', 'picaso', 3)]);
   const original = structuredClone(snapshot), result = teamActivityPresentation(snapshot);
@@ -23,11 +23,12 @@ test('sequential limit recovery replaces the original card, preserving its ident
   const card = result.nodes[1];
   assert.equal(card.id, before.nodes[1].id, 'selection and map position stay stable');
   assert.equal(card.runId, 'retry'); assert.equal(card.conversationId, 'chat:retry'); assert.equal(card.status, 'Responding');
-  assert.deepEqual(card.previousAttempts, [{ runId: 'old', conversationId: 'chat:old', task: 'Task old', status: 'Limit reached' }]);
+  assert.deepEqual(card.assignments.map(item => [item.runId, item.conversationId, item.status]), [['old', 'chat:old', 'Limit reached'], ['retry', 'chat:retry', 'Responding']]);
+  assert.equal(card.assignmentSummary, '1 active · 1 needs attention');
   assert.equal(result.edges.length, 1); assert.equal(result.edges[0].to, 'old');
 });
 
-test('repeated limit recovery keeps the complete history and maps context edges without duplicates or self loops', () => {
+test('all assignment history survives remapped context edges, including same-bot context', () => {
   const snapshot = graph([worker('a', 'picaso', 1, 'Limit reached', 2), worker('b', 'picaso', 3, 'Limit reached', 4), worker('c', 'picaso', 5), worker('other', 'einstein', 1)], [
     { id: 'context:a', from: 'other', to: 'a', kind: 'context', label: 'Context retrieved' },
     { id: 'context:b', from: 'other', to: 'b', kind: 'context', label: 'Context retrieved' },
@@ -35,28 +36,74 @@ test('repeated limit recovery keeps the complete history and maps context edges 
   ]);
   const result = teamActivityPresentation(snapshot);
   assert.equal(result.nodes.length, 3); assert.equal(result.nodes[1].runId, 'c');
-  assert.deepEqual(result.nodes[1].previousAttempts.map(attempt => attempt.runId), ['a', 'b']);
+  assert.deepEqual(result.nodes[1].assignments.map(attempt => attempt.runId), ['a', 'b', 'c']);
+  assert.deepEqual(result.nodes[1].assignments[2].contextSources, [{ id: 'a', name: 'picaso', label: 'Context retrieved' }]);
   assert.equal(result.edges.filter(edge => edge.kind === 'context').length, 1);
   assert.ok(result.edges.every(edge => edge.from !== edge.to && result.nodes.some(node => node.id === edge.from) && result.nodes.some(node => node.id === edge.to)));
 });
 
-test('concurrent work, completed work, other owners and source chats remain separate', () => {
-  const cases = [
-    [worker('a', 'picaso', 1), worker('b', 'picaso', 3)],
-    [worker('a', 'picaso', 1, 'Limit reached', 4), worker('b', 'picaso', 3)],
-    [{ ...worker('a', 'picaso', 1, 'Run completed', 2), state: 'completed' }, worker('b', 'picaso', 3)],
-    [worker('a', 'picaso', 1, 'Limit reached', 2), worker('b', 'einstein', 3)],
-    [{ ...worker('a', 'picaso', 1, 'Limit reached', 2), state: 'source' }, worker('b', 'picaso', 3)],
-  ];
-  for (const nodes of cases) assert.equal(teamActivityPresentation(graph(nodes)).nodes.length, 3);
+test('concurrent assignments and different assigning bots are grouped without hiding provenance', () => {
+  const concurrent = teamActivityPresentation(graph([worker('a', 'picaso', 1), worker('b', 'picaso', 3)]));
+  assert.equal(concurrent.nodes.length, 2); assert.equal(concurrent.nodes[1].status, '2 assignments active');
+  assert.equal(concurrent.nodes[1].ended, null);
   const separateOwners = graph([worker('a', 'picaso', 1, 'Limit reached', 2), worker('b', 'picaso', 3)]);
   separateOwners.edges[1].from = 'a';
-  assert.equal(teamActivityPresentation(separateOwners).nodes.length, 3);
+  const card = teamActivityPresentation(separateOwners).nodes[1];
+  assert.equal(card.assignments.length, 2);
+  assert.deepEqual(card.assignments.map(item => item.assignedBy), [[{ id: 'root', name: 'spark' }], [{ id: 'a', name: 'picaso' }]]);
 });
 
-test('ambiguous predecessors and different roles are not inferred to be retries', () => {
-  const nodes = [worker('a', 'picaso', 1, 'Limit reached', 4), worker('b', 'picaso', 2, 'Limit reached', 5), worker('c', 'picaso', 6)];
-  assert.equal(teamActivityPresentation(graph(nodes)).nodes.length, 4);
-  const differentRole = graph([nodes[0], { ...nodes[2], role: 'Implementation' }]);
-  assert.equal(teamActivityPresentation(differentRole).nodes.length, 3);
+test('the recorded Einstein consultation pair shows attention and preserves the completed first review', () => {
+  const first = { ...worker('mvzultxuk11nbt', 'reviewer', 1, 'Run completed', 2), state: 'completed', task: 'Usability review of nocturne-demo' };
+  const second = { ...worker('mvzupnjoa2b77y', 'reviewer', 3, 'Needs attention', 4), task: 'Usability review of relay-test coffee demo', error: 'Delegated workers may only read and search.' };
+  const result = teamActivityPresentation({ ...graph([first, second]), running: false, phase: null, phaseStatus: 'Needs attention' });
+  const card = result.nodes[1];
+  assert.equal(card.state, 'attention'); assert.equal(card.status, 'Needs attention');
+  assert.equal(card.assignmentSummary, '1 completed · 1 needs attention');
+  assert.equal(card.assignments[0].status, 'Run completed'); assert.equal(card.assignments[1].error, second.error);
+  assert.equal(card.runId, second.id); assert.equal(result.phase, null); assert.equal(result.phaseStatus, 'Needs attention');
+});
+
+test('a later completed assignment does not erase an earlier failed one; mixed stopped work is not all-complete', () => {
+  const completed = { ...worker('done', 'reviewer', 4, 'Run completed', 5), state: 'completed' };
+  const failed = worker('failed', 'reviewer', 1, 'Run failed', 2);
+  const attention = teamActivityPresentation(graph([failed, completed])).nodes[1];
+  assert.equal(attention.state, 'attention'); assert.equal(attention.runId, 'failed');
+  const stopped = { ...failed, state: 'stopped', status: 'Stopped' };
+  const mixed = teamActivityPresentation(graph([stopped, completed])).nodes[1];
+  assert.equal(mixed.state, 'stopped'); assert.equal(mixed.assignmentSummary, '1 completed · 1 stopped');
+  const complete = teamActivityPresentation(graph([{ ...completed, id: 'done-before', started: 1 }, completed])).nodes[1];
+  assert.equal(complete.state, 'completed'); assert.equal(complete.status, 'Assignments completed');
+});
+
+test('pending human approval remains visible beside active work and previous failed assignments', () => {
+  const pending = { ...worker('approval', 'reviewer', 3), state: 'attention', status: 'Waiting for your approval' };
+  const card = teamActivityPresentation(graph([worker('failed', 'reviewer', 1, 'Run failed', 2), worker('active', 'reviewer', 4), pending])).nodes[1];
+  assert.equal(card.state, 'attention'); assert.equal(card.status, 'Waiting for your approval');
+  assert.equal(card.runId, 'approval'); assert.equal(card.assignmentSummary, '2 active · 1 needs attention');
+});
+
+test('distinct bot IDs do not merge merely because their display names match; retrieved sources stay context', () => {
+  const a = worker('a', 'one', 1), b = worker('b', 'two', 2);
+  a.bot.name = b.bot.name = 'Einstein';
+  assert.equal(teamActivityPresentation(graph([a, b])).nodes.length, 3);
+  const source = { ...worker('history', 'one', 0), state: 'source', role: 'From another chat', started: null, ended: null };
+  const result = teamActivityPresentation(graph([a, source]));
+  assert.equal(result.nodes.length, 3); assert.equal(result.nodes[2].state, 'source');
+});
+
+test('the orchestrator retains root identity when the same bot also receives worker assignments', () => {
+  const result = teamActivityPresentation(graph([{ ...worker('self-worker', 'spark', 2), role: 'Implementation' }, worker('consult', 'einstein', 3)]));
+  assert.equal(result.nodes.length, 2);
+  const root = result.nodes[0];
+  assert.equal(root.id, 'root'); assert.equal(root.runId, 'root'); assert.equal(root.role, 'Orchestrator');
+  assert.deepEqual(root.assignments.map(item => item.role), ['Orchestrator', 'Implementation']);
+  assert.equal(result.edges.length, 1); assert.equal(result.edges[0].from, 'root');
+});
+
+test('different roles remain distinct assignments under one bot, without inventing a retry relationship', () => {
+  const result = teamActivityPresentation(graph([worker('review', 'same', 1), { ...worker('code', 'same', 2), role: 'Implementation' }]));
+  assert.equal(result.nodes.length, 2); assert.equal(result.nodes[1].role, 'Multiple roles');
+  assert.deepEqual(result.nodes[1].assignments.map(item => item.role), ['Consultation', 'Implementation']);
+  assert.equal(result.nodes[1].previousAttempts, undefined);
 });

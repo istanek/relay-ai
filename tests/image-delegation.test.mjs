@@ -104,7 +104,7 @@ test("read-only workers can view pixels but still cannot mutate, run commands or
     const outcome = await executeTool("view_image", { path: "images/example.png" }, context);
     assert.equal(outcome.result.width, 120); assert.equal(outcome.result.height, 60); assert.equal(outcome.images.length, 1);
     assert.ok(!JSON.stringify(outcome.result).includes("base64"));
-    for (const [name, args] of [["write_file", { path: "bad.txt", content: "bad" }], ["run_command", { command: "echo bad" }], ["delegate_tasks", { tasks: [{ title: "No", prompt: "No" }] }]]) await assert.rejects(executeTool(name, args, context), /may only read/);
+    for (const [name, args] of [["write_file", { path: "bad.txt", content: "bad" }], ["run_command", { command: "echo bad" }], ["delegate_tasks", { tasks: [{ bot_id: "spark", title: "No", prompt: "No" }] }]]) await assert.rejects(executeTool(name, args, context), /may only read/);
   });
 });
 

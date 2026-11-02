@@ -80,7 +80,9 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       const conversation = createConversation(`Worker: ${task.title}`, target.id);
       bindGoogleWorkerConversation(conversation.id);
       inheritGoogleSources(context.conversationId, conversation.id, target.id);
-      const entry = beginRun(conversation.id, parent.workspace, endpoint.id, (task.bot_id ? target.model : "") || context.model || parent.model, 300, { parentRunId: parent.id });
+      // Consultations inherit the configured deadline and shared task allowance,
+      // including unlimited settings; read-only work has no separate hidden timer.
+      const entry = beginRun(conversation.id, parent.workspace, endpoint.id, (task.bot_id ? target.model : "") || context.model || parent.model, undefined, { parentRunId: parent.id });
       entries.push({ entry, task });
       db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, parent.id, task.title);
       const message = addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });
@@ -98,7 +100,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       const worker = JSON.parse(entry.run.bot_snapshot!) as BotProfile;
       context.emit?.({ type: "stage", id: entry.run.id, label: `${worker.avatar} ${worker.name}: ${task.title}`, detail: `Delegated by ${sender.name}`, state: "active", icon: "list" });
       // A worker is part of its parent's task: a Reasoning change made while the task runs applies from the next message.
-      const result = await asWorker(() => executeRun(entry, () => {}, { maxRounds: 8, modelReasoning: context.modelReasoning }));
+      const result = await asWorker(() => executeRun(entry, () => {}, { modelReasoning: context.modelReasoning }));
       inheritGoogleSources(result.run.conversation_id, context.conversationId, sender.id);
       // A worker answer Jev could not verify completes like any other; the parent is told so, as evidence to weigh.
       const review = runReview(result.run), notVerified = result.run.status === "completed" && review !== null && reviewRoute(review) === "not_verified";

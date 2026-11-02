@@ -217,6 +217,29 @@ test('bounded instruction variants preserve failure identity without truncating 
   }
 });
 
+test('repeated navigation cannot erase distinct successful controls or completed consultations from compact evidence', () => {
+  const {call,conversation,facts}=setup();
+  const consulted=call('delegate_tasks',{}, {workers:[{runId:'einstein-review',bot:{id:'einstein'},status:'completed',answer:'UNTRUSTED ANSWER'}]});
+  call('dispatch_coding_worker',{}, {runId:'mia-implementation',workerBotId:'mia',status:'completed'});
+  call('browser',{action:'open'},{url:'relay-test/index.html',browserSession:{id:'same-session'},summary:'Loaded relay-test/index.html'});
+  const controls=['Increase quantity','Decrease quantity','Remove First Draft','Dark roast','Switch theme'];
+  const observations=controls.map(label=>call('browser',{action:'click'}, {summary:`Clicked e19 (button: ${label}) · 2 new lines`,changed:'2 / $48'}));
+  for(let n=0;n<24;n++) {
+    call('browser',{action:'open'},{url:'relay-test/index.html',browserSession:{id:'same-session'},summary:'Loaded relay-test/index.html'});
+    call('browser',{action:'click'}, {error:`Outside viewport e${n}; open the panel`},{state:'error'});
+    call('browser',{action:'scroll'}, {summary:`Scrolled · scroll ${800*n}/27890 · 1 element came into view`});
+  }
+  call('verify_task',{}, {passed:true,results:[{},{}]});
+  const recorded=facts();
+  for(const item of observations) assert.ok(recorded.ownBrowserSessions[0].observations.some(o=>o.messageId===item.tool.id));
+  const compact=runEvidenceInstruction(conversation.id,'current',3000);
+  assert.ok(compact && compact.length<=3000);
+  for(const label of controls) assert.ok(compact.includes(label), label);
+  assert.ok(compact.includes(consulted.tool.id)); assert.match(compact,/einstein-review|mia-implementation/);
+  assert.doesNotMatch(compact,/UNTRUSTED ANSWER/);
+  assert.ok(JSON.parse(compact.slice(compact.indexOf('\n')+1)));
+});
+
 test('32k projection with 16k output reserve retains bounded browser outcomes and failed verification after compaction', async () => {
   const {call,conversation,temp}=setup();
   addMessage(conversation.id,'user','Repair the coffee store in place; test cart twice, quantity, removal, filters, theme and persistence. Keep its original styling.',{runId:'current'});

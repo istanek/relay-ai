@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { RunProgress } from "../lib/runProgress.ts";
+import { isRepeatedActionLoop } from "../lib/runLoopDispatch.ts";
 import { recoveryPacket, recoveryInstruction } from "../lib/runRecovery.ts";
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages, saveContract, saveReceipt } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
@@ -40,6 +41,39 @@ test("new file ranges, changed hashes and archive pages remain progress", () => 
   }
   assert.equal(tracker.observe("read_file", { path: "page.txt" }, file("new alpha", 1, "changed"), "done").fresh, true);
   assert.equal(tracker.instruction(), "");
+});
+
+test('recorded repeated scroll amounts continue while viewport advances, then boundary no-ops stop', () => {
+  const tracker=new RunProgress(), repeat={previousActions:'',repeated:0};
+  const batch=()=>[{id:'scroll',type:'function',function:{name:'browser',arguments:'{"action":"scroll","amount":800}'}}];
+  tracker.observe('browser',{action:'open'},{url:'relay-test/index.html',browserSession:{id:'session'},page:'viewport 1281x802 · scroll 0/2789'},'done');
+  for(const [y,label] of [[800,'All'],[1600,'ADD TO CART'],[1987,'Back to top']]){
+    assert.equal(isRepeatedActionLoop(repeat,batch()),false,'Third identical scroll is not refused before its changed observation');
+    const measured=tracker.observe('browser',{action:'scroll',amount:800},{summary:`Scrolled · scroll ${y}/2789 · 1 element came into view`,
+      ms:y,newElements:[`[e${y}] button: ${label}`],changed:''},'done');
+    assert.equal(measured.fresh,true);assert.equal(measured.stop,false);
+  }
+  let measured,warnings=0;
+  for(let n=0;n<7;n++){
+    assert.equal(isRepeatedActionLoop(repeat,batch()),false);
+    measured=tracker.observe('browser',{action:'scroll',amount:n%2?800:900,ref:`e${n}`},{summary:`Scrolled to e${n} · scroll 1987/2789 · 1 element came into view`,
+      ms:n+1,elapsedMs:n*3,newElements:[`[e${500+n}] button: Back to top`],changed:''},'done');
+    warnings+=Number(measured.warning);assert.equal(measured.fresh,false,'Timing, wording, ref IDs and requested amount cannot invent movement');
+  }
+  assert.equal(warnings,1);assert.equal(measured.stop,true);assert.equal(measured.stalled,7);
+});
+
+test('structured scroll observations measure horizontal positions, not metadata churn', () => {
+  const tracker=new RunProgress();
+  const result=(x,y)=>({scroll:{x,y,width:4000,height:1000},summary:'Scrolled',newElements:[],changed:''});
+  assert.equal(tracker.observe('browser',{action:'scroll'},result(800,0),'done').fresh,true);
+  assert.equal(tracker.observe('browser',{action:'scroll'},result(1600,0),'done').fresh,true);
+  let last;
+  for(let n=0;n<7;n++)last=tracker.observe('browser',{action:'scroll',amount:n},{...result(1600,0),ms:n,requestId:`new-${n}`},'done');
+  assert.equal(last.stop,true);
+  const noEvidence=new RunProgress();
+  for(let n=0;n<7;n++)last=noEvidence.observe('browser',{action:'scroll'},{summary:`Unstructured success ${n}`,scroll:{x:'bad',y:n},ms:n},'done');
+  assert.equal(last.stop,true,'Malformed or missing observed positions are not proof of movement');
 });
 
 test("different search queries returning the same matched lines cannot pretend progress", () => {

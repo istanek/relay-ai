@@ -1,8 +1,32 @@
 # Technical handoff: Relay AI
 
-## Team phases and context recovery — 2 November 2026, latest local preview
+## Team repair and harness reliability audit — 3 November 2026, latest local preview
 
-Current local launchers select `.release/relay-team-phases-preview-v4`, build
+Local launchers select `.release/relay-team-repair-preview-v3`, build
+`kZaWA5HzjuwUR-RA6_FNM`. Read the
+[repair and validation record](TEAM-REPAIR-VALIDATION-2026-11-03.md) and the
+[detailed architecture audit](HARNESS-RELIABILITY-AUDIT-2026-11-03.md) before
+extending orchestration. The audit separates implemented incident fixes from
+open design flaws and a proposed consolidation plan; those larger changes are
+not implemented by this patch.
+
+The actual Spark/Einstein/Mia test completed in 245.3 seconds, after 48 root model
+rounds and 12 compactions, with 20/20 final executable checks and one rendered
+card per participant at Done. This covers an explicitly selected coding team,
+not the intake classifier or several hours of operation. Closed drawer geometry,
+productive scroll repetition, read-only consultation completion, retained action
+evidence and explicit consultation recipients are fixed. Hidden eight-round /
+300-second consultation limits are removed; configured/shared budgets still apply.
+
+Independent output checks and actual launcher evidence are recorded in the
+validation document. No installer or remote publication was produced. Native
+Windows x64 was tested; ARM64/macOS execution remains unverified. Next priorities
+are typed tool outcomes/Stop commit fences, one progress/recovery policy, and
+separating process and workspace ownership, not more UI or model layers.
+
+## Team phases and context recovery — 2 November 2026, previous local preview
+
+The preceding local launchers selected `.release/relay-team-phases-preview-v4`, build
 `qPJqrwlbF1aO07sM2Y7zt`. Read
 [the incident, fixes and real validation evidence](TEAM-PHASES-AND-CONTEXT-RECOVERY-2026-11-02.md).
 Team stages now reflect recorded execution, selected-agent details collapse,

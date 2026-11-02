@@ -5,7 +5,7 @@ import type { TeamActivityNode, TeamActivityEdge, TeamActivitySnapshot } from ".
 import type { RunStatus } from "./types";
 
 type Row = { id: string; conversation_id: string; bot_snapshot: string; actor: string | null; bot_id: string;
-  title: string; task: string | null; parent_id: string | null; coding: number; status: RunStatus;
+  title: string; task: string | null; parent_id: string | null; coding: number; status: RunStatus; error: string;
   started: number; ended: number | null; cancel_requested: number | null; approval: number;
   phase: string | null; task_phase: string | null; step_label: string | null; last_signal: number | null; last_evidence: number | null };
 function identity(snapshot: string | null, fallback: string): BotIdentity {
@@ -49,7 +49,7 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
   const rows = store.prepare(`WITH RECURSIVE family(id) AS (
     SELECT ? UNION SELECT a.run_id FROM task_attempts a JOIN family f ON a.parent_run_id=f.id
     UNION SELECT d.run_id FROM delegated_runs d JOIN family f ON d.parent_run_id=f.id
-  ) SELECT r.id,r.conversation_id,r.bot_snapshot,r.status,r.started,r.ended,r.cancel_requested,c.title,c.bot_id,
+  ) SELECT r.id,r.conversation_id,r.bot_snapshot,r.status,r.error,r.started,r.ended,r.cancel_requested,c.title,c.bot_id,
     coalesce(t.parent_run_id,d.parent_run_id) AS parent_id,d.title AS task,
     ${hasCoding ? "EXISTS(SELECT 1 FROM coding_workers w WHERE w.run_id=r.id)" : "0"} AS coding,
     (SELECT m.bot_snapshot FROM messages m WHERE m.run_id=r.id AND m.bot_snapshot<>'' ORDER BY m.created DESC,m.rowid DESC LIMIT 1) AS actor,
@@ -68,7 +68,7 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
     const original = identity(row.bot_snapshot, row.bot_id), bot = identity(row.actor || row.bot_snapshot, row.bot_id);
     return { id: row.id, runId: row.id, conversationId: row.conversation_id, bot,
       role: row.id === runId ? children.length ? "Orchestrator" : "Task owner" : row.coding ? "Implementation" : "Consultation",
-      task: (row.task || row.title).slice(0, 180), status,
+      task: (row.task || row.title).slice(0, 180), status, ...(row.error ? { error: row.error.slice(0, 1000) } : {}),
       state: row.status === "running" ? row.approval ? "attention" : "working" : row.status === "completed" ? "completed" : row.status === "stopped" ? "stopped" : "attention",
       detail: row.status === "needs_review" ? "This run ended with unresolved checks or findings. Open Run details in the chat to see what needs attention."
         : row.status !== "running" ? "See the chat for the recorded result and verification." : row.approval ? "Review the pending action in the chat."

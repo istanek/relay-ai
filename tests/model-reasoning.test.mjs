@@ -493,7 +493,7 @@ test("a delegated worker keeps its parent's choices: a change while the task run
     if (said(body, "Check the notes.")) return reply(response, { content: "Notes checked." });
     if (said(body, "Delegate this.") && !body.messages.some(message => message.role === "tool")) {
       choose(["test", "qwen-thinking", "off"]); // chosen in the model menu while the task runs
-      return reply(response, { calls: [{ name: "delegate_tasks", args: { tasks: [{ title: "Notes", prompt: "Check the notes." }] } }] });
+      return reply(response, { calls: [{ name: "delegate_tasks", args: { tasks: [{ bot_id: "spark", title: "Notes", prompt: "Check the notes." }] } }] });
     }
     reply(response, { content: "Done." });
   });

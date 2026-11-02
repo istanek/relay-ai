@@ -54,6 +54,8 @@ export class RunProgress {
   private recovered = new Map<string, [number, number][]>();
   private recoveryCalls = 0;
   private recoveryBytes = 0;
+  private browserScope = "unrecorded";
+  private browserUrl = "";
 
   /** Restoring genuinely evicted evidence is useful, but it is not new evidence.
    * One bounded pass over canonical source bytes survives compaction without
@@ -166,6 +168,10 @@ export class RunProgress {
 
   observe(name: string, args: Record<string, unknown>, value: unknown, state: string) {
     const result = object(value);
+    if (name === "browser" && state === "done") {
+      if (typeof result.browserSession?.id === "string") this.browserScope = result.browserSession.id;
+      if (typeof result.url === "string") this.browserUrl = result.url;
+    }
     let fresh = false;
     const add = (key: string) => {
       if (!this.seen.has(key)) {
@@ -202,6 +208,25 @@ export class RunProgress {
     } else if (state === "done" && name === "list_files") {
       for (const item of Array.isArray(result.entries) ? result.entries : []) add(`entry:${hash(item)}`);
       if (!result.entries?.length) add(`empty-list:${pathKey(args.path)}`);
+    } else if (state === "done" && name === "browser" && args.action === "scroll") {
+      // Identical scroll requests can make real progress down a page. Only the
+      // observed result counts, never requested amount, ref IDs or elapsed time.
+      const scope = `${this.browserScope}:${this.browserUrl}`;
+      const scroll = object(result.scroll);
+      if ([scroll.x, scroll.y, scroll.width, scroll.height].every(value => typeof value === "number" && Number.isFinite(value))) {
+        add(`browser-scroll:${scope}:${scroll.x}:${scroll.y}:${scroll.width}:${scroll.height}`);
+      } else {
+        // Older browser replies expose their observed position in the host
+        // summary. Keep recorded results usable without treating arbitrary
+        // changing wording (or renamed control refs) as movement.
+        const position = typeof result.summary === "string" ? /\bscroll (-?\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)/.exec(result.summary) : null;
+        if (position) add(`browser-scroll:${scope}:y:${position[1]}:${position[2]}`);
+      }
+      const canonical = (text: string) => text.replace(/\[e\d+\]/g, "[ref]");
+      if (typeof result.changed === "string" && result.changed.trim()) add(`browser-scroll-text:${scope}:${hash(canonical(result.changed))}`);
+      for (const element of Array.isArray(result.newElements) ? result.newElements : []) {
+        if (typeof element === "string" && element.trim()) add(`browser-scroll-control:${scope}:${hash(canonical(element))}`);
+      }
     } else if (state === "done" && name === "obs_recall") {
       // Image recall carries pixels separately, not result.text. Stable image
       // content matters; attachment IDs, archive aliases and timestamps do not.

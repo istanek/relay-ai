@@ -31,7 +31,7 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
     return () => { controller.abort(); if (timer) clearTimeout(timer); };
   }, [runId, running, active, refresh]);
   const node = data?.nodes.find(item => item.id === selected) || data?.nodes.find(item => item.id !== data.runId && item.state === "working") || data?.nodes[0];
-  const parent = node && data?.edges.find(edge => edge.kind === "assignment" && edge.to === node.id);
+  const parent = node && node.id !== data?.runId && data?.edges.find(edge => edge.kind === "assignment" && edge.to === node.id);
   const owner = parent && data?.nodes.find(item => item.id === parent.from);
   const context = node ? data?.edges.filter(edge => edge.kind === "context" && edge.to === node.id) || [] : [];
   const selectNode = (id: string) => { setSelected(id); setDetailsExpanded(true); detail.current?.scrollTo({ top: 0 }); };
@@ -50,13 +50,23 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
       {node && <section ref={detail} id={detailId} className="sp-team-detail" aria-label="Selected agent details">
         <header><BotAvatar bot={node.bot} /><h3>{node.bot.name}</h3><span className={`sp-team-status ${node.state}`}>{node.status}</span><button type="button" className="sp-team-details-toggle" aria-expanded={detailsExpanded} aria-controls={detailBodyId} onClick={() => setDetailsExpanded(value => !value)}>{detailsExpanded ? "Hide details" : "Show details"}<span aria-hidden="true">{detailsExpanded ? "⌄" : "⌃"}</span></button></header>
         <div id={detailBodyId} hidden={!detailsExpanded}>
-        <p>{node.detail}</p><p className="sp-team-assignment">{owner ? `Assigned by ${owner.bot.name} · ` : ""}{node.task}</p>
-        {!!node.previousAttempts?.length && <details className="sp-team-attempts"><summary>Previous attempts ({node.previousAttempts.length})</summary>
-          {node.previousAttempts.map((attempt, index) => <p key={attempt.runId ?? index}><button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(attempt.conversationId)}>{attempt.status} · {attempt.task}<span aria-hidden="true">↗</span></button></p>)}
-        </details>}
+        <p>{node.detail}</p>
+        {node.assignments ? <div className="sp-team-assignments" aria-label={`Assignments for ${node.bot.name}`}>
+          <h4>Assignments ({node.assignments.length})</h4>
+          {node.assignments.map(assignment => <details key={assignment.id} data-assignment-run={assignment.runId ?? assignment.id}>
+            <summary><span>{assignment.task}</span><span className={`sp-team-status ${assignment.state}`}>{assignment.status}</span></summary>
+            <p>{assignment.detail}</p>
+            <p className="sp-team-assignment">{assignment.role}{assignment.assignedBy.length ? ` · Assigned by ${assignment.assignedBy.map(source => source.name).join(", ")}` : ""}</p>
+            {assignment.error && <p className="sp-team-assignment-error">{assignment.error}</p>}
+            {!!assignment.contextSources.length && <p className="sp-team-assignment">{assignment.contextSources.map(source => `${source.name}: ${source.label}`).join(" · ")}</p>}
+            {assignment.started !== null && <small>Started {new Date(assignment.started).toLocaleTimeString()} · {assignment.ended === null ? "Running" : `Ended ${new Date(assignment.ended).toLocaleTimeString()}`}</small>}
+            <small>Run {assignment.runId ?? "not recorded"}</small>
+            <button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(assignment.conversationId)}>Open assignment chat<span aria-hidden="true">↗</span></button>
+          </details>)}
+        </div> : <><p className="sp-team-assignment">{owner ? `Assigned by ${owner.bot.name} · ` : ""}{node.task}</p>{node.error && <p className="sp-team-assignment-error">{node.error}</p>}</>}
         {context.length > 0 && <div className="sp-team-sources">{context.map(edge => { const source = data.nodes.find(item => item.id === edge.from); return source && <button key={edge.id} type="button" aria-controls={detailId} onClick={() => selectNode(source.id)}>{source.bot.name}<span>{edge.label}</span></button>; })}</div>}
         {node.lastSignal && <small>Last activity {new Date(node.lastSignal).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</small>}
-        {node.id !== data.runId && <button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(node.conversationId)}>{node.state === "source" ? "Open source chat" : "Open worker chat"}<span aria-hidden="true">↗</span></button>}
+        {node.id !== data.runId && !node.assignments && <button type="button" className="sp-team-open-chat" onClick={() => onOpenConversation(node.conversationId)}>{node.state === "source" ? "Open source chat" : "Open worker chat"}<span aria-hidden="true">↗</span></button>}
         </div>
       </section>}
       <footer className="sp-team-footer">
@@ -71,11 +81,16 @@ export default function TeamActivityView({ runId, running, bot, active, onOpenCo
 function CollaborationMap({ data, selected, detailId, onSelect }: { data: TeamActivitySnapshot; selected: string | null; detailId: string; onSelect: (id: string) => void }) {
   const map = useRef<HTMLDivElement>(null), marker = useId().replaceAll(":", "");
   const [paths, setPaths] = useState<{ id: string; d: string; context: boolean }[]>([]);
-  const depth = (id: string, seen = new Set<string>()): number => {
-    if (seen.has(id)) return 0;
-    seen.add(id); const parent = data.edges.find(edge => edge.kind === "assignment" && edge.to === id);
-    return parent ? 1 + depth(parent.from, seen) : 0;
-  };
+  // Grouping can create multiple parents or a return edge to the same bot. Use shortest distance from the root.
+  const depths = new Map([[data.runId, 0]]), pending = [data.runId];
+  while (pending.length) {
+    const from = pending.shift()!;
+    for (const edge of data.edges.filter(edge => edge.kind === "assignment" && edge.from === from)) {
+      if (depths.has(edge.to)) continue;
+      depths.set(edge.to, depths.get(from)! + 1); pending.push(edge.to);
+    }
+  }
+  const depth = (id: string) => depths.get(id) ?? 1;
   const workers = data.nodes.filter(node => node.state !== "source" && node.id !== data.runId);
   const levels = [...new Set(workers.map(node => depth(node.id)))].sort((a, b) => a - b);
   const sources = data.nodes.filter(node => node.state === "source"), root = data.nodes.find(node => node.id === data.runId);
@@ -109,9 +124,10 @@ function CollaborationMap({ data, selected, detailId, onSelect }: { data: TeamAc
     element.querySelectorAll("[data-agent-id]").forEach(card => observer.observe(card));
     return () => observer.disconnect();
   }, [data]);
-  const card = (node: TeamActivityNode) => <button key={node.id} type="button" className={`sp-team-node ${node.state}${selected === node.id ? " selected" : ""}`} data-agent-id={node.id} aria-controls={detailId} aria-pressed={selected === node.id} onClick={() => onSelect(node.id)}>
-    <div><BotAvatar bot={node.bot} /><span><strong>{node.bot.name}</strong><small>{node.role}</small></span></div>
+  const card = (node: TeamActivityNode) => <button key={node.id} type="button" className={`sp-team-node ${node.state}${selected === node.id ? " selected" : ""}`} data-agent-id={node.id} data-bot-id={node.bot.id} aria-controls={detailId} aria-pressed={selected === node.id} onClick={() => onSelect(node.id)}>
+    <div><BotAvatar bot={node.bot} /><span><strong>{node.bot.name}</strong><small>{node.role}{node.assignments ? ` · ${node.assignments.length} assignments` : ""}</small></span></div>
     <span className={`sp-team-status ${node.state}`}><span className="sp-team-state-icon" aria-hidden="true">{node.state === "working" ? "ϟ" : node.state === "completed" ? "✓" : node.state === "attention" ? "!" : node.state === "source" ? "↗" : "○"}</span>{node.status}</span>
+    {node.assignmentSummary && <small className="sp-team-assignment-counts">{node.assignmentSummary}</small>}
   </button>;
   return <div className="sp-team-map" ref={map} aria-label="Team collaboration map">
     <svg className="sp-team-connections" aria-hidden="true"><defs><marker id={marker} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8 z" /></marker></defs>{paths.map(path => <path key={path.id} d={path.d} className={path.context ? "context" : "assignment"} markerEnd={path.context ? undefined : `url(#${marker})`} />)}</svg>

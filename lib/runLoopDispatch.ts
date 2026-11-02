@@ -46,13 +46,20 @@ export function observeProgress(ctx: RunContext, verdict: LoopVerdict, name: str
 }
 
 /** Repeated inspections need measured ranges/content rather than exact argument equality; only a third identical batch of actions counts as looping.
+ * Scrolling likewise repeats the same request while revealing new content. Its
+ * observed position/content is checked by RunProgress, including no-op scrolls.
  * Repeating a background command this run still reports on reads its newer output (lib/backgroundCommands.ts): an
  * inspection too, which the measured-progress guard still stops when no new output comes. */
 export function isRepeatedActionLoop(repeat: RepeatGuard, toolCalls: ToolCall[], runId?: string): boolean {
   const signature = JSON.stringify(toolCalls.map(call => call.function));
   repeat.repeated = signature === repeat.previousActions ? repeat.repeated + 1 : 1;
   repeat.previousActions = signature;
-  return repeat.repeated >= 3 && !toolCalls.every(call => INSPECTION_TOOLS.has(call.function.name) || isPoll(call, runId));
+  return repeat.repeated >= 3 && !toolCalls.every(call => INSPECTION_TOOLS.has(call.function.name) || isMeasuredScroll(call) || isPoll(call, runId));
+}
+function isMeasuredScroll(call: ToolCall): boolean {
+  if (call.function.name !== "browser") return false;
+  try { return parseArguments(call.function.arguments).action === "scroll"; }
+  catch { return false; }
 }
 function isPoll(call: ToolCall, runId?: string): boolean {
   if (call.function.name !== "run_command" || !runId) return false;

@@ -107,12 +107,43 @@ export function pageAgent(command, args) {
     return el && el.isConnected ? el : null;
   };
   const rectOf = rect => ({ x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) });
+  // innerWidth includes the scrollbar: its pixels cannot receive a page click.
+  const viewportSize = () => ({ width: Math.min(innerWidth, document.documentElement?.clientWidth || innerWidth), height: Math.min(innerHeight, document.documentElement?.clientHeight || innerHeight) });
+  const viewportPart = rect => {
+    const { width, height } = viewportSize();
+    const left = Math.max(0, rect.left), top = Math.max(0, rect.top), right = Math.min(width, rect.right), bottom = Math.min(height, rect.bottom);
+    return right > left && bottom > top ? { left, top, right, bottom } : null;
+  };
+  const styles = new WeakMap();
+  const styleOf = el => { let style = styles.get(el); if (!style) { style = getComputedStyle(el); styles.set(el, style); } return style; };
+  // A translated fixed drawer cannot be revealed by scrolling the document. A fixed
+  // child of a transformed/contained ancestor can, so do not classify that as closed.
+  const outsideFixedPanel = el => {
+    for (let node = el; node; node = flatParent(node)) {
+      if (styleOf(node).position !== "fixed" || viewportPart(node.getBoundingClientRect())) continue;
+      let viewportFixed = true;
+      for (let parent = flatParent(node); parent; parent = flatParent(parent)) {
+        const style = styleOf(parent);
+        if (style.transform !== "none" || style.perspective !== "none" || style.filter !== "none" || (style.backdropFilter && style.backdropFilter !== "none") || /(?:layout|paint|strict|content)/.test(style.contain) || /(?:transform|perspective|filter)/.test(style.willChange) || style.contentVisibility === "auto") { viewportFixed = false; break; }
+      }
+      if (viewportFixed) return node;
+    }
+    return null;
+  };
   const visibleRect = el => {
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
     if (el.checkVisibility && !el.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true, contentVisibilityAuto: true })) return null;
-    if (el.closest("[inert]")) return null;
+    for (let node = el; node; node = flatParent(node)) if (node.hasAttribute("inert")) return null;
     return rect;
+  };
+  const unavailable = el => {
+    const target = `${refOf(el)} (${describe(el)})`, rect = visibleRect(el);
+    if (!rect) return `${target} is hidden or inert; reveal it through the page controls, then take a snapshot`;
+    const panel = outsideFixedPanel(el);
+    if (panel) return `${target} is outside the viewport in a fixed-position panel (${describe(panel)}). Page scrolling cannot reveal it. Open the panel using a visible control, or wait for its opening animation, then take a fresh snapshot`;
+    if (!viewportPart(rect)) return `${target} is still outside the viewport after scrolling; check whether its containing panel is closed or clipped, then take a snapshot`;
+    return null;
   };
   const composedContains = (outer, inner) => { for (let node = inner; node; node = node.parentNode ?? node.host) if (node === outer) return true; return false; };
   const deepHit = (x, y) => {
@@ -238,7 +269,7 @@ export function pageAgent(command, args) {
       const seen = [];
       for (const [index, el] of candidates.entries()) {
         const rect = visibleRect(el);
-        if (rect) seen.push({ el, rect, index, inViewport: rect.bottom > 0 && rect.right > 0 && rect.top < vh && rect.left < vw });
+        if (rect && !outsideFixedPanel(el)) seen.push({ el, rect, index, inViewport: Boolean(viewportPart(rect)) });
       }
       const matching = filter ? seen.filter(({ el }) => [nameOf(el), valueOf(el), hrefOf(el), roleOf(el)].some(value => value && String(value).toLowerCase().includes(filter))) : seen;
       const chosen = [...matching].sort((a, b) => Number(b.inViewport) - Number(a.inViewport) || a.index - b.index).slice(0, maxElements);
@@ -273,12 +304,17 @@ export function pageAgent(command, args) {
       if (args.scroll) el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       const facts = factsOf(el), result = { facts, next: S.next, ...(args.secrets ? { secrets: secretValues() } : {}) };
       if (!args.hitTest) return result;
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return { ...result, error: `${facts.ref} (${describe(el)}) is not visible` };
-      const x = Math.min(Math.max(rect.left + rect.width / 2, 1), innerWidth - 1), y = Math.min(Math.max(rect.top + rect.height / 2, 1), innerHeight - 1);
+      const error = unavailable(el);
+      if (error) return { ...result, error };
+      // Aim at the visible intersection, not a clamped offscreen centre or scrollbar.
+      const part = viewportPart(el.getBoundingClientRect());
+      const minX = Math.ceil(part.left), maxX = Math.ceil(part.right) - 1, minY = Math.ceil(part.top), maxY = Math.ceil(part.bottom) - 1;
+      if (maxX < minX || maxY < minY) return { ...result, error: `${facts.ref} (${describe(el)}) has no visible pixel to click` };
+      const x = Math.min(maxX, Math.max(minX, Math.round((part.left + part.right) / 2))), y = Math.min(maxY, Math.max(minY, Math.round((part.top + part.bottom) / 2)));
       const hit = deepHit(x, y);
       const label = hit?.closest?.("label");
-      if (!hit || !(composedContains(el, hit) || label?.control === el)) result.covered = hit ? describe(hit) : "nothing: it is outside the page";
+      if (!hit) return { ...result, error: `${facts.ref} (${describe(el)}) has no clickable page surface at its visible position; take a snapshot and check its containing panel` };
+      if (!(composedContains(el, hit) || label?.control === el)) result.covered = describe(hit);
       result.point = { x: Math.round(x), y: Math.round(y) };
       return result;
     }
@@ -332,6 +368,8 @@ export function pageAgent(command, args) {
       const el = lookup(args.ref);
       if (!el) return { error: `ref ${clean(args.ref, 12)} is not on the current page; take a snapshot` };
       el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      const error = unavailable(el);
+      if (error) return { error };
       return { ok: true };
     }
     // The document's first paint was presented: Chromium drops trusted input before it (browser-sessions.js firstPaint).
