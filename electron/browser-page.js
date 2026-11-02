@@ -218,6 +218,10 @@ export function pageAgent(command, args) {
 
   switch (command) {
     case "ping": return 1;
+    case "invalidateRefs": {
+      S.ids = new WeakMap(); S.refs.clear();
+      return { next: S.next };
+    }
     case "snapshot": {
       const filter = String(args.filter ?? "").toLowerCase(), maxElements = args.maxElements ?? 200, maxText = args.maxText ?? 20000;
       const vw = innerWidth, vh = innerHeight, candidates = [];

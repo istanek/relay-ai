@@ -111,7 +111,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     </div>}
     {sources.length > 0 && <ul>{sources.map((source, index) => <li key={index}><a href={source.url} target="_blank" rel="noreferrer">{source.title && !/^\d+$/.test(source.title.trim()) ? source.title : source.url.replace(/^https?:\/\//, "")}</a></li>)}</ul>}
     {receipt.failures.length > 0 && <p>{receipt.failures.length} failed or interrupted actions are retained in the record.</p>}
-    <a href={`/api/runs/${encodeURIComponent(run!.id)}/receipt`} download>Download full run record</a>
+    <a href={`/api/runs/${encodeURIComponent(run!.id)}/receipt`} download>Download diagnostic run record</a>
       </>}
       <div className="sp-receipt-footer"><button type="button" className="sp-receipt-collapse" onClick={event => {
         const details = event.currentTarget.closest("details");

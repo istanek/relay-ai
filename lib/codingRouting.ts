@@ -43,7 +43,7 @@ export function eligibleCodingRoute(input: RoutingInput): CodingOrchestrationCon
 
 export function bindCodingRoute(targetId: string, input: RoutingInput, automatic = false, selectedWorker?: string) {
   const config = selectedWorker ? automaticCodingConfig(input, selectedWorker) : assertCodingRoute(input, automatic), target = getConversation(targetId);
-  if (!target || target.bot_id !== config.workerBotId) throw new Error("Open coding tasks in the configured worker's chat.");
+  if (!target || target.bot_id !== input.botId) throw new Error("Keep this coding chat with its source bot; the worker is a task participant.");
   if (input.conversationId) {
     inheritGoogleSources(input.conversationId, targetId, config.workerBotId);
     assertGoogleConversationAccess(targetId, config.orchestratorBotId);
@@ -64,6 +64,10 @@ export function assertCodingConversation(conversationId: string, mode?: CodingRo
     return config;
   }
   const input = { botId: route.source_bot_id, ...(route.source_conversation_id ? { conversationId: route.source_conversation_id } : {}) };
+  // New chats stay with the addressed bot. Older releases hosted coding chats
+  // under the worker: retain their location and allow them to continue unchanged.
+  const owner = getConversation(conversationId)?.bot_id;
+  if (owner !== route.source_bot_id && owner !== route.worker_bot_id) throw new Error("This coding chat no longer belongs to its recorded source bot or legacy worker.");
   const config = route.automatic === 2
     ? automaticCodingConfig(input, route.worker_bot_id)
     : assertCodingRoute(input, mode ? mode === "auto" : route.automatic === 1);

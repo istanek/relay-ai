@@ -126,6 +126,7 @@ function startingLine(args: Args, state: RunState): string {
   switch (args.action) {
     case "open": return "Opening a page";
     case "snapshot": return "Reading the page";
+    case "viewport": return `Resizing the private browser to ${args.width} × ${args.height}`;
     case "click": return `Clicking ${named(args.ref)}`;
     case "type": return `Typing into ${named(args.ref)}${key ? ` and pressing ${key}` : ""}`;
     case "press": return `Pressing ${key}`;
@@ -205,7 +206,7 @@ export function knownModelServers(): string[] {
 
 // ---- Arguments ----------------------------------------------------------------------------------------------
 
-type Args = { action: BrowserAction; url?: string; ref?: string; text?: string; key?: string; amount?: number; ms?: number };
+type Args = { action: BrowserAction; url?: string; ref?: string; text?: string; key?: string; amount?: number; ms?: number; width?: number; height?: number };
 const REF = /^e\d{1,9}$/i;
 
 /** Per-action checks after the schema's: each names what is missing, so the model fixes it in one round. */
@@ -219,6 +220,10 @@ function browserArguments(args: Record<string, unknown>): Args {
   switch (action) {
     case "open": if (!value.url?.trim()) throw new Error("browser open needs url: a workspace path such as index.html, a file:// URL or an http(s) URL."); break;
     case "snapshot": if (value.text !== undefined && value.text.length > 200) throw new Error("browser snapshot text filters elements and lines; use at most 200 characters."); break;
+    case "viewport":
+      if (!Number.isInteger(value.width) || value.width! < 240 || value.width! > 2560 || !Number.isInteger(value.height) || value.height! < 240 || value.height! > 1600)
+        throw new Error("browser viewport needs integer width (240–2560) and height (240–1600) in CSS pixels.");
+      break;
     case "click": ref(); break;
     case "type":
       ref();
@@ -865,6 +870,15 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       const reply = await call({ session: key, action: "snapshot", ...(filter ? { filter } : {}) });
       if (reply.error || !reply.page) return failed(reply, "the page returned no snapshot");
       return fullReply(reply, state, root, displayUrl(reply.url, root), { current: true, filter });
+    }
+    case "viewport": {
+      const reply = await call({ session: key, action: "viewport", width: args.width, height: args.height });
+      if (reply.error || !reply.page) return failed(reply, "the page returned no snapshot after resizing");
+      forgetPage(state);
+      return fullReply(reply, state, root, `Viewport ${reply.page.viewport.width} × ${reply.page.viewport.height} CSS pixels`, {
+        current: true,
+        extra: { viewport: reply.page.viewport, responsiveCheck: "Viewport resized in the same private session; use the fresh refs. Check layout and controls at this width. This does not emulate a mobile device or touch input." },
+      });
     }
     case "click": case "type": case "press": {
       const interaction = await interact(bridge, { action: args.action, args }, context, state, root, count);

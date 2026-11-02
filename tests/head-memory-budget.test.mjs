@@ -128,6 +128,20 @@ test("same-capacity reload keeps the projection; a larger new run restores the o
   assert.equal(repeated.messages[0].content, larger.messages[0].content);
 });
 
+test("optional run-evidence projection yields to a large current request and its latest browser result", async () => {
+  const f = fixture();
+  await prepare(f, 1);
+  const call = { id: 'bounded-browser', type:'function', function:{name:'browser',arguments:'{"action":"snapshot"}'} };
+  addMessage(f.chat.id,'assistant','',{runId:f.run.run.id,toolCalls:JSON.stringify([call])});
+  const result = JSON.stringify({browserSession:{id:'actual-session'},page:'viewport 360x800\nCart: 2',errorCount:0});
+  addMessage(f.chat.id,'tool',result,{runId:f.run.run.id,name:'browser',toolCallId:call.id,state:'done'});
+  const prepared = await prepare(f,2,{restoreHistory:false});
+  assert.ok(prepared.messages.some(row=>row.role==='user' && row.content===f.user.content));
+  assert.ok(prepared.messages.some(row=>row.role==='tool' && row.content===result));
+  assert.ok(!prepared.messages.some(row=>row.role==='system' && typeof row.content==='string' && row.content.includes('Recorded run evidence')),
+    'Evidence is optional compaction history and never rewrites the system head');
+});
+
 test("projection is exact-snapshot and bot scoped, and abort never commits its planned fallback", async () => {
   const f = fixture(), controller = new AbortController();
   const snapshot = getHeadSnapshot(f.chat.id);

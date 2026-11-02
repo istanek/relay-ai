@@ -3,14 +3,14 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { appWindow, buildDirectory, fakeProvider, jevAnswers, reply, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 // Use an isolated source-only checkout and its fresh build/bundle. This never calls a live model.
-const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const root = resolve(process.env.SPARK_UI_APP_ROOT || dirname(dirname(fileURLToPath(import.meta.url))));
 for (const file of [".env", ".env.local", ".env.production", ".env.production.local"]) {
   assert.equal(existsSync(join(root, file)), false, `Run from an isolated source-only checkout without ${file}.`);
 }
@@ -23,13 +23,14 @@ const codingTimelineOnly = process.argv.includes("--coding-timeline-only");
 const shortCheck = workerPreviewOnly || codingTimelineOnly;
 mkdirSync(workspace, { recursive: true });
 const source = "module.exports = 42;\n", resultPath = join(workspace, "result.cjs");
-writeFileSync(join(workspace, "check.cjs"), "require('node:assert/strict').equal(require('./result.cjs'), 42);\n");
+writeFileSync(join(workspace, "check.cjs"), "require('node:assert/strict').equal(require('./result.cjs'), 42); console.log('FIXTURE_MODULE_CHECK_PASSED');\n");
+writeFileSync(join(workspace, "package.json"), JSON.stringify({ private: true, scripts: { test: "node check.cjs" } }));
 writeFileSync(join(workspace, "todo.html"), "<!doctype html><html><body><h1>Todo preview fixture</h1></body></html>\n");
 const contract = {
   objective: "Produce a module exporting 42 and independently verify it", scope: ["result.cjs"], constraints: [], decisions: [], risks: [],
   acceptance: ["The module exports the number 42", ...(shortCheck ? Array.from({ length: 11 }, (_, index) => `Review scroll fixture criterion ${index + 1}: keep the recorded module implementation and its original checks visible. Retain the original acceptance evidence and display the main review separately from the worker's implementation.`) : [])],
   checks: [{ kind: "file_exists", target: "result.cjs", description: "Result exists" },
-    { kind: "command", target: "node check.cjs", description: "Execute the original acceptance check" }],
+    { kind: "file_contains", target: "result.cjs", expected: "module.exports = 42", description: "Module exports the requested number" }],
 };
 const errors = [], providerErrors = [], calls = [], intentCalls = [], fallbackCalls = [], chatRequests = [], conversationRequests = [], routingRequests = [], proof = {}, held = { started: false, closed: false };
 const heldIntent = { started: false, released: false, release: null };
@@ -312,7 +313,7 @@ async function newChat() {
   await page.getByRole("heading", { name: "New chat", exact: true }).waitFor();
   await until(() => page.getByRole("textbox", { name: "Message", exact: true }).isEditable(), "new chat has rendered an editable composer");
 }
-const transferDialog = () => page.getByRole("dialog", { name: "Confirm task transfer", exact: true });
+const transferDialog = () => page.getByRole("dialog", { name: /^Confirm (?:task transfer|coding team)$/ });
 async function send(text, coding = true, directBot = colleague, options = {}) {
   const transfer = Object.hasOwn(options, "transfer") ? options.transfer : coding ? worker : null;
   const decision = options.decision ?? "transfer";
@@ -335,7 +336,8 @@ async function send(text, coding = true, directBot = colleague, options = {}) {
       assert.equal(calls.length, before.calls, "No execution model is called while the routing choice is pending.");
       assert.ok((await dialog.textContent()).includes(transfer.model), "The proposed destination's model is visible before the user chooses.");
       if (coding) assert.ok((await dialog.textContent()).includes(main.model), "A coding route also identifies the reviewer's model.");
-      const name = decision === "stay" ? `Stay with ${directBot.name}` : `Transfer to ${transfer.name}`;
+      const team = await dialog.getByRole("button", { name: "Use coding team", exact: true }).count();
+      const name = decision === "stay" ? team ? `Continue with ${directBot.name} only` : `Stay with ${directBot.name}` : team ? "Use coding team" : `Transfer to ${transfer.name}`;
       await dialog.getByRole("button", { name, exact: true }).click();
     })(),
   ]);
@@ -352,10 +354,10 @@ async function send(text, coding = true, directBot = colleague, options = {}) {
   const snapshot = await until(async () => {
     const data = await api(`/api/conversations/${sent.conversationId}`); return data.runs.length ? data : null;
   }, "root run is recorded");
-  assert.equal(snapshot.conversation.bot_id, coding ? worker.id : directBot.id);
+  assert.equal(snapshot.conversation.bot_id, directBot.id);
   if (coding) {
-    assert.equal(JSON.parse(snapshot.runs.at(-1).bot_snapshot).id, main.id, "The root execution and review retain the main bot's identity inside the worker-hosted conversation.");
-    assert.equal(await activeBot(worker).isVisible(), true, "The coding worker owns the visible chat even though the main bot reviews the root run.");
+    assert.equal(JSON.parse(snapshot.runs.at(-1).bot_snapshot).id, main.id, "The root execution and review retain the main bot's identity independently of chat ownership.");
+    assert.equal(await activeBot(directBot).isVisible(), true, "The addressed bot keeps the visible chat while its coding team works.");
     await page.locator(".sp-coding-mode").filter({ hasText: "Fixture worker writes code · Fixture reviewer reviews" }).waitFor();
   }
   return { conversationId: sent.conversationId, runId: snapshot.runs.at(-1).id };
@@ -423,7 +425,7 @@ try {
   await page.getByRole("button", { name: "Approvals: ask", exact: true }).waitFor();
   const codingPrompt = "make a aplication, s'il te plaît: vytvoř result.cjs exporting 42, prüfe das Ergebnis.";
   const normal = await send(codingPrompt);
-  assert.notEqual(normal.conversationId, introduction.conversationId, "Routing creates the worker's chat without relabelling or losing the source colleague chat.");
+  assert.notEqual(normal.conversationId, introduction.conversationId, "Routing creates an isolated coding chat under the same colleague without losing source history.");
   assert.equal(intentCalls.filter(call => call.question === codingPrompt).length, 1, "The typo and multilingual prompt is routed by one mocked Jev intent judgment.");
   const first = await until(async () => (await api(`/api/tool-approvals?conversationId=${normal.conversationId}`)).approvals[0], "child write requires approval");
   assert.equal(first.tool, "write_file"); assert.equal(first.args.path, "result.cjs");
@@ -433,6 +435,7 @@ try {
   const workerActivity = page.getByRole("region", { name: "Coding worker activity", exact: true });
   await workerActivity.getByText("I am building result.cjs in the coding workspace now.", { exact: false }).waitFor();
   const codePanel = page.getByRole("complementary", { name: "Code review", exact: true });
+  await page.getByRole("tab", { name: /^Code & files/ }).click();
   await codePanel.waitFor();
   await until(async () => (await codePanel.textContent()).includes("module.exports = 42;"), "the worker's pending file content is visible in the automatic code pane");
   await shot("worker-approval.png");
@@ -464,6 +467,7 @@ try {
   const receipt = (await api(`/api/runs/${normal.runId}/receipt`)).receipt;
   assert.equal(receipt.verification.passed, true);
   assert.ok(receipt.verification.results.some(result => result.check.kind === "command" && result.passed));
+  assert.ok(receipt.verification.results.some(result => result.passed && result.evidence?.stdout?.includes("FIXTURE_MODULE_CHECK_PASSED")), "The harness pins and executes the existing project test independently.");
   assert.equal(receipt.changes.length, 0, "The main bot must not claim the worker's file changes as its own.");
   assert.deepEqual(receipt.codingWorkers, [{ runId: child.id, conversationId: child.conversation_id, status: "completed", recordedChanges: 1 }]);
   const changes = (await api(`/api/file-changes?runId=${child.id}`)).changes;
@@ -506,7 +510,7 @@ try {
   await parentReply.getByRole("link", { name: "Documentation", exact: true }).click();
   await until(async () => (await app.evaluate(() => globalThis.__fixtureExternalLinks)).includes("https://example.com/docs"), "external docs use the native external-link policy");
   assert.equal(page.url(), shellUrl); assert.equal(await composer.inputValue(), "Unsent draft survives artifact links");
-  assert.equal(await activeBot(worker).isVisible(), true);
+  assert.equal(await activeBot(colleague).isVisible(), true);
   await composer.fill("");
   proof.artifactLinks = { todoHtmlPreview: true, workerRunId: child.id, parentRunId: normal.runId, explicitDefaultAppAction: true, missingFileKeptShell: true, draftPreserved: true, externalLinksPreserved: true };
   console.log("PASS: generated file links open a run-bound preview and cannot navigate away from chat.");
@@ -548,7 +552,7 @@ try {
   if (codingTimelineOnly) { await assertCodingOrder(child.id, true); proof.codingTimeline.orderSurvivesReopen = true; }
   await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
   proof.codingDetails = { label: "Open coding details", styles: detailStyles, childConversationId: child.conversation_id, returnedToParentConversationId: normal.conversationId };
-  proof.completed = { ...normal, sourceConversationId: introduction.conversationId, visibleBotId: worker.id, childRunId: child.id,
+  proof.completed = { ...normal, sourceConversationId: introduction.conversationId, visibleBotId: colleague.id, childRunId: child.id,
     autoRouted: true, routingConfirmed: true, noSavedCodingConfiguration: true, jevReview: "not_applicable", priorChatTextNotTransferred: true, multilingualTypoPrompt: codingPrompt, liveWorkerProse: true, liveCodePreview: true, steps,
     approved: approved.map(({ id, runId, parentRunId, tool }) => ({ id, runId, parentRunId, tool })), checksPassed: true, changeId: changes[0].id };
   console.log("PASS: confirmed routing, live worker text/code, child approval and independent source review.");
@@ -558,22 +562,21 @@ try {
     await checkReceiptScroll(reopenedDetails);
     console.log(codingTimelineOnly ? "PASS: handoff, worker and main review stay chronological; polling respects scroll intent and pending review stays explicit." : "PASS: interrupted worker prose stays visible with its warning, repairs append, and Run details scroll normally.");
   } else {
-  const hostedDirect = await send("HOSTED_CURRENT: Explain the module here without delegating.", false, worker);
+  const hostedDirect = await send("HOSTED_CURRENT: Explain the module here without delegating.", false, colleague);
   await ordinaryFinished(hostedDirect);
-  assert.equal(hostedDirect.conversationId, normal.conversationId, "An explanation keeps the existing coder chat without activating orchestration.");
+  assert.equal(hostedDirect.conversationId, normal.conversationId, "An explanation keeps the source-owned chat without activating orchestration.");
   assert.equal(await page.locator(".sp-coding-mode").count(), 0, "A direct reply must not claim the earlier coding team is reviewing it.");
-  proof.hostedCurrentBot = { ...hostedDirect, answeredByWorkerDirectly: true, noStaleReviewLabel: true };
+  proof.hostedCurrentBot = { ...hostedDirect, answeredBySourceBotDirectly: true, noStaleReviewLabel: true };
 
+  await selectBot(worker);
   await selectBot(colleague);
   await page.getByText("The selected colleague answers this request directly.", { exact: true }).waitFor();
-  await selectBot(worker);
-  await page.getByText("The coding worker answers directly without starting the review team.", { exact: true }).waitFor();
   await page.getByRole("region", { name: "Coding worker activity", exact: true }).locator(`[data-worker-run="${child.id}"]`).waitFor();
   assert.equal(await page.locator(".sp-coding-mode").count(), 0, "Reopening the chat preserves earlier coding work without mislabelling the direct latest reply.");
   proof.hostedCurrentBot.historicalWorkerActivityRestored = true;
   const continuedPrompt = "CONTINUE_CODE: otestuj to ještě jednou, bez změny výsledku.";
   const contextual = await send(continuedPrompt, true, colleague, { transfer: null });
-  assert.equal(contextual.conversationId, normal.conversationId, "A contextual implementation follow-up after an ordinary explanation keeps the existing worker chat and its context.");
+  assert.equal(contextual.conversationId, normal.conversationId, "A contextual implementation follow-up keeps the source-owned chat and its context.");
   const continued = await finishCoding(contextual);
   const continuedChildren = (await api(`/api/runs/${contextual.runId}/workers`)).workers;
   assert.equal(continuedChildren.length, 1); assert.equal(continuedChildren[0].status, "completed");
@@ -661,6 +664,16 @@ try {
   assert.equal(calls.filter(call => call.cancelling && call.model === "worker-model").length, 1);
   assert.ok(!calls.some(call => call.cancelling && ["read_file", "verify_task", "parent_answer"].includes(call.action)), "A stopped parent must not continue after its worker returns.");
   proof.cancelled = { ...cancelled, childRunId: runningChild.id, parentStatus: stopped.rootRun.status, childStatus: stopped.childRun.status, workerStreamClosed: held.closed };
+  // Reproduce the persisted ownership format from releases before source-owned
+  // coding chats. Reopen it in the actual UI and Continue its pinned team.
+  const legacyDb = new DatabaseSync(env.SPARK_CHAT_DB);
+  try { legacyDb.prepare("UPDATE conversations SET bot_id=? WHERE id=?").run(worker.id, cancelled.conversationId); }
+  finally { legacyDb.close(); }
+  await page.reload(); await page.getByRole("textbox", { name: "Message", exact: true }).waitFor();
+  await selectBot(worker);
+  await page.locator(".sp-run-result").last().getByRole("button", { name: "Continue task", exact: true }).waitFor();
+  assert.equal((await api(`/api/conversations/${cancelled.conversationId}`)).conversation.bot_id, worker.id);
+  proof.legacyWorkerOwned = { conversationId: cancelled.conversationId, reopenedUnderWorker: true, migrated: false };
   // Continue resumes the pinned task, rather than asking the router to choose a different team.
   const intentBeforeContinue = intentCalls.length;
   cancelRound = 1; held.started = false; held.closed = false;
@@ -693,6 +706,8 @@ try {
   const resumedTask = (await api(`/api/runs/${resumed.id}/receipt`)).receipt.task;
   assert.ok(originalTask?.taskId); assert.equal(resumedTask?.taskId, originalTask.taskId);
   assert.equal(JSON.parse(resumedChild.bot_snapshot).id, worker.id);
+  assert.equal((await api(`/api/conversations/${cancelled.conversationId}`)).conversation.bot_id, worker.id);
+  proof.legacyWorkerOwned.continuedWithOriginalTeam = true;
   assert.equal(intentCalls.length, intentBeforeContinue);
   proof.continuePinned = { conversationId: cancelled.conversationId, taskId: originalTask.taskId, runId: resumed.id, childRunId: resumedChild.id, noNewRoutingJudgment: true, originalReviewerModel: resumedBody.model, preflightApprovals: resumedApprovals.length };
   assertNoSavedCodingConfiguration();
@@ -728,5 +743,11 @@ try {
   console.log(codingTimelineOnly ? "Coding timeline regression passed." : workerPreviewOnly ? "Worker preview regression passed." : "Coding orchestration: clean-profile automatic routing, contextual coding, noncoding specialist, neutral fallback, live worker output, Jev Not applicable, stale navigation, child-bound Ask approvals, source-read recovery and parent Stop passed.");
 } catch (error) {
   if (page && !page.isClosed()) await shot("failure.png").catch(() => {});
+  if (url) {
+    const snapshots = await Promise.all([...new Set(chatRequests.map(request => request.conversationId))].map(async id => {
+      try { return await api(`/api/conversations/${id}`); } catch { return { id, unavailable: true }; }
+    }));
+    mkdirSync(output, { recursive: true }); writeFileSync(join(output, "failure-records.json"), JSON.stringify(snapshots, null, 2));
+  }
   console.error({ error: String(error), errors, providerErrors, calls, proof }); throw error;
 } finally { heldIntent.release?.(); await stop(); await provider.close(); temp.cleanup(); }

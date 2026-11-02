@@ -5,6 +5,7 @@ import { existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { createCanvas } from "@napi-rs/canvas";
 import sharp from "sharp";
 import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
+import { ggufModel } from "./ggufFixture.mjs";
 import { db, closeDb, createConversation, listConversations, finishRun, addMessage, listMessages } from "../lib/db.ts";
 import { getBot, bots, saveBot, personaInstruction } from "../lib/bots.ts";
 import { createTask, scheduledTasks, tickTasks, stopScheduler, settleTasks } from "../lib/scheduledTasks.ts";
@@ -109,7 +110,7 @@ test("model availability changes invalidate approval; no provider URL is taken f
   await assert.rejects(importBotBundle(checked.token), /Compatibility changed/); assert.equal(bots().length, 4); assert.equal(provider.requests.length, 2);
 });
 test("a downloaded but unloaded GGUF is distinguished from an available model", async () => {
-  const { temp } = await setup(); const folder = join(temp.path, "model-folder"); mkdirSync(folder); writeFileSync(join(folder, "downloaded-model.gguf"), Buffer.alloc(64));
+  const { temp } = await setup(); const folder = join(temp.path, "model-folder"); mkdirSync(folder); writeFileSync(join(folder, "downloaded-model.gguf"), ggufModel());
   saveBot({ ...getBot(), endpoint: "test", model: "downloaded-model" }); const checked = await previewBotImport(exportBotBundle(), opts());
   assert.ok(checked.issues.some(i => i.message.includes("GGUF file exists") && i.fix.includes("Local models")));
 });

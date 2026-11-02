@@ -7,6 +7,9 @@ import { getBot } from "../lib/bots.ts";
 import { beginRun } from "../lib/runs.ts";
 import { codingStore, codingTask, codingOrchestrationConfig, pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from "../lib/codingOrchestrationState.ts";
 import { codingRoute } from "../lib/codingRouteContext.ts";
+import { assertCodingConversation } from "../lib/codingRouting.ts";
+import { GOOGLE_SERVICE_SCOPES } from "../lib/googleWorkspaceTypes.ts";
+import { googleConversationSources } from "../lib/googleWorkspacePolicy.ts";
 import { POST as createChat } from "../app/api/conversations/route.ts";
 import { GET as getChat } from "../app/api/conversations/[id]/route.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
@@ -34,7 +37,7 @@ async function routed(third) {
   saveCodingOrchestrationConfig(pair);
   const source = createConversation("Original", third.id);
   addMessage(source.id, "user", "PRIVATE_PRIOR_CONTEXT_SENTINEL");
-  const response = await createChat(req("conversations", { bot_id: "coder", codingTask: true, codingSourceBotId: third.id, codingSourceConversationId: source.id }));
+  const response = await createChat(req("conversations", { bot_id: third.id, codingTask: true, codingSourceBotId: third.id, codingSourceConversationId: source.id }));
   assert.equal(response.status, 200);
   return { source, conversation: (await response.json()).conversation };
 }
@@ -45,9 +48,9 @@ test("automatic routing is off until a team is configured; legacy saved teams mi
   saveCodingOrchestrationConfig({ ...pair, autoRouting: false }); assert.equal(codingOrchestrationConfig().autoRouting, false);
   assert.throws(() => saveCodingOrchestrationConfig({ ...pair, autoRouting: "yes" }), /automatically/);
 });
-test("routed root opens under coder and stores identities without copying previous messages or context", async () => {
+test("routed root stays with the source bot and stores team identities without copying previous messages or context", async () => {
   const { third } = await setup(), { source, conversation } = await routed(third);
-  assert.equal(conversation.bot_id, "coder"); assert.deepEqual(conversation.coding, { orchestratorBotId: "spark", workerBotId: "coder" });
+  assert.equal(conversation.bot_id, third.id); assert.deepEqual(conversation.coding, { orchestratorBotId: "spark", workerBotId: "coder" });
   assert.deepEqual(listMessages(conversation.id), []);
   assert.equal(codingRoute(conversation.id).source_conversation_id, source.id);
   assert.ok(!JSON.stringify(codingRoute(conversation.id)).includes("PRIVATE_PRIOR"));
@@ -60,7 +63,7 @@ test("routing refuses a wrong target or revoked teammate before creating a chat"
   const count = listConversations().length;
   assert.equal((await createChat(req("conversations", { bot_id: "spark", codingTask: true, codingSourceBotId: third.id }))).status, 400);
   setSetting("bot_profiles", JSON.stringify([getBot("spark"), getBot("coder"), { ...third, teammates: ["coder"] }]));
-  assert.equal((await createChat(req("conversations", { bot_id: "coder", codingTask: true, codingSourceBotId: third.id }))).status, 400);
+  assert.equal((await createChat(req("conversations", { bot_id: third.id, codingTask: true, codingSourceBotId: third.id }))).status, 400);
   assert.equal(listConversations().length, count);
 });
 test("changed team is rejected after chat creation and before any model request", async () => {
@@ -70,12 +73,48 @@ test("changed team is rejected after chat creation and before any model request"
   assert.equal(response.status, 400); assert.match((await response.json()).error, /team changed/);
   assert.equal(provider.requests.length, 0); assert.deepEqual(listMessages(conversation.id), []);
 });
-test("worker-hosted coding run retains the main reviewer identity and isolated current request", async () => {
+
+test("source-owned routing preserves Google provenance and requires access for the source, reviewer and worker", async () => {
+  const { third, provider } = await setup(); saveCodingOrchestrationConfig(pair);
+  const source = createConversation("Protected source", third.id);
+  const account = { id: "google_fixture", subject: "fixture", email: "fixture@example.test",
+    grantedScopes: Object.values(GOOGLE_SERVICE_SCOPES).flat(), enabledServices: ["gmail"],
+    grants: [], calendarIds: ["primary"], status: "connected", connectedAt: Date.now(), updatedAt: Date.now() };
+  const grant = ids => {
+    account.grants = ids.map(botId => ({ botId, services: ["gmail"] }));
+    setSetting("google_workspace.v1", JSON.stringify({ clientId: "fixture.apps.googleusercontent.com", accounts: [account] }));
+  };
+  setSetting(`google.sources.${source.id}`, JSON.stringify([{ accountId: account.id, service: "gmail" }]));
+  const input = { bot_id: third.id, codingTask: true, codingSourceBotId: third.id, codingSourceConversationId: source.id };
+  const team = [third.id, "spark", "coder"], count = listConversations().length;
+  for (const missing of team) {
+    grant(team.filter(id => id !== missing));
+    const response = await createChat(req("conversations", input));
+    assert.equal(response.status, 400, `Routing must fail without ${missing}'s Google grant.`);
+    assert.match((await response.json()).error, /can no longer access/);
+    assert.equal(listConversations().length, count);
+  }
+  grant(team);
+  const created = await createChat(req("conversations", input));
+  assert.equal(created.status, 200);
+  const conversation = (await created.json()).conversation;
+  assert.equal(conversation.bot_id, third.id);
+  assert.deepEqual(googleConversationSources(conversation.id), googleConversationSources(source.id));
+  for (const missing of team) {
+    grant(team.filter(id => id !== missing));
+    const response = await chat(req("chat", { conversationId: conversation.id, codingTask: true, message: { content: "Build calculator" } }));
+    assert.equal(response.status, 400, `Starting must recheck ${missing}'s Google grant.`);
+    assert.match((await response.json()).error, /can no longer access/);
+  }
+  assert.equal(provider.requests.length, 0);
+  assert.deepEqual(listMessages(conversation.id), []);
+});
+test("source-owned coding run retains the main reviewer identity and ordinary follow-ups return to the source bot", async () => {
   const { third, provider } = await setup(), { conversation } = await routed(third);
   const response = await chat(req("chat", { conversationId: conversation.id, codingTask: true, message: { content: "Build a calculator app" }, endpoint: "test", model: "main-model" }));
   assert.equal(response.status, 200); await response.text();
   const snapshot = await (await getChat(new Request("http://localhost"), { params: Promise.resolve({ id: conversation.id }) })).json();
-  assert.equal(snapshot.conversation.bot_id, "coder");
+  assert.equal(snapshot.conversation.bot_id, third.id);
   assert.equal(JSON.parse(snapshot.runs.at(-1).bot_snapshot).id, "spark");
   assert.deepEqual(snapshot.conversation.coding, conversation.coding);
   assert.ok(provider.requests.filter(body => body.stream).every(body => body.model === "main-model"));
@@ -86,11 +125,31 @@ test("worker-hosted coding run retains the main reviewer identity and isolated c
   const afterQuestion = await (await getChat(new Request("http://localhost"), { params: Promise.resolve({ id: conversation.id }) })).json();
   const questionRun = afterQuestion.runs.at(-1);
   assert.equal(codingTask(questionRun.id), null, "A new ordinary question does not inherit the previous run's coding gate.");
-  assert.equal(JSON.parse(questionRun.bot_snapshot).id, "coder");
+  assert.equal(JSON.parse(questionRun.bot_snapshot).id, third.id);
   assert.doesNotMatch(questionRun.error ?? "", /Coding review incomplete/);
   assert.equal(afterQuestion.conversation.coding, undefined, "The visible current workflow is an ordinary answer.");
   assert.equal(codingRoute(conversation.id).worker_bot_id, "coder", "The saved route remains available for actual coding follow-ups.");
   assert.deepEqual(afterQuestion.runs.find(run => run.id === snapshot.runs.at(-1).id).coding, conversation.coding);
+});
+
+test("Spark and directly addressed Mia each retain their coding chats; legacy worker-owned chats remain usable", async () => {
+  await setup(); saveCodingOrchestrationConfig(pair);
+  for (const owner of ["spark", "coder"]) {
+    const response = await createChat(req("conversations", { bot_id: owner, codingTask: true, codingSourceBotId: owner }));
+    assert.equal(response.status, 200);
+    const conversation = (await response.json()).conversation;
+    assert.equal(conversation.bot_id, owner);
+    assert.equal(assertCodingConversation(conversation.id).orchestratorBotId, "spark");
+    assert.equal(assertCodingConversation(conversation.id).workerBotId, "coder");
+    assert.equal(listMessages(conversation.id).length, 0);
+    if (owner === "spark") {
+      // Simulate the existing pre-change persisted format, without migrating it.
+      db().prepare("UPDATE conversations SET bot_id='coder' WHERE id=?").run(conversation.id);
+      assert.equal(assertCodingConversation(conversation.id).orchestratorBotId, "spark");
+      const loaded = await (await getChat(new Request("http://localhost"), { params: Promise.resolve({ id: conversation.id }) })).json();
+      assert.equal(loaded.conversation.bot_id, "coder");
+    }
+  }
 });
 test("coding worker live DTO includes active prose and excludes reasoning and withdrawn text", async () => {
   const { tmp } = await setup(); saveCodingOrchestrationConfig(pair);

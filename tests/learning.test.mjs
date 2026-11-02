@@ -5,8 +5,8 @@ import { mkdirSync } from "node:fs";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
 import { closeDb, createConversation, addMessage, finishRun } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { learnFromRun, setLearningEnabled } from "../lib/learning.ts";
-import { listAgentMemories, putAgentMemory } from "../lib/agentMemory.ts";
+import { learnFromRun, prepareRunLearning, setLearningEnabled } from "../lib/learning.ts";
+import { agentSnapshot, listAgentMemories, putAgentMemory } from "../lib/agentMemory.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
 import { shareProjectKnowledge, saveProjectKnowledge, listProjectKnowledge } from "../lib/projectKnowledge.ts";
 
@@ -92,4 +92,84 @@ test("bookkeeping rows are not evidence, and a fenced or padded JSON answer stil
   await model("Here is the memory:\n```json\n" + JSON.stringify({ lessons: [{ kind: "workspace", topic: "tests", note: "Tests run with node scripts/test.mjs, as the README states.", sourceId: source.id, quote: "node scripts/test.mjs" }] }) + "\n```");
   assert.equal((await learnFromRun(conversation.id, run.id, root, resolveEndpoint("test"), "test", undefined, "coder")).saved, 1);
   assert.match(listAgentMemories(root, "", "coder")[0].value, /Agent-derived workspace lesson/);
+});
+
+test("browser load evidence cannot save the proposed claim or title that it verifies all functionality", async () => {
+  const root = setup(), { conversation, run } = completed(root, "coder"); setLearningEnabled(true, "coder");
+  addMessage(conversation.id, "assistant", "", { runId: run.id, botSnapshot: JSON.stringify({ id: "coder" }),
+    toolCalls: JSON.stringify([{ id: "open-page", function: { name: "browser", arguments: JSON.stringify({ action: "open", url: "relay-test.html" }) } }]) });
+  const source = addMessage(conversation.id, "tool", JSON.stringify({ summary: "Loaded relay-test.html; 0 console errors", page: "button: Add to cart" }),
+    { name: "browser", state: "done", runId: run.id, toolCallId: "open-page", botSnapshot: JSON.stringify({ id: "coder" }) });
+  const previous = putAgentMemory({ scope: "workspace", key: "old lesson", value: "A historical note remains until explicitly reviewed." }, root, undefined, "coder");
+  const { requests } = await model(JSON.stringify({ lessons: [{ kind: "method", topic: "load verifies all functionality",
+    note: "A browser load verifies everything at once, including working cart buttons, persisted state and the mobile layout.", sourceId: source.id, quote: "Loaded relay-test.html; 0 console errors" }] }));
+  const learned = await learnFromRun(conversation.id, run.id, root, resolveEndpoint("test"), "test", undefined, "coder");
+  assert.equal(learned.saved, 1);
+  const notes = listAgentMemories(root, "", "coder"), note = notes.find(n => n.id !== previous.id);
+  assert.match(note.key, /browser open observation/);
+  assert.match(note.value, /Observed browser open:.*Loaded relay-test.html/);
+  assert.match(note.value, /does not establish unrecorded interactions, reload persistence or other viewport sizes/);
+  assert.ok(!note.value.includes("verifies everything")); assert.ok(!note.key.includes("verifies all"));
+  assert.equal(notes.find(n => n.id === previous.id).value, previous.value, "Existing notes are not silently rewritten.");
+  assert.deepEqual(JSON.parse(requests[0].messages.at(-1).content).evidence[0].scope, { kind: "browser", action: "open" });
+});
+
+test("a browser action is bound to one matching call ID, never inferred from the result or another bot", () => {
+  const root = setup(), { conversation, run } = completed(root, "coder"); setLearningEnabled(true, "coder");
+  const call = id => ({ id, function: { name: "browser", arguments: JSON.stringify({ action: "click", ref: "e2" }) } });
+  addMessage(conversation.id, "assistant", "", { runId: run.id, botSnapshot: JSON.stringify({ id: "spark" }), toolCalls: JSON.stringify([call("other-bot")]) });
+  addMessage(conversation.id, "assistant", "", { runId: run.id, botSnapshot: JSON.stringify({ id: "coder" }), toolCalls: JSON.stringify([call("duplicate"), call("duplicate"), call("malformed-duplicate"), { id: "malformed-duplicate" }]) });
+  for (const toolCallId of ["other-bot", "duplicate", "malformed-duplicate", "missing"]) addMessage(conversation.id, "tool", '{"summary":"Clicked e2; counter now 2"}',
+    { name: "browser", state: "done", runId: run.id, toolCallId, botSnapshot: JSON.stringify({ id: "coder" }) });
+  const snapshot = prepareRunLearning(conversation.id, run.id, root, resolveEndpoint("test"), "test", "coder");
+  assert.equal(snapshot.evidence.length, 4);
+  assert.ok(snapshot.evidence.every(item => item.scope.kind === "browser" && item.scope.action === undefined));
+});
+
+test("a successful click preserves its observation without implying a whole persistence workflow", async () => {
+  const root = setup(), { conversation, run } = completed(root, "coder"); setLearningEnabled(true, "coder");
+  addMessage(conversation.id, "assistant", "", { runId: run.id, botSnapshot: JSON.stringify({ id: "coder" }),
+    toolCalls: JSON.stringify([{ id: "click-cart", function: { name: "browser", arguments: '{"action":"click","ref":"e6"}' } }]) });
+  const source = addMessage(conversation.id, "tool", '{"summary":"Clicked e6 (Add to cart)","changed":"2"}',
+    { name: "browser", state: "done", runId: run.id, toolCallId: "click-cart", botSnapshot: JSON.stringify({ id: "coder" }) });
+  await model(JSON.stringify({ lessons: [{ kind: "method", topic: "cart persistence", note: "Clicking the add button proves the complete cart persistence workflow works.",
+    sourceId: source.id, quote: "Clicked e6 (Add to cart)" }] }));
+  assert.equal((await learnFromRun(conversation.id, run.id, root, resolveEndpoint("test"), "test", undefined, "coder")).saved, 1);
+  const note = listAgentMemories(root, "", "coder")[0];
+  assert.match(note.value, /Observed browser click:.*Clicked e6/);
+  assert.ok(!note.value.includes("complete cart persistence workflow works"));
+});
+
+test("file content retains file provenance even when the model falsely calls it shared project memory", async () => {
+  const root = setup(), { conversation, run } = completed(root, "spark"); setLearningEnabled(true);
+  const source = addMessage(conversation.id, "tool", '{"path":"brand-kit/brand-guide.md","content":"Brand 0xC0FFEE; primary color #00f0ff"}', { name: "read_file", state: "done", runId: run.id });
+  await model(JSON.stringify({ lessons: [{ kind: "workspace", topic: "shared project brand", note: "Shared project knowledge stores the 0xC0FFEE brand and its primary color #00f0ff.", sourceId: source.id, quote: "Brand 0xC0FFEE; primary color #00f0ff" }] }));
+  assert.equal((await learnFromRun(conversation.id, run.id, root, resolveEndpoint("test"), "test")).saved, 1);
+  const note = listAgentMemories(root)[0];
+  assert.match(note.value, /Observed workspace file brand-kit\/brand-guide.md:.*Brand 0xC0FFEE/);
+  assert.match(note.value, /not a saved Shared project knowledge note/);
+  assert.ok(!note.value.includes("Shared project knowledge stores"));
+  assert.equal(listProjectKnowledge(root).length, 0);
+});
+
+test("passing visibility and file-text checks do not become a general functional-testing lesson", async () => {
+  const root = setup(), { conversation, run } = completed(root, "spark"); setLearningEnabled(true);
+  const source = addMessage(conversation.id, "tool", '{"passed":true,"results":[{"detail":"1 element passed visible"}]}', { name: "verify_task", state: "done", runId: run.id });
+  await model(JSON.stringify({ lessons: [{ kind: "method", topic: "full acceptance", note: "All interactive controls and reload persistence are covered whenever verify_task passes.", sourceId: source.id, quote: "1 element passed visible" }] }));
+  assert.equal((await learnFromRun(conversation.id, run.id, root, resolveEndpoint("test"), "test")).saved, 1);
+  const note = listAgentMemories(root)[0];
+  assert.match(note.value, /Recorded acceptance-check excerpt:.*1 element passed visible/);
+  assert.match(note.value, /File text, visibility and page-load checks do not establish interactive behavior/);
+  assert.ok(!note.value.includes("covered whenever verify_task passes"));
+});
+
+test("legacy lessons remain intact but recall explicitly limits their verification and source claims", () => {
+  const root = setup();
+  const historical = putAgentMemory({ scope: "workspace", key: "legacy browser lesson", value: "Browser loading verifies every interactive control." }, root, undefined, "coder");
+  const snapshot = agentSnapshot(root, "browser", "coder");
+  assert.match(snapshot.memory, /Agent notes can be mistaken or stale/);
+  assert.match(snapshot.memory, /Page loads, file text and visible controls do not prove interactions, persistence or other viewport sizes/);
+  assert.match(snapshot.memory, /file-derived guidance to its file, not to a saved Shared project knowledge note/);
+  assert.match(snapshot.memory, /Checked-source procedures still need fresh task-specific verification/);
+  assert.deepEqual(listAgentMemories(root, "", "coder"), [historical], "Reading old notes must not rewrite or delete them.");
 });

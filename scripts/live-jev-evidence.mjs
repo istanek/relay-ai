@@ -95,7 +95,7 @@ try {
   assert.ok(route.coding, 'Real routing should offer a coding workflow');
   assert.equal(route.coding.orchestratorBotId, spark.id); assert.equal(route.coding.workerBotId, mia.id);
   proof.checks.routing = { coding: route.coding, attributed: Boolean(route.jevUsageBatch) };
-  const conversationId = (await api('/api/conversations', { title: 'Live Jev and browser evidence', bot_id: mia.id, codingTask: true,
+  const conversationId = (await api('/api/conversations', { title: 'Live Jev and browser evidence', bot_id: spark.id, codingTask: true,
     codingMode: 'automatic', codingWorkerBotId: mia.id, codingSourceBotId: spark.id, jevUsageBatch: route.jevUsageBatch })).conversation.id;
   phase = 'autonomous-coding';
   const run = await send(conversationId, brief, { codingTask: true, codingMode: 'automatic', jevUsageBatch: route.jevUsageBatch });
@@ -112,7 +112,7 @@ try {
   console.log('PASS actual Jev routing, real worker/coordinator, native animated WebGL verification.');
 
   phase = 'actual-ui-delivery';
-  await page.reload(); await selectBot(page, mia.name);
+  await page.reload(); await selectBot(page, spark.name);
   await page.locator(`[data-conversation-id="${conversationId}"] .sp-rail-item`).click();
   const website = page.getByRole('group', { name: 'Website', exact: true }).first(); await website.waitFor();
   assert.equal(await website.getByRole('button', { name: 'Open night-coffee.html in default app', exact: true }).isVisible(), true);

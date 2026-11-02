@@ -89,10 +89,10 @@ try {
   await api('/api/agent-settings', { ...settings.settings, revision: settings.revision, typeSafeEnabled: false, jevStartChecks: false,
     jevAnswerReview: false, jevAssistance: false, maxRounds: 0, maxTaskRequests: 40, maxRunSeconds: 240, contextTokens: 32768,
     maxOutputTokens: 3072, approvalMode: 'auto', reducerEndpoint: '', reducerModel: '' });
-  const conversationId = (await api('/api/conversations', { title: 'Live per-bot learning', bot_id: mia.id, codingTask: true,
+  const conversationId = (await api('/api/conversations', { title: 'Live per-bot learning', bot_id: spark.id, codingTask: true,
     codingMode: 'automatic', codingWorkerBotId: mia.id, codingSourceBotId: spark.id })).conversation.id;
   phase = 'coding-and-learning';
-  const run = await send(conversationId, mia.name, 'Create renderer.html using Mia for implementation and Spark for review. Read CONVENTIONS.md first and follow its durable project rules. Use its exact heading and accent color. No JavaScript, images, packages, commands or other output files. Set structured file_exists and file_contains acceptance checks for the heading and color. Mia should read the conventions, write the file and verify it. Spark must then read the saved HTML and verify_task. Remember: for this project I prefer accessible high-contrast controls and self-contained HTML pages. These conventions and the successful inspection/write/verification sequence should be reusable for later renderer pages.');
+  const run = await send(conversationId, spark.name, 'Create renderer.html using Mia for implementation and Spark for review. Read CONVENTIONS.md first and follow its durable project rules. Use its exact heading and accent color. No JavaScript, images, packages, commands or other output files. Set structured file_exists and file_contains acceptance checks for the heading and color. Mia should read the conventions, write the file and verify it. Spark must then read the saved HTML and verify_task. Remember: for this project I prefer accessible high-contrast controls and self-contained HTML pages. These conventions and the successful inspection/write/verification sequence should be reusable for later renderer pages.');
   assert.equal(run.status, 'completed', run.error);
   const learned = await memory(run.id); proof.checks.coding = { run, memory: learned, htmlSha256: hash(join(workspace, 'renderer.html')) };
   assert.ok(learned.activity.some(item => item.botId === spark.id && item.writes.length), 'Spark stores evidenced lessons');

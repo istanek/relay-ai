@@ -29,6 +29,7 @@ const { getBot, saveBot } = await import("../lib/bots.ts");
 const { delegateTasks } = await import("../lib/delegation.ts");
 const { WORKER_INSTRUCTION } = await import("../lib/workerPolicy.ts");
 const { saveUiPreferences } = await import("../lib/uiPreferences.ts");
+const { availableTools } = await import("../lib/tools.ts");
 const { POST: chat } = await import("../app/api/chat/route.ts");
 
 const original = { ...process.env }, cleanups = [];
@@ -75,7 +76,15 @@ async function scriptedConversation({ llama, env = {}, runs, between, ctx = 2621
     // the first short request the full output ceiling, so put their intentional pressure in explicit identity
     // instructions. This does not change the separate original 8/10 KiB user-input regressions or any assertions.
     const bot = getBot();
-    saveBot({ ...bot, instructions: bot.instructions + "\nFixture mandatory context: retain the current task and verify its result.".repeat(typeof pressureHead === "number" ? pressureHead : 24) });
+    const padding = "\nFixture mandatory context: retain the current task and verify its result.";
+    // The exact-limit case needs a controlled catalog+padding load, not a fixed number of sentences:
+    // the larger real catalog and source-scope reminders consumed the old fixture's response room even
+    // with HEAD's unchanged context planner. Keep the 16k window and all response-limit assertions unchanged.
+    const repetitions = pressureHead === "sub-1k"
+      ? Math.floor((20200 - Buffer.byteLength(JSON.stringify(availableTools(bot)))) / Buffer.byteLength(padding))
+      : typeof pressureHead === "number" ? pressureHead : 24;
+    assert.ok(repetitions > 0, "the fixture catalog must leave room for explicit context pressure");
+    saveBot({ ...bot, instructions: bot.instructions + padding.repeat(repetitions) });
   }
   conversationId = createConversation("Prefix stability").id;
   await send(conversationId, FIRST_REQUEST);
@@ -215,10 +224,10 @@ for (const [llama, steer, path] of [[true, true], [false, true], [true, false], 
 // in the first case: 1 is the first (its limit is in the run block), 10 the second run_command after one retry (a note),
 // 14 the final answer after two. In the second, the final answer's retry is left less than 1 KiB: there the labels and
 // limit lines of the block and notes use the context margin. Explicit fixture instructions keep that case below
-// 1 KiB after the tool descriptions were shortened; the precondition below guards the intended boundary.
+// 1 KiB, with padding calibrated to the actual catalog; the precondition below guards the intended boundary.
 for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_command", "final answer 4 KB"], false], [[12], ["final answer 4 KB"], true]])
   for (const [llama, path] of [[true], [false], [true, LONG_PATH], [false, LONG_PATH]]) test(`16k ${llama ? "llama.cpp" : "cloud"}, context rejections at ${reject.join(", ")}${deep(path)}: every retry states a limit no larger than max_tokens, and the run completes`, async () => {
-    const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, reject, path, pressureHead: small ? 16 : false });
+    const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, reject, path, pressureHead: small ? "sub-1k" : false });
     assert.deepEqual(statuses, ["completed", "completed"]);
     assertStatedLimits(captured);
     const rejected = captured.flatMap((entry, index) => entry.step === "rejected (context)" ? [[entry, captured[index + 1]]] : []);

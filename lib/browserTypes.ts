@@ -6,7 +6,7 @@
  * globalThis.__sparkChatBrowser before the server starts, and it is absent
  * under `npm run dev`, `app:dev` and in node tests.
  */
-export const BROWSER_ACTIONS = ["open", "snapshot", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
+export const BROWSER_ACTIONS = ["open", "snapshot", "viewport", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
 export type BrowserAction = typeof BROWSER_ACTIONS[number];
 
 /** Which approval rules a page falls under: a file inside the workspace, a loopback server, or anything else. */
@@ -33,6 +33,9 @@ export type BrowserRequest = {
   amount?: number;
   /** wait: milliseconds. */
   ms?: number;
+  /** viewport: CSS pixel dimensions of this private session; no device/touch emulation. */
+  width?: number;
+  height?: number;
   /** open, snapshot: keep only elements and text lines containing this, before the caps apply. */
   filter?: string;
   /** click, type, press: resolve and describe the target without acting (the typing checks); main's refusals come back as error, as when acting. */

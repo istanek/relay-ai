@@ -100,7 +100,7 @@ const PAGE = "https://shop.example.com/products/42";
 const kind = (input) => classifyAction({ pageUrl: PAGE, ...input }).class;
 
 test("classifyAction: reads, input, interaction, submission, credentials and blocked actions", () => {
-  for (const action of ["open", "snapshot", "scroll", "wait", "screenshot", "back", "close"]) assert.equal(kind({ action }), "read", action);
+  for (const action of ["open", "snapshot", "viewport", "scroll", "wait", "screenshot", "back", "close"]) assert.equal(kind({ action }), "read", action);
   const cases = [
     [{ action: "click", element: { ref: "e3", tag: "a", role: "link", name: "Pricing", href: "https://shop.example.com/pricing" } }, "read"],
     [{ action: "click", element: { ref: "e3", tag: "a", role: "link", name: "Plans", href: "https://shop.example.com/pricing#plans" } }, "read"],

@@ -45,7 +45,7 @@ async function until(check, label, timeout = 15000) {
   const deadline = Date.now() + timeout;
   for (;;) { const value = await check(); if (value) return value; if (Date.now() >= deadline) throw new Error(`Timed out: ${label}`); await wait(50); }
 }
-const dialog = () => page.getByRole("dialog", { name: "Confirm task transfer", exact: true });
+const dialog = () => page.getByRole("dialog", { name: /^Confirm (?:task transfer|coding team)$/ });
 const textbox = () => page.getByRole("textbox", { name: "Message", exact: true });
 const sendButton = () => page.getByRole("button", { name: "Send message", exact: true });
 const activeBot = bot => page.getByRole("button", { name: `Choose bot: ${bot.name}`, exact: true });
@@ -195,30 +195,45 @@ try {
 
   await fresh(spark); proposal = "coding";
   const codingStay = await propose("Make a counter application."); await showModels(spark, mia, spark);
-  await dialog().getByRole("button", { name: "Stay with Spark", exact: true }).click();
+  await dialog().getByRole("button", { name: "Continue with Spark only", exact: true }).click();
   request = await finished(3); assertSubmission(request, spark, codingStay.ticket, codingStay.prompt);
   assert.equal(request.keepCurrentBot, true); assert.equal(request.codingTask, undefined); assert.equal(created.at(-1).codingTask, undefined);
   proof.codingStay = { noDelegation: true, selectedModelPreserved: true };
 
+  await fresh(spark);
+  const sparkTeam = await propose("Build a calculator with Mia and review it.");
+  assert.match(await dialog().innerText(), /The chat stays with Spark/);
+  await dialog().getByRole("button", { name: "Use coding team", exact: true }).click();
+  request = await finished(4); assertSubmission(request, spark, sparkTeam.ticket, sparkTeam.prompt);
+  assert.equal(created.at(-1).bot_id, spark.id); assert.equal(created.at(-1).codingWorkerBotId, mia.id);
+  assert.equal(await activeBot(spark).isVisible(), true);
+  const sparkChat = request.conversationId;
+  await page.reload(); await textbox().waitFor();
+  await page.getByRole("navigation", { name: "Chats", exact: true }).locator(`[data-conversation-id="${sparkChat}"] .sp-rail-item`).click();
+  await until(async () => (await activeBot(spark).isVisible()) && await page.getByText("Fixture answer 4.", { exact: true }).isVisible(), "Spark-owned task reopens under Spark");
+  assert.equal(snapshots.get(sparkChat).conversation.bot_id, spark.id);
+  await capture("spark-owned-coding-chat.png");
+  proof.sparkOwnedCoding = { sidebarOwner: spark.id, worker: mia.id, remainsSelected: true, restoredAfterReload: true };
+
   await fresh(einstein);
   const coding = await propose("Build an offline counter application.", true); await showModels(einstein, mia, spark);
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; }); await capture("coding-team-dark.png");
-  await dialog().getByRole("button", { name: "Transfer to Mia", exact: true }).click();
-  request = await finished(4); assertSubmission(request, spark, coding.ticket, coding.prompt, true);
+  await dialog().getByRole("button", { name: "Use coding team", exact: true }).click();
+  request = await finished(5); assertSubmission(request, spark, coding.ticket, coding.prompt, true);
   assert.equal(request.codingTask, true); assert.equal(request.codingMode, "automatic");
-  assert.equal(created.at(-1).bot_id, mia.id); assert.equal(created.at(-1).codingWorkerBotId, mia.id); assert.equal(created.at(-1).codingTask, true);
-  assert.equal(await activeBot(mia).isVisible(), true);
+  assert.equal(created.at(-1).bot_id, einstein.id); assert.equal(created.at(-1).codingWorkerBotId, mia.id); assert.equal(created.at(-1).codingTask, true);
+  assert.equal(await activeBot(einstein).isVisible(), true);
   const codingChat = request.conversationId, countBeforeFollowUp = created.length;
   await textbox().fill("Also add a Reset button."); await sendButton().click();
-  request = await finished(5);
+  request = await finished(6);
   assert.equal(request.conversationId, codingChat); assert.equal(request.codingTask, true); assert.equal(created.length, countBeforeFollowUp);
   assert.equal(await dialog().count(), 0, "An already accepted identical coding team does not prompt again.");
-  proof.coding = { workerHostedChat: true, orchestratorModel: true, reviewerModelVisible: true, sameTeamContinuesWithoutPrompt: true };
+  proof.coding = { sourceOwnedChat: true, orchestratorModel: true, reviewerModelVisible: true, sameTeamContinuesWithoutPrompt: true };
 
   await fresh(mia);
   const sameWorkerPrompt = "Create another application from this ordinary Mia chat.", sameWorkerCreated = created.length;
   await textbox().fill(sameWorkerPrompt); await sendButton().click();
-  request = await finished(6); assertSubmission(request, spark, suggestions.at(-1).ticket, sameWorkerPrompt);
+  request = await finished(7); assertSubmission(request, spark, suggestions.at(-1).ticket, sameWorkerPrompt);
   assert.equal(await dialog().count(), 0, "An appropriate bot already selected by the user does not require a transfer dialog.");
   assert.equal(request.codingTask, true); assert.equal(request.codingMode, "automatic");
   assert.equal(created.length, sameWorkerCreated + 1); assert.equal(created.at(-1).bot_id, mia.id);
@@ -252,7 +267,7 @@ try {
   proof.navigation = { staleSuggestionCannotMoveOrSubmit: true, newDraftPreserved: true, modelPickerDisabledDuringRouting: true };
 
   proposal = "none";
-  await sendButton().click(); request = await finished(7);
+  await sendButton().click(); request = await finished(8);
   assert.equal(request.model, spark.model); assert.equal(request.codingTask, undefined);
   proof.stayDecision = { noConfirmationRequired: true };
   assert.deepEqual(errors, []); assert.deepEqual(providerErrors, []);

@@ -1,6 +1,6 @@
 import { getRun } from "@/lib/db";
 import { workspaceRoot } from "@/lib/workspace";
-import { openableArtifactPath, readImageArtifact } from "@/lib/artifacts";
+import { openableArtifactPath, readImageArtifact, readPdfArtifact } from "@/lib/artifacts";
 import { sameOriginJson } from "@/lib/http";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -16,7 +16,15 @@ function rootFor(runId: string | null, expected: string | null) {
 export async function GET(request: Request) {
   try {
     const q = new URL(request.url).searchParams;
-    const image = readImageArtifact(q.get("file") || "", rootFor(q.get("runId"), q.get("root")));
+    const file = q.get("file") || "", root = rootFor(q.get("runId"), q.get("root"));
+    if (/\.pdf$/i.test(file)) {
+      const pdf = readPdfArtifact(file, root);
+      if (q.has("sha256") && q.get("sha256") !== pdf.sha256) throw new Error("This PDF changed since it was reviewed. Reopen it from Workspace before downloading it.");
+      if (q.get("info") === "1") return Response.json({ name: pdf.name, bytes: pdf.bytes.length, sha256: pdf.sha256 }, { headers: { "cache-control": "no-store" } });
+      const filename = encodeURIComponent(pdf.name).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+      return new Response(new Uint8Array(pdf.bytes), { headers: { "content-type": pdf.mime, "content-disposition": `attachment; filename="document.pdf"; filename*=UTF-8''${filename}`, "content-length": String(pdf.bytes.length), "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'", "x-artifact-sha256": pdf.sha256 } });
+    }
+    const image = readImageArtifact(file, root);
     return new Response(new Uint8Array(image.bytes), { headers: { "content-type": image.mime, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'", "x-artifact-sha256": image.sha256 } });
   } catch (error) { return Response.json({ error: (error as Error).message }, { status: 400 }); }
 }

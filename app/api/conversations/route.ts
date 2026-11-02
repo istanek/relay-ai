@@ -55,8 +55,9 @@ export async function POST(request: Request) {
     if (codingInput) {
       if (typeof codingInput.botId !== "string" || !codingInput.botId || codingInput.botId.length > 100) throw new Error("Choose the source bot for this coding task.");
       if (body.routingSourceConversationId !== undefined) throw new Error("Use one conversation routing method.");
-      const config = body.codingMode === "automatic" ? automaticCodingConfig(codingInput, body.codingWorkerBotId) : assertCodingRoute(codingInput, body.codingMode === "auto");
-      if (botId !== config.workerBotId) throw new Error("Open coding tasks in the selected worker's chat.");
+      if (body.codingMode === "automatic") automaticCodingConfig(codingInput, body.codingWorkerBotId);
+      else assertCodingRoute(codingInput, body.codingMode === "auto");
+      if (botId !== codingInput.botId) throw new Error("Keep this coding chat with the bot the user addressed. The selected worker joins the task.");
     } else if (body?.codingSourceConversationId !== undefined || body?.codingSourceBotId !== undefined) throw new Error("Coding provenance requires a coding task.");
     if (body?.routingSourceConversationId !== undefined) assertBotRoutingTransfer({ sourceConversationId: body.routingSourceConversationId, targetBotId: botId });
 

@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReviewFile } from "./CodeReview";
+import { isPdf, PdfPreview } from "./ArtifactPreview";
 
 type Weight = { bytes: number; files: number; entries: Record<string, number>; largest: { path: string; bytes: number }[]; limited: boolean };
 type Tree = { root: string; entries: { path: string; kind: "file" | "folder"; bytes: number }[]; weight: Weight | null; limited: boolean; commands: { id: string; output: string }[] };
@@ -33,7 +34,7 @@ export default function WorkspaceBrowser({ runId, onClose, onChangeFolder, onRev
     return () => { controller.abort(); clearInterval(timer); };
   }, [path, runId, revision]);
   useEffect(() => {
-    setFile(null); if (!selected) return;
+    setFile(null); if (!selected || isPdf(selected)) { setError(""); return; }
     const controller = new AbortController();
     const query = new URLSearchParams({ file: selected, line: String(line), ...(runId ? { runId } : {}) });
     fetch(`/api/workspace?${query}`, { signal: controller.signal }).then(async response => {
@@ -42,6 +43,7 @@ export default function WorkspaceBrowser({ runId, onClose, onChangeFolder, onRev
     }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
     return () => controller.abort();
   }, [selected, line, runId, revision]);
+  const pdfTarget = useMemo<ReviewFile | null>(() => selected && isPdf(selected) && tree?.root ? { kind: "file", path: selected, root: tree.root, runId } : null, [selected, tree?.root, runId]);
   const parent = () => { const parts = path.replaceAll("\\", "/").split("/"); parts.pop(); setPath(parts.join("/") || "."); };
   // Removing files is the user's own business, in their own file manager; this just gets them there.
   const reveal = async () => {
@@ -82,7 +84,7 @@ export default function WorkspaceBrowser({ runId, onClose, onChangeFolder, onRev
         {tree?.entries.length === 0 && <p>This folder is empty.</p>}
         {tree?.limited && <p>Showing the first 500 entries.</p>}
       </div>
-      <div className="sp-file-preview">{file ? <><div className="sp-file-preview-heading"><strong>{file.path}</strong>{onReviewFile && <button type="button" onClick={() => onReviewFile({ kind: "file", path: file.path, root: file.root, runId })}>Open in review</button>}</div><pre tabIndex={0}><code>{file.content}</code></pre>{file.truncated && <div className="sp-file-pages">
+      <div className="sp-file-preview">{pdfTarget ? <><div className="sp-file-preview-heading"><strong>{pdfTarget.path}</strong>{onReviewFile && <button type="button" onClick={() => onReviewFile(pdfTarget)}>Open preview</button>}</div><PdfPreview key={`${pdfTarget.root}:${pdfTarget.path}:${revision}`} target={pdfTarget} /></> : file ? <><div className="sp-file-preview-heading"><strong>{file.path}</strong>{onReviewFile && <button type="button" onClick={() => onReviewFile({ kind: "file", path: file.path, root: file.root, runId })}>Open in review</button>}</div><pre tabIndex={0}><code>{file.content}</code></pre>{file.truncated && <div className="sp-file-pages">
         <button type="button" disabled={line === 1} onClick={() => setLine(Math.max(1, line - 1000))}>Previous lines</button>
         <span>Lines {file.startLine}–{Math.min(file.totalLines, file.startLine + 999)} of {file.totalLines}</span>
         <button type="button" disabled={line + 1000 > file.totalLines} onClick={() => setLine(line + 1000)}>Next lines</button>

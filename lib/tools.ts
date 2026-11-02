@@ -813,7 +813,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       const query = String(args.query ?? "").toLowerCase();
       const allRows = listMessages(context.conversationId).map(row => ({ ...row, content: botToolText(row.name, row.content) }));
       const attachments = listAttachments(allRows.filter(row => row.role === "user").map(row => row.id));
-      const rows = allRows.filter(row => !query || row.content.toLowerCase().includes(query) || attachments.some(file => file.message_id === row.id && `${file.name}\n${file.text}`.toLowerCase().includes(query)));
+      const rows = allRows.filter(row => !query || row.id.toLowerCase() === query || row.content.toLowerCase().includes(query) || attachments.some(file => file.message_id === row.id && `${file.name}\n${file.text}`.toLowerCase().includes(query)));
       const text = rows.map(row => `[${row.id}] ${row.role}${row.name ? ` (${row.name})` : ""}: ${row.content}${attachments.filter(file => file.message_id === row.id).map(file => `\n[attachment ${file.name}] ${file.kind === "document" ? file.text : "[image]"}`).join("")}`).join("\n\n");
       const size = 4000;
       const pages = Math.max(1, Math.ceil(text.length / size));

@@ -1,5 +1,14 @@
 # Technical handoff: Relay AI
 
+## Run evidence, ownership and PDF delivery — 2 November 2026
+
+The next local preview is `.release/relay-evidence-preview-v3`, build
+`KSohpKKCUO-BGbSI1jlYb`. Read
+[the changes and actual validation boundaries](RUN-EVIDENCE-AND-PDF-2026-11-02.md).
+New coding chats stay with the addressed bot; compaction keeps bounded source
+provenance; diagnostic exports include worker/final/memory evidence; PDF links
+download instead of opening a code editor. No installer was produced.
+
 ## Shared project knowledge — 2 November 2026
 
 The persistent-learning source update now includes explicitly shared project

@@ -33,7 +33,7 @@ async function setup() {
   return { temp, provider };
 }
 async function createRouted(mode = "auto") {
-  const response = await createChat(req("conversations", { bot_id: "coder", codingTask: true, codingMode: mode, codingSourceBotId: "artist" }));
+  const response = await createChat(req("conversations", { bot_id: "artist", codingTask: true, codingMode: mode, codingSourceBotId: "artist" }));
   assert.equal(response.status, 200, await response.clone().text());
   return (await response.json()).conversation;
 }
@@ -54,10 +54,10 @@ test("disabling automatic routing before creation refuses the stale automatic ch
   const { provider } = await setup();
   saveCodingOrchestrationConfig({ ...pair, autoRouting: false });
   const before = listConversations().length;
-  const rejected = await createChat(req("conversations", { bot_id: "coder", codingTask: true, codingMode: "auto", codingSourceBotId: "artist" }));
+  const rejected = await createChat(req("conversations", { bot_id: "artist", codingTask: true, codingMode: "auto", codingSourceBotId: "artist" }));
   assert.equal(rejected.status, 400); assert.match((await rejected.json()).error, /automatic.*disabled/i);
   assert.equal(listConversations().length, before);
-  const manual = await createRouted("manual"); assert.equal(manual.bot_id, "coder");
+  const manual = await createRouted("manual"); assert.equal(manual.bot_id, "artist");
   assert.equal(provider.requests.length, 0);
 });
 

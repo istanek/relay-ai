@@ -133,6 +133,7 @@ test("procedures require genuine matching check records; revisions, bot scope an
   const checked = saveLearnedProcedure({ ...procedure(source), title: "Verified local renderer" }, root, "spark", t.run.id);
   assert.equal(checked.status, "checked");
   assert.match(readLearnedProcedure(checked.id, root, "spark").content, /fresh verification/);
+  assert.match(readLearnedProcedure(checked.id, root, "spark").content, /checks establish only their listed assertions/);
   assert.throws(() => readLearnedProcedure(checked.id, root, "coder"), /No applicable/);
   const archived = reviseLearnedProcedure(checked.id, root, "spark", 1, "archive");
   assert.equal(archived.revision, 2); assert.throws(() => readLearnedProcedure(checked.id, root, "spark"), /No applicable/);

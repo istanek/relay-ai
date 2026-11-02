@@ -108,7 +108,7 @@ try {
   console.log('PASS actual PowerShell, queued UI message, real network loss/reload, Stop and explicit resubmission.');
 
   phase = 'genuine-worker-and-artifact';
-  conversationId = (await api('/api/conversations', { title: 'Architecture website proof', bot_id: mia.id, codingTask: true,
+  conversationId = (await api('/api/conversations', { title: 'Architecture website proof', bot_id: 'spark', codingTask: true,
     codingMode: 'automatic', codingWorkerBotId: mia.id, codingSourceBotId: 'spark' })).conversation.id;
   await openChat(conversationId);
   const commandId = randomUUID();

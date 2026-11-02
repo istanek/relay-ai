@@ -119,6 +119,28 @@ test("coding workers can open and interact through the browser bridge, while bot
   assert.equal(browser.calls.length, before);
 });
 
+test("viewport requires bounded dimensions and forwards a same-session resize with a full fresh snapshot", async () => {
+  const page = { viewport: { width: 360, height: 800 }, scroll: { x: 0, y: 0, width: 360, height: 1400 },
+    elements: [el("e91", "button", "Add")], total: 1, text: "Mobile layout", textTruncated: false, moduleScripts: 0 };
+  const { root, browser, browse } = setup({ pages: formPages(), intercept: (request, _session, answer) =>
+    request.action === "viewport" ? answer({ page }) : undefined });
+  writeFileSync(join(root, "form.html"), "<p>form</p>");
+  for (const args of [{}, { width: 360 }, { width: 239, height: 800 }, { width: 2561, height: 800 },
+    { width: 360, height: 1601 }, { width: 360, height: 239 }, { width: 360.5, height: 800 }]) {
+    await assert.rejects(browse({ action: "viewport", ...args }), /width|height|integer/);
+  }
+  assert.equal(browser.calls.length, 0, "invalid dimensions never reach the bridge");
+  await browse({ action: "open", url: "form.html" });
+  const resized = (await browse({ action: "viewport", width: 360, height: 800 })).result;
+  assert.deepEqual(resized.viewport, { width: 360, height: 800 });
+  assert.match(resized.page, /^viewport 360x800/);
+  assert.match(resized.page, /\[e91\] button: Add/);
+  assert.match(resized.responsiveCheck, /does not emulate a mobile device/);
+  assert.equal(resized.errorCount, 1, "same-page resize keeps earlier runtime errors visible");
+  assert.equal(browser.calls.at(-1).session, browser.calls[0].session);
+  assert.equal(browser.calls.at(-1).allowRequests, undefined, "resize never grants permission to page-initiated writes");
+});
+
 test("targets outside the workspace, other schemes, credentials, the app and model servers never reach the bridge", async () => {
   const { root, browser, browse } = setup();
   const outside = tempWorkspace(); cleanups.push(() => outside.cleanup());
@@ -192,7 +214,7 @@ test("each action names what it is missing, and the schema's bounds use the shar
     [{ action: "press" }, /browser press needs key/], [{ action: "press", key: "Hyper+Q" }, /browser key: Unknown modifier Hyper/], [{ action: "type", ref: "e1", text: "x", key: "Bogus" }, /browser key: Unknown key Bogus/],
     [{ action: "wait" }, /browser wait needs text or ms/], [{ action: "wait", text: "" }, /browser wait needs text or ms/], [{ action: "snapshot", text: "x".repeat(201) }, /at most 200 characters/],
     [{ action: "wait", ms: 50 }, /browser\.ms must be an integer from 100 to 10000; received 50\./], [{ action: "scroll", amount: 30000 }, /browser\.amount must be an integer from -20000 to 20000; received 30000\./],
-    [{ action: "fly" }, /browser\.action must be one of open, snapshot, click, type, press, scroll, wait, screenshot, back, close; received "fly"\./],
+    [{ action: "fly" }, /browser\.action must be one of open, snapshot, viewport, click, type, press, scroll, wait, screenshot, back, close; received "fly"\./],
     [{ action: "open", url: "a.html", selector: "#x" }, /browser\.selector is unknown/],
   ];
   for (const [args, message] of cases) await assert.rejects(browse(args), message, json(args));
@@ -577,9 +599,9 @@ test("the stage label, icon and the Browser tool group", async () => {
   assert.deepEqual(TOOL_GROUPS.find(group => group.id === "browser").tools, ["browser"]);
   assert.deepEqual(toolsInGroups(["browser"]), ["browser"]);
   assert.ok(!toolsInGroups(["research"]).includes("browser"));
-  // The catalog entry is the spec's single tool of about 1.4 KB, with no boolean the validator could not check.
+  // One compact entry, including responsive viewport control, with no boolean the validator could not check.
   const definition = tools.find(tool => tool.function.name === "browser");
-  assert.ok(Buffer.byteLength(json(definition)) < 1500, `${Buffer.byteLength(json(definition))} bytes`);
+  assert.ok(Buffer.byteLength(json(definition)) < 1800, `${Buffer.byteLength(json(definition))} bytes`);
   assert.ok(Object.values(definition.function.parameters.properties).every(schema => ["string", "integer"].includes(schema.type)));
   assert.equal(tools.findIndex(tool => tool.function.name === "browser"), tools.findIndex(tool => tool.function.name === "fetch_page") + 1, "right after fetch_page");
 });

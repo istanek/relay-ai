@@ -35,7 +35,7 @@ import { ACTIVE_IN_ROOT, CLIPBOARD_REFUSAL, DEEP_ACTIVE, DESCRIBE_ELEMENT, NO_NA
  * nothing more.
  */
 
-const ACTIONS = new Set(["open", "snapshot", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close", "decide"]);
+const ACTIONS = new Set(["open", "snapshot", "viewport", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close", "decide"]);
 const MAX_SESSIONS = 3, IDLE_CLOSE_MS = 10 * 60 * 1000, IDLE_FRAME_MS = 2000;
 const OPEN_MS = 20_000, ACTION_MS = 10_000, CEILING_MS = 30_000;
 const CONSOLE_RING = 100, REQUEST_RING = 30, WORLD = 1001;
@@ -122,6 +122,8 @@ function validate(request) {
   text("key", 40, request.action === "press"); text("filter", 200); text("expect", 64);
   if (request.action === "wait" && request.text === undefined && request.ms === undefined) throw new TypeError("browser wait needs text or ms.");
   integer("amount", -20000, 20000); integer("ms", 100, 10000); integer("timeoutMs", 1000, CEILING_MS);
+  integer("width", 240, 2560); integer("height", 240, 1600);
+  if (request.action === "viewport" && (request.width === undefined || request.height === undefined)) throw new TypeError("browser viewport needs width and height in CSS pixels.");
   if (request.phase !== undefined && request.phase !== "inspect") throw new TypeError("browser phase can only be inspect.");
   if (request.blockedOrigins !== undefined && (!Array.isArray(request.blockedOrigins) || request.blockedOrigins.length > 50 || request.blockedOrigins.some(value => typeof value !== "string" || value.length > 300))) {
     throw new TypeError("browser blockedOrigins must be a list of origins.");
@@ -155,6 +157,7 @@ class BrowserSession {
     this.blockedOrigins = [];
     this.console = []; this.failed = []; this.blocked = []; this.seq = 0; this.notes = [];
     this.refNext = 1;
+    this.viewport = { ...VIEWPORT };
     // { url } our own open or back is loading: the page's private-network rule does not apply to it. An object, so
     // an open left behind by an abort never clears the one that came after it.
     this.expected = null;
@@ -895,6 +898,7 @@ class BrowserSession {
     switch (request.action) {
       case "open": return this.open(request);
       case "snapshot": return this.snapshot(request, { canvases: true });
+      case "viewport": return this.resizeViewport(request, stop);
       case "click": return this.click(request, stop);
       case "type": return this.type(request, stop);
       case "press": return this.press(request, stop);
@@ -1048,6 +1052,30 @@ class BrowserSession {
     return this.afterInput(before, watch, {}, gesture, acting);
   }
 
+  /** Resize only this offscreen session. No user gesture: resize handlers do not gain permission to send writes. */
+  async resizeViewport(request, stop) {
+    stop?.throwIfAborted();
+    await this.isolated("invalidateRefs");
+    stop?.throwIfAborted();
+    const size = { width: request.width, height: request.height };
+    this.window.setContentSize(size.width, size.height);
+    // Explicit CSS dimensions avoid OS display-scale rounding (e.g. 1280 becoming 1281 on Windows).
+    // Desktop mode changes layout dimensions only: no mobile user agent, touch or account state.
+    await this.contents.debugger.sendCommand("Emulation.setDeviceMetricsOverride", {
+      width: size.width, height: size.height, deviceScaleFactor: 1, mobile: false,
+    });
+    this.viewport = size;
+    this.contents.invalidate();
+    const deadline = Date.now() + 1500;
+    for (;;) {
+      await abortable(delay(32), stop);
+      stop?.throwIfAborted();
+      const result = await this.snapshot({});
+      if (result.page.viewport.width === size.width && result.page.viewport.height === size.height) return result;
+      if (Date.now() >= deadline) return { ...result, error: `Requested viewport ${size.width}x${size.height}, but Chromium reports ${result.page.viewport.width}x${result.page.viewport.height}.` };
+    }
+  }
+
   async snapshot(request, { canvases = false, navigated = false } = {}) {
     const args = { filter: request.filter ?? "", maxElements: 200, maxText: 20000 };
     let page;
@@ -1173,7 +1201,7 @@ class BrowserSession {
     // Playwright attaches DevTools to every page, scrolled 800 of 1200 in 3 of its last 6 runs; a bridge probe under
     // Playwright in 1 of 58 tries, never without it).
     if (!request.ref) {
-      const amount = request.amount ?? VIEWPORT.height, steps = Math.max(1, Math.ceil(Math.abs(amount) / 600)), x = VIEWPORT.width / 2, y = VIEWPORT.height / 2;
+      const amount = request.amount ?? this.viewport.height, steps = Math.max(1, Math.ceil(Math.abs(amount) / 600)), x = this.viewport.width / 2, y = this.viewport.height / 2;
       for (let index = 0; index < steps; index++) {
         const mark = index < steps - 1 ? await this.scrollMark(x, y) : undefined;
         stop?.throwIfAborted();

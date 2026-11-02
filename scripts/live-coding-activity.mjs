@@ -131,9 +131,9 @@ try {
   await api('/api/agent-settings', { ...settings.settings, revision: settings.revision, typeSafeEnabled: false,
     jevStartChecks: false, jevAnswerReview: false, jevAssistance: false, maxRounds: 0, maxTaskRequests: 40, maxRunSeconds: 240,
     contextTokens: 32768, maxOutputTokens: 3072, approvalMode: 'auto', reducerEndpoint: '', reducerModel: '' });
-  conversationId = (await api('/api/conversations', { title: 'Live coding team activity', bot_id: mia.id, codingTask: true,
+  conversationId = (await api('/api/conversations', { title: 'Live coding team activity', bot_id: spark.id, codingTask: true,
     codingMode: 'automatic', codingWorkerBotId: mia.id, codingSourceBotId: spark.id })).conversation.id;
-  await page.reload(); await selectBot(page, mia.name);
+  await page.reload(); await selectBot(page, spark.name);
   await page.locator(`[data-conversation-id="${conversationId}"] .sp-rail-item`).click();
   await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor();
   const prompt = 'Build one tiny self-contained HTML file activity-check.html. Use Mia for implementation and Spark for review. It must have the heading "Team activity check", the paragraph "Ready for review", and simple inline CSS. No JavaScript, images, WebGL, external resources, packages, commands, or other files. First save structured file_exists and file_contains checks for those exact texts. Have Mia implement the file; Spark must then read the actual current file itself and run verify_task before delivering the result.';

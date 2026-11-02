@@ -64,9 +64,19 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   without a run. A session is created by the first `open` and holds one page (no
   tabs). At most 3 sessions live; opening a fourth closes the least recently
   used one. Actions on one session run one at a time.
-- **Window.** An offscreen (OSR) window of 1280×800 CSS pixels: sandboxed,
+- **Window.** An offscreen (OSR) window, initially about 1280×800 CSS pixels: sandboxed,
   context-isolated, no Node, web security on, dialogs disabled, audio muted,
   spellcheck off. It never takes focus on navigation.
+- **Responsive checks.** After opening a page, `browser {"action":"viewport",
+  "width":360,"height":800}` sets exact CSS dimensions for that private session
+  and returns a fresh snapshot. Width is bounded to 240–2560 and height to
+  240–1600; it preserves the page, URL and session storage across resize and
+  reload. Old element refs are invalidated. Use fresh refs to exercise controls,
+  take a screenshot, and restore a desktop width afterwards. This tests CSS
+  layout, not a mobile device, touch input or mobile browser engine. Resizing
+  never changes the user's screen or Chrome, and does not authorize external
+  writes from resize handlers. `scripts/check-browser-viewport.mjs` verifies
+  this in real isolated Electron, optionally against a copy of a recorded page.
 - **Session storage.** Each session has its own in-memory partition
   (`spark-browser-<uuid>`, no cache). It holds no cookies, sign-ins or app
   session token, and it is cleared when the session closes. The user agent is

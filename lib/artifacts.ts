@@ -1,9 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, extname } from "node:path";
+import { basename, dirname, extname } from "node:path";
 import { displayPath, resolveInside } from "./workspace";
 
 export const MAX_IMAGE_BYTES = 24 * 1024 * 1024;
+export const MAX_PDF_BYTES = 64 * 1024 * 1024;
+export function readPdfArtifact(path: string, root: string) {
+  const file = resolveInside(path, root), stat = statSync(file);
+  if (extname(file).toLowerCase() !== ".pdf" || !stat.isFile() || stat.size > MAX_PDF_BYTES) throw new Error("Expected a PDF document no larger than 64 MiB in this workspace.");
+  const bytes = readFileSync(file);
+  if (!/^%PDF-(?:1\.[0-7]|2\.0)(?:\r|\n)/.test(bytes.subarray(0, 10).toString("ascii"))) throw new Error("This file does not have a valid PDF header.");
+  return { bytes, mime: "application/pdf", name: basename(file), sha256: createHash("sha256").update(bytes).digest("hex") };
+}
 export function imageType(bytes: Buffer): { mime: string; extension: string } {
   if (bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return { mime: "image/png", extension: "png" };
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return { mime: "image/jpeg", extension: "jpg" };
@@ -53,10 +61,11 @@ export function saveBrowserScreenshot(bytes: Buffer, root: string) {
   throw new Error("Could not find a free name for the screenshot in screenshots/.");
 }
 
-/** What the app will hand to the desktop to open: a page in the browser, a picture in the viewer, and nothing else. */
-const OPENABLE = [".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".gif"];
+/** Only known document types may be handed to the desktop's default application. */
+const OPENABLE = [".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf"];
 export function openableArtifactPath(path: string, root: string) {
   const target = resolveInside(path, root);
-  if (!OPENABLE.includes(extname(target).toLowerCase()) || !statSync(target).isFile()) throw new Error("Only HTML pages and pictures in this workspace can be opened outside the app.");
+  if (!OPENABLE.includes(extname(target).toLowerCase()) || !statSync(target).isFile()) throw new Error("Only HTML pages, pictures and PDF documents in this workspace can be opened outside the app.");
+  if (extname(target).toLowerCase() === ".pdf") readPdfArtifact(path, root);
   return target;
 }

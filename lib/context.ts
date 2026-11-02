@@ -22,6 +22,7 @@ import { COMPACT_HIGH, COMPACT_LOW, compactionBudget, plannedOutputReserve } fro
 import { echoedTurns, reasoningEcho, stepHorizon, type ReasoningEcho } from "./reasoningEcho";
 import { log } from "./log";
 import { DEFERRED_HEAD_MEMORY, projectedMemoryLimit, saveMemoryProjection } from "./promptHead";
+import { runEvidenceInstruction } from "./runEvidenceContext";
 
 /** Explicitly an estimate: tokenizers and vision encoders differ by provider. */
 export function estimateTokens(messages: Message[]): number {
@@ -647,6 +648,14 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
   const cap = Math.min(hard, plan.before, roomy ? plan.goal : fresh.length ? Math.max(bare, Math.floor((bare + plan.budget) / 2)) : hard);
   const fits = (text: string, taskText: string) => estimateTokens(plan.wire(selected, compactedMessage(text, taskText))) <= cap;
   if (omittedKeys.size && !fits("", task)) task = "";
+  // Reconstruct provenance only when omitting history. Persist it with the compaction snapshot so
+  // following rounds append normally; a dynamic system reminder would invalidate llama's KV prefix.
+  // It uses the existing optional memory budget and never displaces the actual request/tool result.
+  if (fresh.length) {
+    const recorded = runEvidenceInstruction(conversationId, cfg.runContext?.runId);
+    const withEvidence = [task, recorded].filter(Boolean).join("\n\n");
+    if (recorded && fits("", withEvidence)) task = withEvidence;
+  }
   if (fresh.length && cap - (task ? estimateTokens(plan.wire(selected, compactedMessage("", task))) : bare) < MIN_MEMORY_TOKENS) { memory = ""; source = "none"; }
   else if (fresh.length) {
     const evidence = fresh.map(unit => {

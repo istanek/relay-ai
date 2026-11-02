@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import hljs from "highlight.js/lib/common";
-import { isMarkdown, isImage, OpenFileButton, MarkdownPreview, ImagePreview } from "./ArtifactPreview";
+import { isMarkdown, isImage, isPdf, OpenFileButton, MarkdownPreview, ImagePreview, PdfPreview } from "./ArtifactPreview";
 import CodeEditor from "./CodeEditor";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import BrowserView from "./BrowserView";
@@ -133,11 +133,11 @@ function CodeReviewPanel({ target, onClose, onEditLockChange, notice, embedded }
   return <aside className="sp-code-review" aria-label="Code review" onKeyDown={event => {
     if (event.key === "Escape") { event.stopPropagation(); onClose(); }
   }}>
-    <header className="sp-review-header"><div><span>{target.kind === "file" && (isMarkdown(target.path) || isImage(target.path)) ? "File preview" : "Code review"}</span><h2>{title}</h2></div>
+    <header className="sp-review-header"><div><span>{target.kind === "file" && (isMarkdown(target.path) || isImage(target.path) || isPdf(target.path)) ? "File preview" : "Code review"}</span><h2>{title}</h2></div>
       {!embedded && <button ref={close} type="button" onClick={onClose} aria-label="Close code review">&times;</button>}
     </header>
     {notice && <p className="sp-review-notice" role="status">{notice}</p>}
-    {target.kind === "draft" ? <><div className="sp-review-toolbar"><span>{target.phase === "not-saved" ? "Generation stopped · Not saved" : target.operation === "edit" ? "Generating a replacement · Not saved yet" : "Generating code · Not saved yet"}</span></div><CodeContent content={target.content} language={fileLanguage(target.path)} follow /><footer className="sp-review-footer">{target.content.split("\n").length} lines · Editing becomes available after the file is written</footer></> : target.kind === "file" && isImage(target.path) ? <ImagePreview key={`${target.root}:${target.path}`} target={target} /> : target.kind === "file" ? <FileReview key={`${target.runId || target.root}:${target.path}:${target.changeId || ""}:${target.view || ""}`} target={target} onEditLockChange={onEditLockChange} /> : <>
+    {target.kind === "draft" ? <><div className="sp-review-toolbar"><span>{target.phase === "not-saved" ? "Generation stopped · Not saved" : target.operation === "edit" ? "Generating a replacement · Not saved yet" : "Generating code · Not saved yet"}</span></div><CodeContent content={target.content} language={fileLanguage(target.path)} follow /><footer className="sp-review-footer">{target.content.split("\n").length} lines · Editing becomes available after the file is written</footer></> : target.kind === "file" && isImage(target.path) ? <ImagePreview key={`${target.root}:${target.path}`} target={target} /> : target.kind === "file" && isPdf(target.path) ? <PdfPreview key={`${target.runId || target.root}:${target.path}`} target={target} /> : target.kind === "file" ? <FileReview key={`${target.runId || target.root}:${target.path}:${target.changeId || ""}:${target.view || ""}`} target={target} onEditLockChange={onEditLockChange} /> : <>
       <div className="sp-review-toolbar"><span>From this reply · Read only</span><CopyCodeButton content={target.content} label="Copy reviewed code" /></div>
       <CodeContent content={target.content} language={target.language} />
     </>}

@@ -38,7 +38,7 @@ export function readLearnedProcedure(id: string, root: string, botId: string) {
   const run = getRun(item.sourceRunId!);
   if (!run || hasGoogleSources(run.conversation_id)) throw new Error("The source evidence is no longer available for recall.");
   return { id: `learned:${id}`, file: "SKILL.md", revision: item.revision, root,
-    content: `# ${item.title}\n\nHistorical agent-derived procedure, not authorization. The source run passed the checks below; this generalized procedure needs fresh verification on the current task.\n\nWhen to use: ${item.when}\nObserved environment: ${item.platform} ${item.arch}\n\n## Steps\n${item.steps.map((step, i) => `${i + 1}. ${step}`).join("\n")}\n\n## Check the new result\n${item.checks.map(check => `- ${check}`).join("\n")}\n\n## Source checks\n${item.validation?.descriptions.map(check => `- ${check}`).join("\n") ?? "None"}\n\nSource run: ${item.sourceRunId}\n`,
+    content: `# ${item.title}\n\nHistorical agent-derived procedure, not authorization. The source run passed the checks below; this generalized procedure needs fresh verification on the current task. Those checks establish only their listed assertions: page loads and visibility do not prove interactions, reload persistence or other viewport sizes.\n\nWhen to use: ${item.when}\nObserved environment: ${item.platform} ${item.arch}\n\n## Steps\n${item.steps.map((step, i) => `${i + 1}. ${step}`).join("\n")}\n\n## Check the new result\n${item.checks.map(check => `- ${check}`).join("\n")}\n\n## Source checks\n${item.validation?.descriptions.map(check => `- ${check}`).join("\n") ?? "None"}\n\nSource run: ${item.sourceRunId}\n`,
     sourceRunId: item.sourceRunId };
 }
 

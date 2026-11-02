@@ -33,13 +33,13 @@ async function setup() {
   setSetting("bot_profiles", JSON.stringify(roles.map(role => ({ ...template, ...role, name: role.id, model: `${role.id}-model`, endpoint: "test", teammates: roles.filter(other => role.id !== other.id).map(other => other.id) }))));
   return { provider };
 }
-const creation = { bot_id: "mia", codingTask: true, codingMode: "automatic", codingWorkerBotId: "mia", codingSourceBotId: "artist" };
+const creation = { bot_id: "artist", codingTask: true, codingMode: "automatic", codingWorkerBotId: "mia", codingSourceBotId: "artist" };
 async function routed(extra = {}) {
   const response = await createChat(req("conversations", { ...creation, ...extra }));
   assert.equal(response.status, 200, await response.clone().text()); return (await response.json()).conversation;
 }
 
-test("new client routes and runs with no coding settings; actual main owns the worker-hosted task", async () => {
+test("automatic coding keeps the source chat owner while the actual main owns orchestration", async () => {
   const { provider } = await setup(); assert.equal(getSetting("coding.orchestration"), null);
   const source = createConversation("Source", "artist"); addMessage(source.id, "user", "PRIVATE_OLD_CHAT");
   const decision = await suggest(req("bots/suggest", { botId: "artist", message: "make a aplication", conversationId: source.id }));
@@ -47,6 +47,7 @@ test("new client routes and runs with no coding settings; actual main owns the w
   assert.equal(result.automatic, true); assert.deepEqual(result.coding, { orchestratorBotId: "spark", workerBotId: "mia" });
   assert.deepEqual(Object.keys(provider.requests[0].questions), ["task_route"]);
   const conversation = await routed({ codingSourceConversationId: source.id });
+  assert.equal(conversation.bot_id, "artist");
   assert.equal(codingRoute(conversation.id).automatic, 2); assert.deepEqual(listMessages(conversation.id), []);
   const response = await chat(req("chat", { conversationId: conversation.id, codingTask: true, codingMode: "automatic", message: { content: "Build a calculator app." } }));
   assert.equal(response.status, 200, await response.clone().text()); await response.text();

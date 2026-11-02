@@ -964,7 +964,9 @@ export default function Home() {
       finally { clearTimeout(timeout); }
       if (navigation !== navigationRef.current || routingRequest.current !== controller) { retainFollowUp(); return; }
       dispatch({ type: "routingFinished", offer: null });
-      if (needsRoutingConfirmation(activeBotId, targetBot.id)) {
+      const continuingTeam = Boolean(activeId && codingPair && conversationCoding?.workerBotId === codingPair.workerBotId
+        && conversationCoding?.orchestratorBotId === codingPair.orchestratorBotId);
+      if (needsRoutingConfirmation(activeBotId, targetBot.id) && !continuingTeam) {
         const participant = (bot: BotProfile) => {
           const model = bot.endpoint && bot.model ? { endpoint: bot.endpoint, model: bot.model } : choice;
           return { bot, model: model?.model ?? "", connection: endpoints?.find(endpoint => endpoint.id === model?.endpoint)?.label ?? model?.endpoint ?? "" };
@@ -996,7 +998,10 @@ export default function Home() {
     const selectedModel = executionBot?.endpoint && executionBot.model ? { endpoint: executionBot.endpoint, model: executionBot.model } : choice;
     if (!selectedModel) { setUploadError("Choose a model for the bot before sending this task."); retainFollowUp(); return; }
     dispatch({ type: "routingCleared" });
-    const switchingBot = targetBot.id !== activeBotId;
+    // A coding teammate does not own the conversation. Keep it with the bot
+    // the user addressed, independently of who implements and who reviews.
+    const chatOwner = codingPair ? activeBot : targetBot;
+    const switchingBot = chatOwner.id !== activeBotId;
     const sameCodingTeam = conversationCoding?.workerBotId === codingPair?.workerBotId && conversationCoding?.orchestratorBotId === codingPair?.orchestratorBotId;
     const newCodingChat = orchestrated && !sameCodingTeam;
     if (switchingBot || newCodingChat) await screenShare.current?.stop({ reason: "chat_changed" });
@@ -1011,12 +1016,13 @@ export default function Home() {
 
     // A conversation has to exist before the first message can be stored
     // against it.
-    // A coding task gets its own worker-hosted chat even when entered in the worker's ordinary chat.
+    // A new coding task has an isolated chat with the original bot; unrelated
+    // source history is not silently copied to its implementation/review team.
     let conversationId = switchingBot || newCodingChat ? null : activeId;
     if (!conversationId) {
       let created: Conversation | null = null;
       try {
-        const response = await fetch("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal, body: JSON.stringify({ bot_id: targetBot.id, ...(jevUsageBatch ? { jevUsageBatch } : {}),
+        const response = await fetch("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal, body: JSON.stringify({ bot_id: chatOwner.id, ...(jevUsageBatch ? { jevUsageBatch } : {}),
           ...(codingPair ? { codingTask: true, codingMode: "automatic", codingWorkerBotId: codingPair.workerBotId, codingSourceBotId: activeBotId, ...(activeId ? { codingSourceConversationId: activeId } : {}) } : switchingBot && activeId ? { routingSourceConversationId: activeId } : {}) }) });
         const data: { conversation?: Conversation; error?: string } = await response.json();
         if (!response.ok || !data.conversation) throw new Error(data.error || "Could not create this chat.");
@@ -1033,9 +1039,9 @@ export default function Home() {
 
     if (switchingBot) {
       if (activeId) lastBotChats.current[activeBotId] = activeId;
-      lastBotChats.current[targetBot.id] = conversationId;
-      setActiveBotId(targetBot.id); dispatch({ type: "botSwitched" });
-      try { localStorage.setItem("spark-chat.bot", targetBot.id); } catch { /* Optional UI preference. */ }
+      lastBotChats.current[chatOwner.id] = conversationId;
+      setActiveBotId(chatOwner.id); dispatch({ type: "botSwitched" });
+      try { localStorage.setItem("spark-chat.bot", chatOwner.id); } catch { /* Optional UI preference. */ }
     }
 
     const turnId = `turn-${Date.now()}`;

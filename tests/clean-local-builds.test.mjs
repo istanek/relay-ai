@@ -24,6 +24,8 @@ function checkout(t) {
   // The ones that always stay.
   write(".release/chrome-browser-build/node_modules/next/index.js", 30, 5000);
   write(".release/builder-cache/nsis-3.0.4.1/nsis.zip", 30, 5000);
+  write(".release/memory-project-preview-2026-11-02-v2/.next-memory/standalone/server.js", 30, 5000);
+  write(".release/relay-evidence-preview-v3/.next-evidence/standalone/server.js", 30, 5000);
   write(".release/relay-ai-2.1.0-build/node_modules/a.js", 30, 5000);
   write(".release/Relay-AI-Claude-handoff-2026-10-20.zip", 30, 5000);
   write(".release/release-2.1.0-delivery-proof.json");
@@ -39,6 +41,8 @@ function checkout(t) {
   write(".release/nsis-extraction-5wMLZ7/app/a.dll", 30, 400);
   write(".next-fixer-models/server.js", 30, 800);
   write(".next-preview/standalone/server.js", 30, 800);
+  write(".next-memory/standalone/server.js", 30, 800);
+  write(".next-evidence/standalone/server.js", 30, 800);
   write(".next-screen/server.js", 1, 800);
   write(".next/server.js", 30, 800);
   write("dist/RTX-Spark-AI-1.0.5-windows-x64-setup.exe", 30, 3000);
@@ -79,6 +83,8 @@ test("the listing names old stages, builds, installers and test leftovers and ke
   const kept = Object.fromEntries(plan.keep.map(item => [item.relative.replaceAll("\\", "/"), item.reason]));
   assert.equal(kept[".release/chrome-browser-build"], "always kept");
   assert.equal(kept[".release/builder-cache"], "always kept");
+  assert.equal(kept[".release/memory-project-preview-2026-11-02-v2"], "always kept");
+  assert.equal(kept[".release/relay-evidence-preview-v3"], "always kept");
   assert.equal(kept[".release/relay-ai-2.1.0-build"], "newest release stage");
   assert.equal(kept[".release/kiosk-design-v5.0.2"], "contains a .git");
   assert.equal(kept[".release/dday-analysis"], "not recognised as a build stage");
@@ -86,6 +92,8 @@ test("the listing names old stages, builds, installers and test leftovers and ke
   assert.match(kept[".next-screen"], /^changed /);
   // A month old, and still what Start-Local-Fix.cmd opens: launching it writes nothing into the build.
   assert.equal(kept[".next-preview"], "Start-Local-Fix.cmd runs it");
+  assert.equal(kept[".next-memory"], "Memory preview launcher selects it");
+  assert.equal(kept[".next-evidence"], "Run-evidence preview launcher selects it");
   assert.equal(kept["dist/2.1.0"], "installers of 2.1.0");
   assert.equal(kept["tests/.tmp/vr-head-ce1a"], "contains a .git");
   assert.match(kept["tests/.tmp/spark-harness-test-recent"], /^changed /);
@@ -103,7 +111,11 @@ test("every build a tracked launcher runs is kept by name", () => {
   const launchers = spawnSync("git", ["ls-files", "-z", "--", "*.cmd", "*.command"], { cwd: repo, encoding: "utf8", windowsHide: true }).stdout.split("\0").filter(Boolean);
   assert.ok(launchers.includes("Start-Local-Fix.cmd"), launchers.join());
   for (const launcher of launchers) {
-    for (const [, build] of readFileSync(join(repo, launcher), "utf8").matchAll(/SPARK_BUILD_DIR=([^"\r\n]+)/g)) {
+    const source = readFileSync(join(repo, launcher), "utf8");
+    // A launcher can run the copy's start-local-fix script: its .next build lives inside that release stage.
+    for (const [, stage] of source.matchAll(/\.release[\\/]([^"\\/\r\n]+)[\\/]/g))
+      assert.ok(ALWAYS_KEEP.includes(stage), `${launcher} runs a copy inside .release/${stage}`);
+    for (const [, build] of source.matchAll(/SPARK_BUILD_DIR=([^"\r\n]+)/g)) {
       const [top, stage] = build.split(/[\\/]/);
       assert.ok(top === ".release" ? ALWAYS_KEEP.includes(stage) : Object.hasOwn(LAUNCHED_BUILDS, top), `${launcher} runs ${build}`);
     }
