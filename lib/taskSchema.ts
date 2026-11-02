@@ -93,6 +93,10 @@ export function migrateTaskSchema(handle: DatabaseSync) {
   if (!(handle.prepare("PRAGMA table_info(agent_tasks)").all() as { name: string }[]).some(column => column.name === "request_limit_unlimited")) {
     handle.exec("ALTER TABLE agent_tasks ADD COLUMN request_limit_unlimited INTEGER NOT NULL DEFAULT 0 CHECK(request_limit_unlimited IN (0,1))");
   }
+  // Old activity rows did not record semantic stages. NULL keeps that absence explicit.
+  if (!(handle.prepare("PRAGMA table_info(run_activity)").all() as { name: string }[]).some(column => column.name === "task_phase")) {
+    handle.exec("ALTER TABLE run_activity ADD COLUMN task_phase TEXT CHECK(task_phase IN ('intake','assign','work','review'))");
+  }
   handle.prepare("INSERT OR IGNORE INTO jev_usage_tracking VALUES (1,?)").run(Date.now());
 }
 

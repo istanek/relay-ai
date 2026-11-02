@@ -20,7 +20,7 @@ function identity(snapshot: string | null, id: string, fallback?: BotIdentity): 
 function terminalReviewer(status: RunStatus): Pick<CodingActivityParticipant, "phase" | "label"> {
   if (status === "completed") return { phase: "completed", label: "Review complete" };
   if (status === "stopped") return { phase: "stopped", label: "Stopped" };
-  return { phase: "attention", label: status === "budget_exhausted" ? "Request limit reached" : status === "failed" ? "Failed" : status === "interrupted" ? "Interrupted" : "Review needed" };
+  return { phase: "attention", label: status === "budget_exhausted" ? "Request limit reached" : status === "failed" ? "Failed" : status === "interrupted" ? "Interrupted" : "Needs attention" };
 }
 
 /** One bounded metadata query, without scanning transcripts, reading artifacts or contacting a model. */

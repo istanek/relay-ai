@@ -173,6 +173,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     }
     const id = `verify_${storedId}`;
     addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "verify_task", arguments: "{}" } }]) });
+    ctx.emit({ type: "stage", id, label: "Checking completion", icon: "chart", state: "active", taskPhase: "review" });
     let passed = false, verificationError: string | undefined;
     try {
       ledger.toolCount += 1;
@@ -181,10 +182,12 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
       addTime(ledger.speed, "toolsMs", verifyStarted);
       passed = Boolean((check.result as { passed: boolean }).passed) && verificationIsCurrent(ctx.conversationId, ctx.root);
       addMessage(ctx.conversationId, "tool", JSON.stringify(check.result), { toolCallId: id, name: "verify_task", detail: check.detail, runId: ctx.runId, state: passed ? "done" : "error" });
+      ctx.emit({ type: "stage", id, label: "Checking completion", icon: "chart", state: passed ? "done" : "error", detail: check.detail });
       observeProgress(ctx, verdict, "verify_task", {}, check.result, passed ? "done" : "error", id);
     } catch (error) {
       verificationError = error instanceof Error ? error.message : String(error);
       addMessage(ctx.conversationId, "tool", JSON.stringify({ error: String(error), ...classifyFailure(String(error)) }), { toolCallId: id, name: "verify_task", detail: String(error), runId: ctx.runId, state: ctx.signal?.aborted ? "stopped" : "error" });
+      ctx.emit({ type: "stage", id, label: "Checking completion", icon: "chart", state: ctx.signal?.aborted ? "stopped" : "error", detail: verificationError });
       ctx.signal?.throwIfAborted();
       observeProgress(ctx, verdict, "verify_task", {}, { error: String(error) }, "error", id);
     }
@@ -209,7 +212,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     const intent = reviewRecoveryIntent(ctx), previous = currentReviewRecovery(ctx);
     const id = `jev_${storedId}`;
     addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "review_answer", arguments: "{}" } }]) });
-    ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", icon: "chart", state: "active" });
+    ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", icon: "chart", state: "active", taskPhase: "review" });
     try {
       const reviewStarted = performance.now();
       const review = await reviewAnswer(ctx.conversationId, ctx.runId, content, ctx.signal,
@@ -270,7 +273,7 @@ export async function runResumeVerification(deps: { ctx: RunContext; speaker: Sp
   if (speaker.bot.computerAccess) return;
   const id = `resume_verify_${ctx.runId ?? Date.now()}`;
   addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "verify_task", arguments: "{}" } }]) });
-  ctx.emit({ type: "stage", id, label: "Checking the unfinished task", icon: "chart", state: "active" });
+  ctx.emit({ type: "stage", id, label: "Checking the unfinished task", icon: "chart", state: "active", taskPhase: "review" });
   let result: unknown, detail: string, state: "done" | "error" | "stopped";
   try {
     ledger.toolCount++;

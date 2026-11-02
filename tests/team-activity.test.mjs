@@ -6,7 +6,7 @@ const chat = { id: "chat", bot_id: "coder", title: "App", lastRunId: "run1", las
 test("activity follows real run state, and pending approval takes priority over working", () => {
   assert.deepEqual(taskActivity({ ...chat, running: true }), { kind: "working", label: "Working" });
   assert.deepEqual(taskActivity({ ...chat, running: true, awaitingApproval: true }), { kind: "attention", label: "Approval needed" });
-  assert.deepEqual(taskActivity({ ...chat, lastRunStatus: "needs_review" }), { kind: "attention", label: "Review needed" });
+  assert.deepEqual(taskActivity({ ...chat, lastRunStatus: "needs_review" }), { kind: "attention", label: "Needs attention" });
   assert.equal(taskActivity({ ...chat, lastRunStatus: "stopped" }), null);
   assert.equal(taskActivity({ ...chat, lastRunStatus: undefined }), null);
 });
@@ -38,7 +38,7 @@ test("compact coding status follows the active phase without declaring an unfini
     assert.deepEqual(taskActivitySummary(coding(worker, reviewer)), { kind: "working", label });
   }
   assert.deepEqual(taskActivitySummary(coding("completed", "completed", { running: false })), { kind: "completed", label: "Completed" });
-  assert.deepEqual(taskActivitySummary(coding("returned", "completed", { running: false, lastRunStatus: "needs_review" })), { kind: "attention", label: "Review needed" });
+  assert.deepEqual(taskActivitySummary(coding("returned", "completed", { running: false, lastRunStatus: "needs_review" })), { kind: "attention", label: "Needs attention" });
   assert.deepEqual(taskActivitySummary(coding("coding", "waiting", { awaitingApproval: true })), { kind: "attention", label: "Approval needed" });
   assert.deepEqual(taskActivitySummary(coding("stopping", "waiting")), { kind: "waiting", label: "Stopping" });
   assert.equal(taskActivitySummary({ ...chat, lastRunStatus: "stopped" }), null);

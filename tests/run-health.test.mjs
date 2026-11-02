@@ -2,10 +2,12 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { addMessage, closeDb, createConversation, db, finishRun, getRun, insertRun } from '../lib/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
 import { taskContext } from '../lib/taskCoordinator.ts';
+import { migrateTaskSchema } from '../lib/taskSchema.ts';
 import { withTaskUsageContext } from '../lib/taskUsageContext.ts';
 import { resolveEndpoint, streamTurn } from '../lib/provider.ts';
 import { RunActivityRecorder, runActivity, startRunActivity } from '../lib/runActivity.ts';
@@ -35,7 +37,7 @@ function begin(root, options = {}, conversation = createConversation('Health fix
 function activity(entry, fields = {}) {
   const now = entry.run.started;
   const row = { phase: 'model_wait', phase_since: now, last_signal: now, last_evidence: null, stalled_steps: 0, step_label: '', ...fields };
-  db().prepare('INSERT OR REPLACE INTO run_activity VALUES (?,?,?,?,?,?,?)').run(entry.run.id, row.phase, row.phase_since, row.last_signal, row.last_evidence, row.stalled_steps, row.step_label);
+  db().prepare('INSERT OR REPLACE INTO run_activity(run_id,phase,phase_since,last_signal,last_evidence,stalled_steps,step_label) VALUES (?,?,?,?,?,?,?)').run(entry.run.id, row.phase, row.phase_since, row.last_signal, row.last_evidence, row.stalled_steps, row.step_label);
   return row;
 }
 function approval(entry, expires = entry.run.started + 3600000) {
@@ -86,6 +88,54 @@ test('stage changes and concurrent requests keep their actual phase and phase st
     assert.equal(failures, 3, 'failed writes are throttled too');
     broken.finish(); broken.close();
   });
+});
+
+test('semantic stages survive model output and nested progress, and a real repair returns review to work', () => {
+  let now = 1000; const writes = [];
+  const recorder = new RunActivityRecorder(row => writes.push(row), () => now++);
+  const phase = () => writes.at(-1).task_phase;
+  assert.equal(phase(), 'intake');
+  recorder.event({ type: 'stage', id: 'delegate', label: 'Delegating', state: 'active', taskPhase: 'assign' });
+  assert.equal(phase(), 'assign');
+  recorder.event({ type: 'stage', id: 'delegate', label: 'Results delivered', state: 'active', taskPhase: 'review' });
+  recorder.event({ type: 'stage', id: 'delegate', label: 'Results delivered', state: 'done' });
+  const model = recorder.model(); model.output(); model.end();
+  assert.equal(phase(), 'review', 'review continues while the owner considers the returned results');
+  recorder.event({ type: 'stage', id: 'repair', label: 'Editing', state: 'active', taskPhase: 'work' });
+  assert.equal(phase(), 'work');
+  recorder.event({ type: 'stage', id: 'verify', label: 'Checking', state: 'active', taskPhase: 'review' });
+  recorder.event({ type: 'stage', id: 'repair', label: 'Editing', detail: 'Outer progress', state: 'active', taskPhase: 'work' });
+  assert.equal(phase(), 'review', 'an old outer stage cannot turn a nested check back into work');
+  recorder.event({ type: 'stage', id: 'nested', label: 'Unclassified progress', state: 'active' });
+  recorder.event({ type: 'stage', id: 'nested', label: 'Unclassified progress', state: 'done' });
+  recorder.event({ type: 'stage', id: 'verify', label: 'Checking', state: 'error' });
+  recorder.event({ type: 'stage', id: 'repair', label: 'Editing', state: 'done' });
+  assert.equal(phase(), 'review', 'failed verification is still review, not success');
+  recorder.event({ type: 'stage', id: 'repair2', label: 'Editing again', state: 'active', taskPhase: 'work' });
+  assert.equal(phase(), 'work');
+  recorder.event({ type: 'stage', id: 'review2', label: 'Checking', state: 'active', taskPhase: 'review' });
+  recorder.event({ type: 'user_message', messageId: 'm', queueId: 'q', content: 'New direction' });
+  assert.equal(phase(), 'work');
+  recorder.finish(); recorder.close(); const count = writes.length;
+  recorder.event({ type: 'stage', id: 'late', label: 'Late check', state: 'active', taskPhase: 'review' });
+  assert.equal(writes.length, count); assert.equal(phase(), 'work');
+});
+
+test('legacy activity migrates without inventing a task phase and recorded semantic stages persist', () => {
+  const legacy = new DatabaseSync(':memory:');
+  try {
+    legacy.exec("CREATE TABLE run_activity(run_id TEXT PRIMARY KEY,phase TEXT NOT NULL,phase_since INTEGER NOT NULL,last_signal INTEGER NOT NULL,last_evidence INTEGER,stalled_steps INTEGER NOT NULL DEFAULT 0,step_label TEXT NOT NULL DEFAULT ''); INSERT INTO run_activity VALUES('old','model_wait',1,2,NULL,0,'')");
+    migrateTaskSchema(legacy); migrateTaskSchema(legacy);
+    assert.equal(legacy.prepare("SELECT task_phase FROM run_activity WHERE run_id='old'").get().task_phase, null);
+    assert.equal(legacy.prepare("SELECT last_signal FROM run_activity WHERE run_id='old'").get().last_signal, 2);
+  } finally { legacy.close(); }
+  const entry = begin(setup()), observer = startRunActivity(entry.run.id);
+  cleanups.push(() => observer.close());
+  observer.recorder.event({ type: 'stage', id: 'check', label: 'Check', state: 'active', taskPhase: 'review' });
+  observer.recorder.event({ type: 'stage', id: 'check', label: 'Check', state: 'done' });
+  const model = observer.recorder.model(); model.output(); model.end();
+  assert.equal(saved(entry).task_phase, 'review');
+  assert.equal(saved(entry).phase, 'between_steps');
 });
 
 test('five minutes of silence is a qualified finding, never a failed run or an automatic action', () => {
@@ -211,6 +261,7 @@ test('real execution records new tool evidence, response activity and cleanup, t
   await executeRun(entry, event => { if (event.type === 'thinking' || event.type === 'delta') phases.push(runHealth(entry.run.id).code); });
   assert.ok(phases.includes('model_wait')); assert.ok(phases.includes('model_output'));
   assert.ok(saved(entry).last_evidence >= entry.run.started); assert.equal(saved(entry).phase, 'finishing');
+  assert.equal(saved(entry).task_phase, 'work', 'actual read_file dispatch records work through the final model answer');
   assert.equal(runActivity(entry.run.id), undefined); assert.notEqual(runHealth(entry.run.id).code, 'model_wait');
 });
 

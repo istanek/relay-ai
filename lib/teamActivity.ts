@@ -21,7 +21,7 @@ export function taskActivity(chat: Conversation): { kind: ActivityKind; label: s
     case "failed": return { kind: "attention", label: "Failed" };
     case "interrupted": return { kind: "attention", label: "Interrupted" };
     case "budget_exhausted": return { kind: "attention", label: "Request limit reached" };
-    case "needs_review": return { kind: "attention", label: "Review needed" };
+    case "needs_review": return { kind: "attention", label: "Needs attention" };
     default: return null;
   }
 }

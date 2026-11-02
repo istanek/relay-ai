@@ -15,6 +15,9 @@ const stableResult = (value: unknown): unknown => Array.isArray(value) ? value.m
 export const PROGRESS_CORRECTION = "The harness observed repeated inspection of already-seen evidence without a changed output or new check result. Stop repeating the same reads/searches. For research or email review, summarize the evidence already retrieved with source links and precise coverage, or fetch a genuinely missing message/body/page; a different query or observation handle is not new evidence. For a file repair, use the current bytes already returned: choose one concrete failed check, make one small targeted edit, and run that check. If required content was compacted, one relevant read/recall is valid; genuinely new pages and changed sources remain available. Do not change the acceptance criteria. If an exact prerequisite is missing, explain that blocker and the unfinished work instead of claiming completion.";
 
 type EvidenceField = { key: string; entity: RecordValue; field: string; value: unknown };
+type SourceRange = { key: string; from: number; to: number };
+const MAX_CONTEXT_RECOVERIES = 4;
+const MAX_CONTEXT_RECOVERY_BYTES = 32 * 1024;
 /** Only source content counts: queries, handles, estimates and cursor changes are
  * transport metadata. Search snippets and newly read bodies share message identity. */
 function googleEvidence(name: string, result: RecordValue, args: RecordValue = {}): { scope: string; fields: EvidenceField[] } | undefined {
@@ -48,6 +51,41 @@ export class RunProgress {
   private recent: string[] = [];
   private archives = new Map<string, { pages: number[]; lines: { start: number; end: number; key: string }[] }>();
   private recalled = new Map<string, [number, number][]>();
+  private recovered = new Map<string, [number, number][]>();
+  private recoveryCalls = 0;
+  private recoveryBytes = 0;
+
+  /** Restoring genuinely evicted evidence is useful, but it is not new evidence.
+   * One bounded pass over canonical source bytes survives compaction without
+   * resetting the loop guard or granting another pass for a renamed archive. */
+  private restoredContext(name: string, result: RecordValue): boolean {
+    if (!["omitted", "packed"].includes(result.contextRecovery?.reason) || typeof result.contextRecovery?.sourceMessageId !== "string") return false;
+    const ranges: SourceRange[] = [];
+    let bytes = 0;
+    if (name === "read_file" && typeof result.content === "string" && /^[a-f0-9]{64}$/i.test(result.sha256)) {
+      bytes = Buffer.byteLength(result.content);
+      const start = Number(result.startLine) || 1, source = `${pathKey(result.path)}:${result.sha256}`;
+      result.content.split(/\r?\n/).forEach((line: string, index: number) => {
+        const length = Buffer.byteLength(JSON.stringify(line).slice(1, -1));
+        if (length) ranges.push({ key: `${source}:${start + index}`, from: 0, to: length });
+      });
+    } else if (name === "obs_recall" && typeof result.text === "string") {
+      const archive = this.archives.get(String(result.handle)), start = archive?.pages[Number(result.page) - 1];
+      if (!archive || start === undefined) return false;
+      bytes = Buffer.byteLength(result.text);
+      const end = start + bytes;
+      for (const line of archive.lines) if (line.start < end && line.end > start) {
+        ranges.push({ key: line.key, from: Math.max(start, line.start) - line.start, to: Math.min(end, line.end) - line.start });
+      }
+    }
+    if (!ranges.length || this.recoveryCalls >= MAX_CONTEXT_RECOVERIES || this.recoveryBytes + bytes > MAX_CONTEXT_RECOVERY_BYTES) return false;
+    // Overlapping re-reads do not buy more allowance, even when their handle,
+    // path spelling, requested range or compaction generation changes.
+    if (ranges.some(range => (this.recovered.get(range.key) ?? []).some(([from, to]) => range.from < to && range.to > from))) return false;
+    for (const range of ranges) this.recovered.set(range.key, [...(this.recovered.get(range.key) ?? []), [range.from, range.to]]);
+    this.recoveryCalls++; this.recoveryBytes += bytes;
+    return true;
+  }
 
   /** Map archived JSON bytes back to original file lines. A new archive ID or
    * shifted JSON/page boundary must not turn the same source bytes into progress.
@@ -165,11 +203,18 @@ export class RunProgress {
       for (const item of Array.isArray(result.entries) ? result.entries : []) add(`entry:${hash(item)}`);
       if (!result.entries?.length) add(`empty-list:${pathKey(args.path)}`);
     } else if (state === "done" && name === "obs_recall") {
-      // Re-reading the same large result can create another archive handle.
-      // Its identical page is still old evidence, regardless of that new ID.
-      const sourceFresh = this.recallIsNew(result);
-      if (sourceFresh === undefined) add(`recall:${result.tool ?? ""}:${result.page}:${hash(result.text)}`);
-      else fresh = sourceFresh;
+      // Image recall carries pixels separately, not result.text. Stable image
+      // content matters; attachment IDs, archive aliases and timestamps do not.
+      if (typeof result.attachment_id === "string") {
+        if (typeof result.sha256 === "string" && /^[a-f0-9]{64}$/i.test(result.sha256)) add(`image:${result.sha256.toLowerCase()}`);
+      } else if (typeof result.text === "string" && result.text.length) {
+        // Re-reading the same large result can create another archive handle.
+        // Its identical page is still old evidence, regardless of that new ID.
+        const sourceFresh = this.recallIsNew(result);
+        if (sourceFresh === undefined) add(`recall:${result.tool ?? ""}:${result.page}:${hash(result.text)}`);
+        else fresh = sourceFresh;
+      }
+      // Unknown handles and malformed/empty recall results are not evidence.
     } else if (state === "done" && name === "history_recall") {
       // Historical rows grow during a run. Do not mistake our own newer call
       // transcript for fresh task evidence on repeated reads of the same page.
@@ -191,13 +236,14 @@ export class RunProgress {
       const evidence = name === "web_search" ? result.results : result;
       add(`evidence:${name}:${hash(stableResult(evidence))}`);
     }
-    this.stalled = fresh ? 0 : this.stalled + 1;
-    this.recent.push(`${name}${args.path ? ` ${String(args.path).slice(0, 120)}` : ""}: ${fresh ? "new evidence" : "no new evidence"}`);
+    const restored = !fresh && state === "done" && this.restoredContext(name, result);
+    this.stalled = fresh ? 0 : restored ? this.stalled : this.stalled + 1;
+    this.recent.push(`${name}${args.path ? ` ${String(args.path).slice(0, 120)}` : ""}: ${fresh ? "new evidence" : restored ? "restored evicted evidence" : "no new evidence"}`);
     this.recent = this.recent.slice(-5);
     const warning = !this.warned && this.stalled >= 4;
     if (warning) this.warned = true;
     if (this.warned && this.stalled >= 7) this.stopped = true;
-    return { fresh, warning, stop: this.stopped, stalled: this.stalled };
+    return { fresh, warning, stop: this.stopped, stalled: this.stalled, ...(restored ? { restored: true } : {}) };
   }
 
   /** A message from the user during the run changes what counts as progress; earlier stalls no longer apply. */

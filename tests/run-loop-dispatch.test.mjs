@@ -2,8 +2,9 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
+import sharp from "sharp";
 import { jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages } from "../lib/db.ts";
+import { addAttachment, addMessage, addObservation, closeDb, createConversation, finishRun, getAgentState, listAttachments, listMessages } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
@@ -87,6 +88,37 @@ test("a dispatched tool call emits its active stage, writes the result row, then
   const [row] = rows();
   assert.equal(row.tool_call_id, "c1"); assert.equal(row.name, "update_plan"); assert.equal(row.state, "done"); assert.match(row.bot_snapshot, /"id":"spark"/);
   assert.equal(ledger.toolCount, 1); assert.equal(getAgentState(conversation.id).plan[0].step, "First");
+});
+
+test("a refused assignment returns the owner to work rather than leaving an assignment pending", async () => {
+  const f = setup();
+  await dispatchToolCall(call("delegate_tasks", { tasks: [] }, "empty-team"), f.deps());
+  const stages = f.events.filter(event => event.type === "stage" && event.id === "empty-team");
+  assert.deepEqual(stages.filter(event => event.taskPhase).map(event => event.taskPhase), ["assign", "work"]);
+  assert.equal(stages.at(-1).state, "error");
+  assert.equal(f.rows().length, 1);
+  assert.ok(stages.at(-2).rowsAtEmit > 0, "The failed result is recorded before releasing the assignment stage.");
+});
+
+test("actual saved-image recall dispatch records pixels and permits the next tool after progress observation", async () => {
+  const f = setup();
+  const bytes = await sharp({create:{width:96,height:64,channels:3,background:'#2a579e'}}).png().toBuffer();
+  const source = addMessage(f.conversation.id, 'user', 'Inspect the saved image.', {runId:f.ctx.runId});
+  addAttachment(source.id, {name:'source.png',kind:'image',mime:'image/png',text:'',data:`data:image/png;base64,${bytes.toString('base64')}`});
+  const image = listAttachments([source.id])[0];
+  const frame = JSON.stringify({attachment_id:image.id});
+  addObservation({handle:'frame_dispatch',conversation_id:f.conversation.id,tool:'tool_image_frame',content:frame,bytes:Buffer.byteLength(frame),first_request:1});
+  await dispatchToolCall(call('obs_recall',{handle:image.id},'image-recall'),f.deps());
+  const first = f.rows().at(-1), result = JSON.parse(first.content);
+  assert.equal(first.state,'done'); assert.equal(result.attachment_id,image.id); assert.match(result.sha256,/^[a-f0-9]{64}$/);
+  assert.equal(result.text,undefined); assert.equal(listAttachments([first.id]).length,1);
+  assert.equal(f.verdict.stagnating,false);
+  await dispatchToolCall(call('obs_recall',{handle:'frame_dispatch'},'image-alias'),f.deps());
+  assert.equal(JSON.parse(f.rows().at(-1).content).sha256,result.sha256);
+  await dispatchToolCall(call('update_plan',{steps:[{step:'Continue the repair after inspecting the image',status:'in_progress'}]},'after-image'),f.deps());
+  assert.equal(f.rows().at(-1).state,'done');
+  assert.equal(getAgentState(f.conversation.id).plan[0].status,'in_progress');
+  assert.equal(f.events.filter(event=>event.id==='image-recall' && event.state==='done').length,1);
 });
 
 test("refused calls are recorded with one error row and never rethrow: bad JSON, a repeated batch, stagnation, the time reserve and Stop", async () => {

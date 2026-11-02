@@ -125,7 +125,9 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
         passed = runtime.pagePassed === true && observed?.passed === true;
         detail = observed?.detail ?? "The browser did not return evidence for this assertion.";
         if (!passed && runtime.errors.length) detail += `; ${runtime.errors.join("; ").slice(0, 1000)}`;
+        if (!passed) detail += "; Checked a fresh page with empty storage and no setup clicks. Earlier interactive browser actions are not reused.";
         evidence = { path: actualTarget, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), assertion: observed ?? null,
+          execution: { mode: "fresh_page", setupActions: 0, interactiveSessionReused: false },
           runtimeErrors: runtime.errors, blockedRequests: runtime.blockedRequests ?? 0, externalRequests: runtime.externalRequests ?? [] };
       } else {
         const pages = listMessages(conversationId).filter(row => row.role === "tool" && row.name === "fetch_page" && row.state === "done").map(row => {

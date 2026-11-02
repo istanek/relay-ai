@@ -652,9 +652,15 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
   // following rounds append normally; a dynamic system reminder would invalidate llama's KV prefix.
   // It uses the existing optional memory budget and never displaces the actual request/tool result.
   if (fresh.length) {
-    const recorded = runEvidenceInstruction(conversationId, cfg.runContext?.runId);
-    const withEvidence = [task, recorded].filter(Boolean).join("\n\n");
-    if (recorded && fits("", withEvidence)) task = withEvidence;
+    // Detailed observations may not fit beside the contract in a small window.
+    // Retain a smaller complete evidence index instead of dropping all provenance;
+    // never cut through serialized evidence or take space from indispensable units.
+    for (const maxChars of [4800, 3000, 1800, 1000]) {
+      const recorded = runEvidenceInstruction(conversationId, cfg.runContext?.runId, maxChars);
+      if (!recorded) continue;
+      const withEvidence = [task, recorded].filter(Boolean).join("\n\n");
+      if (fits("", withEvidence)) { task = withEvidence; break; }
+    }
   }
   if (fresh.length && cap - (task ? estimateTokens(plan.wire(selected, compactedMessage("", task))) : bare) < MIN_MEMORY_TOKENS) { memory = ""; source = "none"; }
   else if (fresh.length) {

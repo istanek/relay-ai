@@ -1,8 +1,26 @@
 # Technical handoff: Relay AI
 
+## Team phases and context recovery — 2 November 2026, latest local preview
+
+Current local launchers select `.release/relay-team-phases-preview-v4`, build
+`qPJqrwlbF1aO07sM2Y7zt`. Read
+[the incident, fixes and real validation evidence](TEAM-PHASES-AND-CONTEXT-RECOVERY-2026-11-02.md).
+Team stages now reflect recorded execution, selected-agent details collapse,
+and terminal Needs attention differs from active review or human approval.
+Omitted file evidence can be reacquired without being mistaken for a stalled
+loop; saved image recall no longer crashes progress accounting. Compaction keeps
+bounded observed browser outcomes and failed verification details. Browser
+verification explicitly starts fresh and interaction deltas do not claim to
+compare pixels. The real GLM repair completed after nine compactions, 11/11 final checks;
+actual Team/Stop UI and native browser boundary tests also passed, alongside
+219 targeted regressions. No installer or remote release was produced.
+The one-stream Team chat and responsive global router remain a documented next
+milestone, not implemented by these fixes. Windows x64 was tested; native
+ARM64/macOS testing is still separate.
+
 ## Run evidence, ownership and PDF delivery — 2 November 2026
 
-The next local preview is `.release/relay-evidence-preview-v3`, build
+The preceding local preview was `.release/relay-evidence-preview-v3`, build
 `KSohpKKCUO-BGbSI1jlYb`. Read
 [the changes and actual validation boundaries](RUN-EVIDENCE-AND-PDF-2026-11-02.md).
 New coding chats stay with the addressed bot; compaction keeps bounded source

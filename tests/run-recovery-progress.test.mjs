@@ -58,6 +58,54 @@ test("new archive handles for identical result pages do not evade measured repet
   assert.equal(last.stop, true);
 });
 
+test("image recalls use content identity and missing text or malformed results never throw or invent evidence", () => {
+  const tracker = new RunProgress(), sha256 = digest('saved image bytes');
+  const first = tracker.observe('obs_recall', {}, {handle:'image-a', attachment_id:'image-a', sha256, historical:true}, 'done');
+  assert.equal(first.fresh, true);
+  const alias = tracker.observe('obs_recall', {}, {handle:'frame-alias', attachment_id:'image-b', sha256, capturedAt:Date.now()}, 'done');
+  assert.equal(alias.fresh, false); assert.equal(alias.stalled, 1);
+  assert.equal(tracker.observe('obs_recall', {}, {attachment_id:'changed', sha256:digest('different image')}, 'done').fresh, true);
+  for (const result of [undefined, null, {}, {error:'Unknown handle'}, {text:null}, {text:123}, {text:''}, {attachment_id:'legacy', historical:true}, {attachment_id:'invalid', sha256:'not-a-hash'}]) {
+    let measured;
+    assert.doesNotThrow(()=>{ measured = tracker.observe('obs_recall', {}, result, 'done'); });
+    assert.equal(measured.fresh, false);
+  }
+  assert.equal(tracker.observe('obs_recall', {}, {text:'valid evidence'}, 'error').fresh, false);
+});
+
+test("evicted source recovery is neutral and bounded by source bytes rather than handles or compaction generations", () => {
+  const tracker = new RunProgress(), original = file('alpha\nbeta\ngamma', 1, digest('alpha\nbeta\ngamma'));
+  tracker.observe('read_file', {}, original, 'done');
+  for (let n=0;n<4;n++) tracker.observe('read_file', {}, original, 'done');
+  const restored = {...original, contextRecovery:{reason:'omitted', sourceMessageId:'old-source'}};
+  let measured = tracker.observe('read_file', {}, restored, 'done');
+  assert.equal(measured.fresh, false); assert.equal(measured.restored, true); assert.equal(measured.stalled, 4);
+  for (let n=0;n<3;n++) measured = tracker.observe('read_file', {}, {...restored, path:'./page.txt', contextRecovery:{reason:'packed', sourceMessageId:`new-source-${n}`}}, 'done');
+  assert.equal(measured.stop, true, 'renamed source records and repeated compaction do not renew recovery');
+
+  const limited = new RunProgress(), content=Array.from({length:8},(_,i)=>`line ${i}`).join('\n'), source=file(content,1,digest(content));
+  limited.observe('read_file',{},source,'done');
+  for(let n=0;n<5;n++) {
+    const one={...source, content:`line ${n}`, startLine:n+1, contextRecovery:{reason:'omitted', sourceMessageId:'original'}};
+    const read=limited.observe('read_file',{},one,'done');
+    assert.equal(read.fresh,false); assert.equal(read.restored,n<4 ? true : undefined);
+  }
+  assert.equal(limited.observe('read_file',{},source,'done').stalled,2,'recovery does not clear the unchanged-evidence counter');
+});
+
+test("evicted archive recovery shares canonical source coverage across aliases", () => {
+  const tracker=new RunProgress(), source=file('original content '.repeat(400),1,digest('original content '.repeat(400)));
+  const payload=JSON.stringify(source), text=Buffer.from(payload).subarray(0,4096).toString();
+  tracker.registerArchive('one','read_file',payload); tracker.registerArchive('two','read_file',payload);
+  const page={handle:'one',tool:'read_file',page:1,text};
+  tracker.observe('obs_recall',{},page,'done');
+  const recovery={...page,contextRecovery:{reason:'omitted',sourceMessageId:'evicted-page'}};
+  const restored=tracker.observe('obs_recall',{},recovery,'done');
+  assert.equal(restored.fresh,false); assert.equal(restored.restored,true); assert.equal(restored.stalled,0);
+  const again=tracker.observe('obs_recall',{}, {...recovery,handle:'two'},'done');
+  assert.equal(again.fresh,false); assert.equal(again.restored,undefined); assert.equal(again.stalled,1);
+});
+
 test("overlapping archived file ranges deduplicate source bytes across shifted pages while new ranges remain useful", () => {
   const tracker = new RunProgress();
   const lines = Array.from({ length: 60 }, (_, n) => `${n}: žluťoučký ${"data ".repeat(110)}`);

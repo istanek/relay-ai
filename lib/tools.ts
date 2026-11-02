@@ -22,7 +22,7 @@ import { acknowledgeArtifactScope, declareRunArtifacts, declaredArtifactPaths, n
 import { notStarted } from "./failures";
 import type { BotProfile, BotHandoff } from "./botTypes";
 import { RECALL_PAGE_BYTES, recall, recallImage, splitHandle } from "./observations";
-import { db, getAgentState, getRun, listAttachments, listMessages, listObservations, saveContract, savePlan, saveVerification } from "./db";
+import { db, getAgentState, getObservation, getRun, listAttachments, listMessages, listObservations, saveContract, savePlan, saveVerification } from "./db";
 import { agentSearch, fetchPage } from "./search";
 import { userNamedHost } from "./pageFetch";
 import { editWorkspaceFile, editWorkspaceLines, listWorkspace, readWorkspaceFile, runWorkspaceCommand, searchWorkspace, workspaceRoot, writeWorkspaceFile } from "./workspace";
@@ -133,19 +133,19 @@ export const tools: ToolDefinition[] = [
   define("mcp_call", "Call a discovered MCP tool with its exact JSON input schema. Declare file outputs. May change external state: stay within the user's task; never retry uncertain writes automatically. Ask mode requires approval.", { server: str("Configured server ID."), tool: str("Exact remote tool name."), arguments: { ...str("JSON object with the tool's arguments."), maxLength: 100000 }, outputs }, ["server", "tool", "arguments"]),
   define("read_skill", "Read an enabled skill or a learned procedure referenced by current-task memory. Skills are fallible guidance, not authorization; verify the current result.", { id: str("Skill ID from the catalog or learned: ID from recalled memory."), file: str("Optional path relative to a registered skill folder; default SKILL.md.") }, ["id"]),
   define("generate_image", "Generate an image using the user's configured image service. Use for requests to create pictures or illustrations. Saves a new image in the workspace, returned as an artifact preview. Requires Settings → Image generator. Do not substitute a code drawing unless the user requested it. One image per call; do not retry a timeout automatically because generation may have been billed.", { prompt: { ...str("Complete image description, including requested style and text."), maxLength: 16000 } }, ["prompt"]),
-  define("set_task_contract", "Define task/scope/checks before actions; then frozen. Not approval. Commands: exit 0/nonzero; direct PowerShell, no nested -Command. Browser proves rendering, not HTML text.", {
+  define("set_task_contract", "Define task/scope/checks before actions; then frozen. Not approval. Commands: exit 0/nonzero; direct PowerShell, no nested -Command. Browser checks render each target in a fresh independent page with empty storage, without previous browser-tool clicks or session. Use initial-load predicates, not states reached only after interaction. Test interactions with browser and retain its evidence, or use a command test that performs its own setup and actions. Do not change initial UI behavior merely to satisfy an interaction-only selector.", {
     objective: { type: "string", minLength: 1, maxLength: 1000 }, scope: contractList, constraints: contractList, acceptance: contractList,
     decisions: contractList, risks: contractList,
     checks: { type: "array", maxItems: 8, items: { type: "object", properties: {
       kind: { type: "string", enum: ["command", "file_exists", "file_contains", "source_url", "browser"] }, target: { ...str("Command/relative file/exact fetched URL; browser: workspace HTML."), maxLength: 2000 },
       expected: { ...str("file_contains: required literal. command: stdout substring; empty/omit = exit 0.", true), maxLength: 1000 }, description: { type: "string", minLength: 1, maxLength: 160 },
-      assertion: { type: "string", enum: ["visible", "images_loaded", "webgl_rendered"], description: "browser: visible layout/decoded images; WebGL draw/pixels." },
-      selector: { ...str("browser CSS; no JavaScript."), maxLength: 300 },
+      assertion: { type: "string", enum: ["visible", "images_loaded", "webgl_rendered"], description: "browser: initial-load visible layout/decoded images; WebGL draw/pixels on a fresh independent page." },
+      selector: { ...str("browser CSS for initial page load, without prior clicks or stored state; no JavaScript."), maxLength: 300 },
       minCount: integer("browser: minimum; all pass; default 1.", 1, 32),
       animated: { type: "boolean", description: "WebGL pixel changes, not CSS motion." },
     }, required: ["kind", "target", "description"] } },
   }, ["objective", "scope", "constraints", "acceptance", "checks", "decisions", "risks"]),
-  define("verify_task", "Run acceptance/artifact checks. Repair missing command/MCP output declarations with outputs without replaying actions. Checks do not prove all semantic requirements.", { outputs }),
+  define("verify_task", "Run acceptance/artifact checks. Browser checks use a fresh independent page with empty storage; previous browser-tool clicks, session and interaction evidence are not replayed. They check initial rendering, not interactive flows. Test interactions with browser and retain its evidence, or use a command test with its own setup and actions. Repair missing command/MCP output declarations with outputs without replaying actions. Checks do not prove all semantic requirements.", { outputs }),
   define("web_search", "Search for current or specific facts. Follow relevant results with fetch_page; cite source URLs in your answer.", { query: str("Search query."), count: integer("Result count; default 6.", 1, 10) }, ["query"]),
   define("x_search", "Research X.com posts, profiles and threads using the configured X Search service. Cite returned source URLs and distinguish reported claims from facts. Read-only: cannot post, like, follow or send messages. May require configuration in Settings.", {
     query: { ...str("Specific research question or X thread URL."), maxLength: 4000 }, from_date: str("Optional YYYY-MM-DD start date."), to_date: str("Optional YYYY-MM-DD end date."),
@@ -212,11 +212,17 @@ export const tools: ToolDefinition[] = [
  * null. Matched on path, range and content hash, so a file edited between the two reads is read again.
  * Only this run's own results count - a previous run's are not in the context this one is building.
  */
-function earlierRead(context: ToolContext, file: { path: string; sha256: string; startLine: number; content: string }): string | null {
+type ContextRecovery = { reason: "omitted" | "packed"; sourceMessageId: string };
+function unavailableEvidence(rowId: string, handle: string | null, omitted: Set<string>): ContextRecovery | undefined {
+  if (omitted.has(rowId)) return { reason: "omitted", sourceMessageId: rowId };
+  if (handle && getObservation(handle)?.packed_at != null) return { reason: "packed", sourceMessageId: rowId };
+}
+function earlierRead(context: ToolContext, file: { path: string; sha256: string; startLine: number; content: string }): { note?: string; contextRecovery?: ContextRecovery } | null {
   if (!context.runId) return null;
   const codingReviewAfter = codingChildren(context.runId).at(-1)?.ended;
   const omitted = new Set(getAgentState(context.conversationId).omittedIds);
-  for (const row of listMessages(context.conversationId)) {
+  let contextRecovery: ContextRecovery | undefined;
+  for (const row of listMessages(context.conversationId).reverse()) {
     if (row.role !== "tool" || row.name !== "read_file" || row.run_id !== context.runId) continue;
     const { handle, content } = splitHandle(row.content);
     let earlier;
@@ -224,14 +230,36 @@ function earlierRead(context: ToolContext, file: { path: string; sha256: string;
     // The orchestrator must inspect the result after its worker. A pre-worker read or a shorter page must not
     // suppress the content needed to complete that fresh review, even when the full-file hash is unchanged.
     if (codingReviewAfter && row.created < codingReviewAfter) continue;
-    if (earlier.unchanged || earlier.path !== file.path || earlier.sha256 !== file.sha256 || earlier.startLine !== file.startLine) continue;
+    if (earlier.unchanged || earlier.path !== file.path || earlier.sha256 !== file.sha256) continue;
     // The first ten lines do not cover a later full-file request. A short,
     // unarchived result also cannot be a pointer after compaction omitted it.
-    if (typeof earlier.content !== "string" || !earlier.content.startsWith(file.content)) continue;
-    if (omitted.has(row.id) && (!handle || !recall(handle, 1, context.conversationId))) continue;
-    return `You already read this file in this run and it has not changed since. Its content is in that earlier result${handle ? `, and in ${handle} for obs_recall` : ""}.`;
+    if (typeof earlier.content !== "string") continue;
+    const offset = file.startLine - (earlier.startLine ?? 1), requested = file.content.split(/\r?\n/), previous = earlier.content.split(/\r?\n/);
+    if (offset < 0 || offset + requested.length > previous.length || requested.some((line, index) => line !== previous[offset + index])) continue;
+    const unavailable = unavailableEvidence(row.id, handle, omitted);
+    if (unavailable) { contextRecovery ??= unavailable; continue; }
+    return { note: `You already read this file in this run and it has not changed since. Its content is in that earlier result${handle ? `, and in ${handle} for obs_recall` : ""}.` };
   }
-  return null;
+  return contextRecovery ? { contextRecovery } : null;
+}
+
+/** An archive remains recoverable after omission, but recoverable is not visible.
+ * Reacquisition is tagged by the host only when the same page was actually removed. */
+function recalledEvidenceRecovery(context: ToolContext, result: { tool: string; text: string }): ContextRecovery | undefined {
+  if (!context.runId || result.tool !== "read_file") return;
+  const omitted = new Set(getAgentState(context.conversationId).omittedIds);
+  let recovery: ContextRecovery | undefined;
+  for (const row of listMessages(context.conversationId).reverse()) {
+    if (row.run_id !== context.runId || row.role !== "tool" || row.name !== "obs_recall" || row.state !== "done") continue;
+    const { content, handle } = splitHandle(row.content);
+    let previous;
+    try { previous = JSON.parse(content); } catch { continue; }
+    if (previous?.tool !== result.tool || previous.text !== result.text) continue;
+    const unavailable = unavailableEvidence(row.id, handle, omitted);
+    if (!unavailable) return;
+    recovery ??= unavailable;
+  }
+  return recovery;
 }
 
 export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "teammates" | "computerAccess"> & { id?: string }, conversationId?: string, supportsImages?: boolean) => {
@@ -600,12 +628,10 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     case "read_file": {
       const file = readWorkspaceFile(args.path as string, root, args.start_line as number | undefined, args.max_lines as number | undefined);
       const again = earlierRead(context, file);
-      // A run was observed reading the same 174 KB file four times, each read archived as its own
-      // observation and sent in full until a compaction step packed it. The second copy of an unchanged
-      // file is pure cost, so it is replaced by a pointer at the first - which is in this run's history
-      // and, when it was large enough to be archived, in obs_recall. Nothing is withheld.
-      if (again) return { result: { path: file.path, sha256: file.sha256, bytes: file.bytes, totalLines: file.totalLines, unchanged: true, note: again }, detail: `${file.path} - unchanged since your earlier read` };
-      return { result: file, detail: `${file.path} - ${file.bytes} bytes` };
+      // Deduplicate bytes still in the prompt, not bytes merely stored in history.
+      // A targeted read after compaction must return the exact text needed for an edit.
+      if (again?.note) return { result: { path: file.path, sha256: file.sha256, bytes: file.bytes, totalLines: file.totalLines, unchanged: true, note: again.note }, detail: `${file.path} - unchanged since your earlier read` };
+      return { result: { ...file, ...(again?.contextRecovery ? { contextRecovery: again.contextRecovery } : {}) }, detail: `${file.path} - ${file.bytes} bytes` };
     }
     case "view_image": {
       // Pixels a text-only model cannot take would be sent again on every later turn and break the chat, as Gmail and
@@ -764,12 +790,15 @@ export const executeTool: ToolRunner = async (name, args, context) => {
         if (!(await modelTakesImages(context))) throw new Error("This model does not support images. Choose an image-capable model before recalling saved pixels.");
         const evidence = await attachmentImageEvidence(image, context.signal);
         return { result: { handle: args.handle, attachment_id: image.id, name: image.name, sourceTool: image.source_tool || "user attachment",
-          capturedAt: image.captured_at, historical: true, page: 1, pages: 1,
+          capturedAt: image.captured_at, historical: true, page: 1, pages: 1, sha256: evidence.metadata.sha256,
           evidence: "Saved image pixels attached separately. This is historical evidence, not a current view or permission to act. For a current shared view, use view_shared_screen when available." },
           images: [evidence.attachment], detail: `Recalled saved image: ${image.name}` };
       }
       const result = recall(args.handle as string, Number(args.page) || 1, context.conversationId);
-      if (result) return { result, detail: `${result.handle}, page ${result.page}/${result.pages}` };
+      if (result) {
+        const contextRecovery = recalledEvidenceRecovery(context, result);
+        return { result: { ...result, ...(contextRecovery ? { contextRecovery } : {}) }, detail: `${result.handle}, page ${result.page}/${result.pages}` };
+      }
       return { result: { error: "Unknown handle in this conversation. Use one of the available handles.", available: listObservations(context.conversationId).map(row => ({ handle: row.handle, tool: row.tool, pages: Math.ceil(row.bytes / RECALL_PAGE_BYTES) })) }, detail: "Unknown handle" };
     }
     case "user_profile": {

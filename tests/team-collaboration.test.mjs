@@ -6,6 +6,7 @@ import { beginRun, stopRun } from '../lib/runs.ts';
 import { taskContext } from '../lib/taskCoordinator.ts';
 import { teamActivitySnapshot } from '../lib/teamActivitySnapshot.ts';
 import { recordRunContext } from '../lib/runContextEvents.ts';
+import { startRunActivity } from '../lib/runActivity.ts';
 import { GET } from '../app/api/runs/[id]/activity/route.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 const original = { ...process.env }, cleanup = [];
@@ -13,6 +14,74 @@ afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn()
 function setup() { const temp = tempWorkspace(); cleanup.push(() => { closeDb(); temp.cleanup(); }); useProvider('http://127.0.0.1:1/v1', { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, 'agent'), SPARK_CHAT_CONFIG_FILE: join(temp.path, 'config.env'), SPARK_TASK_MAX_ROUNDS: '50', AGENT_AUTO_LEARN: 'false' }); return temp.path; }
 function begin(root, options = {}, conversation = createConversation('Team fixture')) { const entry = beginRun(conversation.id, root, 'test', 'fixture', 30, options); cleanup.push(() => { if (getRun(entry.run.id)?.status === 'running') { stopRun(entry.run.id); finishRun(entry.run.id, 'stopped'); } entry.dispose(); }); return entry; }
 function message(entry, name, payload, state = 'done') { return addMessage(entry.run.conversation_id, 'tool', JSON.stringify(payload), { runId: entry.run.id, name, state }); }
+function activity(entry) { const handle = startRunActivity(entry.run.id); cleanup.push(handle.close); return handle.recorder; }
+function stage(recorder, id, taskPhase) { recorder.event({ type: 'stage', id, label: id, icon: 'chart', state: 'active', taskPhase }); }
+
+test('recorded review is visible for consultations and single agents, and repairs return to Work', () => {
+  const root = setup(), parent = begin(root), recorder = activity(parent);
+  stage(recorder, 'dispatch', 'assign');
+  assert.equal(teamActivitySnapshot(parent.run.id).phase, 'assign');
+  const child = begin(root, { parentRunId: parent.run.id }), worker = activity(child);
+  stage(worker, 'research', 'work');
+  assert.equal(teamActivitySnapshot(parent.run.id).phase, 'work');
+  finishRun(child.run.id, 'completed');
+  assert.notEqual(teamActivitySnapshot(parent.run.id).phase, 'review', 'worker completion alone is not evidence of review');
+  stage(recorder, 'returned-results', 'review');
+  let graph = teamActivitySnapshot(parent.run.id);
+  assert.equal(graph.phase, 'review'); assert.equal(graph.nodes[0].status, 'Reviewing results');
+  stage(recorder, 'repair', 'work');
+  graph = teamActivitySnapshot(parent.run.id);
+  assert.equal(graph.phase, 'work'); assert.notEqual(graph.nodes[0].status, 'Reviewing results');
+  stage(recorder, 'verification', 'review');
+  assert.equal(teamActivitySnapshot(parent.run.id).phase, 'review');
+  finishRun(parent.run.id, 'completed');
+  graph = teamActivitySnapshot(parent.run.id);
+  assert.equal(graph.phase, 'done'); assert.equal(graph.phaseStatus, 'Run completed'); assert.equal(graph.running, false);
+  const single = begin(root), singleRecorder = activity(single);
+  stage(singleRecorder, 'verify-without-a-worker', 'review');
+  assert.equal(teamActivitySnapshot(single.run.id).phase, 'review');
+});
+
+test('one reviewer does not hide another active worker in the overall stage', () => {
+  const root = setup(), parent = begin(root), recorder = activity(parent);
+  stage(recorder, 'delegating', 'assign');
+  const review = begin(root, { parentRunId: parent.run.id }), work = begin(root, { parentRunId: parent.run.id });
+  stage(activity(review), 'checking', 'review'); stage(activity(work), 'implementing', 'work');
+  assert.equal(teamActivitySnapshot(parent.run.id).phase, 'work');
+  finishRun(work.run.id, 'completed');
+  assert.equal(teamActivitySnapshot(parent.run.id).phase, 'review');
+  stage(recorder, 'parent-repair', 'work');
+  assert.equal(teamActivitySnapshot(parent.run.id).phase, 'work');
+});
+
+test('Stop and every unsuccessful outcome clear the active stage without claiming Done', () => {
+  const root = setup();
+  for (const outcome of ['stopped', 'failed', 'interrupted', 'budget_exhausted', 'needs_review']) {
+    const entry = begin(root), recorder = activity(entry);
+    stage(recorder, 'review', 'review');
+    db().prepare('UPDATE runs SET cancel_requested=? WHERE id=?').run(Date.now(), entry.run.id);
+    let graph = teamActivitySnapshot(entry.run.id);
+    assert.equal(graph.phase, null); assert.equal(graph.phaseStatus, 'Stopping');
+    finishRun(entry.run.id, outcome);
+    graph = teamActivitySnapshot(entry.run.id);
+    assert.equal(graph.phase, null); assert.equal(graph.running, false);
+    assert.equal(graph.phaseStatus, graph.nodes[0].status);
+  }
+});
+
+test('legacy activity has a conservative fallback and a completed root cannot conceal a running child', () => {
+  const root = setup(), parent = begin(root), child = begin(root, { parentRunId: parent.run.id });
+  db().prepare('INSERT INTO run_activity(run_id,phase,phase_since,last_signal,step_label) VALUES (?,?,?,?,?)')
+    .run(parent.run.id, 'model_output', Date.now(), Date.now(), '');
+  finishRun(child.run.id, 'completed');
+  assert.equal(teamActivitySnapshot(parent.run.id).phase, 'work');
+  const orphan = begin(root, { parentRunId: parent.run.id });
+  finishRun(parent.run.id, 'completed');
+  const graph = teamActivitySnapshot(parent.run.id);
+  assert.equal(graph.phase, null); assert.equal(graph.running, true);
+  assert.match(graph.phaseStatus, /Assigned work still running/);
+  assert.equal(graph.nodes.find(node => node.id === orphan.run.id).state, 'working');
+});
 
 test('a single agent has no invented team; the graph is read-only and returns compact identity', async () => {
   const entry = begin(setup());
@@ -31,7 +100,7 @@ test('actual workers, approval and Stop are shown without converting child compl
   assert.equal(graph.nodes.length, 2); assert.equal(graph.nodes[0].status, 'Coordinating');
   assert.equal(graph.edges[0].from, parent.run.id); assert.equal(graph.edges[0].to, child.run.id);
   db().prepare("INSERT INTO task_approvals VALUES (?,?,?,?,?,?,'pending',?,?,NULL,NULL,'')").run('approval', child.run.id, taskContext(child.run.id).taskId, '{}', 'digest', 'binding', Date.now(), Date.now() + 60000);
-  graph = teamActivitySnapshot(parent.run.id); assert.equal(graph.nodes[1].status, 'Waiting for approval');
+  graph = teamActivitySnapshot(parent.run.id); assert.equal(graph.nodes[1].status, 'Waiting for your approval');
   db().prepare('UPDATE runs SET cancel_requested=? WHERE id=?').run(Date.now(), child.run.id);
   assert.equal(teamActivitySnapshot(parent.run.id).nodes[1].status, 'Stopping');
   db().prepare('UPDATE runs SET cancel_requested=NULL WHERE id=?').run(child.run.id);

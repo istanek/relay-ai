@@ -60,6 +60,9 @@ test('grouped browser checks reuse one page and retain individual pass/fail evid
   assert.equal(verified.passed, false); assert.equal(calls, 1, 'independent HTML check reuses the same browser evidence');
   const browser = verified.results.filter(result => result.check.kind === 'browser');
   assert.equal(browser[0].passed, true); assert.equal(browser[1].passed, false);
+  assert.deepEqual(browser[1].evidence.execution, { mode: 'fresh_page', setupActions: 0, interactiveSessionReused: false });
+  assert.match(browser[1].detail, /fresh page with empty storage and no setup clicks/);
+  assert.match(browser[1].detail, /Earlier interactive browser actions are not reused/);
   assert.equal(verificationIsCurrent(context.conversationId, root), false);
 });
 

@@ -501,7 +501,7 @@ function fullReply(reply: BrowserReply, state: RunState, root: string, head: str
   return { result, detail };
 }
 
-/** click, type, press, scroll and wait on the same page: what changed since the last reply. */
+/** Same-page actions compare text and described controls, not pixels. A CSS-only change may leave both unchanged. */
 function deltaReply(reply: BrowserReply, state: RunState, root: string, head: string, { scrolled = false, parts = [], extra = {} }: { scrolled?: boolean; parts?: string[]; extra?: Record<string, unknown> } = {}): Built {
   const page = reply.page!;
   const found = reported(reply, state, false);
@@ -514,7 +514,7 @@ function deltaReply(reply: BrowserReply, state: RunState, root: string, head: st
   const elementsPart = !fresh.length ? "" : scrolled ? `${fresh.length} ${fresh.length === 1 ? "element came" : "elements came"} into view` : plural(fresh.length, "new or changed element");
   const change = changed.length || removed || fresh.length
     ? [changed.length ? plural(changed.length, "new line") : "", removed ? `${removed} removed` : "", elementsPart].filter(Boolean).join(", ")
-    : "no visible change";
+    : "no text or control changes; pixels not compared";
   const errorParts = anything(found) ? countParts(found, true) : [];
   const { summary, detail } = summarize([head, ...parts, scrolled ? `scroll ${page.scroll.y}/${page.scroll.height}` : "", change, ...errorParts], reply.ms);
   const note = noteOf(reply);

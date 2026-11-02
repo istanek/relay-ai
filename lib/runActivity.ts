@@ -1,8 +1,8 @@
 import { db } from "./db";
-import type { StreamEvent } from "./types";
+import type { RunTaskPhase, StreamEvent } from "./types";
 
 export type ActivityPhase = "preparing" | "model_wait" | "model_output" | "step" | "between_steps" | "finishing";
-export type RunActivitySnapshot = { phase: ActivityPhase; phase_since: number; last_signal: number; last_evidence: number | null; stalled_steps: number; step_label: string };
+export type RunActivitySnapshot = { phase: ActivityPhase; task_phase: RunTaskPhase | null; phase_since: number; last_signal: number; last_evidence: number | null; stalled_steps: number; step_label: string };
 const WRITE_INTERVAL = 5000;
 
 /** Passive, bounded observations. Output arriving is activity, not evidence of task progress.
@@ -10,7 +10,7 @@ const WRITE_INTERVAL = 5000;
  * No timer, model call or recovery action. Failure to record must never affect execution. */
 export class RunActivityRecorder {
   private snapshot: RunActivitySnapshot;
-  private stages = new Map<string, { label: string; detail?: string }>();
+  private stages = new Map<string, { label: string; detail?: string; taskPhase?: RunTaskPhase }>();
   private models = new Map<symbol, boolean>();
   private key: string | symbol = "preparing";
   private written = -Infinity;
@@ -21,7 +21,7 @@ export class RunActivityRecorder {
   constructor(save: (snapshot: RunActivitySnapshot) => void, now: () => number = Date.now) {
     this.save = save; this.now = now;
     const at = now();
-    this.snapshot = { phase: "preparing", phase_since: at, last_signal: at, last_evidence: null, stalled_steps: 0, step_label: "" };
+    this.snapshot = { phase: "preparing", task_phase: "intake", phase_since: at, last_signal: at, last_evidence: null, stalled_steps: 0, step_label: "" };
     this.flush(true);
   }
   private flush(force = false) {
@@ -49,20 +49,28 @@ export class RunActivityRecorder {
       if (event.state === "active") {
         const old = this.stages.get(event.id);
         const label = event.label.slice(0, 160), detail = event.detail?.slice(0, 512);
-        if (old?.label === label && old?.detail === detail) return;
-        transition = !old || old.label !== label;
-        this.stages.set(event.id, { label, detail });
+        // A new tool or an explicit stage transition changes task activity. A heartbeat
+        // from an existing outer tool must not overwrite a nested review's phase.
+        const semanticTransition = !!event.taskPhase && (!old || old.taskPhase !== event.taskPhase);
+        if (old?.label === label && old?.detail === detail && !semanticTransition) return;
+        transition = !old || old.label !== label || semanticTransition;
+        if (semanticTransition) this.snapshot.task_phase = event.taskPhase!;
+        this.stages.set(event.id, { label, detail, taskPhase: event.taskPhase ?? old?.taskPhase });
         if (this.stages.size > 32) this.stages.delete(this.stages.keys().next().value!);
       } else this.stages.delete(event.id);
       this.activity(transition);
     } else if (event.type === "user_message") {
       this.snapshot.stalled_steps = 0;
+      this.snapshot.task_phase = "work";
       this.activity(true);
     }
   }
   model() {
     const id = Symbol("request");
-    if (!this.closed && !this.finishing) { this.models.set(id, false); this.activity(true); }
+    if (!this.closed && !this.finishing) {
+      if (this.snapshot.task_phase === "intake" && !this.stages.size) this.snapshot.task_phase = "work";
+      this.models.set(id, false); this.activity(true);
+    }
     return {
       output: () => { if (this.models.has(id) && !this.closed && !this.finishing) { this.models.set(id, true); this.activity(); } },
       end: () => { if (this.models.delete(id) && !this.closed && !this.finishing) this.activity(true); },
@@ -88,11 +96,11 @@ export const runActivity = (runId?: string) => runId ? active.get(runId) : undef
 
 export function startRunActivity(runId: string) {
   const recorder = new RunActivityRecorder(snapshot => {
-    db().prepare(`INSERT INTO run_activity (run_id,phase,phase_since,last_signal,last_evidence,stalled_steps,step_label)
-      SELECT id,?,?,?,?,?,? FROM runs WHERE id=? AND status='running'
+    db().prepare(`INSERT INTO run_activity (run_id,phase,phase_since,last_signal,last_evidence,stalled_steps,step_label,task_phase)
+      SELECT id,?,?,?,?,?,?,? FROM runs WHERE id=? AND status='running'
       ON CONFLICT(run_id) DO UPDATE SET phase=excluded.phase,phase_since=excluded.phase_since,last_signal=excluded.last_signal,
-        last_evidence=excluded.last_evidence,stalled_steps=excluded.stalled_steps,step_label=excluded.step_label`)
-      .run(snapshot.phase, snapshot.phase_since, snapshot.last_signal, snapshot.last_evidence, snapshot.stalled_steps, snapshot.step_label, runId);
+        last_evidence=excluded.last_evidence,stalled_steps=excluded.stalled_steps,step_label=excluded.step_label,task_phase=excluded.task_phase`)
+      .run(snapshot.phase, snapshot.phase_since, snapshot.last_signal, snapshot.last_evidence, snapshot.stalled_steps, snapshot.step_label, snapshot.task_phase, runId);
   });
   active.set(runId, recorder);
   return { recorder, close: () => { recorder.close(); if (active.get(runId) === recorder) active.delete(runId); } };

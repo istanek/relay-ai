@@ -239,7 +239,8 @@ test("open, actions and snapshot: verdict first, deltas after actions, the whole
   assert.deepEqual({ ...saved.result, ms: 0 }, { summary: "Clicked e2 (button: Save) · 1 new line, 1 removed, 1 new or changed element", navigated: false, ms: 0, changed: "Saved: Ada", removedLines: 1,
     newElements: ["[e9] button: Undo"], errors: [], errorCount: 0, failedRequests: [], blocked: [] });
   const again = (await browse({ action: "click", ref: "e9" })).result;
-  assert.equal(again.summary, "Clicked e9 (button: Undo) · no visible change");
+  assert.equal(again.summary, "Clicked e9 (button: Undo) · no text or control changes; pixels not compared");
+  assert.equal(browser.calls.filter(call => call.action === "screenshot").length, 0, "text/control deltas must not silently request expensive pixel captures");
   const snapshot = (await browse({ action: "snapshot" })).result;
   assert.deepEqual(snapshot.errors, ["form.html:5 Uncaught ReferenceError: missing is not defined"], "a snapshot shows the current page's errors again");
   assert.match(snapshot.summary, /^form\.html · 1 console error/);

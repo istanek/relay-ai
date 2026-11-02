@@ -1,11 +1,14 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { addMessage, closeDb, createConversation, insertRun, saveMemory } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, getObservation, insertRun, markObservationsPacked, saveMemory } from "../lib/db.ts";
 import { archiveIfLarge, withHandle } from "../lib/observations.ts";
 import { executeTool } from "../lib/tools.ts";
 import { writeWorkspaceFile } from "../lib/workspace.ts";
-import { tempWorkspace } from "./helpers.mjs";
+import { prepareMessages } from "../lib/context.ts";
+import { resolveEndpoint } from "../lib/provider.ts";
+import { RunProgress } from "../lib/runProgress.ts";
+import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(() => {
@@ -79,7 +82,7 @@ test("a short first page cannot suppress a longer range or a full-file read", as
   assert.equal(covered.result.unchanged, true, "a genuine covering read still avoids resending identical evidence");
 });
 
-test("compaction cannot leave an unchanged pointer to omitted evidence without a recoverable archive", async () => {
+test("omitted and packed reads return exact bytes even when an archive still exists", async () => {
   const { root, context } = setup();
   writeWorkspaceFile("small.txt", "original small file", root);
   const row = store(context, await executeTool("read_file", { path: "small.txt" }, context));
@@ -93,8 +96,70 @@ test("compaction cannot leave an unchanged pointer to omitted evidence without a
   const saved = addMessage(context.conversationId, "tool", withHandle(original, archived.handle), { name: "read_file", runId: context.runId });
   saveMemory(context.conversationId, "Earlier details omitted.", [row.id, saved.id]);
   const again = await executeTool("read_file", { path: "large.txt" }, context);
-  assert.equal(again.result.unchanged, true);
-  assert.ok(again.result.note.includes(archived.handle), "an omitted large read is still reachable by its exact archive handle");
+  assert.equal(again.result.unchanged, undefined);
+  assert.equal(again.result.content, first.result.content);
+  assert.equal(again.result.contextRecovery.reason, "omitted");
+  saveMemory(context.conversationId, "", []);
+  markObservationsPacked([archived.handle], 2);
+  const packed = await executeTool("read_file", { path: "large.txt", start_line: 20, max_lines: 5 }, context);
+  assert.equal(packed.result.contextRecovery.reason, "packed");
+  assert.equal(packed.result.content.split('\n').length, 5);
+  const current = store(context, packed);
+  assert.ok(current.id);
+  assert.equal((await executeTool("read_file", { path: "large.txt", start_line: 20, max_lines: 5 }, context)).result.unchanged, true, "a visible restored range is deduplicated normally");
+});
+
+test("a 32k prompt can omit a 13KB source, restore a targeted range and perform the actual repair", async () => {
+  const { root, context } = setup(); useProvider("http://127.0.0.1:1/v1");
+  const lines = Array.from({ length: 234 }, (_, i) => `<!-- source line ${i + 1}: ${'preserved '.repeat(4)}-->`);
+  lines[0] = '<!doctype html><html><body>'; lines[119] = '<button>BROKEN_CONTROL</button>'; lines[233] = '</body></html>';
+  writeWorkspaceFile("index.html", lines.join('\n'), root);
+  addMessage(context.conversationId, 'user', 'Repair the broken control without changing the rest of index.html.', { runId: context.runId });
+  let serial = 0;
+  const saveCall = (name, args, result) => {
+    const id = `context-${++serial}`;
+    addMessage(context.conversationId, 'assistant', '', { runId: context.runId, toolCalls: JSON.stringify([{ id, type:'function', function:{name, arguments:JSON.stringify(args)} }]) });
+    const payload = JSON.stringify(result), packed = archiveIfLarge(context.conversationId, name, payload, serial);
+    return { row:addMessage(context.conversationId, 'tool', withHandle(payload, packed.handle), { name, toolCallId:id, runId:context.runId }), handle:packed.handle };
+  };
+  const tracker = new RunProgress(), first = await executeTool('read_file', { path:'index.html' }, context);
+  const saved = saveCall('read_file', { path:'index.html' }, first.result);
+  assert.ok(saved.handle); tracker.observe('read_file', {}, first.result, 'done');
+  for (let n=0;n<12;n++) addMessage(context.conversationId, 'assistant', `Earlier task detail ${n}. ` + 'Historical detail does not contain the source bytes. '.repeat(800), { runId:context.runId });
+  saveCall('list_files', {}, {entries:[]});
+  const cfg = { endpoint:resolveEndpoint('test'), model:'fixture', contextTokens:32768, maxTokens:4096, outputReserve:16384, skipAuxiliaryReduction:true, enableThinking:false, temperature:0 };
+  const compacted = await prepareMessages(context.conversationId, 1, cfg, root);
+  assert.ok(compacted.omittedIds.includes(saved.row.id), 'real context preparation removed the original source');
+  assert.ok(getObservation(saved.handle), 'archival availability does not mean bytes remain in the prompt');
+  tracker.observe('list_files', {}, {entries:[]}, 'done');
+  for (let n=0;n<4;n++) tracker.observe('list_files', {}, {entries:[]}, 'done');
+  const restored = await executeTool('read_file', {path:'index.html', start_line:118, max_lines:5}, context);
+  assert.match(restored.result.content, /BROKEN_CONTROL/);
+  assert.equal(restored.result.contextRecovery.reason, 'omitted');
+  const measured = tracker.observe('read_file', {}, restored.result, 'done');
+  assert.equal(measured.fresh, false); assert.equal(measured.restored, true); assert.equal(measured.stalled, 4);
+  saveCall('read_file', {path:'index.html', start_line:118, max_lines:5}, restored.result);
+  const ready = await prepareMessages(context.conversationId, 2, cfg, root);
+  assert.match(ready.messages.findLast(message=>message.role==='tool').content, /BROKEN_CONTROL/);
+  const edited = await executeTool('edit_file', {path:'index.html', old_text:'BROKEN_CONTROL', new_text:'WORKING_CONTROL', expected_hash:restored.result.sha256}, context);
+  assert.equal(tracker.observe('edit_file', {}, edited.result, 'done').stalled, 0);
+  const checked = await executeTool('read_file', {path:'index.html', start_line:120, max_lines:1}, context);
+  assert.equal(checked.result.content, '<button>WORKING_CONTROL</button>');
+});
+
+test("only an evicted prior archive page receives recovery metadata", async () => {
+  const {root, context} = setup();
+  writeWorkspaceFile('page.txt', 'Original source line.\n'.repeat(800), root);
+  const file = await executeTool('read_file', {path:'page.txt'}, context);
+  const archived = archiveIfLarge(context.conversationId, 'read_file', JSON.stringify(file.result), 1);
+  const first = await executeTool('obs_recall', {handle:archived.handle, page:1}, context);
+  assert.equal(first.result.contextRecovery, undefined);
+  const row = store(context, first, 'obs_recall');
+  assert.equal((await executeTool('obs_recall', {handle:archived.handle, page:1}, context)).result.contextRecovery, undefined);
+  saveMemory(context.conversationId, 'Omitted the earlier recalled page.', [row.id]);
+  const restored = await executeTool('obs_recall', {handle:archived.handle, page:1}, context);
+  assert.equal(restored.result.contextRecovery.reason, 'omitted');
+  assert.equal(restored.result.text, first.result.text);
 });
 
 test("another run's read does not suppress this run's", async () => {

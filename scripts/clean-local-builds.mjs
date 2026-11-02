@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 
 const DAY = 24 * 60 * 60 * 1000;
 export const ALWAYS_KEEP = ["chrome-browser-build", "builder-cache", "workspace-final-2026-10-21", "workspace-redesign-verified-2026-10-21", "workspace-ready-2026-10-21", "delete-last-chat-2026-10-21", "chrome-main-2026-10-21", "run-completion-2026-10-21", "stop-cancelled-image-2026-10-21",
-  "memory-project-preview-2026-11-02-v2", "relay-evidence-preview-v3"];
+  "memory-project-preview-2026-11-02-v2", "relay-evidence-preview-v3", "relay-team-phases-preview-v4"];
 /**
  * Root builds a tracked launcher runs. Running the app writes nothing into its build, so a preview someone opens every
  * day looked unchanged after three, and --delete took it: the next double-click said "Local fix is not built"

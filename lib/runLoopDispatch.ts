@@ -1,4 +1,4 @@
-import { addAttachment, addMessage, getObservation } from "./db";
+import { addAttachment, addMessage, db, getObservation } from "./db";
 import { archiveIfLarge, withHandle } from "./observations";
 import { STAGE_ICONS, STAGE_LABELS, availableTools, executeTool } from "./tools";
 import { classifyFailure } from "./failures";
@@ -8,7 +8,7 @@ import { SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "./log";
 import { BROWSER_COMMAND_HINT, isBrowserCommand } from "./browserGuidance";
 import type { ToolCall } from "./provider";
-import type { Attachment } from "./types";
+import type { Attachment, RunTaskPhase } from "./types";
 import { inspectExternalContent } from "./jevAssistance";
 import { assertReviewRecoveryTool, currentReviewRecovery } from "./reviewRecovery";
 import { withReviewRecoveryScope } from "./reviewRecoveryScope";
@@ -64,6 +64,13 @@ function isPoll(call: ToolCall, runId?: string): boolean {
 
 export type DispatchDeps = { ctx: RunContext; speaker: Speaker; verdict: LoopVerdict; ledger: RunLedger; requestIndex: number; looping: boolean; handoff: (id: string, reason: string) => Promise<BotHandoff> };
 
+/** Classify execution, never infer task progress from display wording or a model's claim. */
+export function toolTaskPhase(name: string): RunTaskPhase {
+  if (["handoff_to_bot", "delegate_tasks", "dispatch_coding_worker"].includes(name)) return "assign";
+  if (["verify_task", "review_answer"].includes(name)) return "review";
+  return "work";
+}
+
 export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Promise<void> {
   const { ctx, speaker, verdict, ledger } = deps;
   // Captured before executeTool so a handoff row keeps the sender's identity.
@@ -71,7 +78,7 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
   const name = call.function.name;
   const label = STAGE_LABELS[name] ?? `Running ${name}`;
   const icon = STAGE_ICONS[name] ?? "search";
-  ctx.emit({ type: "stage", id: call.id, label, icon, state: "active" });
+  ctx.emit({ type: "stage", id: call.id, label, icon, state: "active", taskPhase: toolTaskPhase(name) });
   let payload: string, detail: string;
   let images: Attachment[] = [];
   let args: Record<string, unknown> = {};
@@ -129,9 +136,24 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
   if (packed.handle) ctx.progress.registerArchive(packed.handle, name, payload);
   if (packed.handle) detail += `; saved as ${packed.handle}`;
   const toolMessage = addMessage(ctx.conversationId, "tool", withHandle(payload, packed.handle), { toolCallId: call.id, name, detail, runId: ctx.runId, state, botSnapshot: JSON.stringify(actingBot) });
+  let returnedResults = false;
   if (state === "done" && ctx.runId) {
-    try { recordRunContext(ctx.runId, toolMessage.id, name, JSON.parse(payload)); }
+    try {
+      recordRunContext(ctx.runId, toolMessage.id, name, JSON.parse(payload));
+      // Returning a child is not the same as delivering its evidence to this parent.
+      // Begin the review stage only after the actual tool result and delivery are stored.
+      if (["delegate_tasks", "dispatch_coding_worker"].includes(name) && db().prepare(
+        "SELECT 1 FROM run_context_events WHERE run_id=? AND delivery_id=? AND kind='result' LIMIT 1"
+      ).get(ctx.runId, toolMessage.id)) {
+        returnedResults = true;
+      }
+    }
     catch { log("warn", "run.context_record_failed", { runId: ctx.runId, tool: name }); }
+  }
+  if (toolTaskPhase(name) === "assign" && state !== "stopped") {
+    // A failed/empty assignment leaves the owner working, not waiting forever for
+    // a worker that never started. Update the existing stage, never add a new card.
+    ctx.emit({ type: "stage", id: call.id, label: returnedResults ? "Reviewing returned results" : label, icon, state: "active", taskPhase: returnedResults ? "review" : "work" });
   }
   for (const image of images) addAttachment(toolMessage.id, image);
   ctx.emit({ type: "stage", id: call.id, label, detail, icon, state, ...(images.length ? { attachments: images } : {}) });

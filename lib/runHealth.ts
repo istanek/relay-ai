@@ -17,7 +17,7 @@ const terminal: Record<Exclude<RunStatus, "running">, [string, string]> = {
   failed: ["Run failed", "Check the recorded error before continuing."],
   interrupted: ["Run interrupted", "The app could not finish this run. Review recorded actions before continuing."],
   budget_exhausted: ["Run limit reached", "The run stopped at its configured limit. Review the unfinished work before continuing."],
-  needs_review: ["Review needed", "The run ended with work that needs review. Check its findings before continuing."],
+  needs_review: ["Needs attention", "This run has ended with unresolved checks or findings. Open the chat for the reason; continue the task or send a new instruction to resume."],
 };
 
 /** Read-only, per-attempt diagnosis. Never infer failure from elapsed time, release a lock,

@@ -42,6 +42,8 @@ export type ChatMessage = {
 export type ConversationDelegation = { parentConversationId: string; parentRunId: string; parentTitle: string };
 /** "unverified": the step ran but confirmed nothing, such as a Jev review that abstained; neither done (✓) nor a warning. */
 export type ToolStageState = "active" | "queued" | "done" | "error" | "stopped" | "warning" | "unverified";
+/** Observed task activity, independent of model transport and terminal run outcomes. */
+export type RunTaskPhase = "intake" | "assign" | "work" | "review";
 
 export type CodingActivityPhase = "planning" | "coding" | "waiting" | "reviewing" | "returned" | "completed" | "attention" | "stopping" | "stopped";
 export type CodingActivityParticipant = { bot: BotIdentity; runId?: string; phase: CodingActivityPhase; label: string };
@@ -338,6 +340,7 @@ export type StreamEvent =
       id: string;
       label: string;
       detail?: string;
+      taskPhase?: RunTaskPhase;
       icon?: string;
       attachments?: Attachment[];
       state: ToolStageState;

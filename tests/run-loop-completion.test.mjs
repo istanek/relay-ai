@@ -92,8 +92,8 @@ test("unverified contract checks keep annotated prose visible and accept the ans
   assert.deepEqual(first.map(row => [row.role, row.name, row.state]), [["assistant", "", "done"], ["tool", "verify_task", "error"]]);
   assert.match(first[0].tool_calls, /verify_task/); assert.equal(first[1].tool_call_id, "verify_stored-1");
   assert.equal(JSON.parse(first[1].content).passed, false); assert.match(JSON.parse(first[1].content).error, /Acceptance checks failed/);
-  assert.equal(events.filter(event => event.type === "stage" && String(event.id).startsWith("verify_")).length, 0, "The in-loop verification emits no stage of its own; only verifyTask's per-check stages appear.");
-  assert.deepEqual(events.filter(event => event.type === "stage").map(event => [event.label, event.state]), [["The output file exists", "active"], ["The output file exists", "error"], ["Verification incomplete", "warning"]]);
+  assert.deepEqual(events.filter(event => event.type === "stage" && event.id === "verify_stored-1").map(event => [event.state, event.taskPhase]), [["active", "review"], ["error", undefined]], "Automatic checks expose review activity without claiming a successful outcome.");
+  assert.deepEqual(events.filter(event => event.type === "stage").map(event => [event.label, event.state]), [["Checking completion", "active"], ["The output file exists", "active"], ["The output file exists", "error"], ["Checking completion", "error"], ["Verification incomplete", "warning"]]);
   writeFileSync(join(temp.path, "out.txt"), "written");
   assert.equal(await evaluateFinalAnswer(deps, round("Done, the file exists.", { storedId: "stored-2" })), "break");
   assert.equal(calls.retract, 0); assert.equal(ledger.toolCount, 2);
