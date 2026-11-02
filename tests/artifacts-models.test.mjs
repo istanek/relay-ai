@@ -1,3 +1,4 @@
+import { ggufModel } from "./ggufFixture.mjs";
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -78,7 +79,7 @@ test("artifact opening is an explicit same-origin HTML action pinned to the run'
   const file=await(await workspaceGet(new Request(`http://localhost/api/workspace?file=notes.md&preview=1&runId=${entry.run.id}`))).json();assert.ok(file.content.endsWith("A line\n"));assert.equal(file.truncated,false);
 });
 test("Hugging Face pins revisions, downloads complete GGUF shards, checks hashes and lists nested models", async () => {
-  setup();const revision="a".repeat(40), weights=new Map([["model-00001-of-00002.gguf",Buffer.from("GGUFfirst")],["model-00002-of-00002.gguf",Buffer.from("GGUFsecond")]]);
+  setup();const revision="a".repeat(40), weights=new Map([["model-00001-of-00002.gguf",ggufModel([], { value: 1 })],["model-00002-of-00002.gguf",ggufModel([], { value: 2 })]]);
   const server=await mock((_body,response,_n,request)=>{
     if(request.url.startsWith("/api/models?")) {assert.match(request.url,/filter=gguf/);response.end(JSON.stringify([{id:"owner/model",downloads:10}]));}
     else if(request.url.startsWith("/api/models/"))response.end(JSON.stringify({sha:revision,siblings:[...weights].map(([rfilename,bytes])=>({rfilename,size:bytes.length,lfs:{size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}}))}));
@@ -91,7 +92,7 @@ test("Hugging Face pins revisions, downloads complete GGUF shards, checks hashes
   assert.ok(readFileSync(join(done.destination,[...weights.keys()][1])).equals([...weights.values()][1]));
   await assert.rejects(startModelDownload("owner/model",revision,"gguf",[...weights.keys()][0]),/already installed/);
   await assert.rejects(hubManifest("../evil"),/repository ID/);
-  const shards=Array.from({length:12},(_,i)=>({path:`m-${String(i+1).padStart(5,'0')}-of-00012.gguf`,bytes:1}));const folder=join(modelHome(),"tail-test");mkdirSync(folder);for(const f of shards)writeFileSync(join(folder,f.path),"G");assert.equal(listLocalModels().filter(m=>m.name.startsWith('m-')).length,1);
+  const shards=Array.from({length:12},(_,i)=>({path:`m-${String(i+1).padStart(5,'0')}-of-00012.gguf`,bytes:ggufModel().length}));const folder=join(modelHome(),"tail-test");mkdirSync(folder);for(const f of shards)writeFileSync(join(folder,f.path),ggufModel());assert.equal(listLocalModels().filter(m=>m.name.startsWith('m-')).length,1);
 });
 test("failed and cancelled model downloads never appear as loadable models", async () => {
   setup();const revision="b".repeat(40);let slow=false;
@@ -104,8 +105,8 @@ test("failed and cancelled model downloads never appear as loadable models", asy
   assert.equal(existsSync(second.destination),false);
 });
 test("import copies all existing model shards into the agent library and preserves originals", async () => {
-  const root=setup(),folder=join(root,"external");mkdirSync(folder);for(const n of [1,2])writeFileSync(join(folder,`old-0000${n}-of-00002.gguf`),`GGUF${n}`);
-  const job=await importLocalModel(join(folder,"old-00001-of-00002.gguf"));const done=await settled(job.id);assert.equal(done.status,"completed",done.error);assert.equal(readFileSync(join(done.destination,"old-00002-of-00002.gguf"),'utf8'),"GGUF2");assert.ok(existsSync(join(folder,"old-00001-of-00002.gguf")));
+  const root=setup(),folder=join(root,"external");mkdirSync(folder);for(const n of [1,2])writeFileSync(join(folder,`old-0000${n}-of-00002.gguf`),ggufModel([], { value: n }));
+  const job=await importLocalModel(join(folder,"old-00001-of-00002.gguf"));const done=await settled(job.id);assert.equal(done.status,"completed",done.error);assert.deepEqual(readFileSync(join(done.destination,"old-00002-of-00002.gguf")),ggufModel([], { value: 2 }));assert.ok(existsSync(join(folder,"old-00001-of-00002.gguf")));
 });
 test("automatic runtime preparation finishes before weights download, and failures or cancellation prevent weight requests", async () => {
   setup();process.env.LLAMA_SERVER_EXE=process.execPath;

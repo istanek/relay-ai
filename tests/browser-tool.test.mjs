@@ -239,6 +239,8 @@ test("open, actions and snapshot: verdict first, deltas after actions, the whole
   // A new session starts its sequence numbers again: its first error is still new.
   const reopened = (await browse({ action: "open", url: "form.html" })).result;
   assert.deepEqual(reopened.errors, ["form.html:5 Uncaught ReferenceError: missing is not defined"]);
+  assert.notEqual(reopened.browserSession.id, opened.browserSession.id, "closing and reopening starts a different temporary storage session");
+  assert.equal(snapshot.browserSession.id, opened.browserSession.id, "snapshots identify the same session rather than implying a storage reset");
 });
 
 test("replies stay within 6 KB with the viewport first, a more-line, no double quotes and no password", async () => {
@@ -309,10 +311,16 @@ test("a session per run, shared across a run's calls, closed when the run comple
   const pages = { "page.html": { title: "Page", text: "Hello", elements: [] } };
   const { root, browser, browse, entry, conversation } = setup({ pages });
   writeFileSync(join(root, "page.html"), "<p>hi</p>");
-  await browse({ action: "open", url: "page.html" }); await browse({ action: "snapshot" });
+  const opened = (await browse({ action: "open", url: "page.html" })).result;
+  const snapshot = (await browse({ action: "snapshot" })).result;
+  assert.ok(opened.browserSession.id);
+  assert.deepEqual(opened.browserSession, { id: opened.browserSession.id, localStorage: "temporary; cleared when this session closes", sharedWithOtherRuns: false, sharedWithUserBrowser: false,
+    persistenceCheck: "Change non-default data and reopen the same URL in this session. For preservation across an update, establish the data before editing and check it afterwards. Default samples and an unchanged storage key do not prove persistence." });
+  assert.deepEqual(snapshot.browserSession, opened.browserSession);
   const other = createConversation("Other"), second = beginRun(other.id, root, "test", "test-model");
   cleanups.push(() => { finishRun(second.run.id, "stopped"); second.dispose(); });
-  await executeTool("browser", { action: "open", url: "page.html" }, { conversationId: other.id, workspace: root, runId: second.run.id });
+  const nextRun = (await executeTool("browser", { action: "open", url: "page.html" }, { conversationId: other.id, workspace: root, runId: second.run.id })).result;
+  assert.notEqual(nextRun.browserSession.id, opened.browserSession.id, "the next run cannot attest to the previous run's localStorage");
   await executeTool("browser", { action: "open", url: "page.html" }, { conversationId: conversation.id, workspace: root });
   assert.deepEqual(browser.calls.map(call => call.session), [entry.run.id, entry.run.id, second.run.id, `conv:${conversation.id}`]);
   await closeBrowserSession(entry.run.id);

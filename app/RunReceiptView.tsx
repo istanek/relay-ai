@@ -113,6 +113,16 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     {receipt.failures.length > 0 && <p>{receipt.failures.length} failed or interrupted actions are retained in the record.</p>}
     <a href={`/api/runs/${encodeURIComponent(run!.id)}/receipt`} download>Download full run record</a>
       </>}
+      <div className="sp-receipt-footer"><button type="button" className="sp-receipt-collapse" onClick={event => {
+        const details = event.currentTarget.closest("details");
+        const summary = details?.querySelector<HTMLElement>(":scope > summary");
+        // Close this receipt before moving focus, so the long hidden content cannot
+        // leave a keyboard user at the old bottom or collapse a neighbouring run.
+        if (details) details.open = false;
+        setOpen(false);
+        summary?.focus({ preventScroll: true });
+        summary?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      }}>Collapse run details</button></div>
     </details>
   </div>;
 });

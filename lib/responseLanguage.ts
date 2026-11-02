@@ -60,22 +60,32 @@ function prose(text: string): string {
 
 const WORDS = MARKERS.map(marker => ({ ...marker, set: new Set(marker.words) }));
 
+/** Quoted examples belong to the task's data, not its surrounding instructions. */
+function requestProse(text: string): string {
+  const body = prose(text).replace(/^\s*>[^\n]*(?:\n|$)/gm, " ");
+  const unquoted = body
+    .replace(/"[^"\n]*"|“[^”]*”|„[^“]*“|‘[^’]*’|‚[^‘]*‘/g, " ")
+    .replace(/(?<![\p{L}\p{N}])'[^'\n]*'(?![\p{L}\p{N}])/gu, " ");
+  // A user can quote their whole request. Keep that request, but do not let a
+  // quoted passage decide the language of prose such as: Translate "...".
+  return /\p{L}/u.test(unquoted) ? unquoted : body;
+}
+
 /**
  * The language of one message, or null when it says nothing either way - "ok", a bare file name, a
- * number. A single Czech diacritic is decisive; otherwise a side needs two marker words and more
- * than the other side has.
+ * number. Dominant function words identify the surrounding language; Czech diacritics are a
+ * fallback for short requests, not an override for English containing a Czech name or sample.
  */
 export function detectLanguage(text: string): ResponseLanguage | null {
-  const body = prose(text || "");
-  if (DIACRITICS.test(body)) return { code: "cs", name: "Czech" };
+  const body = requestProse(text || "");
   const plain = body.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
   const tokens = plain.match(/[a-z]+/g) ?? [];
   if (!tokens.length) return null;
   const scores = WORDS.map(marker => ({ marker, hits: tokens.filter(token => marker.set.has(token)).length }));
   scores.sort((a, b) => b.hits - a.hits);
   const [best, rest] = scores;
-  if (best.hits < 2 || best.hits <= rest.hits) return null;
-  return { code: best.marker.code, name: best.marker.name };
+  if (best.hits >= 2 && best.hits > rest.hits) return { code: best.marker.code, name: best.marker.name };
+  return DIACRITICS.test(body) ? { code: "cs", name: "Czech" } : null;
 }
 
 /**

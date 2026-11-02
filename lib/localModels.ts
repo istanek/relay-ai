@@ -145,83 +145,28 @@ const FATAL_RE = /invalid ggml type|error loading model|failed to load|unknown a
 const PREFIX_RE = /^\S+\s+[EWI]\s+\S+:\s*/;
 
 /**
- * Enough of the GGUF header to label the file honestly - the architecture and
- * what context it was trained for. Bounded, and any failure just means the
- * model is listed by name and size instead.
+ * Reject files that cannot contain GGUF model weights before listing them.
+ * This is a bounded discovery check, not verification of every tensor. Optional
+ * metadata beyond the prefix stays unknown; it must not hide a real model.
  */
-function readGgufHeader(file: string): { architecture: string; trainedContext: number } {
-  const empty = { architecture: "", trainedContext: 0 };
+function readGgufHeader(file: string, bytes: number): { architecture: string; trainedContext: number } | null {
   let fd: number | undefined;
-
   try {
+    if (!Number.isSafeInteger(bytes) || bytes < 24) return null;
     fd = openSync(file, "r");
-    const buffer = Buffer.alloc(512 * 1024);
+    const fixed = Buffer.alloc(24);
+    if (readSync(fd, fixed, 0, fixed.length, 0) !== fixed.length || fixed.toString("ascii", 0, 4) !== "GGUF"
+      || ![2, 3].includes(fixed.readUInt32LE(4))) return null;
+    const tensors = fixed.readBigUInt64LE(8), pairs = fixed.readBigUInt64LE(16);
+    // Even empty names need these fixed fields. Use exact arithmetic for counts
+    // from untrusted files, and require room for tensor data after the descriptors.
+    if (tensors === 0n || 24n + tensors * 24n + pairs * 13n >= BigInt(bytes)) return null;
+    const buffer = Buffer.alloc(Math.min(bytes, 512 * 1024));
     const read = readSync(fd, buffer, 0, buffer.length, 0);
-    if (read < 24 || buffer.subarray(0, 4).toString("ascii") !== "GGUF") return empty;
-
-    let offset = 4;
-    const u32 = () => {
-      const value = buffer.readUInt32LE(offset);
-      offset += 4;
-      return value;
-    };
-    const u64 = () => {
-      const value = Number(buffer.readBigUInt64LE(offset));
-      offset += 8;
-      return value;
-    };
-    const str = () => {
-      const length = u64();
-      if (length > read - offset) throw new Error("past the window");
-      const value = buffer.subarray(offset, offset + length).toString("utf8");
-      offset += length;
-      return value;
-    };
-
-    u32(); // version
-    u64(); // tensor count
-    const pairs = u64();
-
-    const WIDTH: Record<number, number> = { 0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8 };
-    const skip = (type: number) => {
-      if (type === 8) {
-        str();
-        return;
-      }
-      if (type === 9) {
-        const elementType = u32();
-        const count = u64();
-        for (let i = 0; i < count; i += 1) skip(elementType);
-        return;
-      }
-      offset += WIDTH[type] ?? 0;
-    };
-
-    let architecture = "";
-    let trainedContext = 0;
-
-    for (let i = 0; i < pairs; i += 1) {
-      if (offset > read - 32) break;
-      const key = str();
-      const type = u32();
-
-      if (key === "general.architecture" && type === 8) {
-        architecture = str();
-      } else if (/\.context_length$/.test(key) && (type === 4 || type === 5 || type === 10 || type === 11)) {
-        const width = WIDTH[type];
-        trainedContext = width <= 4 ? buffer.readUInt32LE(offset) : Number(buffer.readBigUInt64LE(offset));
-        offset += width;
-      } else {
-        skip(type);
-      }
-
-      // Both facts live near the front; stop rather than walk the tokenizer.
-      if (architecture && trainedContext) break;
-    }
-
-    return { architecture, trainedContext };
+    const metadata = ggufMemoryMetadata(buffer.subarray(0, read));
+    return { architecture: metadata.architecture ?? "", trainedContext: metadata.context ?? 0 };
   } catch {
-    return empty;
+    return null;
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
@@ -255,6 +200,14 @@ export function listLocalModels({ includeHiddenExternal = false } = {}): LocalMo
       const external = isExternalModel(file, modelHome());
       const hidden = external && hiddenFiles.has(modelPathKey(file));
       if (hidden && !includeHiddenExternal) continue;
+      let bytes = 0;
+      try {
+        bytes = statSync(file).size;
+      } catch {
+        continue;
+      }
+      const header = readGgufHeader(file, bytes);
+      if (!header) continue;
       let executable = server;
       if (!external) {
         try {
@@ -263,13 +216,6 @@ export function listLocalModels({ includeHiddenExternal = false } = {}): LocalMo
           if (typeof metadata.server === "string") executable = metadata.server;
         } catch { /* Downloaded models use the configured default runtime. */ }
       }
-      let bytes = 0;
-      try {
-        bytes = statSync(file).size;
-      } catch {
-        continue;
-      }
-      const header = readGgufHeader(file);
       found.push({
         file,
         name: basename(entry, ".gguf"),

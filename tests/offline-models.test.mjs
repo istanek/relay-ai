@@ -1,3 +1,4 @@
+import { ggufModel } from "./ggufFixture.mjs";
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, existsSync, unlinkSync, symlinkSync } from "node:fs";
@@ -25,7 +26,7 @@ function snapshot(folder=join(modelHome(),"nvidia","example-NVFP4","a".repeat(12
 }
 const request=body=>new Request("http://localhost/api/model-library",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
 test("offline inventory lists a complete older Safetensors snapshot alongside GGUF, not shards or transfer journals",async()=>{
-  await setup();const folder=snapshot(),gguf=join(modelHome(),"small.gguf");writeFileSync(gguf,"GGUF fixture");snapshot(join(modelHome(),".downloads","unfinished"));
+  await setup();const folder=snapshot(),gguf=join(modelHome(),"small.gguf");writeFileSync(gguf,ggufModel());snapshot(join(modelHome(),".downloads","unfinished"));
   mkdirSync(join(modelHome(),".downloads"),{recursive:true});writeFileSync(join(modelHome(),".downloads","stale.json"),JSON.stringify({status:"completed",destination:"missing-folder"}));
   const models=listOfflineModels();assert.equal(models.length,2);const saved=models.find(m=>m.format==="safetensors");assert.equal(saved.file,folder);assert.equal(saved.name,"nvidia/example-NVFP4");assert.equal(saved.quantization,"NVFP4");assert.equal(saved.availability,"external-server");assert.equal(saved.deleteDirectory,folder);assert.match(saved.reason,/llama.cpp server loads GGUF only/);
   assert.equal(models.find(m=>m.format==="gguf").availability,"loadable");assert.equal((await(await GET()).json()).models.length,2);
@@ -39,7 +40,7 @@ test("snapshot inventory confines manifest paths and does not follow links",asyn
   assert.ok(existsSync(join(folder,"spark-model.json")));
 });
 test("delete removes one managed snapshot with all shards, preserves siblings and refuses external paths",async()=>{
-  const root=await setup(),folder=snapshot(),sibling=snapshot(join(modelHome(),"other","snapshot"));const external=join(root,"external");mkdirSync(external);writeFileSync(join(external,"original.gguf"),"GGUF");
+  const root=await setup(),folder=snapshot(),sibling=snapshot(join(modelHome(),"other","snapshot"));const external=join(root,"external");mkdirSync(external);writeFileSync(join(external,"original.gguf"),ggufModel());
   await assert.rejects(deleteOfflineModel(join(external,"original.gguf")),/Only downloaded/);await assert.rejects(deleteOfflineModel(modelHome()),/Only downloaded/);
   const response=await libraryAction(request({action:"delete-model",file:folder}));assert.equal(response.status,200);assert.equal((await response.json()).deleted,true);assert.equal(existsSync(folder),false);assert.ok(existsSync(sibling));assert.ok(existsSync(join(external,"original.gguf")));
   assert.equal((await(await GET()).json()).models.some(m=>m.file===folder),false);
@@ -51,7 +52,7 @@ test("delete removes a junction inside a snapshot as a link and keeps the folder
   await deleteOfflineModel(folder);assert.equal(existsSync(folder),false);assert.equal(existsSync(join(outside,"keep.safetensors")),true);
 });
 test("deleting an imported GGUF preserves its original and active/foreign requests cannot delete models",async()=>{
-  const root=await setup(),folder=join(modelHome(),"imported","sample"),original=join(root,"original.gguf");mkdirSync(folder,{recursive:true});writeFileSync(original,"GGUF original");const file=join(folder,"model.gguf");writeFileSync(file,"GGUF copy");writeFileSync(join(folder,"spark-model.json"),JSON.stringify({importedFrom:[original]}));
+  const root=await setup(),folder=join(modelHome(),"imported","sample"),original=join(root,"original.gguf");mkdirSync(folder,{recursive:true});writeFileSync(original,ggufModel());const file=join(folder,"model.gguf");writeFileSync(file,ggufModel());writeFileSync(join(folder,"spark-model.json"),JSON.stringify({importedFrom:[original]}));
   globalThis.sparkChatLlama={pid:process.pid,file,loading:null,error:null};await assert.rejects(deleteOfflineModel(file),/Stop the local/);delete globalThis.sparkChatLlama;
   const foreign=new Request(request({action:"delete-model",file}),{headers:{origin:"https://evil.example","content-type":"application/json"}});assert.equal((await libraryAction(foreign)).status,403);assert.ok(existsSync(file));
   const conversation=createConversation("guard"),entry=beginRun(conversation.id,root,"test","test-model");try {assert.equal((await libraryAction(request({action:"delete-model",file}))).status,400);}finally {finishRun(entry.run.id,"completed");entry.dispose();}
@@ -74,7 +75,7 @@ test("deleting an imported copy hides the rediscovered original across restarts 
   const root = await setup(), external = join(root, "external"), folder = join(modelHome(), "imported", "sample");
   mkdirSync(external, { recursive: true }); mkdirSync(folder, { recursive: true });
   const original = join(external, "model.gguf"), sibling = join(external, "other.gguf"), file = join(folder, "model.gguf");
-  writeFileSync(original, "GGUF original"); writeFileSync(sibling, "GGUF other"); writeFileSync(file, "GGUF copy");
+  writeFileSync(original, ggufModel()); writeFileSync(sibling, ggufModel()); writeFileSync(file, ggufModel());
   writeFileSync(join(folder, "spark-model.json"), JSON.stringify({ importedFrom: [original] }));
   assert.equal(listLocalModels().some(model => model.file === original), false);
   await deleteOfflineModel(file);
@@ -88,7 +89,7 @@ test("deleting an imported copy hides the rediscovered original across restarts 
   assert.equal((await libraryAction(request({ action: "hide-model", file: original }))).status, 200);
   assert.equal(listLocalModels().some(model => model.file === original), false);
   assert.equal(existsSync(original), true);
-  const managed = join(modelHome(), "managed.gguf"); writeFileSync(managed, "GGUF");
+  const managed = join(modelHome(), "managed.gguf"); writeFileSync(managed, ggufModel());
   assert.equal((await libraryAction(request({ action: "hide-model", file: managed }))).status, 400);
   assert.equal((await libraryAction(request({ action: "show-model", file: join(root, "unknown.gguf") }))).status, 400);
   assert.equal(isExternalModel(join(modelHome() + "-other", "model.gguf"), modelHome()), true);

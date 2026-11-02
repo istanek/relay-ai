@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { buildDirectory, fakeProvider, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
-import { ggufHeader, qwen3next } from "../tests/ggufFixture.mjs";
+import { ggufModel, qwen3next } from "../tests/ggufFixture.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
@@ -34,7 +34,7 @@ try {
     LLM_CONTEXT_TOKENS:"131072", LLAMA_MAX_CTX:"65536" });
   mkdirSync(join(env.SPARK_AGENT_HOME,"models"),{recursive:true});
   // Qwen3-Coder-Next's layout (a hybrid): the launch asks for prompt checkpoints and the window rows count their memory.
-  writeFileSync(join(env.SPARK_AGENT_HOME,"models/local-fixture.gguf"),ggufHeader(qwen3next()));
+  writeFileSync(join(env.SPARK_AGENT_HOME,"models/local-fixture.gguf"),ggufModel(qwen3next()));
   Object.assign(env, standaloneSession(base).env);
   server = spawn(process.execPath,["--import",pathToFileURL(join(root,"tests/fixtures/local-model-runtime.mjs")).href,
     join(root,buildDirectory(root, ".next-preview"),"standalone/server.js")],{cwd:temp.path,env,windowsHide:true,stdio:["ignore","pipe","pipe"]});

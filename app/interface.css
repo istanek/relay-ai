@@ -210,6 +210,9 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-receipt[open] > summary { position: static; background: var(--sp-surface); }
 .sp-receipt[open] { padding-bottom: 8px; }
 .sp-receipt p, .sp-receipt li { overflow-wrap: anywhere; }
+.sp-receipt-footer { display: flex; justify-content: flex-start; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--sp-line); }
+.sp-receipt-collapse { min-height: 32px; padding: 5px 10px; border: 1px solid var(--sp-line-strong); border-radius: 7px; background: var(--sp-surface); color: var(--sp-ink); cursor: pointer; }
+.sp-receipt-collapse:hover { background: var(--sp-selected); border-color: var(--sp-accent); }
 .sp-review-note { color: var(--sp-muted); font-size: 11px; }
 .sp-review-note[data-tone="warning"] { color: var(--sp-warning); }
 /* A run Jev could not verify completes, so its note is a badge that stays noticeable without reading as a concern. */

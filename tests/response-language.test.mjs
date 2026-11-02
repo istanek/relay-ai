@@ -21,7 +21,7 @@ test("a message in either language is read for what it is, with or without diacr
   assert.equal(code("can you check draw_generator project and tell me if there is anything we could improve?"), "en");
   assert.equal(code("muzes se podivat na ten projekt a rict mi jestli je tam neco co bychom mohli zlepsit?"), "cs");
   assert.equal(code("můžeš mi to prosím opravit"), "cs");
-  // One diacritic is decisive; a short Czech line has few marker words.
+  // Diacritics still identify short Czech requests with few marker words.
   assert.equal(code("díky"), "cs");
 });
 
@@ -75,4 +75,29 @@ test("Continue's own English sentence does not switch a Czech chat to English", 
   assert.equal(responseLanguage(["Please summarise this page for me.", CONTINUE_PROMPT])?.code, "en");
   assert.equal(responseLanguage([czech, CONTINUE_PROMPT, "Now answer in English, please."])?.code, "en", "the user's own English still decides");
   assert.equal(isContinuePrompt("Continue the previous task from its current state."), false, "only the app's exact sentences are passed over");
+});
+
+test("quoted examples do not override the language of the surrounding request", () => {
+  const sample = "Příliš žluťoučký kůň";
+  for (const [open, close] of [['"', '"'], ["“", "”"], ["„", "“"], ["'", "'"], ["‘", "’"]]) {
+    assert.equal(code(`Please preserve the text ${open}${sample}${close} and check the result.`), "en");
+    assert.equal(code(`Translate ${open}${sample}${close}`), null, "do not guess from the quoted passage when the surrounding request is ambiguous");
+    assert.equal(code(`${open}můžeš mi to prosím opravit${close}`), "cs", "an entirely quoted request still counts");
+    assert.equal(code(`${open}Please check this for me${close}`), "en");
+  }
+  assert.equal(code('Prosím přelož "Please check this and tell me what you think of the result."'), "cs");
+  assert.equal(code('prosim preloz tohle "Please check this and tell me what you think of the result."'), "cs");
+  assert.equal(code('Můžeš mi prosím vysvětlit tento text?\n> Please check this and tell me what you think of the result.'), "cs");
+  assert.equal(code('Please explain this text:\n> Můžeš mi prosím poradit, co mám dělat?'), "en");
+  assert.equal(code('Please preserve Příliš žluťoučký kůň and check the result.'), "en", "dominant English prose also survives an unquoted Czech sample");
+  assert.equal(code("Please don't change the title. It's already correct."), "en", "apostrophes in contractions are not quote boundaries");
+  assert.equal(code("díky"), "cs");
+});
+
+test("the English dashboard request containing a Czech sample stays English through Continue", () => {
+  const request = "Build a small, polished project dashboard using the conventions saved in Shared project knowledge. Retrieve the project name and accent color from that knowledge rather than asking me to repeat them.\n\nKeep Spark as coordinator. Delegate implementation to Mia if available, then have Spark independently review the actual result. Report unavailable collaboration features accurately.\n\nCreate index.html and logo.svg in the selected workspace. Use plain HTML, CSS, and JavaScript without external dependencies.\n\nRequirements:\n1. Display the saved project name, accent color, and the SVG logo.\n2. Include six sample tasks, with controls to add tasks, mark them complete, and filter by All, Active, or Completed.\n3. Preserve tasks after a page reload using localStorage.\n4. Validate empty task titles and display a clear error next to the input.\n5. Support keyboard navigation, visible focus, and both narrow and desktop layouts.\n6. Preserve accented text correctly, including “Příliš žluťoučký kůň”.\n7. Include a small animated WebGL decoration with a Pause/Resume control. If WebGL is unavailable, show a clear fallback without breaking the dashboard.\n\nBefore modifying files, establish acceptance criteria. After implementation, inspect the actual files and rendered page. Verify visible elements, SVG loading, task interactions, persistence, and the WebGL rendering/animation where supported. Distinguish automated checks from manual observations and anything not tested.\n\nFix concrete problems found during review, then repeat the affected checks against the final files. If Jev review is configured, accurately report its outcome and any resulting revision; otherwise mark it unavailable.\n\nProvide the finished website through the app’s Website/Open action if supported. Finish with a concise table of requirements, PASS/FAIL/NOT TESTED, and the evidence for each result.\n\nUse real files and tool results as evidence. Do not treat another agent’s success message or a review score as proof that a feature works.";
+  assert.equal(code(request), "en");
+  assert.equal(responseLanguage(["můžeš mi to prosím opravit", request])?.code, "en");
+  assert.equal(responseLanguage([request, CONTINUE_PROMPT])?.code, "en");
+  assert.match(responseLanguageReminder(responseLanguage([request])), /write all user-facing prose in English/);
 });

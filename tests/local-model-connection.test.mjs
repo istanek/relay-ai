@@ -1,3 +1,4 @@
+import { ggufModel } from "./ggufFixture.mjs";
 import test, { afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -104,7 +105,7 @@ test("a full connection list or unwritable config reports how to connect without
 test("loading a GGUF registers it in the picker catalog and resolves the selected endpoint; failed loads do not", async () => {
   const config = setup(), modelFolder = join(process.env.SPARK_AGENT_HOME,"models");
   mkdirSync(modelFolder,{recursive:true});
-  const file = join(modelFolder,"local-fixture.gguf"); writeFileSync(file,"GGUF fixture");
+  const file = join(modelFolder,"local-fixture.gguf"); writeFileSync(file,ggufModel());
   let started = false, fail = true;
   const served = "local-fixture";
   mock.method(globalThis,"fetch",async url => {

@@ -10,6 +10,23 @@ export function ggufHeader(entries) {
   return Buffer.concat([Buffer.from("GGUF"), u32(3), u64(0), u64(entries.length), ...entries.flatMap(([key, v]) => [str(key), ...value(v)])]);
 }
 
+/** A structurally complete GGUF with one scalar FP32 tensor, for discovery/load fixtures. */
+export function ggufModel(entries = [], { version = 3, value = 1 } = {}) {
+  const header = ggufHeader(entries);
+  header.writeUInt32LE(version, 4); header.writeBigUInt64LE(1n, 8);
+  const name = Buffer.from("fixture.weight"), tensor = Buffer.alloc(8 + name.length + 4 + 8 + 4 + 8);
+  let offset = 0;
+  tensor.writeBigUInt64LE(BigInt(name.length), offset); offset += 8;
+  name.copy(tensor, offset); offset += name.length;
+  tensor.writeUInt32LE(1, offset); offset += 4; // dimensions
+  tensor.writeBigUInt64LE(1n, offset); offset += 8; // one element
+  tensor.writeUInt32LE(0, offset); offset += 4; // GGML_TYPE_F32
+  tensor.writeBigUInt64LE(0n, offset); // offset in the tensor data section
+  const padding = Buffer.alloc((32 - (header.length + tensor.length) % 32) % 32);
+  const data = Buffer.alloc(4); data.writeFloatLE(value);
+  return Buffer.concat([header, tensor, padding, data]);
+}
+
 /** Qwen3-Coder-Next: hybrid, full attention every 4th of 48 layers, 2 KV heads of 256. */
 export const qwen3next = (context = 262144) => [["general.architecture", "qwen3next"], ["general.name", "Qwen3-Coder-Next"], ["qwen3next.block_count", 48], ["qwen3next.context_length", context],
   ["qwen3next.embedding_length", 2048], ["qwen3next.attention.head_count", 16], ["qwen3next.attention.head_count_kv", 2], ["qwen3next.attention.key_length", 256], ["qwen3next.attention.value_length", 256],

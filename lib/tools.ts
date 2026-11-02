@@ -45,6 +45,7 @@ import { developmentPlan, ensureDevelopmentRuntime } from "./developmentRuntime"
 import { installSkill, skillInstallPlan } from "./skillInstall";
 import { mcpSetupCatalog, mcpSetupPlan, registerMcpFromAgent } from "./mcpSetup";
 import { agentDocument, saveAgentDocument, forgetAgentMemory, listAgentMemories, putAgentMemory, searchSessions } from "./agentMemory";
+import { listProjectKnowledge } from "./projectKnowledge";
 import { googleToolDefinitions, googleToolService, executeGoogleTool } from "./googleWorkspaceTools";
 import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, assertGoogleConversationAccess, hasGoogleSources, canRecallGoogleConversation, inheritGoogleSources, googleHistoryExclusions } from "./googleWorkspacePolicy";
 // The runner (lib/browserTool.ts) is loaded on its first call: it reaches the local model modules, which reach this
@@ -193,8 +194,8 @@ export const tools: ToolDefinition[] = [
     content: { ...str("Complete USER.md; required for update.", true), maxLength: 6000 },
     expected_hash: { ...str("sha256 from read; required for update."), minLength: 64, maxLength: 64 },
   }, ["action"]),
-  define("memory", "Save knowledge/methods/facts across chats; default workspace; global applies everywhere. List before replace/forget; use updated timestamp. No secrets, authorization or runtime facts (skills/MCP/models). Preferences: user_profile. SOUL: user-controlled.", {
-    action: { type: "string", enum: ["list", "remember", "forget"] }, scope: { type: "string", enum: ["workspace", "global"] },
+  define("memory", "Private facts: workspace default, global across chats. List scope=project reads shared project knowledge (user-managed in Settings). List before replace/forget; use updated. No secrets, authorization or runtime facts. Preferences: user_profile.", {
+    action: { type: "string", enum: ["list", "remember", "forget"] }, scope: { type: "string", enum: ["workspace", "global", "project"] },
     query: str("Optional filter for list."), key: { ...str("Short stable topic key for remember."), maxLength: 100 }, value: { ...str("Concise fact or explicit preference."), maxLength: 800 },
     id: str("Memory ID for forget."), expected_updated: integer("Timestamp from list; required to replace or forget an existing note.", 1, Number.MAX_SAFE_INTEGER),
   }, ["action"]),
@@ -778,8 +779,17 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       return { result: { document, saved: true, appliesTo: "New runs in every chat" }, detail: "Saved About you (USER.md)" };
     }
     case "memory": {
+      if (args.scope === "project" && args.action !== "list") throw new Error("Shared project knowledge is read-only for agents. The user manages it in Settings.");
       if (args.action === "list") {
-        const notes = listAgentMemories(root, String(args.query || ""), context.bot?.id); return { result: { notes }, detail: `${notes.length} saved notes` };
+        const project = listProjectKnowledge(root), query = String(args.query || "");
+        if (args.scope === "project") {
+          const filter = query.normalize("NFC").toLocaleLowerCase("en-US").trim();
+          const projectNotes = project.filter(note => !filter || `${note.title}\n${note.content}`.normalize("NFC").toLocaleLowerCase("en-US").includes(filter));
+          return { result: { projectNotes, total: project.length, matched: projectNotes.length, readOnly: true },
+            detail: `${projectNotes.length} of ${project.length} shared project notes` };
+        }
+        const notes = listAgentMemories(root, query, context.bot?.id);
+        return { result: { notes, sharedProjectKnowledge: { total: project.length, readWith: { action: "list", scope: "project" } } }, detail: `${notes.length} saved private notes; ${project.length} shared project notes available` };
       }
       if (args.action === "forget") {
         const result = forgetAgentMemory(String(args.id || ""), root, Number(args.expected_updated), context.bot?.id); return { result, detail: "Forgot a saved note" };

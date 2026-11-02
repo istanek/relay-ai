@@ -71,6 +71,12 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   (`spark-browser-<uuid>`, no cache). It holds no cookies, sign-ins or app
   session token, and it is cleared when the session closes. The user agent is
   plain Chrome of the same version, without the Electron or app tokens.
+- **Persistence evidence.** Full browser replies identify the temporary session
+  and state that its localStorage is separate from other runs and the user's
+  browser. A new session is not evidence that an update preserved existing data.
+  To check persistence, change non-default data and reopen the same URL in the
+  same session. For an update, establish the data before editing and check it
+  afterwards. Default samples and an unchanged storage key alone prove neither.
 - **No ambient identity.** `electron/main.js` sets this for every page the app
   loads (the agent browser, the HTML verifier, the page renderer):
   - A site that asks for a TLS client certificate gets none. Without the

@@ -13,6 +13,8 @@ import { runContextBlock } from "../lib/runContext.ts";
 import { recordGoogleSource } from "../lib/googleWorkspacePolicy.ts";
 import { GET, POST } from "../app/api/project-knowledge/route.ts";
 import { checkHttpRequest, SESSION_HEADER } from "../lib/httpPerimeter.ts";
+import { executeTool } from "../lib/tools.ts";
+import { getBot } from "../lib/bots.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -93,6 +95,58 @@ test("shared selections obey small context budgets and preserve complete JSON re
   assert.ok(head.changes.length <= 1100); const parsed = JSON.parse(head.changes);
   assert.equal(parsed.project.length, 1); assert.equal(parsed.project[0].content.length, 766);
   assert.equal(runMemoryActivity(t.run.id)[0].recall.supplied.filter(item => item.kind === "project").length, 1);
+});
+
+test("explicit shared lookup retrieves notes omitted from context without mixing bot-private or foreign project notes", async () => {
+  const root = setup(), other = join(root, "other"); mkdirSync(other);
+  const t = task(root), context = { workspace: root, conversationId: t.conversation.id, bot: getBot("spark") };
+  putAgentMemory({ scope: "workspace", key: "Spark private", value: "Private Spark preference." }, root, undefined, "spark");
+  putAgentMemory({ scope: "workspace", key: "Mia private", value: "Private Mia preference." }, root, undefined, "coder");
+  const shared = Array.from({ length: 6 }, (_, i) => save(root, "Project decision " + i, "Project details " + "x".repeat(750)));
+  const foreign = save(other, "Other project", "Foreign project fact.");
+  const selection = localMemorySelection(root, "spark", "Project decision");
+  const head = conversationHead(t.conversation.id, root, "spark", 1100, t.run.id, selection);
+  const omitted = shared.find(note => !memory(head).includes(note.id)); assert.ok(omitted);
+
+  const privateList = (await executeTool("memory", { action: "list" }, context)).result;
+  assert.deepEqual(privateList.notes.map(note => note.key), ["Spark private"]);
+  assert.deepEqual(privateList.sharedProjectKnowledge, { total: 6, readWith: { action: "list", scope: "project" } });
+  const found = (await executeTool("memory", { action: "list", scope: "project", query: omitted.title.toUpperCase() }, context)).result;
+  assert.deepEqual(found.projectNotes, [omitted]); assert.equal(found.total, 6); assert.equal(found.matched, 1); assert.equal(found.readOnly, true);
+  assert.equal(found.notes, undefined);
+  const fromMia = (await executeTool("memory", { action: "list", scope: "project" }, { ...context, bot: getBot("coder") })).result;
+  assert.deepEqual(new Set(fromMia.projectNotes.map(note => note.id)), new Set(shared.map(note => note.id)));
+  assert.equal(fromMia.total, 6); assert.equal(fromMia.matched, 6);
+  assert.ok(!JSON.stringify(fromMia).includes("Private")); assert.ok(!JSON.stringify(fromMia).includes(foreign.id));
+  const elsewhere = (await executeTool("memory", { action: "list", scope: "project" }, { ...context, workspace: other })).result;
+  assert.deepEqual(elsewhere.projectNotes, [foreign]); assert.equal(elsewhere.total, 1);
+});
+
+test("shared lookup distinguishes an empty workspace from a query with no matches", async () => {
+  const root = setup(), t = task(root), context = { workspace: root, conversationId: t.conversation.id };
+  const emptyPrivate = (await executeTool("memory", { action: "list" }, context)).result;
+  assert.deepEqual(emptyPrivate.notes, []); assert.equal(emptyPrivate.sharedProjectKnowledge.total, 0);
+  const emptyShared = (await executeTool("memory", { action: "list", scope: "project" }, context)).result;
+  assert.deepEqual(emptyShared.projectNotes, []); assert.equal(emptyShared.total, 0); assert.equal(emptyShared.matched, 0);
+  const note = save(root, "Brand", "Project name: Night Owl. Accent color: #48D6BC.");
+  const noMatch = (await executeTool("memory", { action: "list", scope: "project", query: "unrelated" }, context)).result;
+  assert.deepEqual(noMatch.projectNotes, []); assert.equal(noMatch.total, 1); assert.equal(noMatch.matched, 0);
+  const found = (await executeTool("memory", { action: "list", scope: "project", query: "night owl" }, context)).result;
+  assert.deepEqual(found.projectNotes, [note]);
+});
+
+test("project scope rejects all memory mutations and excludes protected shared sources", async () => {
+  const root = setup(), t = task(root), context = { workspace: root, conversationId: t.conversation.id };
+  const source = putAgentMemory({ scope: "workspace", key: "Private source", value: "Original private fact." }, root, { conversationId: t.conversation.id });
+  const shared = shareProjectKnowledge(root, { botId: "spark", noteId: source.id, expectedUpdated: source.updated });
+  await assert.rejects(executeTool("memory", { action: "remember", scope: "project", key: source.key, value: "Unwanted replacement", expected_updated: source.updated }, context), /read-only/);
+  await assert.rejects(executeTool("memory", { action: "forget", scope: "project", id: source.id, expected_updated: source.updated }, context), /read-only/);
+  assert.deepEqual(listProjectKnowledge(root), [shared]);
+  assert.equal(db().prepare("SELECT value FROM agent_memories WHERE id=?").get(source.id).value, source.value);
+  recordGoogleSource(t.conversation.id, "account-test", "gmail");
+  const reader = task(root);
+  const protectedList = (await executeTool("memory", { action: "list", scope: "project" }, { ...context, conversationId: reader.conversation.id })).result;
+  assert.deepEqual(protectedList.projectNotes, []); assert.equal(protectedList.total, 0);
 });
 
 test("sharing requires the exact source bot, workspace and revision and never silently overwrites an existing copy", () => {

@@ -11,7 +11,7 @@ import * as local from "../lib/localModels.ts";
 import { readConfig } from "../lib/provider.ts";
 import { GET as readModels, POST as loadModel, DELETE as stopModel } from "../app/api/local-models/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { ggufHeader, laguna, llama, qwen3next } from "./ggufFixture.mjs";
+import { ggufModel, laguna, llama, qwen3next } from "./ggufFixture.mjs";
 import { localWindowFacts } from "../lib/localWindowFacts.ts";
 import { describeLocalWindow } from "../lib/localWindow.ts";
 import { knownBudget } from "../lib/reasoning.ts";
@@ -51,7 +51,7 @@ function setup({ autoRestore = true } = {}) {
   const folder = join(process.env.SPARK_AGENT_HOME, "models");
   mkdirSync(folder, { recursive: true });
   const first = join(folder, "qwen-fixture.gguf"), second = join(folder, "second-fixture.gguf");
-  writeFileSync(first, "GGUF fixture"); writeFileSync(second, "GGUF fixture");
+  writeFileSync(first, ggufModel()); writeFileSync(second, ggufModel());
   // help: the mocked binary's --help text (undefined: --help is not expected); props: what its /props answers.
   const h = { first, second, children: [], kills: [], requests: [], nativeCommands: [], helpCalls: [], help: undefined, props: undefined, foreign: null, ready: true, autoExit: true, status: 200 };
   const exit = (child, code = 0, signal = null) => {
@@ -432,7 +432,7 @@ const HELP = "-c,    --ctx-size N                     size of the prompt context
 const arg = (child, flag) => child.args.includes(flag) ? child.args[child.args.indexOf(flag) + 1] : undefined;
 const localConnection = (extra = {}) => Object.assign(process.env, { LLM_ENDPOINTS: "test,local_llama", LLM_LOCAL_LLAMA_URL: localUrl, LLM_LOCAL_LLAMA_TYPE: "openai", LLM_LOCAL_LLAMA_LABEL: "Local · llama.cpp", ...extra });
 const logged = event => readFileSync(join(process.env.SPARK_LOG_DIR, "spark-chat.log"), "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(entry => entry.event === event);
-const modelFile = (name, header) => { const file = join(process.env.SPARK_AGENT_HOME, "models", name); writeFileSync(file, ggufHeader(header)); return file; };
+const modelFile = (name, header) => { const file = join(process.env.SPARK_AGENT_HOME, "models", name); writeFileSync(file, ggufModel(header)); return file; };
 
 test("the launch window: the Agent setting, the local connection's window (even above it), LLAMA_MAX_CTX only until one is saved, never above the trained context", async () => {
   const h = setup(); process.env.SPARK_LOG_DIR = join(temp.path, "logs");

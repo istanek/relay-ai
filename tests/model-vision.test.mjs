@@ -1,3 +1,4 @@
+import { ggufModel } from "./ggufFixture.mjs";
 import test, { afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -20,7 +21,7 @@ import { tempWorkspace, fakeProvider } from "./helpers.mjs";
 
 const initial = { ...process.env }, cleanups = [], revision = "a".repeat(40), GiB = 1024 ** 3;
 const hash = body => createHash("sha256").update(body).digest("hex");
-const weight = Buffer.from("GGUF mock model weights"), pixels = Buffer.from("GGUF mock image projector");
+const weight = ggufModel(), pixels = Buffer.from("GGUF mock image projector");
 const descriptor = (path, body = pixels) => ({ path, bytes: body.length, sha256: hash(body) });
 afterEach(async () => {
   await stopModelDownloads(); mock.restoreAll(); syncBuiltinESMExports(); closeDb();

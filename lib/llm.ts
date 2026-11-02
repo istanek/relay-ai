@@ -43,6 +43,7 @@ import { newTurnTelemetry } from "./turnTelemetry";
 import { modelReasoningSnapshot, runReasoning } from "./modelReasoning";
 import { echoAtRunStart } from "./reasoningEcho";
 import { suggestSkills } from "./jevAssistance";
+import { jevRunInstruction } from "./jevRunContext";
 import { missingRequestBrief } from "./requestBrief";
 import { hasSelectedSharedScreen } from "./sharedScreen";
 import { chromeReadRequested, shouldSelectCurrentChromeTab } from "./chromeAuto";
@@ -416,7 +417,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       identity();
     }
     // After the resume verification, so the recovery packet reports the current check results.
-    blockParts = { startJudgment, runStart, taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
+    blockParts = { startJudgment, runStart, jevReview: jevRunInstruction(options.runId), taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
       contract: startState.contract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",
       recovery: options.resume ? recoveryInstruction(conversationId, options.runId) : "", handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(),
       outputRecovery: budget.resumedFromCutoff ? OUTPUT_RECOVERY_HINT : "" };

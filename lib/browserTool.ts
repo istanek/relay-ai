@@ -489,6 +489,8 @@ function fullReply(reply: BrowserReply, state: RunState, root: string, head: str
   const { summary, detail } = summarize([`${head}${status}`, ...parts, matched, ...countParts(found, false), ...canvases], current ? undefined : reply.ms);
   const note = noteOf(reply), shown = displayUrl(reply.url, root);
   const result = fit(caps => ({ summary, ...(navigated ? { navigated: true } : {}), url: shown, title: cut(reply.title, 200), ...(reply.status ? { status: reply.status } : {}), ms: reply.ms,
+    browserSession: { id: reply.instance, localStorage: "temporary; cleared when this session closes", sharedWithOtherRuns: false, sharedWithUserBrowser: false,
+      persistenceCheck: "Change non-default data and reopen the same URL in this session. For preservation across an update, establish the data before editing and check it afterwards. Default samples and an unchanged storage key do not prove persistence." },
     page: pageString(page, reply.url, root, figures, caps), ...bufferFields(found, caps), ...(note ? { note } : {}), ...extra }));
   remember(state, reply, root, filter ? undefined : page);
   return { result, detail };

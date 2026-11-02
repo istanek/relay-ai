@@ -42,6 +42,13 @@ bound what is supplied; saving a note is not a guarantee of model compliance.
 Optional semantic reranking uses the existing per-bot opt-in and configured model.
 Sharing itself does not add a model call.
 
+Agents can explicitly read or filter the current workspace's shared notes with
+`memory action=list scope=project`, including notes omitted from prompt context.
+Ordinary memory lists still return only that bot's private notes, with a separate
+count of available shared notes. Shared reads report total and matching counts,
+so an empty search is not mistaken for an empty store. Agents cannot write or
+forget shared notes through this tool; the user manages them in Settings.
+
 The run's **Memory → Memory supplied to this run** lists shared project context
 separately from private notes and procedures. It records supplied context, not
 proof that the bot followed it. User changes in Settings are not falsely reported
