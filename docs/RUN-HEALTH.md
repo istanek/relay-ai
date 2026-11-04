@@ -101,6 +101,12 @@ then verifies recovery. It does not send prompts to a model or use a real profil
 test application is launched directly. `tests/live-spectre-crash.mjs` reproduces
 the unresolved Playwright-managed forced-exit case; it currently fails in the
 tested Windows environment. Neither is part of the normal regression suite.
+`tests/live-spectre-local-model.mjs` uses an idle, already loaded model on
+`127.0.0.1:8080` and a disposable profile/workspace. It runs a real task, checks
+the observer's evidence through the task API and UI, and saves desktop and
+narrow-window screenshots. The test reports the first sample's status so a
+transition from an older running sample to completion is distinguishable from a
+run first observed after it finished.
 
 `npm test -- run-health` uses controlled clocks, isolated databases and local
 mock model servers. It covers silence boundaries, approvals, cancellation,

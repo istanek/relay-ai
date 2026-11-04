@@ -29,7 +29,7 @@ try {
     body: JSON.stringify({ title: 'Independent Spectre local model trial', bot_id: 'spark' }) })).json()).conversation);
   conversationId = chat.id;
   await page.evaluate(body => { window.__spectreLive = fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(response => response.text()); },
-    { conversationId, endpoint: 'localtest', model, message: { content: 'Read evidence.txt using the read_file tool, report its exact sentence and explain how you verified it in five distinct points.', attachments: [] } });
+    { conversationId, endpoint: 'localtest', model, message: { content: 'Read evidence.txt using the read_file tool, report its exact sentence, and then explain your verification process in at least 600 words.', attachments: [] } });
   const log = join(profile, 'logs', 'spectre-supervisor.log'), deadline = Date.now() + 300000;
   let observed = false, evidence = false, terminal;
   while (Date.now() < deadline) {
@@ -84,7 +84,7 @@ try {
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.ok(await independent.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'The observation fits a narrow window.');
   await capture('spectre-independent-narrow.png');
-  console.log(JSON.stringify({ passed: true, actualElectron: true, actualModel: model, status: terminal, observed, evidenceObserved: evidence, apiAndUi: true }));
+  console.log(JSON.stringify({ passed: true, actualElectron: true, actualModel: model, status: terminal, observed, evidenceObserved: evidence, initialSampleStatus: details.run.status, apiAndUi: true }));
 } finally {
   if (app) await app.close().catch(() => {});
   const log = join(profile, 'logs', 'spectre-supervisor.log');
