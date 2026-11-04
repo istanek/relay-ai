@@ -28,8 +28,8 @@ for (const record of records.filter(values => values.some(Boolean))) {
   if (seen.has(id)) { duplicate++; continue; } seen.add(id);
   const expectedLatency = id % 7 === 0 ? 620 : 120 + id % 50, expectedErrors = id % 11 === 0 ? 8 : id % 3;
   const expectedClass = expectedLatency > 500 || expectedErrors > 5 ? 'critical' : 'normal';
-  if (region !== ['north', 'south', 'east', 'west'][id % 4] || Number(latency) !== expectedLatency
-    || Number(errorRate) !== expectedErrors || classification.toLowerCase() !== expectedClass) incorrect++;
+  if (region !== ['north', 'south', 'east', 'west'][id % 4] || !/^\d+$/.test(latency) || !/^\d+$/.test(errorRate)
+    || Number(latency) !== expectedLatency || Number(errorRate) !== expectedErrors || classification.toLowerCase() !== expectedClass) incorrect++;
 }
 const result = { expectedCount, unique: seen.size, missing: expectedCount - seen.size, duplicate, invalid, incorrect };
 console.log(JSON.stringify(result));
