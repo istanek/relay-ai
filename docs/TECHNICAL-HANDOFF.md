@@ -2,7 +2,41 @@
 
 ## Current checkpoint — 4 November 2026
 
-### Latest candidate checkpoint (supersedes the preparation notes below)
+### Validated release candidate
+
+Runtime: `8f20d71bd6f9af94c029e24c574f8a7bcb6d375d`, build ID
+`Y484WNQbXxqVCDaPxm723`, stage `.release/relay-ai-2.5.0-rc.1-8f20d71-build`.
+Windows x64 full suite: 3,188 passed, zero failed, five skipped. Both type checks
+and lint passed. The actual three-Qwen task completed with 11 registered checks,
+current-source final review and seven independent browser scenarios. Final
+packaged x64 startup and a disposable 2.3.0 profile upgrade passed.
+
+Native ARM full workflow `41886365498` completed all 3,193 tests: 3,188 passed,
+four skipped and one Fixer fixture deadline failure. Test-only
+`aaa8690a5ed400eb98d64eda1e75975537636ffe` corrects that fixture; all eight tests
+passed natively in `41890035047`. No unresolved failures remain after that
+recheck. The original workflow remains failed in its historical record.
+Native lifecycle prechecks, types and lint passed. All 548 runtime inputs plus
+the embedded guides match the installer source. Product deadlines and consent
+rules were not relaxed to make fixtures pass. See
+[validation](RELEASE-VALIDATION-2.5.0-rc.1.md) for exact scope and earlier failures.
+
+Both installers are in `dist/2.5.0-rc.1`, with manifests and SHA-256 sums.
+Architecture/native-package audits and complete actual NSIS decoding passed for
+x64 and ARM64. ARM64 desktop trials and a new macOS installer remain outstanding.
+No multi-hour reliability or statistical multi-agent quality claim is made.
+The original profile/workspace and loaded Qwen were preserved.
+
+Publication is the remaining step: merge the tested source/tests/docs to both
+main branches, tag the exact runtime commit, finalize GitHub draft 434244827 and
+publish the staged GitLab packages. Do not rebuild or overwrite these bytes.
+
+Spectre remains passive diagnostics. Independent supervision is a proposed next
+architecture step: separate backend execution, monitor liveness and real progress,
+use the existing lifecycle for recovery, respect durable Stop and never blindly
+replay uncertain external effects. No additional always-running model is proposed.
+
+### Earlier candidate checkpoint (historical)
 
 Runtime commit `53fba1d3908fe2efd20a4cee7d6c2267d5d5ab79`, build ID
 `RJjDhm1myqlcW_fZL2Z6G`, stage
