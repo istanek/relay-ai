@@ -16,9 +16,11 @@ and the desktop shell displays a notification where supported. The log stores
 only timestamps, event names and durations; it is capped at approximately 1 MiB.
 The observer receives no provider credentials or task contents. If the observer
 itself exits unexpectedly, the shell restarts it with a bounded backoff. Closing
-the app stops it, and system sleep pauses the check. If its connection to the
-parent disappears without an explicit stop, the observer records
-`parent_disconnected` and exits. This records a disconnect, not its cause.
+the app stops it, and system sleep pauses the check. If it receives an unexpected
+IPC disconnect, it attempts to record `parent_disconnected` and exit; the event
+does not identify the cause. This is best effort: an actual forced Electron
+termination in an isolated Windows test also ended the observer before it
+recorded the disconnect. Do not rely on a crash record or automatic recovery.
 
 This detects main-process event-loop stalls, not a renderer-only freeze or a
 slow but responsive model request. It does not cancel, resume, restart or replay
@@ -81,6 +83,9 @@ Electron trial, run `SPARK_BUILD_DIR=.next-release node --experimental-strip-typ
 --import ./tests/register.mjs tests/live-spectre.mjs`: it blocks that test app for
 26 seconds, confirms the independent log appears while the app is still blocked,
 then verifies recovery. It does not send prompts to a model or use a real profile.
+`tests/live-spectre-crash.mjs` reproduces the unresolved forced-Electron-exit
+case and currently fails on the tested Windows environment; it is not part of
+the normal regression suite.
 
 `npm test -- run-health` uses controlled clocks, isolated databases and local
 mock model servers. It covers silence boundaries, approvals, cancellation,
