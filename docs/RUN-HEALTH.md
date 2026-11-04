@@ -12,9 +12,16 @@ It sends a heartbeat to Electron's main process, which currently also hosts the
 backend. If the main process does not respond for 20 seconds, the observer
 records `unresponsive` independently in `logs/spectre-supervisor.log` under the
 application profile. When it responds again, the observer records `responsive`
-and the desktop shell displays a notification where supported. The log stores
-only timestamps, event names and durations; it is capped at approximately 1 MiB.
-The observer receives no provider credentials or task contents. If the observer
+and the desktop shell displays a notification where supported. Every ten seconds
+the observer also independently reads a bounded snapshot of up to 100 running or
+recently finished records through a read-only SQLite connection, prioritizing
+running work. The 30-second tail helps capture short runs between samples. It records changes to an opaque
+run ID, phase, last new-evidence timestamp, repeated-step count, Stop request and
+approval-wait flag. A run disappearing from the snapshot is only recorded as no
+longer observed, not assumed completed. Read failures and truncated coverage are
+explicit; a failed read is retried. The log is capped at approximately 1 MiB.
+The observer receives no provider credentials, prompts, command arguments, model
+output or approval contents. If the observer
 itself exits unexpectedly, the shell restarts it with a bounded backoff. Closing
 the app stops it, and system sleep pauses the check. If it receives an unexpected
 IPC disconnect, it attempts to record `parent_disconnected` and exit; the event
@@ -28,8 +35,9 @@ This detects main-process event-loop stalls, not a renderer-only freeze or a
 slow but responsive model request. It does not cancel, resume, restart or replay
 tasks, or release workspace reservations. It also cannot display an in-app
 warning while Electron itself is frozen: the log is written during the freeze
-and the notification is shown after recovery. The existing per-run progress
-diagnosis below remains separate and does not run in this observer. Development
+and the notification is shown after recovery. The separate observer records raw
+progress evidence; the existing per-run diagnosis below remains the source for
+interpreting it and does not run in this observer. Development
 mode with a separate Next server and portable Fixer do not start this observer.
 
 ## What it observes
@@ -80,7 +88,8 @@ as waiting/responding. Activity is not a guarantee of successful task progress.
 ## Verification
 
 `node scripts/test.mjs spectre-supervisor` starts real child processes, blocks a
-parent's event loop, kills/restarts the observer and terminates the parent. For an actual isolated
+parent's event loop, kills/restarts the observer, terminates the parent and tests
+real read-only SQLite changes for evidence, Stop and approval. For an actual isolated
 Electron trial, run `SPARK_BUILD_DIR=.next-release node --experimental-strip-types
 --import ./tests/register.mjs tests/live-spectre.mjs`: it blocks that test app for
 26 seconds, confirms the independent log appears while the app is still blocked,

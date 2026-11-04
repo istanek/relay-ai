@@ -1,0 +1,63 @@
+// Real isolated Relay run against the user's already loaded local model.
+import assert from 'node:assert/strict';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import electronPath from 'electron';
+import { _electron } from 'playwright';
+import { appWindow, launchFolder, tempWorkspace } from './helpers.mjs';
+const root = process.cwd(), temp = tempWorkspace(), profile = join(temp.path, 'profile'), workspace = join(temp.path, 'workspace');
+const launcher = join(temp.path, 'launch.cjs'), build = process.env.SPARK_BUILD_DIR || '.next-release';
+const slots = await (await fetch('http://127.0.0.1:8080/slots', { signal: AbortSignal.timeout(5000) })).json();
+assert.ok(slots.every(slot => !slot.is_processing), 'The local model must be idle before the live test.');
+const model = (await (await fetch('http://127.0.0.1:8080/v1/models')).json()).data[0].id;
+mkdirSync(workspace, { recursive: true }); writeFileSync(join(workspace, 'evidence.txt'), 'The observatory is open at midnight.');
+writeFileSync(launcher, `const {app}=require('electron');app.on('browser-window-created',(_event,w)=>{w.show=()=>{};w.showInactive=()=>{};});import(${JSON.stringify(pathToFileURL(join(root, 'electron/main.js')).href)});`);
+const env = { ...process.env };
+for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|AGENT_|OLLAMA_|TYPESAFE_|SEARCH_|IMAGE_GENERATOR_|REDUCER_|OBSIDIAN_)/i.test(key)) delete env[key];
+delete env.ELECTRON_RUN_AS_NODE; delete env.NODE_OPTIONS;
+Object.assign(env, { NODE_ENV: 'production', SPARK_BUILD_DIR: build, SPARK_CHAT_PROFILE: profile, SPARK_DEFAULT_TEAM: 'presets',
+  SPARK_CHAT_DB: join(temp.path, 'history.db'), SPARK_CHAT_CONFIG_FILE: join(temp.path, 'config.env'), SPARK_AGENT_HOME: join(temp.path, 'agent'),
+  SPARK_LOG_DIR: join(temp.path, 'logs'), AGENT_WORKSPACE: workspace, OLLAMA_LAN_DISCOVERY: 'false', AGENT_AUTO_LEARN: 'false',
+  SPARK_MCP_HIDDEN: '*', SPARK_MCP_SERVERS: '', TYPESAFE_ENABLED: 'false', LLM_ENDPOINTS: 'localtest',
+  LLM_LOCALTEST_URL: 'http://127.0.0.1:8080/v1', LLM_LOCALTEST_TYPE: 'openai', LLM_MODEL: model });
+let app, conversationId, runId;
+try {
+  app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(profile), env });
+  const page = await appWindow(app); await page.getByRole('button', { name: 'New chat', exact: true }).waitFor();
+  const chat = await page.evaluate(async () => (await (await fetch('/api/conversations', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title: 'Independent Spectre local model trial', bot_id: 'spark' }) })).json()).conversation);
+  conversationId = chat.id;
+  await page.evaluate(body => { window.__spectreLive = fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(response => response.text()); },
+    { conversationId, endpoint: 'localtest', model, message: { content: 'Read evidence.txt using the read_file tool, report its exact sentence and explain how you verified it in five distinct points.', attachments: [] } });
+  const log = join(profile, 'logs', 'spectre-supervisor.log'), deadline = Date.now() + 300000;
+  let observed = false, evidence = false, terminal;
+  while (Date.now() < deadline) {
+    if (runId && existsSync(log)) {
+      const events = readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+      const active = events.filter(event => event.event === 'run_activity' && event.runId === runId);
+      observed ||= active.length > 0; evidence ||= active.some(event => event.lastEvidenceAt !== null);
+    }
+    const runs = await page.evaluate(async id => (await (await fetch(`/api/conversations/${id}`)).json()).runs || [], conversationId);
+    if (runs.length) { runId = runs.at(-1).id; if (runs.at(-1).status !== 'running') { terminal = runs.at(-1).status; break; } }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  assert.ok(runId && terminal, 'The real local model run must finish.');
+  const observeDeadline = Date.now() + 20000;
+  while ((!observed || !evidence) && Date.now() < observeDeadline) {
+    if (existsSync(log)) {
+      const events = readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+      const active = events.filter(event => event.event === 'run_activity' && event.runId === runId);
+      observed ||= active.length > 0; evidence ||= active.some(event => event.lastEvidenceAt !== null);
+    }
+    if (!observed || !evidence) await new Promise(resolve => setTimeout(resolve, 200));
+  }
+  assert.equal(terminal, 'completed'); assert.equal(observed, true, 'The independent process must record the real run.');
+  assert.equal(evidence, true, 'The independent process must record new evidence from the real tool call.');
+  console.log(JSON.stringify({ passed: true, actualElectron: true, actualModel: model, status: terminal, observed, evidenceObserved: evidence }));
+} finally {
+  if (app) await app.close().catch(() => {});
+  const log = join(profile, 'logs', 'spectre-supervisor.log');
+  if (existsSync(log)) copyFileSync(log, join(root, 'tests/.tmp/spectre-last-live-events.jsonl'));
+  temp.cleanup();
+}

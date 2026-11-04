@@ -545,6 +545,7 @@ void app.whenReady().then(async () => {
     const window = createWindow(url);
     if (!portable && !devUrl) spectreSupervisor = startSpectreSupervisor({
       logPath: join(app.getPath("userData"), "logs", "spectre-supervisor.log"),
+      databasePath: process.env.SPARK_CHAT_DB,
       onError: error => desktopLog("warn", "spectre.observer_failed", { error: String(error?.message ?? error).slice(0, 200) }),
       onRecovered: durationMs => {
         desktopLog("warn", "spectre.responsive_again", { durationMs });

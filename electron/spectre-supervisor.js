@@ -2,7 +2,7 @@ import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 /** Independent event-loop observer. Never kills the app or replays work. */
-export function startSpectreSupervisor({ logPath, onRecovered = () => {}, onError = () => {}, onStarted = () => {}, onReady = () => {}, intervalMs = 2000, thresholdMs = 20000, restartDelayMs = 1000 } = {}) {
+export function startSpectreSupervisor({ logPath, databasePath, observationIntervalMs = 10000, onRecovered = () => {}, onError = () => {}, onStarted = () => {}, onReady = () => {}, intervalMs = 2000, thresholdMs = 20000, restartDelayMs = 1000 } = {}) {
   let child, stopped = false, retry, failures = 0;
   const send = message => { if (child?.connected) try { child.send(message, () => {}); } catch { /* Shutting down. */ } };
   const restart = error => {
@@ -31,7 +31,7 @@ export function startSpectreSupervisor({ logPath, onRecovered = () => {}, onErro
       }
       if (message?.type === 'responsive' && Number.isFinite(message.durationMs)) onRecovered(message.durationMs);
     });
-    current.once('spawn', () => { if (child === current && !stopped) { onStarted(current.pid); send({ type: 'start', logPath, intervalMs, thresholdMs }); } });
+    current.once('spawn', () => { if (child === current && !stopped) { onStarted(current.pid); send({ type: 'start', logPath, databasePath, observationIntervalMs, intervalMs, thresholdMs }); } });
     current.once('exit', code => { if (child === current) restart(new Error(`Spectre observer exited (${code ?? 'signal'}).`)); });
   } catch (error) { restart(error); } };
   launch();
