@@ -138,6 +138,27 @@ test('missing links, empty references, duplicate entries and wrong evidence kind
   assert.equal(contractCoverage(valid, [{ check: { ...validBrowser, selector: '#other' }, passed: true, detail: 'Other assertion', evidence: {} }]).complete, false);
 });
 
+test('missing browser assertions report the field to repair and never save or infer a successful check', async () => {
+  const { root, context, conversation } = setup();
+  writeFileSync(join(root, 'index.html'), '<button id="add">Add</button><div id="total">$18.00</div>');
+  const check = { kind: 'browser', target: 'index.html', description: 'One item totals $18.00',
+    selector: '#total', expected: '$18.00', steps: [{ action: 'click', selector: '#add' }] };
+  const row = { requirement: 'One item totals $18.00 after adding it', kind: 'behavior', checks: [check] };
+  const input = { objective: 'Repair cart totals', finalReviews: [], requirements: [row] };
+  await assert.rejects(executeTool('set_task_contract', input, context), /missing the "assertion" field.*text_equals/);
+  assert.equal(getAgentState(conversation.id).contract, null);
+  assert.equal(input.requirements[0].checks[0].assertion, undefined, 'Rejected input is not rewritten');
+  await executeTool('set_task_contract', { ...input, requirements: [{ ...row, checks: [{ ...check, assertion: 'text_equals' }] }] }, context);
+  const saved = getAgentState(conversation.id).contract;
+  assert.deepEqual(saved.acceptance, [row.requirement]);
+  assert.deepEqual(saved.checks, [{ ...check, assertion: 'text_equals' }]);
+  assert.equal(contractCoverage(saved).complete, false, 'Correct declaration still requires executed evidence');
+
+  const noSteps = { ...saved, checks: [{ ...saved.checks[0], steps: [] }] };
+  assert.match(contractCoverage(noSteps).errors.join(' '), /Include the interaction or viewport setup/);
+  assert.equal(contractCoverage(noSteps).complete, false);
+});
+
 test('frozen owner strengthens verification without rewriting criteria; old proof is invalidated and versions survive SQLite reopen/Continue', async () => {
   const { root, context, conversation, entry } = setup(), legacy = original(entry.run.id);
   recordTaskContract(entry.run.id, legacy); markTaskAction(entry.run.id);

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { getMakeNsisPath, getNsisPluginsPath } from "app-builder-lib/out/toolsets/windows.js";
 
 // Recent 7-Zip automatically selects an ARM64 executable filter that the
@@ -69,8 +70,15 @@ export async function auditNsisExtraction(archive, expectedRoot, workRoot) {
   if (!existsSync(archive) || !lstatSync(archive).isFile()) throw new Error("Missing NSIS payload archive.");
   mkdirSync(workRoot, { recursive: true });
   const scratch = mkdtempSync(join(workRoot, "nsis-extraction-"));
-  const extracted = join(scratch, "payload"), probe = join(scratch, "probe.exe"), script = join(scratch, "probe.nsi");
-  mkdirSync(extracted);
+  // The bundled decoder still has MAX_PATH limits. Nesting its destination
+  // under a long source/build path produced missing files at exactly 260 chars,
+  // even though the same archive fits an ordinary installation directory.
+  // Keep probe/proof artifacts with the build, but extract into a short temp root.
+  const extracted = mkdtempSync(join(tmpdir(), "relay-nsis-"));
+  const extractionRoot = realpathSync(extracted);
+  const probe = join(scratch, "probe.exe"), script = join(scratch, "probe.nsi");
+  if (filesIn(expectedRoot).some(file => join(extracted, file).length >= 260))
+    throw new Error(`NSIS probe destination exceeds MAX_PATH; use a shorter TEMP directory. Extraction root: ${extracted}`);
   const [compiler, plugins] = await Promise.all([getMakeNsisPath(), getNsisPluginsPath()]);
   writeFileSync(script, `Unicode true
 RequestExecutionLevel user
@@ -91,7 +99,7 @@ SectionEnd
   const result = { ...compareExtractedPayload(expectedRoot, extracted), archiveSha256: digest(archive), decoderSha256: digest(join(plugins, "x86-unicode", "nsis7z.dll")) };
   writeFileSync(join(scratch, "proof.json"), JSON.stringify(result, null, 2) + "\n");
   // Only remove our newly created, verified output, never the release payload.
-  if (realpathSync(extracted) !== join(realpathSync(scratch), "payload")) throw new Error("Extraction cleanup path changed.");
+  if (realpathSync(extracted) !== extractionRoot || lstatSync(extracted).isSymbolicLink()) throw new Error("Extraction cleanup path changed.");
   rmSync(extracted, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   return result;
 }

@@ -106,7 +106,14 @@ export function contractCoverage(contract: TaskContract | null | undefined, resu
     if (!Array.isArray(entry.checkIndexes) || entry.checkIndexes.length > 64
       || entry.checkIndexes.some(index => !Number.isInteger(index) || index < 0 || index >= checks.length)
       || new Set(entry.checkIndexes).size !== entry.checkIndexes.length) errors.push(`Acceptance ${entry.acceptanceIndex} needs distinct checkIndexes pointing to existing checks.`);
-    else if ((entry.checkIndexes.length || projectChecks.length) && !entry.checkIndexes.some(index => supports(entry.kind, checks[index])) && !(projectChecks.length && entry.kind !== "source")) errors.push(`Acceptance ${entry.acceptanceIndex} (${entry.kind}) lacks a matching check: behavior needs a command, pinned project check or explicit browser interaction/render assertion; source needs source_url; artifact needs a file, browser or command check.`);
+    else if ((entry.checkIndexes.length || projectChecks.length) && !entry.checkIndexes.some(index => supports(entry.kind, checks[index])) && !(projectChecks.length && entry.kind !== "source")) {
+      const browserChecks = entry.checkIndexes.map(index => checks[index]).filter(check => check.kind === "browser");
+      const repair = entry.kind === "behavior" && browserChecks.some(check => !check.assertion)
+        ? ' The browser check is missing the "assertion" field. A selector, expected value and steps alone do not assert anything. Set assertion explicitly, for example "text_equals" with selector and expected, "focused" with selector, or "no_horizontal_overflow". Keep the original requirement and steps; do not relabel behavior as artifact.'
+        : entry.kind === "behavior" && browserChecks.length
+          ? ' Browser behavior needs scenario steps followed by an explicit assertion (or images_loaded/webgl_rendered). Include the interaction or viewport setup being tested.' : "";
+      errors.push(`Acceptance ${entry.acceptanceIndex} (${entry.kind}) lacks a matching check: behavior needs a command, pinned project check or explicit browser interaction/render assertion; source needs source_url; artifact needs a file, browser or command check.${repair}`);
+    }
     if (errors.length !== previousErrors) invalid.add(entry.acceptanceIndex);
   }
   const requirements: ContractCoverage["requirements"] = acceptance.map((requirement, acceptanceIndex) => {

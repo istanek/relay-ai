@@ -25,6 +25,17 @@ and bot-settings migration on a disposable profile, without an OS installation.
 
 ### RC validation follow-up (still in progress)
 
+- The fresh three-Qwen trial on `4724101` failed before saving its contract:
+  `tests/.tmp/live-cart-review-all-local-1793807328538/proof.json` (520 seconds).
+  Repeated browser checks omitted `assertion`; the coverage error was too generic.
+  Tool guidance and rejection now identify that exact missing field and how to
+  provide it, without inferring assertions or weakening coverage. Focused tests
+  pass; a fresh actual-model retry is still required.
+- The same stage's x64 NSIS audit detected 37 missing files, all with probe
+  destination lengths 260–274 characters. The release payload's longest relative
+  name is 163 characters. Probe extraction now uses a short temporary directory,
+  retaining the mandatory full byte comparison and build-local proof. Actual
+  decoder verification and fresh packaging are still required.
 - Final post-dependency/post-image suite completed: 3,186 pass, zero failures,
   six skips, 3,192 total (`tests/.tmp/release-rc-stable-full.log`). Both typechecks
   and lint pass (55 existing warnings). Candidate `4724101` is on GitHub;
