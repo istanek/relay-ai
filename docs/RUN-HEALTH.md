@@ -16,7 +16,9 @@ and the desktop shell displays a notification where supported. The log stores
 only timestamps, event names and durations; it is capped at approximately 1 MiB.
 The observer receives no provider credentials or task contents. If the observer
 itself exits unexpectedly, the shell restarts it with a bounded backoff. Closing
-the app stops it, and system sleep pauses the check.
+the app stops it, and system sleep pauses the check. If its connection to the
+parent disappears without an explicit stop, the observer records
+`parent_disconnected` and exits. This records a disconnect, not its cause.
 
 This detects main-process event-loop stalls, not a renderer-only freeze or a
 slow but responsive model request. It does not cancel, resume, restart or replay
@@ -74,7 +76,7 @@ as waiting/responding. Activity is not a guarantee of successful task progress.
 ## Verification
 
 `node scripts/test.mjs spectre-supervisor` starts real child processes, blocks a
-parent's event loop and kills/restarts the observer. For an actual isolated
+parent's event loop, kills/restarts the observer and terminates the parent. For an actual isolated
 Electron trial, run `SPARK_BUILD_DIR=.next-release node --experimental-strip-types
 --import ./tests/register.mjs tests/live-spectre.mjs`: it blocks that test app for
 26 seconds, confirms the independent log appears while the app is still blocked,

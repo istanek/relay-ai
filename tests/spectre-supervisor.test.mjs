@@ -45,3 +45,33 @@ test('an unexpectedly killed observer is replaced, and stopping prevents another
   const pids = [...stdout.matchAll(/started (\d+)/g)].map(match => match[1]);
   assert.equal(pids.length, 2, stdout); assert.notEqual(pids[0], pids[1]); assert.match(stdout, /total 2/);
 });
+
+test('the observer records an unexpected parent disconnect and exits rather than becoming orphaned', { timeout: 30000 }, async t => {
+  const temp = tempWorkspace(); t.after(() => temp.cleanup());
+  const log = join(temp.path, 'spectre.log'), script = join(temp.path, 'parent-exit.mjs');
+  const module = pathToFileURL(join(process.cwd(), 'electron/spectre-supervisor.js')).href;
+  writeFileSync(script, `import {startSpectreSupervisor} from ${JSON.stringify(module)};\n` +
+    `startSpectreSupervisor({logPath:${JSON.stringify(log)},intervalMs:100,thresholdMs:600,onReady:pid=>process.stdout.write('ready '+pid+'\\n')});setInterval(()=>{},1000);\n`);
+  const parent = spawn(process.execPath, [script], { windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+  let pid;
+  t.after(() => { if (parent.exitCode === null) parent.kill(); if (pid) try { process.kill(pid); } catch { /* Already exited. */ } });
+  let stdout = ''; parent.stdout.on('data', chunk => { stdout += chunk; });
+  const exited = new Promise((resolve, reject) => { parent.once('error', reject); parent.once('exit', resolve); });
+  const deadline = Date.now() + 20000;
+  while (!/ready \d+/.test(stdout)) {
+    if (Date.now() > deadline) throw new Error('Observer did not become ready.');
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  pid = Number(/ready (\d+)/.exec(stdout)[1]);
+  parent.kill(); await exited;
+  while (!(existsSync(log) && readFileSync(log, 'utf8').includes('parent_disconnected'))) {
+    if (Date.now() > deadline) throw new Error('Observer did not record the parent disconnect.');
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  while (true) {
+    try { process.kill(pid, 0); } catch (error) { if (error.code === 'ESRCH') break; throw error; }
+    if (Date.now() > deadline) throw new Error('Observer remained running after its parent exited.');
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  pid = undefined;
+});

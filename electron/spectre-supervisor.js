@@ -16,7 +16,9 @@ export function startSpectreSupervisor({ logPath, onRecovered = () => {}, onErro
     const env = { ELECTRON_RUN_AS_NODE: '1' };
     for (const name of ['SystemRoot', 'WINDIR', 'PATH', 'TMP', 'TEMP']) if (process.env[name]) env[name] = process.env[name];
     const current = child = fork(fileURLToPath(new URL('./spectre-watchdog.js', import.meta.url)), [], {
-      env, execArgv: [], windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      // A separate process group lets the observer record a lost parent even
+      // when Windows tears down the parent's process group abruptly.
+      env, execArgv: [], detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     });
     current.on('error', error => { if (child === current) restart(error); });
     const startedAt = Date.now(); let ready = false;

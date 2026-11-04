@@ -2,7 +2,7 @@
 import { appendFileSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-let timer, logPath, lastReply = 0, lastTick = 0, sequence = 0, stalled = false, paused = false;
+let timer, logPath, lastReply = 0, lastTick = 0, sequence = 0, stalled = false, paused = false, stopping = false;
 const now = () => Number(process.hrtime.bigint() / 1000000n);
 function record(event, durationMs) {
   try {
@@ -12,9 +12,13 @@ function record(event, durationMs) {
   } catch { /* Monitoring must not terminate the application. */ }
 }
 function send(message) { if (process.connected) try { process.send(message, () => {}); } catch { /* Parent is exiting. */ } }
-process.on('disconnect', () => { clearInterval(timer); process.exit(0); });
+process.on('disconnect', () => {
+  // An IPC disconnect proves the parent went away, not why it exited.
+  if (!stopping && logPath) record('parent_disconnected', 0);
+  clearInterval(timer); process.exit(0);
+});
 process.on('message', message => {
-  if (message?.type === 'stop') { clearInterval(timer); process.disconnect(); return; }
+  if (message?.type === 'stop') { stopping = true; clearInterval(timer); process.disconnect(); return; }
   if (message?.type === 'pause') { paused = true; return; }
   if (message?.type === 'resume') { paused = false; lastReply = lastTick = now(); stalled = false; return; }
   if (message?.type === 'pong' && Number.isSafeInteger(message.sequence)) {
