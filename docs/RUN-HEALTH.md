@@ -3,7 +3,28 @@
 The first Spectre slice is passive diagnostics in **Run details**. Opening the
 details polls the existing task endpoint every two seconds; closing them stops
 polling. The compact chat header is unchanged. There are no background model
-requests, notifications, automatic restarts or action retries.
+requests or automatic task/action retries.
+
+## Independent desktop process observer
+
+The installed desktop application also starts a small separate Node process.
+It sends a heartbeat to Electron's main process, which currently also hosts the
+backend. If the main process does not respond for 20 seconds, the observer
+records `unresponsive` independently in `logs/spectre-supervisor.log` under the
+application profile. When it responds again, the observer records `responsive`
+and the desktop shell displays a notification where supported. The log stores
+only timestamps, event names and durations; it is capped at approximately 1 MiB.
+The observer receives no provider credentials or task contents. If the observer
+itself exits unexpectedly, the shell restarts it with a bounded backoff. Closing
+the app stops it, and system sleep pauses the check.
+
+This detects main-process event-loop stalls, not a renderer-only freeze or a
+slow but responsive model request. It does not cancel, resume, restart or replay
+tasks, or release workspace reservations. It also cannot display an in-app
+warning while Electron itself is frozen: the log is written during the freeze
+and the notification is shown after recovery. The existing per-run progress
+diagnosis below remains separate and does not run in this observer. Development
+mode with a separate Next server and portable Fixer do not start this observer.
 
 ## What it observes
 
@@ -44,13 +65,20 @@ reporting reduced coverage above that limit. It does not scan global log files.
 Old runs without snapshots show that activity is unavailable instead of invented
 timestamps. Failed/timeout polling labels the previous report as out of date.
 
-This is not a process-health watchdog: a frozen or stopped backend cannot answer
-its own diagnostic endpoint. The next architecture step is a separate backend
-with an independent supervisor. Auxiliary non-streaming model requests retain
+The per-run diagnostic endpoint itself cannot answer while its backend is frozen.
+Independent task recovery still needs a separately hosted backend and explicit
+reconciliation of interrupted work. Auxiliary non-streaming model requests retain
 the surrounding stage description; only the primary streamed request is labelled
 as waiting/responding. Activity is not a guarantee of successful task progress.
 
 ## Verification
+
+`node scripts/test.mjs spectre-supervisor` starts real child processes, blocks a
+parent's event loop and kills/restarts the observer. For an actual isolated
+Electron trial, run `SPARK_BUILD_DIR=.next-release node --experimental-strip-types
+--import ./tests/register.mjs tests/live-spectre.mjs`: it blocks that test app for
+26 seconds, confirms the independent log appears while the app is still blocked,
+then verifies recovery. It does not send prompts to a model or use a real profile.
 
 `npm test -- run-health` uses controlled clocks, isolated databases and local
 mock model servers. It covers silence boundaries, approvals, cancellation,

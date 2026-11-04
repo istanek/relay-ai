@@ -19,6 +19,7 @@ import { createPageRenderer } from "./page-renderer.js";
 import { installAgentBrowser } from "./browser-sessions.js";
 import { lockPortableSession, preparePortableMode } from "./portable-mode.js";
 import { createPortableAppExport } from "./portable-export.js";
+import { startSpectreSupervisor } from "./spectre-supervisor.js";
 
 /**
  * The window, and the server under it.
@@ -91,6 +92,7 @@ function desktopLog(level, event, fields = {}) {
 /** In development the Next dev server is already running; just point at it. */
 const devUrl = process.env.SPARK_CHAT_DEV_URL;
 let mainWindow = null;
+let spectreSupervisor;
 // A splash can close or time out before the local server has created the real window.
 // That auxiliary window disappearing must not terminate a cold startup.
 let startupInProgress = true;
@@ -541,6 +543,16 @@ void app.whenReady().then(async () => {
     tellSplash(splash, 70, "Opening the workspace…");
     desktopLog("info", "app.started", { url, version: app.getVersion(), packaged: app.isPackaged, arch: process.arch, electron: process.versions.electron, buildDir: process.env.SPARK_BUILD_DIR || ".next" });
     const window = createWindow(url);
+    if (!portable && !devUrl) spectreSupervisor = startSpectreSupervisor({
+      logPath: join(app.getPath("userData"), "logs", "spectre-supervisor.log"),
+      onError: error => desktopLog("warn", "spectre.observer_failed", { error: String(error?.message ?? error).slice(0, 200) }),
+      onRecovered: durationMs => {
+        desktopLog("warn", "spectre.responsive_again", { durationMs });
+        try {
+          if (Notification.isSupported()) new Notification({ title: "Relay AI responded again", body: "Spectre detected that the app was temporarily unresponsive. Check your task before continuing.", icon: appIcon("png") }).show();
+        } catch { /* Notifications are optional. */ }
+      },
+    });
     // The splash goes when there is something to replace it with, not a moment before: closing it on the
     // server's first answer would leave an empty desktop while the first page renders.
     window.once("ready-to-show", () => { tellSplash(splash, 100, "Ready"); closeSplash(splash); });
@@ -576,6 +588,7 @@ void app.whenReady().then(async () => {
 let readyToQuit = false;
 let shutdownStarted = false;
 app.on("before-quit", (event) => {
+  spectreSupervisor?.stop(); spectreSupervisor = undefined;
   if (portable) lockPortableSession();
   if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel || globalThis.__sparkChatStopGoogle || globalThis.__sparkChatStopBrowser || globalThis.__sparkShutdownPortableExport)) {
     event.preventDefault();
@@ -612,8 +625,9 @@ app.on("before-quit", (event) => {
 app.on("window-all-closed", () => { if (!startupInProgress) app.quit(); });
 // After sleep the server's fetch transport still holds connections from before the network changed (lib/networkReset.ts).
 void app.whenReady().then(() => {
-  powerMonitor.on("suspend", () => desktopLog("info", "app.suspend"));
+  powerMonitor.on("suspend", () => { spectreSupervisor?.pause(); desktopLog("info", "app.suspend"); });
   for (const event of ["resume", "unlock-screen"]) powerMonitor.on(event, () => {
+    spectreSupervisor?.resume();
     desktopLog("info", `app.${event}`);
     try { globalThis.__sparkChatNetworkReset?.(event); } catch (error) { desktopLog("warn", "app.network_reset_failed", { error: String(error?.message ?? error).slice(0, 200) }); }
   });
