@@ -53,7 +53,8 @@ test("Auto mode does not pause in-workspace cleanup or a fused test command", as
   const { root, conv, context } = setup();
   const written = await executeTool("write_file", { path: "note.txt", content: "hello", verify_command: process.platform === "win32" ? "Write-Output verified" : "echo verified" }, context);
   assert.equal(written.result.verification.exitCode, 0); assert.equal(pendingApprovals(conv.id).length, 0);
-  const cleanup = await executeTool("run_command", { command: process.platform === "win32" ? "Remove-Item -Recurse -Force .\\nothing -ErrorAction SilentlyContinue; Write-Output done" : "rm -rf ./nothing; echo done" }, context);
+  // Give cold native Windows ARM cmdlet imports time; approval behavior is what this test asserts.
+  const cleanup = await executeTool("run_command", { command: process.platform === "win32" ? "Remove-Item -Recurse -Force .\\nothing -ErrorAction SilentlyContinue; Write-Output done" : "rm -rf ./nothing; echo done", timeout_seconds: 60 }, context);
   assert.match(cleanup.result.stdout, /done/); assert.equal(pendingApprovals(conv.id).length, 0);
   assert.equal(existsSync(join(root, "note.txt")), true);
 });

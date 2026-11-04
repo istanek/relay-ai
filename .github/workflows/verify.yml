@@ -21,16 +21,19 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify (${{ matrix.os }})
+    name: Verify (${{ matrix.os }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
       # Cold PowerShell/.NET startup competes for the Windows runner's two CPUs.
-      SPARK_TEST_CONCURRENCY: ${{ matrix.os == 'windows-11-arm' && '1' || startsWith(matrix.os, 'windows-') && '2' || '4' }}
+      SPARK_TEST_CONCURRENCY: ${{ startsWith(matrix.os, 'windows-') && '2' || '4' }}
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(inputs.platform && inputs.platform != 'all' && format('["{0}"]', inputs.platform) || '["macos-15","windows-2025"]') }}
+        # Native ARM cmdlet imports make the serial suite exceed an hour. Each
+        # file still runs unchanged; Node partitions the complete list four ways.
+        shard: ${{ fromJSON(inputs.platform == 'windows-11-arm' && '[1,2,3,4]' || '[1]') }}
     defaults:
       run:
         shell: bash
@@ -68,10 +71,19 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: harness-reports-${{ matrix.os }}
+          name: harness-reports-${{ matrix.os }}-${{ matrix.shard }}
           path: tests/.tmp/agent-benchmark/
           if-no-files-found: warn
           retention-days: 7
       - name: Test suite
         if: ${{ !cancelled() }}
-        run: npm test
+        env:
+          SPARK_CHAT_DB: ':memory:'
+          SPARK_DEFAULT_TEAM: presets
+          SPARK_MCP_HIDDEN: '*'
+        run: |
+          if [[ '${{ matrix.os }}' == 'windows-11-arm' ]]; then
+            node --experimental-strip-types --import ./tests/register.mjs --test --test-concurrency="$SPARK_TEST_CONCURRENCY" --test-shard='${{ matrix.shard }}/4' tests/*.test.mjs
+          else
+            npm test
+          fi

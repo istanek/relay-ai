@@ -21,7 +21,9 @@ const nullablePipeline = "Get-Content index.html -Raw | Select-String -Pattern '
 test("real PowerShell piped Select-String no-match is empty while an explicit Boolean preserves absence semantics", windowsOnly, async () => {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   writeFileSync(join(temp.path, "index.html"), '<!doctype html><html><body>Quiet cream design</body></html>');
-  const run = command => runWorkspaceCommand(command, 10000, temp.path);
+  // Native Windows ARM CI can spend 23–27s importing PowerShell cmdlets.
+  // This verifies output semantics, not a ten-second startup deadline.
+  const run = command => runWorkspaceCommand(command, 60000, temp.path);
   const original = await run(nullablePipeline);
   assert.equal(original.exitCode, 0); assert.equal(original.stdout.trim(), "");
   assert.equal((await run(`[bool](${nullablePipeline})`)).stdout.trim(), "False");

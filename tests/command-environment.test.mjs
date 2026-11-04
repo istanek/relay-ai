@@ -135,12 +135,24 @@ test("run_command in PowerShell sees no configured name or value, and the user's
   assertClean(JSON.parse(result.stdout), fixture);
 });
 
-test("a background command sees the same environment, plus PYTHONUNBUFFERED", { timeout: 60000 }, async () => {
+test("a background command sees the same environment, plus PYTHONUNBUFFERED", { timeout: 90000 }, async () => {
   const fixture = desktop(), context = running(fixture.root);
-  const { result } = await executeTool("run_command", { command: reportCommand(fixture.marker), background: true }, context);
-  // It ends at once; on a busy machine the call may come back two seconds after the output, before the job is confirmed empty.
-  assert.equal(result.background, true); if (!result.running) assert.equal(result.exitCode, 0, "the report command failed");
-  const report = JSON.parse(result.stdout);
+  const args = { command: reportCommand(fixture.marker), background: true };
+  let { result } = await executeTool("run_command", args, context);
+  assert.equal(result.background, true);
+  const pid = result.pid, deadline = Date.now() + 60000;
+  let stdout = result.stdout;
+  // The first response is allowed to be empty after ten seconds. Poll the same
+  // process until it ends; never mistake startup latency for missing credentials.
+  while (result.running && Date.now() < deadline) {
+    ({ result } = await executeTool("run_command", args, context));
+    assert.equal(result.poll, true, "polling must not start another process");
+    if (pid !== null) assert.equal(result.pid, pid);
+    stdout += result.stdout;
+  }
+  assert.equal(result.running, false, "the report command did not finish");
+  assert.equal(result.exitCode, 0, "the report command failed");
+  const report = JSON.parse(stdout);
   assertClean(report, fixture);
   assert.ok(report.names.includes("PYTHONUNBUFFERED"));
 });
