@@ -24,7 +24,9 @@ function setup(commands = "disabled") {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   useProvider("http://127.0.0.1:1/v1", { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent") });
   process.env.SPARK_CHAT_CONFIG_FILE = join(temp.path, "config.env");
-  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto" });
+  // Two approved real shells share this run. Cold ARM module imports can exceed
+  // the generic fixture's minute; this suite checks consent, not task deadlines.
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto", maxRunSeconds: 180 });
   const bot = saveBot({ ...getBot("spark"), name: "Fixer test", computerAccess: { commands, readFolders: [] } });
   const conv = createConversation("Computer diagnosis", bot.id);
   return { temp, bot, conv, context: { conversationId: conv.id, workspace: temp.path, bot } };
@@ -78,7 +80,7 @@ test("every repair command waits in Auto and a previous approval authorizes no l
     assert.equal(finished, false); assert.equal(request.args.command, command);
     decideApproval(request.id, entry.run.id, true);
     const result = await action;
-    assert.equal(result.result.exitCode, 0);
+    assert.equal(result.result.exitCode, 0, JSON.stringify(result.result));
     assert.match(result.result.stdout, /fixer-test-ok/);
     assert.throws(() => decideApproval(request.id, entry.run.id, true), /expired/);
   }

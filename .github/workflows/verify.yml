@@ -11,6 +11,10 @@ on:
         type: choice
         default: all
         options: [all, windows-2025, windows-11-arm, macos-15, macos-15-intel, ubuntu-24.04]
+      test_filter:
+        description: Optional test filename filter for a focused native recheck (empty runs the full suite)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -18,7 +22,7 @@ permissions:
 concurrency:
   # Manual release comparisons retain the previous commit's remaining evidence.
   # Push/PR verification still replaces an obsolete run on the same branch.
-  group: verify-harness-${{ github.head_ref || github.ref }}-${{ inputs.platform || 'all' }}-${{ github.event_name == 'workflow_dispatch' && github.sha || 'latest' }}
+  group: verify-harness-${{ github.head_ref || github.ref }}-${{ inputs.platform || 'all' }}-${{ inputs.test_filter || 'full' }}-${{ github.event_name == 'workflow_dispatch' && github.sha || 'latest' }}
   cancel-in-progress: true
 
 jobs:
@@ -35,7 +39,7 @@ jobs:
         os: ${{ fromJSON(inputs.platform && inputs.platform != 'all' && format('["{0}"]', inputs.platform) || '["macos-15","windows-2025"]') }}
         # Native ARM cmdlet imports make the serial suite exceed an hour. Each
         # file still runs unchanged; Node partitions the complete list four ways.
-        shard: ${{ fromJSON(inputs.platform == 'windows-11-arm' && '[1,2,3,4]' || '[1]') }}
+        shard: ${{ fromJSON(inputs.platform == 'windows-11-arm' && !inputs.test_filter && '[1,2,3,4]' || '[1]') }}
     defaults:
       run:
         shell: bash
@@ -83,8 +87,15 @@ jobs:
           SPARK_CHAT_DB: ':memory:'
           SPARK_DEFAULT_TEAM: presets
           SPARK_MCP_HIDDEN: '*'
+          RELAY_TEST_FILTER: ${{ inputs.test_filter }}
         run: |
-          if [[ '${{ matrix.os }}' == 'windows-11-arm' ]]; then
+          if [[ -n "$RELAY_TEST_FILTER" ]]; then
+            if [[ ! "$RELAY_TEST_FILTER" =~ ^[a-z0-9-]+$ ]]; then
+              echo 'The test filename filter must contain only lower-case letters, digits and hyphens.'
+              exit 2
+            fi
+            node scripts/test.mjs "$RELAY_TEST_FILTER"
+          elif [[ '${{ matrix.os }}' == 'windows-11-arm' ]]; then
             node --experimental-strip-types --import ./tests/register.mjs --test --test-concurrency="$SPARK_TEST_CONCURRENCY" --test-shard='${{ matrix.shard }}/4' tests/*.test.mjs
           else
             npm test
