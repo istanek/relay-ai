@@ -2,6 +2,32 @@
 
 ## Current checkpoint — 4 November 2026
 
+### Latest candidate checkpoint (supersedes the preparation notes below)
+
+Runtime commit `53fba1d3908fe2efd20a4cee7d6c2267d5d5ab79`, build ID
+`RJjDhm1myqlcW_fZL2Z6G`, stage
+`.release/relay-ai-2.5.0-rc.1-candidate-build`. Full tests: 3,188 pass, zero
+failures, five skips (3,193 total); type checks and lint pass. The final real
+three-Qwen task completed in 279 seconds with 13 checks and seven additional
+independent browser scenarios passing. Actual packaged x64 smoke and a disposable
+2.3.0 profile migration also passed. See
+[release validation](RELEASE-VALIDATION-2.5.0-rc.1.md) for scope and evidence.
+
+x64 NSIS verified 18,253 extracted files. This stage is now superseded before
+publication by the process-probe correction: native ARM workflow `41866837146`
+measured `Get-Process` at 23-27 seconds, while direct `System.Diagnostics.Process`
+returned valid timestamps in 313-333ms. The harness now uses the direct lookup;
+identity format and conservative unknown/alive semantics are unchanged. A new
+clean build and actual native lifecycle run are required. Do not claim native
+ARM success or a multi-hour model test yet.
+
+No release tag/main update/publication yet. GitHub feature branch has the latest
+source; GitLab Git and sign-in requests return HTTP 500, not an authentication
+failure. Existing preview launchers still select v51. Personal profile/workspace
+and the loaded Qwen were preserved.
+
+### Earlier preparation checkpoints
+
 **Release preparation in progress: 2.5.0-rc.1, Windows x64/ARM64.** The user
 authorized today's test release and asked whether Spectre should become an
 independent supervisor. Spectre remains passive; that separate-process design is

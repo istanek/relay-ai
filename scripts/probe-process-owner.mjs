@@ -18,6 +18,7 @@ try {
         `[Console]::Write(${expression}.StartTime.ToUniversalTime().Ticks)`],
       { encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 4096 }, (error, stdout) => resolve({
         success: !error, timedOut: Boolean(error?.killed), code: error?.code ?? null, valid: /^\d{15,20}$/.test(stdout.trim()),
+        matchesHarness: Boolean(value) && value === `win32:${stdout.trim()}`,
       })));
       report.probes.push({ name, method: expression.startsWith('(') ? 'Get-Process' : 'Process.GetProcessById', elapsedMs: Math.round(performance.now() - begin), ...result });
     }

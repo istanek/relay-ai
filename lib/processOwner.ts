@@ -17,9 +17,8 @@ function exists(pid: number): boolean {
  * Failure to inspect another process is unknown/alive, never permission to kill
  * or unlock its effects. Values are opaque and contain no user information. */
 function command(file: string, args: string[]): Promise<string> {
-  // Cold Windows PowerShell/.NET startup can exceed three seconds on ARM64.
-  // This asynchronous probe must allow startup without changing the conservative
-  // unknown/alive result when inspection really fails.
+  // Keep OS inspection asynchronous and bounded. A failed probe remains unknown/
+  // alive; it never authorizes releasing another process's work.
   const timeout = process.platform === "win32" ? 10_000 : 3000;
   return new Promise(resolve => execFile(file, args, { encoding: "utf8", windowsHide: true, timeout, maxBuffer: 4096 }, (error, stdout) => resolve(error ? "" : stdout.trim())));
 }
@@ -32,7 +31,10 @@ export async function processBirth(pid: number): Promise<string> {
       return fields[19] && boot ? `linux:${boot}:${fields[19]}` : "";
     }
     if (process.platform === "win32") {
-      const value = await command("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `[Console]::Write((Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().Ticks)`]);
+      // Get-Process cmdlet/module initialization took 23-27s on native ARM64,
+      // versus 0.3s for the same birth value through System.Diagnostics.Process.
+      // Do not load the cmdlet just to retrieve one process's creation time.
+      const value = await command("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `[Console]::Write([System.Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToUniversalTime().Ticks)`]);
       return /^\d{15,20}$/.test(value) ? `win32:${value}` : "";
     }
     const value = await command("ps", ["-p", String(pid), "-o", "lstart="]);
