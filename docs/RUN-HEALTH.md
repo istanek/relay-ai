@@ -22,7 +22,11 @@ longer observed, not assumed completed. Read failures and truncated coverage are
 explicit; a failed read is retried. The log is capped at approximately 1 MiB.
 The observer receives no provider credentials, prompts, command arguments, model
 output or approval contents. If the observer
-itself exits unexpectedly, the shell restarts it with a bounded backoff. Closing
+itself exits unexpectedly, the shell restarts it with a bounded backoff. A
+separate parent-side liveness deadline also detects a frozen observer, reports
+it unavailable and terminates only that observer; a replacement starts only
+after the old process has closed. The deadline allows for parent stalls and
+sleep so they are not mistaken for a frozen observer. Closing
 the app stops it, and system sleep pauses the check. If it receives an unexpected
 IPC disconnect, it attempts to record `parent_disconnected` and exit; the event
 does not identify the cause. This is best effort: on Windows, a direct Electron
@@ -101,6 +105,8 @@ then verifies recovery. It does not send prompts to a model or use a real profil
 test application is launched directly. `tests/live-spectre-crash.mjs` reproduces
 the unresolved Playwright-managed forced-exit case; it currently fails in the
 tested Windows environment. Neither is part of the normal regression suite.
+`tests/live-spectre-frozen.mjs` suspends only the isolated production app's
+observer and verifies real timeout, termination, restart and a fresh sample.
 `tests/live-spectre-local-model.mjs` uses an idle, already loaded model on
 `127.0.0.1:8080` and a disposable profile/workspace. It runs a real task, checks
 the observer's evidence through the task API and UI, and saves desktop and

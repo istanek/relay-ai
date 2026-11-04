@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,13 +8,53 @@ import { DatabaseSync } from 'node:sqlite';
 import { tempWorkspace } from './helpers.mjs';
 import { startSpectreSupervisor } from '../electron/spectre-supervisor.js';
 
+function suspendProcess(pid) {
+  if (process.platform !== 'win32') { process.kill(pid, 'SIGSTOP'); return; }
+  const native = 'using System;using System.Runtime.InteropServices;public static class SpectreTestSuspend { [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint rights,bool inherit,int pid); [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle); [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr handle); public static void Run(int pid) { var h=OpenProcess(0x0800,false,pid); if(h==IntPtr.Zero)throw new Exception("Cannot open observer"); try { if(NtSuspendProcess(h)!=0)throw new Exception("Cannot suspend observer"); } finally { CloseHandle(h); } } }';
+  execFileSync(join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `Add-Type -TypeDefinition @'\n${native}\n'@\n[SpectreTestSuspend]::Run([int]$env:RELAY_TEST_PID)`],
+    { windowsHide: true, env: { ...process.env, RELAY_TEST_PID: String(pid) }, timeout: 15000 });
+}
+
+test('a real frozen observer is reported and replaced only after it exits', { timeout: 30000 }, async t => {
+  const temp = tempWorkspace(), pids = [], errors = [];
+  const watcher = startSpectreSupervisor({ logPath: join(temp.path, 'spectre.log'), intervalMs: 100, thresholdMs: 600,
+    livenessTimeoutMs: 1500, restartDelayMs: 100, onReady: pid => pids.push(pid), onError: error => errors.push(error.message) });
+  t.after(() => { watcher.stop(); for (const pid of pids) try { process.kill(pid); } catch { /* Already stopped. */ } temp.cleanup(); });
+  const until = async predicate => { const deadline = Date.now() + 15000; while (!predicate()) {
+    if (Date.now() > deadline) throw new Error(`Observer recovery timed out: ${JSON.stringify({ pids, errors })}`);
+    await new Promise(resolve => setTimeout(resolve, 50));
+  } };
+  await until(() => pids.length === 1);
+  suspendProcess(pids[0]);
+  await until(() => pids.length === 2);
+  assert.notEqual(pids[0], pids[1]);
+  assert.deepEqual(errors, ['Spectre observer stopped responding.']);
+  assert.throws(() => process.kill(pids[0], 0), { code: 'ESRCH' });
+  watcher.stop();
+  await new Promise(resolve => setTimeout(resolve, 2000));
+  assert.equal(pids.length, 2, 'Stop must prevent another observer restart.');
+});
+
+test('a paused observer is not mistaken for a frozen process', { timeout: 20000 }, async t => {
+  const temp = tempWorkspace(), pids = [], errors = [];
+  const watcher = startSpectreSupervisor({ logPath: join(temp.path, 'spectre.log'), intervalMs: 100, thresholdMs: 600,
+    livenessTimeoutMs: 1000, restartDelayMs: 100, onReady: pid => pids.push(pid), onError: error => errors.push(error.message) });
+  t.after(() => { watcher.stop(); temp.cleanup(); });
+  const deadline = Date.now() + 10000;
+  while (!pids.length) { if (Date.now() > deadline) throw new Error('Observer did not start.'); await new Promise(resolve => setTimeout(resolve, 50)); }
+  watcher.pause(); await new Promise(resolve => setTimeout(resolve, 1800)); watcher.resume();
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  assert.equal(pids.length, 1); assert.deepEqual(errors, []);
+});
+
 test('an independent process records a real blocked event loop and recovery without stopping the parent', { timeout: 30000 }, async t => {
   const temp = tempWorkspace(); t.after(() => temp.cleanup());
   const log = join(temp.path, 'spectre.log'), script = join(temp.path, 'parent.mjs');
   const module = pathToFileURL(join(process.cwd(), 'electron/spectre-supervisor.js')).href;
   writeFileSync(script, `import {startSpectreSupervisor} from ${JSON.stringify(module)};\n` +
     `const deadline=setTimeout(()=>process.exit(2),15000);\n` +
-    `const watcher=startSpectreSupervisor({logPath:${JSON.stringify(log)},intervalMs:100,thresholdMs:600,onRecovered:()=>process.stdout.write('recovered\\n'),onReady:()=>{clearTimeout(deadline);setTimeout(()=>{process.stdout.write('blocking\\n');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,2500);process.stdout.write('unblocked\\n');},100);setTimeout(()=>{watcher.stop();process.stdout.write('stopped\\n');},4500);}});\n`);
+    `const watcher=startSpectreSupervisor({logPath:${JSON.stringify(log)},intervalMs:100,thresholdMs:600,livenessTimeoutMs:1200,onStarted:()=>process.stdout.write('started\\n'),onError:()=>process.stdout.write('observer-error\\n'),onRecovered:()=>process.stdout.write('recovered\\n'),onReady:()=>{clearTimeout(deadline);setTimeout(()=>{process.stdout.write('blocking\\n');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,2500);process.stdout.write('unblocked\\n');},100);setTimeout(()=>{watcher.stop();process.stdout.write('stopped\\n');},4500);}});\n`);
   const child = spawn(process.execPath, [script], { windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
   t.after(() => { if (child.exitCode === null) child.kill(); });
   let stdout = '', stderr = '';
@@ -30,6 +70,8 @@ test('an independent process records a real blocked event loop and recovery with
   const events = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(events.map(event => event.event), ['unresponsive', 'responsive']);
   assert.match(stdout, /recovered/); assert.match(stdout, /stopped/);
+  assert.equal((stdout.match(/started/g) || []).length, 1, 'A blocked parent must not restart a healthy observer.');
+  assert.doesNotMatch(stdout, /observer-error/);
 });
 
 test('an unexpectedly killed observer is replaced, and stopping prevents another restart', { timeout: 30000 }, async t => {
