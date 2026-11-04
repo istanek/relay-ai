@@ -1031,7 +1031,12 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       const allRows = listMessages(context.conversationId).map(row => ({ ...row, content: botToolText(row.name, row.content) }));
       const attachments = listAttachments(allRows.filter(row => row.role === "user").map(row => row.id));
       const exact = !contractOnly && query ? allRows.find(row => row.id.toLowerCase() === query) : undefined;
-      const rows = contractOnly ? [] : exact ? [exact] : allRows.filter(row => !query || row.content.toLowerCase().includes(query) || attachments.some(file => file.message_id === row.id && `${file.name}\n${file.text}`.toLowerCase().includes(query)));
+      // Search original records rather than recursively searching earlier recall
+      // results. Otherwise every retrieved page creates more matches and moves
+      // the end of the result set while a long-running task is paging through it.
+      // Exact IDs still retrieve a prior recall result when specifically requested.
+      const rows = contractOnly ? [] : exact ? [exact] : allRows.filter(row => !(row.role === "tool" && row.name === "history_recall")
+        && (!query || row.content.toLowerCase().includes(query) || attachments.some(file => file.message_id === row.id && `${file.name}\n${file.text}`.toLowerCase().includes(query))));
       const header = durable ? `Historical task evidence; earlier actions are not proof of current acceptance.\n${JSON.stringify({ runId: evidenceRun,
         taskId: durable.context?.taskId, contractVersion: durable.context?.contractVersion, contract: durable.contract,
         contractSourceRunId: durable.sourceRunId, previousRunId: durable.context?.previousRunId })}\n\n` : "";

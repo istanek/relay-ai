@@ -100,6 +100,21 @@ test('recall output stays available by exact ID without recursive matches and ru
   assert.equal(runEvidenceIndex(conversation.id,'missing'),null);
 });
 
+test('paging a text search does not recursively add its own previous results',async()=>{
+  const {context,call}=setup();
+  for(let i=0;i<24;i++)call('read_file',{path:`item-${i}.txt`},{path:`item-${i}.txt`,content:`service evidence ${i} `+'detail '.repeat(90)});
+  const initial=await executeTool('history_recall',{query:'service evidence',page:1},context);
+  assert.ok(initial.result.pages>1);
+  for(let page=1;page<=initial.result.pages;page++) {
+    const next=await executeTool('history_recall',{query:'service evidence',page},context);
+    assert.equal(next.result.pages,initial.result.pages,'New recall results do not extend the original search.');
+    assert.equal(next.result.matches,initial.result.matches);
+    call('history_recall',{query:'service evidence',page},next.result);
+  }
+  const after=await executeTool('history_recall',{query:'service evidence',page:1},context);
+  assert.deepEqual(after.result,initial.result,'The same original page remains available after paging.');
+});
+
 test('coding membership takes precedence over its general delegated relationship in the durable run index',async()=>{
   const {conversation,context,temp,taskId}=setup(true);
   codingStore().prepare('INSERT INTO coding_tasks VALUES (?,?,?)').run(taskId,conversation.id,'{}');
