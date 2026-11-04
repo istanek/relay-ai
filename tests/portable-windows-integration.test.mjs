@@ -56,7 +56,9 @@ try {
 
 function run(f, script, args = []) {
   const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, ...args], {
-    encoding: "utf8", windowsHide: true, timeout: 30000, maxBuffer: 1024 * 1024,
+    // Actual native registration/uninstall, including cold module discovery on
+    // ARM. This fixture verifies owned paths/registry state, not launch latency.
+    encoding: "utf8", windowsHide: true, timeout: 90000, maxBuffer: 1024 * 1024,
     env: { ...process.env, TEMP: f.temp.path, TMP: f.temp.path, APPDATA: join(f.temp.path, "isolated-roaming"), LOCALAPPDATA: join(f.temp.path, "isolated-local") },
   });
   if (result.error) throw result.error;

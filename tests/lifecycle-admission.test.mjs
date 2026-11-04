@@ -1,4 +1,4 @@
-import test, { afterEach } from 'node:test';
+import test, { afterEach, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,6 +20,11 @@ import { createTask, tickTasks, settleTasks, stopScheduler, scheduledTasks } fro
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 
 const original = { ...process.env }, entries = [], cleanups = [];
+// The native probe is asynchronous. Cold SQLite fixture setup on hosted ARM
+// can occupy this process for >10s without servicing child I/O. Await the OS
+// identity before that synchronous workload, rather than timing out a probe
+// the fixture itself prevented from completing. Keep native identity assertions.
+before(async () => { await warmProcessOwner(); });
 afterEach(async () => {
   stopScheduler(); await settleTasks(); delete globalThis.sparkTaskStopped; delete globalThis.sparkTaskJobs;
   for (const entry of entries.splice(0)) { if (getRun(entry.run.id)?.status === 'running') finishRun(entry.run.id, 'stopped'); entry.dispose(); }

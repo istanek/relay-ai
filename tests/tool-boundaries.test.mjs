@@ -32,7 +32,10 @@ function setup(coding = false) {
   const temp = tempWorkspace(); cleanups.push(temp.cleanup);
   useProvider('http://127.0.0.1:1/v1');
   Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, 'history.db'), SPARK_AGENT_HOME: join(temp.path, 'agent'),
-    SPARK_CHAT_CONFIG_FILE: join(temp.path, 'config.env'), AGENT_WORKSPACE: temp.path, SPARK_MCP_SERVERS: '', AGENT_WRITER_WAIT_MS: '0' });
+    SPARK_CHAT_CONFIG_FILE: join(temp.path, 'config.env'), AGENT_WORKSPACE: temp.path, SPARK_MCP_SERVERS: '', AGENT_WRITER_WAIT_MS: '0',
+    // Several real shell checks share this fixture run. Cold native ARM module
+    // imports must not consume the generic helper's one-minute task deadline.
+    AGENT_MAX_RUN_SECONDS: '180' });
   const nodeRuntime = process.versions.electron ? process.env.SPARK_TEST_NODE || findDevelopmentExecutable('node') : process.execPath;
   if (nodeRuntime) setSetting('development.node', nodeRuntime);
   const conv = createConversation('Native tool boundary regression');
@@ -110,7 +113,8 @@ test('an undeclared shell output cannot silently pass an empty manifest and can 
   const failed = (await executeTool('verify_task', {}, s.context)).result;
   assert.equal(failed.passed, false); assert.ok(failed.results.some(check => check.evidence?.outputScopeUnspecified));
   const before = operationsForRun(s.entry.run.id).filter(row => row.tool === 'run_command').length;
-  assert.equal((await executeTool('verify_task', { outputs: ['index.html'] }, s.context)).result.passed, true);
+  const reconciled = (await executeTool('verify_task', { outputs: ['index.html'] }, s.context)).result;
+  assert.equal(reconciled.passed, true, JSON.stringify(reconciled.results));
   assert.equal(operationsForRun(s.entry.run.id).filter(row => row.tool === 'run_command').length, before);
   assert.ok(getAgentState(s.conv.id).verification.artifacts.some(file => file.path === 'index.html'));
 });
