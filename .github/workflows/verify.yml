@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 60
     env:
       # Cold PowerShell/.NET startup competes for the Windows runner's two CPUs.
-      SPARK_TEST_CONCURRENCY: ${{ startsWith(matrix.os, 'windows-') && '2' || '4' }}
+      SPARK_TEST_CONCURRENCY: ${{ matrix.os == 'windows-11-arm' && '1' || startsWith(matrix.os, 'windows-') && '2' || '4' }}
     strategy:
       fail-fast: false
       matrix:
@@ -42,6 +42,9 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Native process probe timing
+        if: ${{ startsWith(matrix.os, 'windows-') }}
+        run: node --experimental-strip-types scripts/probe-process-owner.mjs
       # Tests use Node and prebuilt native packages; they do not launch Electron.
       - name: Install dependencies
         run: npm ci --ignore-scripts
