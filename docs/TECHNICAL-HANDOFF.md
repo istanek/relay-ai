@@ -25,6 +25,24 @@ and bot-settings migration on a disposable profile, without an OS installation.
 
 ### RC validation follow-up (still in progress)
 
+- Final post-dependency/post-image suite completed: 3,186 pass, zero failures,
+  six skips, 3,192 total (`tests/.tmp/release-rc-stable-full.log`). Both typechecks
+  and lint pass (55 existing warnings). Candidate `4724101` is on GitHub;
+  GitLab currently returns HTTP 500 for both Git and its sign-in page.
+- The first native ARM64 CI was cancelled after the 30-minute window with two
+  process-birth checks failing around the three-second cold PowerShell timeout.
+  The asynchronous Windows probe now allows ten seconds, while unknown remains
+  conservatively alive. Local focused lifecycle/MCP checks: 24 pass, one POSIX
+  skip. Native CI checks this subset before the complete suite. This still needs
+  a native ARM64 result; neither cancellation nor a longer timeout proves success.
+- `.release/relay-ai-2.5.0-rc.1-stable-build` builds `4724101` (BUILD_ID
+  `ro2tKMFvm3f0XvKXrkx4H`) and an actual all-local three-bot trial is in progress.
+  It precedes the process-probe adjustment; prepare a new final stage for release.
+  The initial trial could not start because npm ci left Electron unextracted.
+  It sent no task; copied credentials were removed manually after Playwright's
+  launch rejection bypassed cleanup. A preflight now checks the binary before
+  credential copying. The explicit Electron install succeeded.
+
 - `5bbf474` passed the full local suite: 3,186 passes, zero failures, five skips.
   TypeScript/check-JS and lint passed (55 existing lint warnings). Native Linux
   passed everything except a disk-capacity assumption in model-fit.test; that

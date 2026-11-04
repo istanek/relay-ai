@@ -17,7 +17,11 @@ function exists(pid: number): boolean {
  * Failure to inspect another process is unknown/alive, never permission to kill
  * or unlock its effects. Values are opaque and contain no user information. */
 function command(file: string, args: string[]): Promise<string> {
-  return new Promise(resolve => execFile(file, args, { encoding: "utf8", windowsHide: true, timeout: 3000, maxBuffer: 4096 }, (error, stdout) => resolve(error ? "" : stdout.trim())));
+  // Cold Windows PowerShell/.NET startup can exceed three seconds on ARM64.
+  // This asynchronous probe must allow startup without changing the conservative
+  // unknown/alive result when inspection really fails.
+  const timeout = process.platform === "win32" ? 10_000 : 3000;
+  return new Promise(resolve => execFile(file, args, { encoding: "utf8", windowsHide: true, timeout, maxBuffer: 4096 }, (error, stdout) => resolve(error ? "" : stdout.trim())));
 }
 export async function processBirth(pid: number): Promise<string> {
   if (!Number.isSafeInteger(pid) || pid <= 0) return "";

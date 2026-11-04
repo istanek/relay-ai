@@ -15,6 +15,7 @@ assert.equal(process.env.RELAY_LIVE_CART_REVIEW,'1','Opt in to the already autho
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..'), stage=resolve(process.argv[2]);
 const buildDirectory=process.env.SPARK_BUILD_DIR || '.next-consolidation';
 assert.match(buildDirectory,/^\.next-[\w-]+$/,'Use one build directory inside the supplied stage');
+assert.ok(existsSync(join(stage,'node_modules/electron/dist/electron.exe')),'Install the stage Electron before copying any credentials');
 const mode=process.argv[3]; assert.ok(['hybrid','all-local'].includes(mode));
 const original=JSON.parse(readFileSync(process.argv[4],'utf8'));
 const sourceFile=join(original.receipt.workspace,'after-hours-demo/index.html');

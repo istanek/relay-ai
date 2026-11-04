@@ -47,6 +47,8 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Type check
         run: npm run typecheck
+      - name: Native process lifecycle
+        run: node scripts/test.mjs lifecycle-admission posix-termination mcp-errors
       - name: Lint
         run: npm run lint
       - name: Export reliability report
