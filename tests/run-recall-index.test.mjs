@@ -115,6 +115,20 @@ test('paging a text search does not recursively add its own previous results',as
   assert.deepEqual(after.result,initial.result,'The same original page remains available after paging.');
 });
 
+test('unfiltered history paging does not grow from empty recall-only tool calls',async()=>{
+  const {context,call}=setup();
+  for(let i=0;i<20;i++)call('read_file',{path:`item-${i}.txt`},{path:`item-${i}.txt`,content:'original content '.repeat(40)});
+  const initial=await executeTool('history_recall',{},context);
+  assert.ok(initial.result.pages>1);
+  for(let page=1;page<=initial.result.pages;page++) {
+    const result=await executeTool('history_recall',{page},context);
+    assert.equal(result.result.pages,initial.result.pages);assert.equal(result.result.matches,initial.result.matches);
+    call('history_recall',{page},result.result);
+  }
+  const after=await executeTool('history_recall',{},context);
+  assert.deepEqual(after.result,initial.result);
+});
+
 test('coding membership takes precedence over its general delegated relationship in the durable run index',async()=>{
   const {conversation,context,temp,taskId}=setup(true);
   codingStore().prepare('INSERT INTO coding_tasks VALUES (?,?,?)').run(taskId,conversation.id,'{}');

@@ -1035,7 +1035,15 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       // results. Otherwise every retrieved page creates more matches and moves
       // the end of the result set while a long-running task is paging through it.
       // Exact IDs still retrieve a prior recall result when specifically requested.
-      const rows = contractOnly ? [] : exact ? [exact] : allRows.filter(row => !(row.role === "tool" && row.name === "history_recall")
+      const recallOnly = (row: typeof allRows[number]) => {
+        if (row.role === "tool") return row.name === "history_recall";
+        if (row.role !== "assistant" || row.content.trim() || !row.tool_calls) return false;
+        try {
+          const calls: unknown = JSON.parse(row.tool_calls);
+          return Array.isArray(calls) && calls.length > 0 && calls.every(call => call?.function?.name === "history_recall");
+        } catch { return false; }
+      };
+      const rows = contractOnly ? [] : exact ? [exact] : allRows.filter(row => !recallOnly(row)
         && (!query || row.content.toLowerCase().includes(query) || attachments.some(file => file.message_id === row.id && `${file.name}\n${file.text}`.toLowerCase().includes(query))));
       const header = durable ? `Historical task evidence; earlier actions are not proof of current acceptance.\n${JSON.stringify({ runId: evidenceRun,
         taskId: durable.context?.taskId, contractVersion: durable.context?.contractVersion, contract: durable.contract,

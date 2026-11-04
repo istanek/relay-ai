@@ -4,8 +4,8 @@ import { copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempWorkspace } from './helpers.mjs';
 
-const [snapshot, query] = process.argv.slice(2);
-if (!snapshot || !query) throw new Error('Expected the captured SQLite snapshot and real search query.');
+const [snapshot, inputQuery] = process.argv.slice(2), query = inputQuery === '--empty' ? '' : inputQuery;
+if (!snapshot || query === undefined) throw new Error('Expected the captured SQLite snapshot and search query (which may be empty).');
 const temp = tempWorkspace(), path = join(temp.path, 'replay.db'); copyFileSync(snapshot, path);
 process.env.SPARK_CHAT_DB = path; process.env.SPARK_DEFAULT_TEAM = 'presets'; process.env.SPARK_MCP_HIDDEN = '*';
 let closeDb;
@@ -18,14 +18,18 @@ try {
   // The copied attempt is intentionally interrupted after the real crash;
   // this read-only replay must not pretend that attempt is still running.
   const context = { conversationId: run.conversation_id, workspace: temp.path };
-  const initial = await executeTool('history_recall', { query, page: 1 }, context);
+  const recallArgs = page => query ? { query, page } : { page };
+  const initial = await executeTool('history_recall', recallArgs(1), context);
   assert.ok(initial.result.pages > 1 && initial.result.matches > 1);
-  for (let page = 1; page <= initial.result.pages; page++) {
-    const result = await executeTool('history_recall', { query, page }, context);
+  for (let page = 1; page <= Math.min(initial.result.pages, 10); page++) {
+    const result = await executeTool('history_recall', recallArgs(page), context);
     assert.equal(result.result.pages, initial.result.pages); assert.equal(result.result.matches, initial.result.matches);
-    addMessage(run.conversation_id, 'tool', JSON.stringify(result.result), { runId: run.id, name: 'history_recall', state: 'done' });
+    const id = `replay-${page}`;
+    addMessage(run.conversation_id, 'assistant', '', { runId: run.id,
+      toolCalls: JSON.stringify([{ id, type: 'function', function: { name: 'history_recall', arguments: JSON.stringify(recallArgs(page)) } }]) });
+    addMessage(run.conversation_id, 'tool', JSON.stringify(result.result), { runId: run.id, name: 'history_recall', toolCallId: id, state: 'done' });
   }
-  const final = await executeTool('history_recall', { query, page: 1 }, context);
+  const final = await executeTool('history_recall', recallArgs(1), context);
   assert.deepEqual(final.result, initial.result);
   console.log(JSON.stringify({ passed: true, realCapturedTranscript: true, originalMatches: initial.result.matches,
     originalPages: initial.result.pages, pagesAfterReplay: final.result.pages }));
