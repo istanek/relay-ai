@@ -89,9 +89,9 @@ test('the independent observer reads changing evidence, approval and Stop from a
     INSERT INTO run_activity VALUES('real-run','model_wait',NULL,0);`);
   database.prepare('INSERT INTO runs VALUES(?,?,?,?,?,?)').run('short-run', 'completed', Date.now(), Date.now(), null, 'PRIVATE_CONTENT');
   database.prepare('INSERT INTO run_activity VALUES(?,?,?,?)').run('short-run', 'finishing', 123, 0);
-  let pid;
+  let pid; const snapshots = [];
   const watcher = startSpectreSupervisor({ logPath: log, databasePath: path, intervalMs: 100, thresholdMs: 3000,
-    observationIntervalMs: 100, onStarted: value => { pid = value; } });
+    observationIntervalMs: 100, onStarted: value => { pid = value; }, onObservation: value => { snapshots.push(value); } });
   t.after(() => { watcher.stop(); database.close(); temp.cleanup(); });
   const until = async predicate => {
     const deadline = Date.now() + 15000;
@@ -108,6 +108,11 @@ test('the independent observer reads changing evidence, approval and Stop from a
     INSERT INTO task_approvals VALUES('real-run','pending',9999999999999,'PRIVATE_APPROVAL');
     UPDATE runs SET cancel_requested=987 WHERE id='real-run';`);
   await until(events => events.some(event => event.event === 'run_activity' && event.lastEvidenceAt === 123456 && event.stopping && event.waitingForApproval));
+  const snapshotDeadline = Date.now() + 5000;
+  while (!snapshots.some(snapshot => snapshot.runs.some(run => run.runId === 'real-run' && run.stopping && run.waitingForApproval))) {
+    if (Date.now() > snapshotDeadline) throw new Error('Updated independent snapshot was not delivered.');
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
   database.exec("UPDATE runs SET status='stopped' WHERE id='real-run'");
   const events = await until(rows => rows.some(event => event.event === 'run_no_longer_observed' && event.runId === 'real-run'));
   assert.doesNotMatch(JSON.stringify(events), /PRIVATE_CONTENT|PRIVATE_APPROVAL/);

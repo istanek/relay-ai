@@ -54,7 +54,37 @@ try {
   }
   assert.equal(terminal, 'completed'); assert.equal(observed, true, 'The independent process must record the real run.');
   assert.equal(evidence, true, 'The independent process must record new evidence from the real tool call.');
-  console.log(JSON.stringify({ passed: true, actualElectron: true, actualModel: model, status: terminal, observed, evidenceObserved: evidence }));
+  let details; const snapshotDeadline = Date.now() + 15000;
+  while (Date.now() < snapshotDeadline) {
+    details = await page.evaluate(async id => (await (await fetch(`/api/runs/${id}/task`)).json()).independent, runId);
+    if (details?.available && details.run?.runId === runId && details.run?.lastEvidenceAt) break;
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
+  assert.equal(details.available, true); assert.equal(details.run?.runId, runId); assert.ok(details.run?.lastEvidenceAt);
+  await page.reload(); await page.locator(`.sp-rail-row[data-conversation-id="${conversationId}"] .sp-rail-item`).click();
+  const summary = page.locator('.sp-receipt > summary').last(); await summary.waitFor(); await summary.click();
+  const independent = page.getByLabel('Independent Spectre observation');
+  await independent.getByText('Independent Spectre observation', { exact: true }).waitFor();
+  assert.match(await independent.innerText(), /Last new evidence:/);
+  await independent.getByText(/recorded state: completed/).waitFor({ timeout: 25000 });
+  assert.doesNotMatch(await independent.innerText(), /completed · finishing/, 'A terminal run must not appear to still be finishing.');
+  await independent.scrollIntoViewIfNeeded();
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(await independent.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'The observation fits the desktop panel.');
+  const capture = async name => {
+    const png = await app.evaluate(async ({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http'));
+      return (await window.webContents.capturePage()).toPNG().toString('base64');
+    });
+    writeFileSync(join(root, 'tests/.tmp', name), Buffer.from(png, 'base64'));
+  };
+  await capture('spectre-independent-desktop.png');
+  await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http')); window.setMinimumSize(320, 500); window.setContentSize(390, 844); });
+  await independent.scrollIntoViewIfNeeded();
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(await independent.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'The observation fits a narrow window.');
+  await capture('spectre-independent-narrow.png');
+  console.log(JSON.stringify({ passed: true, actualElectron: true, actualModel: model, status: terminal, observed, evidenceObserved: evidence, apiAndUi: true }));
 } finally {
   if (app) await app.close().catch(() => {});
   const log = join(profile, 'logs', 'spectre-supervisor.log');

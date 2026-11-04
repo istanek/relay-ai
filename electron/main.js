@@ -546,7 +546,8 @@ void app.whenReady().then(async () => {
     if (!portable && !devUrl) spectreSupervisor = startSpectreSupervisor({
       logPath: join(app.getPath("userData"), "logs", "spectre-supervisor.log"),
       databasePath: process.env.SPARK_CHAT_DB,
-      onError: error => desktopLog("warn", "spectre.observer_failed", { error: String(error?.message ?? error).slice(0, 200) }),
+      onObservation: snapshot => { globalThis.__sparkSpectreObservation = snapshot; },
+      onError: error => { globalThis.__sparkSpectreObservation = { checkedAt: Date.now(), available: false, limited: false, runs: [] }; desktopLog("warn", "spectre.observer_failed", { error: String(error?.message ?? error).slice(0, 200) }); },
       onRecovered: durationMs => {
         desktopLog("warn", "spectre.responsive_again", { durationMs });
         try {
@@ -590,6 +591,7 @@ let readyToQuit = false;
 let shutdownStarted = false;
 app.on("before-quit", (event) => {
   spectreSupervisor?.stop(); spectreSupervisor = undefined;
+  globalThis.__sparkSpectreObservation = undefined;
   if (portable) lockPortableSession();
   if (!readyToQuit && (globalThis.__sparkChatShutdown || globalThis.__sparkChatStopDownloads || globalThis.__sparkChatStopRuntime || globalThis.__sparkChatStopMcp || globalThis.__sparkChatStopDevelopment || globalThis.__sparkChatStopLocalModel || globalThis.__sparkChatStopGoogle || globalThis.__sparkChatStopBrowser || globalThis.__sparkShutdownPortableExport)) {
     event.preventDefault();

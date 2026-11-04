@@ -39,6 +39,9 @@ and the notification is shown after recovery. The separate observer records raw
 progress evidence; the existing per-run diagnosis below remains the source for
 interpreting it and does not run in this observer. Development
 mode with a separate Next server and portable Fixer do not start this observer.
+In Run details, the independent sample is shown separately with its sampling time.
+Unavailable, old and coverage-limited samples are labelled explicitly; a sample
+is not itself a completion verdict.
 
 ## What it observes
 

@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 let timer, logPath, lastReply = 0, lastTick = 0, sequence = 0, stalled = false, paused = false, stopping = false, awaiting = false;
 let database, databasePath, nextObservation = 0, observationFailed = false, previous = new Map(), limited = false;
+let observationPending = false;
 const now = () => Number(process.hrtime.bigint() / 1000000n);
 function record(event, durationMs, details = {}) {
   try {
@@ -24,7 +25,7 @@ function observe() {
     if (observationFailed) { observationFailed = false; record('activity_available', 0); }
     const truncated = rows.length > 100;
     if (truncated !== limited) { limited = truncated; record('activity_coverage', 0, { limited }); }
-    const current = new Map();
+    const current = new Map(), runs = [];
     for (const row of rows.slice(0, 100)) {
       if (typeof row.id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(row.id)) continue;
       const phase = ['preparing', 'model_wait', 'model_output', 'step', 'between_steps', 'finishing'].includes(row.phase) ? row.phase : null;
@@ -33,12 +34,15 @@ function observe() {
         stalledSteps: Number.isSafeInteger(row.stalled_steps) ? Math.max(0, Math.min(100000, row.stalled_steps)) : 0,
         stopping: row.cancel_requested !== null, waitingForApproval: row.waiting === 1 };
       const serialized = JSON.stringify(state); current.set(row.id, serialized);
+      runs.push({ runId: row.id, ...state });
       if (previous.get(row.id) !== serialized) record('run_activity', 0, { runId: row.id, ...state });
     }
     for (const runId of previous.keys()) if (!current.has(runId)) record('run_no_longer_observed', 0, { runId });
     previous = current;
+    if (!observationPending) { observationPending = true; send({ type: 'activity_snapshot', checkedAt: Date.now(), available: true, limited, runs }); }
   } catch {
     if (!observationFailed) { observationFailed = true; record('activity_unavailable', 0); }
+    if (!observationPending) { observationPending = true; send({ type: 'activity_snapshot', checkedAt: Date.now(), available: false, limited: false, runs: [] }); }
   }
 }
 function send(message) { if (process.connected) try { process.send(message, () => {}); } catch { /* Parent is exiting. */ } }
@@ -51,6 +55,7 @@ process.on('message', message => {
   if (message?.type === 'stop') { stopping = true; clearInterval(timer); try { database?.close(); } catch { /* Closing. */ } process.disconnect(); return; }
   if (message?.type === 'pause') { paused = true; return; }
   if (message?.type === 'resume') { paused = false; lastReply = lastTick = now(); stalled = false; return; }
+  if (message?.type === 'activity_ack') { observationPending = false; return; }
   if (message?.type === 'pong' && Number.isSafeInteger(message.sequence)) {
     const at = now(), duration = Math.max(0, at - lastReply);
     lastReply = at; awaiting = false;

@@ -224,6 +224,21 @@ test('older runs have no invented live timestamps; the task API exposes current 
   assert.equal(runHealth('missing'), null);
 });
 
+test('task API returns only the requested run from the independent observer', async () => {
+  const root = setup(), entry = begin(root);
+  const sample = { runId: entry.run.id, status: 'running', phase: 'step', lastEvidenceAt: 123, stalledSteps: 0, stopping: false, waitingForApproval: false };
+  globalThis.__sparkSpectreObservation = { checkedAt: 456, available: true, limited: false, runs: [sample, { ...sample, runId: 'other-private-run' }] };
+  try {
+    const response = await taskRoute(new Request(`http://localhost/api/runs/${entry.run.id}/task`), { params: Promise.resolve({ id: entry.run.id }) });
+    const body = await response.json();
+    assert.deepEqual(body.independent, { checkedAt: 456, available: true, limited: false, run: sample });
+    assert.doesNotMatch(JSON.stringify(body.independent), /other-private-run/);
+    globalThis.__sparkSpectreObservation = { checkedAt: 789, available: false, limited: false, runs: [sample] };
+    const unavailable = await taskRoute(new Request(`http://localhost/api/runs/${entry.run.id}/task`), { params: Promise.resolve({ id: entry.run.id }) });
+    assert.deepEqual((await unavailable.json()).independent, { checkedAt: 789, available: false, limited: false, run: null });
+  } finally { delete globalThis.__sparkSpectreObservation; }
+});
+
 test('saved observations survive reopening the database and disappear with the run', () => {
   const root = setup(); process.env.SPARK_CHAT_DB = join(root, 'health.db');
   const entry = begin(root); activity(entry, { last_evidence: entry.run.started });
