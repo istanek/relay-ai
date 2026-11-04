@@ -11,7 +11,7 @@ import { appWindow, launchFolder, tempWorkspace } from './helpers.mjs';
 const root = process.cwd(), temp = tempWorkspace(), profile = join(temp.path, 'profile'), workspace = join(temp.path, 'workspace');
 const output = process.env.RELAY_SOAK_LOG || join(root, 'tests/.tmp/spectre-soak.jsonl');
 const durationMs = Math.min(7200000, Math.max(3600000, Number(process.env.RELAY_SOAK_MS) || 3600000));
-const workloadFiles = Math.min(2000, Math.max(1, Number(process.env.RELAY_SOAK_ITEMS) || 180));
+const workloadFiles = Math.min(10000, Math.max(1, Math.floor(Number(process.env.RELAY_SOAK_ITEMS) || 180)));
 const sample = value => appendFileSync(output, `${JSON.stringify({ at: new Date().toISOString(), ...value })}\n`);
 const slots = await (await fetch('http://127.0.0.1:8080/slots', { signal: AbortSignal.timeout(5000) })).json();
 assert.ok(slots.every(slot => !slot.is_processing), 'The local model must be idle before the soak test.');

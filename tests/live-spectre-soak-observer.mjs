@@ -4,9 +4,13 @@ import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 
 const [path, log, backupPath] = process.argv.slice(2);
 if (!path || !log || !backupPath) throw new Error('Expected isolated database, log and backup paths.');
-const started = Date.now();
+const started = Date.now(); let seen = false;
 while (Date.now() - started < 7300000) {
-  if (!existsSync(path)) { await new Promise(resolve => setTimeout(resolve, 1000)); continue; }
+  if (!existsSync(path)) {
+    if (seen) { appendFileSync(log, `${JSON.stringify({ at: new Date().toISOString(), event: 'database_removed_before_final_observation' })}\n`); break; }
+    await new Promise(resolve => setTimeout(resolve, 1000)); continue;
+  }
+  seen = true;
   let db;
   try {
     db = new DatabaseSync(path, { readOnly: true });
