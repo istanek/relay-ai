@@ -37,6 +37,9 @@ let app, runId, conversationId, terminal, started = Date.now(), consecutiveError
 try {
   sample({ event: 'starting', model, durationMs, workloadFiles });
   app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(profile), env });
+  // Keep the machine awake for this unattended run without keeping its display on;
+  // Electron releases this blocker automatically when the isolated app exits.
+  await app.evaluate(({ powerSaveBlocker }) => powerSaveBlocker.start('prevent-app-suspension'));
   const page = await appWindow(app); await page.getByRole('button', { name: 'New chat', exact: true }).waitFor();
   conversationId = (await page.evaluate(async () => (await (await fetch('/api/conversations', { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ title: 'Long reliability analysis', bot_id: 'spark' }) })).json()).conversation)).id;

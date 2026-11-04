@@ -13,15 +13,16 @@ function suspendProcess(pid) {
   const native = 'using System;using System.Runtime.InteropServices;public static class SpectreTestSuspend { [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint rights,bool inherit,int pid); [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle); [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr handle); public static void Run(int pid) { var h=OpenProcess(0x0800,false,pid); if(h==IntPtr.Zero)throw new Exception("Cannot open observer"); try { if(NtSuspendProcess(h)!=0)throw new Exception("Cannot suspend observer"); } finally { CloseHandle(h); } } }';
   execFileSync(join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `Add-Type -TypeDefinition @'\n${native}\n'@\n[SpectreTestSuspend]::Run([int]$env:RELAY_TEST_PID)`],
-    { windowsHide: true, env: { ...process.env, RELAY_TEST_PID: String(pid) }, timeout: 15000 });
+    // Windows ARM CI can need tens of seconds for the first .NET startup.
+    { windowsHide: true, env: { ...process.env, RELAY_TEST_PID: String(pid) }, timeout: 60000 });
 }
 
-test('a real frozen observer is reported and replaced only after it exits', { timeout: 30000 }, async t => {
+test('a real frozen observer is reported and replaced only after it exits', { timeout: 90000 }, async t => {
   const temp = tempWorkspace(), pids = [], errors = [];
   const watcher = startSpectreSupervisor({ logPath: join(temp.path, 'spectre.log'), intervalMs: 100, thresholdMs: 600,
     livenessTimeoutMs: 1500, restartDelayMs: 100, onReady: pid => pids.push(pid), onError: error => errors.push(error.message) });
   t.after(() => { watcher.stop(); for (const pid of pids) try { process.kill(pid); } catch { /* Already stopped. */ } temp.cleanup(); });
-  const until = async predicate => { const deadline = Date.now() + 15000; while (!predicate()) {
+  const until = async predicate => { const deadline = Date.now() + 30000; while (!predicate()) {
     if (Date.now() > deadline) throw new Error(`Observer recovery timed out: ${JSON.stringify({ pids, errors })}`);
     await new Promise(resolve => setTimeout(resolve, 50));
   } };
