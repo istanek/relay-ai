@@ -106,7 +106,9 @@ tested Windows environment. Neither is part of the normal regression suite.
 the observer's evidence through the task API and UI, and saves desktop and
 narrow-window screenshots. It also kills the independent observer during the
 real task, verifies that the task API reports it unavailable and then observes
-its recovery while the task continues. The test reports the first sample's status so a
+its recovery while the task continues. On Windows it then temporarily suspends
+only that isolated observer process, checks that the UI marks its old sample as
+out of date, resumes it and verifies that the warning clears. The test reports the first sample's status so a
 transition from an older running sample to completion is distinguishable from a
 run first observed after it finished.
 
