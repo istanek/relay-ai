@@ -104,7 +104,9 @@ tested Windows environment. Neither is part of the normal regression suite.
 `tests/live-spectre-local-model.mjs` uses an idle, already loaded model on
 `127.0.0.1:8080` and a disposable profile/workspace. It runs a real task, checks
 the observer's evidence through the task API and UI, and saves desktop and
-narrow-window screenshots. The test reports the first sample's status so a
+narrow-window screenshots. It also kills the independent observer during the
+real task, verifies that the task API reports it unavailable and then observes
+its recovery while the task continues. The test reports the first sample's status so a
 transition from an older running sample to completion is distinguishable from a
 run first observed after it finished.
 

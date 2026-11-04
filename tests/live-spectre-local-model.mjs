@@ -31,7 +31,7 @@ try {
   await page.evaluate(body => { window.__spectreLive = fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(response => response.text()); },
     { conversationId, endpoint: 'localtest', model, message: { content: 'Read evidence.txt using the read_file tool, report its exact sentence, and then explain your verification process in at least 600 words.', attachments: [] } });
   const log = join(profile, 'logs', 'spectre-supervisor.log'), deadline = Date.now() + 300000;
-  let observed = false, evidence = false, terminal;
+  let observed = false, evidence = false, terminal, observerFailureReported = false, observerRecovered = false;
   while (Date.now() < deadline) {
     if (runId && existsSync(log)) {
       const events = readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
@@ -39,7 +39,26 @@ try {
       observed ||= active.length > 0; evidence ||= active.some(event => event.lastEvidenceAt !== null);
     }
     const runs = await page.evaluate(async id => (await (await fetch(`/api/conversations/${id}`)).json()).runs || [], conversationId);
-    if (runs.length) { runId = runs.at(-1).id; if (runs.at(-1).status !== 'running') { terminal = runs.at(-1).status; break; } }
+    if (runs.length) {
+      runId = runs.at(-1).id;
+      if (runs.at(-1).status !== 'running') { terminal = runs.at(-1).status; break; }
+      if (observed && !observerFailureReported) {
+        const pids = await app.evaluate(() => process._getActiveHandles()
+          .filter(handle => Number.isSafeInteger(handle.pid) && handle.pid > 0 && handle.spawnargs?.some(arg => String(arg).endsWith('spectre-watchdog.js')))
+          .map(handle => handle.pid));
+        assert.equal(pids.length, 1);
+        await app.evaluate((_electron, pid) => process.kill(pid), pids[0]);
+        const restartDeadline = Date.now() + 15000;
+        while (Date.now() < restartDeadline && !observerRecovered) {
+          const sample = await page.evaluate(async id => (await (await fetch(`/api/runs/${id}/task`)).json()).independent, runId);
+          if (sample?.available === false) observerFailureReported = true;
+          if (observerFailureReported && sample?.available === true) observerRecovered = true;
+          if (!observerRecovered) await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        assert.equal(observerFailureReported, true, 'An actual observer crash must be reported as unavailable.');
+        assert.equal(observerRecovered, true, 'The observer must restart and resume reading the real task.');
+      }
+    }
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
   assert.ok(runId && terminal, 'The real local model run must finish.');
@@ -84,7 +103,9 @@ try {
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.ok(await independent.evaluate(element => element.scrollWidth <= element.clientWidth + 1), 'The observation fits a narrow window.');
   await capture('spectre-independent-narrow.png');
-  console.log(JSON.stringify({ passed: true, actualElectron: true, actualModel: model, status: terminal, observed, evidenceObserved: evidence, initialSampleStatus: details.run.status, apiAndUi: true }));
+  assert.ok(observerFailureReported && observerRecovered, 'Exercise the observer crash during the real run.');
+  console.log(JSON.stringify({ passed: true, actualElectron: true, actualModel: model, status: terminal, observed, evidenceObserved: evidence,
+    observerFailureReported, observerRecovered, initialSampleStatus: details.run.status, apiAndUi: true }));
 } finally {
   if (app) await app.close().catch(() => {});
   const log = join(profile, 'logs', 'spectre-supervisor.log');
