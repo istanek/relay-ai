@@ -437,6 +437,10 @@ export function startWorkspaceCommand(command: string, timeoutMs: number, root: 
       const empty = groupGone();
       if (!empty) terminationError ||= "Owned process group termination was not confirmed; writer ownership retained.";
       if (!closed) terminationError ||= "Process streams did not close after cancellation; a descendant may still be running.";
+      // A signal can fail while the child is exiting on its own. A later empty
+      // group and closed streams prove local settlement despite that transient
+      // failure; without both proofs the uncertainty must remain recorded.
+      if (empty && closed && terminationError === "Could not signal the owned process group.") terminationError = "";
       clearTimeout(forcedFinish);
       append("stdout", decoders.stdout.end());
       append("stderr", decoders.stderr.end());
