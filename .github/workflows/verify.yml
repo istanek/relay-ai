@@ -5,12 +5,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Native runner (all uses the usual Windows/macOS matrix)
+        type: choice
+        default: all
+        options: [all, windows-2025, windows-11-arm, macos-15, macos-15-intel, ubuntu-24.04]
 
 permissions:
   contents: read
 
 concurrency:
-  group: verify-harness-${{ github.head_ref || github.ref }}
+  group: verify-harness-${{ github.head_ref || github.ref }}-${{ inputs.platform || 'all' }}
   cancel-in-progress: true
 
 jobs:
@@ -20,11 +26,11 @@ jobs:
     timeout-minutes: 30
     env:
       # Cold PowerShell/.NET startup competes for the Windows runner's two CPUs.
-      SPARK_TEST_CONCURRENCY: ${{ matrix.os == 'windows-2025' && '2' || '4' }}
+      SPARK_TEST_CONCURRENCY: ${{ startsWith(matrix.os, 'windows-') && '2' || '4' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2025]
+        os: ${{ fromJSON(inputs.platform && inputs.platform != 'all' && format('["{0}"]', inputs.platform) || '["macos-15","windows-2025"]') }}
     defaults:
       run:
         shell: bash

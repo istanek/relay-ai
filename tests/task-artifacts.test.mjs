@@ -6,7 +6,7 @@ import { createConversation, addMessage, closeDb, finishRun, getAgentState, db }
 import { beginRun } from "../lib/runs.ts";
 import { executeTool } from "../lib/tools.ts";
 import { artifactPaths, verificationIsCurrent } from "../lib/artifactVerification.ts";
-import { declaredArtifactPaths, declareRunArtifacts, reconcileDirectoryDeclarations, recordRunArtifacts, registeredArtifacts } from "../lib/artifactRegistry.ts";
+import { declaredArtifactPaths, declareRunArtifacts, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "../lib/artifactRegistry.ts";
 import { taskContext } from "../lib/taskCoordinator.ts";
 import { acquireWorkspaceWriter, releaseWorkspaceWriter, runToolOperation, operationsForRun } from "../lib/toolOperations.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
@@ -172,6 +172,59 @@ test("an untouched reference stays hash-bound without acquiring output runtime r
   const changed = (await executeTool("verify_task", {}, ctx)).result;
   assert.equal(changed.passed, false);
   assert.ok(changed.results.some(item => item.check.description === "Independent artifact check: reference.html" && !item.passed));
+});
+
+test("Continue corrects an accidental unchanged input declaration without removing its acceptance or baseline", async () => {
+  const { root, entry, ctx } = setup();
+  writeFileSync(join(root, 'reference.html'), '<script type="application/json">[broken]</script>');
+  await executeTool('set_task_contract', { ...contract('result.json'), checks: [...contract('result.json').checks,
+    { kind: 'file_exists', target: 'reference.html', description: 'Original reference remains' }] }, ctx);
+  const input = await executeTool('read_file', { path: 'reference.html' }, ctx);
+  addMessage(ctx.conversationId, 'tool', JSON.stringify(input.result), { runId: ctx.runId, name: 'read_file', state: 'done' });
+  await new Promise(resolve => setTimeout(resolve, 2));
+  await executeTool('write_file', { path: 'result.json', content: '{}' }, ctx);
+  const frozen = structuredClone(getAgentState(ctx.conversationId).contract);
+  assert.equal((await executeTool('verify_task', { outputs: ['result.json', 'reference.html'] }, ctx)).result.passed, false);
+  finishRun(ctx.runId, 'needs_review'); releaseWorkspaceWriter(ctx.runId); entry.dispose();
+  const resumed = beginRun(ctx.conversationId, root, 'test', 'test', undefined, { resume: true });
+  cleanups.push(() => { finishRun(resumed.run.id, 'stopped'); resumed.dispose(); });
+  const next = { ...ctx, runId: resumed.run.id };
+  assert.equal((await executeTool('verify_task', { outputs: ['result.json'] }, next)).result.passed, true);
+  assert.deepEqual(getAgentState(ctx.conversationId).contract, frozen);
+  const proof = getAgentState(ctx.conversationId).verification;
+  assert.ok(proof.artifacts.find(file => file.path === 'reference.html'));
+  assert.ok(!proof.results.some(result => result.check.description === 'Independent artifact check: reference.html'));
+  const correction = JSON.parse(db().prepare("SELECT payload FROM task_events WHERE type='artifact_input_declaration_corrected'").get().payload);
+  assert.equal(correction.baseline.sha256, input.result.sha256);
+  assert.equal(correction.records[0].producer, 'declared_output');
+  assert.equal(registeredArtifacts(ctx.runId).find(row => row.path === 'result.json').producer, 'write_file');
+});
+
+test("input correction cannot hide changed, missing, new or previously mutated files", async () => {
+  const { root, ctx } = setup();
+  const targets = ['changed.json', 'missing.json', 'mutated.json', 'command.json', 'new.json'];
+  for (const path of targets.slice(0, -1)) writeFileSync(join(root, path), '{}');
+  await executeTool('set_task_contract', { ...contract('result.json'), checks: [...contract('result.json').checks,
+    ...targets.map(target => ({ kind: 'file_exists', target, description: target }))] }, ctx);
+  for (const path of targets.slice(0, -1)) {
+    const read = await executeTool('read_file', { path }, ctx);
+    addMessage(ctx.conversationId, 'tool', JSON.stringify(read.result), { runId: ctx.runId, name: 'read_file', state: 'done' });
+  }
+  await new Promise(resolve => setTimeout(resolve, 2));
+  await executeTool('write_file', { path: 'result.json', content: '{}' }, ctx);
+  await executeTool('write_file', { path: 'mutated.json', content: '{}' }, ctx);
+  recordRunArtifacts(ctx.runId, root, ['command.json'], 'run_command');
+  writeFileSync(join(root, 'new.json'), '{}');
+  recordRunArtifacts(ctx.runId, root, targets, 'declared_output');
+  writeFileSync(join(root, 'changed.json'), '{"changed":true}'); unlinkSync(join(root, 'missing.json'));
+  assert.deepEqual(reconcileInputDeclarations(ctx.runId, root, ['result.json']), []);
+  assert.equal(registeredArtifacts(ctx.runId).length, 6);
+  // Simulate the old producer overwrite: command admission evidence still wins.
+  db().prepare("UPDATE run_artifacts SET producer='declared_output' WHERE path='command.json'").run();
+  addMessage(ctx.conversationId, 'assistant', '', { runId: ctx.runId, toolCalls: JSON.stringify([{ id: 'legacy-command', type: 'function', function: {
+    name: 'run_command', arguments: JSON.stringify({ command: 'unchanged bytes', outputs: ['command.json'] }) } }]) });
+  assert.deepEqual(reconcileInputDeclarations(ctx.runId, root, ['result.json']), []);
+  assert.equal((await executeTool('verify_task', { outputs: ['result.json'] }, ctx)).result.passed, false);
 });
 
 test("verification binds actual bytes, retains immutable evidence, invalidates after outside edit", async () => {

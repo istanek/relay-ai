@@ -25,6 +25,26 @@ and bot-settings migration on a disposable profile, without an OS installation.
 
 ### RC validation follow-up (still in progress)
 
+- The same unfinished task finally completed through normal Continue on v55:
+  `tests/.tmp/live-task-resume-1793805115726/proof.json`, run `mw2994mrerxisb`.
+  Current verification passed; the rendered Team footer reached Done. The saved
+  contract, original source and prior failure proofs remain unchanged. This
+  continuation did not exercise planned Stop/restart or the 18-feature workload.
+- v54 exposed a second declaration error: the unchanged original reference was
+  listed as an output and omission could not correct it. Reconciliation now
+  requires pre-first-action read/hash evidence, unchanged current bytes, no
+  actual mutation/command-output evidence, and a retained check-only input
+  target. Explicit browser/final-review targets cannot be reclassified. Old
+  records are preserved in `artifact_input_declaration_corrected`; new or
+  missing outputs cannot disappear. Verification preserves original producers.
+- Full local regression found an uninitialized lazy file-change table on
+  read-only tasks (fixed), and a compaction fixture whose append allowance
+  shrank with tool-schema size. The fixture now pins 1,536 tokens of append
+  room, keeping the original 16k window and cadence assertions. Retesting.
+- GitHub macOS ARM job 126653769261 never acquired a runner and was cancelled
+  for capacity. Manual Verify can now select one native platform, including
+  Intel macOS and Windows ARM64. A queued/cancelled job is not test coverage.
+
 - The fresh v52 task failed on a directory registered as an output file:
   `tests/.tmp/live-team-repair-1793802099339/proof.json`. Existing directories are
   now rejected at admission. An owner can repair a legacy directory declaration

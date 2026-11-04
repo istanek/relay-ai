@@ -23,7 +23,7 @@ import { correctedContract } from "./contractCorrection";
 import { testFailureGuidance } from "./testFailureGuidance";
 import { codingContractRequirement } from "./codingContract";
 import { codingCoordinatorToolAllowed, assertCodingChecks } from "./codingCapabilities";
-import { acknowledgeArtifactScope, assertTemporaryArtifact, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, reconcileDirectoryDeclarations, recordRunArtifacts, registeredArtifacts } from "./artifactRegistry";
+import { acknowledgeArtifactScope, assertTemporaryArtifact, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "./artifactRegistry";
 import { notStarted } from "./failures";
 import type { BotProfile, BotHandoff } from "./botTypes";
 import { RECALL_PAGE_BYTES, imageFrameHandle, recall, recallImage, splitHandle } from "./observations";
@@ -90,7 +90,7 @@ export type ToolRunner = (name: string, args: Record<string, unknown>, context: 
 const str = (description: string, optionalEmpty = false): Schema => ({ type: "string", description, minLength: optionalEmpty ? 0 : 1 });
 const integer = (description: string, minimum: number, maximum: number): Schema => ({ type: "integer", description, minimum, maximum });
 const path = str("Workspace-relative path.");
-const outputs: Schema = { type: "array", maxItems: 32, items: { type: "string", minLength: 1, maxLength: 512 }, description: "Individual relative FILE paths to verify/deliver, never directories; [] = none." };
+const outputs: Schema = { type: "array", maxItems: 32, items: { type: "string", minLength: 1, maxLength: 512 }, description: "Produced or modified relative FILE paths, never directories or unchanged reference inputs; [] = none." };
 // Generic MCP calls can mutate the same files as built-in tools. Their outcome
 // must never reuse acceptance results obtained before that action.
 const invalidatesVerification = (name: string) => toolExecutionPolicy(name).invalidatesVerification;
@@ -586,6 +586,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     if (context.runId) assertRunMayAct(db(), context.runId);
     const paths = declaredArtifactPaths(args.outputs, root);
     reconcileDirectoryDeclarations(context.runId, root, paths);
+    reconcileInputDeclarations(context.runId, root, paths);
     // Output declaration repairs must precede source review, which itself reads
     // these paths. They grant no review, executed check or completion evidence.
     recordRunArtifacts(context.runId, root, paths, "declared_output");

@@ -187,23 +187,24 @@ test("at 16k a step that cannot reach its target leaves half of the room below t
   const conversation = createConversation("Tight window");
   addMessage(conversation.id, "user", "Inspect the logs one by one and report anything unusual.");
   const budget = compactionBudget(16384, toolTokens(), 4096);
-  // Keep this controlled head the same distance above LOW when the catalog
-  // grows. Fixed padding changes the append room and tests catalog size rather
-  // than the half-room hysteresis rule. The window and assertions stay 16k.
+  // Keep a fixed append allowance as the catalog grows. LOW+850 made that
+  // allowance shrink with the catalog and tested schema wording rather than
+  // hysteresis. The 16k window, output reserve and cadence assertions stay fixed.
+  const headTarget = budget - 1536;
   const plain = estimateTokens((await prepareAsRun(conversation.id, 0, tightConfig(0), root)).prepared.messages);
   const line = Buffer.byteLength(JSON.stringify(tightConfig(1).agentIdentity)) - 2;
-  const cfg = tightConfig(Math.ceil((COMPACT_LOW * budget + 850 - plain) * 3 / line));
+  const cfg = tightConfig(Math.ceil((headTarget - plain) * 3 / line));
   let { prepared: first } = await prepareAsRun(conversation.id, 0, cfg, root);
   // Whole padding lines can overshoot the intended LOW+850 head enough to
   // consume an append round. Trim only that fixture overshoot, measuring the
   // same production request; leave the runtime budget and cadence checks fixed.
-  const excess = estimateTokens(first.messages) - Math.ceil(COMPACT_LOW * budget + 850);
+  const excess = estimateTokens(first.messages) - headTarget;
   if (excess > 0) {
     cfg.agentIdentity = cfg.agentIdentity.slice(0, -excess * 3);
     ({ prepared: first } = await prepareAsRun(conversation.id, 0, cfg, root));
   }
   // Like the agent's 4.3k: above the step's target, so no step reaches it, and below 90%.
-  assert.ok(estimateTokens(first.messages) > COMPACT_LOW * budget + 800 && estimateTokens(first.messages) < COMPACT_HIGH * budget, `the head and request alone are ${estimateTokens(first.messages)} of ${budget}`);
+  assert.ok(estimateTokens(first.messages) > COMPACT_LOW * budget && estimateTokens(first.messages) < COMPACT_HIGH * budget, `the head and request alone are ${estimateTokens(first.messages)} of ${budget}`);
   const steps = [];
   let previous;
   for (let index = 1; index <= 30; index++) {
@@ -226,7 +227,7 @@ test("at 16k a step that cannot reach its target leaves half of the room below t
   }
   assert.ok(steps.length >= 4, `a 16k window compacts: steps at ${steps.join(", ")}`);
   for (let k = 1; k < steps.length; k++) assert.ok(steps[k] - steps[k - 1] >= 2, `steps at requests ${steps.join(", ")}: never two in a row`);
-  assert.ok(steps.length <= 12, `steps at requests ${steps.join(", ")}: not at almost every request`);
+  assert.ok(steps.length <= 12, `steps at requests ${steps.join(", ")}: not at almost every request (budget ${budget}, head ${estimateTokens(first.messages)})`);
 });
 
 test("a step that would not shrink the prompt is not taken while the request fits: it would only rewrite the prompt", async () => {

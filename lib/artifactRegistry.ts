@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { db, getRun, saveVerification } from "./db";
+import { db, getAgentState, getRun, saveVerification } from "./db";
 import { taskContext } from "./taskCoordinator";
 import { appendTaskEvent, taskTransaction } from "./taskSchema";
 import { assertRunMayAct } from "./runLifecycle";
 import { resolveInside } from "./workspace";
+import { splitHandle } from "./observations";
 
 export type RegisteredArtifact = { runId: string; path: string; producer: string; sha256: string | null; bytes: number | null; temporary?: boolean };
 function store() {
@@ -121,6 +122,74 @@ export function reconcileDirectoryDeclarations(runId: string | undefined, root: 
   });
   return corrections.map(item => item.path);
 }
+/** Correct a mistaken output label on a proven unchanged input. An omitted file
+ * is NOT generally retracted: created/edited files, command outputs, missing files
+ * and files without a pre-action baseline remain mandatory. Contract checks and
+ * their hash manifest are unchanged, including explicit browser/review targets. */
+export function reconcileInputDeclarations(runId: string | undefined, root: string, paths: string[]): string[] {
+  if (!runId) return [];
+  assertRunMayAct(db(), runId);
+  boundRoot(runId, root);
+  const task = taskContext(runId), run = getRun(runId)!;
+  if (!task || task.parentRunId) return [];
+  const handle = store(), contract = getAgentState(run.conversation_id).contract;
+  const frozen = handle.prepare("SELECT min(created) AS created FROM task_events WHERE task_id=? AND type='task_criteria_frozen'").get(task.taskId) as { created: number | null };
+  if (!frozen.created) return [];
+  const key = (path: string) => artifactPathKey(relative(resolve(root), resolveInside(path, root)));
+  const supplied = new Set(paths.map(key));
+  const inputs = new Set((contract?.checks ?? []).filter(check => ["file_exists", "file_contains"].includes(check.kind)).map(check => key(check.target)));
+  for (const check of contract?.checks ?? []) if (check.kind === "browser") inputs.delete(key(check.target));
+  for (const review of contract?.finalReviews ?? []) for (const path of review.paths) inputs.delete(key(path));
+  const rows = handle.prepare(`SELECT a.* FROM run_artifacts a JOIN runs r ON r.id=a.run_id
+    JOIN task_attempts t ON t.run_id=a.run_id WHERE t.task_id=? AND r.workspace=?`).all(task.taskId, run.workspace) as
+    { run_id: string; path: string; producer: string; sha256: string | null; bytes: number | null; recorded: number }[];
+  if (!rows.some(row => row.producer === "declared_output" && inputs.has(key(row.path)) && !supplied.has(key(row.path)))) return [];
+  // The mutation journal is installed only on the first file-edit operation.
+  const changed = (handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='file_changes'").get()
+    ? handle.prepare(`SELECT f.path FROM file_changes f JOIN task_attempts t ON t.run_id=f.run_id
+      JOIN runs r ON r.id=f.run_id WHERE t.task_id=? AND r.workspace=?`).all(task.taskId, run.workspace) : []) as { path: string }[];
+  const mutations = new Set(changed.map(row => key(row.path)));
+  // Older registries replaced the producer with declared_output at verification.
+  // Retain explicit command/MCP output admissions from their original calls too.
+  const calls = handle.prepare(`SELECT m.tool_calls FROM messages m JOIN task_attempts t ON t.run_id=m.run_id
+    JOIN runs r ON r.id=m.run_id WHERE t.task_id=? AND r.workspace=? AND m.tool_calls<>''`).all(task.taskId, run.workspace) as { tool_calls: string }[];
+  for (const row of calls) try {
+    for (const call of JSON.parse(row.tool_calls)) if (["run_command", "mcp_call"].includes(call.function?.name)) {
+      const args = JSON.parse(call.function.arguments);
+      for (const path of args.outputs ?? []) if (typeof path === "string") mutations.add(key(path));
+    }
+  } catch { return []; } // Incomplete provenance cannot justify reclassification.
+  const reads = handle.prepare(`SELECT m.id,m.content FROM messages m JOIN task_attempts t ON t.run_id=m.run_id
+    JOIN runs r ON r.id=m.run_id WHERE t.task_id=? AND r.workspace=? AND m.role='tool' AND m.name='read_file'
+    AND m.state='done' AND m.created<? ORDER BY m.created`).all(task.taskId, run.workspace, frozen.created) as { id: string; content: string }[];
+  const baselines = new Map<string, { messageId: string; sha256: string }>();
+  for (const row of reads) try {
+    const value = JSON.parse(splitHandle(row.content).content);
+    if (typeof value.path === "string" && /^[a-f0-9]{64}$/.test(value.sha256))
+      baselines.set(key(value.path), { messageId: row.id, sha256: value.sha256 });
+  } catch { /* A missing read is never fabricated. */ }
+  const corrections: { path: string; baseline: { messageId: string; sha256: string }; records: typeof rows }[] = [];
+  for (const pathKey of new Set(rows.map(row => key(row.path)))) {
+    const baseline = baselines.get(pathKey);
+    if (!baseline || supplied.has(pathKey) || !inputs.has(pathKey) || mutations.has(pathKey)) continue;
+    const records = rows.filter(row => key(row.path) === pathKey), path = records[0].path;
+    if (records.some(row => row.producer !== "declared_output" || row.sha256 !== baseline.sha256)) continue;
+    try {
+      const file = resolveInside(path, root), info = statSync(file);
+      if (!info.isFile() || info.size > 64 * 1024 * 1024 || createHash("sha256").update(readFileSync(file)).digest("hex") !== baseline.sha256) continue;
+    } catch { continue; }
+    corrections.push({ path, baseline, records });
+  }
+  if (!corrections.length) return [];
+  taskTransaction(handle, () => {
+    for (const correction of corrections) {
+      for (const row of correction.records) handle.prepare("DELETE FROM run_artifacts WHERE run_id=? AND path=? AND producer='declared_output'").run(row.run_id, row.path);
+      appendTaskEvent(handle, task.taskId, runId, "artifact_input_declaration_corrected", { ...correction, acceptanceUnchanged: true, requiresVerification: true });
+    }
+    saveVerification(run.conversation_id, null);
+  });
+  return corrections.map(item => item.path);
+}
 /** Admission records expected outputs even if a command later fails or creates no file. */
 export function declareRunArtifacts(runId: string | undefined, root: string, paths: string[], producer: string) {
   if (!runId || !paths.length) return;
@@ -138,7 +207,8 @@ export function recordRunArtifacts(runId: string | undefined, root: string, path
   if (!runId || !paths.length) return [];
   boundRoot(runId, root);
   const statement = store().prepare(`INSERT INTO run_artifacts VALUES (?,?,?,?,?,?)
-    ON CONFLICT(run_id,path) DO UPDATE SET producer=excluded.producer,sha256=excluded.sha256,bytes=excluded.bytes,recorded=excluded.recorded`);
+    ON CONFLICT(run_id,path) DO UPDATE SET producer=CASE WHEN excluded.producer='declared_output' THEN run_artifacts.producer ELSE excluded.producer END,
+    sha256=excluded.sha256,bytes=excluded.bytes,recorded=excluded.recorded`);
   return paths.map(path => {
     const helper = temporary === true || temporary === undefined && producer !== "declared_output" && registeredArtifacts(runId, true).some(row => artifactPathKey(row.path) === artifactPathKey(path) && row.temporary);
     let sha256: string | null = null, bytes: number | null = null;
