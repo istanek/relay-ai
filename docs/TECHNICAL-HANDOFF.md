@@ -27,9 +27,23 @@ x64 and ARM64. ARM64 desktop trials and a new macOS installer remain outstanding
 No multi-hour reliability or statistical multi-agent quality claim is made.
 The original profile/workspace and loaded Qwen were preserved.
 
-Publication is the remaining step: merge the tested source/tests/docs to both
-main branches, tag the exact runtime commit, finalize GitHub draft 434244827 and
-publish the staged GitLab packages. Do not rebuild or overwrite these bytes.
+**Published and verified on 4 November 2026:**
+[GitHub prerelease](https://github.com/istanek/relay-ai/releases/tag/v2.5.0-rc.1)
+and [GitLab release](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.5.0-rc.1).
+Both main branches include the runtime, native test corrections and validation
+documentation. Tag `v2.5.0-rc.1` points to the exact installer source `8f20d71`.
+GitHub has ten verified assets; GitLab has five verified package assets plus the
+README link. Both services' SHA-256 values match delivery. Publication proofs:
+`.release/release-2.5.0-rc.1-github-proof.json` and
+`.release/release-2.5.0-rc.1-gitlab-proof.json`.
+Do not rebuild or overwrite these published bytes; use a new version.
+
+Switching the checkout to main applied Git's LF normalization to 38 source files.
+Git runtime blobs are unchanged; only CRLF/LF differed from the original stage.
+The original stage and installers remain byte-for-byte intact; the comparison is
+recorded in `.release/release-2.5.0-rc.1-runtime-equivalence.json`. Existing preview
+launchers still select v51. Use the RC installer to test the final packaged build;
+the user's installed application/profile was not replaced during release work.
 
 Spectre remains passive diagnostics. Independent supervision is a proposed next
 architecture step: separate backend execution, monitor liveness and real progress,
