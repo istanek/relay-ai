@@ -18,9 +18,11 @@ The observer receives no provider credentials or task contents. If the observer
 itself exits unexpectedly, the shell restarts it with a bounded backoff. Closing
 the app stops it, and system sleep pauses the check. If it receives an unexpected
 IPC disconnect, it attempts to record `parent_disconnected` and exit; the event
-does not identify the cause. This is best effort: an actual forced Electron
-termination in an isolated Windows test also ended the observer before it
-recorded the disconnect. Do not rely on a crash record or automatic recovery.
+does not identify the cause. This is best effort: on Windows, a direct Electron
+launch recorded the disconnect after forced termination, while an Electron
+process managed by Playwright ended its observer before the record was written.
+Behavior depends on how the app is launched. Do not rely on a crash record or
+automatic recovery.
 
 This detects main-process event-loop stalls, not a renderer-only freeze or a
 slow but responsive model request. It does not cancel, resume, restart or replay
@@ -83,9 +85,10 @@ Electron trial, run `SPARK_BUILD_DIR=.next-release node --experimental-strip-typ
 --import ./tests/register.mjs tests/live-spectre.mjs`: it blocks that test app for
 26 seconds, confirms the independent log appears while the app is still blocked,
 then verifies recovery. It does not send prompts to a model or use a real profile.
-`tests/live-spectre-crash.mjs` reproduces the unresolved forced-Electron-exit
-case and currently fails on the tested Windows environment; it is not part of
-the normal regression suite.
+`tests/live-spectre-raw-crash.mjs` verifies a real forced Electron exit when the
+test application is launched directly. `tests/live-spectre-crash.mjs` reproduces
+the unresolved Playwright-managed forced-exit case; it currently fails in the
+tested Windows environment. Neither is part of the normal regression suite.
 
 `npm test -- run-health` uses controlled clocks, isolated databases and local
 mock model servers. It covers silence boundaries, approvals, cancellation,

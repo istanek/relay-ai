@@ -1,6 +1,6 @@
 // Exploratory regression for the unresolved forced-Electron-exit case.
-// This intentionally fails on the tested Windows environment until a supervisor
-// outside Electron's process tree can survive and record the parent exit.
+// This currently fails when Playwright manages the app on tested Windows; the
+// direct-launch counterpart passes. Investigate the launcher-dependent behavior.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
