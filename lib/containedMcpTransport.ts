@@ -71,8 +71,12 @@ export class ContainedMcpTransport implements Transport {
     return this.closing ??= (async () => {
       this.controller.abort(new DOMException("MCP session stopped.", "AbortError"));
       if (!this.done) { this.closed = true; this.settle(true); return; }
-      await this.done;
-      if (!await this.settled) throw new Error(`MCP process termination was not confirmed: ${this.result?.terminationError || "no empty process containment proof"}`);
+      // The MCP SDK invokes close without awaiting it after a failed initialize.
+      // A rejection here becomes an unhandled rejection even when our caller
+      // also awaits close. Uncertainty remains observable through settled and
+      // keeps the run resource and its write ownership reserved.
+      try { await this.done; } catch { /* settled records the unconfirmed termination. */ }
+      await this.settled;
     })();
   }
 }

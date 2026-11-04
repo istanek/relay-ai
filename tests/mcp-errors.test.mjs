@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
 import { closeDb } from "../lib/db.ts";
 import { disconnectMcp, listMcpTools, saveMcpServer } from "../lib/mcpServers.ts";
+import { ContainedMcpTransport } from "../lib/containedMcpTransport.ts";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -48,4 +50,20 @@ test("a server that starts and speaks is unaffected", async () => {
     args: [join(process.cwd(), "tests/fixtures/mcp-server.mjs")], cwd: root }, true);
   const tools = await listMcpTools("fixture");
   assert.ok(tools.length > 0, "the fixture advertises its tools");
+});
+
+test("an MCP initialization timeout retains uncertain process ownership without an unhandled close rejection", { skip: process.platform === "win32", timeout: 20000 }, async t => {
+  const root = setup(), originalKill = process.kill;
+  const transport = new ContainedMcpTransport({ command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"], env: { ...process.env } }, root);
+  const client = new Client({ name: "termination-check", version: "1" });
+  // Exercise the actual child and SDK timeout while forcing only this child's
+  // group signal to fail, like the observed OS-level denial on macOS.
+  process.kill = (pid, signal) => {
+    if (transport.pid && pid === -transport.pid && signal === "SIGKILL") { const error = new Error("signal denied"); error.code = "EPERM"; throw error; }
+    return originalKill(pid, signal);
+  };
+  t.after(() => { process.kill = originalKill; if (transport.pid) try { originalKill(-transport.pid, "SIGKILL"); } catch { /* Already gone. */ } });
+  await assert.rejects(client.connect(transport, { timeout: 150 }));
+  assert.equal(await transport.settled, false, "A live process without termination proof stays unsettled.");
+  await assert.doesNotReject(transport.close(), "The SDK's unawaited close must not become an unhandled rejection.");
 });

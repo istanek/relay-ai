@@ -11,12 +11,13 @@ import { appWindow, launchFolder, tempWorkspace } from './helpers.mjs';
 const root = process.cwd(), temp = tempWorkspace(), profile = join(temp.path, 'profile'), workspace = join(temp.path, 'workspace');
 const output = process.env.RELAY_SOAK_LOG || join(root, 'tests/.tmp/spectre-soak.jsonl');
 const durationMs = Math.min(7200000, Math.max(3600000, Number(process.env.RELAY_SOAK_MS) || 3600000));
+const workloadFiles = Math.min(2000, Math.max(1, Number(process.env.RELAY_SOAK_ITEMS) || 180));
 const sample = value => appendFileSync(output, `${JSON.stringify({ at: new Date().toISOString(), ...value })}\n`);
 const slots = await (await fetch('http://127.0.0.1:8080/slots', { signal: AbortSignal.timeout(5000) })).json();
 assert.ok(slots.every(slot => !slot.is_processing), 'The local model must be idle before the soak test.');
 const model = (await (await fetch('http://127.0.0.1:8080/v1/models')).json()).data[0].id;
 mkdirSync(join(workspace, 'records'), { recursive: true });
-for (let i = 1; i <= 180; i++) {
+for (let i = 1; i <= workloadFiles; i++) {
   const id = String(i).padStart(3, '0'), latency = i % 7 === 0 ? 620 : 120 + (i % 50), errors = i % 11 === 0 ? 8 : i % 3;
   writeFileSync(join(workspace, 'records', `service-${id}.txt`), `Service: service-${id}\nRegion: ${['north', 'south', 'east', 'west'][i % 4]}\nP95 latency ms: ${latency}\nError rate percent: ${errors}\nOwner: team-${i % 9}\nNotes: regular synthetic reliability sample ${id}.\n`);
 }
@@ -34,12 +35,12 @@ Object.assign(env, { NODE_ENV: 'production', SPARK_BUILD_DIR: process.env.SPARK_
   LLM_LOCALTEST_URL: 'http://127.0.0.1:8080/v1', LLM_LOCALTEST_TYPE: 'openai', LLM_MODEL: model });
 let app, runId, conversationId, terminal, started = Date.now(), consecutiveErrors = 0;
 try {
-  sample({ event: 'starting', model, durationMs, workloadFiles: 180 });
+  sample({ event: 'starting', model, durationMs, workloadFiles });
   app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(profile), env });
   const page = await appWindow(app); await page.getByRole('button', { name: 'New chat', exact: true }).waitFor();
   conversationId = (await page.evaluate(async () => (await (await fetch('/api/conversations', { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ title: 'Long reliability analysis', bot_id: 'spark' }) })).json()).conversation)).id;
-  const message = 'Perform a careful reliability audit of the 180 independent service records in records/. Read rules.txt first. Inspect every individual service record with the file-reading tool, and classify it against those exact thresholds. Do not guess values. Track progress and continue until all 180 are inspected. Write a CSV named audit.csv with one row per service (service,region,latency,error_rate,classification), then verify the counts and explain critical patterns and the checks performed. Do not substitute a script that generates the analysis; inspect and reason through the records.';
+  const message = `Perform a careful reliability audit of the ${workloadFiles} independent service records in records/. Read rules.txt first. Inspect every individual service record with the file-reading tool, and classify it against those exact thresholds. Do not guess values. Track progress and continue until all ${workloadFiles} are inspected. Write a CSV named audit.csv with one row per service (service,region,latency,error_rate,classification), then verify the counts and explain critical patterns and the checks performed. Do not substitute a script that generates the analysis; inspect and reason through the records.`;
   await page.evaluate(body => { window.__relaySoak = fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(response => response.text()); },
     { conversationId, endpoint: 'localtest', model, message: { content: message, attachments: [] } });
   started = Date.now();
