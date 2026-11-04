@@ -72,7 +72,7 @@ export class ContainedMcpTransport implements Transport {
       this.controller.abort(new DOMException("MCP session stopped.", "AbortError"));
       if (!this.done) { this.closed = true; this.settle(true); return; }
       await this.done;
-      if (!await this.settled) throw new Error("MCP process termination was not confirmed.");
+      if (!await this.settled) throw new Error(`MCP process termination was not confirmed: ${this.result?.terminationError || "no empty process containment proof"}`);
     })();
   }
 }

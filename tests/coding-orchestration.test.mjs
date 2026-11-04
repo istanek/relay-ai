@@ -11,7 +11,7 @@ import { executeRun } from "../lib/execution.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
 import { asWorker, asCodingWorker } from "../lib/workerPolicy.ts";
 import { codingArtifactPaths, codingChildren, codingStore, codingTask, codingOrchestrationConfig, prepareCodingConfig, pinCodingConfig, saveCodingOrchestrationConfig } from "../lib/codingOrchestrationState.ts";
-import { recordRunArtifacts, registeredArtifacts } from "../lib/artifactRegistry.ts";
+import { declareRunArtifacts, recordRunArtifacts, registeredArtifacts } from "../lib/artifactRegistry.ts";
 import { dispatchCodingWorker, codingReviewGap, codingReviewState } from "../lib/codingOrchestration.ts";
 import { acquireWorkspaceWriter, operationsForRun, releaseWorkspaceWriter, runToolOperation } from "../lib/toolOperations.ts";
 import { taskContext, markTaskAction, recordTaskContract, reserveTaskRound } from "../lib/taskCoordinator.ts";
@@ -374,6 +374,34 @@ test("explicit post-worker verify refuses before approval, while no-child baseli
   await assert.rejects(executeTool("verify_task", {}, resumed.context), /Coding review incomplete:.*read_file/);
 });
 
+test("explicit file outputs repair a legacy worker directory before source review without bypassing it", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  await dispatchCodingWorker(task, p.context);
+  const child = codingChildren(p.entry.run.id)[0];
+  mkdirSync(join(s.root, "assets"));
+  writeFileSync(join(s.root, "assets", "notes.txt"), "Delivered asset documentation\n");
+  declareRunArtifacts(child.id, s.root, ["assets"], "run_command");
+  const frozen = structuredClone(getAgentState(p.conv.id).contract);
+  await assert.rejects(executeTool("verify_task", { outputs: ["sort.cjs", "assets/notes.txt"] }, p.context), /Coding review incomplete:.*read_file/);
+  assert.ok(!registeredArtifacts(p.entry.run.id, true).some(row => row.path === "assets"));
+  assert.ok(registeredArtifacts(p.entry.run.id, true).some(row => row.path === "assets/notes.txt" && row.sha256));
+  assert.deepEqual(getAgentState(p.conv.id).contract, frozen);
+  assert.equal(getAgentState(p.conv.id).verification, null);
+  for (const path of ["sort.cjs", "assets/notes.txt"]) addMessage(p.conv.id, "tool", JSON.stringify(readWorkspaceFile(path, s.root)),
+    { name: "read_file", runId: p.entry.run.id, state: "done" });
+  assert.equal((await executeTool("verify_task", {}, p.context)).result.passed, true);
+});
+
+test("a stopped owner cannot rewrite legacy output declarations", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  mkdirSync(join(s.root, "assets")); writeFileSync(join(s.root, "assets", "notes.txt"), "Asset\n");
+  declareRunArtifacts(p.entry.run.id, s.root, ["assets"], "run_command");
+  const before = registeredArtifacts(p.entry.run.id, true);
+  stopRun(p.entry.run.id);
+  await assert.rejects(executeTool("verify_task", { outputs: ["assets/notes.txt"] }, p.context));
+  assert.deepEqual(registeredArtifacts(p.entry.run.id, true), before);
+});
+
 test("image artifact review uses fresh parent pixels and current hashes while source review remains strict", async () => {
   let workerRound = 0;
   const s = await setup((_body, response) => reply(response, ++workerRound === 1
@@ -413,6 +441,12 @@ test("image artifact review uses fresh parent pixels and current hashes while so
   assert.equal(codingReviewState(p.entry.run.id), null);
   assert.equal((await executeTool("verify_task", {}, p.context)).result.passed, true);
   assert.equal(codingReviewState(p.entry.run.id, true), null);
+  // A subsequent worker which leaves these exact bytes alone does not erase
+  // the owner's already recorded review; a new image version still does.
+  await dispatchCodingWorker(task, p.context);
+  assert.equal(codingReviewState(p.entry.run.id), null);
+  await paint("#123456");
+  assert.match(codingReviewState(p.entry.run.id).reason, /view_image: assets\/hero\.png/);
 });
 
 test("browser evidence does not require redundant source review, while generated art and requested screenshots still require fresh parent pixels", async () => {
@@ -498,7 +532,10 @@ test("a repair worker's one-line edit does not stand in for an earlier worker's 
 });
 
 test("phase reminders are bounded per worker and phase, renewed by an actual new worker", async () => {
-  const s = await setup(goodWorker()), p = parent(s);
+  let workerRound = 0;
+  const s = await setup((_body, response) => reply(response, ++workerRound % 2 === 1
+    ? { calls: [{ name: "write_file", args: { path: "sort.cjs", content: source + (workerRound > 1 ? "// Refined by the second worker.\n" : "") } }] }
+    : { content: "Sort implementation updated." })), p = parent(s);
   const verdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };
   const ctx = { conversationId: p.conv.id, runId: p.entry.run.id, root: s.root, emit: () => {}, settings: readConfig(), roster: [], maxRounds: 12,
     summaryReserveMs: 1000, summaryTimeReached: () => false, progress: new RunProgress(), signal: p.entry.controller.signal };
@@ -516,8 +553,9 @@ test("phase reminders are bounded per worker and phase, renewed by an actual new
   saveVerification(p.conv.id, { ...getAgentState(first.result.conversationId).verification, checkedAt: 0 });
   assert.equal(codingReviewState(p.entry.run.id, true).phase, "verification"); assert.equal(await evaluate(), "continue");
   const second = await dispatchCodingWorker(task, p.context);
-  assert.notEqual(codingReviewState(p.entry.run.id).childRunId, first.result.runId);
-  assert.equal(codingReviewState(p.entry.run.id).childRunId, second.result.runId);
+  assert.equal(codingReviewState(p.entry.run.id).phase, "read", "A changed version requires a new review");
+  assert.notEqual(codingReviewState(p.entry.run.id, true).childRunId, first.result.runId);
+  assert.equal(codingReviewState(p.entry.run.id, true).childRunId, second.result.runId);
   assert.equal(await evaluate(), "continue", "A new completed worker renews the review phase instead of consuming a lifetime reminder cap");
   assert.equal(await evaluate(), "break", "The same pending phase cannot loop indefinitely"); assert.equal(retracted, 0); assert.equal(annotated, 5);
   assert.equal(verdict.status, "needs_review"); assert.match(verdict.finalReason, /^Coding review incomplete:/);

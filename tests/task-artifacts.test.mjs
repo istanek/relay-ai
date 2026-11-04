@@ -6,7 +6,7 @@ import { createConversation, addMessage, closeDb, finishRun, getAgentState, db }
 import { beginRun } from "../lib/runs.ts";
 import { executeTool } from "../lib/tools.ts";
 import { artifactPaths, verificationIsCurrent } from "../lib/artifactVerification.ts";
-import { registeredArtifacts } from "../lib/artifactRegistry.ts";
+import { declaredArtifactPaths, declareRunArtifacts, reconcileDirectoryDeclarations, recordRunArtifacts, registeredArtifacts } from "../lib/artifactRegistry.ts";
 import { taskContext } from "../lib/taskCoordinator.ts";
 import { acquireWorkspaceWriter, releaseWorkspaceWriter, runToolOperation, operationsForRun } from "../lib/toolOperations.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
@@ -25,6 +25,40 @@ function setup() {
 const contract = path => ({ objective: "Produce a valid file", scope: [path], constraints: [], acceptance: ["The declared artifact exists"],
   coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [0] }],
   checks: [{ kind: "file_exists", target: path, description: "Artifact exists" }], decisions: [], risks: [] });
+
+test("directory output declarations are rejected before they can poison the file registry", async () => {
+  const {root,ctx}=setup();mkdirSync(join(root,'images'));
+  assert.throws(()=>declaredArtifactPaths(['images'],root),/directory.*individual/);
+  await assert.rejects(executeTool('verify_task',{outputs:['images']},ctx),/directory.*individual/);
+  await assert.rejects(executeTool('run_command',{command:'echo should-not-run',outputs:['images']},ctx),/directory.*individual/);
+  assert.deepEqual(registeredArtifacts(ctx.runId),[]);
+});
+
+test("explicit files repair a legacy directory declaration without discarding file evidence or criteria",async()=>{
+  const {root,ctx}=setup();mkdirSync(join(root,'images'));writeFileSync(join(root,'images/a.txt'),'one');writeFileSync(join(root,'images/b.txt'),'two');
+  await executeTool('set_task_contract',contract('images/a.txt'),ctx);
+  // Reproduce an old admitted declaration; no model or passed verification is seeded.
+  declareRunArtifacts(ctx.runId,root,['images'],'run_command');
+  const before=structuredClone(getAgentState(ctx.conversationId).contract);
+  assert.throws(()=>reconcileDirectoryDeclarations(ctx.runId,root,['images/a.txt']),/including images\/b.txt/);
+  assert.equal(registeredArtifacts(ctx.runId).length,1);
+  const verified=await executeTool('verify_task',{outputs:['images/a.txt','images/b.txt']},ctx);
+  assert.equal(verified.result.passed,true);
+  assert.deepEqual(getAgentState(ctx.conversationId).contract,before);
+  assert.deepEqual(registeredArtifacts(ctx.runId).map(row=>row.path).sort(),['images/a.txt','images/b.txt']);
+  const event=JSON.parse(db().prepare("SELECT payload FROM task_events WHERE type='artifact_directory_declaration_corrected'").get().payload);
+  assert.equal(event.records[0].path,'images');assert.equal(event.requiresVerification,true);
+  unlinkSync(join(root,'images/b.txt'));
+  assert.equal((await executeTool('verify_task',{},ctx)).result.passed,false,'Removing a formerly declared file still fails');
+});
+
+test("directory reconciliation cannot forget a previously hashed file or missing output",async()=>{
+  const {root,ctx}=setup();writeFileSync(join(root,'result'),'original file');
+  recordRunArtifacts(ctx.runId,root,['result'],'run_command');unlinkSync(join(root,'result'));mkdirSync(join(root,'result'));writeFileSync(join(root,'result/a.txt'),'new');
+  declareRunArtifacts(ctx.runId,root,['missing.txt'],'run_command');
+  assert.deepEqual(reconcileDirectoryDeclarations(ctx.runId,root,['result/a.txt']),[]);
+  assert.deepEqual(registeredArtifacts(ctx.runId).map(row=>row.path).sort(),['missing.txt','result']);
+});
 
 test("deleted explicit helper is excluded from transcripts and project checks, required deleted output still fails", async () => {
   const { root, ctx } = setup();
@@ -116,6 +150,28 @@ test("real HTML with broken inline JSON fails independently despite existence pa
   assert.equal(result.result.passed, false);
   assert.equal(result.result.results[0].passed, true);
   assert.equal(result.result.results[1].passed, false);
+});
+
+test("an untouched reference stays hash-bound without acquiring output runtime requirements", async () => {
+  const { root, ctx } = setup();
+  const reference = '<!doctype html><script type="application/json">[broken]</script>';
+  writeFileSync(join(root, "reference.html"), reference);
+  await executeTool("set_task_contract", { ...contract("result.json"), checks: [
+    ...contract("result.json").checks, { kind: "file_exists", target: "reference.html", description: "Original reference remains present" },
+  ] }, ctx);
+  await executeTool("write_file", { path: "result.json", content: '{"ok":true}' }, ctx);
+  const verified = (await executeTool("verify_task", {}, ctx)).result;
+  assert.equal(verified.passed, true);
+  assert.ok(getAgentState(ctx.conversationId).verification.artifacts.some(file => file.path === "reference.html" && file.sha256));
+  assert.ok(!verified.results.some(item => item.check.description === "Independent artifact check: reference.html"));
+  writeFileSync(join(root, "reference.html"), reference + "\n");
+  assert.equal(verificationIsCurrent(ctx.conversationId, root), false, "Changing an input invalidates the earlier acceptance evidence");
+  // Once the task actually writes that path it is an output and must pass the
+  // independent check, regardless of its filename or the reference wording.
+  await executeTool("write_file", { path: "reference.html", content: reference + "\n\n" }, ctx);
+  const changed = (await executeTool("verify_task", {}, ctx)).result;
+  assert.equal(changed.passed, false);
+  assert.ok(changed.results.some(item => item.check.description === "Independent artifact check: reference.html" && !item.passed));
 });
 
 test("verification binds actual bytes, retains immutable evidence, invalidates after outside edit", async () => {

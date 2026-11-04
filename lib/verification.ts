@@ -29,7 +29,14 @@ export function prepareVerificationPlan(conversationId: string, root: string, ru
   if (coordinator) assertCodingChecks(contract?.checks ?? []);
   const versions = htmlVersionEvidence(conversationId, root, runId);
   const paths = uniqueArtifactPaths(artifactPaths(conversationId, runId).map(path => htmlVerificationTarget(path, root, versions)), root);
-  return { contract, paths, versions, contractHash: contractDigest(conversationId), projectChecks: coordinator ? coordinatorProjectChecks(runId!) : planProjectChecks(paths, root,
+  // Existence/content checks can protect input/reference files. Keep them in
+  // the immutable manifest and execute their exact checks, but do not demand
+  // that an untouched input page also be repaired and load as a deliverable.
+  // All actual mutations, declared outputs and explicit browser/review targets
+  // still receive independent checks. Verification-only tasks retain full scope.
+  const outputs = artifactPaths(conversationId, runId, false);
+  const independentPaths = outputs.length ? uniqueArtifactPaths(outputs.map(path => htmlVerificationTarget(path, root, versions)), root) : paths;
+  return { contract, paths, independentPaths, versions, contractHash: contractDigest(conversationId), projectChecks: coordinator ? coordinatorProjectChecks(runId!) : planProjectChecks(paths, root,
     (contract?.checks ?? []).filter(check => check.kind === "command").map(check => check.target)) };
 }
 export type VerificationPlan = ReturnType<typeof prepareVerificationPlan>;
@@ -51,7 +58,7 @@ export function verificationForModel(verification: Verification) {
   return {
     passed: verification.passed,
     ...(!verification.passed && !verification.cancelled && verification.results.some(r => !r.passed && r.check.kind === "browser" && r.check.assertion) ? {
-      selfTestCorrection: 'Fix implementation defects. If the browser self-test is wrong, owner must verify_task then set_task_contract operation="correct_check", correctionReason, finalReviews:[], and ONE exact saved requirement with ONE corrected check (same description). Only an exact text/value selector and expectation, or appended missing setup, may change. Independent final reviewer for this file is required. Workers return this finding to owner; do not repeat unchanged checks or alter correct code to satisfy a bad test.',
+      selfTestCorrection: 'Fix implementation defects. If the browser self-test is wrong, owner must verify_task then set_task_contract operation="correct_check", correctionReason, finalReviews:[], and ONE exact saved requirement with ONE corrected check (same description). Only an exact text/value selector and expectation, one setup selector with actions/inputs unchanged, or appended missing setup may change. Independent final reviewer for this file is required. Workers return this finding to owner; do not repeat unchanged checks or alter correct code to satisfy a bad test.',
     } : {}),
     ...(evidenceVersion ? { evidenceVersion } : {}),
     ...(verification.cancelled ? { cancelled: true } : {}),
@@ -218,7 +225,7 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
     results.push(notRun({ kind: "file_exists", target: ".", description: "Stable artifact evidence" }));
   } else try {
     const before = artifactManifest(paths, root);
-    results.push(...await independentArtifactChecks(paths, root, signal, browserResults));
+    results.push(...await independentArtifactChecks(plan.independentPaths, root, signal, browserResults));
     if (signal?.aborted) return stopped();
     artifacts = artifactManifest(paths, root);
     if (initialArtifacts !== JSON.stringify(artifacts) || JSON.stringify(before) !== JSON.stringify(artifacts) || contractHash !== contractDigest(conversationId)

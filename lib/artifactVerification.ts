@@ -35,7 +35,7 @@ export function projectCoverageResults(results: readonly CheckResult[], plan: Pr
 
 /** Scope is explicit check targets and files actually returned by mutation tools.
  * It does not assert that arbitrary commands cannot affect other OS files. */
-export function artifactPaths(conversationId: string, runId?: string): string[] {
+export function artifactPaths(conversationId: string, runId?: string, includeCheckOnly = true): string[] {
   const state = getAgentState(conversationId), paths = new Set<string>(codingArtifactPaths(runId ?? listRuns(conversationId).at(-1)?.id));
   const registryRun = runId ?? listRuns(conversationId).at(-1)?.id;
   if (registryRun) for (const artifact of registeredArtifacts(registryRun, true)) paths.add(artifact.path);
@@ -57,7 +57,7 @@ export function artifactPaths(conversationId: string, runId?: string): string[] 
   }
   const deliverables = new Set(deliverableArtifactPaths(registryRun, [...paths]));
   // Contract/review targets are always required, even if wrongly labelled temporary.
-  for (const check of state.contract?.checks ?? []) if (["file_exists", "file_contains", "browser"].includes(check.kind)) deliverables.add(check.target);
+  for (const check of state.contract?.checks ?? []) if ((includeCheckOnly && ["file_exists", "file_contains"].includes(check.kind)) || check.kind === "browser") deliverables.add(check.target);
   for (const review of state.contract?.finalReviews ?? []) for (const path of review.paths) deliverables.add(path);
   return uniqueArtifactPaths([...deliverables]);
 }

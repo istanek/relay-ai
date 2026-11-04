@@ -17,10 +17,38 @@ select v51; the user profile and workspace have not been changed. Targeted tests
 running. Do not publish until the blocking live case has been assessed.
 
 README and draft release/tester notes target 2.5.0-rc.1; package and lock versions
-are updated and About's embedded notes regenerated. No release commit, installer,
-tag or publication exists yet. `scripts/check-packaged-app.mjs` makes the previous
+are updated and About's embedded notes regenerated. Candidate commit `a43e354` was
+pushed to `fix/run-evidence-review` on both remotes. Main and release tags have not
+been updated and no installer is published. `scripts/check-packaged-app.mjs` makes the previous
 real packaged smoke reusable and adds optional old-package-to-new-package chat
 and bot-settings migration on a disposable profile, without an OS installation.
+
+### RC validation follow-up (still in progress)
+
+- The fresh v52 task failed on a directory registered as an output file:
+  `tests/.tmp/live-team-repair-1793802099339/proof.json`. Existing directories are
+  now rejected at admission. An owner can repair a legacy directory declaration
+  by explicitly listing every contained file; the old entry is retained in an
+  audit event, and source review and verification still apply.
+- The actual v53 continuation repaired that declaration but stopped during
+  repeated review (`tests/.tmp/live-task-resume-1793803428557/proof.json`). Current
+  changes bind source/image review to the artifact version after the first
+  handback, preserving unchanged reviewed files across later workers. Input
+  existence/content checks still execute and stay hash-bound; untouched
+  reference files no longer inherit output runtime requirements when actual
+  outputs are recorded. No contract condition is deleted.
+- `.release/relay-version-review-preview-v54` is testing the same unfinished
+  conversation through ordinary Continue. The user profile/workspace remain
+  untouched. Public CMD launchers still select v51.
+- Preliminary actual x64 packaged smoke and 2.3.0 profile migration passed:
+  `tests/.tmp/packaged-actual-1793804057865/proof.json`. It covers `a43e354`, not
+  the final source; rerun on the final rebuilt package. NSIS packaging encountered
+  an EPERM while renaming an extracted dependency cache; its extraction audit
+  was not bypassed and needs a successful final retry.
+- Native GitHub CI run `41848183274` exposed macOS termination confirmation
+  failures plus a platform-dependent context fixture bound. A focused POSIX
+  probe and detailed termination errors are added for diagnosis. Do not claim
+  native Mac/ARM64 package validation or publish while release blockers remain.
 
 ### Previous validated short-task checkpoint
 

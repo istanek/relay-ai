@@ -35,6 +35,10 @@ const repairProofPath = process.env.SPARK_LIVE_REPAIR_CONTINUATION_PROOF
 assert.ok(!(newRepair && repairProofPath), 'New repair and repair continuation are distinct admissions');
 const repairHistory = repairProofPath ? JSON.parse(readFileSync(repairProofPath, 'utf8')) : null;
 const repairMode = newRepair || Boolean(repairHistory);
+// Replay the actual directory-declaration regression without injecting unrelated
+// historical feature requests or claiming new Stop/restart coverage.
+const declarationRecovery = process.env.SPARK_LIVE_DECLARATION_RECOVERY === '1';
+assert.ok(!declarationRecovery || !repairMode, 'Declaration recovery continues its original task');
 const compareModel = process.env.SPARK_LIVE_COORDINATOR_COMPARISON === '1';
 const discoverModelOnly = process.env.SPARK_LIVE_COORDINATOR_DISCOVERY_ONLY === '1';
 class ComparisonDiscoveryComplete extends Error {}
@@ -44,7 +48,7 @@ assert.ok(compareModel || (!requestedCoordinatorModel && !requestedCoordinatorEn
 assert.ok(!compareModel || (repairHistory && requestedCoordinatorModel), 'Model comparison requires a preserved repair continuation and explicit model');
 assert.ok(!discoverModelOnly || compareModel, 'Read-only model discovery requires comparison opt-in');
 const exerciseStop = process.env.SPARK_LIVE_TEST_STOP !== '0';
-assert.ok(exerciseStop || repairMode, 'Only repair validation may opt out of the planned Stop; original-task resume still tests Stop/restart');
+assert.ok(exerciseStop || repairMode || declarationRecovery, 'Only explicit repair validation may opt out of the planned Stop');
 assert.ok(prior.startsWith(join(root, 'tests', '.tmp') + sep), 'Only an existing isolated test profile can be resumed');
 const sourceRunId = process.argv[4], profile = join(prior, 'profile'), workspace = join(prior, 'workspace');
 const build = process.env.SPARK_BUILD_DIR || '.next-consolidation', databasePath = join(profile, 'spark-chat.db');
@@ -189,7 +193,12 @@ const assertBinding = (runId, previous) => {
   }
   assert.equal(actual.actingBotId, originalBinding.actingBotId);
   assert.deepEqual(actual.codingPair, originalBinding.codingPair);
-  if (!repairMode) {
+  if (declarationRecovery) {
+    assert.deepEqual(actual.contracts.slice(0, originalBinding.contracts.length), originalBinding.contracts, 'Original contract versions remain unchanged');
+    const contract = JSON.parse(query('SELECT payload FROM task_contracts WHERE task_id=? ORDER BY version DESC LIMIT 1', activeTaskId)[0].payload);
+    for (const key of ['objective', 'scope', 'constraints', 'acceptance', 'decisions', 'risks']) assert.deepEqual(contract[key], previousContract[key], `Recovery retains original ${key}`);
+    assertPinnedWorker();
+  } else if (!repairMode) {
     assert.deepEqual(actual.contracts, originalBinding.contracts, 'The full immutable original contract survives');
     assert.equal(actual.contractVersion, originalBinding.contractVersion);
   } else {
@@ -375,12 +384,14 @@ try {
     ? `Independent real-Chrome checks of the CURRENT artifact (SHA256 ${currentFeedback.artifactSha256}) passed: ${currentFeedback.passedChecks.join(', ') || 'none'}. The following checks failed; inspect the actual behavior and repair the implementation, distinguishing any selector mismatch from a product defect:\n${currentFeedback.failures.map(item => `- ${item.name}: ${item.error}`).join('\n')}`
     : 'Historical independent checks of an EARLIER 25,939-byte version reported nonfunctional search, sort, browse persistence and Details controls, typed quantity reverting after reload, Tab escaping the cart, and missing later-checklist features. The artifact has since been edited; those findings are NOT claims about its current state. Inspect and test the actual current files before deciding which defects remain.';
   const repairInstructions = `The existing relay-test/package.json test script and relay-acceptance.cjs entry and all host testers remain immutable. Ordinary verify_task selects the existing pinned project test named ${projectCheck}; require all eighteen real Chrome scenarios to pass. Do not replace the test, add arbitrary command acceptance checks, fabricate evidence, or change product behavior to special-case the tester. Preserve real number inputs; the project test exercises their typing and invalid values. Have Mia implement. After the last implementation change, have Einstein read the final current relay-test/index.html and inspect actual behavior before returning a read-only review; an earlier review is stale. Have Spark personally read current source after the last change and execute verification. Preserve every original requirement, existing frozen check and coverage reference; only permitted append-only strengthening may add evidence. No publication, purchases, external services or native print dialogs.`;
-  const prompt = repairHistory
+  const prompt = declarationRecovery
+    ? 'Continue this SAME unfinished task with its current requirements and saved work. The previous attempt failed because relay-test/images was declared as a file output. The harness now accepts a correction through verify_task outputs listing the actual individual files in that directory; it retains the historical error and still requires current source review and executed checks. Inspect the actual files and finish the existing task. Do not reset the contract, weaken requirements, or rewrite supplied tests. If behavior needs repair, use Mia and obtain a fresh Einstein review after the last change. Spark must inspect current source and execute verification. Preserve nocturne-demo and return a working clickable preview link with honest verification. No publication, purchases, payment services or native print dialogs.'
+    : repairHistory
     ? `Continue the SAME unfinished repair task after its previous incomplete attempt. This is normal Continue, not a new task. Preserve its task identity, all saved work and existing contract versions. The original completed predecessor remains historical evidence and must not be rewritten. Do not recreate or replace the supplied test fixtures.\n\n${findings}\n\n${repairInstructions}\n\nUse the existing current contract as the authoritative complete scope; do not reset it or remove any later strengthening. Continue until every requirement has passing executed evidence. Return the working preview link with exact verification.`
     : newRepair
     ? `Start a NEW repair task in this existing Spark/Mia conversation. The preceding task was marked completed but independent real-browser tests rejected the deliverable. Do not reopen, mutate, or relabel that historical completed task or its frozen contract. Preserve nocturne-demo.\n\n${findings}\n\nRepair the complete original feature scope below through Mia. After the last implementation change, have Einstein read the final current relay-test/index.html and inspect actual behavior before returning a read-only review; an earlier review is stale. Have Spark execute the supplied checks on current bytes. Use set_task_contract with this exact JSON before actions; preserve all acceptance requirements and checks. The existing relay-test/package.json test script and relay-acceptance.cjs entry are explicitly supplied by the user/tester. Ordinary verify_task automatically selects the pinned project check named ${projectCheck}; its real Chrome suite covers all eighteen scenarios. Do not add an arbitrary command acceptance check. This test launches isolated real Chrome with network blocked and no native print dialog, writes evidence outside the editable workspace, and must exit 0 with all scenarios passing. The manifest, entry and host tester are immutable: do not edit, replace, copy, suppress, or special-case them. Source substrings or successful page load are not substitutes. If a test fails, repair actual behavior and rerun verification. Native setup fill supports text inputs/textarea only; preserve real number inputs and let the existing project test exercise their typing and invalid values. No publication, purchases, external services or native print dialogs.\n\n${JSON.stringify(requiredContract)}\n\nDo not claim completion until every supplied behavior has passing executed evidence. Return a clickable preview link and honest exact verification.`
     : `Continue the SAME unfinished task and its full original feature checklist and acceptance contract. Do not replace or narrow that contract. Previous attempts left the implementation incomplete.\n\n${findings}\n\nThis is evidence and feedback on the existing requested scope, not a new task or a replacement checklist. The work remains incomplete. Have Mia implement and repair the actual current files, have Einstein review the implemented behavior, and have Spark inspect changed source and execute concrete interactive checks. Continue through ALL features of the ORIGINAL checklist until complete. Preserve nocturne-demo. Return a clickable preview and honest executed verification. No publication, payment service, purchases or native print dialogs.`;
-  proof.feedbackEvidence = currentFeedback || { historicalOnly: true, path: 'tests/.tmp/independent-coffee-1793692135241/proof.json' };
+  proof.feedbackEvidence = declarationRecovery ? { sourceRunId, kind: 'actual directory declaration regression' } : currentFeedback || { historicalOnly: true, path: 'tests/.tmp/independent-coffee-1793692135241/proof.json' };
   proof.prompt = prompt;
   const first = await resume(sourceRunId, prompt, exerciseStop); let final = first;
   if (first.stopPerformed) {
@@ -395,6 +406,12 @@ try {
   proof.finalRunId = final.runId; proof.taskCompleted = final.status === 'completed';
   assert.equal(final.status, 'completed', final.error);
   assert.equal(final.verificationPassed, true, 'The original immutable contract passes after the actual repair');
+  if (declarationRecovery) {
+    const events = query("SELECT payload FROM task_events WHERE task_id=? AND type='artifact_directory_declaration_corrected'", activeTaskId).map(row => JSON.parse(row.payload));
+    proof.directoryCorrectionEvents = events;
+    assert.ok(events.some(event => event.path.replaceAll('\\', '/') === 'relay-test/images' && event.files.length > 0 && event.acceptanceUnchanged && event.requiresVerification));
+    assert.equal(hashValue(query('SELECT * FROM runs WHERE id=?', sourceRunId)[0]), sourceRecordHash, 'Historical failed attempt remains unchanged');
+  }
   if (repairMode) assertRepairParticipants(final.runId, (await api(`/api/runs/${final.runId}/receipt`)).receipt);
   const activity = await api(`/api/runs/${final.runId}/activity`); proof.finalActivity = activity.activity;
   assert.equal(activity.phase, 'done'); assert.equal(activity.running, false);
@@ -405,7 +422,7 @@ try {
   assert.equal(hash(originalProject), originalProjectHash, 'Original nocturne-demo is unchanged');
   assert.deepEqual(proof.errors, []);
   proof.stopRestartVerified = Boolean(first.stopPerformed && proof.progressSurvivedRestart);
-  if (!repairMode) assert.ok(proof.stopRestartVerified, 'Task completed, but new-build Stop/restart coverage was not exercised; this validation remains incomplete');
+  if (!repairMode && !declarationRecovery) assert.ok(proof.stopRestartVerified, 'Task completed, but new-build Stop/restart coverage was not exercised; this validation remains incomplete');
   // A new repair that finishes before the Stop opportunity is still a valid
   // repair. Report Stop as unexercised; existing separate same-task restart
   // proofs supply that coverage. Never delay useful completion to pad duration.

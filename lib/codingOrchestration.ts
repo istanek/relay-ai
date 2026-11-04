@@ -210,8 +210,13 @@ export function codingReviewState(runId: string, requireVerification = false): C
   catch { return gap("blocked", "A resulting artifact path is outside the workspace or unavailable. Inspect the actual files before review."); }
   if (!paths.length) return gap("blocked", "No resulting artifact paths are recorded. Inspect and record the actual resulting files; worker prose alone is insufficient.");
   let current;
-  try { current = artifactManifest(paths, parent.workspace); } catch { return gap("blocked", "A resulting artifact is missing or unreadable. Inspect the actual files and report or repair the failure."); }
-  const inspectedRows = listMessages(parent.conversation_id).filter(row => row.run_id === runId && row.state === "done" && row.created >= child.ended!);
+  try { current = artifactManifest(paths, parent.workspace); } catch (error) { return gap("blocked", `A resulting artifact is missing or unreadable: ${error instanceof Error ? error.message : String(error)}. Inspect the actual files and report or repair the failure.`); }
+  // Review belongs to an artifact version, not to the latest worker timestamp.
+  // A later worker changing one source file must not invalidate already-reviewed
+  // images/other source at the same hash. Pre-implementation reads still do not
+  // satisfy the first handback, and all evidence below is matched to current bytes.
+  const firstHandback = children[0].ended ?? child.ended;
+  const inspectedRows = listMessages(parent.conversation_id).filter(row => row.run_id === runId && row.state === "done" && row.created >= firstHandback!);
   const reads = inspectedRows.filter(row => row.name === "read_file");
   const canonical = (path: string) => { const value = realpathSync(resolveInside(path, parent.workspace)); return process.platform === "win32" ? value.toLowerCase() : value; };
   const imagePath = (path: string) => [".png", ".jpg", ".jpeg", ".gif", ".webp"].includes(extname(path).toLowerCase());

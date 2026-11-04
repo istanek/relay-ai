@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { relative, resolve } from "node:path";
-import { db, getRun } from "./db";
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { db, getRun, saveVerification } from "./db";
 import { taskContext } from "./taskCoordinator";
+import { appendTaskEvent, taskTransaction } from "./taskSchema";
+import { assertRunMayAct } from "./runLifecycle";
 import { resolveInside } from "./workspace";
 
 export type RegisteredArtifact = { runId: string; path: string; producer: string; sha256: string | null; bytes: number | null; temporary?: boolean };
@@ -51,11 +53,73 @@ export function declaredArtifactPaths(values: unknown, root: string): string[] {
     if (typeof value !== "string" || !value.trim() || value.length > 512 || /[\x00-\x1f]/.test(value)) throw new Error("An output must be a relative workspace file path.");
     const path = relative(resolve(root), resolveInside(value, root)).replaceAll("\\", "/");
     if (!path || path === ".") throw new Error("Declare an output file, not the workspace directory.");
+    if (existsSync(resolveInside(path, root)) && statSync(resolveInside(path, root)).isDirectory())
+      throw new Error(`Output ${path} is a directory. List its individual output files instead; no file declaration was saved.`);
     return path;
   }))];
 }
 function boundRoot(runId: string, root: string) {
   if (resolve(getRun(runId)?.workspace ?? "") !== resolve(root)) throw new Error("Artifact registration requires its run's workspace.");
+}
+
+/** Repair an old non-file declaration through explicit output files, before the
+ * source-review gate reads the registry. Never retire a missing/previously hashed
+ * file, scan the whole workspace, or grant completion. Old records stay in the
+ * task event; every current file under the named folder must be supplied. */
+export function reconcileDirectoryDeclarations(runId: string | undefined, root: string, paths: string[]): string[] {
+  if (!runId) return [];
+  assertRunMayAct(db(), runId);
+  boundRoot(runId, root);
+  const task = taskContext(runId);
+  if (!task || task.parentRunId) return [];
+  const handle = store();
+  const rows = handle.prepare(`SELECT a.* FROM run_artifacts a JOIN runs r ON r.id=a.run_id
+    JOIN task_attempts t ON t.run_id=a.run_id WHERE t.task_id=? AND r.workspace=?`).all(task.taskId, getRun(runId)!.workspace) as
+    { run_id: string; path: string; producer: string; sha256: string | null; bytes: number | null; recorded: number }[];
+  const keys = new Set(paths.map(artifactPathKey)), corrections: { path: string; files: string[]; records: typeof rows }[] = [];
+  for (const key of new Set(rows.map(row => artifactPathKey(row.path)))) {
+    const records = rows.filter(row => artifactPathKey(row.path) === key), path = records[0].path;
+    if (records.some(row => row.sha256 !== null || row.bytes !== null || !["run_command", "mcp_call", "declared_output"].includes(row.producer))) continue;
+    const full = resolveInside(path, root);
+    if (!existsSync(full) || !lstatSync(full).isDirectory()) continue;
+    const files: string[] = []; let visited = 0;
+    const walk = (folder: string, depth: number) => {
+      if (depth > 8) throw new Error(`Directory output ${path} exceeds the bounded declaration scan.`);
+      // Stop before accepting an unbounded directory as a replacement file list.
+      const entries = readdirSync(folder, { withFileTypes: true });
+      visited += entries.length;
+      if (entries.length > 32 || visited > 256) throw new Error(`Directory output ${path} exceeds the bounded entry count; it cannot be corrected with this file list.`);
+      for (const entry of entries) {
+        const child = join(folder, entry.name), rel = relative(resolve(root), child).replaceAll("\\", "/");
+        if (entry.isSymbolicLink()) throw new Error(`Directory output ${path} contains a link; inspect and declare actual workspace files.`);
+        resolveInside(rel, root);
+        if (entry.isDirectory()) walk(child, depth + 1);
+        else if (entry.isFile()) {
+          files.push(rel);
+          if (files.length > 32 || !keys.has(artifactPathKey(rel))) throw new Error(`Replace directory output ${path} with all its individual files, including ${rel}. Existing declarations were retained.`);
+        } else throw new Error(`Directory output ${path} contains a non-file entry.`);
+      }
+    };
+    walk(full, 0);
+    if (!files.length) throw new Error(`Directory output ${path} is empty; no delivered file can replace it.`);
+    corrections.push({ path, files, records });
+  }
+  if (!corrections.length) return [];
+  // Validate every supplied replacement before any registry mutation.
+  for (const path of paths) {
+    const info = statSync(resolveInside(path, root));
+    if (!info.isFile() || info.size > 64 * 1024 * 1024) throw new Error(`Replacement output ${path} must be a readable file of at most 64 MiB.`);
+    readFileSync(resolveInside(path, root));
+  }
+  taskTransaction(handle, () => {
+    recordRunArtifacts(runId, root, paths, "declared_output");
+    for (const correction of corrections) {
+      for (const row of correction.records) handle.prepare("DELETE FROM run_artifacts WHERE run_id=? AND path=? AND sha256 IS NULL AND bytes IS NULL").run(row.run_id, row.path);
+      appendTaskEvent(handle, task.taskId, runId, "artifact_directory_declaration_corrected", { ...correction, acceptanceUnchanged: true, requiresVerification: true });
+    }
+    saveVerification(getRun(runId)!.conversation_id, null);
+  });
+  return corrections.map(item => item.path);
 }
 /** Admission records expected outputs even if a command later fails or creates no file. */
 export function declareRunArtifacts(runId: string | undefined, root: string, paths: string[], producer: string) {
