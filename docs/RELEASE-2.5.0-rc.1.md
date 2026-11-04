@@ -39,14 +39,24 @@ admission, and makes the displayed team state follow the recorded work.
   previews, images, downloadable documents and source files.
 - Spectre remains diagnostic: it observes activity and missing progress. It is
   not yet an independent supervisor able to restart a frozen backend.
+- Image evidence tolerates settling Windows timestamps only after another
+  identical, stable read. Changed bytes and replaced files remain rejected.
+- Updated Next.js, MCP, image-processing and validation dependencies, including
+  their affected transitive packages. The production dependency audit reports
+  no known vulnerabilities at the release preparation checkpoint.
 
 ## Testing and known limits
 
-The underlying candidate passed 3,175 regression tests (four skipped), 30 native
-browser scenarios and real three-bot tasks on both local Qwen and a hybrid team.
+Validation includes full regression suites, 30 native browser scenarios and real
+three-bot tasks on both local Qwen and a hybrid team.
 Both model configurations delivered the same correct file and passed seven
 independent browser scenarios. These small trials do not establish general
 accuracy gains from specialization or multi-hour reliability.
+
+The previously unfinished coffee-site task also completed through normal
+Continue with its original requirements retained; all 27 registered checks
+passed. Ten separate Chrome scenarios checked its delivered page. Detailed
+checkpoint results and limitations are recorded in the evidence document below.
 
 Windows x64 has native runtime coverage. The Windows ARM64 package is cross-built;
 architecture/payload checks do not replace a native ARM64 run. This release does

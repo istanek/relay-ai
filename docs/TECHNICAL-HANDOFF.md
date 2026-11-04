@@ -25,6 +25,23 @@ and bot-settings migration on a disposable profile, without an OS installation.
 
 ### RC validation follow-up (still in progress)
 
+- `5bbf474` passed the full local suite: 3,186 passes, zero failures, five skips.
+  TypeScript/check-JS and lint passed (55 existing lint warnings). Native Linux
+  passed everything except a disk-capacity assumption in model-fit.test; that
+  fixture now exercises an oversized context against a small GPU with a small
+  download. macOS ARM and Intel jobs both failed to acquire runner capacity.
+- Release dependency audit triggered updates to Next 16.4.5, MCP SDK 1.32.2,
+  sharp 0.35.5, zod 4.6.7 and compatible transitives. Production audit: zero
+  known vulnerabilities; the full development tree still has 27 findings.
+  Fresh npm ci and both typechecks/lint pass. Full post-update testing exposed
+  settling Windows image timestamps and one transient atomic-rename denial.
+  The image reader now requires identical bytes on a bounded stable reread;
+  screenshot attachments additionally match the saved content hash. Twenty
+  repetitions of the failing screenshot case passed, as did the 77 related
+  tests. A final full run is in progress (`release-rc-stable-full.log`).
+- Independent real Chrome checks of the delivered coffee page passed all ten
+  scenarios: `tests/.tmp/rc-basic-browser-1793805805904/proof.json`.
+
 - The same unfinished task finally completed through normal Continue on v55:
   `tests/.tmp/live-task-resume-1793805115726/proof.json`, run `mw2994mrerxisb`.
   Current verification passed; the rendered Team footer reached Done. The saved

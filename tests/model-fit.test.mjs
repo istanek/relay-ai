@@ -87,11 +87,17 @@ test("preflight counts all shards and suggests smaller complete variants without
   assert.equal(f.requests.filter(r => r.url.includes("/resolve/")).length, 1); assert.equal(f.requests.at(-1).range, "bytes=0-524287");
 });
 test("download guard prevents runtime/weight writes until an unsuitable model is explicitly acknowledged", async () => {
-  const f = await fixture([{ path: "large.gguf", bytes: 24 * GiB }]);
+  // Fail the GPU fit through the 4 GiB context cache, not a 24 GiB disk demand:
+  // hosted Linux runners may have less disk space than that, independently of
+  // the memory-risk acknowledgement this test exercises.
+  const f = await fixture([{ path: "large.gguf", bytes: 24 * 1024 ** 2 }]);
+  globalThis.sparkHardwareProbe = { at: Date.now(), value: Promise.resolve(hardware({
+    gpus: [{ name: "Small fixture GPU", total: GiB, free: GiB, unified: false }],
+  })) };
   const request = acknowledgeRisk => new Request("http://localhost/api/model-library", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "download", repo: "fixture/large", revision: f.revision, format: "gguf", file: "large.gguf", runtime: "llama", autoSetup: false, acknowledgeRisk }) });
   assert.equal((await POST(request(false))).status, 409); assert.equal(listDownloads().length, 0); assert.ok(f.requests.every(r => !r.url.includes("/resolve/")));
   assert.equal((await POST(request("true"))).status, 409);
-  const accepted = await POST(request(true)); assert.equal(accepted.status, 200); assert.equal(listDownloads().length, 1);
+  const accepted = await POST(request(true)); assert.equal(accepted.status, 200, await accepted.text()); assert.equal(listDownloads().length, 1);
   await stopModelDownloads();
 });
 test("unreadable headers remain uncertain, invalid selections do not probe model weights, and cross-origin actions fail", async () => {

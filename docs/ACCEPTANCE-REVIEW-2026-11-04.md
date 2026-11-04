@@ -1,5 +1,34 @@
 # Acceptance checks, final review and self-test recovery — 4 November 2026
 
+## Latest live recovery checkpoint
+
+The same unfinished task completed on v55 through normal Continue: run
+`mw2994mrerxisb`, proof `tests/.tmp/live-task-resume-1793805115726/proof.json`.
+All 27 registered checks passed and the rendered Team footer reached Done.
+The original contract (version 1), reference HTML and previous failure records
+remained intact. This tests recovery, not the planned Stop/restart workload or
+multi-hour endurance.
+
+Two declaration mistakes caused the intervening failures: a directory treated
+as an output file and an unchanged reference treated as a delivered artifact.
+Repairs require explicit contained files or pre-action unchanged input hashes,
+retain old declarations in audit events, and do not delete acceptance checks.
+Current-hash reviews survive later workers that do not change those files.
+
+Independent installed-Chrome validation passed ten actual interaction scenarios
+against the delivered page: image decoding, mixed totals, quantity controls,
+reload persistence, removal/empty state, checkout feedback, roast filters, theme
+persistence and narrow layouts. Evidence:
+`tests/.tmp/rc-basic-browser-1793805805904/proof.json`.
+Delivered SHA-256: `fef772d74354608296820fb78ccc1299ed1875106ad279ca0b32b4252368bf72`.
+
+Before the dependency update, candidate `5bbf474` passed 3,186 local tests with
+five skips and no failures. Updated dependencies pass typechecks and lint;
+their production audit has zero known advisories. A Windows timestamp race
+found during retesting was reproduced and repaired without accepting changed
+bytes. Twenty repetitions of the failing real-file screenshot case passed.
+Final package and platform results are recorded separately as they complete.
+
 ## Why this work was needed
 
 The supplied AFTER HOURS export completed, but its checks did not establish all
@@ -59,7 +88,7 @@ The v52 candidate clarifies that protocol and permits one setup selector repair
 without changing action order, inputs, assertion, expected result or user goals.
 It still requires current owner verification and a fresh independent review;
 it cannot turn a worker's assertion of correctness into passed evidence. The
-initial targeted checks passed (70 tests); the real task is being rerun. This
+  initial targeted checks passed (70 tests). Subsequent live results are below. This
 failure means earlier successful short tasks alone do not qualify this candidate
 as a validated long-task release. The long-task Stop/restart phase had not started.
 

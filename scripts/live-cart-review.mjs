@@ -13,6 +13,8 @@ import { browserJsonApi } from './browser-json-api.mjs';
 
 assert.equal(process.env.RELAY_LIVE_CART_REVIEW,'1','Opt in to the already authorized live model services');
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..'), stage=resolve(process.argv[2]);
+const buildDirectory=process.env.SPARK_BUILD_DIR || '.next-consolidation';
+assert.match(buildDirectory,/^\.next-[\w-]+$/,'Use one build directory inside the supplied stage');
 const mode=process.argv[3]; assert.ok(['hybrid','all-local'].includes(mode));
 const original=JSON.parse(readFileSync(process.argv[4],'utf8'));
 const sourceFile=join(original.receipt.workspace,'after-hours-demo/index.html');
@@ -28,7 +30,7 @@ else assert.ok(existsSync(join(profile,'spark-chat.db'))&&existsSync(join(worksp
 const installed=join(process.env.APPDATA,'spark-chat'), credentials=['config.env','config.secrets.json','Local State'];
 const before=Object.fromEntries(credentials.map(name=>[name,existsSync(join(installed,name))?hash(readFileSync(join(installed,name))):null]));
 const proof={mode,actualElectron:true,actualModels:true,providerMocks:false,seededRunStates:false,
-  sourceHash,prior,inputHash:hash(readFileSync(join(workspace,'index.html'))),buildId:readFileSync(join(stage,'.next-consolidation/BUILD_ID'),'utf8').trim(),passed:false,pageErrors:[]};
+  sourceHash,prior,inputHash:hash(readFileSync(join(workspace,'index.html'))),buildId:readFileSync(join(stage,buildDirectory,'BUILD_ID'),'utf8').trim(),passed:false,pageErrors:[]};
 const query=(sql,...args)=>{const db=new DatabaseSync(join(profile,'spark-chat.db'),{readOnly:true});try{return db.prepare(sql).all(...args);}finally{db.close();}};
 const wait=ms=>new Promise(done=>setTimeout(done,ms));
 let app,page,activeRun,resources;
@@ -49,7 +51,7 @@ try {
   }finally{sourceDb.close();}
   const env={...process.env}; delete env.ELECTRON_RUN_AS_NODE; delete env.NODE_OPTIONS;
   for(const key of Object.keys(env)) if(/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|OBSIDIAN_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(key)) delete env[key];
-  Object.assign(env,{NODE_ENV:'production',SPARK_BUILD_DIR:'.next-consolidation',SPARK_CHAT_PROFILE:profile,SPARK_CHAT_DB:join(profile,'spark-chat.db'),
+  Object.assign(env,{NODE_ENV:'production',SPARK_BUILD_DIR:buildDirectory,SPARK_CHAT_PROFILE:profile,SPARK_CHAT_DB:join(profile,'spark-chat.db'),
     SPARK_CHAT_CONFIG_FILE:join(profile,'config.env'),SPARK_AGENT_HOME:join(profile,'agent'),SPARK_LOG_DIR:join(profile,'logs'),AGENT_WORKSPACE:workspace,
     AGENT_AUTO_LEARN:'false',OLLAMA_LAN_DISCOVERY:'false',SPARK_MCP_HIDDEN:'*',SPARK_MCP_SERVERS:'',OBSIDIAN_VAULT:'',REDUCER_ENDPOINT:'',REDUCER_MODEL:'',
     X_SEARCH_ENDPOINT:'',IMAGE_GENERATOR_ENDPOINT:'',LLAMA_MODEL_DIRS:join(output,'no-models')});

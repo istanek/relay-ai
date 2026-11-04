@@ -807,7 +807,9 @@ async function screenshot(bridge: BrowserBridge, context: ToolContext, state: Ru
     ...(anything(found) ? bufferFields(found, caps) : {}) }));
   remember(state, reply, root);
   // A repeated identical picture is the same file and the same result: the progress guard sees no new evidence.
-  const images = pixels ? [(await readImageEvidence(file.path, root, context.signal)).attachment] : undefined;
+  const evidence = pixels ? await readImageEvidence(file.path, root, context.signal) : undefined;
+  if (evidence && evidence.metadata.sha256 !== file.sha256) throw new Error("The screenshot changed before its pixels could be attached. Capture it again.");
+  const images = evidence ? [evidence.attachment] : undefined;
   return { result, detail, ...(images ? { images } : {}) };
 }
 

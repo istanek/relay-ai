@@ -29,9 +29,13 @@ async function connected(t, options = {}) {
   return { bridge, port, pairing, joined, headers, rpc: (route, data = {}, extra = {}) => call(port, route, data, { ...headers, ...extra }) };
 }
 async function finish(fixture, promise, op, value) {
-  const poll = await fixture.rpc('/poll'); assert.equal(poll.value.command.op, op);
-  await fixture.rpc('/result', { id: poll.value.command.id, ok: true, value });
-  return { value: await promise, command: poll.value.command };
+  // Observe rejection immediately, even when CI delays the HTTP round trip.
+  const [result, command] = await Promise.all([promise, (async () => {
+    const poll = await fixture.rpc('/poll'); assert.equal(poll.value.command.op, op);
+    await fixture.rpc('/result', { id: poll.value.command.id, ok: true, value });
+    return poll.value.command;
+  })()]);
+  return { value: result, command };
 }
 function credential(token) {
   const key = createHash('sha256').update(origin).update('\0').update(Buffer.from(token, 'base64url')).digest();
@@ -510,7 +514,9 @@ test('a queued read cancellation does not interrupt a separately authorized inpu
 });
 
 test('capture and inspection timeout keep the session and consume only their own late read results', async t => {
-  const f = await connected(t, { commandTimeoutMs: 50 });
+  // Exercise real expiration, but leave successful follow-up reads enough time
+  // for two HTTP round trips on a contended two-core Windows runner.
+  const f = await connected(t, { commandTimeoutMs: 1000 });
   for (const op of ['capture', 'inspect']) {
     const reading = op === 'capture' ? f.bridge.capture() : f.bridge.inspect(f.bridge.target().id);
     const rejected = assert.rejects(reading, { code: 'chrome_read_unavailable', reason: 'read_timeout' });

@@ -58,17 +58,27 @@ export async function readImageEvidence(path: string, workspace: string, signal?
     const info = await file.stat(), current = await stat(resolveInside(target, workspace));
     if (!info.isFile() || info.dev !== current.dev || info.ino !== current.ino) throw new Error("Image changed while being opened. Try reading it again.");
     if (!info.size || info.size > MAX_IMAGE_EVIDENCE_BYTES) throw new Error("Image evidence must be nonempty and at most 24 MiB.");
-    // Read at most the checked size plus one byte; a growing file cannot bypass the cap.
-    const bounded = Buffer.alloc(info.size + 1); let length = 0;
-    while (length < bounded.length) {
-      signal?.throwIfAborted();
-      const result = await file.read(bounded, length, bounded.length - length, length);
-      if (!result.bytesRead) break;
-      length += result.bytesRead;
+    let stamp = info.mtimeMs, previous: Buffer | undefined;
+    // Windows can settle a just-written file's timestamp backwards while its
+    // bytes stay unchanged. Re-read at most twice, requiring identical bytes
+    // AND a stable timestamp; actual content/identity changes still fail.
+    for (let attempt = 0; ; attempt++) {
+      // Read at most the checked size plus one byte; growth cannot bypass the cap.
+      const bounded = Buffer.alloc(info.size + 1); let length = 0;
+      while (length < bounded.length) {
+        signal?.throwIfAborted();
+        const result = await file.read(bounded, length, bounded.length - length, length);
+        if (!result.bytesRead) break;
+        length += result.bytesRead;
+      }
+      const after = await file.stat(), named = await stat(resolveInside(target, workspace));
+      bytes = bounded.subarray(0, length);
+      if (length !== info.size || after.size !== info.size || named.dev !== info.dev || named.ino !== info.ino
+        || (previous && !previous.equals(bytes))) throw new Error("Image changed while being read. Try again.");
+      if (after.mtimeMs === stamp) break;
+      if (attempt === 2) throw new Error("Image changed while being read. Try again.");
+      previous = bytes; stamp = after.mtimeMs;
     }
-    const after = await file.stat(); resolveInside(target, workspace);
-    if (length !== info.size || after.size !== info.size || after.mtimeMs !== info.mtimeMs) throw new Error("Image changed while being read. Try again.");
-    bytes = bounded.subarray(0, length);
   } finally { await file.close(); }
   return prepare(bytes, basename(target), mime, displayPath(target, workspace).replaceAll("\\", "/"), signal);
 }

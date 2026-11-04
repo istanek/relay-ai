@@ -23,7 +23,7 @@ jobs:
   verify:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       # Cold PowerShell/.NET startup competes for the Windows runner's two CPUs.
       SPARK_TEST_CONCURRENCY: ${{ startsWith(matrix.os, 'windows-') && '2' || '4' }}

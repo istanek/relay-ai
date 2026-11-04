@@ -1,6 +1,8 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, symlinkSync, truncateSync } from "node:fs";
+import { mkdirSync, writeFileSync, symlinkSync, truncateSync, utimesSync } from "node:fs";
+import { open } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import sharp from "sharp";
 import { tempWorkspace } from "./helpers.mjs";
@@ -50,4 +52,34 @@ test("image evidence rejects pixel bombs, malformed image attachments and cancel
   for (const data of ["https://example.com/image.png", "data:image/svg+xml;base64,PHN2Zy8+", "data:image/png;base64,abc"]) await assert.rejects(attachmentImageEvidence({ ...attachment, data }), /local|base64/);
   writeFileSync(join(root, "input.png"), png); const controller = new AbortController(); controller.abort(new Error("Fixture cancellation"));
   await assert.rejects(readImageEvidence("input.png", root, controller.signal), /Fixture cancellation/);
+});
+
+test("a settling file timestamp is re-read, but changed bytes and persistent changes are rejected", async t => {
+  const root = workspace(), target = join(root, "settling.png"), png = await image();
+  writeFileSync(target, png);
+  const probe = await open(target, "r"), prototype = Object.getPrototypeOf(probe);
+  await probe.close();
+  const original = prototype.read;
+  let mode = "timestamp", reads = 0;
+  t.mock.method(prototype, "read", async function (...args) {
+    const result = await original.apply(this, args);
+    reads++;
+    if (reads === 1 && mode === "content") {
+      const different = Buffer.from(png); different[50] ^= 1;
+      writeFileSync(target, different);
+    }
+    if (reads === 1 || mode === "continuous") {
+      const changed = new Date(Date.now() + reads * 1000);
+      utimesSync(target, changed, changed);
+    }
+    return result;
+  });
+  const result = await readImageEvidence("settling.png", root);
+  assert.equal(result.metadata.sha256, createHash("sha256").update(png).digest("hex"));
+  assert.equal(reads, 4, "two complete reads including EOF, not an ignored timestamp check");
+  for (mode of ["content", "continuous"]) {
+    writeFileSync(target, png); reads = 0;
+    await assert.rejects(readImageEvidence("settling.png", root), /changed while being read/);
+    assert.ok(reads <= 6, "at most three bounded reads; no indefinite retry");
+  }
 });
