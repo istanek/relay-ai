@@ -16,10 +16,16 @@ export function browserAssertion(check: AcceptanceCheck): BrowserAssertion {
 }
 
 export function validateBrowserChecks(checks: readonly AcceptanceCheck[]) {
-  for (const check of checks) {
-    if (check.kind === "browser") browserAssertion(check);
-    else if ([check.assertion, check.selector, check.minCount, check.animated, check.steps].some(value => value !== undefined)) throw new Error("Browser assertion fields require kind: browser.");
+  const errors: string[] = [];
+  for (const [index, check] of checks.entries()) {
+    try {
+      if (check.kind === "browser") browserAssertion(check);
+      else if ([check.assertion, check.selector, check.minCount, check.animated, check.steps].some(value => value !== undefined)) throw new Error("Browser assertion fields require kind: browser.");
+    } catch (error) {
+      errors.push(`Check ${index} (${check.description}, ${check.target}): ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
+  if (errors.length) throw new Error(errors.join("\n"));
 }
 
 export const htmlVerifier = () => (globalThis as typeof globalThis & { __sparkChatVerifyHtml?: HtmlVerifier }).__sparkChatVerifyHtml;

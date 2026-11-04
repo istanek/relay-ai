@@ -163,7 +163,7 @@ export const tools: ToolDefinition[] = [
     checks: { type: "array", maxItems: 64, items: { type: "object", properties: {
       kind: { type: "string", enum: ["command", "file_exists", "file_contains", "source_url", "browser"] }, target: { ...str("Command/relative file/exact fetched URL; browser: workspace HTML."), maxLength: 2000 },
       description: { type: "string", minLength: 1, maxLength: 160 },
-      assertion: { type: "string", enum: ["visible", "in_view", "hidden", "text_contains", "text_equals", "focused", "no_horizontal_overflow", "value", "images_loaded", "webgl_rendered"], description: "Required for browser behavior checks. Choose explicitly: text_equals compares selector text with expected; focused checks focus; no_horizontal_overflow checks layout. Steps/expected without assertion only load the page." },
+      assertion: { type: "string", enum: ["visible", "in_view", "hidden", "text_contains", "text_equals", "focused", "no_horizontal_overflow", "value", "images_loaded", "webgl_rendered"] },
       selector: { type: "string", minLength: 1, maxLength: 300 },
       // llama.cpp grammars order optional keys. Keep the value after its predicate/target:
       // after emitting assertion or selector, the model cannot return to an earlier expected.

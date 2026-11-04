@@ -36,6 +36,13 @@ and bot-settings migration on a disposable profile, without an OS installation.
   name is 163 characters. Probe extraction now uses a short temporary directory,
   retaining the mandatory full byte comparison and build-local proof. Actual
   decoder verification and fresh packaging are still required.
+- Follow-up on `7bde0de`: the actual Qwen coordinator supplied explicit browser
+  assertions and delegated to Mia, whose one-line repair passed 12 checks.
+  Final reviewer/completion checks are still in progress. Local regression found
+  the verbose schema reduced answer headroom for the fixed 16k long-request
+  fixture; instructions are now concise and detailed repair advice stays in the
+  error response. Browser validation reports all failing check names together.
+  The 32 focused contract/browser/head-memory tests pass with unchanged limits.
 - Final post-dependency/post-image suite completed: 3,186 pass, zero failures,
   six skips, 3,192 total (`tests/.tmp/release-rc-stable-full.log`). Both typechecks
   and lint pass (55 existing warnings). Candidate `4724101` is on GitHub;

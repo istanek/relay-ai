@@ -148,6 +148,16 @@ test('missing browser assertions report the field to repair and never save or in
   await assert.rejects(executeTool('set_task_contract', input, context), /missing the "assertion" field.*text_equals/);
   assert.equal(getAgentState(conversation.id).contract, null);
   assert.equal(input.requirements[0].checks[0].assertion, undefined, 'Rejected input is not rewritten');
+  const incomplete = [
+    { ...check, assertion: 'no_horizontal_overflow', selector: undefined, expected: undefined, description: 'Mobile layout' },
+    { ...check, assertion: 'text_equals', expected: undefined },
+  ].map(value => Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined)));
+  await assert.rejects(executeTool('set_task_contract', { ...input, requirements: [{ ...row, checks: incomplete }] }, context), error => {
+    assert.match(error.message, /Check 0 \(Mobile layout, index.html\).*CSS selector/);
+    assert.match(error.message, /Check 1 \(One item totals \$18.00, index.html\).*requires an explicit expected string/);
+    return true;
+  });
+  assert.equal(getAgentState(conversation.id).contract, null, 'All declaration errors are returned together without partial saving');
   await executeTool('set_task_contract', { ...input, requirements: [{ ...row, checks: [{ ...check, assertion: 'text_equals' }] }] }, context);
   const saved = getAgentState(conversation.id).contract;
   assert.deepEqual(saved.acceptance, [row.requirement]);
