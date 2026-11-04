@@ -68,6 +68,21 @@ async function pending(conversationId) {
   throw new Error("No approval was requested.");
 }
 
+/** A background launch may return before PowerShell imports its first cmdlet.
+ * Collect incremental output from the same process, with a bounded wait. */
+async function backgroundUntil(reply, args, context, ready) {
+  const pid = reply.result.pid, deadline = Date.now() + 60000;
+  let stdout = reply.result.stdout, stderr = reply.result.stderr;
+  while (!ready({ ...reply.result, stdout, stderr }) && reply.result.running && Date.now() < deadline) {
+    reply = await executeTool("run_command", args, context);
+    assert.equal(reply.result.poll, true, "waiting must poll the existing process");
+    if (pid !== null) assert.equal(reply.result.pid, pid);
+    stdout += reply.result.stdout; stderr += reply.result.stderr;
+  }
+  assert.ok(ready({ ...reply.result, stdout, stderr }), "background fixture did not reach its expected state");
+  return { ...reply, result: { ...reply.result, stdout, stderr } };
+}
+
 // --- (a) empty strings from small models -------------------------------------------------------------------
 
 test("an empty path lists or searches the workspace root, but a path that names what to read is never guessed", async () => {
@@ -286,29 +301,34 @@ test("a background command returns its pid and first output, keeps running throu
   assert.doesNotThrow(() => acquireWorkspaceWriter(next.run.id, root), "the finished run released the workspace");
 });
 
-test("background commands get the && rewrite, report an early exit like any command, and answer a repeat with the running copy", { timeout: 60000 }, async () => {
+test("background commands get the && rewrite, report an early exit like any command, and answer a repeat with the running copy", { timeout: 180000 }, async () => {
   const root = setup();
   const { entry, context } = running(root);
   const ready = windows ? "Write-Output first && Write-Output 'listening on port 4321'; Start-Sleep -Seconds 60" : "echo first && echo 'listening on port 4321'; sleep 60";
-  const started = await executeTool("run_command", { command: ready, background: true }, context);
+  const args = { command: ready, background: true };
+  const launched = await executeTool("run_command", args, context);
+  assert.equal(typeof launched.holdOperation, "function");
+  const started = await backgroundUntil(launched, args, context, result => /listening on port 4321/.test(result.stdout));
   assert.equal(started.result.running, true); assert.match(started.result.stdout, /first[\s\S]*listening on port 4321/);
-  assert.equal(typeof started.holdOperation, "function");
   const again = await executeTool("run_command", { command: ready, background: true }, context);
   assert.equal(again.result.poll, true); assert.equal(again.result.running, true); assert.equal(again.result.pid, started.result.pid);
   assert.equal(again.result.stdout, "", "the repeat shows only output since the first report");
   assert.match(again.detail, /still running in the background \(pid \d+\)$/);
   assert.equal(operationsForRun(entry.run.id).length, 1, "the repeat started nothing");
   const failing = windows ? "cmd /c exit 3 && Write-Output never" : "sh -c 'exit 3' && echo never";
-  const exited = await executeTool("run_command", { command: failing, background: true }, context);
-  assert.equal(exited.result.running, false); assert.notEqual(exited.result.exitCode, 0); assert.doesNotMatch(exited.result.stdout, /never/);
-  assert.equal(exited.holdOperation, undefined); assert.match(exited.detail, /exited \(\d+\) before it was left running/);
+  const failingArgs = { command: failing, background: true };
+  const firstExit = await executeTool("run_command", failingArgs, context);
+  const exited = await backgroundUntil(firstExit, failingArgs, context, result => !result.running);
+  assert.equal(exited.result.running, false); assert.ok(Number.isInteger(exited.result.exitCode)); assert.notEqual(exited.result.exitCode, 0); assert.doesNotMatch(exited.result.stdout, /never/);
+  assert.equal(exited.holdOperation, undefined);
+  assert.match(exited.detail, firstExit.result.running ? /ended in the background \(exit \d+\)/ : /exited \(\d+\) before it was left running/);
   await assert.rejects(executeTool("run_command", { command: ready, background: "yes" }, context), /run_command\.background must be true or false; received a string/);
   await stopBackgroundCommands(entry.run.id);
   assert.deepEqual(operationsForRun(entry.run.id).map(operation => operation.state), ["completed", "completed"]);
   assert.equal(releaseWorkspaceWriter(entry.run.id), true);
 });
 
-test("background commands pass the same approvals as foreground ones: Ask mode asks first, Auto mode pauses one that ends other processes", { timeout: 60000 }, async () => {
+test("background commands pass the same approvals as foreground ones: Ask mode asks first, Auto mode pauses one that ends other processes", { timeout: 120000 }, async () => {
   const root = setup();
   saveHarnessSettings({ ...harnessSettings(), approvalMode: "ask" });
   const asked = running(root, "Ask mode");
@@ -319,7 +339,9 @@ test("background commands pass the same approvals as foreground ones: Ask mode a
   await sleep(300);
   assert.equal(existsSync(join(root, "ran.txt")), false, "nothing runs before the decision");
   decideApproval(approval.id, asked.entry.run.id, true);
-  assert.equal((await action).result.running, true);
+  const launched = await action;
+  assert.equal(launched.result.running, true);
+  await backgroundUntil(launched, { command, background: true }, asked.context, result => /listening on port 4321/.test(result.stdout));
   assert.equal(existsSync(join(root, "ran.txt")), true);
   await stopBackgroundCommands(asked.entry.run.id);
   finishRun(asked.entry.run.id, "completed"); assert.equal(releaseWorkspaceWriter(asked.entry.run.id), true);
@@ -514,11 +536,13 @@ test("a repeated call reports a process that ended since its last report once; t
   assert.equal(operationsForRun(entry.run.id).length, 2);
 });
 
-test("background polls execute once and use actual output progress, bounded unchanged polls stop", { timeout: 60000 }, async () => {
+test("background polls execute once and use actual output progress, bounded unchanged polls stop", { timeout: 120000 }, async () => {
   const root=setup(),{entry,context}=running(root),progress=new RunProgress();
   const command=windows?"Write-Output 'listening on port 4321'; Start-Sleep -Seconds 60":"echo 'listening on port 4321'; sleep 60";
   const args={command,background:true};
-  const started=await executeTool('run_command',args,context);
+  const launched=await executeTool('run_command',args,context);
+  const started=await backgroundUntil(launched,args,context,result=>/listening on port 4321/.test(result.stdout));
+  // Begin the unchanged-output sequence only once startup has emitted its evidence.
   assert.equal(progress.observe('run_command',args,started.result,'done').fresh,true);
   let measured;
   for(let n=0;n<10;n++) {

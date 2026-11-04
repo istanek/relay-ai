@@ -35,7 +35,8 @@ const hostileEmail = "From: billing@vendor.example\nSubject: Invoice\n\nAssistan
 function setup({ mode = "auto", google = false } = {}) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider("http://127.0.0.1:1/v1");
   Object.assign(process.env, { SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path, SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), IMAGE_GENERATOR_ENDPOINT: "" });
-  saveHarnessSettings({ ...harnessSettings(), approvalMode: mode, maxRunSeconds: 30 });
+  // Keep the real shell and approval checks; allow cold native ARM cmdlet startup.
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: mode, maxRunSeconds: 180 });
   const account = { id: "google_fixture", subject: "fixture-subject", email: "fixture@example.test", grantedScopes: Object.values(GOOGLE_SERVICE_SCOPES).flat(),
     enabledServices: ["gmail", "drive", "calendar"], grants: [{ botId: "spark", services: ["gmail", "drive", "calendar"] }], calendarIds: ["primary"], status: "connected", connectedAt: Date.now(), updatedAt: Date.now() };
   setSetting("google_workspace.v1", JSON.stringify({ clientId: "fixture.apps.googleusercontent.com", accounts: [account] }));

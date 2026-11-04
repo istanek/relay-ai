@@ -6,6 +6,10 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createWindowCatalog } from '../electron/window-catalog.js';
 
+// These subprocesses check compilation/protocol semantics, not UI response time.
+// Native ARM CI takes longer to import cmdlets and compile the P/Invoke fixture.
+const nativeFixtureTimeoutMs = 60000;
+
 const browser = { hwnd: '101', pid: 42, started: '900', name: 'Page', application: 'chrome', minimized: false };
 const notepad = { hwnd: '102', pid: 43, started: '901', name: 'Untitled', application: 'Notepad', minimized: true };
 function runner(handler) {
@@ -80,7 +84,7 @@ test('cancelling native metadata or restore terminates only its helper and canno
 test('Windows window metadata interop compiles without enumerating, restoring or capturing desktop windows', { skip: process.platform !== 'win32' }, () => {
   const source = readFileSync(new URL('../electron/window-catalog.ps1', import.meta.url), 'utf8');
   const declaration = source.slice(source.indexOf("Add-Type -TypeDefinition @'"), source.indexOf("'@") + 2);
-  const result = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', declaration + "\n[RelayWindowCatalog].GetMethods().Length"], { windowsHide: true, encoding: 'utf8', timeout: 15000 });
+  const result = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', declaration + "\n[RelayWindowCatalog].GetMethods().Length"], { windowsHide: true, encoding: 'utf8', timeout: nativeFixtureTimeoutMs });
   assert.equal(result.status, 0, result.stderr || String(result.error)); assert.ok(Number(result.stdout.trim()) > 0);
 });
 
@@ -115,7 +119,7 @@ test('restore tolerates an already-visible window only after rechecking its save
     "Add-Type -TypeDefinition 'public static class RelayWindowCatalog { public static bool ShowWindowAsync(System.IntPtr h,int command) { throw new System.Exception(\"Native restore must not run\"); } }'",
     "function Read-WindowMetadata([IntPtr]$handle) { return @{hwnd='102';pid=43;started='901';application='Notepad';minimized=$false} }",
   ].join('\n');
-  const run = prefix => spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', fixture + '\n' + prefix + '\n' + restore], { windowsHide: true, encoding: 'utf8', timeout: 15000 });
+  const run = prefix => spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', fixture + '\n' + prefix + '\n' + restore], { windowsHide: true, encoding: 'utf8', timeout: nativeFixtureTimeoutMs });
   const alreadyVisible = run('');
   assert.equal(alreadyVisible.status, 0, alreadyVisible.stderr || String(alreadyVisible.error));
   assert.deepEqual(JSON.parse(alreadyVisible.stdout.trim()), { alreadyVisible: true, restored: false });
@@ -330,7 +334,7 @@ test('native availability checks identity and minimized state with mock Win32 on
     "$script:AppName='chrome'; [RelayWindowCatalog]::Exists=$false; $results+=Read-WindowAvailability $expected",
     'ConvertTo-Json -InputObject $results -Compress',
   ].join('\n');
-  const result = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', fixture], { windowsHide: true, encoding: 'utf8', timeout: 15000 });
+  const result = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', fixture], { windowsHide: true, encoding: 'utf8', timeout: nativeFixtureTimeoutMs });
   assert.equal(result.status, 0, result.stderr || String(result.error));
   const statuses = JSON.parse(result.stdout.trim());
   assert.deepEqual(statuses.slice(0, 3), [{ available: true }, { available: false, reason: 'minimized' }, { available: false, reason: 'unavailable' }]);
@@ -365,7 +369,7 @@ function Get-Process { param($Id,$ErrorAction); return @{StartTime=[DateTime]::n
       ...(loseIdentity ? [{ action: 'availability', id: '3' }] : []),
     ];
     return spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
-      windowsHide: true, encoding: 'utf8', timeout: 15000, input: requests.map(value => JSON.stringify(value)).join('\n') + '\n',
+      windowsHide: true, encoding: 'utf8', timeout: nativeFixtureTimeoutMs, input: requests.map(value => JSON.stringify(value)).join('\n') + '\n',
     });
   };
   const healthy = run(false);

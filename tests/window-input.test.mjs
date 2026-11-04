@@ -6,6 +6,9 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createWindowInput } from '../electron/window-input.js';
 
+// Compile/protocol fixtures keep every assertion; cold native ARM cmdlets need time.
+const nativeFixtureTimeoutMs = 60000;
+
 test('native bridge keeps text out of shell code and terminates on revocation', async () => {
   let payload, options, command, killed=false;
   const launch=(_exe,args,opts)=>{
@@ -91,7 +94,7 @@ test('revoking a pending focus return stops its helper and cannot restore a repl
 test('Windows native interop compiles with the correct architecture-dependent INPUT layout; no input sent', {skip:process.platform!=='win32'}, () => {
   const source=readFileSync(new URL('../electron/window-input.ps1',import.meta.url),'utf8');
   const declaration=source.slice(source.indexOf("Add-Type -TypeDefinition @'"),source.indexOf("'@")+2);
-  const result=spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',declaration+"\n[Runtime.InteropServices.Marshal]::SizeOf([type][RelayWindowInput+INPUT])"],{windowsHide:true,encoding:'utf8',timeout:15000});
+  const result=spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',declaration+"\n[Runtime.InteropServices.Marshal]::SizeOf([type][RelayWindowInput+INPUT])"],{windowsHide:true,encoding:'utf8',timeout:nativeFixtureTimeoutMs});
   assert.equal(result.status,0,result.stderr || String(result.error));assert.equal(Number(result.stdout.trim()),process.arch==='ia32'?28:40);
 });
 
@@ -195,7 +198,7 @@ ${body}
 }
 ConvertTo-Json -InputObject $cases -Compress -Depth 8
 `;
-  const result = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', harness], { windowsHide: true, encoding: 'utf8', timeout: 20000, maxBuffer: 1024 * 1024 });
+  const result = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', harness], { windowsHide: true, encoding: 'utf8', timeout: nativeFixtureTimeoutMs, maxBuffer: 1024 * 1024 });
   assert.equal(result.status, 0, result.stderr || String(result.error));
   const cases = JSON.parse(result.stdout.trim());
   assert.equal(cases[0].response.pid, 42);
@@ -290,7 +293,7 @@ foreach($point in @(@(-3840,-2160),@(3839,2159),@(0,0),@(-1,-1))) {
 }
 @{cases=$cases;edges=$edges} | ConvertTo-Json -Compress -Depth 12
 `;
-  const result = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', harness], { windowsHide: true, encoding: 'utf8', timeout: 20000, maxBuffer: 1024 * 1024 });
+  const result = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', harness], { windowsHide: true, encoding: 'utf8', timeout: nativeFixtureTimeoutMs, maxBuffer: 1024 * 1024 });
   assert.equal(result.status, 0, result.stderr || String(result.error));
   const { cases, edges } = JSON.parse(result.stdout.trim());
   for (const scenario of [0, 2]) {
@@ -378,7 +381,7 @@ ${body}
 }
 ConvertTo-Json -InputObject $cases -Compress -Depth 8
 `;
-  const result = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', harness], { windowsHide: true, encoding: 'utf8', timeout: 20000, maxBuffer: 1024 * 1024 });
+  const result = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', harness], { windowsHide: true, encoding: 'utf8', timeout: nativeFixtureTimeoutMs, maxBuffer: 1024 * 1024 });
   assert.equal(result.status, 0, result.stderr || String(result.error));
   const cases = JSON.parse(result.stdout.trim());
   assert.deepEqual(cases[0].response, { restored: true }); assert.equal(cases[0].foreground, '456');

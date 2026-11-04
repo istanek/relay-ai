@@ -19,7 +19,8 @@ afterEach(async () => {
 function setup() {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider("http://127.0.0.1:1/v1");
   Object.assign(process.env, { SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path, SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), IMAGE_GENERATOR_ENDPOINT: "" });
-  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto", maxRunSeconds: 30 });
+  // Approval semantics, not a deadline test: cold ARM cmdlets may take >30s.
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto", maxRunSeconds: 180 });
   const conv = createConversation("Auto mode"), entry = beginRun(conv.id, temp.path, "test", "test-model");
   cleanups.push(() => { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); entry.dispose(); });
   return { root: temp.path, entry, conv, context: { conversationId: conv.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal } };

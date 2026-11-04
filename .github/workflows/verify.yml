@@ -16,7 +16,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: verify-harness-${{ github.head_ref || github.ref }}-${{ inputs.platform || 'all' }}
+  # Manual release comparisons retain the previous commit's remaining evidence.
+  # Push/PR verification still replaces an obsolete run on the same branch.
+  group: verify-harness-${{ github.head_ref || github.ref }}-${{ inputs.platform || 'all' }}-${{ github.event_name == 'workflow_dispatch' && github.sha || 'latest' }}
   cancel-in-progress: true
 
 jobs:
