@@ -65,7 +65,7 @@ test("impossible Boolean contract is refused before freezing, while corrected an
   cleanups.push(() => { if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "failed"); entry.dispose(); });
   const context = { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path };
   const contract = { objective: "Remove old neon colors", scope: ["index.html"], acceptance: ["Old palette absent"], constraints: [], decisions: [], risks: [],
-    checks: [{ ...check(nullablePipeline), expected: "False" }] };
+    checks: [{ ...check(nullablePipeline), expected: "False" }], coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [0] }] };
   await assert.rejects(executeTool("set_task_contract", contract, context), /NullableSelectStringBoolean.*not saved/);
   assert.equal(getAgentState(conversation.id).contract, null); assert.equal(taskContext(entry.run.id).actionsStarted, false);
   assert.equal(taskContext(entry.run.id).contractVersion, 0);
@@ -75,7 +75,8 @@ test("impossible Boolean contract is refused before freezing, while corrected an
   markTaskAction(entry.run.id);
   await assert.rejects(executeTool("set_task_contract", contract, context), /frozen/);
   assert.equal(getAgentState(conversation.id).contract.checks[0].target, corrected.checks[0].target);
-  const legacy = createConversation("Legacy nullable check"); saveContract(legacy.id, { ...contract, runId: "old-run", proposedBy: "agent" });
+  const { coverageVersion: _version, coverage: _coverage, ...legacyContract } = contract;
+  const legacy = createConversation("Legacy nullable check"); saveContract(legacy.id, { ...legacyContract, runId: "old-run", proposedBy: "agent" });
   const saved = structuredClone(getAgentState(legacy.id).contract), verification = await verifyTask(legacy.id, temp.path);
   assert.equal(verification.passed, false); assert.equal(verification.results[0].evidence.invalidAcceptanceCommand.code, "NullableSelectStringBoolean");
   assert.deepEqual(getAgentState(legacy.id).contract, saved, "Never rewrite the original frozen criterion or pretend it passed.");
@@ -141,7 +142,8 @@ test("an empty command expected value means exit-code-only; nonempty stdout requ
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const conversation = createConversation("Optional stdout fixture");
   const context = { conversationId: conversation.id, workspace: temp.path };
-  const contract = { objective: "Check exit status", scope: [], acceptance: [], constraints: [], decisions: [], risks: [], checks: [{ ...check("exit 0"), expected: "" }] };
+  const contract = { objective: "Check exit status", scope: [], acceptance: ["The command exits successfully"], constraints: [], decisions: [], risks: [], checks: [{ ...check("exit 0"), expected: "" }],
+    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "behavior", checkIndexes: [0] }] };
   await executeTool("set_task_contract", contract, context);
   assert.equal(Object.hasOwn(getAgentState(conversation.id).contract.checks[0], "expected"), false);
   assert.equal((await verifyTask(conversation.id, temp.path)).passed, true);
@@ -173,7 +175,8 @@ test("invalid contract command is rejected before persistence, and corrected syn
   cleanups.push(() => { if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "failed"); entry.dispose(); });
   const context = { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path };
   const contract = { objective: "Create an offline page", scope: ["vydaje.html"], constraints: [], acceptance: ["No external scripts"], decisions: [], risks: [],
-    checks: [{ kind: "file_exists", target: "vydaje.html", description: "The future page exists" }, { ...check(malformed), expected: "0" }] };
+    checks: [{ kind: "file_exists", target: "vydaje.html", description: "The future page exists" }, { ...check(malformed), expected: "0" }],
+    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [1] }] };
   await assert.rejects(executeTool("set_task_contract", contract, context), /Invalid acceptance command.*check 2.*not saved/);
   assert.equal(getAgentState(conversation.id).contract, null);
   assert.equal(taskContext(entry.run.id).contractVersion, 0);
@@ -199,7 +202,8 @@ test("preflight rejects unknown bare commands, including prose, before freezing 
   const entry = beginRun(conversation.id, temp.path, "test", "test-model");
   cleanups.push(() => { if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "failed"); entry.dispose(); });
   const contract = { objective: "Create an offline page", scope: ["ukoly.html"], constraints: [], acceptance: ["Browser interactions work"], decisions: [], risks: [],
-    checks: [{ kind: "file_exists", target: "ukoly.html", description: "Future output" }, check("browser-based manual verification steps")] };
+    checks: [{ kind: "file_exists", target: "ukoly.html", description: "Future output" }, check("browser-based manual verification steps")],
+    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "behavior", checkIndexes: [1] }] };
   const context = { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path };
   await assert.rejects(executeTool("set_task_contract", contract, context), /check 2.*CommandNotFound.*not saved/);
   assert.equal(getAgentState(conversation.id).contract, null);

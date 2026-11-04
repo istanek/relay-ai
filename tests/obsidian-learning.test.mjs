@@ -38,6 +38,22 @@ test("Code review snapshots escape code fences; images are copied to linked Asse
   assert.deepEqual(readFileSync(join(vault, image.files.find(file => file.startsWith("Agents/Unassigned/Assets/")))), png); assert.match(readFileSync(join(vault, image.path), "utf8"), /!\[Exported image\]/);
 });
 
+test("Obsidian report preserves missing requirement evidence even when every executed check passed", () => {
+  const { vault, root } = setup(), { run } = completed(root);
+  const receipt = { objective: "Coffee checkout", changes: [], sources: [], verification: {
+    passed: false, checksPassed: true, results: [{ check: { description: "Page exists" }, passed: true, detail: "File found" }],
+    acceptanceCoverage: { version: 1, complete: false, requirements: [
+      { acceptanceIndex: 0, requirement: "Checkout confirms an order", status: "unverified", checkIndexes: [], detail: "No coverage declared." },
+    ], errors: ["Acceptance 0 has no check coverage."] },
+  } };
+  db().prepare("UPDATE runs SET receipt=? WHERE id=?").run(JSON.stringify(receipt), run.id);
+  const note = readFileSync(join(vault, exportObsidian({ kind: "report", runId: run.id }).path), "utf8");
+  assert.match(note, /Passed: Page exists/);
+  assert.match(note, /0\/1 requirements have passing linked checks\. Requirement coverage is incomplete/);
+  assert.match(note, /Unverified: Checkout confirms an order/);
+  assert.match(note, /Acceptance 0 has no check coverage/);
+});
+
 test("Obsidian rejects traversal, changed roots, secret files, escaped destination junctions and CSRF", async () => {
   const { vault, root, base } = setup(); writeFileSync(join(root, "doc.md"), "# Test"); writeFileSync(join(root, ".env"), "private");
   assert.throws(() => exportObsidian({ kind: "file", file: "../outside.txt", root })); assert.throws(() => exportObsidian({ kind: "file", file: ".env", root })); assert.throws(() => exportObsidian({ kind: "file", file: "doc.md", root: base }));

@@ -78,7 +78,7 @@ test("the speed report groups medians per model, labels workers and scheduled ru
   useProvider("http://127.0.0.1:1/v1", { LLM_TEST_KEY: KEY, LLM_TEST_CONTEXT_TOKENS: "131072" });
   const chat = createConversation("Chat").id, workerChat = createConversation("Worker").id, taskChat = createConversation("Task").id;
   const first = seedRun(chat, 1000, { runSpeed: speed({ decodeTps: 40, ttftMs: 800, cacheHitPct: 80, modelMs: 9000 }) });
-  seedRun(chat, 2000, { runSpeed: speed({ decodeTps: 50, ttftMs: 1000, cacheHitPct: 60, modelMs: 5000 }) });
+  seedRun(chat, 2000, { runSpeed: speed({ decodeTps: 50, ttftMs: 1000, cacheHitPct: 60, modelMs: 5000, queueMs: 4500, queueRequests: 2 }) });
   seedRun(chat, 3000, { model: "qwen-local" }); // recorded before speed telemetry
   // A cloud model: no cache or prefill figures, a garbage value, and a provider string carrying the key.
   seedRun(chat, 4000, { model: "glm-cloud", endpoint: "Ollama Cloud", stats: { contextLimit: 65536 },
@@ -102,6 +102,8 @@ test("the speed report groups medians per model, labels workers and scheduled ru
   assert.equal(cloud.contextLimit, 262144, "window facts come from the model's latest run"); assert.equal(cloud.contextSource, "setting");
   assert.deepEqual(report.recent.map(run => [run.runId, run.kind]), [["run-6000", "scheduled"], ["run-5000", "worker"], ["run-4000", "chat"], ["run-2000", "chat"], ["run-1000", "chat"]]);
   const glm = report.recent[2];
+  assert.equal(report.recent[3].queueMs, 4500); assert.equal(report.recent[3].queueRequests, 2);
+  assert.equal(glm.queueMs, null, "older records have no measured queue time");
   assert.equal(glm.cacheHitPct, null); assert.equal(glm.ttftMs, null); assert.equal(glm.contextLimit, 65536); assert.equal(glm.decodeTps, 90);
   assert.equal(glm.status, "completed"); assert.equal(glm.rounds, 3); assert.equal(glm.ms, 10000); assert.equal(glm.toolsMs, 1000); assert.equal(typeof glm.ended, "number");
 });

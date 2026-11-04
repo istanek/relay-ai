@@ -1,7 +1,5 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
@@ -14,10 +12,13 @@ import { isSecretMarker } from "./secretStore";
 import { credentialFragments, openSealed, sealCredentials, sealedIds } from "./secretValues";
 import { builtInMcpServers, EVERY_BUILT_IN_HIDDEN, hiddenBuiltInMcpServers, isBuiltInMcpServer } from "./mcpBuiltIn";
 import { savePictures, type McpPicture } from "./mcpImages";
+import { assertOperationMayCommit, operationEffects, operationId, operationLocalWriteStarted, operationRunId, withOperationEffects, type OperationEffects } from "./operationEffects";
+import { ContainedMcpTransport } from "./containedMcpTransport";
+import { attachOperationResource, recordOperationDispatch } from "./toolOperations";
 
 export type McpServerConfig = { id: string; name: string; enabled: boolean; transport: "stdio" | "http" | "sse"; url: string; command: string; args: string[]; cwd: string; env: Record<string, string>; token: string; sourceUrl?: string; requiredEnv?: string[]; publicEnv?: string[]; authentication?: "none" | "bearer" | "oauth" };
 /** stale: made with a sign-in that has since been replaced, kept only while an agent runs (startMcpSignIn). */
-type Session = { client: Client; fingerprint: string; toolCount: number; stale?: boolean };
+type Session = { client: Client; fingerprint: string; toolCount: number; stale?: boolean; transport?: ContainedMcpTransport };
 const shared = globalThis as typeof globalThis & { sparkMcpSessions?: Map<string, Session>; sparkMcpConnecting?: Map<string, Promise<Session>>; sparkMcpOpening?: Map<string, Client>; sparkMcpErrors?: Map<string, string>; sparkMcpGenerations?: Map<string, number>; sparkMcpControllers?: Map<string, AbortController>; sparkMcpShownKey?: Buffer };
 const sessions = () => shared.sparkMcpSessions ??= new Map();
 const connecting = () => shared.sparkMcpConnecting ??= new Map();
@@ -25,23 +26,6 @@ const errors = () => shared.sparkMcpErrors ??= new Map();
 const generations = () => shared.sparkMcpGenerations ??= new Map();
 const opening = () => shared.sparkMcpOpening ??= new Map();
 const controllers = () => shared.sparkMcpControllers ??= new Map();
-
-// The SDK starts close() without awaiting it after failed initialization. Share
-// one close promise so cancellation really waits for child processes to exit.
-class ManagedStdioTransport extends StdioClientTransport {
-  private closing?: Promise<void>;
-  override close(): Promise<void> {
-    return this.closing ??= (async () => {
-      const pid = this.pid;
-      if (pid && process.platform === "win32") await new Promise<void>(resolve => {
-        // npx/uvx may have spawned a server child; stop that whole owned tree.
-        const killer = spawn("taskkill", ["/pid", String(pid), "/t", "/f"], { windowsHide: true, stdio: "ignore" });
-        killer.once("error", () => resolve()); killer.once("close", () => resolve());
-      });
-      await super.close();
-    })();
-  }
-}
 
 /** Only what has been configured: what a save writes back, without the built-ins it never stored. */
 function storedMcpServers(): McpServerConfig[] {
@@ -113,6 +97,8 @@ export function mcpRequirements(configured: McpServerConfig) {
 export function publicMcpServers() {
   return mcpServers().map(usable).map(({ token, env, ...server }) => {
     const requirements = mcpRequirements({ ...server, token, env }), authorization = mcpOAuthAuthorization(server.id), { url, args } = shown(server);
+    const owned = [...sessions()].filter(([key]) => key === server.id || key.startsWith(`${server.id}::`)).map(([, session]) => session);
+    const isConnecting = [...connecting().keys()].some(key => key === server.id || key.startsWith(`${server.id}::`));
     return { ...server, url, args, tokenConfigured: Boolean(token), envNames: Object.keys(env),
     // Addresses and other plain settings, so Settings can show and edit them. saveMcpServer keeps credential-shaped
     // names out of this list, and every other environment value stays where it is.
@@ -121,8 +107,8 @@ export function publicMcpServers() {
     // Whether a sign-in is saved and how the latest one went; never a token.
     // A sign-in that completed earlier says nothing once its tokens were refused and forgotten.
     oauthSignedIn: server.authentication === "oauth" && !requirements.oauth, authorization: authorization?.status === "connected" && requirements.oauth ? null : authorization,
-    status: requirements.oauth ? "needs_oauth" : requirements.missing.length ? "needs_credentials" : sessions().has(server.id) ? "connected" : connecting().has(server.id) ? "connecting" : errors().has(server.id) ? "error" : "disconnected",
-    error: errors().get(server.id) || "", tools: sessions().get(server.id)?.toolCount ?? 0 };
+    status: requirements.oauth ? "needs_oauth" : requirements.missing.length ? "needs_credentials" : owned.length ? "connected" : isConnecting ? "connecting" : errors().has(server.id) ? "error" : "disconnected",
+    error: errors().get(server.id) || "", tools: Math.max(0, ...owned.map(session => session.toolCount)) };
   });
 }
 function text(value: unknown, name: string, max = 2048) { if (typeof value !== "string" || value.length > max || value.includes("\0")) throw new Error(`Invalid ${name}.`); return value.trim(); }
@@ -192,6 +178,7 @@ export async function saveMcpServer(value: Record<string, unknown>, createOnly =
   // A built-in that is edited becomes a stored server of its own; the merge then leaves it alone.
   const stored = storedMcpServers();
   const next = stored.some(item => item.id === id) ? stored.map(item => item.id === id ? server : item) : [...stored, server];
+  assertOperationMayCommit();
   saveConfigValues({ SPARK_MCP_SERVERS: Buffer.from(JSON.stringify(next)).toString("base64") });
   await disconnectMcp(id); errors().delete(id);
   // A sign-in belongs to the address and method it was made for: tokens are never sent to an edited URL.
@@ -229,32 +216,38 @@ export async function signOutMcpServer(id: string) {
   return signOutMcp(id, server.url);
 }
 export async function disconnectMcp(id?: string) {
-  for (const key of id ? [id] : new Set([...sessions().keys(), ...connecting().keys()])) generations().set(key, (generations().get(key) || 0) + 1);
-  for (const [key, controller] of controllers()) if (!id || id === key) { controllers().delete(key); controller.abort(new DOMException("MCP connection stopped.", "AbortError")); }
-  for (const [key, client] of opening()) if (!id || id === key) { opening().delete(key); await client.close().catch(() => {}); }
-  const entries = [...sessions()].filter(([key]) => !id || id === key);
-  for (const [key, session] of entries) { sessions().delete(key); await session.client.close().catch(() => {}); }
+  const keys = new Set([...sessions().keys(), ...connecting().keys(), ...opening().keys(), ...(id ? [id] : [])]);
+  for (const key of keys) if (!id || id === key || key.startsWith(`${id}::`)) await disconnectKey(key);
+}
+async function disconnectKey(key: string) {
+  generations().set(key, (generations().get(key) || 0) + 1);
+  const controller = controllers().get(key); controllers().delete(key); controller?.abort(new DOMException("MCP connection stopped.", "AbortError"));
+  const client = opening().get(key); opening().delete(key); if (client) await client.close().catch(() => {});
+  const session = sessions().get(key); sessions().delete(key); if (session) await session.client.close().catch(() => {});
 }
 async function connection(id: string, signal?: AbortSignal): Promise<Session> {
   signal?.throwIfAborted();
   const configured = mcpServers().find(item => item.id === id && item.enabled);
   if (!configured) throw new Error("This MCP server is disabled or no longer configured.");
   const server = usable(configured);
+  const owner = server.transport === "stdio" ? operationRunId() : undefined;
+  const key = owner ? `${id}::${owner}` : id;
   const requirements = mcpRequirements(server);
   if (requirements.oauth) throw new Error(`${server.name} needs you to sign in: Settings → Accounts and MCP → MCP servers → ${server.name} → Sign in. Do not send credentials in chat.`);
   if (requirements.missing.length) throw new Error(`Add ${requirements.missing.join(", ")} in Settings → Accounts and MCP → MCP servers → ${server.name}. Do not send credentials in chat.`);
   const fingerprint = createHash("sha256").update(JSON.stringify(server)).digest("hex");
-  const current = sessions().get(id); if (current?.fingerprint === fingerprint && (!current.stale || hasRunningRun())) return current;
-  const pending = connecting().get(id); if (pending) return pending;
+  const current = sessions().get(key); if (current?.fingerprint === fingerprint && (!current.stale || hasRunningRun())) return current;
+  const pending = connecting().get(key); if (pending) return pending;
   const promise = (async () => {
-    await disconnectMcp(id);
-    const generation = generations().get(id);
-    const controller = new AbortController(); controllers().set(id, controller);
+    await disconnectKey(key);
+    const generation = generations().get(key);
+    const controller = new AbortController(); controllers().set(key, controller);
     const setupSignal = combinedSignal(signal ? AbortSignal.any([signal, controller.signal]) : controller.signal, 300000);
     const client = new Client({ name: "Relay AI", version: "0.1.0" }), stderr: string[] = [];
-    opening().set(id, client);
+    opening().set(key, client);
     client.onerror = () => { /* Report through the active request, never log secret-bearing protocol messages. */ };
-    client.onclose = () => { if (sessions().get(id)?.client === client) sessions().delete(id); };
+    client.onclose = () => { if (sessions().get(key)?.client === client) sessions().delete(key); };
+    let local: ContainedMcpTransport | undefined;
     try {
       const launch = server.transport === "stdio" ? await prepareMcpLaunch(server, setupSignal) : null;
       setupSignal.throwIfAborted();
@@ -264,35 +257,40 @@ async function connection(id: string, signal?: AbortSignal): Promise<Session> {
       // A signed-in server gets its tokens from the provider, which refreshes them on a 401 and never starts a sign-in.
       const oauth = usesOAuth(server) ? { authProvider: mcpOAuthProvider(server.id, server.url) } : {};
       const secureFetch: typeof fetch = usesOAuth(server) ? mcpOAuthFetch(server.id, server.url) : (url, init) => fetch(url, { ...init, redirect: "error" });
-      const transport = server.transport === "stdio" ? new ManagedStdioTransport({
-        command: launch!.command, args: launch!.args,
-        ...(server.cwd ? { cwd: server.cwd } : {}), env: launch!.env, stderr: "pipe", maxBufferSize: 4 * 1024 * 1024,
-      }) : server.transport === "sse" ? new SSEClientTransport(new URL(server.url), { requestInit: { headers: auth, redirect: "error" }, fetch: secureFetch, ...oauth })
+      const transport = server.transport === "stdio" ? (local = new ContainedMcpTransport(launch!, server.cwd || process.cwd(), owner)) : server.transport === "sse" ? new SSEClientTransport(new URL(server.url), { requestInit: { headers: auth, redirect: "error" }, fetch: secureFetch, ...oauth })
         : new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: auth, redirect: "error" }, fetch: secureFetch, ...oauth, reconnectionOptions: { maxRetries: 0, maxReconnectionDelay: 1000, initialReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 } });
       // A local server that dies on startup says why on stderr and nothing at all over the protocol, where the client
       // reports only "Connection closed". Keep the last lines so the error can carry them.
-      if (transport instanceof StdioClientTransport) transport.stderr?.on("data", chunk => {
+      if (transport instanceof ContainedMcpTransport) transport.stderr.on("data", chunk => {
         stderr.push(String(chunk));
         while (stderr.length > 40) stderr.shift();
       });
       await client.connect(transport, { timeout: server.transport === "stdio" ? 120000 : 15000, signal: setupSignal });
-      if (generation !== generations().get(id) || JSON.stringify(mcpServers().find(item => item.id === id && item.enabled)) !== JSON.stringify(configured)) throw new Error("MCP configuration changed while connecting; connect again.");
-      const session = { client, fingerprint, toolCount: 0 }; sessions().set(id, session); errors().delete(id); return session;
+      setupSignal.throwIfAborted();
+      if (generation !== generations().get(key) || JSON.stringify(mcpServers().find(item => item.id === id && item.enabled)) !== JSON.stringify(configured)) throw new Error("MCP configuration changed while connecting; connect again.");
+      const session = { client, fingerprint, toolCount: 0, ...(local ? { transport: local } : {}) }; sessions().set(key, session); errors().delete(id); return session;
     } catch (error) {
       await client.close().catch(() => {});
+      if (local) await local.close().catch(() => {});
       const said = redact(stderr.join("")).split(/[\r\n]+/).map(line => line.trim()).filter(Boolean).slice(-3).join(" · ").slice(0, 400);
       const detail = signInFailure(server, error) ?? (said ? `${safeError(error)} — the server said: ${said}` : safeError(error));
-      errors().set(id, detail); throw new Error(detail);
+      errors().set(id, detail);
+      const evidence = operationEffects(error);
+      throw withOperationEffects(new Error(detail), { dispatch: "not_dispatched", localExecutionSettled: local ? await local.settled : evidence?.localExecutionSettled !== false, localWriteStarted: operationLocalWriteStarted() || evidence?.localWriteStarted === true });
     }
-    finally { if (opening().get(id) === client) opening().delete(id); if (controllers().get(id) === controller) controllers().delete(id); }
+    finally { if (opening().get(key) === client) opening().delete(key); if (controllers().get(key) === controller) controllers().delete(key); }
   })();
-  connecting().set(id, promise);
-  try { return await promise; } finally { connecting().delete(id); }
+  connecting().set(key, promise);
+  try { return await promise; } finally { connecting().delete(key); }
 }
 
 export async function listMcpTools(id: string, signal?: AbortSignal) {
+  let session: Session | undefined;
   try {
-  const session = await connection(id, signal), tools = [];
+  session = await connection(id, signal);
+  const intentId = operationId(), resource = await session.transport?.resourceIdentity();
+  if (intentId && resource) attachOperationResource(intentId, resource);
+  const tools = [];
   signal?.throwIfAborted();
   let cursor: string | undefined; const seen = new Set<string>();
   for (let page = 0; page < 10; page++) {
@@ -303,7 +301,14 @@ export async function listMcpTools(id: string, signal?: AbortSignal) {
   }
   session.toolCount = tools.length;
   return tools;
-  } catch (error) { throw new Error(signInFailure(mcpServers().find(item => item.id === id), error) ?? safeError(error)); }
+  } catch (error) {
+    if (session?.transport) { await session.client.close().catch(() => {}); await session.transport.close().catch(() => {}); }
+    const evidence = operationEffects(error);
+    throw withOperationEffects(new Error(signInFailure(mcpServers().find(item => item.id === id), error) ?? safeError(error)), {
+      dispatch: "not_dispatched", localExecutionSettled: session?.transport ? await session.transport.settled : evidence?.localExecutionSettled !== false,
+      localWriteStarted: operationLocalWriteStarted() || evidence?.localWriteStarted === true,
+    });
+  }
 }
 /**
  * `workspace` is where a picture in the result is saved (lib/mcpImages.ts). Without it - a check, a script - the
@@ -311,14 +316,23 @@ export async function listMcpTools(id: string, signal?: AbortSignal) {
  * can announce them the way a generated image is announced.
  */
 export async function callMcpTool(id: string, tool: string, raw: string, signal?: AbortSignal, workspace?: string) {
+  let dispatch: OperationEffects["dispatch"] = "not_dispatched";
+  let pictures: McpPicture[] = [];
+  let session: Session | undefined;
+  try {
+  signal?.throwIfAborted();
   let args; try { args = JSON.parse(raw); } catch { throw new Error("MCP arguments must be valid JSON."); }
   if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("MCP arguments must be a JSON object.");
-  const session = await connection(id, signal);
+  session = await connection(id, signal);
+  const intentId = operationId(), resource = await session.transport?.resourceIdentity();
+  if (intentId && resource) attachOperationResource(intentId, resource);
   signal?.throwIfAborted();
-  let pictures: McpPicture[] = [];
-  try {
     // No replay/retry of an uncertain external action.
+    if (intentId) recordOperationDispatch(intentId);
+    dispatch = "dispatched_unknown";
     const result = await session.client.callTool({ name: tool, arguments: args }, undefined, { signal: combinedSignal(signal, 120000), timeout: 120000 });
+    dispatch = "succeeded";
+    signal?.throwIfAborted();
     const saved = Array.isArray(result.content) ? await savePictures(result.content, workspace, signal) : { content: [], pictures: [], failures: [] };
     pictures = saved.pictures;
     const output = { ...result, content: saved.content,
@@ -328,7 +342,15 @@ export async function callMcpTool(id: string, tool: string, raw: string, signal?
     const serialized = JSON.stringify(output);
     if (serialized.length > 500000) return { output: { excerpt: serialized.slice(0, 500000), truncated: true, warning: "MCP result exceeded the text limit; narrow the request before relying on omitted details.", ...(result.isError ? { error: "The MCP tool reported an error." } : {}) }, pictures };
     return { output, pictures };
-  } catch (error) { throw new Error(signInFailure(mcpServers().find(item => item.id === id), error) ?? safeError(error)); }
+  } catch (error) {
+    // A returned/aborted adapter cannot perform another local write. The MCP
+    // service may still finish its already dispatched action independently.
+    if (session?.transport) { await session.client.close().catch(() => {}); await session.transport.close().catch(() => {}); }
+    const evidence = operationEffects(error);
+    const failure = signal?.aborted ? signal.reason : new Error(signInFailure(mcpServers().find(item => item.id === id), error) ?? safeError(error));
+    throw withOperationEffects(failure, { dispatch, localExecutionSettled: session?.transport ? await session.transport.settled : evidence?.localExecutionSettled !== false,
+      localWriteStarted: pictures.length > 0 || operationLocalWriteStarted() || evidence?.localWriteStarted === true });
+  }
 }
 
 export function mcpInstructions() {

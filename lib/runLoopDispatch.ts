@@ -1,8 +1,7 @@
 import { addAttachment, addMessage, db, getObservation } from "./db";
-import { archiveIfLarge, withHandle } from "./observations";
+import { archiveIfLarge, splitHandle, withHandle } from "./observations";
 import { STAGE_ICONS, STAGE_LABELS, availableTools, executeTool } from "./tools";
 import { classifyFailure } from "./failures";
-import { isBackgroundPoll } from "./backgroundCommands";
 import { botIdentity, type BotHandoff } from "./botTypes";
 import { SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "./log";
@@ -14,12 +13,12 @@ import { assertReviewRecoveryTool, currentReviewRecovery } from "./reviewRecover
 import { withReviewRecoveryScope } from "./reviewRecoveryScope";
 import { recordRunContext } from "./runContextEvents";
 import { runActivity } from "./runActivity";
-import { INSPECTION_TOOLS, waitDeadline, type LoopVerdict, type RepeatGuard, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
+import { waitDeadline, type LoopVerdict, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
 /**
  * Execution and recording of one tool call inside the agent loop, the
- * progress observation that feeds the stagnation guard, and the exact-argument
- * repetition guard. dispatchToolCall never rethrows: every recorded call gets
+ * progress observation that feeds the single measured stagnation guard.
+ * dispatchToolCall never rethrows: every recorded call gets
  * exactly one result row, including calls refused or cancelled after Stop; the
  * loop's own throwIfAborted after the whole group is what ends the run.
  */
@@ -33,43 +32,28 @@ export function parseArguments(raw: string): Record<string, unknown> {
 }
 
 /** Feed the measured-progress tracker; a recalled archive of this conversation is registered so paging it is not mistaken for new evidence. */
-export function observeProgress(ctx: RunContext, verdict: LoopVerdict, name: string, args: Record<string, unknown>, result: unknown, state: string, id: string): void {
+export function observeProgress(ctx: RunContext, name: string, args: Record<string, unknown>, result: unknown, state: string, id: string): void {
   if (name === "obs_recall" && typeof args.handle === "string") {
     const archived = getObservation(args.handle);
     if (archived?.conversation_id === ctx.conversationId) ctx.progress.registerArchive(archived.handle, archived.tool, archived.content);
   }
-  const measured = ctx.progress.observe(name, args, result, state);
+  let historySource: { tool: string; value: unknown } | undefined;
+  if (name === "history_recall" && state === "done" && typeof args.query === "string") {
+    // Exact recorded receipts only, scoped exactly like history_recall itself.
+    // A newer receipt ID must not disguise the same already-paged check outcome.
+    const row = db().prepare("SELECT name,content FROM messages WHERE conversation_id=? AND lower(id)=? AND role='tool' AND name='verify_task' AND state IN ('done','error')")
+      .get(ctx.conversationId, args.query.toLowerCase()) as { name: string; content: string } | undefined;
+    if (row) try { historySource = { tool: row.name, value: JSON.parse(splitHandle(row.content).content) }; } catch { /* Historical malformed rows retain ordinary query identity. */ }
+  }
+  const measured = ctx.progress.observe(name, args, result, state, historySource);
   runActivity(ctx.runId)?.evidence(measured.fresh, measured.stalled);
   if (measured.warning) ctx.emit({ type: "stage", id: `progress_${id}`, label: "Changing approach after repeated inspection", icon: "list", state: "warning",
     detail: "Repeated calls returned no new evidence. The agent can summarize supported findings, retrieve genuinely missing evidence, make a concrete repair or identify a blocker." });
-  if (measured.stop) verdict.stagnating = true;
 }
 
-/** Repeated inspections need measured ranges/content rather than exact argument equality; only a third identical batch of actions counts as looping.
- * Scrolling likewise repeats the same request while revealing new content. Its
- * observed position/content is checked by RunProgress, including no-op scrolls.
- * Repeating a background command this run still reports on reads its newer output (lib/backgroundCommands.ts): an
- * inspection too, which the measured-progress guard still stops when no new output comes. */
-export function isRepeatedActionLoop(repeat: RepeatGuard, toolCalls: ToolCall[], runId?: string): boolean {
-  const signature = JSON.stringify(toolCalls.map(call => call.function));
-  repeat.repeated = signature === repeat.previousActions ? repeat.repeated + 1 : 1;
-  repeat.previousActions = signature;
-  return repeat.repeated >= 3 && !toolCalls.every(call => INSPECTION_TOOLS.has(call.function.name) || isMeasuredScroll(call) || isPoll(call, runId));
-}
-function isMeasuredScroll(call: ToolCall): boolean {
-  if (call.function.name !== "browser") return false;
-  try { return parseArguments(call.function.arguments).action === "scroll"; }
-  catch { return false; }
-}
-function isPoll(call: ToolCall, runId?: string): boolean {
-  if (call.function.name !== "run_command" || !runId) return false;
-  try {
-    const args = JSON.parse(call.function.arguments || "{}");
-    return args?.background === true && typeof args.command === "string" && isBackgroundPoll(runId, args.command);
-  } catch { return false; }
-}
-
-export type DispatchDeps = { ctx: RunContext; speaker: Speaker; verdict: LoopVerdict; ledger: RunLedger; requestIndex: number; looping: boolean; handoff: (id: string, reason: string) => Promise<BotHandoff> };
+export type DispatchDeps = { ctx: RunContext; speaker: Speaker; verdict: LoopVerdict; ledger: RunLedger; requestIndex: number;
+  label?: string; verificationIntent?: "resume"; handoff: (id: string, reason: string) => Promise<BotHandoff> };
+export type RecordedToolOutcome = { result: Record<string, unknown>; detail: string; state: "done" | "error" | "stopped"; messageId: string };
 
 /** Classify execution, never infer task progress from display wording or a model's claim. */
 export function toolTaskPhase(name: string): RunTaskPhase {
@@ -78,12 +62,12 @@ export function toolTaskPhase(name: string): RunTaskPhase {
   return "work";
 }
 
-export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Promise<void> {
+export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Promise<RecordedToolOutcome> {
   const { ctx, speaker, verdict, ledger } = deps;
   // Captured before executeTool so a handoff row keeps the sender's identity.
   const actingBot = botIdentity(speaker.bot);
   const name = call.function.name;
-  const label = STAGE_LABELS[name] ?? `Running ${name}`;
+  const label = deps.label ?? STAGE_LABELS[name] ?? `Running ${name}`;
   const icon = STAGE_ICONS[name] ?? "search";
   ctx.emit({ type: "stage", id: call.id, label, icon, state: "active", taskPhase: toolTaskPhase(name) });
   let payload: string, detail: string;
@@ -95,9 +79,9 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     if (verdict.stagnating) throw new Error(`${ctx.progress.reason()} No further action was started.`);
     if (ctx.summaryTimeReached()) {
       verdict.finalReason = SUMMARY_TIME_REASON;
+      verdict.closingCause = "limit";
       throw new Error(`${SUMMARY_TIME_REASON} No action was started. Summarize the evidence already available and unfinished work.`);
     }
-    if (deps.looping) throw new Error("Repeated identical tool requests without progress. This action was not repeated.");
     args = parseArguments(call.function.arguments);
     ledger.toolCount += 1;
     assertReviewRecoveryTool(ctx, name, args);
@@ -106,7 +90,7 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
       ? AbortSignal.any([...(ctx.signal ? [ctx.signal] : []), AbortSignal.timeout(Math.max(1, Math.floor(toolRemainingMs - ctx.summaryReserveMs)))])
       : ctx.signal;
     const result = await withReviewRecoveryScope(Boolean(currentReviewRecovery(ctx)), () => executeTool(name, args, { conversationId: ctx.conversationId, workspace: ctx.root, signal: toolSignal, emit: ctx.emit, runId: ctx.runId, bot: speaker.bot, endpoint: speaker.endpoint.id, model: speaker.model, handoff: deps.handoff, modelReasoning: ctx.modelReasoning,
-      progress: progress => ctx.emit({ type: "stage", id: call.id, label, icon, state: "active", detail: progress }), waitUntil: waitDeadline(ctx) }));
+      progress: progress => ctx.emit({ type: "stage", id: call.id, label, icon, state: "active", detail: progress }), waitUntil: waitDeadline(ctx), verificationIntent: deps.verificationIntent, sourcePageBytes: ctx.sourcePageBytes }));
     payload = JSON.stringify(result.result);
     detail = result.detail;
     if (name === "run_command" && browserHintDue(ctx, speaker, args, result.result)) payload = JSON.stringify({ ...result.result as object, hint: BROWSER_COMMAND_HINT });
@@ -129,7 +113,15 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     }
     // Structured fields only: a command line can carry credentials, and the tool row already holds the text.
     if (state !== "done") log("warn", "tool.result", { runId: ctx.runId, tool: name, state, exitCode: outcome?.exitCode ?? null, timedOut: Boolean(outcome?.timedOut), cancelled: Boolean(outcome?.cancelled) });
-    ctx.signal?.throwIfAborted();
+    // A returned cancellation already carries the adapter's settled evidence.
+    // Keep it as stopped; the run's abort still prevents the next action.
+    if (outcome?.cancelled && ctx.signal?.aborted) {
+      const reason = ctx.signal.reason;
+      const cancellationReason = reason instanceof Error ? reason.message : String(reason);
+      payload = JSON.stringify({ ...JSON.parse(payload), cancellationReason });
+      detail += `; ${cancellationReason}`;
+    }
+    if (!outcome?.cancelled) ctx.signal?.throwIfAborted();
     if (state === "done") images = result.images ?? [];
   } catch (error) {
     detail = error instanceof Error ? error.message : String(error);
@@ -164,7 +156,8 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
   }
   for (const image of images) addAttachment(toolMessage.id, image);
   ctx.emit({ type: "stage", id: call.id, label, detail, icon, state, ...(images.length ? { attachments: images } : {}) });
-  observeProgress(ctx, verdict, name, args, JSON.parse(payload), state, call.id);
+  observeProgress(ctx, name, args, JSON.parse(payload), state, call.id);
+  return { result: JSON.parse(payload), detail, state, messageId: toolMessage.id };
 }
 
 /** Runs already pointed from a browser command line to the browser tool, by their progress tracker (one per run). */

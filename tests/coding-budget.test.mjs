@@ -91,6 +91,8 @@ test("a transport retry cannot spend the worker's closing handback or the parent
 });
 
 test("an auxiliary request spent during a worker round triggers closing before another tool-enabled request", async () => {
+  // The HTTP fixture calls itself before replying; model a concurrent service.
+  process.env.LLM_TEST_MAX_CONCURRENT_REQUESTS = "2";
   let f;
   f = await fixture(async (body, response, n) => {
     if (!body.stream) {

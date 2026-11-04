@@ -96,7 +96,8 @@ const targetTurn = (state: ChatViewState, turnId: string) => state.turnRedirects
 const cancelled = (run: { id: string; cancel_requested?: number | null } | undefined) => Boolean(run?.cancel_requested);
 function observedRun(state: ChatViewState, snapshot: ConversationSnapshot) {
   const active = findActiveRun(snapshot.runs), same = Boolean(active && state.runId === active.id);
-  return { panel: active ? observeTaskPanel(state.panel, active.id, true) : state.panel, runId: active?.id ?? null, running: Boolean(active), stopping: Boolean(active && (cancelled(active) || (same && state.stopping))),
+  const latest = active ?? snapshot.runs.at(-1);
+  return { panel: latest ? observeTaskPanel(state.panel, latest.id, Boolean(active)) : state.panel, runId: active?.id ?? null, running: Boolean(active), stopping: Boolean(active && (cancelled(active) || (same && state.stopping))),
     elapsed: active && same ? state.elapsed : 0, transport: "idle" as const };
 }
 const mapTurn = (state: ChatViewState, turnId: string, change: (turn: Turn) => Turn): ChatViewState => {

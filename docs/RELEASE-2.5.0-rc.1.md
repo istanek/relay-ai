@@ -1,0 +1,69 @@
+# Relay AI 2.5.0-rc.1
+
+This Windows release candidate focuses on finishing agent tasks reliably. It
+consolidates task ownership, completion evidence, recovery and local-model
+admission, and makes the displayed team state follow the recorded work.
+
+## Task execution and recovery
+
+- Spark keeps ownership while Mia implements and consultants return findings.
+  Continuations retain the existing task, worker configuration and saved progress.
+- Stop cancels the attempt and its owned work; continuing is an explicit user
+  action. Settled failures no longer leave an unrelated chat permanently blocked.
+- Provider retries, repeated-tool detection and stalled-run recovery share the
+  task lifecycle. Progress means new evidence, not just more reasoning text.
+- Compaction preserves current task requirements, delivered artifacts, review
+  obligations and corrections. Temporary helper files are distinct from required
+  deliverables, so deleting an explicitly temporary helper does not lose delivery.
+
+## Checks that establish the result
+
+- Browser acceptance supports exact rendered text, actual keyboard focus and
+  horizontal overflow. Each scenario performs its own setup in an isolated page.
+- Requested final reviewers inspect the current delivered source; an earlier
+  review does not establish that a later version was reviewed.
+- An owner can correct one failed self-authored browser check with a recorded
+  reason. Goals, other checks and the old version remain; fresh verification and
+  independent review are required. This does not authorize weakening user tests.
+- Local llama.cpp tool schemas now place dependent optional fields in an order
+  which lets Qwen include exact expected values after choosing an assertion.
+
+## Local models, team UI and files
+
+- Loopback inference is queued per backend/process, including aliases, with one
+  active request by default. Delegation does not hold the parent's model slot.
+  Waiting and cancellation are visible in chat and diagnostics. The model
+  server still controls its allocated KV cache; this is not a GPU-wide scheduler.
+- Team cards and stages reflect actual work and review, retain prior assignments
+  and make selected-agent details collapsible. Output links distinguish browser
+  previews, images, downloadable documents and source files.
+- Spectre remains diagnostic: it observes activity and missing progress. It is
+  not yet an independent supervisor able to restart a frozen backend.
+
+## Testing and known limits
+
+The underlying candidate passed 3,175 regression tests (four skipped), 30 native
+browser scenarios and real three-bot tasks on both local Qwen and a hybrid team.
+Both model configurations delivered the same correct file and passed seven
+independent browser scenarios. These small trials do not establish general
+accuracy gains from specialization or multi-hour reliability.
+
+Windows x64 has native runtime coverage. The Windows ARM64 package is cross-built;
+architecture/payload checks do not replace a native ARM64 run. This release does
+not include a newly validated macOS package. Existing macOS 2.4.0 downloads are
+an older version. Windows installers are unsigned.
+
+See the [tester guide](TESTING-2.5.0-rc.1.md),
+[acceptance/review evidence](ACCEPTANCE-REVIEW-2026-11-04.md) and
+[local inference measurements](LOCAL-INFERENCE-BUDGET-2026-11-04.md).
+
+## Installation
+
+Choose x64 for Intel/AMD Windows or ARM64 for Windows on ARM. Close Relay before
+installing and keep the existing installation folder. The application profile,
+bots, chats and workspace remain separate from the application installation.
+Verify **2.5.0-rc.1** in Settings > About after launching.
+
+Windows installers, manifests, checksums and README are available on the
+[GitLab release](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.5.0-rc.1)
+and [GitHub prerelease](https://github.com/istanek/relay-ai/releases/tag/v2.5.0-rc.1).

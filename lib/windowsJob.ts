@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { StringDecoder } from "node:string_decoder";
+import crossSpawn from "cross-spawn";
 import { removeTreeSync } from "./removeTree";
 
 // The helper is compiled once per application process, with Windows' built-in
@@ -40,6 +41,8 @@ public static class SparkCommandJob {
   [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int kind);
   [DllImport("kernel32.dll", SetLastError=true)] static extern bool DuplicateHandle(IntPtr sourceProcess,IntPtr source,IntPtr targetProcess,out IntPtr target,uint access,bool inherit,uint options);
   [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern IntPtr CreateFileW(string name,uint access,uint share,ref SECURITY security,uint disposition,uint flags,IntPtr template);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool CreatePipe(out IntPtr read,out IntPtr write,ref SECURITY security,uint size);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool WriteFile(IntPtr file,byte[] bytes,uint length,out uint written,IntPtr overlapped);
   [DllImport("kernel32.dll", SetLastError=true)] static extern bool InitializeProcThreadAttributeList(IntPtr list,int count,uint flags,ref IntPtr size);
   [DllImport("kernel32.dll", SetLastError=true)] static extern bool UpdateProcThreadAttribute(IntPtr list,uint flags,IntPtr attribute,IntPtr value,IntPtr size,IntPtr previous,IntPtr returned);
   [DllImport("kernel32.dll")] static extern void DeleteProcThreadAttributeList(IntPtr list);
@@ -60,21 +63,30 @@ public static class SparkCommandJob {
     } while(timer.ElapsedMilliseconds<5000);
     return false;
   }
-  public static Result Run(string executable,string arguments,string cwd,int timeoutMs,string startedMarker) {
-    Result result=new Result(); IntPtr job=IntPtr.Zero,input=IntPtr.Zero,output=IntPtr.Zero,error=IntPtr.Zero,attributes=IntPtr.Zero,handles=IntPtr.Zero;
+  public static Result Run(string executable,string arguments,string cwd,int timeoutMs,string startedMarker,bool forwardInput) {
+    Result result=new Result(); IntPtr job=IntPtr.Zero,input=IntPtr.Zero,inputWriter=IntPtr.Zero,output=IntPtr.Zero,error=IntPtr.Zero,attributes=IntPtr.Zero,handles=IntPtr.Zero;
     PROCESS_INFO process=new PROCESS_INFO(); bool attributesReady=false;
     int cancelled=0;
     // This pipe belongs only to the Node parent and launcher. The command gets
     // NUL stdin and an explicit handle allowlist, so descendants cannot keep it open.
-    Thread monitor=new Thread(delegate() { try { Console.In.ReadLine(); } catch {} Interlocked.Exchange(ref cancelled,1); });
-    monitor.IsBackground=true; monitor.Start();
     try {
       job=CreateJobObjectW(IntPtr.Zero,null); if(job==IntPtr.Zero) throw Failure("Create command job");
       EXTENDED_LIMIT limits=new EXTENDED_LIMIT(); limits.basic.flags=0x2000;
       if(!SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(typeof(EXTENDED_LIMIT)))) throw Failure("Set kill-on-close job limit");
       SECURITY security=new SECURITY(); security.length=Marshal.SizeOf(typeof(SECURITY)); security.inherit=true;
-      input=CreateFileW("NUL",0x80000000,3,ref security,3,0,IntPtr.Zero);
-      if(input==new IntPtr(-1)) { input=IntPtr.Zero; throw Failure("Open command stdin"); }
+      if(forwardInput) { if(!CreatePipe(out input,out inputWriter,ref security,0)) throw Failure("Create command stdin pipe"); }
+      else { input=CreateFileW("NUL",0x80000000,3,ref security,3,0,IntPtr.Zero); if(input==new IntPtr(-1)) { input=IntPtr.Zero; throw Failure("Open command stdin"); } }
+      Thread monitor=new Thread(delegate() {
+        try {
+          string line;
+          while((line=Console.In.ReadLine())!=null) {
+            if(!forwardInput || !line.StartsWith("input:",StringComparison.Ordinal)) break;
+            byte[] bytes=Convert.FromBase64String(line.Substring(6)); uint written;
+            if(!WriteFile(inputWriter,bytes,(uint)bytes.Length,out written,IntPtr.Zero) || written!=bytes.Length) break;
+          }
+        } catch {} Interlocked.Exchange(ref cancelled,1);
+      });
+      monitor.IsBackground=true; monitor.Start();
       output=DuplicateStd(-11); error=DuplicateStd(-12);
       IntPtr size=IntPtr.Zero; InitializeProcThreadAttributeList(IntPtr.Zero,1,0,ref size);
       attributes=Marshal.AllocHGlobal(size);
@@ -118,6 +130,7 @@ public static class SparkCommandJob {
       if(process.thread!=IntPtr.Zero) CloseHandle(process.thread);
       if(process.process!=IntPtr.Zero) CloseHandle(process.process);
       if(input!=IntPtr.Zero) CloseHandle(input); if(output!=IntPtr.Zero) CloseHandle(output); if(error!=IntPtr.Zero) CloseHandle(error);
+      if(inputWriter!=IntPtr.Zero) CloseHandle(inputWriter);
       if(attributesReady) DeleteProcThreadAttributeList(attributes);
       if(attributes!=IntPtr.Zero) Marshal.FreeHGlobal(attributes); if(handles!=IntPtr.Zero) Marshal.FreeHGlobal(handles);
     }
@@ -163,7 +176,9 @@ export type WindowsCommandResult = {
   terminationProof?: { kind: "windows-job"; empty: true; primaryPid: number; started: boolean };
 };
 
-type CommandWatch = { onStart?: (pid: number) => void; onOutput?: (stream: "stdout" | "stderr", text: string) => void; onSpawn?: (killNow: () => void) => void };
+type CommandWatch = { program?: { executable: string; args: string[] }; onInput?: (send: (text: string) => Promise<void>) => void; onStart?: (pid: number) => void; onHost?: (pid: number) => void; onOutput?: (stream: "stdout" | "stderr", text: string) => void; onSpawn?: (killNow: () => void) => void };
+
+const quoteProgramArg = (arg: string) => `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
 
 /** PowerShell's own streams in a CLIXML record, and how the console would print them; progress and information are left
  * out (Write-Host and Write-Information also reach stdout as text). */
@@ -213,21 +228,28 @@ export async function runWindowsCommand(command: string, timeoutMs: number, root
   const nonce = randomBytes(24).toString("hex"), prefix = `__SPARK_JOB_${nonce}:`;
   const bootstrap = String.raw`
 $ErrorActionPreference='Stop'
-$assembly=$env:SPARK_JOB_ASSEMBLY; $nonce=$env:SPARK_JOB_NONCE; $arguments=$env:SPARK_JOB_ARGUMENTS; $deadline=[int]$env:SPARK_JOB_TIMEOUT
+$assembly=$env:SPARK_JOB_ASSEMBLY; $nonce=$env:SPARK_JOB_NONCE; $arguments=$env:SPARK_JOB_ARGUMENTS; $deadline=[int]$env:SPARK_JOB_TIMEOUT; $executable=$env:SPARK_JOB_EXECUTABLE; $forwardInput=$env:SPARK_JOB_STDIN -eq '1'
 Get-ChildItem Env:SPARK_JOB_* | Remove-Item
 Add-Type -Path $assembly
-$result=[SparkCommandJob]::Run((Join-Path $PSHOME 'powershell.exe'),$arguments,(Get-Location).Path,$deadline,('__SPARK_JOB_'+$nonce+':pid:'))
+$result=[SparkCommandJob]::Run($executable,$arguments,(Get-Location).Path,$deadline,('__SPARK_JOB_'+$nonce+':pid:'),$forwardInput)
 $json=ConvertTo-Json -InputObject $result -Compress
 [Console]::Error.WriteLine('__SPARK_JOB_'+$nonce+':'+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)))
 `;
   // The user command is encoded as data, never evaluated by the launcher itself.
-  const arguments_ = `"${powershell()}" ${encoded(command).join(" ")}`;
+  const parsed = watch.program ? crossSpawn._parse(watch.program.executable, watch.program.args, { cwd: root, env }) : undefined;
+  const executable = parsed ? (parsed.options.windowsVerbatimArguments ? parsed.command : parsed.file || parsed.command) : powershell();
+  const arguments_ = parsed ? `${quoteProgramArg(executable)} ${parsed.options.windowsVerbatimArguments ? parsed.args.join(" ") : parsed.args.map(quoteProgramArg).join(" ")}` : `"${powershell()}" ${encoded(command).join(" ")}`;
   return new Promise(done => {
     const child = spawn(powershell(), encoded(hostModules + bootstrap), {
       cwd: root, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
-      env: { ...env, SPARK_JOB_ASSEMBLY: assembly, SPARK_JOB_NONCE: nonce, SPARK_JOB_ARGUMENTS: arguments_, SPARK_JOB_TIMEOUT: String(timeoutMs) },
+      env: { ...env, SPARK_JOB_ASSEMBLY: assembly, SPARK_JOB_NONCE: nonce, SPARK_JOB_ARGUMENTS: arguments_, SPARK_JOB_TIMEOUT: String(timeoutMs), SPARK_JOB_EXECUTABLE: executable, SPARK_JOB_STDIN: watch.onInput ? "1" : "0" },
     });
     const result = { ...empty }, decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
+    if (child.pid) watch.onHost?.(child.pid);
+    watch.onInput?.(text => new Promise<void>((resolve, reject) => {
+      if (signal?.aborted || child.stdin.destroyed || child.stdin.writableEnded) { reject(signal?.reason ?? new Error("The contained process input is closed.")); return; }
+      child.stdin.write(`input:${Buffer.from(text).toString("base64")}\n`, error => error ? reject(error) : resolve());
+    }));
     let stderrTail = "", proof: JobProof | undefined, abortTimer: ReturnType<typeof setTimeout> | undefined;
     const append = (kind: "stdout" | "stderr", text: string) => {
       if (text) watch.onOutput?.(kind, text);

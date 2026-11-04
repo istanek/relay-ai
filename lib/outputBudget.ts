@@ -63,10 +63,10 @@ export function reduceOutputReasoning(cfg: TurnConfig): string {
   return "";
 }
 
-export const OUTPUT_RECOVERY_HINT = "The previous response hit its output token limit. No incomplete tool call was executed. Use brief reasoning and take the next concrete step now. For coding, create a small working file first, then extend it through separate complete edit_file calls and test it. Keep each mutation within the response-budget guidance. Do not place a whole large application in one tool call or repeat a long design monologue. Preserve the user's requested scope and finish it incrementally. Inspect existing files before changing them; only actual tool results establish saved progress.";
+export const OUTPUT_RECOVERY_HINT = "The previous response hit its output token limit. No incomplete tool call was executed. Take the next step allowed by your role with brief reasoning: coding coordinators delegate implementation; read-only workers return findings. If file edits are permitted, create a small working file first, then extend it through separate complete edit_file calls and test it with available tools. Inspect existing files before changing them. Keep mutations within the response-budget guidance; do not send a whole large application in one call. Preserve the requested scope; only actual tool results establish saved progress.";
 
 export function outputLimitReason(tokens: number, cutOffTool = false): string {
-  return `${cutOffTool ? "Tool arguments were cut off. No partial tool call was executed. " : ""}The model reached its per-response output token limit (${tokens.toLocaleString("en-US")} tokens, including reasoning and tool arguments). Continue the task with smaller complete edits and brief reasoning. If needed, you can raise Generation per response in Settings > Agent > Advanced settings.`;
+  return `${cutOffTool ? "Tool arguments were cut off. No partial tool call was executed. " : ""}The model reached its per-response output token limit (${tokens.toLocaleString("en-US")} tokens, including reasoning and tool arguments). Continue the task with smaller complete steps and brief reasoning. If needed, you can raise Generation per response in Settings > Agent > Advanced settings.`;
 }
 
 /** Preserve usage and text, but never expose truncated actions for execution. */
@@ -83,4 +83,4 @@ export class OutputLimitError extends Error {
 }
 
 /** After an answer was cut off mid-text: the partial answer stays in the history; the model continues it instead of starting over. */
-export const PROSE_CONTINUATION_HINT = "Your previous answer was cut off at the output token limit; its text is above. Continue exactly where it stopped, without repeating what you already wrote. If much remains, deliver it in parts, or write long content to a file through small complete edits.";
+export const PROSE_CONTINUATION_HINT = "Your previous answer was cut off at the output token limit; its text is above. Continue exactly where it stopped, without repeating what you already wrote. If much remains, deliver it in parts. Only when your role permits file edits may you save long content through small complete edits; otherwise return the text.";

@@ -226,7 +226,8 @@ test('in a pinned turn an acceptance check that opens a browser is refused when 
   // Review 2026-10-21: verify_task runs command checks through the same shell, without the run_command refusal.
   const { saveContract } = await import('../lib/db.ts');
   const f = setup();
-  const contract = check => ({ objective: 'Check the form', scope: ['form'], constraints: [], acceptance: ['works'], decisions: [], risks: [],
+  const contract = check => ({ objective: 'Check the form', scope: ['form'], constraints: [], acceptance: ['The form test command succeeds', 'The requested page is opened'], decisions: [], risks: [],
+    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'behavior', checkIndexes: [0] }, { acceptanceIndex: 1, kind: 'behavior', checkIndexes: [1] }],
     checks: [{ kind: 'command', target: 'npm test', description: 'Tests pass' }, { kind: 'command', target: check, description: 'Shows the page' }] });
   await assert.rejects(executeTool('set_task_contract', contract('& .\\dist\\index.html'), f.context), error => error.code === 'browser_target_selected'
     && /^Not run: the acceptance check \.\\dist\\index\.html would open another browser, a web address or an HTML file\. The user selected a Chrome tab/.test(error.message));

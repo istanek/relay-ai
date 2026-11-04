@@ -1,0 +1,166 @@
+import test, { afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from './helpers.mjs';
+import { addMessage, closeDb, createConversation, db, getAgentState, getJudgment, listMessages } from '../lib/db.ts';
+import { beginRun } from '../lib/runs.ts';
+import { executeRun } from '../lib/execution.ts';
+import { getBot, saveBot } from '../lib/bots.ts';
+import { delegatedRuns } from '../lib/delegation.ts';
+import { finalReviewEvidence } from '../lib/finalReviewEvidence.ts';
+import { reviewReason, reviewRoute } from '../lib/reviewPresentation.ts';
+import { cancelRunLearning, settleRunLearning } from '../lib/runLearning.ts';
+
+const originalEnv = { ...process.env }, cleanups = [];
+afterEach(async () => {
+  cancelRunLearning(); await settleRunLearning();
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  closeDb();
+  for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
+  Object.assign(process.env, originalEnv);
+});
+
+const assigned = 'Read every line of result.js and return source findings with any defects and limitations. Do not implement changes or execute tests; the owner verifies the result.';
+const findings = 'I inspected all current source pages. The recorded version is v2. The input-normalization helper is still a TODO; the owner should assess that finding before using this code. I did not execute behavior or repair the file.';
+
+// Real production admission, delegation, source reads, review preparation,
+// completion and parent verification. Only the two model services are fixtures.
+async function scenario({ score = .82, requestDecision = 'provides_outcome', partialSource = false, ownerCheckFails = false,
+  shortSource = false, jevEnabled = true } = {}) {
+  const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
+  const source = Array.from({ length: 600 }, (_, line) => line === 0 ? 'const VERSION = "v2";'
+    : line === 599 ? '// TODO: normalize imported input before rendering.'
+      : `// Source line ${line + 1}: ${shortSource ? 'existing' : 'documented existing behavior; '.repeat(5)}`).join('\n');
+  writeFileSync(join(temp.path, 'result.js'), source);
+  let ownerRequests = 0, reviewerRequests = 0, reviewerLearningRequests = 0;
+  const contract = {
+    objective: 'Inspect the existing report and return the measured outcome', scope: ['result.js'], constraints: [],
+    acceptance: [ownerCheckFails ? 'The report version is v3' : 'The report version is v2'],
+    checks: [{ kind: 'file_contains', target: 'result.js', expected: ownerCheckFails ? '"v3"' : '"v2"', description: 'Check the recorded version' }],
+    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0] }],
+    finalReviews: [{ botId: 'reviewer', paths: ['result.js'] }], decisions: [], risks: [],
+  };
+  const provider = await fakeProvider((body, response) => {
+    if (!body.stream) {
+      if (body.model === 'review-model') reviewerLearningRequests++;
+      return response.end(JSON.stringify({ choices: [{ message: { content: '{"lessons":[],"retire":[]}' } }] }));
+    }
+    if (body.model === 'review-model') {
+      const step = reviewerRequests++;
+      if (step < (partialSource ? 1 : 8)) return reply(response, { calls: [{ name: 'read_file', args: { path: 'result.js', start_line: step * 75 + 1, max_lines: 75 } }] });
+      return reply(response, { content: requestDecision === 'explains_blocker'
+        ? 'I cannot deliver the requested source review; the assignment remains unfinished.' : findings });
+    }
+    ownerRequests++;
+    if (ownerRequests === 1) return reply(response, { calls: [{ name: 'set_task_contract', args: contract }] });
+    if (ownerRequests === 2) return reply(response, { calls: [{ name: 'delegate_tasks', args: { tasks: [{ bot_id: 'reviewer', title: 'Current source review', prompt: assigned }] } }] });
+    return reply(response, { content: 'The source review findings are returned with their input-normalization TODO and limitations. The recorded version check supplies the measured result; no behavior beyond that check is claimed.' });
+  });
+  cleanups.push(() => provider.close());
+  useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, 'agent'), AGENT_AUTO_LEARN: 'true',
+    SPARK_MCP_SERVERS: '', IMAGE_GENERATOR_ENDPOINT: '', LLM_CONTEXT_TOKENS: '131072', LLM_MAX_TOKENS: '4096',
+    LLM_MAX_ROUNDS: '0', SPARK_TASK_MAX_ROUNDS: '0', AGENT_MAX_RUN_SECONDS: '0' });
+  const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body,
+    body.state?.user_request === assigned ? { unsupported_completion: score, addresses_request: requestDecision } : {}))));
+  cleanups.push(() => jev.close());
+  Object.assign(process.env, { TYPESAFE_ENABLED: String(jevEnabled), TYPESAFE_API_KEY: 'local-test-jev', TYPESAFE_BASE_URL: jev.url });
+  saveBot({ ...getBot('reviewer'), endpoint: 'test', model: 'review-model' });
+  const conversation = createConversation('Consultation delivery and uncertain advisory', 'spark');
+  const entry = beginRun(conversation.id, temp.path, 'test', 'owner-model');
+  addMessage(conversation.id, 'user', 'Have the reviewer inspect the existing source, then report its findings and the version check.', { runId: entry.run.id });
+  const events = [], outcome = await executeRun(entry, event => events.push(event));
+  await settleRunLearning();
+  const workers = delegatedRuns(outcome.run.id);
+  assert.equal(workers.length, 1, 'No replacement consultation or extra model retry');
+  const worker = workers[0], receipt = JSON.parse(worker.receipt), rows = listMessages(worker.conversation_id);
+  return { ...outcome, worker, receipt, rows, contract, conversation, ownerRequests, reviewerRequests, reviewerLearningRequests, events,
+    learning: JSON.parse(db().prepare('SELECT learning FROM agent_memory_activity WHERE run_id=? AND bot_id=?').get(worker.id, 'reviewer').learning),
+    handback: JSON.parse(listMessages(conversation.id).find(row => row.name === 'delegate_tasks').content),
+    request: getJudgment(worker.id) ? JSON.parse(getJudgment(worker.id).request) : null, gate: finalReviewEvidence(outcome.run.id) };
+}
+
+test('fulfilled consultation survives an uncertain excerpted advisory while retaining findings, warning and strict parent gates', { timeout: 30000 }, async () => {
+  const s = await scenario();
+  assert.equal(s.worker.status, 'completed', s.worker.error);
+  assert.equal(s.run.status, 'completed', s.run.error);
+  assert.equal(s.receipt.semanticReview.status, 'uncertain');
+  assert.equal(s.receipt.semanticReview.answers.unsupported_completion.value, .82);
+  assert.equal(s.receipt.semanticReview.answers.unsupported_completion.decision, 'unclear');
+  assert.ok(s.receipt.semanticReview.gaps.includes('evidence_truncated'), 'The evaluator really received bounded excerpts');
+  assert.equal(reviewRoute(s.receipt.semanticReview), 'needs_review', 'Raw advisory routing/history is not retuned or erased');
+  assert.ok(s.rows.some(row => row.name === 'review_answer' && row.state === 'warning'));
+  assert.ok(s.rows.some(row => row.role === 'assistant' && row.content === findings), 'Concrete repair recommendations remain public');
+  assert.equal(s.request.state.user_request, assigned);
+  assert.equal(s.request.state.task_objective, '');
+  assert.deepEqual(s.request.state.acceptance_criteria, []);
+  assert.equal(s.gate.complete, true);
+  assert.equal(s.gate.reviews[0].runId, s.worker.id);
+  assert.equal(getAgentState(s.conversation.id).verification.passed, true);
+  assert.equal(s.reviewerRequests, 9);
+  const returned = s.handback.workers[0];
+  assert.equal(returned.status, 'completed');
+  assert.deepEqual(returned.reviewAdvisory, { status: 'uncertain', route: 'needs_review', coverage: s.receipt.semanticReview.coverage,
+    detail: reviewReason(s.receipt.semanticReview) });
+  assert.match(returned.review, /consultation completed and returned findings/);
+  assert.match(returned.review, /uncertainty is advisory/);
+  assert.ok(returned.review.endsWith(reviewReason(s.receipt.semanticReview)), 'Exact advisory reason remains separate from delivery status');
+  assert.doesNotMatch(returned.review, /not a concern/);
+  assert.ok(s.events.some(event => event.type === 'stage' && event.id === s.worker.id && event.state === 'warning'));
+  assert.equal(s.learning.status, 'history-only', 'Uncertain findings do not become verified lessons');
+  assert.equal(s.reviewerLearningRequests, 0, 'Automatic learning was enabled but this advisory did not admit a learning request');
+});
+
+test('delivery distinction is about an uncertain judgment, not one recorded probability', { timeout: 30000 }, async () => {
+  const s = await scenario({ score: .74 });
+  assert.equal(s.receipt.semanticReview.status, 'uncertain');
+  assert.equal(s.worker.status, 'completed');
+  assert.equal(s.run.status, 'completed');
+});
+
+test('a designated final reviewer receives a source correction and cannot complete with the same partial findings', { timeout: 30000 }, async () => {
+  const s = await scenario({ partialSource: true, score: .74 });
+  assert.equal(s.worker.status, 'needs_review', s.worker.error);
+  assert.match(s.worker.error, /Final review source incomplete.*does not include all current file contents/);
+  assert.equal(s.rows.filter(row => row.name === 'read_file').length, 1, 'The unchanged partial provider never inspects another page');
+  assert.equal(s.rows.filter(row => row.runtime_note.includes('FINAL REVIEW SOURCE INCOMPLETE')).length, 1);
+  assert.equal(s.reviewerRequests, 3, 'Read, partial candidate, then one bounded same-child correction');
+  assert.ok(s.rows.some(row => row.role === 'assistant' && row.content === findings), 'The original public findings remain recorded');
+  assert.equal(s.run.status, 'needs_review');
+  assert.equal(s.gate.complete, false);
+  assert.match(s.gate.reviews[0].reason, /has not returned completed findings/);
+});
+
+test('a confirmed completion concern still prevents consultation and owner completion', { timeout: 30000 }, async () => {
+  const s = await scenario({ score: .96 });
+  assert.equal(s.receipt.semanticReview.status, 'concern');
+  assert.equal(s.worker.status, 'needs_review');
+  assert.equal(s.run.status, 'needs_review');
+  assert.equal(s.gate.complete, false);
+});
+
+test('an honestly incomplete consultation is not promoted by an uncertain advisory', { timeout: 30000 }, async () => {
+  const s = await scenario({ requestDecision: 'explains_blocker', score: .74 });
+  assert.equal(s.receipt.semanticReview.status, 'uncertain');
+  assert.equal(s.worker.status, 'needs_review');
+  assert.equal(s.run.status, 'needs_review');
+  assert.equal(s.gate.complete, false);
+});
+
+test('delivered findings never turn a failed owner acceptance check into completion', { timeout: 30000 }, async () => {
+  const s = await scenario({ ownerCheckFails: true });
+  assert.equal(s.worker.status, 'completed');
+  assert.equal(s.gate.complete, true);
+  assert.equal(getAgentState(s.conversation.id).verification.passed, false);
+  assert.equal(s.run.status, 'needs_review');
+});
+
+for (const jevEnabled of [true, false]) test(`${jevEnabled ? 'supported' : 'no-Jev'} consultation retains ordinary learning admission`, { timeout: 30000 }, async () => {
+  const s = await scenario({ score: .1, shortSource: true, jevEnabled });
+  assert.equal(s.worker.status, 'completed');
+  assert.equal(s.run.status, 'completed');
+  if (jevEnabled) assert.equal(s.receipt.semanticReview.status, 'supported');
+  else assert.equal(s.request, null);
+  assert.notEqual(s.learning.status, 'history-only');
+  assert.ok(s.reviewerLearningRequests > 0, 'Existing verified/no-Jev learning path remains available');
+});

@@ -6,6 +6,7 @@ import { closeDb, createConversation, getConversation, renameConversation, addMe
 import { agentDocument, saveAgentDocument, agentSnapshot, putAgentMemory, listAgentMemories, forgetAgentMemory, searchSessions, recordAgentJournal, removeJournalFiles } from "../lib/agentMemory.ts";
 import { executeTool } from "../lib/tools.ts";
 import { EVIDENCE_BUDGET } from "../lib/typesafe.ts";
+import { splitHandle } from "../lib/observations.ts";
 import { beginRun } from "../lib/runs.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { POST as saveProfile } from "../app/api/agent-memory/route.ts";
@@ -55,6 +56,11 @@ test("automatic chat titles also work after partial Jev review and cannot overwr
       return response.end(JSON.stringify({ choices: [{ message: { content: "Reading source evidence" } }] }));
     }
     if (!body.messages.some(message => message.role === "tool" && message.name === "read_file")) return reply(response, { calls: [{ name: "read_file", args: { path: "evidence.txt" } }] });
+    // Follow actual bounded source pages so the accumulated evidence still
+    // exceeds Jev's evidence budget; one giant-line fragment no longer does.
+    const last = body.messages.filter(message => message.role === "tool" && message.name === "read_file").at(-1);
+    const value = JSON.parse(splitHandle(last.content).content);
+    if (value.next) return reply(response, { calls: [{ name: "read_file", args: value.next }] });
     return reply(response, { content: "I read evidence.txt." });
   }); cleanups.push(() => fake.close()); process.env.LLM_TEST_URL = fake.url;
   const send = async id => (await chat(request({ conversationId: id, endpoint: "test", model: "test-model", message: { content: "Read the source file." } }))).text();
@@ -75,8 +81,12 @@ test("identity and scoped memory survive restart, retain provenance and reject s
   const root = setup(), doc = agentDocument("SOUL.md");
   saveAgentDocument("SOUL.md", "# Spark\nSpeak Czech and explain decisions briefly.", doc.sha256);
   assert.throws(() => saveAgentDocument("SOUL.md", "stale edit", doc.sha256), /changed/);
-  const { conv, run, message } = recordedRun(root, "Project", "Remember that we use pnpm.");
-  const ctx = { workspace: root, conversationId: conv.id, runId: run.id };
+  const { conv } = recordedRun(root, "Project", "Remember that we use pnpm.");
+  // Agent writes belong to a live attempt, never the archived completed run.
+  const active = beginRun(conv.id, root, "test", "unused");
+  const message = addMessage(conv.id, "user", "Remember that we use pnpm.", { runId: active.run.id });
+  cleanups.push(() => active.dispose());
+  const ctx = { workspace: root, conversationId: conv.id, runId: active.run.id };
   await executeTool("memory", { action: "remember", scope: "workspace", key: "Package manager", value: "This project uses pnpm." }, ctx);
   putAgentMemory({ scope: "global", key: "Language", value: "Prefer Czech." }, root);
   putAgentMemory({ scope: "workspace", key: "Other project", value: "Hidden workspace fact." }, join(root, "other"));
@@ -92,6 +102,7 @@ test("identity and scoped memory survive restart, retain provenance and reject s
   forgetAgentMemory(updated.id, root, updated.updated);
   assert.ok(!readFileSync(join(root, "agent/MEMORY.md"), "utf8").includes("Now npm."));
   assert.equal(agentDocument("SOUL.md").content, "# Spark\nSpeak Czech and explain decisions briefly.");
+  finishRun(active.run.id, "completed"); active.dispose();
 });
 
 test("history indexes updates and deletions, scopes individual runs and retrieves full originals in pages", () => {

@@ -4,6 +4,7 @@ import { codingChildren } from "@/lib/codingOrchestrationState";
 import { workerResponsePresentation } from "@/lib/workerResponsePresentation";
 import { codingDispatchMessage } from "@/lib/codingTranscript";
 import { splitHandle } from "@/lib/observations";
+import { attemptActivities } from "@/lib/attemptActivity";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
@@ -13,7 +14,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   const coding = new Set(codingChildren(id).map(run => run.id));
   const parentMessages = coding.size ? listMessages(parent.conversation_id).map(message => message.role === "tool" && message.name === "dispatch_coding_worker"
     ? { ...message, content: splitHandle(message.content).content } : message) : [];
-  return Response.json({ workers: delegatedRuns(id).map(run => {
+  return Response.json({ activity: attemptActivities([id]).get(id), workers: delegatedRuns(id).map(run => {
     const messages = coding.has(run.id) ? listMessages(run.conversation_id) : null;
     return { ...run, answer: workerResult(run.id).slice(0, 20000), ...(messages ? {
       coding: true, parentMessageId: codingDispatchMessage(parentMessages, id, run), liveAnswer: messages.filter(row => row.run_id === run.id && row.role === "assistant" && ["active", "done"].includes(row.state))

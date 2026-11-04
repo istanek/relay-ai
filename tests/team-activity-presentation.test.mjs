@@ -21,11 +21,11 @@ test('sequential assignments share one stable card without losing previous outco
   assert.deepEqual(snapshot, original, 'presentation never changes the recorded graph');
   assert.equal(result.nodes.length, 2);
   const card = result.nodes[1];
-  assert.equal(card.id, before.nodes[1].id, 'selection and map position stay stable');
+  assert.equal(card.id, teamActivityPresentation(before).nodes[1].id, 'selection and map position stay stable');
   assert.equal(card.runId, 'retry'); assert.equal(card.conversationId, 'chat:retry'); assert.equal(card.status, 'Responding');
   assert.deepEqual(card.assignments.map(item => [item.runId, item.conversationId, item.status]), [['old', 'chat:old', 'Limit reached'], ['retry', 'chat:retry', 'Responding']]);
   assert.equal(card.assignmentSummary, '1 active · 1 needs attention');
-  assert.equal(result.edges.length, 1); assert.equal(result.edges[0].to, 'old');
+  assert.equal(result.edges.length, 1); assert.equal(result.edges[0].to, 'agent:picaso');
 });
 
 test('all assignment history survives remapped context edges, including same-bot context', () => {
@@ -81,6 +81,16 @@ test('pending human approval remains visible beside active work and previous fai
   const card = teamActivityPresentation(graph([worker('failed', 'reviewer', 1, 'Run failed', 2), worker('active', 'reviewer', 4), pending])).nodes[1];
   assert.equal(card.state, 'attention'); assert.equal(card.status, 'Waiting for your approval');
   assert.equal(card.runId, 'approval'); assert.equal(card.assignmentSummary, '2 active · 1 needs attention');
+});
+
+test('grouping retains accepted Stop and unfinished cleanup instead of claiming all assignments ended', () => {
+  const completed = { ...worker('done', 'reviewer', 1, 'Run completed', 2), state: 'completed' };
+  const stopping = { ...worker('cleanup', 'reviewer', 3, 'Stop accepted · finishing cleanup'), state: 'stopped' };
+  const card = teamActivityPresentation(graph([completed, stopping])).nodes[1];
+  assert.equal(card.state, 'stopped'); assert.equal(card.status, 'Stop accepted · finishing cleanup');
+  assert.equal(card.ended, null); assert.equal(card.runId, 'cleanup');
+  const stillWorking = teamActivityPresentation(graph([completed, stopping, worker('active', 'reviewer', 4)])).nodes[1];
+  assert.equal(stillWorking.state, 'working'); assert.equal(stillWorking.status, 'Responding');
 });
 
 test('distinct bot IDs do not merge merely because their display names match; retrieved sources stay context', () => {

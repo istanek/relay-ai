@@ -1,4 +1,4 @@
-import { finishRun, getJudgment, getRun, listMessages, saveReceipt, touchConversation } from "./db";
+import { finishRun, getAgentState, getJudgment, getRun, listMessages, saveReceipt, touchConversation, updateMessage } from "./db";
 import { reviewRoute, type ReviewRoute } from "./reviewPresentation";
 import { runChat, resolveEndpoint } from "./llm";
 import { beginRun } from "./runs";
@@ -7,7 +7,8 @@ import { recordAgentJournal, runMemoryBots } from "./agentMemory";
 import { prepareRunLearning, type LearningSnapshot } from "./learning";
 import { startRunLearning, recordLearningState } from "./runLearning";
 import { backupAgentRun } from "./obsidian";
-import { isWorker } from "./workerPolicy";
+import { isWorker, requiresArtifactVerification } from "./workerPolicy";
+import { verificationIsCurrent } from "./artifactVerification";
 import type { ScheduledRunInfo } from "./taskTypes";
 import { getBot } from "./bots";
 import type { Emit, RunStats, RunStatus } from "./types";
@@ -16,17 +17,57 @@ import { bindRunToTask, isTaskBudgetError } from "./taskCoordinator";
 import { withTaskUsageContext } from "./taskUsageContext";
 import { describeError, log } from "./log";
 import { runFinishedFields } from "./runTelemetry";
-import { stopBackgroundCommands } from "./backgroundCommands";
 import { closeBrowserSession } from "./browserTool";
 import { maskKnownSecrets } from "./secretValues";
 import { releaseWorkspaceWriter } from "./toolOperations";
 import { finalRunOutcome } from "./runLifecycle";
 import { db } from "./db";
 import { startRunActivity } from "./runActivity";
+import { bindRunResources, quiesceRunResources } from "./runResources";
+import { drainQueuedContinuations } from "./queuedContinuations";
+import { finalReviewEvidence } from "./finalReviewEvidence";
+import { PROSE_CONTINUATION_HINT } from "./outputBudget";
+import type { MessageRow } from "./db";
 
 /** How the run's last Jev review routed it (reviewRoute); null when no review ran. */
 function lastReviewRoute(runId: string): ReviewRoute | null {
   try { const judgment = getJudgment(runId); return judgment ? reviewRoute(JSON.parse(judgment.response)) : null; } catch { return null; }
+}
+
+/** Hand back the terminal response, not the transcript of working notes. Notes
+ * stay in the journal. Only an explicit prose continuation joins earlier chunks;
+ * interrupted/rejected/tool-only responses cannot revive an older verdict. */
+export function runAnswer(rows: readonly MessageRow[], runId: string): string {
+  const own = rows.filter(row => row.run_id === runId);
+  const learningRecord = (row: MessageRow) => {
+    if (row.content.trim()) return false;
+    try {
+      const calls = JSON.parse(row.tool_calls || "[]");
+      return Array.isArray(calls) && calls.length === 1 && calls[0]?.function?.name === "learn_run"
+        && typeof calls[0]?.id === "string" && calls[0].id.startsWith(`learn_${runId}_`);
+    } catch { return false; }
+  };
+  let index = own.length - 1;
+  while (index >= 0 && !(own[index].role === "assistant" && (own[index].bot_snapshot || own[index].content.trim()) && !learningRecord(own[index]))) index--;
+  const response = own[index];
+  const noCalls = (row: MessageRow) => {
+    try { const calls = JSON.parse(row.tool_calls || "[]"); return Array.isArray(calls) && calls.length === 0; }
+    catch { return false; }
+  };
+  if (!response || response.state !== "done" || !response.content.trim() || !noCalls(response)) return "";
+  const parts = [response.content];
+  while (index >= 3) {
+    const prior = own[index - 3], request = own[index - 2], result = own[index - 1];
+    if (prior.role !== "assistant" || prior.state !== "done" || !prior.content.trim() || !noCalls(prior)
+      || request.role !== "assistant" || result.role !== "tool" || result.name !== "recover_output" || result.state !== "done") break;
+    try {
+      const calls = JSON.parse(request.tool_calls || "[]"), recovery = JSON.parse(result.content);
+      if (!Array.isArray(calls) || calls.length !== 1 || calls[0]?.id !== result.tool_call_id
+        || calls[0]?.function?.name !== "recover_output" || recovery.instruction !== PROSE_CONTINUATION_HINT) break;
+    } catch { break; }
+    parts.unshift(prior.content); index -= 3;
+  }
+  return parts.join("\n\n");
 }
 
 /** Shared lifecycle for interactive chats, scheduled tasks and delegated work. */
@@ -35,10 +76,12 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
 } = {}) {
   return withTaskUsageContext(entry.run.id, async () => {
   const { run, controller, dispose } = entry;
+  const releaseResources = bindRunResources(run.id, controller.signal);
   const activity = startRunActivity(run.id);
   let stats: RunStats | undefined;
   let terminal: { status: RunStatus; reason?: string } = { status: "failed", reason: "The run did not finish." };
   let learn = false;
+  let verificationFence = false;
   const learning: LearningSnapshot[] = [];
   try {
     emit({ type: "run", run });
@@ -52,14 +95,18 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       emit(event);
     }, { endpoint: run.endpoint, model: run.model, workspace: run.workspace, runId: run.id,
       signal: controller.signal, remainingMs: entry.remainingMs, resume: options.resume, maxRounds: options.maxRounds, bot: run.bot_snapshot ? JSON.parse(run.bot_snapshot) : undefined, scheduled: options.scheduled,
-      modelReasoning: options.modelReasoning }).finally(() => { activity.recorder.finish(); return stopBackgroundCommands(run.id); });
+      modelReasoning: options.modelReasoning }).finally(() => { activity.recorder.finish(); });
     controller.signal.throwIfAborted();
+    verificationFence = outcome.status === "completed"
+      && requiresArtifactVerification(run.bot_snapshot ? JSON.parse(run.bot_snapshot) : getBot())
+      && getAgentState(run.conversation_id).verification?.passed === true;
     if (["completed", "needs_review"].includes(outcome.status)) await options.beforeFinish?.();
     controller.signal.throwIfAborted();
     terminal = outcome; stats = outcome.stats;
     // A recurring digest would fill a bot's memory with research trivia; one-time and interactive runs still learn. An
     // answer Jev could not verify completes, but lessons never come from unverified claims (as when it ended needs_review).
-    learn = outcome.status === "completed" && !options.scheduled?.recurring && lastReviewRoute(run.id) !== "not_verified";
+    const review = lastReviewRoute(run.id);
+    learn = outcome.status === "completed" && !options.scheduled?.recurring && review !== "not_verified" && review !== "needs_review";
   } catch (error) {
     const reason = controller.signal.aborted ? controller.signal.reason : error;
     const message = maskKnownSecrets(reason instanceof Error ? reason.message : String(reason));
@@ -69,10 +116,29 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
     try {
       // Keep the durable run running during asynchronous resource cleanup. Once completed is visible to a
       // polling client, its evidence and ownership must also be settled, with no later await reopening this gap.
+      const cleanup = await quiesceRunResources(run.id, controller.signal.reason ?? new Error("Run finished; settle owned resources."));
+      if (!cleanup.settled) {
+        terminal = { status: "needs_review", reason: "Local process cleanup is not yet confirmed. Its writer ownership remains held; inspect the run before starting another write." };
+        learn = false;
+      }
       try { await closeBrowserSession(run.id); } catch { /* Main closes an idle session after 10 minutes anyway. */ }
+      // Owned writers were quiesced before final checks in the normal loop. An
+      // external edit during title/cleanup can still invalidate the result; never
+      // commit a stale success after the last asynchronous boundary.
+      const reviewChanged = terminal.status === "completed" && !isWorker() && getAgentState(run.conversation_id).contract?.finalReviews?.length
+        && !finalReviewEvidence(run.id).complete;
+      if (terminal.status === "completed" && (verificationFence && !verificationIsCurrent(run.conversation_id, run.workspace) || reviewChanged)) {
+        terminal = { status: "needs_review", reason: reviewChanged
+          ? "The final reviewed files or review evidence changed before completion was committed. The required teammate must inspect the current version before this task is complete."
+          : "The verified files or check inputs changed before completion was committed. The earlier checks do not verify the current output. Continue to inspect and verify the changed version." };
+        learn = false;
+        const answer = listMessages(run.conversation_id).reverse().find(row => row.run_id === run.id && row.role === "assistant" && row.state === "done" && row.content);
+        if (answer) updateMessage(answer.id, answer.content, answer.reasoning, answer.tool_calls, "corrected", terminal.reason);
+      }
       // A Stop accepted during cleanup wins over a result computed earlier. The
       // database repeats this decision inside its terminal CAS transaction.
       terminal = finalRunOutcome(db(), run.id, terminal.status, terminal.reason);
+      learn = learn && terminal.status === "completed";
       finishRun(run.id, terminal.status, terminal.reason, stats);
       let label = run.endpoint;
       try { label = resolveEndpoint(run.endpoint).label; } catch { /* Connection may have been removed during the run. */ }
@@ -107,7 +173,7 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       }
     } finally {
       try { releaseWorkspaceWriter(run.id); }
-      finally { activity.close(); dispose(); }
+      finally { releaseResources(); activity.close(); dispose(); }
     }
   }
   // No observer can see terminal/done while the conversation is still owned by this run. Learning has separate
@@ -117,7 +183,7 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
   const finished = getRun(run.id);
   if (finished) emit({ type: "run", run: finished });
   emit({ type: "done" });
-  return { run: getRun(run.id)!, answer: listMessages(run.conversation_id)
-    .filter(row => row.run_id === run.id && row.role === "assistant" && row.state === "done" && row.content).map(row => row.content).join("\n\n") };
+  void drainQueuedContinuations(run.conversation_id).catch(error => log("warn", "run.continuation_failed", { runId: run.id, ...describeError(error) }));
+  return { run: getRun(run.id)!, answer: runAnswer(listMessages(run.conversation_id), run.id) };
   });
 }

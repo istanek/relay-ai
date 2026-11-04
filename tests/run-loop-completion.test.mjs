@@ -71,6 +71,26 @@ test("a plain answer without a contract or artifacts ends the run; an empty answ
   await assert.rejects(evaluateFinalAnswer(deps, round("   ")), /The model returned no answer\./);
 });
 
+test("a protected computer owner still owes an explicit final review without automatic executable verification", async () => {
+  const s = setup();
+  s.speaker.bot = { ...s.speaker.bot, computerAccess: { enabled: true } };
+  writeFileSync(join(s.temp.path, "report.txt"), "Current repair report.");
+  saveContract(s.conversation.id, { objective: "Review the repair report", scope: ["report.txt"], constraints: [], acceptance: [], decisions: [], risks: [],
+    proposedBy: "agent", runId: s.ctx.runId,
+    checks: [{ kind: "command", target: "node -e \"require('fs').writeFileSync('should-not-run.txt','unexpected')\"", description: "Must not be run implicitly for protected owners" }],
+    finalReviews: [{ botId: "reviewer", paths: ["report.txt"] }] });
+  const candidate = addMessage(s.conversation.id, "assistant", "The report is complete.", { runId: s.ctx.runId });
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round(candidate.content, { storedId: candidate.id })), "continue");
+  assert.match(s.calls.corrected[0], /Final teammate review incomplete.*reviewer/s);
+  assert.equal(s.ledger.toolCount, 0);
+  assert.equal(getAgentState(s.conversation.id).verification, null);
+  assert.equal(s.rows().some(row => row.name === "verify_task" || row.name === "run_command"), false);
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("Still complete.", { storedId: candidate.id })), "break");
+  assert.equal(s.verdict.status, "needs_review");
+  assert.match(s.verdict.finalReason, /Final teammate review incomplete/);
+  assert.equal(s.ledger.toolCount, 0, "The protected owner must not acquire executable verification through this review gate");
+});
+
 test("a read-only consultation returns findings despite shared parent artifacts; only the parent verifies the deliverable", async () => {
   const s = setup();
   writeFileSync(join(s.temp.path, "result.json"), "not valid JSON");
@@ -94,12 +114,15 @@ test("a read-only consultation returns findings despite shared parent artifacts;
   assert.match(s.calls.corrected[0], /Verification incomplete/);
 });
 
-test("coding workers retain automatic and resume verification under the executable worker policy", async () => {
+test("coding workers verify but return failed whole-task criteria without an owner repair turn", async () => {
   const s = setup();
   saveContract(s.conversation.id, { objective: "Write out.txt", scope: [], constraints: [], acceptance: [], decisions: [], risks: [], proposedBy: "agent", runId: s.ctx.runId,
     checks: [{ kind: "file_exists", target: "out.txt", description: "The output exists" }] });
-  assert.equal(await asCodingWorker(() => evaluateFinalAnswer(s.deps, s.round("Ready for parent review."))), "continue");
+  assert.equal(await asCodingWorker(() => evaluateFinalAnswer(s.deps, s.round("Ready for parent review."))), "break");
   assert.equal(s.ledger.toolCount, 1); assert.equal(getAgentState(s.conversation.id).verification.passed, false);
+  assert.equal(s.verdict.status, "needs_review"); assert.match(s.verdict.finalReason, /Worker handback.*whole task is not complete/);
+  assert.equal(s.events.some(event => event.id?.startsWith("verification_recovery_")), false);
+  assert.equal(s.rows().some(row => row.content.includes("VERIFICATION INCOMPLETE:")), false);
   await asCodingWorker(() => runResumeVerification(s.deps));
   assert.equal(s.ledger.toolCount, 2); assert.equal(getAgentState(s.conversation.id).verification.passed, false);
   assert.deepEqual(s.rows().filter(row => row.role === "tool").map(row => [row.name, row.state]), [["verify_task", "error"], ["verify_task", "error"]]);
@@ -226,7 +249,7 @@ test("a stale acknowledgement on the last round or after the time reserve is ret
   }
 });
 
-test("a failed verification while the run is stagnating closes the attempt as needs_review, and Stop during verify_task leaves a stopped row and rethrows", async () => {
+test("failed verification closes a stagnant attempt; Stop before verification starts no check, and Stop during a check records the interruption", async () => {
   const contract = ({ conversation, ctx }) => saveContract(conversation.id, { objective: "Write out.txt", scope: [], constraints: [], acceptance: [], decisions: [], risks: [], proposedBy: "agent", runId: ctx.runId,
     checks: [{ kind: "file_exists", target: "out.txt", description: "The output file exists" }] });
   const stagnant = setup(); contract(stagnant);
@@ -237,8 +260,22 @@ test("a failed verification while the run is stagnating closes the attempt as ne
   const halted = setup(); contract(halted);
   const stopped = new AbortController(); stopped.abort(new DOMException("Stopped by the user.", "AbortError")); halted.ctx.signal = stopped.signal;
   await assert.rejects(evaluateFinalAnswer(halted.deps, halted.round("Done.")), { name: "AbortError" });
-  assert.deepEqual(halted.rows().map(row => [row.role, row.name, row.state]), [["assistant", "", "done"], ["tool", "verify_task", "stopped"]]);
-  assert.equal(halted.calls.retract, 0, "An aborted verification rethrows before the answer is retracted."); assert.equal(halted.ledger.toolCount, 1);
+  assert.deepEqual(halted.rows(), [], "Stop before the resource boundary does not manufacture an unstarted verification call");
+  assert.equal(halted.calls.retract, 0); assert.equal(halted.ledger.toolCount, 0);
+  const interrupted = setup(); contract(interrupted);
+  const duringCheck = new AbortController(); interrupted.ctx.signal = duringCheck.signal;
+  interrupted.ctx.emit = event => {
+    interrupted.events.push(event);
+    if (event.id === "acceptance-0" && event.state === "active") duringCheck.abort(new DOMException("Stopped by the user.", "AbortError"));
+  };
+  await assert.rejects(evaluateFinalAnswer(interrupted.deps, interrupted.round("Done.")), { name: "AbortError" });
+  assert.deepEqual(interrupted.rows().map(row => [row.role, row.name, row.state]), [["assistant", "", "done"], ["tool", "verify_task", "stopped"]]);
+  assert.equal(interrupted.calls.retract, 0, "An interrupted verification rethrows before the answer is retracted");
+  assert.equal(interrupted.ledger.toolCount, 1, "The admitted verification is counted, unlike the pre-aborted call");
+  const receipt = getAgentState(interrupted.conversation.id).verification;
+  assert.equal(receipt.cancelled, true); assert.equal(receipt.passed, false); assert.equal(receipt.checksPassed, false);
+  assert.deepEqual(receipt.artifacts, [], "An interrupted check cannot publish artifact freshness");
+  assert.equal(receipt.results.length, 1); assert.equal(receipt.results[0].evidence.notRun, true, "The stopped check records only interruption, never acceptance");
 });
 
 test("a reviewer outage leaves a completed run completed, while an advisory concern retains the answer and needs review without a correction round", async () => {

@@ -40,6 +40,9 @@ export const BY_NAME = [
   "local-startup-preference", "portable-lifecycle", "routing-confirmation", "splash", "startup-perf", "tailscale", "workspace-recovery",
 ];
 export const ELSEWHERE = {
+  "local-inference": "actual loaded local model, two real chats and queued Stop against an explicit frozen stage; no provider fixtures",
+  "team-assignment-replay": "replays an explicitly selected recorded failed assignment family in actual Electron using an isolated stage and profile; no model calls",
+  "task-view-consolidation": "actual Electron task phases, durable queue reload and HTML delivery against an explicit frozen release stage; isolated fixture provider and seeded family metadata",
   "jev-revision-recorded": "requires explicit opt-in to read one installed recorded run and an isolated production stage; no provider calls",
   "unlimited-settings": "actual Settings controls, explicit no-limit opt-in and persisted reload against an isolated release stage; no model calls",
   "architecture-integration": "actual main/Fixer, SQLite, shell/MCP outputs and settings CAS against an explicit frozen release stage; no model calls",

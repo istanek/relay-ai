@@ -7,17 +7,14 @@ import { startSharedScreen, stopSharedScreen, updateSharedScreen, hasSharedScree
 import { availableTools } from '../lib/tools.ts';
 import { FIXER_BOT } from '../lib/fixerBot.ts';
 import { RunProgress } from '../lib/runProgress.ts';
-import { isRepeatedActionLoop } from '../lib/runLoopDispatch.ts';
 const portable = process.env.SPARK_PORTABLE_FIXER;
 test('changing screen evidence is not an action loop; timestamps alone do not hide repeated unchanged reads', () => {
-  const progress = new RunProgress(), repeat = { previousActions: '', repeated: 0 };
-  const calls = [{ id: 'screen', function: { name: 'view_shared_screen', arguments: '{}' } }];
+  const progress = new RunProgress();
   for (let i = 0; i < 5; i++) {
-    assert.equal(isRepeatedActionLoop(repeat, calls), false);
     assert.equal(progress.observe('view_shared_screen', {}, { source: 'Fixture', sha256: String(i), capturedAt: i }, 'done').fresh, true);
   }
   let result;
-  for (let i = 0; i < 8; i++) result = progress.observe('view_shared_screen', {}, { source: 'Fixture', sha256: '4', capturedAt: 20 + i }, 'done');
+  for (let i = 0; i < 8; i++) { result = progress.observe('view_shared_screen', {}, { source: 'Fixture', sha256: '4', capturedAt: 20 + i }, 'done'); progress.correctionDelivered(); }
   assert.equal(result.stop, true);
 });
 afterEach(() => { stopSharedScreen(); delete globalThis.__sparkScreenPicker; if (portable === undefined) delete process.env.SPARK_PORTABLE_FIXER; else process.env.SPARK_PORTABLE_FIXER = portable; });

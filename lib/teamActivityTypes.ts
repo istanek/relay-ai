@@ -1,4 +1,5 @@
 import type { BotIdentity } from "./botTypes";
+import type { AttemptActivity } from "./attemptActivity";
 
 export type TeamActivityRunNode = {
   id: string; runId: string | null; conversationId: string; bot: BotIdentity;
@@ -18,5 +19,7 @@ export type TeamActivitySnapshot = {
   phase: "intake" | "assign" | "work" | "review" | "done" | null;
   /** Whole-run stage or outcome; independent of the selected agent. */
   phaseStatus: string;
+  /** Aggregate includes every descendant, even if its card is outside the page. */
+  activity?: AttemptActivity;
   nodes: TeamActivityNode[]; edges: TeamActivityEdge[]; limited: boolean;
 };

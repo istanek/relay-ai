@@ -4,6 +4,11 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 const source = resolve(process.argv[2]), build = process.argv[3];
+assert.equal(process.platform, 'win32', 'This launcher proof checks the actual Windows desktop window.');
+const output = resolve('tests/.tmp', `preview-launcher-${Date.now()}`);
+mkdirSync(output, { recursive: true });
+const proof = { source, build, buildId: readFileSync(join(source, build, 'BUILD_ID'), 'utf8').trim(), actualDesktopWindow: true,
+  isolatedProfile: true, actualModel: false, passed: false };
 for (const name of ['.env', '.env.local', '.env.production', '.env.production.local']) assert.equal(existsSync(join(source, name)), false);
 const profile = mkdtempSync(join(tmpdir(), 'relay-launch-proof-')), logs = join(profile, 'logs');
 mkdirSync(logs);
@@ -26,9 +31,39 @@ try {
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   assert.ok(Number.isSafeInteger(pid) && pid > 0, 'Detached app must finish starting.');
-  await new Promise(resolve => setTimeout(resolve, 2000));
-  process.kill(pid, 0);
-  console.log('PASS: preview launcher exited; isolated Relay AI remained running.');
+  const windowDeadline = Date.now() + 60000;
+  while (Date.now() < windowDeadline) {
+    process.kill(pid, 0);
+    // Query only the isolated app PID. A live process or the temporary splash
+    // is not sufficient proof that the real desktop application became visible.
+    const script = `Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class RelayWindowProof {
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out Rect rect);
+}
+'@
+$relayProcess = Get-Process -Id ${pid} -ErrorAction Stop
+$relayHandle = $relayProcess.MainWindowHandle
+$relayRect = New-Object RelayWindowProof+Rect
+[void][RelayWindowProof]::GetWindowRect($relayHandle, [ref]$relayRect)
+@{ pid = $relayProcess.Id; handle = $relayHandle.ToInt64().ToString(); title = $relayProcess.MainWindowTitle;
+visible = [RelayWindowProof]::IsWindowVisible($relayHandle); minimized = [RelayWindowProof]::IsIconic($relayHandle);
+width = $relayRect.Right - $relayRect.Left; height = $relayRect.Bottom - $relayRect.Top } | ConvertTo-Json -Compress`;
+    proof.window = JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8', timeout: 15000 }));
+    if (proof.window.visible && !proof.window.minimized && /Relay/i.test(proof.window.title) && proof.window.width >= 800 && proof.window.height >= 600) break;
+    await new Promise(resolve => setTimeout(resolve, 400));
+  }
+  assert.ok(proof.window?.visible && !proof.window.minimized && /Relay/i.test(proof.window.title)
+    && proof.window.width >= 800 && proof.window.height >= 600, 'The real Relay desktop window must be visible, not just a process, splash or error dialog.');
+  proof.pid = pid; proof.passed = true;
+  console.log(`PASS: preview launcher exited; isolated Relay AI displayed its desktop window. Proof: ${join(output, 'proof.json')}`);
+} catch (error) {
+  proof.error = error.stack || String(error); throw error;
 } finally {
+  writeFileSync(join(output, 'proof.json'), JSON.stringify(proof, null, 2));
   if (Number.isSafeInteger(pid) && pid > 0) execFileSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
 }

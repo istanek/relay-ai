@@ -81,7 +81,7 @@ async function scriptedConversation({ llama, env = {}, runs, between, ctx = 2621
     // the larger real catalog and source-scope reminders consumed the old fixture's response room even
     // with HEAD's unchanged context planner. Keep the 16k window and all response-limit assertions unchanged.
     const repetitions = pressureHead === "sub-1k"
-      ? Math.floor((20200 - Buffer.byteLength(JSON.stringify(availableTools(bot)))) / Buffer.byteLength(padding))
+      ? Math.floor((21000 - Buffer.byteLength(JSON.stringify(availableTools(bot)))) / Buffer.byteLength(padding))
       : typeof pressureHead === "number" ? pressureHead : 24;
     assert.ok(repetitions > 0, "the fixture catalog must leave room for explicit context pressure");
     saveBot({ ...bot, instructions: bot.instructions + padding.repeat(repetitions) });

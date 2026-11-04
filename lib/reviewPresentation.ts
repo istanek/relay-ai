@@ -485,6 +485,8 @@ export function runNotice(run?: AgentRun, error?: string | null, connections?: s
           ? "The main bot has not delegated the coding task to its worker yet."
           : detail };
   }
+  if (run?.status === "needs_review" && receipt?.verification?.checksPassed === true && receipt.verification.acceptanceCoverage?.complete === false)
+    return { tone: "warning", title: "Requirements not verified", message: "The executed checks passed, but some task requirements still lack verified evidence. The agent needs to add the missing checks and verify again." };
   if (error && !isReviewReason(error, receipt?.semanticReview)) return { tone: "error", ...failureNotice(error, connections) };
   if (receipt?.verification?.passed === false) return { tone: "error", title: "Checks failed", message: "One or more acceptance checks did not pass." };
   if (run?.status === "needs_review") {

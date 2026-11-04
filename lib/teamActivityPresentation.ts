@@ -14,20 +14,21 @@ export function teamActivityPresentation(snapshot: TeamActivitySnapshot): TeamAc
     group.push(node); groups.set(key, group);
   }
   for (const group of groups.values()) {
-    const id = group.find(node => node.id === snapshot.runId)?.id ?? group[0].id;
+    const id = group.find(node => node.id === snapshot.runId)?.id ?? (group[0].state === "source" ? group[0].id : `agent:${group[0].bot.id}`);
     group.forEach(node => aliases.set(node.id, id));
   }
   const nodes = [...groups.values()].map(group => {
-    if (group.length === 1) return group[0];
+    if (group.length === 1) return { ...group[0], id: aliases.get(group[0].id)! };
     const active = group.filter(node => node.state === "working" || node.state === "attention" && node.ended === null);
     const attention = group.filter(node => node.state === "attention"), completed = group.filter(node => node.state === "completed"), stopped = group.filter(node => node.state === "stopped");
+    const stopping = stopped.filter(node => node.ended === null);
     const pendingApproval = active.filter(node => node.state === "attention");
-    const focus = latest(pendingApproval.length ? pendingApproval : active.length ? active : attention.length ? attention : group);
+    const focus = latest(pendingApproval.length ? pendingApproval : active.length ? active : stopping.length ? stopping : attention.length ? attention : group);
     const root = group.find(node => node.id === snapshot.runId), primary = root ?? focus;
     const attentionEnded = attention.filter(node => node.ended !== null).length;
     const counts = [countLabel(active.length, "active"), countLabel(completed.length, "completed"), countLabel(attentionEnded, attentionEnded === 1 ? "needs attention" : "need attention"), countLabel(stopped.length, "stopped")].filter(Boolean).join(" · ");
-    const state = pendingApproval.length ? "attention" : active.length ? "working" : attention.length ? "attention" : stopped.length ? "stopped" : "completed";
-    const status = pendingApproval.length ? "Waiting for your approval" : active.length > 1 ? `${active.length} assignments active` : active.length ? focus.status
+    const state = pendingApproval.length ? "attention" : active.length ? "working" : stopping.length ? "stopped" : attention.length ? "attention" : stopped.length ? "stopped" : "completed";
+    const status = pendingApproval.length ? "Waiting for your approval" : active.length > 1 ? `${active.length} assignments active` : active.length ? focus.status : stopping.length ? "Stop accepted · finishing cleanup"
       : attention.length ? "Needs attention" : stopped.length ? completed.length ? "Some assignments stopped" : "Stopped" : "Assignments completed";
     const roles = [...new Set(group.map(node => node.role))];
     const assignments: TeamActivityAssignment[] = group.map(node => ({ ...node,
@@ -43,7 +44,7 @@ export function teamActivityPresentation(snapshot: TeamActivitySnapshot): TeamAc
       role: root?.role ?? (roles.length === 1 ? roles[0] : "Multiple roles"),
       detail: `${group.length} assignments in this task. Each assignment keeps its own result and evidence.`, assignmentSummary: counts,
       started: starts.length ? Math.min(...starts) : null,
-      ended: active.length ? null : maximum(group.map(node => node.ended)),
+      ended: active.length || stopping.length ? null : maximum(group.map(node => node.ended)),
       lastSignal: maximum(group.map(node => node.lastSignal)), lastEvidence: maximum(group.map(node => node.lastEvidence)), assignments,
     } satisfies TeamActivityNode;
   });

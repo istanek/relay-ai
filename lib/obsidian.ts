@@ -128,6 +128,11 @@ export function exportObsidian(input: { kind: "chat" | "report" | "file"; conver
     const parts = [header("report", receipt?.objective || conversation.title), link(mainPath, chatPath, "Source chat"), `\nStatus: **${run.status}**${review ? ` · ${review.label}` : ""}\n\nModel: ${safeText(run.model)}\n\nWorkspace: ${safeText(run.workspace)}`];
     if (receipt?.contract) parts.push("## Acceptance criteria\n\n" + receipt.contract.acceptance.map(value => `- ${safeText(value)}`).join("\n"));
     if (receipt?.verification) parts.push("## Checks\n\n" + receipt.verification.results.map(result => `- ${result.passed ? "Passed" : "Failed"}: ${safeText(result.check.description)} — ${safeText(result.detail)}`).join("\n"));
+    const coverage = receipt?.verification?.acceptanceCoverage;
+    if (coverage) parts.push("## Requirement checks\n\n"
+      + `${coverage.requirements.filter(requirement => requirement.status === "covered").length}/${coverage.requirements.length} requirements have passing linked checks. ${coverage.complete ? "" : "Requirement coverage is incomplete."}\n\n`
+      + coverage.requirements.map(requirement => `- ${requirement.status === "covered" ? "Passed" : requirement.status === "failed" ? "Failed" : "Unverified"}: ${safeText(requirement.requirement)} — ${safeText(requirement.detail)}`).join("\n")
+      + (coverage.errors.length ? "\n\n" + coverage.errors.map(message => `- ${safeText(message)}`).join("\n") : ""));
     if (review) parts.push(`## Semantic review\n\n${review.label}\n\n${review.detail}${receipt?.semanticReview?.status === "unavailable" ? `\n\n${receipt.semanticReview.detail}` : ""}`);
     if (receipt?.changes.length) parts.push("## Changed files\n\n" + receipt.changes.map(change => `- ${safeText(change.path)} · SHA-256 ${change.sha256}`).join("\n"));
     if (receipt?.sources.length) parts.push("## Sources\n\n" + receipt.sources.filter(source => /^https?:\/\//i.test(source.url)).map(source => `- ${source.url}`).join("\n"));

@@ -11,6 +11,10 @@ export function startTaskPanel(): TaskPanelState { return { ...EMPTY_TASK_PANEL,
 export function observeTaskPanel(panel: TaskPanelState, runId: string, active: boolean): TaskPanelState {
   if (panel.runId === runId) return panel;
   if (panel.pending) return { ...panel, pending: false, runId };
+  // A server continuation can finish between polls. The Team tab follows the
+  // latest observed attempt even if the renderer never saw its active state.
+  // File/browser inspection and unsaved editor work keep their own target.
+  if (!active && panel.tab === "team" && !panel.locked) return { ...panel, runId };
   if (active && panel.locked) return { ...panel, runId };
   return active ? { ...EMPTY_TASK_PANEL, open: true, runId } : panel;
 }

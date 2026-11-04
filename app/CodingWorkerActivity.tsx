@@ -8,6 +8,7 @@ import type { WorkerResponse } from "@/lib/workerResponsePresentation";
 import type { ResponsePart } from "@/lib/responsePresentation";
 import { codingWorkerAnchor, codingWorkerPhase } from "@/lib/codingTranscript";
 import TurnResponses from "./TurnResponses";
+import type { AttemptActivity } from "@/lib/attemptActivity";
 
 type Worker = AgentRun & { answer: string; liveAnswer?: string; coding?: boolean; parentMessageId?: string; responses?: WorkerResponse[]; responsesTruncated?: boolean };
 function identity(worker: Worker): BotIdentity {
@@ -23,7 +24,7 @@ export default memo(function CodingWorkerActivity({ run, parts, running, workerI
   run: AgentRun; parts: ResponsePart[]; running: boolean; workerId: string; onOpenConversation: (id: string) => void; onOpenBot?: (id: string) => void; searchMessageId?: string;
 }) {
   const runId = run.id;
-  const [snapshot, setSnapshot] = useState<{ runId: string; workers: Worker[] }>({ runId, workers: [] });
+  const [snapshot, setSnapshot] = useState<{ runId: string; workers: Worker[]; activity?: AttemptActivity }>({ runId, workers: [] });
   const workers = snapshot.runId === runId ? snapshot.workers : [];
   const [error, setError] = useState("");
   useEffect(() => {
@@ -34,9 +35,9 @@ export default memo(function CodingWorkerActivity({ run, parts, running, workerI
       try {
         const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/workers`, { cache: "no-store", signal: controller.signal });
         if (!response.ok) throw new Error("Worker activity is temporarily unavailable.");
-        const data = await response.json() as { workers: Worker[] };
+        const data = await response.json() as { workers: Worker[]; activity?: AttemptActivity };
         if (!controller.signal.aborted) {
-          setSnapshot(current => keepIfEqual(current, { runId, workers: data.workers.filter(worker => worker.coding === true && identity(worker).id === workerId) }));
+          setSnapshot(current => keepIfEqual(current, { runId, activity: data.activity, workers: data.workers.filter(worker => worker.coding === true && identity(worker).id === workerId) }));
           setError("");
         }
       } catch { if (!controller.signal.aborted) setError("Worker activity is temporarily unavailable. Open Run details to inspect the recorded work."); }
@@ -54,7 +55,7 @@ export default memo(function CodingWorkerActivity({ run, parts, running, workerI
       const active = worker.status === "running";
       const workerParts = worker.responses?.map(response => ({ ...response, bot, thinking: "" }))
         ?? (content ? [{ id: `coding-worker-${worker.id}`, bot, content, thinking: "" }] : []);
-      const phase = codingWorkerPhase(worker.status, running ? "running" : run.status, reviewer, index === workers.length - 1);
+      const phase = codingWorkerPhase(worker.status, snapshot.activity?.status ?? (running ? "running" : run.status), reviewer, index === workers.length - 1, snapshot.activity?.phase);
       return <div key={worker.id} className="sp-coding-worker-activity" role="region" aria-label="Coding worker activity"><section className="sp-coding-worker-turn" data-worker-run={worker.id}>
         <div className="sp-coding-worker-heading"><span>{index ? `Coding repair ${index}` : "Coding work"} · {phase.label}</span><button type="button" className="sp-worker-open" onClick={() => onOpenConversation(worker.conversation_id)}>Open coding details</button></div>
         {workerParts.length ? <TurnResponses parts={workerParts} done={!active} run={worker} preserveUpdates /> : <p className="sp-coding-worker-note">{bot.name}{active ? " is working on the files…" : " did not produce a text response."}</p>}

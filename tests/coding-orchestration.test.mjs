@@ -10,7 +10,8 @@ import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
 import { asWorker, asCodingWorker } from "../lib/workerPolicy.ts";
-import { codingChildren, codingStore, codingTask, codingOrchestrationConfig, prepareCodingConfig, pinCodingConfig, saveCodingOrchestrationConfig } from "../lib/codingOrchestrationState.ts";
+import { codingArtifactPaths, codingChildren, codingStore, codingTask, codingOrchestrationConfig, prepareCodingConfig, pinCodingConfig, saveCodingOrchestrationConfig } from "../lib/codingOrchestrationState.ts";
+import { recordRunArtifacts, registeredArtifacts } from "../lib/artifactRegistry.ts";
 import { dispatchCodingWorker, codingReviewGap, codingReviewState } from "../lib/codingOrchestration.ts";
 import { acquireWorkspaceWriter, operationsForRun, releaseWorkspaceWriter, runToolOperation } from "../lib/toolOperations.ts";
 import { taskContext, markTaskAction, recordTaskContract, reserveTaskRound } from "../lib/taskCoordinator.ts";
@@ -37,12 +38,13 @@ afterEach(async () => {
   Object.assign(process.env, initial);
 });
 const contract = runId => ({ objective: "Repair numeric sorting", scope: ["sort.cjs"], constraints: [], decisions: [], risks: [], acceptance: ["Numeric ascending order"],
-  checks: [{ kind: "file_exists", target: "sort.cjs", description: "Result module; existing project test exercises numeric sorting" }], runId });
+  checks: [{ kind: "file_exists", target: "sort.cjs", description: "Result module; existing project test exercises numeric sorting" }],
+  coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "behavior", checkIndexes: [0], projectChecks: ["Existing project test: ."] }], runId });
 const source = "module.exports = values => [...values].sort((a,b) => a-b);\n";
-async function setup(handler) {
-  const tmp = tempWorkspace(); cleanup.push(() => tmp.cleanup());
+async function setup(handler, { persistent = false } = {}) {
+  const tmp = tempWorkspace(); cleanup.push(() => { if (persistent) closeDb(); tmp.cleanup(); });
   const provider = await fakeProvider(handler ?? ((_body, res) => reply(res, { content: "Done." }))); cleanup.push(() => provider.close());
-  useProvider(provider.url, { LLM_CONTEXT_TOKENS: "65536", SPARK_TASK_MAX_ROUNDS: "80", LLM_MAX_ROUNDS: "16" });
+  useProvider(provider.url, { LLM_CONTEXT_TOKENS: "65536", SPARK_TASK_MAX_ROUNDS: "80", LLM_MAX_ROUNDS: "16", ...(persistent ? { SPARK_CHAT_DB: join(tmp.path, "profile.sqlite") } : {}) });
   Object.assign(process.env, { SPARK_AGENT_HOME: join(tmp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(tmp.path, "config.env"), AGENT_WORKSPACE: tmp.path, SPARK_MCP_SERVERS: "" });
   writeFileSync(join(tmp.path, "sort.cjs"), "module.exports = values => [...values].sort();\n");
   writeFileSync(join(tmp.path, "check.cjs"), "require('node:assert/strict').deepEqual(require('./sort.cjs')([10,2,1]),[1,2,10]);\n");
@@ -77,7 +79,7 @@ for (const maxRunSeconds of [0, 900]) test(`actual coding dispatch honors ${maxR
   const child = codingChildren(p.entry.run.id)[0], active = globalThis.sparkChatRuns.get(child.id);
   assert.ok(active);
   if (maxRunSeconds === 0) assert.equal(active.remainingMs(), Infinity);
-  else assert.ok(active.remainingMs() > 290000 && active.remainingMs() <= 300000);
+  else assert.ok(active.remainingMs() > (maxRunSeconds - 10) * 1000 && active.remainingMs() <= maxRunSeconds * 1000, "Child shares the configured task allowance rather than a hidden five-minute cap");
   assert.equal(taskContext(child.id).roundLimit, 0);
   assert.equal(taskContext(child.id).roundsRemaining, null);
   const stopped = assert.rejects(pending, /stopp|abort/i);
@@ -234,7 +236,7 @@ test("a refused parent image or command cannot freeze an incomplete coding contr
   });
   process.env.IMAGE_GENERATOR_ENDPOINT = "test";
   const p = parent(s, { checks: false });
-  const incomplete = { ...contract(undefined), checks: [] };
+  const incomplete = { ...contract(undefined), checks: [], coverage: [{ acceptanceIndex: 0, kind: "behavior", checkIndexes: [] }] };
   delete incomplete.runId;
   await assert.rejects(executeTool("set_task_contract", incomplete, p.context), /structured acceptance checks.*not saved/s);
   assert.equal(getAgentState(p.conv.id).contract, null);
@@ -257,7 +259,10 @@ test("a refused parent image or command cannot freeze an incomplete coding contr
   const image = await executeTool("generate_image", { prompt: "Create the requested brand image before the website phase." }, p.context);
   assert.equal(images, 1); assert.equal(existsSync(join(s.root, image.result.path)), true);
   assert.equal(taskContext(p.entry.run.id).actionsStarted, true);
-  await assert.rejects(executeTool("set_task_contract", corrected, p.context), /frozen/);
+  const frozenVersion = taskContext(p.entry.run.id).contractVersion;
+  await executeTool("set_task_contract", corrected, p.context);
+  assert.equal(taskContext(p.entry.run.id).contractVersion, frozenVersion, "Replaying identical criteria is an idempotent acknowledgement");
+  await assert.rejects(executeTool("set_task_contract", { ...corrected, objective: "Replace the frozen goal" }, p.context), /frozen/);
   assert.equal((await dispatchCodingWorker(task, p.context)).result.status, "completed");
   assert.equal(codingChildren(p.entry.run.id).length, 1);
   assert.equal(readFileSync(join(s.root, "sort.cjs"), "utf8"), source);
@@ -351,7 +356,10 @@ test("repeated missing source review retains the final blocker text with needs_r
 test("explicit post-worker verify refuses before approval, while no-child baseline and Continue prologue still run", async () => {
   const s = await setup(goodWorker()), p = parent(s);
   writeFileSync(join(s.root, "sort.cjs"), source);
-  assert.equal((await executeTool("verify_task", {}, p.context)).result.passed, true, "baseline verification before dispatch stays available");
+  const baseline = (await executeTool("verify_task", {}, p.context)).result;
+  assert.equal(baseline.checksPassed, true, "Scoped baseline verification before dispatch stays available");
+  assert.equal(baseline.passed, false, "No worker handoff means the existing project behavior check has not run");
+  assert.equal(baseline.acceptanceCoverage.requirements[0].status, "unverified");
   await dispatchCodingWorker(task, p.context);
   setSetting("harness.settings", JSON.stringify({ approvalMode: "ask", contextTokens: 65536, maxRunSeconds: 60, typeSafeEnabled: false }));
   const before = db().prepare("SELECT count(*) n FROM tool_operations WHERE run_id=?").get(p.entry.run.id).n;
@@ -367,7 +375,11 @@ test("explicit post-worker verify refuses before approval, while no-child baseli
 });
 
 test("image artifact review uses fresh parent pixels and current hashes while source review remains strict", async () => {
-  const s = await setup(goodWorker()), p = parent(s);
+  let workerRound = 0;
+  const s = await setup((_body, response) => reply(response, ++workerRound === 1
+    ? { calls: [{ name: "write_file", args: { path: "sort.cjs", content: source } }] }
+    : workerRound === 2 ? { calls: [{ name: "view_image", args: { path: "assets/hero.png" } }] }
+    : { content: "Sort changed; image viewed." })), p = parent(s);
   const imagePath = "assets/hero.png"; mkdirSync(join(s.root, "assets"));
   const paint = color => sharp({ create: { width: 8, height: 8, channels: 3, background: color } }).png().toFile(join(s.root, imagePath));
   await paint("#345678");
@@ -383,7 +395,7 @@ test("image artifact review uses fresh parent pixels and current hashes while so
   await new Promise(resolve => setTimeout(resolve, 5));
   await dispatchCodingWorker(task, p.context);
   const child = codingChildren(p.entry.run.id)[0];
-  await saveView({ ...p.context, conversationId: child.conversation_id, runId: child.id, bot: s.worker });
+  assert.ok(listMessages(child.conversation_id).some(row => row.name === "view_image" && row.state === "done"), "Worker inspected the actual image before completing");
   const metadataOnly = await saveView(p.context, false);
   let review = codingReviewState(p.entry.run.id);
   assert.match(review.reason, /read_file: sort\.cjs/);
@@ -399,6 +411,40 @@ test("image artifact review uses fresh parent pixels and current hashes while so
   assert.match(codingReviewState(p.entry.run.id).reason, /view_image: assets\/hero\.png/, "Changing the file invalidates the earlier pixel evidence");
   await saveView();
   assert.equal(codingReviewState(p.entry.run.id), null);
+  assert.equal((await executeTool("verify_task", {}, p.context)).result.passed, true);
+  assert.equal(codingReviewState(p.entry.run.id, true), null);
+});
+
+test("browser evidence does not require redundant source review, while generated art and requested screenshots still require fresh parent pixels", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  const incidental = "assets/capture.png", requested = "assets/requested.png", generated = "screenshots/browser-generated.png";
+  mkdirSync(join(s.root, "assets")); mkdirSync(join(s.root, "screenshots"));
+  for (const path of [incidental, requested, generated]) {
+    await sharp({ create: { width: 8, height: 8, channels: 3, background: "#345678" } }).png().toFile(join(s.root, path));
+  }
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [...contract(p.entry.run.id).checks,
+    { kind: "file_exists", target: requested, description: "Requested screenshot deliverable" }] });
+  await dispatchCodingWorker(task, p.context);
+  const child = codingChildren(p.entry.run.id)[0];
+  // Preserve the producers recorded by actual tool results; identical image formats and misleading
+  // names must not determine which files are product outputs and which are browser observations.
+  recordRunArtifacts(child.id, s.root, [incidental, requested], "browser");
+  recordRunArtifacts(child.id, s.root, [generated], "generate_image");
+  const provenance = registeredArtifacts(child.id);
+  assert.deepEqual(codingArtifactPaths(p.entry.run.id).sort(), [generated, "sort.cjs"].sort());
+  addMessage(p.conv.id, "tool", JSON.stringify(readWorkspaceFile("sort.cjs", s.root)), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  let review = codingReviewState(p.entry.run.id);
+  assert.match(review.reason, /assets\/requested\.png/);
+  assert.match(review.reason, /screenshots\/browser-generated\.png/);
+  assert.ok(!review.reason.includes(incidental), "Incidental browser captures remain evidence rather than creating another product review");
+  for (const path of [generated, requested]) {
+    const outcome = await executeTool("view_image", { path }, p.context);
+    const row = addMessage(p.conv.id, "tool", JSON.stringify(outcome.result), { name: "view_image", runId: p.entry.run.id, state: "done" });
+    for (const image of outcome.images) addAttachment(row.id, image);
+  }
+  assert.equal(codingReviewState(p.entry.run.id), null);
+  assert.deepEqual(registeredArtifacts(child.id), provenance, "Filtering review obligations cannot delete or rewrite retained browser provenance");
+  assert.ok(provenance.filter(row => row.producer === "browser").every(row => row.bytes > 0 && /^[a-f0-9]{64}$/.test(row.sha256)));
   assert.equal((await executeTool("verify_task", {}, p.context)).result.passed, true);
   assert.equal(codingReviewState(p.entry.run.id, true), null);
 });
@@ -451,7 +497,7 @@ test("a repair worker's one-line edit does not stand in for an earlier worker's 
   assert.equal(codingReviewState(p.entry.run.id), null);
 });
 
-test("phase reminders are keyed by worker and capped at three per parent context", async () => {
+test("phase reminders are bounded per worker and phase, renewed by an actual new worker", async () => {
   const s = await setup(goodWorker()), p = parent(s);
   const verdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };
   const ctx = { conversationId: p.conv.id, runId: p.entry.run.id, root: s.root, emit: () => {}, settings: readConfig(), roster: [], maxRounds: 12,
@@ -472,7 +518,8 @@ test("phase reminders are keyed by worker and capped at three per parent context
   const second = await dispatchCodingWorker(task, p.context);
   assert.notEqual(codingReviewState(p.entry.run.id).childRunId, first.result.runId);
   assert.equal(codingReviewState(p.entry.run.id).childRunId, second.result.runId);
-  assert.equal(await evaluate(), "break"); assert.equal(retracted, 0); assert.equal(annotated, 4);
+  assert.equal(await evaluate(), "continue", "A new completed worker renews the review phase instead of consuming a lifetime reminder cap");
+  assert.equal(await evaluate(), "break", "The same pending phase cannot loop indefinitely"); assert.equal(retracted, 0); assert.equal(annotated, 5);
   assert.equal(verdict.status, "needs_review"); assert.match(verdict.finalReason, /^Coding review incomplete:/);
 });
 
@@ -513,6 +560,129 @@ test("actual main-worker-main flow transfers writer, reviews current files and r
   }
   assert.ok(!s.provider.requests.some(body => body.questions?.addresses_request || body.questions?.unsupported_completion), "coding answers make no semantic review request");
   assert.equal(db().prepare("SELECT count(*) n FROM workspace_write_owners").get().n, 0);
+});
+
+test("prepared coding requests preserve the semantic contract and scoped exact recall across SQLite reopen and Continue", async () => {
+  let calls = 0, expectedContract;
+  const requests = [], assignments = ["Implement numeric sorting.\n  Keep exact assigned scope and whitespace.\n", "Inspect the same numeric implementation after Continue.\n"];
+  const reference = "\n\nThe fixed original acceptance contract is in the app's run context. Do not weaken or replace it.";
+  const s = await setup((body, response) => {
+    assert.equal(body.model, "worker-model");
+    const index = calls++, ordinal = Math.floor(index / 4), step = index % 4;
+    assert.ok(ordinal < 2, "Both actual workers finish in four fixture responses, including explicit contract recall");
+    const block = body.messages.find(message => typeof message.content === "string" && message.content.startsWith("[Run context from the app, not a user request]"));
+    const user = body.messages.find(message => message.role === "user" && message.content === assignments[ordinal] + reference);
+    assert.ok(block && user, "The assignment is byte-for-byte preserved and the durable block reaches the actual provider request");
+    assert.equal((block.content + user.content).split(expectedContract).length - 1, 0, "Executable checks do not displace source in the permanent request prefix");
+    const projected = JSON.parse(block.content.match(/Task contract[^\n]*:\n(\{[^\n]+\})/)[1]);
+    const canonical = JSON.parse(expectedContract);
+    for (const field of ["objective", "scope", "constraints", "acceptance", "decisions", "risks", "proposedBy", "runId", "coverageVersion"])
+      assert.deepEqual(projected[field], canonical[field], `Every ${field} value is preserved exactly`);
+    assert.equal(projected.checks, undefined); assert.equal(projected.coverage, undefined);
+    assert.equal(projected.verification.checks, canonical.checks.length);
+    assert.equal(projected.verification.coverageEntries, canonical.coverage.length);
+    const childRunId = projected.verification.recall.replace(/^contract:/, "");
+    assert.equal(taskContext(childRunId).contractVersion, projected.verification.contractVersion);
+    assert.ok(taskContext(childRunId).parentRunId, "The retrieval reference belongs to the actual child attempt");
+    assert.notEqual(childRunId, canonical.runId, "Worker recall uses its own conversation, not its parent's private ID");
+    if (step === 1) {
+      const recalled = JSON.parse(body.messages.findLast(message => message.role === "tool").content);
+      assert.equal(JSON.stringify(JSON.parse(recalled.text.slice(recalled.text.indexOf("\n") + 1).trim()).contract), expectedContract,
+        "The worker's actual recall result retains every canonical check and coverage link");
+    }
+    requests.push({ block: block.content, user: user.content });
+    reply(response, step === 0 ? { calls: [{ name: "history_recall", args: { query: projected.verification.recall } }] }
+      : step === 1 ? { calls: [{ name: "read_file", args: { path: "sort.cjs" } }] }
+      : step === 2 ? { calls: [{ name: "write_file", args: { path: "sort.cjs", content: source } }] }
+      : { content: "Assigned numeric implementation is ready for parent review." });
+  }, { persistent: true });
+  const p = parent(s);
+  expectedContract = JSON.stringify(getAgentState(p.conv.id).contract);
+  const first = await dispatchCodingWorker({ ...task, prompt: assignments[0] }, p.context);
+  assert.equal(first.result.status, "completed");
+  const rows = listMessages(first.result.conversationId);
+  const savedBlock = db().prepare("SELECT context_block FROM runs WHERE id=?").get(first.result.runId).context_block;
+  assert.ok(savedBlock.includes(`contract:${first.result.runId}`));
+  assert.ok(!savedBlock.includes(expectedContract));
+  assert.equal(JSON.stringify(getAgentState(first.result.conversationId).contract), expectedContract, "The canonical child contract remains complete");
+  assert.equal(rows.find(row => row.role === "user").content, assignments[0] + reference);
+  assert.deepEqual(requests.slice(0, 4).map(request => request.block), Array(4).fill(requests[0].block), "Later requests append without rewriting the contract prefix");
+  assert.throws(() => recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [] }), /frozen/);
+  const originalTask = taskContext(p.entry.run.id).taskId;
+  finishRun(p.entry.run.id, "needs_review"); p.entry.dispose(); releaseWorkspaceWriter(p.entry.run.id);
+  closeDb();
+  assert.deepEqual(listMessages(first.result.conversationId), rows, "Reopening SQLite never rewrites already-sent rows");
+  assert.equal(db().prepare("SELECT context_block FROM runs WHERE id=?").get(first.result.runId).context_block, savedBlock);
+  const resumed = parent(s, { conversation: p.conv, pin: false, checks: false, resume: true });
+  assert.equal(taskContext(resumed.entry.run.id).taskId, originalTask);
+  assert.equal(JSON.stringify(getAgentState(p.conv.id).contract), expectedContract);
+  const second = await dispatchCodingWorker({ ...task, prompt: assignments[1] }, resumed.context);
+  assert.equal(second.result.status, "completed");
+  assert.equal(JSON.stringify(getAgentState(second.result.conversationId).contract), expectedContract);
+  assert.deepEqual(requests.slice(4).map(request => request.block), Array(4).fill(requests[4].block));
+  assert.deepEqual(listMessages(first.result.conversationId), rows, "A new child leaves the old prompt/evidence untouched");
+  assert.equal(calls, 8);
+});
+
+test("partial implementation hands failed future criteria back without scope expansion; only the owner completes all batches", async () => {
+  let m = 0, w = 0, p;
+  const future = "__batch_b_ready__", completeSource = `${source}// ${future}\n`;
+  const batchA = { title: "Batch A: numeric sort only", prompt: "Implement numeric sorting only. Do not add the Batch B marker. Return to the parent for Batch B." };
+  const batchB = { title: "Batch B: future marker", prompt: `Add the assigned ${future} marker to sort.cjs, retaining the numeric implementation.` };
+  const s = await setup((body, response) => {
+    if (body.model === "worker-model") {
+      const step = w++;
+      assert.ok(step < 4, "No worker is given an automatic repair turn outside its assigned batch");
+      assert.match(JSON.stringify(body.messages), /Failed inherited checks do not authorize scope expansion/);
+      return reply(response, step % 2 === 0
+        ? { calls: [{ name: "write_file", args: { path: "sort.cjs", content: step === 0 ? source : completeSource } }] }
+        : { content: step === 1 ? "Batch A is implemented. Batch B remains assigned to the parent." : "Batch B is implemented; returning actual results for parent review." });
+    }
+    const step = m++;
+    assert.ok(step < 6, "The parent can finish after two bounded batches and its actual review");
+    if (step === 1) {
+      assert.equal(w, 2, "The first batch returned without a forced worker repair turn");
+      assert.equal(readFileSync(join(s.root, "sort.cjs"), "utf8"), source, "Batch A did not implement the future criterion");
+      assert.equal(codingChildren(p.entry.run.id)[0].status, "needs_review");
+    }
+    if (step === 3) {
+      assert.equal(getRun(p.entry.run.id).status, "running", "Premature owner completion was refused");
+      assert.equal(getAgentState(p.conv.id).verification.passed, false);
+      assert.match(JSON.stringify(body.messages), /VERIFICATION INCOMPLETE:/);
+    }
+    const rounds = [
+      { calls: [{ name: "dispatch_coding_worker", args: batchA }] },
+      { calls: [{ name: "read_file", args: { path: "sort.cjs" } }, { name: "verify_task", args: {} }] },
+      { content: "The whole task is complete." },
+      { calls: [{ name: "dispatch_coding_worker", args: batchB }] },
+      { calls: [{ name: "read_file", args: { path: "sort.cjs" } }, { name: "verify_task", args: {} }] },
+      { content: "Both batches are complete. I inspected the final source and all original checks pass." },
+    ];
+    reply(response, rounds[step]);
+  });
+  p = parent(s, { checks: false });
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [
+    ...contract(p.entry.run.id).checks,
+    { kind: "file_contains", target: "sort.cjs", expected: future, description: "Batch B's future marker exists" },
+  ] });
+  const originalContract = getAgentState(p.conv.id).contract;
+  const result = await executeRun(p.entry);
+  assert.equal(result.run.status, "completed", result.run.error);
+  assert.deepEqual([m, w], [6, 4]);
+  const [first, second] = codingChildren(p.entry.run.id);
+  assert.deepEqual([first.status, second.status], ["needs_review", "completed"]);
+  assert.match(first.error, /Worker handback/);
+  const firstState = getAgentState(first.conversation_id), lastState = getAgentState(second.conversation_id);
+  assert.equal(firstState.verification.passed, false);
+  assert.ok(firstState.verification.results.some(row => row.check.expected === future && !row.passed));
+  assert.ok(firstState.verification.results.some(row => row.check.kind === "command" && row.passed), "The real project check passed for Batch A");
+  assert.equal(listMessages(first.conversation_id).filter(row => row.name === "verify_task").length, 1);
+  for (const state of [firstState, lastState, getAgentState(p.conv.id)]) assert.deepEqual(state.contract, originalContract, "All roles retain the original whole-task criteria");
+  assert.equal(lastState.verification.passed, true);
+  assert.equal(getAgentState(p.conv.id).verification.passed, true);
+  assert.deepEqual(listMessages(p.conv.id).filter(row => row.name === "verify_task").map(row => row.state), ["error", "done"]);
+  assert.equal(codingReviewGap(p.entry.run.id, true), null);
+  assert.equal(readFileSync(join(s.root, "sort.cjs"), "utf8"), completeSource);
 });
 
 test("worker prose or its own verification cannot satisfy current parent artifact review", async () => {
@@ -558,9 +728,13 @@ test("unchanged pre-worker reads and shorter pages do not suppress the parent's 
   await dispatchCodingWorker(task, p.context);
   const page = (await executeTool("read_file", { path: "sort.cjs", max_lines: 1 }, p.context)).result;
   assert.equal(page.unchanged, undefined); record(page);
+  assert.equal(page.sourceInspection.complete, false, "The same bytes seen before the worker are not a fresh parent inspection");
+  assert.equal(page.sourceInspection.readLines, 1);
+  assert.equal(page.sourceInspection.next.start_line, 2);
   assert.match(codingReviewGap(p.entry.run.id), /main bot must read/);
   const full = (await executeTool("read_file", { path: "sort.cjs" }, p.context)).result;
   assert.equal(full.unchanged, undefined); record(full);
+  assert.equal(full.sourceInspection.complete, true);
   assert.equal(codingReviewGap(p.entry.run.id), null);
 });
 
@@ -607,7 +781,10 @@ test("repair cap and pinned worker persist across Continue without resetting sha
   assert.equal(codingChildren(resumed.entry.run.id).length, 2);
   assert.deepEqual(buildReceipt(p.entry.run.id).codingWorkers.map(worker => worker.runId), [codingChildren(p.entry.run.id)[0].id]);
   assert.deepEqual(buildReceipt(resumed.entry.run.id).codingWorkers.map(worker => worker.runId), [codingChildren(resumed.entry.run.id)[1].id]);
-  assert.throws(() => recordTaskContract(resumed.entry.run.id, contract(resumed.entry.run.id)), /frozen/);
+  const frozenVersion = taskContext(resumed.entry.run.id).contractVersion;
+  assert.equal(recordTaskContract(resumed.entry.run.id, contract(resumed.entry.run.id)).unchanged, true);
+  assert.equal(taskContext(resumed.entry.run.id).contractVersion, frozenVersion);
+  assert.throws(() => recordTaskContract(resumed.entry.run.id, { ...contract(resumed.entry.run.id), checks: [] }), /frozen/);
   assert.ok(taskContext(resumed.entry.run.id).roundsUsed >= 4);
 });
 
@@ -654,7 +831,7 @@ test("automatic coding repairs share a persisted budget across Continue without 
 test("active and unknown operations prevent dispatch instead of releasing their writer", async () => {
   const s = await setup(), p = parent(s);
   await assert.rejects(runToolOperation("run_command", { command: "uncertain fixture" }, p.entry.run.id, s.root, async () => { throw new Error("transport lost after start"); }), /transport/);
-  await assert.rejects(dispatchCodingWorker(task, p.context), /unknown outcome/);
+  await assert.rejects(dispatchCodingWorker(task, p.context), /not settled.*termination proof/);
   assert.equal(codingChildren(p.entry.run.id).length, 0);
   assert.equal(s.provider.requests.length, 0);
   assert.equal(db().prepare("SELECT run_id FROM workspace_write_owners").get().run_id, p.entry.run.id);

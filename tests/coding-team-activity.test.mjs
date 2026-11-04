@@ -6,6 +6,7 @@ import { closeDb, createConversation, db, finishRun, getRun, setSetting } from "
 import { getBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { codingStore, pinCodingConfig } from "../lib/codingOrchestrationState.ts";
+import { startRunActivity } from "../lib/runActivity.ts";
 import { codingActivities } from "../lib/codingActivity.ts";
 import { botActivity } from "../lib/botActivity.ts";
 import { taskContext } from "../lib/taskCoordinator.ts";
@@ -62,6 +63,9 @@ test("real SQLite/API exposes both actual coding identities, waits for implement
   assert.equal(codingActivityKind(activity.worker), "working");
   assert.doesNotMatch(JSON.stringify(activity), /Private|private-endpoint|private-model|private-connection/);
   complete(child);
+  assert.equal(f.projection().reviewer.phase, "planning", "A returned worker does not invent a review phase.");
+  const review = startRunActivity(f.parent.run.id);
+  review.recorder.event({ type: "stage", id: "review", state: "active", label: "Reviewing", taskPhase: "review" }); review.close();
   assert.equal(f.projection().reviewer.phase, "reviewing");
   assert.equal(f.projection().worker.phase, "returned", "Child completion is not task completion.");
   const reviewing = (await (await GET()).json()).conversations[0];
@@ -81,7 +85,7 @@ test("latest repair attempt replaces the earlier completed child", () => {
   assert.equal(f.projection().worker.phase, "coding");
   assert.equal(f.projection().reviewer.phase, "waiting");
   complete(repair, "needs_review");
-  assert.equal(f.projection().reviewer.phase, "reviewing");
+  assert.equal(f.projection().reviewer.phase, "planning");
   assert.equal(f.projection().worker.phase, "attention");
 });
 
@@ -131,7 +135,7 @@ test("explicit Continue retains prior coding handback for the same root task", a
   const continued = beginRun(f.conversation.id, f.temp.path, "unused-local-only", "no-model-call", undefined, { botId: f.main.id, resume: true }); entries.push(continued);
   const chat = (await (await GET()).json()).conversations[0];
   assert.equal(chat.codingActivity.runId, continued.run.id);
-  assert.equal(chat.codingActivity.reviewer.phase, "reviewing");
+  assert.equal(chat.codingActivity.reviewer.phase, "planning", "A new attempt has its own recorded phase; prior handback is history.");
   assert.equal(chat.codingActivity.worker.runId, child.run.id);
 });
 

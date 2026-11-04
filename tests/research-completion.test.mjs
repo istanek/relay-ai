@@ -52,7 +52,7 @@ test("time reserve finishes recorded tools with skipped results and requests a c
       reply(response, { calls: [{ name: "x_search", args: { query: "One more speculative search" } }] });
     } else {
       assert.equal(body.tools, undefined);
-      assert.equal(body.max_tokens, 2048, "A bounded closing answer retains space for sources and coverage; the original deadline still applies");
+      assert.equal(body.max_tokens, 4096, "The closing answer retains the configured response ceiling; the original deadline still applies");
       assert.equal(body.chat_template_kwargs.enable_thinking, false);
       assert.match(body.messages.filter(message => message.role === "system").map(message => message.content).join("\n"), /time.*closing summary|closing summary.*time/i);
       assert.match(body.messages.find(message => message.role === "tool").content, /No action was started/);

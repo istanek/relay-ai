@@ -193,7 +193,15 @@ test("at 16k a step that cannot reach its target leaves half of the room below t
   const plain = estimateTokens((await prepareAsRun(conversation.id, 0, tightConfig(0), root)).prepared.messages);
   const line = Buffer.byteLength(JSON.stringify(tightConfig(1).agentIdentity)) - 2;
   const cfg = tightConfig(Math.ceil((COMPACT_LOW * budget + 850 - plain) * 3 / line));
-  const { prepared: first } = await prepareAsRun(conversation.id, 0, cfg, root);
+  let { prepared: first } = await prepareAsRun(conversation.id, 0, cfg, root);
+  // Whole padding lines can overshoot the intended LOW+850 head enough to
+  // consume an append round. Trim only that fixture overshoot, measuring the
+  // same production request; leave the runtime budget and cadence checks fixed.
+  const excess = estimateTokens(first.messages) - Math.ceil(COMPACT_LOW * budget + 850);
+  if (excess > 0) {
+    cfg.agentIdentity = cfg.agentIdentity.slice(0, -excess * 3);
+    ({ prepared: first } = await prepareAsRun(conversation.id, 0, cfg, root));
+  }
   // Like the agent's 4.3k: above the step's target, so no step reaches it, and below 90%.
   assert.ok(estimateTokens(first.messages) > COMPACT_LOW * budget + 800 && estimateTokens(first.messages) < COMPACT_HIGH * budget, `the head and request alone are ${estimateTokens(first.messages)} of ${budget}`);
   const steps = [];

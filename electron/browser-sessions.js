@@ -812,18 +812,19 @@ class BrowserSession {
         return this.reply(await abortable(work, stop), started);
       } catch (error) {
         if (signal?.aborted) {
+          // Capture dispatch evidence before closeEntry clears the active action.
+          const acted = this.acted(this.acting);
+          const receipt = { ...acted, ...(this.acting.element ? { element: this.acting.element } : {}) };
           // "Send now" (keepSession) ends the step, not the run: a page that still answers keeps its session, its
           // fields and state. Stop closes the window at once, even while the renderer is busy (measured in ms).
           if (signal.reason?.keepSession === true) {
             after = this.interrupted();
             // What the action had already sent or decided goes with the abort, read in the same turn as the finally below
             // ends the action: the server tells the model, which "check its effects" alone would leave to guess.
-            const acted = this.acted(this.acting);
-            if (Object.keys(acted).length) {
-              throw Object.assign(new Error(String(signal.reason.message ?? "Interrupted.")), { name: "AbortError", keepSession: true,
-                acted: { ...acted, ...(this.acting.element ? { element: this.acting.element } : {}) } });
-            }
           } else void closeEntry(this, "stopped");
+          if (Object.keys(acted).length) throw Object.assign(new Error(String(signal.reason?.message ?? "Stopped.")), {
+            name: "AbortError", ...(signal.reason?.keepSession === true ? { keepSession: true } : {}), acted: receipt,
+          });
           throw signal.reason;
         }
         // What the action already sent stays in the reply, whatever ended it: reply() reads it before the finally ends it.

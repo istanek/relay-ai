@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runStats, INSPECTION_TOOLS } from "../lib/runLoopState.ts";
+import { runStats } from "../lib/runLoopState.ts";
 import { SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, adoptHandoffCapacity, appendRuntimeSystemMessages, closingInstruction } from "../lib/runBudget.ts";
 import { isContextRejection, canRecoverStream, canRecoverOutput } from "../lib/runLoopTurn.ts";
 import { InterruptedModelStreamError } from "../lib/interruptedStream.ts";
@@ -22,21 +22,18 @@ test("runStats derives estimated tokens from characters only when the provider r
   const joined = runStats(ledger({ modelsUsed: new Set(["Cloud: deepseek", "Local: qwen"]) }), started, "Local");
   assert.equal(joined.model, "Cloud: deepseek → Local: qwen"); assert.equal(joined.endpoint, "Local");
   assert.equal(runStats(ledger(), Date.now(), "Test").ms >= 1, true, "Elapsed time never reads as zero.");
-  assert.equal(INSPECTION_TOOLS.size, 18); assert.ok(INSPECTION_TOOLS.has("read_file")); assert.ok(INSPECTION_TOOLS.has("gmail_read_attachment"));
-  assert.ok(INSPECTION_TOOLS.has("view_shared_screen"), "Reading the explicitly shared frame counts as inspection, not a write.");
-  assert.ok(!INSPECTION_TOOLS.has("write_file")); assert.ok(!INSPECTION_TOOLS.has("computer_command"));
 });
 
-test("prepareClosing bounds the closing answer to 2048 tokens without auxiliary reduction and keeps a smaller ceiling", () => {
+test("prepareClosing preserves the configured and context-limited allowance without auxiliary reduction", () => {
   const cfg = { endpoint: endpoint("test"), model: "m", enableThinking: true, temperature: 0.3, maxTokens: 4096, contextTokens: 32768, outputReserve: 4096 };
   const budget = { outputCeiling: 4096, recoveringOutput: false };
   prepareClosing(cfg, budget);
-  assert.equal(budget.outputCeiling, 2048); assert.equal(cfg.maxTokens, 2048); assert.equal(cfg.skipAuxiliaryReduction, true); assert.equal(cfg.enableThinking, false);
+  assert.equal(budget.outputCeiling, 4096); assert.equal(cfg.maxTokens, 4096); assert.equal(cfg.skipAuxiliaryReduction, true); assert.equal(cfg.enableThinking, false);
   assert.equal(cfg.outputReserve, 4096, "the compaction budget keeps the run's reserve: a closing answer does not move its thresholds");
   const small = { endpoint: endpoint("test"), model: "m", enableThinking: false, temperature: 0.3, maxTokens: 900, contextTokens: 8192 };
   const smallBudget = { outputCeiling: 1200, recoveringOutput: false };
   prepareClosing(small, smallBudget);
-  assert.equal(smallBudget.outputCeiling, 1200); assert.equal(small.maxTokens, 900, "A ceiling below 2048 is never raised.");
+  assert.equal(smallBudget.outputCeiling, 1200); assert.equal(small.maxTokens, 900, "Existing context pressure is never bypassed.");
 });
 
 test("shrinkToReportedContext adopts the provider's number for the context, the ceiling and a native Ollama window", () => {

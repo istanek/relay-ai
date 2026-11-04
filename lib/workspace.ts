@@ -11,6 +11,8 @@ import { developmentEnvironment } from "./runtimePaths";
 import { runWindowsCommand } from "./windowsJob";
 import { rewriteChains } from "./powershellChains";
 import { replaceFile } from "./replaceFile";
+import { assertOperationMayCommit, recordOperationResource, type OperationResource } from "./operationEffects";
+import { processBirth } from "./processOwner";
 
 export const WORKSPACE_SETTING = "workspace.root";
 export const MAX_READ_BYTES = 2 * 1024 * 1024;
@@ -95,6 +97,7 @@ export function writeWorkspaceFile(path: string, content: string, root = workspa
     const actual = replaced ? hash(readFileSync(target, "utf8")) : "";
     if (actual !== expectedHash) throw new WorkspaceHashConflict(displayPath(target, root), expectedHash, actual);
   }
+  assertOperationMayCommit();
   mkdirSync(dirname(target), { recursive: true });
   const temp = join(dirname(target), `.spark-${randomUUID()}.tmp`);
   try {
@@ -326,7 +329,7 @@ export function searchWorkspace(query: string, path = ".", root = workspaceRoot(
 export type CommandResult = {
   command: string; exitCode: number | null; timedOut: boolean; cancelled: boolean;
   stdout: string; stderr: string; ms: number; outputTruncated: boolean; terminationError: string;
-  terminationProof?: { kind: "windows-job"; empty: true; primaryPid: number; started: boolean };
+  terminationProof?: { kind: "windows-job" | "posix-process-group"; empty: true; primaryPid: number; started: boolean };
 };
 
 /** Commands are autonomous, bounded and cancellable, but NOT an OS sandbox. */
@@ -337,21 +340,49 @@ export function runWorkspaceCommand(command: string, timeoutMs = commandTimeoutM
 /** What a caller watching a running command (lib/backgroundCommands.ts) gets besides the final result: the
  * command's pid, its output as it arrives, a synchronous kill for process exit, and extra environment. */
 export type CommandWatch = {
-  env?: Record<string, string>; onStart?: (pid: number) => void; onOutput?: (stream: "stdout" | "stderr", text: string) => void; onSpawn?: (killNow: () => void) => void;
+  resourceRole?: OperationResource["role"]; onResource?: (identity: Promise<OperationResource>) => void;
+  program?: { executable: string; args: string[] }; onInput?: (send: (text: string) => Promise<void>) => void;
+  env?: Record<string, string>; environment?: NodeJS.ProcessEnv; onStart?: (pid: number) => void; onHost?: (pid: number) => void; onOutput?: (stream: "stdout" | "stderr", text: string) => void; onSpawn?: (killNow: () => void) => void;
 };
 
 /** The same containment and && rewrite as runWorkspaceCommand, with the caller's own time bound. */
 export function startWorkspaceCommand(command: string, timeoutMs: number, root: string, signal?: AbortSignal, watch: CommandWatch = {}): Promise<CommandResult> {
   // Nothing runs yet: a Stop or a missing folder here leaves no outcome to review (lib/toolOperations.ts).
-  try { signal?.throwIfAborted(); ensureWorkspace(root); } catch (error) { throw notStarted(error); }
-  const started = Date.now(), env = { ...developmentEnvironment(root), ...watch.env };
+  try { assertOperationMayCommit(signal); ensureWorkspace(root); } catch (error) { throw notStarted(error); }
+  const caller = watch, journalController = new AbortController();
+  signal = signal ? AbortSignal.any([signal, journalController.signal]) : journalController.signal;
+  let resource: OperationResource = { kind: process.platform === "win32" ? "windows-job" : "posix-process-group", role: watch.resourceRole ?? "foreground", pid: 0, started: "" };
+  let identity = Promise.resolve(resource), hostBirth: Promise<string> = Promise.resolve("");
+  const persist = () => {
+    try { recordOperationResource(resource); }
+    catch (error) { journalController.abort(error); }
+  };
+  watch = { ...caller,
+    onHost: pid => {
+      resource = { ...resource, hostPid: pid }; persist(); // Before the native job can start user code.
+      hostBirth = processBirth(pid); caller.onHost?.(pid);
+    },
+    onStart: pid => {
+      resource = { ...resource, pid }; persist(); // Synchronous PID first; never wait for a birth probe to journal ownership.
+      identity = Promise.all([processBirth(pid), hostBirth]).then(([started, hostStarted]) => {
+        resource = { ...resource, started, ...(resource.hostPid ? { hostStarted } : {}) }; persist(); return resource;
+      });
+      caller.onResource?.(identity); caller.onStart?.(pid);
+    },
+  };
+  const recorded = async (result: CommandResult) => { await identity; return result; };
+  const started = Date.now(), env = { ...(watch.environment ?? developmentEnvironment(root)), ...watch.env };
   if (process.platform === "win32") {
     // Windows PowerShell 5.1 has no && or ||; the result still reports the command as the model wrote it.
     return runWindowsCommand(rewriteChains(command), timeoutMs, root, env, signal, watch)
-      .then(result => ({ command, ...result, ms: Date.now() - started }));
+      .then(result => recorded({ command, ...result, ms: Date.now() - started }));
   }
-  return new Promise((resolveResult) => {
-    const child = spawn("/bin/sh", ["-c", command], { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  return new Promise<CommandResult>((resolveResult) => {
+    const child = spawn(watch.program?.executable ?? "/bin/sh", watch.program?.args ?? ["-c", command], { cwd: root, env, detached: true, stdio: [watch.onInput ? "pipe" : "ignore", "pipe", "pipe"] });
+    if (child.stdin) { child.stdin.on("error", () => {}); watch.onInput?.(text => new Promise<void>((resolve, reject) => {
+      if (signal?.aborted || child.stdin!.destroyed || child.stdin!.writableEnded) { reject(signal?.reason ?? new Error("The contained process input is closed.")); return; }
+      child.stdin!.write(text, error => error ? reject(error) : resolve());
+    })); }
     const limit = 2 * 1024 * 1024;
     const outputs = { stdout: "", stderr: "" };
     const decoders = { stdout: new StringDecoder("utf8"), stderr: new StringDecoder("utf8") };
@@ -359,7 +390,8 @@ export function startWorkspaceCommand(command: string, timeoutMs: number, root: 
     let timedOut = false;
     let cancelled = false;
     let terminationError = "";
-    let killing: Promise<void> | undefined;
+    let finishing = false, finished = false, closed = false;
+    let forcedFinish: ReturnType<typeof setTimeout> | undefined;
     const append = (key: "stdout" | "stderr", text: string) => {
       if (text) watch.onOutput?.(key, text);
       outputs[key] += text;
@@ -368,34 +400,51 @@ export function startWorkspaceCommand(command: string, timeoutMs: number, root: 
         outputTruncated = true;
       }
     };
-    // Its own process group (detached), so one signal ends the command and everything it started.
+    // The proof below covers the owned group, not descendants which deliberately
+    // escape it via setsid. These commands are not an OS sandbox.
     if (child.pid) {
       const pid = child.pid;
       watch.onSpawn?.(() => { try { process.kill(-pid, "SIGKILL"); } catch { /* Already gone. */ } });
       watch.onStart?.(pid);
     }
-    child.stdout.on("data", (chunk: Buffer) => append("stdout", decoders.stdout.write(chunk)));
-    child.stderr.on("data", (chunk: Buffer) => append("stderr", decoders.stderr.write(chunk)));
+    child.stdout!.on("data", (chunk: Buffer) => append("stdout", decoders.stdout.write(chunk)));
+    child.stderr!.on("data", (chunk: Buffer) => append("stderr", decoders.stderr.write(chunk)));
+    const groupGone = () => {
+      if (!child.pid) return true;
+      try { process.kill(-child.pid, 0); return false; }
+      catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+    };
     const kill = () => {
-      if (killing || !child.pid) return;
-      const pid = child.pid;
-      killing = new Promise<void>((done) => {
-        try { process.kill(-pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
-        done();
-      });
+      if (child.pid) try { process.kill(-child.pid, "SIGKILL"); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") terminationError = "Could not signal the owned process group."; }
+      // Escaped descendants can keep inherited pipes open. A bounded callback
+      // returns uncertainty rather than leaving the tool promise hung forever.
+      forcedFinish ??= setTimeout(() => { void finish(null); }, 5000);
     };
     const abort = () => { cancelled = true; kill(); };
     const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
     child.on("error", error => append("stderr", `\n${error.message}`));
-    child.on("close", async code => {
+    const finish = async (code: number | null) => {
+      if (finishing || finished) return;
+      finishing = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
-      await killing;
+      if (!groupGone()) kill(); // A shell may exit while its background child is still writing.
+      const deadline = Date.now() + 5000;
+      while (!groupGone() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+      const empty = groupGone();
+      if (!empty) terminationError ||= "Owned process group termination was not confirmed; writer ownership retained.";
+      if (!closed) terminationError ||= "Process streams did not close after cancellation; a descendant may still be running.";
+      clearTimeout(forcedFinish);
       append("stdout", decoders.stdout.end());
       append("stderr", decoders.stderr.end());
-      resolveResult({ command, exitCode: code, timedOut, cancelled, ...outputs, ms: Date.now() - started, outputTruncated, terminationError });
-    });
-  });
+      child.stdout!.destroy(); child.stderr!.destroy(); child.stdin?.destroy();
+      finished = true;
+      resolveResult({ command, exitCode: code, timedOut, cancelled, ...outputs, ms: Date.now() - started, outputTruncated, terminationError,
+        ...(empty ? { terminationProof: { kind: "posix-process-group", empty: true, primaryPid: child.pid ?? 0, started: Boolean(child.pid) } as const } : {}) });
+    };
+    child.on("close", code => { closed = true; void finish(code); });
+  }).then(recorded);
 }

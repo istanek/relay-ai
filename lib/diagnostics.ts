@@ -71,6 +71,7 @@ export type SpeedRun = {
   rounds: number | null; ms: number | null; ttftMs: number | null; decodeTps: number | null; prefillTps: number | null; cacheHitPct: number | null;
   promptTokensMax: number | null; contextLimit: number | null; modelMs: number | null; toolsMs: number | null; prepareMs: number | null; reviewMs: number | null;
   packed: number | null; omitted: number | null; retries: number | null; cutoffs: number | null;
+  queueMs: number | null; queueRequests: number | null;
 };
 
 const LOG_TAIL_BYTES = 262_144, LOG_ENTRIES = 40;
@@ -199,6 +200,7 @@ export function speedReport(): DiagnosticsReport["speed"] {
     cacheHitPct: measured(speed.cacheHitPct), promptTokensMax: measured(speed.promptTokensMax), contextLimit: measured(stats.contextLimit),
     modelMs: measured(speed.modelMs), toolsMs: measured(speed.toolsMs), prepareMs: measured(speed.prepareMs), reviewMs: measured(speed.reviewMs),
     packed: measured(speed.packedMax), omitted: measured(speed.omittedMax), retries: measured(speed.retries), cutoffs: measured(speed.cutoffs),
+    queueMs: measured(speed.queueMs), queueRequests: measured(speed.queueRequests),
   }));
   return { models, recent };
 }
@@ -233,7 +235,8 @@ export function diagnosticsReport(local: LocalWindowFacts | null = null): Diagno
       notOpened: keys.unopened, unreadable: keys.unreadable, inertLines: keys.inert, note: protectionNote(keys) },
     counts: {
       conversations: count("SELECT count(*) AS n FROM conversations"), messages: count("SELECT count(*) AS n FROM messages"), runs,
-      // An uncertain review ends a run completed only when Jev did not verify it (reviewRoute), so this counts exactly those.
+      // Delivered consultations may complete with an uncertain advisory; count
+      // every completed answer that Jev did not verify, including negative leans.
       notVerified: count("SELECT count(*) AS n FROM runs WHERE status='completed' AND json_valid(receipt) AND json_extract(receipt, '$.semanticReview.status')='uncertain'"),
       bots: bots().length,
       tasks: { enabled: count("SELECT count(*) AS n FROM scheduled_tasks WHERE enabled=1"), paused: count("SELECT count(*) AS n FROM scheduled_tasks WHERE enabled=0") },

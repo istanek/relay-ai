@@ -1,11 +1,22 @@
 import type { TurnResult } from "./provider";
 
+/** Normalize socket read failures to an incomplete stream. Parsing and provider
+ * error events happen in the consumer and must not be swallowed here. */
+export async function* readUntilDisconnected(payloads: AsyncGenerator<string>, signal?: AbortSignal,
+  onDrop?: (error: unknown) => void): AsyncGenerator<string> {
+  try { yield* payloads; } catch (error) { signal?.throwIfAborted(); onDrop?.(error); }
+}
+
 /** The provider ended before committing a completion. No tool calls are executable. */
 export class InterruptedModelStreamError extends Error {
   readonly result: TurnResult;
-  constructor(result: TurnResult) {
-    super("The model stream ended before a completion marker. Partial text was kept; retry to continue.");
+  readonly causeKind: "dropped" | "idle";
+  constructor(result: TurnResult, causeKind: "dropped" | "idle" = "dropped") {
+    super(causeKind === "idle"
+      ? "The model connection stopped producing content, reasoning or tool arguments. Partial text was kept; no incomplete action was executed."
+      : "The model stream ended before a completion marker. Partial text was kept; retry to continue.");
     this.name = "InterruptedModelStreamError";
-    this.result = result;
+    this.causeKind = causeKind;
+    this.result = { ...result, toolCalls: [] };
   }
 }

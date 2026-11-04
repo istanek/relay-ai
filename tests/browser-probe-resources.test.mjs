@@ -8,8 +8,11 @@ import { browserProbeSource, assessBrowserAssertions } from '../electron/html-ve
 function fixture(assertions) {
   let time = 0;
   const calls = { state: 0, reads: 0, draws: 0 }, canvases = [];
-  class Element {
-    constructor(id) { this.id = id; this.parentElement = null; this.tagName = 'CANVAS'; }
+  class Node { contains() { throw new Error('GL-only checks must not run containment hit tests'); } }
+  class Element extends Node {
+    constructor(id) { super(); this.id = id; this.parentElement = null; this.tagName = 'CANVAS'; }
+    get clientWidth() { throw new Error('GL-only checks must not measure viewport width'); }
+    get clientHeight() { throw new Error('GL-only checks must not measure viewport height'); }
     matches(selector) { return selector === 'canvas' || selector === `#${this.id}`; }
     getBoundingClientRect() { return { width: 64, height: 64 }; }
   }
@@ -27,7 +30,7 @@ function fixture(assertions) {
   class Document { querySelectorAll(selector) { return canvases.filter(canvas => canvas.matches(selector)); } }
   const window = { WebGLRenderingContext: GL, getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }) };
   const original = { getContext: Canvas.prototype.getContext, drawArrays: GL.prototype.drawArrays };
-  runInNewContext(browserProbeSource('observe', assertions), { window, document: new Document(), Document, Element, HTMLCanvasElement: Canvas, HTMLImageElement: class {}, performance: { now: () => time } });
+  runInNewContext(browserProbeSource('observe', assertions), { window, document: new Document(), Document, Node, Element, HTMLElement: Element, HTMLCanvasElement: Canvas, HTMLImageElement: class {}, performance: { now: () => time } });
   return {
     calls, original, prototypes: { Canvas, GL }, setTime: value => { time = value; },
     canvas: id => { const canvas = new Canvas(id); canvases.push(canvas); const gl = canvas.getContext('webgl'); gl.canvas = canvas; return gl; },

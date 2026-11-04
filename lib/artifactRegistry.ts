@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { db, getRun } from "./db";
 import { taskContext } from "./taskCoordinator";
 import { resolveInside } from "./workspace";
 
-export type RegisteredArtifact = { runId: string; path: string; producer: string; sha256: string | null; bytes: number | null };
+export type RegisteredArtifact = { runId: string; path: string; producer: string; sha256: string | null; bytes: number | null; temporary?: boolean };
 function store() {
   const handle = db();
   handle.exec(`CREATE TABLE IF NOT EXISTS run_artifacts (
@@ -14,6 +14,9 @@ function store() {
     PRIMARY KEY(run_id,path))`);
   handle.exec(`CREATE TABLE IF NOT EXISTS run_artifact_scopes (
     run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, unresolved INTEGER NOT NULL)`);
+  handle.exec(`CREATE TABLE IF NOT EXISTS run_temporary_artifacts (
+    run_id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(run_id,path),
+    FOREIGN KEY(run_id,path) REFERENCES run_artifacts(run_id,path) ON DELETE CASCADE)`);
   return handle;
 }
 /** Missing output declarations are unknown scope, not proof that no file was produced. */
@@ -60,15 +63,20 @@ export function declareRunArtifacts(runId: string | undefined, root: string, pat
   boundRoot(runId, root);
   const statement = store().prepare(`INSERT INTO run_artifacts VALUES (?,?,?,NULL,NULL,?)
     ON CONFLICT(run_id,path) DO UPDATE SET producer=excluded.producer,sha256=NULL,bytes=NULL,recorded=excluded.recorded`);
-  for (const path of paths) statement.run(runId, path, producer, Date.now());
+  for (const path of paths) {
+    statement.run(runId, path, producer, Date.now());
+    // An explicit output declaration promotes a helper to a required output.
+    store().prepare("DELETE FROM run_temporary_artifacts WHERE run_id=? AND path=?").run(runId, path);
+  }
 }
 /** Register actual bytes after an action returns. A hash is provenance, not acceptance. */
-export function recordRunArtifacts(runId: string | undefined, root: string, paths: string[], producer: string): RegisteredArtifact[] {
+export function recordRunArtifacts(runId: string | undefined, root: string, paths: string[], producer: string, temporary?: boolean): RegisteredArtifact[] {
   if (!runId || !paths.length) return [];
   boundRoot(runId, root);
   const statement = store().prepare(`INSERT INTO run_artifacts VALUES (?,?,?,?,?,?)
     ON CONFLICT(run_id,path) DO UPDATE SET producer=excluded.producer,sha256=excluded.sha256,bytes=excluded.bytes,recorded=excluded.recorded`);
   return paths.map(path => {
+    const helper = temporary === true || temporary === undefined && producer !== "declared_output" && registeredArtifacts(runId, true).some(row => artifactPathKey(row.path) === artifactPathKey(path) && row.temporary);
     let sha256: string | null = null, bytes: number | null = null;
     try {
       const file = resolveInside(path, root), info = statSync(file);
@@ -76,16 +84,40 @@ export function recordRunArtifacts(runId: string | undefined, root: string, path
       const data = readFileSync(file); sha256 = createHash("sha256").update(data).digest("hex"); bytes = data.length;
     } catch { /* Missing/unreadable outputs remain declared and must fail actual verification. */ }
     statement.run(runId, path, producer, sha256, bytes, Date.now());
-    return { runId, path, producer, sha256, bytes };
+    if (helper) store().prepare("INSERT OR IGNORE INTO run_temporary_artifacts VALUES (?,?)").run(runId, path);
+    if (producer === "declared_output" || temporary === false) store().prepare("DELETE FROM run_temporary_artifacts WHERE run_id=? AND path=?").run(runId, path);
+    return { runId, path, producer, sha256, bytes, ...(helper ? { temporary: true } : {}) };
   });
 }
 export function registeredArtifacts(runId: string, includeTask = false): RegisteredArtifact[] {
   const run = getRun(runId); if (!run) return [];
   const task = includeTask ? taskContext(runId) : null;
-  const rows = store().prepare(`SELECT a.run_id AS runId,a.path,a.producer,a.sha256,a.bytes,r.workspace FROM run_artifacts a
+  const rows = store().prepare(`SELECT a.run_id AS runId,a.path,a.producer,a.sha256,a.bytes,r.workspace,
+    EXISTS(SELECT 1 FROM run_temporary_artifacts t WHERE t.run_id=a.run_id AND t.path=a.path) AS temporary FROM run_artifacts a
     JOIN runs r ON r.id=a.run_id WHERE ${task ? "a.run_id IN (SELECT run_id FROM task_attempts WHERE task_id=?)" : "a.run_id=?"}
-    ORDER BY a.recorded,a.rowid`).all(task?.taskId ?? runId) as (RegisteredArtifact & { workspace: string })[];
+    ORDER BY a.recorded,a.rowid`).all(task?.taskId ?? runId) as (Omit<RegisteredArtifact, "temporary"> & { temporary: number; workspace: string })[];
   const latest = new Map<string, RegisteredArtifact>();
-  for (const { workspace, ...row } of rows) if (resolve(workspace) === resolve(run.workspace)) latest.set(row.path, row);
+  for (const { workspace, ...row } of rows) if (resolve(workspace) === resolve(run.workspace)) {
+    const key = artifactPathKey(row.path), earlier = latest.get(key);
+    // A required output cannot be downgraded by a later worker/attempt.
+    latest.set(key, { ...row, temporary: Boolean(row.temporary && (!earlier || earlier.temporary)) });
+  }
   return [...latest.values()];
+}
+
+export const artifactPathKey = (path: string) => process.platform === "win32" ? path.replaceAll("\\", "/").toLowerCase() : path.replaceAll("\\", "/");
+export function deliverableArtifactPaths(runId: string | undefined, paths: string[]): string[] {
+  if (!runId) return paths;
+  const temporary = new Set(registeredArtifacts(runId, true).filter(row => row.temporary).map(row => artifactPathKey(row.path)));
+  return paths.filter(path => !temporary.has(artifactPathKey(path)));
+}
+
+/** Only an explicitly new helper can be temporary; no reclassification of
+ * pre-existing project files or previously required outputs after a failure. */
+export function assertTemporaryArtifact(runId: string | undefined, root: string, path: string) {
+  if (!runId) throw new Error("Temporary files require a tracked run.");
+  if (existsSync(resolveInside(path, root))) throw new Error("Temporary helpers must be NEW files. Existing project files cannot be reclassified; edit an existing helper normally.");
+  const key = artifactPathKey(declaredArtifactPaths([path], root)[0]);
+  if (registeredArtifacts(runId, true).some(row => artifactPathKey(row.path) === key && !row.temporary))
+    throw new Error("A declared output cannot be reclassified as temporary.");
 }

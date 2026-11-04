@@ -19,6 +19,6 @@ test("only the inner fetch_page GET may retry; writes, commands, MCP and verific
   assert.equal(toolExecutionPolicy("verify_task").tracksWorkspaceOperation, true);
   assert.equal(toolExecutionPolicy("control_shared_window").invalidatesVerification, true);
   for (const name of ["new_tool", "__proto__", "constructor"]) assert.deepEqual(toolExecutionPolicy(name), {
-    effect: "unknown", tracksWorkspaceOperation: true, invalidatesVerification: true, retryScope: "none",
+    effect: "unknown", tracksWorkspaceOperation: true, invalidatesVerification: true, retryScope: "none", failureSettlement: "adapter",
   });
 });

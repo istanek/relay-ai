@@ -15,8 +15,8 @@ export function attemptToolRounds(configured: number, remaining?: number | null,
   return Math.max(0, Math.min(limit, requested === undefined ? Infinity : Math.max(0, requested), available ?? Infinity));
 }
 
-export function closingInstruction(reason: string, toolCalls: number): string {
-  return `${reason} Tool execution is now disabled for this closing answer. ${toolCalls} tool attempts were recorded in this attempt; use their actual recorded results, not this count, as evidence. Summarize verified findings with available source links, precise coverage, remaining work and blockers. Distinguish snippets from full content, estimates from exact counts, and failed/skipped calls from successful results. Do not say that no tools were used merely because tools are disabled now. Clearly state why this attempt stopped; do not claim unfinished work is complete or invent missing findings.`;
+export function closingInstruction(reason: string, toolCalls: number, stagnation = false): string {
+  return `${reason} Tool execution is now disabled for this closing answer. ${toolCalls} tool attempts were recorded in this attempt; use their actual recorded results, not this count, as evidence. Summarize verified findings with available source links, precise coverage, remaining work and blockers. Distinguish snippets from full content, estimates from exact counts, and failed/skipped calls from successful results. Do not say that no tools were used merely because tools are disabled now. Clearly state why this attempt stopped; do not claim unfinished work is complete or invent missing findings.${stagnation ? " Repeated tool use stopped; that does not invalidate successful recorded checks. If all required work, source review and findings are resolved on the current artifacts, deliver the supported result and its limitations. Otherwise state the remaining work; do not infer success from the guard." : ""}`;
 }
 
 // The reasons a run closes early, in one place, because receipts, tests and the
@@ -25,12 +25,11 @@ export const SUMMARY_TIME_REASON = "The run is reserving its remaining time for 
 export const SHARED_RESERVE_REASON = "The task is reserving its last shared model request for a closing answer; Continue does not reset the shared allowance.";
 export const attemptLimitReason = (maxRounds: number) => `Reached this attempt's limit of ${maxRounds} tool rounds. Continue uses the remaining shared task allowance; it does not reset that allowance.`;
 
-// The three places a run lowers its output budget mid-flight. cfg is the one
-// TurnConfig of the run and is mutated in place; the budget record keeps the
-// ceiling that preparedConfig() restores before every request.
-/** The closing answer gets at most 2048 tokens, no auxiliary reduction and reduced reasoning. */
+// cfg is the one TurnConfig of the run and is mutated in place; the budget
+// record keeps the ceiling that preparedConfig() restores before every request.
+/** Closing keeps the configured ceiling and actual context limit. Reasoning may
+ * share that allowance even when reduced, so an extra small cap can lose findings. */
 export function prepareClosing(cfg: TurnConfig, budget: OutputBudget): void {
-  budget.outputCeiling = Math.min(budget.outputCeiling, 2048);
   cfg.maxTokens = Math.min(cfg.maxTokens, budget.outputCeiling);
   cfg.skipAuxiliaryReduction = true;
   reduceOutputReasoning(cfg);

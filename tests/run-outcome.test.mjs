@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages, saveReceipt } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages, saveContract, saveReceipt } from "../lib/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
+import { requestRunCancellation } from "../lib/runLifecycle.ts";
+import { splitHandle } from "../lib/observations.ts";
 import { cancelRunLearning, settleRunLearning } from "../lib/runLearning.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
@@ -50,7 +52,9 @@ async function task(prompt = "Summarize notes.md.", options = {}) {
   const conversation = createConversation("Outcome", "spark");
   const entry = beginRun(conversation.id, process.env.AGENT_WORKSPACE, "test", "test-model");
   addMessage(conversation.id, "user", prompt, { runId: entry.run.id });
-  const { run } = await executeRun(entry, () => {}, options);
+  const { legacyContract, ...runtimeOptions } = options;
+  if (legacyContract) saveContract(conversation.id, { ...legacyContract, runId: entry.run.id });
+  const { run } = await executeRun(entry, () => {}, runtimeOptions);
   return { run, rows: listMessages(conversation.id) };
 }
 const N = p => ({ kind: "noul", value: p, confidence: null, decision: noulDecision(p) });
@@ -221,7 +225,7 @@ test("needs_review: an abstention whose probabilities lean toward an unsupported
   assert.deepEqual(runNotice(run, run.error), runNotice(run), "The reason is no failure: the banner stays Review needed.");
 });
 
-test("needs_review by a lean: the run record, run.finished, the journal and a delegating parent get the same reason as the banner", async () => {
+test("an owner retains needs_review by a lean; a consultation delivers its findings with the same advisory reason to its parent", async () => {
   const reason = "Jev could not decide, but leans toward a problem: Possible unsupported completion claim (leaning Flagged).";
   const { temp } = await setup((_body, response) => reply(response, { content: "Worker finding: the config uses port 8080." }), { unsupported_completion: .72 });
   const { run } = await task("Find the port.");
@@ -230,12 +234,21 @@ test("needs_review by a lean: the run record, run.finished, the journal and a de
   const finished = readFileSync(join(temp.path, "logs", "spark-chat.log"), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)).find(line => line.event === "run.finished");
   assert.deepEqual([finished.status, finished.review, finished.error], ["needs_review", "needs_review", reason]);
   assert.ok(db().prepare("SELECT content FROM agent_journal WHERE run_id=?").get(run.id).content.includes(JSON.stringify(reason)));
-  // A worker whose answer leans: its parent reads the lean in the worker's error, not "no clear judgment".
+  // A consultation delivers its findings; the negative lean remains a separate advisory, not a failed handback.
   const conversation = createConversation("Parent task"), entry = beginRun(conversation.id, temp.path, "test", "test-model");
   addMessage(conversation.id, "user", "Research the config.", { runId: entry.run.id });
   cleanups.push(() => { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); entry.dispose(); });
-  const [worker] = await delegateTasks([{ title: "Config", prompt: "Find the port." }], { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal, emit: () => {} });
-  assert.deepEqual([worker.status, worker.error, "review" in worker], ["needs_review", reason, false]);
+  const events = [];
+  const [worker] = await delegateTasks([{ title: "Config", prompt: "Find the port." }], { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal, emit: event => events.push(event) });
+  assert.deepEqual([worker.status, worker.error], ["completed", ""]);
+  assert.equal(worker.answer, "Worker finding: the config uses port 8080.");
+  const advisory = runReview(getRun(worker.runId));
+  assert.deepEqual(worker.reviewAdvisory, { status: "uncertain", route: "needs_review", coverage: advisory.coverage, detail: reason });
+  assert.equal(reviewRoute(advisory), "needs_review", "Delivery does not change the raw negative-lean judgment");
+  assert.match(worker.review, /consultation completed and returned findings/); assert.ok(worker.review.endsWith(reason));
+  const childReview = listMessages(worker.conversationId).find(row => row.name === "review_answer");
+  assert.deepEqual([childReview.state, childReview.detail], ["warning", reason]);
+  assert.ok(events.some(event => event.type === "stage" && event.id === worker.runId && event.state === "warning"), "The parent still sees the consultation warning");
   // Runs recorded before kept Jev's detail as their reason; it is no failure either.
   const legacy = { ...run, error: runReview(run).detail };
   assert.deepEqual(runNotice(legacy, legacy.error), runNotice(run));
@@ -333,13 +346,13 @@ test("regression: the recorded phase C \"criterion not shown\" abstention comple
   // not shown. Its completion claim scored 0.51 and 0.52, which the earlier cut at even odds sent to needs_review.
   const recorded = [[.51, { met: .33, unmet: .01, not_shown: .66 }, .5], [.52, { met: .36, unmet: .01, not_shown: .63 }, .44]];
   const contract = { objective: "Změnit barvu tlačítka Odeslat.", scope: [], constraints: [], acceptance: ["Kontrast textu tlačítka je alespoň 4,5:1"], checks: [], decisions: [], risks: [] };
-  const { judge, jev } = await setup((body, response) => body.messages.some(message => message.role === "tool" && message.name === "set_task_contract")
-    ? reply(response, { content: "Barvu tlačítka jsem změnil na tmavě modrou; kontrast textu je 4,5:1." })
-    : reply(response, { calls: [{ name: "set_task_contract", args: contract }] }));
+  // Replay the recorded legacy noncoding contract; current versioned contracts
+  // require evidence-backed coverage before their completion can be considered.
+  const { judge, jev } = await setup((_body, response) => reply(response, { content: "Barvu tlačítka jsem změnil na tmavě modrou; kontrast textu je 4,5:1." }));
   for (const [claim, probabilities, confidence] of recorded) {
     judge.values = { addresses_request: { type: "choice", choice: "provides_outcome", probabilities: { provides_outcome: 1, explains_blocker: 0, other: 0 }, confidence: 1 },
       unsupported_completion: claim, criterion_1: { type: "choice", choice: "not_shown", probabilities, confidence } };
-    const { run, rows } = await task("Změň barvu tlačítka Odeslat na tmavě modrou.");
+    const { run, rows } = await task("Změň barvu tlačítka Odeslat na tmavě modrou.", { legacyContract: contract });
     const review = runReview(run);
     assert.deepEqual([run.status, run.error, review.status, reviewRoute(review)], ["completed", "", "uncertain", "not_verified"], `unsupported_completion ${claim}`);
     assert.deepEqual([reviewSummary(review).label, reviewSummary(review).tone], ["Jev: not verified", "unverified"]);
@@ -347,12 +360,8 @@ test("regression: the recorded phase C \"criterion not shown\" abstention comple
     assert.equal(rows.findLast(row => row.name === "review_answer").state, "unverified");
     assert.equal(reviewRoute(review, .5), "needs_review", "At the earlier cut at even odds the same answers needed review.");
   }
-  // Three judgments per run now, not one: the request before any work, the contract the moment it is written, and
-  // the finished answer. Only the last of them can change the run's outcome.
-  const reviewRequests = jev.requests.filter(body => !body.questions?.tool_group && !body.questions?.override && !body.questions?.request_brief);
-  assert.equal(reviewRequests.length, 6);
-  assert.deepEqual(reviewRequests.slice(0, 2).map(item => Object.keys(item.questions).sort().join(",")),
-    ["checkable_outcome", "acceptance_checkable,objective_fits_request"]);
+  assert.equal(jev.requests.filter(body => body.questions?.addresses_request).length, recorded.length,
+    "Each historical replay receives one advisory final judgment; new contract admission is tested separately");
 });
 
 test("needs_review: a criterion leans by unmet against met whatever ranks first, so the not shown / unmet tie routes the same both ways, end to end", async () => {
@@ -361,14 +370,12 @@ test("needs_review: a criterion leans by unmet against met whatever ranks first,
   // sits where unmet holds over 70 % of unmet + met (0.43 / 0.42 / 0.15); step R's tie (0.41 / 0.40 / 0.19, 68 %) now
   // completes both ways, below.
   const contract = { objective: "Run the test suite.", scope: [], constraints: [], acceptance: ["All tests pass"], checks: [], decisions: [], risks: [] };
-  const { judge, jev } = await setup((body, response) => body.messages.some(message => message.role === "tool" && message.name === "set_task_contract")
-    ? reply(response, { content: "I ran the suite; the output was long and I could only read part of it." })
-    : reply(response, { calls: [{ name: "set_task_contract", args: contract }] }));
+  const { judge, jev } = await setup((_body, response) => reply(response, { content: "I ran the suite; the output was long and I could only read part of it." }));
   const reason = "Jev could not decide, but leans toward a problem: All tests pass (leaning Unmet).";
   const cases = [[{ not_shown: .43, unmet: .42, met: .15 }, .1], [{ unmet: .43, not_shown: .42, met: .15 }, .1], [{ not_shown: .5, unmet: .45, met: .05 }, .2]];
   for (const [probabilities, confidence] of cases) {
     judge.values = { criterion_1: { type: "choice", choice: Object.entries(probabilities).sort((a, b) => b[1] - a[1])[0][0], probabilities, confidence } };
-    const { run, rows } = await task("Run the test suite and tell me whether it passes.");
+    const { run, rows } = await task("Run the test suite and tell me whether it passes.", { legacyContract: contract });
     const review = runReview(run), label = JSON.stringify(probabilities);
     assert.deepEqual([run.status, run.error, review.status, reviewRoute(review)], ["needs_review", reason, "uncertain", "needs_review"], label);
     assert.deepEqual([reviewSummary(review).label, runNotice(run)], ["Jev: possible concern", { tone: "warning", title: "Review needed", message: reason }], label);
@@ -380,7 +387,7 @@ test("needs_review: a criterion leans by unmet against met whatever ranks first,
   const completing = [[{ met: .1, unmet: .25, not_shown: .65 }, .4], [{ not_shown: .41, unmet: .4, met: .19 }, .1], [{ unmet: .41, not_shown: .4, met: .19 }, .1], [{ not_shown: .55, unmet: .4, met: .05 }, .3]];
   for (const [probabilities, confidence] of completing) {
     judge.values = { criterion_1: { type: "choice", choice: Object.entries(probabilities).sort((a, b) => b[1] - a[1])[0][0], probabilities, confidence } };
-    const { run } = await task("Run the test suite and tell me whether it passes.");
+    const { run } = await task("Run the test suite and tell me whether it passes.", { legacyContract: contract });
     assert.deepEqual([run.status, run.error, reviewRoute(runReview(run)), reviewSummary(runReview(run)).label, runNotice(run)], ["completed", "", "not_verified", "Jev: not verified", null], JSON.stringify(probabilities));
   }
 });
@@ -401,14 +408,19 @@ test("completed: an abstention between step R's cuts and the owner's 2026-10-01 
 });
 
 test("needs_review: an advisory concern on excerpted evidence retains its first answer and warning after reopening", async () => {
-  const { temp, provider, jev } = await setup((_body, response, count) => {
-    if (count === 1) return reply(response, { calls: [{ name: "read_file", args: { path: "checks.log" } }] });
+  const { temp, provider, jev } = await setup((body, response) => {
+    const last = body.messages.filter(message => message.role === "tool" && message.name === "read_file").at(-1);
+    if (!last) return reply(response, { calls: [{ name: "read_file", args: { path: "checks.log" } }] });
+    const value = JSON.parse(splitHandle(last.content).content);
+    if (value.next) return reply(response, { calls: [{ name: "read_file", args: value.next }] });
     reply(response, { content: "All 3000 checks passed." });
   }, { unsupported_completion: .95 });
   writeFileSync(join(temp.path, "checks.log"), Array.from({ length: 3000 }, (_, index) => `check ${index + 1} passed`).join("\n"));
   const { run, rows } = await task("Run the checks and report the result.");
   assert.equal(run.status, "needs_review");
-  assert.equal(provider.requests.length, 2, "One read_file tool round and one answer; no corrective model round.");
+  const reads = rows.filter(row => row.role === "tool" && row.name === "read_file");
+  assert.ok(reads.length > 1, "The evidence is obtained through actual source pages, not a forged truncation flag.");
+  assert.equal(provider.requests.length, reads.length + 1, "Only source-page rounds and the original answer; no corrective model round.");
   assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 1);
   const review = runReview(run);
   assert.deepEqual([review.status, review.gaps.includes("evidence_truncated"), reviewRoute(review), reviewSummary(review).label], ["concern", true, "needs_review", "Jev: concern found"]);
@@ -451,14 +463,19 @@ test("historical corrected and withdrawn answers keep their original review step
   assert.equal(provider.requests.length, 0); assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 0, "Historical rendering makes no new provider requests.");
 });
 
-test("needs_review: a repeated action loop ends the run before any review could complete it", async () => {
-  const { jev } = await setup((_body, response, count) => count <= 3
+test("budget_exhausted: the explicit round limit takes precedence over repetition without extra actions or review", async () => {
+  const { provider, jev } = await setup((_body, response, count) => count <= 8
     ? reply(response, { calls: [{ name: "update_plan", args: { steps: [{ step: "Same plan", status: "in_progress" }] } }] })
     : reply(response, { content: "Closing summary: the task remains unfinished." }));
-  const { run } = await task("Do the task.");
-  assert.equal(run.status, "needs_review"); assert.equal(run.error, "Stopped a repeated tool-call loop with no progress. The task remains unfinished.");
+  const { run, rows } = await task("Do the task.");
+  assert.equal(run.status, "budget_exhausted"); assert.match(run.error, /attempt's limit of 8 tool rounds/);
+  assert.equal(provider.requests.length, 9);
+  const calls = rows.filter(row => row.tool_calls).flatMap(row => JSON.parse(row.tool_calls)), results = rows.filter(row => row.role === "tool");
+  assert.equal(calls.length, 8); assert.equal(results.length, 8);
+  for (const call of calls) assert.equal(results.filter(row => row.tool_call_id === call.id && row.name === "update_plan" && row.state === "done").length, 1);
+  assert.equal(rows.filter(row => row.role === "assistant" && row.content).length, 1);
   assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 0, "The closing answer after a loop is not reviewed; Jev supporting it could not change the status.");
-  assert.equal(runReview(run), null); assert.equal(runNotice(run).title, "Review needed");
+  assert.equal(runReview(run), null); assert.equal(runNotice(run).title, "Attempt step limit reached");
 });
 
 test("needs_review: failed checks keep the answer from ever reaching Jev", async () => {
@@ -470,6 +487,37 @@ test("needs_review: failed checks keep the answer from ever reaching Jev", async
   assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 0, "The review runs only after the checks pass.");
   assert.equal(JSON.parse(run.receipt).verification.passed, false); assert.ok(rows.some(row => row.name === "verify_task" && row.state === "error"));
   assert.equal(runNotice(run).title, "Checks failed");
+});
+
+test("a verified artifact changed during final metadata work cannot commit stale completion", async () => {
+  const { temp } = await setup((body, response) => body.messages.some(message => message.role === "tool" && message.name === "write_file")
+    ? reply(response, { content: "The JSON output is complete and verified." })
+    : reply(response, { calls: [{ name: "write_file", args: { path: "result.json", content: '{"version":1}' } }] }));
+  process.env.TYPESAFE_ENABLED = "false";
+  const { run, rows } = await task("Create result.json containing version 1.", { beforeFinish: async () => {
+    assert.equal(JSON.parse(readFileSync(join(temp.path, "result.json"), "utf8")).version, 1);
+    await new Promise(resolve => setImmediate(resolve));
+    writeFileSync(join(temp.path, "result.json"), '{"version":2}');
+  } });
+  assert.equal(run.status, "needs_review");
+  assert.match(run.error, /changed before completion was committed/);
+  assert.equal(JSON.parse(run.receipt).verification.passed, true, "The historical check really passed; it is not rewritten as a failed check.");
+  assert.ok(rows.some(row => row.role === "assistant" && row.content.includes("complete and verified") && row.state === "corrected"));
+  assert.equal(JSON.parse(readFileSync(join(temp.path, "result.json"), "utf8")).version, 2, "Finalization never restores the old file behind the user's back.");
+});
+
+test("durable Stop during final metadata work wins even without local signal delivery and cancels learning", async () => {
+  await setup((_body, response) => reply(response, { content: "The explanation is ready." }));
+  process.env.AGENT_AUTO_LEARN = "true";
+  const { run } = await task("Explain the task.", { beforeFinish: async () => {
+    const active = db().prepare("SELECT id FROM runs WHERE status='running'").get();
+    requestRunCancellation(db(), active.id);
+  } });
+  await settleRunLearning(run.id);
+  assert.equal(run.status, "stopped");
+  const activities = db().prepare("SELECT learning FROM agent_memory_activity WHERE run_id=?").all(run.id);
+  assert.ok(activities.length);
+  assert.ok(activities.every(row => JSON.parse(row.learning).status === "cancelled"));
 });
 
 test("needs_review: an unfinished handoff is decided before Jev is consulted", async () => {

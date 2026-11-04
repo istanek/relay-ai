@@ -41,10 +41,12 @@ function SpeedSection({ speed }: { speed: DiagnosticsReport["speed"] }) {
     </tbody></table>
     <p className="sp-modal-note">Medians over each model&apos;s recent runs at one Reasoning level, measured per model request. First token includes thinking; Answer starts is the first text or tool call. Thinking counts the tokens a request thought, against the budget Low and Medium send to a local llama.cpp model. Generation is measured by the server where it reports it (llama.cpp, Ollama), otherwise in the app. Prefill needs server timings. Cache reuse is the share of prompt tokens the server reused; cloud connections may not report it.</p>
     <details className="sp-diagnostics-recent"><summary>Recent runs</summary>
-      <table aria-label="Recent runs"><thead><tr><th>Ended</th><th>Kind</th><th>Status</th><th>Model</th><th>Rounds</th><th>Total</th><th>First token</th><th>Generation</th><th>Cache reuse</th><th>Tools</th><th>Jev</th></tr></thead><tbody>
+      <p className="sp-modal-note">Model queue is time spent waiting for another request to release the server. It is separate from First token and generation speed.</p>
+      <table aria-label="Recent runs"><thead><tr><th>Ended</th><th>Kind</th><th>Status</th><th>Model</th><th>Rounds</th><th>Total</th><th>Model queue</th><th>First token</th><th>Generation</th><th>Cache reuse</th><th>Tools</th><th>Jev</th></tr></thead><tbody>
         {speed.recent.map(run => <tr key={run.runId}>
           <td>{run.ended === null ? "—" : new Date(run.ended).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</td>
           <td>{run.kind}</td><td>{run.status}{run.review && <small> · {run.review}</small>}</td><td>{run.model}</td><td>{figure(run.rounds, String)}</td><td>{figure(run.ms, elapsed)}</td>
+          <td>{figure(run.queueMs, elapsed)}{Boolean(run.queueRequests) && <small> · {run.queueRequests} waits</small>}</td>
           <td>{figure(run.ttftMs, elapsed)}</td><td>{figure(run.decodeTps, rate)}</td><td>{figure(run.cacheHitPct, percent)}</td>
           <td>{figure(run.toolsMs, elapsed)}</td><td>{figure(run.reviewMs, elapsed)}</td>
         </tr>)}

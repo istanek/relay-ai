@@ -1,0 +1,46 @@
+import { wait } from "./limits";
+import { log } from "./log";
+
+export type ProviderRetry = { status: number; retry: number; delayMs: number; source: "retry-after" | "rate-window" | "backoff" };
+export type ProviderRetryObserver = (retry: ProviderRetry | null) => void;
+
+/** Retry-After is a minimum wait, never a value to truncate to a shorter cap.
+ * Infinity marks a syntactically valid delay too large to represent safely. */
+export function retryAfterMilliseconds(value: string | null, now = Date.now()): number | undefined {
+  if (!value?.trim()) return;
+  const text = value.trim();
+  const numeric = /^\d+(?:\.\d+)?$/.test(text);
+  const ms = numeric ? Number(text) * 1000
+    : /[a-z]/i.test(text) ? Date.parse(text) - now : NaN;
+  if (numeric && (!Number.isFinite(ms) || !Number.isSafeInteger(Math.ceil(ms)))) return Infinity;
+  if (Number.isFinite(ms) && Number.isSafeInteger(Math.ceil(ms))) return Math.max(0, Math.ceil(ms));
+}
+
+function exhaustedQuota(body: string): boolean {
+  try {
+    const error = JSON.parse(body)?.error;
+    return [error?.type, error?.code].some(value => value === "insufficient_quota" || value === "billing_hard_limit_reached");
+  } catch { return false; }
+}
+
+/** Stateless policy shared by adapters which already retry rejected requests.
+ * Only HTTP errors before an accepted response stream reach this function. */
+export function providerRetry(status: number, retry: number, retryAfter: string | null, body: string, now = Date.now()): ProviderRetry | undefined {
+  if (retry < 1 || retry > 2 || status === 429 && exhaustedQuota(body)) return;
+  const advertised = retryAfterMilliseconds(retryAfter, now);
+  if (advertised !== undefined && !Number.isSafeInteger(now + advertised)) return;
+  return { status, retry, delayMs: advertised ?? (status === 429 ? 60000 * retry : 300 * retry),
+    source: advertised !== undefined ? "retry-after" : status === 429 ? "rate-window" : "backoff" };
+}
+
+export async function waitForProviderRetry(retry: ProviderRetry, endpoint: string, model: string, signal?: AbortSignal, observer?: ProviderRetryObserver) {
+  signal?.throwIfAborted();
+  log("warn", "provider.retry_wait", { endpoint, model, ...retry });
+  const until = Date.now() + retry.delayMs;
+  try {
+    observer?.(retry);
+    // Node clamps overflowing timers to 1 ms. Chunk a long server delay instead;
+    // Stop and the existing task/auxiliary deadline remain active throughout.
+    do { await wait(Math.min(2147483647, Math.max(0, until - Date.now())), signal); } while (Date.now() < until);
+  } finally { observer?.(null); }
+}

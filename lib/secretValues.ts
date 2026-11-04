@@ -164,11 +164,23 @@ export function knownSecretValues(): string[] {
 }
 
 /** Every known key in `text`, also in its JSON-escaped form, becomes the replacement. */
-export function maskKnownSecrets(text: string, replacement = "[redacted]"): string {
-  for (const secret of knownSecretValues()) {
+function maskValues(text: string, values: readonly string[], replacement: string): string {
+  for (const secret of values) {
     text = text.replaceAll(secret, replacement);
     const escaped = JSON.stringify(secret).slice(1, -1);
     if (escaped !== secret) text = text.replaceAll(escaped, replacement);
   }
   return text;
+}
+
+export function maskKnownSecrets(text: string, replacement = "[redacted]"): string {
+  return maskValues(text, knownSecretValues(), replacement);
+}
+
+/** One synchronous export can mask thousands of fields. Snapshot its keys once,
+ * not once per field; never retain this closure across requests or async work.
+ * The next export takes a fresh snapshot, including newly configured keys. */
+export function snapshotSecretMasker(): (text: string) => string {
+  const values = knownSecretValues();
+  return text => maskValues(text, values, "[redacted]");
 }

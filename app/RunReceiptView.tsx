@@ -30,6 +30,8 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   const sources = useMemo(() => Array.from(new Map((receipt?.sources ?? []).map(source => [source.url, source])).values()), [receipt]);
   const commands = useMemo(() => (receipt?.commands ?? []).filter(command => typeof command?.command === "string"), [receipt]);
   const verification = receipt?.verification, notice = runNotice(run, error), review = receiptReviewSummary(receipt);
+  const coverage = verification?.acceptanceCoverage;
+  const coveredRequirements = coverage?.requirements.filter(requirement => requirement.status === "covered").length ?? 0;
   const codingWorkers = receipt?.codingWorkers ?? [];
   const workerChanges = codingWorkers.reduce((total, worker) => total + (worker.recordedChanges ?? 0), 0);
   const unknownWorkerChanges = codingWorkers.some(worker => worker.recordedChanges === null);
@@ -83,7 +85,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
         : ` · ${stats.tokensPerSecond} tok/s`} · {(stats.ms / 1000).toFixed(1)}s</p>}
       {receipt && <><p>{codingWorkers.length
         ? <>{receipt.changes.length} main-bot changes · {workerChanges} recorded worker change{workerChanges === 1 ? "" : "s"}{unknownWorkerChanges && " · some worker records unavailable"}</>
-        : <>{receipt.changes.length} file changes</>} · {verification?.results.length ? verification.passed ? `${verification.results.length} checks passed` : "Checks failed" : "No acceptance checks run"}</p>
+        : <>{receipt.changes.length} file changes</>} · {verification?.results.length ? `${verification.results.filter(result => result.passed).length}/${verification.results.length} checks passed` : "No acceptance checks run"}{coverage && !coverage.complete && " · Requirement coverage incomplete"}</p>
     {receipt.task && <small>Recorded task {receipt.task.taskId} · attempt {receipt.task.attempt} · criteria version {receipt.task.contractVersion}</small>}
     {receipt.operations?.some(operation => ["executing", "outcome_unknown"].includes(operation.state)) && run && <ReleaseWorkspace runId={run.id} />}
     {receipt.contract && <div className="sp-receipt-contract">
@@ -97,6 +99,13 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     {/* Receipts written before lib/receipts.ts skipped a failed call's error row hold entries without a command. */}
     {commands.length > 0 && <ul>{commands.map((command, index) => <li key={index}><code>{command.command.slice(0, 300)}</code> · {command.background ? "ran in the background" : `exit ${command.exitCode ?? "unknown"}`}{command.timedOut ? " · timed out" : ""}{command.cancelled ? " · cancelled" : ""}</li>)}</ul>}
     {verification && <ul>{verification.results.map((result, index) => <li key={index}>{result.passed ? "✓" : "✗"} {result.check.description}: {result.detail}</li>)}</ul>}
+    {coverage && <details className="sp-verification-notes" open={!coverage.complete}>
+      <summary>Requirement checks · {coveredRequirements}/{coverage.requirements.length}{coverage.version === null && " · Not mapped"}</summary>
+      <ul>{coverage.requirements.map(requirement => <li key={requirement.acceptanceIndex}>
+        {requirement.status === "covered" ? "✓" : requirement.status === "failed" ? "✗" : "?"} {requirement.requirement}: {requirement.detail}
+      </li>)}</ul>
+      {!!coverage.errors.length && <ul>{coverage.errors.map((message, index) => <li key={index}>{message}</li>)}</ul>}
+    </details>}
     {!!verification?.projectChecks?.notes.length && <div className="sp-verification-notes"><strong>Verification limits</strong><ul>{verification.projectChecks.notes.map((note, index) => <li key={index}>{note}</li>)}</ul></div>}
     {receipt.semanticReview && <div className="sp-jev-review">
       <strong>{review?.label}</strong><p>{review?.detail}</p>

@@ -29,6 +29,17 @@ test("broken optional notification storage cannot break the chat", () => {
   for (const raw of ["broken", "null", '{"since":"bad","seen":{}}', '{"since":1,"seen":[]}']) assert.deepEqual(readActivityState(raw, 500), { since: 500, seen: {} });
 });
 
+test("many delegated assignments produce one task badge while selected worker details remain available", () => {
+  const root = { ...chat, id: "owner", running: true };
+  const read = { since: 0, seen: {} };
+  const assignments = Array.from({ length: 71 }, (_, index) => ({ ...chat, id: `worker-${index}`, running: index === 0,
+    awaitingApproval: index === 0, delegation: { parentConversationId: root.id, parentRunId: "root-run", parentTitle: root.title } }));
+  assert.deepEqual([root, ...assignments].filter(item => unreadActivity(item, read)).map(item => item.id), ["owner"]);
+  assert.deepEqual(taskActivity(assignments[0]), { kind: "attention", label: "Approval needed" }, "Opening a worker still shows its actual state.");
+  assert.equal(assignments[0].delegation.parentConversationId, "owner", "Parent/worker navigation remains intact.");
+  assert.equal(unreadActivity({ ...root, id: "another-task" }, read), true, "A separate root remains independently visible.");
+});
+
 test("compact coding status follows the active phase without declaring an unfinished parent complete", () => {
   const coding = (worker, reviewer, extra = {}) => ({ ...chat, running: true, codingActivity: {
     worker: { phase: worker, label: worker }, reviewer: { phase: reviewer, label: reviewer },

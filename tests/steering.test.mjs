@@ -178,8 +178,18 @@ test("Send now stops a running tool; every call of the round gets an interrupted
   assert.equal(tools.length, 2, "both calls of the interrupted round have a result");
   assert.ok(tools.every(row => row.state === "stopped"), JSON.stringify(tools.map(row => row.state)));
   assert.ok(tools.every(row => row.content.includes(INTERRUPTED_BY_USER)), "the model is told the step was interrupted and may be incomplete");
+  const commandResult = JSON.parse(tools[0].content);
+  assert.equal(commandResult.cancelled, true); assert.equal(commandResult.cancellationReason, INTERRUPTED_BY_USER);
+  assert.equal(commandResult.command, sleep); assert.equal(commandResult.terminationError, "");
+  assert.equal(commandResult.terminationProof.empty, true); assert.equal(commandResult.terminationProof.started, true);
+  assert.equal(typeof commandResult.stdout, "string"); assert.equal(typeof commandResult.stderr, "string");
+  assert.equal(entry.controller.signal.aborted, false, "Send now interrupts this step, not the user's continuing run");
   const second = provider.requests[1].messages.filter(message => message.role !== "system");
   assert.deepEqual(second.slice(-4).map(message => message.role), ["assistant", "tool", "tool", "user"]);
+  const delivered = JSON.parse(second.at(-3).content);
+  assert.equal(delivered.cancellationReason, INTERRUPTED_BY_USER);
+  assert.deepEqual(delivered.terminationProof, commandResult.terminationProof, "The next request gets both the interruption warning and the original settlement proof");
+  assert.equal(delivered.stdout, commandResult.stdout); assert.equal(delivered.stderr, commandResult.stderr);
   assert.equal(second.at(-1).content, "Nečekej na to, stačí výpis souborů.");
 });
 

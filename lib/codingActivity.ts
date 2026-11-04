@@ -2,6 +2,7 @@ import { codingStore } from "./codingOrchestrationState";
 import { getBot } from "./bots";
 import { botIdentity, type BotIdentity } from "./botTypes";
 import type { CodingActivity, CodingActivityParticipant, RunStatus } from "./types";
+import { attemptActivities, type AttemptActivity } from "./attemptActivity";
 
 type ActivityRun = { id: string; status: RunStatus; cancel_requested: number | null; bot_snapshot: string; approval: number };
 type ActivityRow = ActivityRun & { config: string; child_id: string | null; child_status: RunStatus | null; child_cancel: number | null; child_bot: string | null; child_approval: number };
@@ -24,7 +25,7 @@ function terminalReviewer(status: RunStatus): Pick<CodingActivityParticipant, "p
 }
 
 /** One bounded metadata query, without scanning transcripts, reading artifacts or contacting a model. */
-export function codingActivities(runIds: string[]): Map<string, CodingActivity> {
+export function codingActivities(runIds: string[], activities: Map<string, AttemptActivity> = attemptActivities(runIds)): Map<string, CodingActivity> {
   const result = new Map<string, CodingActivity>();
   if (!runIds.length) return result;
   const rows = codingStore().prepare(`SELECT r.id,r.status,r.cancel_requested,r.bot_snapshot,t.config,
@@ -53,13 +54,18 @@ export function codingActivities(runIds: string[]): Map<string, CodingActivity> 
         : row.child_status === "stopped" ? { phase: "stopped", label: "Implementation stopped" } : { phase: "attention", label: "Partial implementation returned" });
     }
     if (!parentRunning) Object.assign(reviewer, terminalReviewer(row.status));
-    else if (row.cancel_requested || childRunning && row.child_cancel) Object.assign(reviewer, { phase: "stopping", label: "Stopping" });
+    else if (row.cancel_requested) Object.assign(reviewer, { phase: "stopping", label: "Stopping" });
     else if (row.approval) Object.assign(reviewer, { phase: "attention", label: "Approval needed" });
-    else if (childRunning) Object.assign(reviewer, { phase: "waiting", label: row.child_approval ? "Waiting for approval" : "Review pending" });
-    else if (row.child_id) Object.assign(reviewer, { phase: "reviewing", label: "Reviewing" });
+    else if (childRunning) Object.assign(reviewer, { phase: "waiting", label: row.child_cancel ? "Waiting for worker cleanup" : row.child_approval ? "Waiting for approval" : "Review pending" });
+    else {
+      const activity = activities.get(row.id);
+      Object.assign(reviewer, activity?.phase === "review" ? { phase: "reviewing", label: "Reviewing" }
+        : activity?.phase === "assign" ? { phase: "working", label: "Assigning work" }
+        : activity?.phase === "work" ? { phase: "working", label: "Working" } : { phase: "planning", label: "Planning" });
+    }
     // A terminal parent before its first dispatch never has a queued worker.
     if (!parentRunning && !row.child_id) Object.assign(worker, { phase: "stopped", label: "Not started" });
-    result.set(row.id, { runId: row.id, reviewer, worker });
+    result.set(row.id, { runId: row.id, reviewer, worker, activity: activities.get(row.id) });
   }
   return result;
 }

@@ -7,6 +7,7 @@ import { taskContext } from "../lib/taskCoordinator.ts";
 import { handoffContext } from "../lib/handoffContext.ts";
 import { handoffReferenceInstruction, selectHandoffImages } from "../lib/handoffReference.ts";
 import { estimateTokens, prepareMessages } from "../lib/context.ts";
+import { requiredRunEvidence } from "../lib/runEvidenceContext.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
 import { availableTools } from "../lib/tools.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
@@ -161,6 +162,9 @@ test("the one-source runtime reference survives removal of the original handoff 
     runContext: { runId: resumed.run.id, block: instruction(f, resumed).trim() } };
   const full = await prepareMessages(f.conversation.id, 1, cfg, f.root);
   const mandatory = full.messages.filter(message => !message.tool_calls?.some(item => item.function.name === "handoff_to_bot") && message.name !== "handoff_to_bot");
+  // Compaction must also retain the durable journal pointer; reserve that actual
+  // mandatory input while keeping insufficient room for the handoff's full packet.
+  mandatory.push({ role: "user", content: `[Historical task checkpoint]\n${requiredRunEvidence(f.conversation.id, resumed.run.id, true)}` });
   const toolTokens = Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3);
   cfg.contextTokens = estimateTokens(mandatory) + toolTokens + 1024 + cfg.maxTokens;
   const rows = listMessages(f.conversation.id);

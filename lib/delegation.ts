@@ -1,6 +1,6 @@
 import { addAttachment, addMessage, createConversation, db, finishRun, getRun, listAttachments, listMessages } from "./db";
 import { beginRun } from "./runs";
-import { executeRun } from "./execution";
+import { executeRun, runAnswer } from "./execution";
 import { asWorker, isWorker } from "./workerPolicy";
 import type { ToolContext } from "./tools";
 import type { AgentRun, Attachment } from "./types";
@@ -10,7 +10,7 @@ import { localModelChanging } from "./localModels";
 import { resolveEndpoint } from "./provider";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./googleWorkspacePolicy";
 import { attachmentImageEvidence, MAX_DELEGATED_IMAGES, readImageEvidence } from "./imageEvidence";
-import { NOT_VERIFIED, reviewRoute, runReview } from "./reviewPresentation";
+import { NOT_VERIFIED, reviewReason, reviewRoute, reviewSummary, runReview } from "./reviewPresentation";
 
 export type DelegatedTask = { title: string; prompt: string; bot_id?: string; image_paths?: string[]; image_attachment_ids?: string[] };
 
@@ -51,7 +51,9 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
   if (isWorker() || !parent || parent.status !== "running" || parent.conversation_id !== context.conversationId || !context.signal) throw new Error("Delegation requires an active parent run.");
   context.signal.throwIfAborted();
   if (!tasks.length || tasks.length > 3) throw new Error("Delegate one to three independent tasks per batch.");
-  if (delegatedRuns(parent.id).length + tasks.length > 6) throw new Error("This run has reached its budget of six delegated workers. Continue the remaining work yourself.");
+  const activeWorkers = () => (db().prepare("SELECT count(*) AS count FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE d.parent_run_id=? AND r.status='running'").get(parent.id) as { count: number }).count;
+  const assertCapacity = () => { if (activeWorkers() + tasks.length > 3) throw new Error("At most three delegated workers may run concurrently. Wait for the active batch before assigning another."); };
+  assertCapacity();
   const sender: BotProfile = context.bot ?? (parent.bot_snapshot ? JSON.parse(parent.bot_snapshot) : getBot());
   // Validate the destination and source-account grants before decoding/copying images.
   // Image reads await outside the SQLite transaction; the complete batch is still
@@ -70,7 +72,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
   db().exec("BEGIN IMMEDIATE");
   try {
     assertGoogleConversationAccess(context.conversationId, sender.id);
-    if (delegatedRuns(parent.id).length + tasks.length > 6) throw new Error("This run has reached its budget of six delegated workers. Continue the remaining work yourself.");
+    assertCapacity();
     for (const { task, images } of prepared) {
       const target = task.bot_id ? getBot(task.bot_id) : sender;
       if (target.id !== sender.id && !sender.teammates.includes(target.id)) throw new Error("This bot is not an allowed teammate. Check the team settings.");
@@ -102,11 +104,17 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       // A worker is part of its parent's task: a Reasoning change made while the task runs applies from the next message.
       const result = await asWorker(() => executeRun(entry, () => {}, { modelReasoning: context.modelReasoning }));
       inheritGoogleSources(result.run.conversation_id, context.conversationId, sender.id);
-      // A worker answer Jev could not verify completes like any other; the parent is told so, as evidence to weigh.
-      const review = runReview(result.run), notVerified = result.run.status === "completed" && review !== null && reviewRoute(review) === "not_verified";
-      context.emit?.({ type: "stage", id: entry.run.id, label: task.title, detail: `Worker ${result.run.status}${notVerified ? ` · ${NOT_VERIFIED}` : ""}`, state: result.run.status === "completed" ? notVerified ? "unverified" : "done" : "warning", icon: "list" });
+      // Completed means the consultation returned findings, not that Jev verified
+      // them. Preserve both ordinary abstentions and uncertain negative leans.
+      const review = runReview(result.run), route = review ? reviewRoute(review) : null;
+      const uncertain = result.run.status === "completed" && review?.status === "uncertain";
+      context.emit?.({ type: "stage", id: entry.run.id, label: task.title, detail: `Worker ${result.run.status}${uncertain ? ` · ${reviewSummary(review)?.label ?? NOT_VERIFIED}` : ""}`, state: result.run.status === "completed" ? uncertain ? route === "needs_review" ? "warning" : "unverified" : "done" : "warning", icon: "list" });
       return { title: task.title, bot: botIdentity(worker, false), runId: result.run.id, conversationId: result.run.conversation_id,
-        status: result.run.status, ...(notVerified ? { review: "Jev could not verify this answer; not a concern, but unconfirmed." } : {}), error: result.run.error, answer: result.answer.slice(0, 18000), truncated: result.answer.length > 18000,
+        status: result.run.status, ...(uncertain ? {
+          review: route === "not_verified" ? "Jev could not verify this answer; not a concern, but unconfirmed."
+            : `The consultation completed and returned findings. Jev's uncertainty is advisory; assess the findings and recorded evidence against the owner's requirements. ${reviewReason(review)}`,
+          reviewAdvisory: { status: review.status, route, coverage: review.coverage, detail: reviewReason(review) },
+        } : {}), error: result.run.error, answer: result.answer.slice(0, 18000), truncated: result.answer.length > 18000,
         usage: result.run.stats ? workerUsage(result.run.stats) : null };
     } catch (error) {
       // Wait for every sibling even if persisting one worker failed; the parent
@@ -120,5 +128,5 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
 }
 
 export function workerResult(runId: string) {
-  return listMessages(getRun(runId)?.conversation_id ?? "").filter(row => row.run_id === runId && row.role === "assistant" && row.state === "done").map(row => row.content).join("\n\n");
+  return runAnswer(listMessages(getRun(runId)?.conversation_id ?? ""), runId);
 }

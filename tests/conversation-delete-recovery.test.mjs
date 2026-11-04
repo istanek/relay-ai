@@ -36,6 +36,7 @@ async function interruptedImage(conversation, run) {
     dispatched++; throw new DOMException("SYNTHETIC_PRIVATE_ABORT_DETAIL", "AbortError");
   }), { name: "AbortError" });
   assert.equal(dispatched, 1);
+  db().prepare('UPDATE tool_operations SET lifecycle_version=0 WHERE run_id=?').run(run.run.id); // Recreate the pre-settlement-contract image record.
   addMessage(conversation.id, "tool", JSON.stringify({ error: "SYNTHETIC_PRIVATE_ABORT_DETAIL" }), {
     name: "generate_image", runId: run.run.id, state: "stopped", detail: "SYNTHETIC_PRIVATE_ABORT_DETAIL" });
   stop(run); return operationsForRun(run.run.id)[0];
@@ -47,7 +48,10 @@ async function legacyVerification(conversation, { running = false, ambiguous = f
     signal: run.controller.signal }), error => error instanceof ActionNotStarted && error.message === NO_ACCEPTANCE_CHECKS);
   const operation = operationsForRun(run.run.id)[0];
   // Reproduce the old app's classification of this real, pre-dispatch refusal.
-  db().prepare("UPDATE tool_operations SET state='outcome_unknown' WHERE id=?").run(operation.id);
+  db().prepare("UPDATE tool_operations SET state='outcome_unknown',dispatch_state='',local_settled=0,lifecycle_version=0 WHERE id=?").run(operation.id);
+  // The old version also retained its whole-run writer. New completed
+  // operations release it, so reconstruct both parts of the legacy state.
+  db().prepare("INSERT OR REPLACE INTO workspace_write_owners(scope,run_id,acquired) SELECT scope,run_id,started FROM tool_operations WHERE id=?").run(operation.id);
   addMessage(conversation.id, "tool", JSON.stringify({ error: NO_ACCEPTANCE_CHECKS, cancelled: false }), {
     runId: run.run.id, name: "verify_task", state: "error", detail: NO_ACCEPTANCE_CHECKS });
   if (ambiguous) addMessage(conversation.id, "tool", JSON.stringify({ error: "A separate verification was interrupted" }), {
@@ -101,7 +105,7 @@ test("unknown image outcome blocks deletion until explicit review, without prete
 
   const reviewed = await acknowledge(run.run.id); assert.equal(reviewed.status, 200); assert.equal((await reviewed.json()).released, 1);
   const after = operationsForRun(run.run.id)[0]; assert.equal(after.state, "reviewed"); assert.notEqual(after.state, "completed");
-  assert.match(after.detail, /outcome was never confirmed/i); assert.equal(getRun(run.run.id).status, "stopped");
+  assert.match(after.detail, /outcome was (?:never|not) confirmed/i); assert.equal(getRun(run.run.id).status, "stopped");
   assert.equal((await (await acknowledge(run.run.id)).json()).released, 0, "Repeating acknowledgement changes no further rows.");
   const deleted = await remove(conversation.id); assert.equal(deleted.status, 200);
   assert.deepEqual((await deleted.json()).deletedConversationIds, [conversation.id]); assert.equal(getConversation(conversation.id), null);

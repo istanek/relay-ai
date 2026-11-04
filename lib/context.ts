@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
-import { addObservation, getObservation, getAgentState, listAttachments, listMessages, listRuns, markObservationsPacked, newestMessageId, restoreCompaction, runContextBlocks, saveCompaction, saveObservationSummary, saveReasoningFrom, type CompactionRecord } from "./db";
+import { addObservation, getObservation, getAgentState, listAttachments, listMessages, listRuns, markObservationsPacked, newestMessageId, restoreCompaction, runContextBlocks, saveCompaction, saveObservationSummary, saveReasoningFrom, type CompactionRecord, type MessageRow } from "./db";
 import { excerpt } from "./limits";
 import { promptCost } from "./promptCost";
-import { project, splitHandle } from "./observations";
+import { imageFrameHandle, project, splitHandle } from "./observations";
 import { completeText, contextLimit, resolveEndpoint, type Message, type ToolCall, type TurnConfig } from "./provider";
 import { systemPrompt, responseLanguageReminder } from "./prompts";
 import { hasSelectedSharedScreen } from "./sharedScreen";
@@ -22,7 +22,7 @@ import { COMPACT_HIGH, COMPACT_LOW, compactionBudget, plannedOutputReserve } fro
 import { echoedTurns, reasoningEcho, stepHorizon, type ReasoningEcho } from "./reasoningEcho";
 import { log } from "./log";
 import { DEFERRED_HEAD_MEMORY, projectedMemoryLimit, saveMemoryProjection } from "./promptHead";
-import { runEvidenceInstruction } from "./runEvidenceContext";
+import { requiredRunEvidence } from "./runEvidenceContext";
 
 /** Explicitly an estimate: tokenizers and vision encoders differ by provider. */
 export function estimateTokens(messages: Message[]): number {
@@ -114,12 +114,14 @@ type ArgumentArchive = { handle: string; content: string; tool?: string };
 /** A unit as a compaction step packs it: its observations and its large recorded write/edit arguments as excerpts.
  * handles: observations it packs; archives: argument archives it creates or packs. */
 type Packing = { messages: Message[]; packed: number; handles: string[]; archives: ArgumentArchive[]; deferredImageIds?: string[] };
+type SourceEvidence = { path: string; revision: string; range?: [number, number] };
 /** key: what agent_state.omitted_ids records for the unit (its rows, or `block:<run>` for a run block of its own).
  * packed: observations in this unit sent as an excerpt instead of in full. pack: the unit packed, when something in it
  * is not packed yet. block: the unit carries a run context block; the current run's is a unit of its own and
  * indispensable, like the latest user request. overhead: what the unit's app envelopes add beyond their facts.
  * reasoning: its turn carries the reasoning of the current run or of an earlier one (lib/reasoningEcho.ts). */
-type Unit = { ids: string[]; key: string; messages: Message[]; user: boolean; packed: number; block?: "current" | "earlier"; overhead: number;
+type Unit = { ids: string[]; key: string; messages: Message[]; user: boolean; packed: number; block?: "current" | "earlier"; evidence?: "full" | "brief"; checkpoint?: NonNullable<CompactionRecord["evidence"]>; overhead: number;
+  toolExchange?: boolean; runId?: string; sources?: SourceEvidence[];
   pack?: () => Packing | undefined; packImages?: (tokens: number, deferred?: readonly string[]) => Packing | undefined; packing?: Packing; reasoning?: "current" | "earlier" };
 /** How a request's history was fitted into the window; counts only, for the speed telemetry. compacted: this request
  * ran a compaction step (lib/contextPolicy.ts); forced: the step packed the newest tool group too. */
@@ -146,7 +148,7 @@ function argumentArchive(call: ToolCall, messageId: string, conversationId: stri
 
 /** The record of a tool image's packed view: its marker that the frame is named, not carried, in this conversation. */
 function frameArchive(conversationId: string, attachmentId: string, tool: string, name: string): ArgumentArchive {
-  return { handle: `frame_${createHash("sha256").update(`${conversationId}\0${attachmentId}`).digest("hex")}`, tool: "tool_image_frame",
+  return { handle: imageFrameHandle(conversationId, attachmentId), tool: "tool_image_frame",
     content: JSON.stringify({ kind: "tool_image_frame", attachment_id: attachmentId, tool, name, note: "The pixels of this tool image are no longer sent with each request. They are not in this record." }) };
 }
 
@@ -171,7 +173,7 @@ const sameFolder = (a: string, b: string) => folderKey(a) === folderKey(b);
  * everything in full, as it would be after restoreCompaction. echo: which of the model's own turns carry their reasoning
  * back to a local llama.cpp thinking template (lib/reasoningEcho.ts). workspace: the request's own, against which a saved
  * attachment's path is told. */
-function messageUnits(conversationId: string, current?: RunContextRef, mode: "stored" | "full" = "stored", echo?: ReasoningEcho, workspace?: string): Unit[] {
+function messageUnits(conversationId: string, current?: RunContextRef, mode: "stored" | "full" = "stored", echo?: ReasoningEcho, workspace?: string, snapshot?: CompactionRecord["evidence"] | null): Unit[] {
   const rows = listMessages(conversationId);
   const attachments = listAttachments(rows.filter(row => row.role === "user" || row.role === "tool").map(row => row.id));
   // A saved attachment is told relative to the workspace its run saved it in, so after the default workspace changes an
@@ -314,8 +316,26 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
         return { messages, packed: tally.packed, handles, archives, ...(deferred.size ? { deferredImageIds: [...deferred] } : {}) };
       };
       const shown = render(false);
+      // Derived from the journal, not a second source cache. Revisions remain
+      // known after packing; only an intact successful read can supply bytes.
+      const sources = recorded.flatMap(call => {
+        const result = results.get(call.id)!;
+        if (result.state !== "done" || !["read_file", "write_file", "edit_file"].includes(result.name)) return [];
+        try {
+          const content = splitHandle(result.content).content, value = JSON.parse(content);
+          if (value.error || typeof value.path !== "string" || !/^[a-f0-9]{64}$/i.test(value.sha256 ?? "")) return [];
+          const absolute = resolve(workspace ?? ".", value.path.replaceAll("\\", "/"));
+          const source: SourceEvidence = { path: process.platform === "win32" ? absolute.toLowerCase() : absolute, revision: value.sha256 };
+          if (result.name === "read_file" && typeof value.content === "string" && value.content.length
+            && Number.isSafeInteger(value.startLine) && value.startLine > 0
+            && shown.messages.find(message => message.tool_call_id === call.id)?.content === botToolText(result.name, content))
+            source.range = [value.startLine, value.startLine + value.content.split(/\r?\n/).length - 1];
+          return [source];
+        } catch { return []; }
+      });
       let packing: Packing | undefined | null = null;
       units.push(unitOf({ ids: [row.id, ...recorded.map(call => results.get(call.id)!.id)], key: row.id, user: false, packed: shown.packed, messages: shown.messages,
+        ...(recorded.length ? { toolExchange: true, runId: row.run_id || undefined } : {}), ...(sources.length ? { sources } : {}),
         ...(reasoning ? { reasoning } : {}),
         ...(mode !== "full" && currentImages.length > 1 ? { packImages: (tokens: number, chosen?: readonly string[]) => {
           // A reasoning-echo rerender must retain the already chosen projection and its persisted frame archives.
@@ -339,6 +359,17 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
   // The current run has no rows yet: its block goes where they will follow.
   const own = current?.runId ? blocks.get(current.runId) : undefined;
   if (own !== undefined) units.push(blockUnit([own], "current", "block:current"));
+  // A compaction checkpoint is frozen at its journal position. Later turns append
+  // after it; rebuilding a changing tail would invalidate the provider's cached prefix.
+  const checkpoint = mode === "full" ? undefined : snapshot === undefined ? getAgentState(conversationId).compaction?.evidence : snapshot;
+  if (checkpoint) {
+    const render = (text: string): Message[] => [{ role: "user", content: `[Historical task checkpoint]\n${text}` }];
+    const unit = unitOf({ ids: [], key: "evidence:checkpoint", user: false, packed: 0, checkpoint,
+      evidence: checkpoint.brief ? "brief" : "full", messages: render(checkpoint.brief ? checkpoint.briefText : checkpoint.text),
+      pack: checkpoint.brief ? undefined : () => ({ messages: render(checkpoint.briefText), packed: 0, handles: [], archives: [] }) });
+    const anchor = units.findIndex(item => item.key === checkpoint.after);
+    units.splice(anchor < 0 ? 0 : anchor + 1, 0, unit);
+  }
   return units;
 }
 
@@ -385,10 +416,10 @@ function contextWire(cfg: TurnConfig, workspace: string, conversationId: string,
   return (selected: Unit[], memory?: Message): Message[] => [head, ...(memory ? [memory] : []), ...selected.flatMap(unit => unit.messages), ...screen, ...chrome, ...target, reminder];
 }
 
-/** The units no compaction drops: the latest user request, the complete last tool group and the current run's block. */
+/** Required input: latest user request, last complete tool group, current run block and durable task evidence. */
 function indispensable(units: Unit[]): (unit: Unit) => boolean {
-  const keys = new Set([[...units].reverse().find(unit => unit.user)?.key, units.at(-1)?.key].filter(key => key !== undefined));
-  return unit => keys.has(unit.key) || unit.block === "current";
+  const keys = new Set([[...units].reverse().find(unit => unit.user)?.key, [...units].reverse().find(unit => !unit.evidence)?.key].filter(key => key !== undefined));
+  return unit => keys.has(unit.key) || unit.block === "current" || Boolean(unit.evidence);
 }
 
 /** echo: the reasoning policy the request renders with; dropped: its step changed which turns carry reasoning. */
@@ -452,7 +483,62 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
     if (estimateTokens(wire(full)) <= COMPACT_LOW * budget) { units = full; omittedKeys = new Set(); memory = ""; task = ""; restore = true; echo = whole; }
   }
   const layout = (all: Unit[]) => {
-    const kept = indispensable(all), isOmitted = (unit: Unit) => !kept(unit) && keysOf(unit).some(key => omittedKeys.has(key));
+    const required = indispensable(all);
+    // A bounded working horizon preserves an action's input alongside its next
+    // exchange (including recovery metadata or a complementary read page).
+    // These are existing visible journal units, never a second cache or revived
+    // packed history. If both cannot fit with a useful reply, the older exchange
+    // yields and the usual indispensable newest group still takes precedence.
+    const currentRun = cfg.runContext?.runId ?? [...all].reverse().find(unit => unit.toolExchange)?.runId;
+    let currentStart = 0;
+    if (currentRun === undefined) for (let index = all.length - 1; index >= 0; index--) if (all[index].user) { currentStart = index; break; }
+    const recent = all.filter((unit, index) => index >= currentStart && unit.toolExchange && unit.runId === currentRun && !keysOf(unit).some(key => omittedKeys.has(key))).slice(-2);
+    const working = new Set(recent.map(unit => unit.key));
+    // Match requiredInputReserve's useful-response floor. The configured output
+    // setting is a ceiling; it is not a demand to discard usable source bytes.
+    const usefulReply = Math.max(128, Math.min(1024, cfg.outputReserve ?? cfg.maxTokens));
+    const workingCeiling = Math.floor((limit - toolTokens - 1024 - usefulReply) * pressure);
+    const workingFits = (keys: Set<string>, ceiling = workingCeiling) => estimateTokens(wire(all.filter(unit => required(unit) || keys.has(unit.key)).map(unit => {
+      // The existing brief checkpoint is enough for admission. Its optional
+      // verbose projection must yield before it displaces real working input.
+      const brief = unit.evidence ? unit.pack?.() : undefined;
+      return brief ? { ...unit, messages: brief.messages } : unit;
+    }))) <= ceiling;
+    if (!workingFits(working)) working.clear();
+    // Small plan/directory exchanges must not consume the source horizon. Keep
+    // at most two complementary, still-visible source exchanges from this user
+    // turn and run, only at the latest recorded file revision. These additional
+    // historical inputs must leave the planned reply reserve; physical fit alone
+    // can starve complete tool arguments, including their output-limit recovery.
+    let sourceStart = 0;
+    for (let index = all.length - 1; index >= 0; index--) if (all[index].user) { sourceStart = index; break; }
+    const scoped = all.filter((unit, index) => index >= sourceStart && unit.runId === currentRun);
+    const revisions = new Map(scoped.flatMap(unit => (unit.sources ?? []).map(source => [source.path, source.revision] as const)));
+    let covered = new Map<string, [number, number][]>();
+    let sourceUnits = 0;
+    for (let index = scoped.length - 1; index >= 0 && sourceUnits < 2; index--) {
+      const unit = scoped[index];
+      if (keysOf(unit).some(key => omittedKeys.has(key))) continue;
+      let complementary = false;
+      const candidateCoverage = new Map(covered);
+      for (const source of unit.sources ?? []) {
+        if (!source.range || revisions.get(source.path) !== source.revision) continue;
+        const ranges = candidateCoverage.get(source.path) ?? [], [start, end] = source.range;
+        let next = start;
+        for (const [first, last] of [...ranges].sort((a, b) => a[0] - b[0])) {
+          if (first > next) break;
+          next = Math.max(next, last + 1);
+        }
+        if (next > end) continue;
+        complementary = true;
+        candidateCoverage.set(source.path, [...ranges, source.range]);
+      }
+      if (!complementary) continue;
+      const candidate = new Set([...working, unit.key]);
+      if (workingFits(candidate, budget)) { working.add(unit.key); covered = candidateCoverage; sourceUnits++; }
+    }
+    const kept = (unit: Unit) => required(unit) || working.has(unit.key);
+    const isOmitted = (unit: Unit) => !kept(unit) && keysOf(unit).some(key => omittedKeys.has(key));
     const selected = all.filter(unit => !isOmitted(unit));
     return { kept, selected, omitted: all.filter(isOmitted), margin: overheadOf(all.filter(kept)) + (cfg.limitOverhead ?? 0), base: estimateTokens(wire(selected)) };
   };
@@ -474,9 +560,16 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
   // reserve and in the request, so the step the request takes is the one its response limit was planned for. The prompt
   // is processed again from its first change, so the step plans with the reasoning it keeps: none of an earlier run's,
   // the current run's newest (lib/reasoningEcho.ts).
+  // Raw retained tool records are already evidence. Only materialize their required
+  // projection when a compaction can remove them, and persist the selected version.
+  const text = requiredRunEvidence(conversationId, cfg.runContext?.runId);
+  const checkpoint = text && cfg.runContext?.runId ? { runId: cfg.runContext.runId,
+    after: [...units].reverse().find(unit => !unit.evidence)?.key ?? "", text,
+    briefText: requiredRunEvidence(conversationId, cfg.runContext.runId, true) } : null;
+  ({ kept, selected, omitted, margin, base } = layout(units = messageUnits(conversationId, cfg.runContext, "stored", echo, workspace, checkpoint)));
   const shown = new Map(units.map(unit => [unit.key, unit.reasoning]));
   const horizon = (sent: Unit[]) => stepHorizon(conversationId, echo!, new Set(sent.flatMap(unit => unit.ids)));
-  if (!restore && echo) ({ kept, selected, omitted, margin, base } = layout(units = messageUnits(conversationId, cfg.runContext, "stored", echoAt(horizon(selected), omittedKeys), workspace)));
+  if (!restore && echo) ({ kept, selected, omitted, margin, base } = layout(units = messageUnits(conversationId, cfg.runContext, "stored", echoAt(horizon(selected), omittedKeys), workspace, checkpoint)));
   const goal = Math.floor(COMPACT_LOW * budget);
   let work = [...selected];
   const packs: Unit[] = [], fresh: Unit[] = [];
@@ -485,7 +578,8 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
   const packAt = (index: number) => {
     const packing = work[index].pack?.();
     if (!packing) return false;
-    const unit: Unit = { ...work[index], messages: packing.messages, packed: packing.packed, pack: undefined, packing };
+    const unit: Unit = { ...work[index], messages: packing.messages, packed: packing.packed, pack: undefined, packing,
+      ...(work[index].evidence ? { evidence: "brief" as const } : {}) };
     base += tokens(unit) - tokens(work[index]); work[index] = unit; packs.push(unit);
     return true;
   };
@@ -502,9 +596,21 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
   step(() => base + allowance() > goal);
   // A response limit below the one the budget reserves (a caller's own max_tokens) can leave less room: go on until it fits.
   step(() => base - margin > ceiling);
-  // The newest tool group stays in full unless it alone leaves the response less than the reserve in the budget.
+  // If no historical evidence yielded and there is no optional memory to refit,
+  // there is no compaction to record. Its newly synthesized checkpoint must not
+  // displace the intact current observation: reserve planning already rejected
+  // that larger projection and allocated output around the original input.
+  if (!restore && !fresh.length && !packs.length && !storedTokens && before - margin <= ceiling) return plan;
+  // A required checkpoint can yield its verbose projection before current source
+  // evidence does. The soft response reserve is a selection target, not a reason
+  // to erase a tool result before the model has ever received it. Account for the
+  // intact newest group first; requiredInputReserve lowers max_tokens around it.
   let forced = false;
-  if (base > budget || base - margin > ceiling) for (let index = 0; index < work.length; index++) if (kept(work[index])) forced = packAt(index) || forced;
+  if (base > budget || base - margin > ceiling) for (let index = 0; index < work.length; index++) if (work[index].evidence) packAt(index);
+  // Only a physical input overflow can force-pack indispensable observations.
+  // Optional old units and memory have already yielded; exact originals remain
+  // available through the archive when even the minimum reply cannot fit them.
+  if (base - margin > ceiling) for (let index = 0; index < work.length && base - margin > ceiling; index++) if (kept(work[index])) forced = packAt(index) || forced;
   // Text packing cannot make an oversized latest image batch fit. Page that batch only when it would otherwise
   // reject the request, preserving every call/result and all current user input. The stored frame markers keep
   // the same projection on subsequent requests; a recalled image gets a new attachment and is visible again.
@@ -524,12 +630,12 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
   let dropped = false;
   if (!restore && echo) {
     echo = echoAt(horizon(work), [...omittedKeys, ...fresh.flatMap(keysOf)])!;
-    const next = new Map(messageUnits(conversationId, cfg.runContext, "stored", echo, workspace).map(unit => [unit.key, unit]));
+    const next = new Map(messageUnits(conversationId, cfg.runContext, "stored", echo, workspace, checkpoint).map(unit => [unit.key, unit]));
     const packed = new Set(packs.map(unit => unit.key));
     work = work.map(unit => {
       const again = next.get(unit.key) ?? unit, packing = packed.has(unit.key)
         ? (unit.packing?.deferredImageIds ? again.packImages?.(tokens(unit), unit.packing.deferredImageIds) : again.pack?.()) : undefined;
-      return packing ? { ...again, messages: packing.messages, packed: packing.packed, pack: undefined, packing } : again;
+      return packing ? { ...again, messages: packing.messages, packed: packing.packed, pack: undefined, packing, ...(again.evidence ? { evidence: "brief" as const } : {}) } : again;
     });
     dropped = work.some(unit => unit.reasoning !== shown.get(unit.key));
   }
@@ -579,9 +685,35 @@ export function requiredInputReserve(conversationId: string, _requestIndex: numb
   return Math.min(withOverhead, Math.max(reserve, limit - responseReserve));
 }
 
+/** Bound future source results before the tool group is journaled. Two source
+ * exchanges can then coexist without consuming the planned reply reserve. This
+ * uses the same mandatory head/request/run/evidence as normal context admission;
+ * historical source is neither restored nor copied into another cache. */
+export function sourceReadBudget(conversationId: string, cfg: TurnConfig, workspace: string, pressure = 1, bot?: ToolBot): number {
+  const plan = planContext(conversationId, cfg, workspace, pressure, bot);
+  const latestUser = [...plan.units].reverse().find(unit => unit.user)?.key;
+  const required = plan.units.filter(unit => unit.key === latestUser || unit.block === "current" || unit.evidence).map(unit => {
+    const brief = unit.evidence ? unit.pack?.() : undefined;
+    return brief ? { ...unit, messages: brief.messages } : unit;
+  });
+  const base = estimateTokens(plan.wire(required));
+  // Compaction memory is optional and already fitted after required input and
+  // the planned response. Reserving a hypothetical full summary here can deny
+  // even tiny real reads at 16k while the prompt still has usable space.
+  const normal = Math.floor((plan.budget - base) / 2) * 3;
+  if (normal > 0) return normal;
+  // A large mandatory request can already consume the planned reserve (the
+  // ordinary input planner then lowers max_tokens). Do not make its small file
+  // reads impossible. In this tight case keep one page within that same physical
+  // minimum-response policy; do not promise a complementary working horizon.
+  const limit = cfg.contextTokens ?? contextLimit(cfg.endpoint);
+  const physical = Math.floor((limit - toolTokenEstimate(bot, conversationId) - 1024 - 128) * pressure);
+  return Math.max(0, physical - base - plan.memoryTokens) * 3;
+}
+
 /**
- * The summaries of the observations the request's compaction step will pack and keep, written before its response
- * limit is planned (lib/llm.ts): the plan then measures the packed views with them, so the step never finds a view
+ * The summaries of the observations the request's compaction step will pack and keep, planned with its draft runtime
+ * note (lib/llm.ts), before refitting its response limit: the plan measures the packed views with them, so the step never finds a view
  * larger than planned, and a view is complete before it is first sent. Without a step, or for a closing answer, nothing
  * is summarized. Returns how many summaries were written.
  */
@@ -601,6 +733,69 @@ export async function summarizeForCompaction(conversationId: string, cfg: TurnCo
   return written;
 }
 
+/** Rebuild the fallback from omitted original records, never from the previous
+ * fallback. Recursive prefix/suffix excerpts preserve old headers and erase
+ * later findings. Ordinary working notes get priority; tool outcomes retain
+ * their original message IDs for recall. These are attributed historical
+ * statements, not verified conclusions or new instructions. */
+function extractiveHistoryMemory(rows: readonly MessageRow[], bytes = 4400): string {
+  if (bytes < 160) return "";
+  const header = "Extractive memory, newest first; statements are not verified conclusions. Use history_recall with message IDs for exact records.\n";
+  const selected: string[] = [];
+  const quoted = new Set<string>();
+  let remaining = Math.max(0, bytes - Buffer.byteLength(header));
+  const notes = rows.filter(row => row.role !== "tool" && row.content.trim() && !isAppEnvelope(row)).reverse();
+  const tools = rows.filter(row => row.role === "tool").reverse();
+  const fragment = (row: MessageRow, allowance: number) => {
+    const reference = `[${row.role}${row.name ? ` ${row.name}` : ""}; message ${row.id}${row.state ? `; ${row.state}` : ""}] `;
+    const content = row.role === "tool" ? row.detail || splitHandle(row.content).content : row.content;
+    return reference + excerpt(content, Math.max(0, allowance - Buffer.byteLength(reference) - 2));
+  };
+  const take = (candidates: readonly MessageRow[], allowance: number) => {
+    for (const row of candidates) {
+      if (allowance < 100 || remaining < 100) break;
+      const text = fragment(row, Math.min(row.role === "tool" ? 360 : 1000, allowance, remaining));
+      const size = Buffer.byteLength(text) + 1;
+      if (size > remaining || size > allowance) break;
+      selected.push(text); quoted.add(row.id); remaining -= size; allowance -= size;
+    }
+  };
+  const noteAllowance = Math.floor(remaining * (tools.length ? 0.8 : 1));
+  const needsIndex = notes.reduce((sum, row) => sum + Buffer.byteLength(fragment(row, 1000)) + 1, 0) > noteAllowance;
+  const beforeNotes = remaining;
+  take(notes, needsIndex ? Math.floor(noteAllowance / 2) : noteAllowance);
+  if (needsIndex) {
+    const older = notes.filter(row => !quoted.has(row.id)).reverse(), index: string[] = [];
+    const label = (count: number) => `Older note index: ${count}/${older.length} older notes. Index only; not verdicts. Recall originals for qualifiers; absent cues do not mean unreviewed.\n`;
+    let allowance = noteAllowance - (beforeNotes - remaining) - Buffer.byteLength(label(older.length));
+    for (const row of older) {
+      // Verbatim structural cues make old multi-feature notes discoverable.
+      // They never infer coverage, correctness or a current verdict.
+      const cues: string[] = [];
+      let fenced = false;
+      for (const line of row.content.split(/\r?\n/)) {
+        if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; continue; }
+        if (fenced) continue;
+        const cue = /^\s*(?:[-*+]\s+|\d+[.)]\s+)\*\*([^*]+)\*\*/.exec(line)?.[1]
+          ?? /^\s*#{1,6}\s+(.+)$/.exec(line)?.[1]
+          ?? /^\s*[-*+]\s+([^:\n]{1,100}:)/.exec(line)?.[1];
+        if (cue && !cues.includes(cue)) cues.push(cue);
+      }
+      const reference = `[${row.role}; message ${row.id}] `;
+      const text = reference + excerpt(cues.join(" | ") || row.content.split(/\r?\n/).find(line => line.trim()) || "", 240);
+      const size = Buffer.byteLength(text) + 1;
+      if (size > allowance) break;
+      index.push(text); allowance -= size;
+    }
+    const text = label(index.length) + index.join("\n"), size = Buffer.byteLength(text) + 1;
+    if (older.length && size <= noteAllowance - (beforeNotes - remaining) && size <= remaining) {
+      selected.push(text); remaining -= size;
+    }
+  }
+  take(tools, remaining);
+  return selected.length ? header + selected.join("\n") : "";
+}
+
 /** Carries out a planned compaction step: packs, omission and memory, stored together so the next requests render
  * exactly this until the next step. The packed views' summaries were written before the plan (summarizeForCompaction). */
 async function compact(conversationId: string, requestIndex: number, cfg: TurnConfig, plan: Plan, hard: number, limit: number, signal?: AbortSignal, emit?: Emit) {
@@ -618,7 +813,8 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
   }
   // The history as later requests render it from the stored state.
   const omittedKeys = new Set(plan.omitted.flatMap(keysOf)), fresh = plan.fresh;
-  const units = messageUnits(conversationId, cfg.runContext, "stored", plan.echo, plan.workspace), isKept = indispensable(units);
+  const checkpoint = plan.selected.find(unit => unit.evidence)?.checkpoint ?? null;
+  const units = messageUnits(conversationId, cfg.runContext, "stored", plan.echo, plan.workspace, checkpoint), isKept = indispensable(units);
   // A tool unit's packing survives this rebuild because it is recorded in the database (markObservationsPacked
   // above), so the fresh unit renders packed by itself. A user message's packing is only in the plan, so it has to
   // be carried over by hand - exactly as planContext's own rebuild does. Without this the step quietly returns the
@@ -626,11 +822,12 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
   const planPacked = new Set(plan.packs.map(unit => unit.key));
   const selected = units.filter(unit => isKept(unit) || !keysOf(unit).some(key => omittedKeys.has(key))).map(unit => {
     const packing = planPacked.has(unit.key) ? unit.pack?.() : undefined;
-    return packing ? { ...unit, messages: packing.messages, packed: packing.packed, pack: undefined, packing } : unit;
+    return packing ? { ...unit, messages: packing.messages, packed: packing.packed, pack: undefined, packing, ...(unit.evidence ? { evidence: "brief" as const } : {}) } : unit;
   });
   const state = getAgentState(conversationId);
   // A second step in one request (a refit after a note is told again) keeps the first one's account of the memory.
   let memory = omittedKeys.size ? state.memory : "", task = omittedKeys.size ? fresh.length ? compactedTask(state) : plan.task : "";
+  let fallbackRows: MessageRow[] | undefined;
   let source: PrepareShape["memory"] = !omittedKeys.size ? "none" : state.compaction?.atRequest === requestIndex ? state.compaction.memory ?? "reused" : "reused";
   // The MEMORY_RESERVE_TOKENS selection target is not a byte-to-token guarantee: JSON escaping of HTML/code inside
   // extractive memory can exceed it. The envelope's contents (the contract and plan first, then the memory) are fitted to
@@ -648,20 +845,8 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
   const cap = Math.min(hard, plan.before, roomy ? plan.goal : fresh.length ? Math.max(bare, Math.floor((bare + plan.budget) / 2)) : hard);
   const fits = (text: string, taskText: string) => estimateTokens(plan.wire(selected, compactedMessage(text, taskText))) <= cap;
   if (omittedKeys.size && !fits("", task)) task = "";
-  // Reconstruct provenance only when omitting history. Persist it with the compaction snapshot so
-  // following rounds append normally; a dynamic system reminder would invalidate llama's KV prefix.
-  // It uses the existing optional memory budget and never displaces the actual request/tool result.
-  if (fresh.length) {
-    // Detailed observations may not fit beside the contract in a small window.
-    // Retain a smaller complete evidence index instead of dropping all provenance;
-    // never cut through serialized evidence or take space from indispensable units.
-    for (const maxChars of [4800, 3000, 1800, 1000]) {
-      const recorded = runEvidenceInstruction(conversationId, cfg.runContext?.runId, maxChars);
-      if (!recorded) continue;
-      const withEvidence = [task, recorded].filter(Boolean).join("\n\n");
-      if (fits("", withEvidence)) { task = withEvidence; break; }
-    }
-  }
+  // Provenance is already an indispensable tail unit sourced from the durable
+  // journal. Optional model-written memory must neither carry nor replace it.
   if (fresh.length && cap - (task ? estimateTokens(plan.wire(selected, compactedMessage("", task))) : bare) < MIN_MEMORY_TOKENS) { memory = ""; source = "none"; }
   else if (fresh.length) {
     const evidence = fresh.map(unit => {
@@ -684,13 +869,27 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
       emit?.({ type: "stage", id: "context-memory", label: "Updating conversation memory", detail: "Original history is retained", icon: "list", state: "done" });
     } else memory = "";
     source = memory ? "reducer" : "extractive";
-    memory = excerpt(memory || `Extractive memory; some details are omitted. Use history_recall.\n${input}`, 4400);
+    if (memory) memory = excerpt(memory, 4400);
+    else {
+      // User attachments live outside MessageRow.content. Reuse their existing
+      // text-only packed projection, including original names and recall routes,
+      // rather than silently losing them or copying image bytes into memory.
+      const userText = new Map(plan.omitted.filter(unit => unit.user).map(unit => {
+        const messages = unit.pack?.()?.messages ?? unit.messages;
+        const content = messages.filter(message => !isAppEnvelope(message)).flatMap(message =>
+          typeof message.content === "string" ? [message.content] : (message.content ?? []).flatMap(part => part.type === "text" ? [part.text] : []));
+        return [unit.key, content.join("\n")];
+      }));
+      fallbackRows = listMessages(conversationId).filter(row => omittedKeys.has(row.id))
+        .map(row => userText.has(row.id) ? { ...row, content: userText.get(row.id)! } : row);
+      memory = extractiveHistoryMemory(fallbackRows);
+    }
   }
   // Even with no memory or task left, the envelope stays while units are omitted: framing the plan let use the margin.
   if (omittedKeys.size && !fits(memory, task)) {
     let low = 0, high = Buffer.byteLength(memory), fitted = "";
     while (low <= high) {
-      const bytes = Math.floor((low + high) / 2), candidate = excerpt(memory, bytes);
+      const bytes = Math.floor((low + high) / 2), candidate = fallbackRows ? extractiveHistoryMemory(fallbackRows, bytes) : excerpt(memory, bytes);
       if (fits(candidate, task)) { fitted = candidate; low = bytes + 1; }
       else high = bytes - 1;
     }
@@ -700,6 +899,7 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
   const message = omittedKeys.size ? compactedMessage(memory, task) : undefined;
   const afterTokens = estimateTokens(plan.wire(selected, message));
   const record: CompactionRecord = { atRequest: requestIndex, limit, budget: plan.budget, beforeTokens: plan.before, afterTokens, packed: packedCount, omitted: omittedKeys.size, task,
+    ...(checkpoint ? { evidence: { ...checkpoint, brief: selected.some(unit => unit.evidence === "brief") } } : {}),
     memory: source, ...(plan.forced ? { forced: true } : {}) };
   saveCompaction(conversationId, memory, [...omittedKeys], record);
   if (plan.headMemory) saveMemoryProjection(conversationId, plan.headMemory.botId, plan.headMemory.original, plan.headMemory.limit);

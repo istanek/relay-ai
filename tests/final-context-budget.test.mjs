@@ -26,9 +26,10 @@ test("final summary preserves its time reserve by skipping both configured auxil
   const { root, provider } = await setup((body, response) => {
     if (!body.stream) { auxiliary++; return response.end(JSON.stringify({ choices: [{ message: { content: "Reduced history." } }] })); }
     assert.equal(body.tools, undefined);
-    // Source-linked multi-item summaries have bounded 2k headroom. The real
-    // deadline remains the AbortSignal, not an assumed generation speed.
-    assert.ok(body.max_tokens <= 2048);
+    // Closing uses its existing effective ceiling; the AbortSignal remains the
+    // time bound rather than a token cap based on assumed generation speed.
+    assert.ok(body.max_tokens > 2048 && body.max_tokens <= 4096, 'The actual prompt may lower the effective 4096-token ceiling; the former 2048 cap does not');
+    assert.ok(estimateTokens(body.messages) + body.max_tokens + 1024 <= 16384);
     reply(response, { content: "Verified progress remains available; this run reached its time limit." });
   });
   saveHarnessSettings({ ...harnessSettings(), contextTokens: 16384, maxOutputTokens: 16384, reducerEndpoint: "test", reducerModel: "reducer-fixture" });
@@ -84,7 +85,7 @@ test("the original run deadline still interrupts a closing stream without an aux
   const { root, provider } = await setup((body, response) => {
     assert.equal(body.tools, undefined);
     assert.equal(body.stream, true);
-    assert.ok(body.max_tokens <= 2048);
+    assert.ok(body.max_tokens <= harnessSettings().maxOutputTokens);
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Partial verified summary' } }] })}\n\n`);
   });

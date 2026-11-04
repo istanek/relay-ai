@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { addObservation, db, getObservation, newId, type AttachmentRow } from "./db";
 import { boundedNumber, excerpt } from "./limits";
 import { projectGoogleObservation } from "./googleObservation";
@@ -5,6 +6,9 @@ import { projectGoogleObservation } from "./googleObservation";
 export const PACK_THRESHOLD_BYTES = 10 * 1024;
 export const EXCERPT_BYTES = 1024;
 export const RECALL_PAGE_BYTES = 4 * 1024;
+/** Same durable marker used by context pruning and evidence reacquisition. */
+export const imageFrameHandle = (conversationId: string, attachmentId: string) =>
+  `frame_${createHash("sha256").update(`${conversationId}\0${attachmentId}`).digest("hex")}`;
 
 /** JSON contains escaped newlines. Bound bytes, not physical lines. */
 export function packedView(handle: string, bytes: number, content: string, summary = ""): string {

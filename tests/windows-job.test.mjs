@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { runWorkspaceCommand } from "../lib/workspace.ts";
+import { basename, dirname, join, resolve } from "node:path";
+import { runWorkspaceCommand, startWorkspaceCommand } from "../lib/workspace.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const windows = process.platform === "win32";
@@ -135,5 +135,21 @@ test("unavailable native helper fails closed without an uncertain command owner"
     assert.deepEqual(outcome.terminationProof, { kind: "windows-job", empty: true, primaryPid: 0, started: false });
     assert.match(outcome.stderr, /ENOENT/);
     assert.equal(existsSync(join(dir.path, "should-not-exist.txt")), false);
+  } finally { dir.cleanup(); }
+});
+
+test("contained direct programs preserve PATH lookup, Windows command shims and literal arguments", { skip: !windows, timeout: 30000 }, async () => {
+  const dir = tempWorkspace();
+  try {
+    const fixture = join(dir.path, 'argument fixture.cjs'), shim = join(dir.path, 'MCP shim.cmd');
+    writeFileSync(fixture, 'console.log(JSON.stringify(process.argv.slice(2)))');
+    writeFileSync(shim, `@"${nodeExecutable}" "%~dp0argument fixture.cjs" %*\r\n`);
+    const args = ['space inside', 'ampersand&literal', '(parentheses)', 'a"quote', 'trailing\\'];
+    const pathKey = Object.keys(process.env).find(key => key.toLowerCase() === 'path') || 'PATH';
+    for (const program of [{ executable: basename(nodeExecutable), args: [fixture, ...args] }, { executable: shim, args }]) {
+      const result = await startWorkspaceCommand('Contained argument compatibility', 10000, dir.path, undefined, { program, environment: { [pathKey]: dirname(nodeExecutable) } });
+      assert.equal(result.exitCode, 0, result.stderr); assert.equal(result.terminationProof.empty, true);
+      assert.deepEqual(JSON.parse(result.stdout.trim()), args);
+    }
   } finally { dir.cleanup(); }
 });

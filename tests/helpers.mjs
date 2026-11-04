@@ -92,7 +92,13 @@ export async function fakeProvider(handler, { metadata = false } = {}) {
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   return { url: `http://127.0.0.1:${server.address().port}/v1`, requests,
-    async close() { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } };
+    async close() {
+      // Stop accepting connections first, then close active ones: otherwise a
+      // late connection can arrive between these calls and stall test teardown.
+      const closed = new Promise(resolve => server.close(resolve));
+      server.closeAllConnections();
+      await closed;
+    } };
 }
 
 export function reply(response, { content = "", calls = [], thinking = "", finish = calls.length ? "tool_calls" : "stop" } = {}) {

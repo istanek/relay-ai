@@ -6,9 +6,11 @@ import { db, getAgentState, listMessages, listRuns } from "./db";
 import { splitHandle } from "./observations";
 import { resolveInside } from "./workspace";
 import type { CheckResult, Verification } from "./types";
-import { isCodeArtifact, projectCheckInputsCurrent } from "./projectChecks";
-import { codingArtifactPaths } from "./codingOrchestrationState";
-import { registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
+import { isCodeArtifact, planProjectChecks, projectCheckInputsCurrent, type ProjectCheckPlan } from "./projectChecks";
+import { codingArtifactPaths, codingTask } from "./codingOrchestrationState";
+import { contractCoverage, requiresContractCoverage } from "./contractCoverage";
+import { coordinatorProjectChecks } from "./codingVerification";
+import { deliverableArtifactPaths, registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
 
@@ -16,13 +18,27 @@ export type ArtifactManifest = { path: string; sha256: string; bytes: number }[]
 const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 export const contractDigest = (conversationId: string) => digest(JSON.stringify(getAgentState(conversationId).contract));
 
+/** New contracts and legacy coding tasks must account for every requirement.
+ * Existing noncoding legacy receipts retain their original scoped semantics. */
+export function taskAcceptanceCoverage(conversationId: string, results: readonly CheckResult[], runId?: string, projectResults: readonly CheckResult[] = []) {
+  const contract = getAgentState(conversationId).contract;
+  if (!requiresContractCoverage(contract, Boolean(codingTask(runId ?? listRuns(conversationId).at(-1)?.id)))) return undefined;
+  return contractCoverage(contract, results, projectResults);
+}
+
+/** Only checks selected by the harness's trusted current project plan qualify;
+ * a matching model-authored description or a syntax pass is not a project test. */
+export function projectCoverageResults(results: readonly CheckResult[], plan: ProjectCheckPlan): CheckResult[] {
+  const checks = new Set(plan.checks.filter(item => item.kind === "project").map(item => JSON.stringify(item.check)));
+  return results.filter(result => checks.has(JSON.stringify(result.check)));
+}
+
 /** Scope is explicit check targets and files actually returned by mutation tools.
  * It does not assert that arbitrary commands cannot affect other OS files. */
 export function artifactPaths(conversationId: string, runId?: string): string[] {
   const state = getAgentState(conversationId), paths = new Set<string>(codingArtifactPaths(runId ?? listRuns(conversationId).at(-1)?.id));
   const registryRun = runId ?? listRuns(conversationId).at(-1)?.id;
   if (registryRun) for (const artifact of registeredArtifacts(registryRun, true)) paths.add(artifact.path);
-  for (const check of state.contract?.checks ?? []) if (["file_exists", "file_contains", "browser"].includes(check.kind)) paths.add(check.target);
   const messages = listMessages(conversationId);
   const contractRun = state.contract?.runId;
   const start = contractRun ? messages.find(message => message.run_id === contractRun)?.created ?? 0 : 0;
@@ -39,7 +55,11 @@ export function artifactPaths(conversationId: string, runId?: string): string[] 
     if (!contractRun && activeRun && !attempts.has(row.run_id ?? "")) continue;
     try { const value = JSON.parse(splitHandle(row.content).content); if (typeof value.path === "string") paths.add(value.path); } catch { /* Archived/missing evidence is not invented. */ }
   }
-  return uniqueArtifactPaths([...paths]);
+  const deliverables = new Set(deliverableArtifactPaths(registryRun, [...paths]));
+  // Contract/review targets are always required, even if wrongly labelled temporary.
+  for (const check of state.contract?.checks ?? []) if (["file_exists", "file_contains", "browser"].includes(check.kind)) deliverables.add(check.target);
+  for (const review of state.contract?.finalReviews ?? []) for (const path of review.paths) deliverables.add(path);
+  return uniqueArtifactPaths([...deliverables]);
 }
 
 const supportedArtifact = (path: string) => [".json", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extname(path).toLowerCase());
@@ -58,12 +78,26 @@ export function artifactManifest(paths: string[], root: string): ArtifactManifes
 }
 
 export function verificationIsCurrent(conversationId: string, root: string): boolean {
-  const verification = getAgentState(conversationId).verification;
-  if (unresolvedArtifactScope(listRuns(conversationId).at(-1)?.id)) return false;
+  const state = getAgentState(conversationId), verification = state.verification;
+  const runId = listRuns(conversationId).at(-1)?.id;
+  if (unresolvedArtifactScope(runId)) return false;
   if (!verification?.passed || !verification.contractHash || !verification.artifacts) return false;
   if (contractDigest(conversationId) !== verification.contractHash) return false;
   if (verification.projectChecks && !projectCheckInputsCurrent(verification.projectChecks.configFiles, root)) return false;
-  try { return JSON.stringify(artifactManifest(verification.artifacts.map(file => file.path), root)) === JSON.stringify(verification.artifacts); }
+  try {
+    let projectResults: CheckResult[] = [];
+    if (state.contract?.coverage?.some(item => item.projectChecks?.length)) {
+      const plan = codingTask(runId) ? coordinatorProjectChecks(runId!) : planProjectChecks(verification.artifacts.map(file => file.path), root,
+        state.contract.checks.filter(check => check.kind === "command").map(check => check.target));
+      if (!projectCheckInputsCurrent(plan.inputs, root)) return false;
+      projectResults = projectCoverageResults(verification.results, plan);
+    }
+    // Recompute from criteria and actual results: neither a pre-upgrade pass nor
+    // a stored coverage badge can silently bypass current completion evidence.
+    const coverage = taskAcceptanceCoverage(conversationId, verification.results, runId, projectResults);
+    if (coverage && !coverage.complete) return false;
+    return JSON.stringify(artifactManifest(verification.artifacts.map(file => file.path), root)) === JSON.stringify(verification.artifacts);
+  }
   catch { return false; }
 }
 
@@ -76,9 +110,10 @@ function externalDetail(requests: string[] | undefined): string {
 
 /** Parse data and compile scripts without executing generated code in Node. */
 export async function independentArtifactChecks(paths: string[], root: string, signal?: AbortSignal, browserResults?: Map<string, HtmlRuntimeResult>): Promise<CheckResult[]> {
+  signal?.throwIfAborted();
   const checks: CheckResult[] = [];
   for (const path of uniqueArtifactPaths(paths, root)) {
-    signal?.throwIfAborted();
+    if (signal?.aborted) break; // Preserve a returned native teardown receipt; start no next artifact check.
     const ext = extname(path).toLowerCase();
     if (!supportedArtifact(path)) continue;
     let passed = true, detail = "", evidence: Record<string, unknown> = { path };
@@ -108,7 +143,7 @@ export async function independentArtifactChecks(paths: string[], root: string, s
           const runtime = browserResults?.get(path) ?? await verifier({ file, root }, signal); evidence.runtime = runtime;
           // Every failure names its reason: a blocked or failed request is listed in errors, never only counted.
           const reasons = runtime.errors.join("; ") || `${runtime.blockedRequests ?? 0} blocked request(s)`;
-          passed = runtime.passed; detail += passed ? `; isolated browser loaded without JavaScript errors${externalDetail(runtime.externalRequests)}` : `; browser check failed: ${reasons.slice(0, 1200)}`;
+          passed = !runtime.cancelled && runtime.passed; detail += passed ? `; isolated browser loaded without JavaScript errors${externalDetail(runtime.externalRequests)}` : `; browser check failed: ${reasons.slice(0, 1200)}`;
         } else { evidence.runtime = "unavailable"; detail += "; browser behavior not checked in this process"; }
         evidence.limit = "Syntax and page-load checks do not prove requested functional behavior; acceptance checks must exercise it.";
       } else {

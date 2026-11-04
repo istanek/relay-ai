@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { _electron } from 'playwright';
@@ -11,13 +11,21 @@ import { appWindow, launchFolder } from '../tests/helpers.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url))), stage = resolve(process.argv[2] || root);
 const build = process.env.SPARK_BUILD_DIR || '.next-evidence';
-const exportPath = resolve(process.argv[3] || join(process.env.USERPROFILE, 'Desktop/run2.json'));
-const original = readFileSync(exportPath), exported = JSON.parse(original), runId = exported.run.id;
-const sourcePath = process.env.RELAY_REPLAY_SOURCE_DB || join(process.env.APPDATA, 'spark-chat/spark-chat.db');
+const replayProofMode = process.argv[3] === '--recorded-proof';
+assert.ok(!replayProofMode || process.argv[4], '--recorded-proof requires a prior successful replay proof');
+const exportPath = resolve((replayProofMode ? process.argv[4] : process.argv[3]) || join(process.env.USERPROFILE, 'Desktop/run2.json'));
+const original = readFileSync(exportPath), exported = JSON.parse(original);
+if (replayProofMode) assert.ok(exported.passed && exported.seededFromRecordedTrace && exported.runId && exported.exportSha256);
+const runId = replayProofMode ? exported.runId : exported.run.id;
+const sourcePath = replayProofMode ? join(dirname(exportPath), 'profile', 'spark-chat.db')
+  : process.env.RELAY_REPLAY_SOURCE_DB || join(process.env.APPDATA, 'spark-chat/spark-chat.db');
+const sourceFileHash = replayProofMode ? createHash('sha256').update(readFileSync(sourcePath)).digest('hex') : null;
 const output = join(root, 'tests/.tmp', `team-assignment-replay-${Date.now()}`), profile = join(output, 'profile'), workspace = join(output, 'workspace');
 mkdirSync(profile, { recursive: true }); mkdirSync(workspace);
 const proof = { scope: 'Recorded task replay in actual Electron UI; not a live model run or a task-success claim', actualElectron: true, actualModel: false, routeMocks: false, seededFromRecordedTrace: true,
   sourceReadOnly: true, credentialsCopied: false, runId, exportSha256: createHash('sha256').update(original).digest('hex'),
+  inputKind: replayProofMode ? 'Preserved original-family SQLite snapshot and prior successful replay proof; original desktop export is unavailable' : 'Original user run export and installed read-only SQLite snapshot',
+  ...(replayProofMode ? { priorProof: exportPath, originalExportSha256: exported.exportSha256, sourceFileSha256: sourceFileHash } : {}),
   buildId: readFileSync(join(stage, build, 'BUILD_ID'), 'utf8').trim(), checks: {}, errors: [], passed: false };
 const source = new DatabaseSync(sourcePath, { readOnly: true });
 let record;
@@ -25,7 +33,9 @@ try {
   source.exec('BEGIN');
   const runs = source.prepare(`WITH RECURSIVE family(id) AS (SELECT ? UNION SELECT d.run_id FROM delegated_runs d JOIN family f ON d.parent_run_id=f.id)
     SELECT r.* FROM runs r JOIN family f ON r.id=f.id ORDER BY r.started,r.rowid`).all(runId);
-  assert.ok(runs.length > 1 && runs[0].id === runId); assert.equal(runs[0].status, exported.run.status);
+  assert.ok(runs.length > 1 && runs[0].id === runId);
+  if (!replayProofMode) assert.equal(runs[0].status, exported.run.status);
+  else for (const previous of exported.checks.assignments) assert.equal(runs.find(run => run.id === previous.runId)?.status, previous.status, 'Preserved recorded assignment retains its original status');
   assert.ok(runs.every(run => run.status !== 'running'), 'Replay must not copy currently active runs');
   const ids = runs.map(run => run.id), marks = ids.map(() => '?').join(',');
   const conversations = source.prepare(`SELECT DISTINCT c.* FROM conversations c JOIN runs r ON r.conversation_id=c.id WHERE r.id IN (${marks})`).all(...ids);
@@ -87,7 +97,7 @@ try {
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }, { record, identities, workspace });
   await page.reload();
-  await page.locator(`[data-conversation-id="${exported.run.conversationId}"] .sp-rail-item`).click();
+  await page.locator(`[data-conversation-id="${record.runs[0].conversation_id}"] .sp-rail-item`).click();
   const team = page.getByRole('tab', { name: 'Team', exact: true });
   const openTeam = async () => { if (!await team.isVisible()) await page.getByRole('button', { name: 'Team', exact: true }).click(); await team.click(); };
   await openTeam();
@@ -123,7 +133,7 @@ try {
   await card.click();
   assert.equal(await page.getByRole('button', { name: 'Hide details', exact: false }).getAttribute('aria-expanded'), 'true');
   await page.reload();
-  await page.locator(`[data-conversation-id="${exported.run.conversationId}"] .sp-rail-item`).click();
+  await page.locator(`[data-conversation-id="${record.runs[0].conversation_id}"] .sp-rail-item`).click();
   await openTeam(); await card.waitFor();
   assert.equal(await card.count(), 1); await card.click(); assert.equal(await page.locator('.sp-team-assignments details').count(), 2);
   proof.checks.oneCard = true; proof.checks.collapseAndReload = true;
@@ -133,6 +143,7 @@ try {
   proof.checks.workerLink = true;
   assert.equal(proof.errors.length, 0);
   assert.equal(createHash('sha256').update(readFileSync(exportPath)).digest('hex'), proof.exportSha256);
+  if (replayProofMode) assert.equal(createHash('sha256').update(readFileSync(sourcePath)).digest('hex'), sourceFileHash, 'Preserved recorded source DB is unchanged');
   proof.passed = true;
 } catch (error) { proof.error = error.stack || String(error); process.exitCode = 1; }
 finally { writeFileSync(join(output, 'proof.json'), JSON.stringify(proof, null, 2) + '\n'); await app?.close(); }

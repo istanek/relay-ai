@@ -40,7 +40,8 @@ function start(root, options = {}) {
   return { entry, conv, ctx: { runId: entry.run.id, conversationId: conv.id, workspace: root, signal: entry.controller.signal } };
 }
 function finish(entry, status = 'completed') { finishRun(entry.run.id, status); releaseWorkspaceWriter(entry.run.id); entry.dispose(); }
-const contract = { objective: 'Write a real file', scope: ['result.txt'], constraints: [], decisions: [], risks: [], acceptance: ['Expected result'], checks: [{ kind: 'file_contains', target: 'result.txt', expected: 'Expected', description: 'File contents' }] };
+const contract = { objective: 'Write a real file', scope: ['result.txt'], constraints: [], decisions: [], risks: [], acceptance: ['Expected result'], checks: [{ kind: 'file_contains', target: 'result.txt', expected: 'Expected', description: 'File contents' }],
+  coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0] }] };
 const waitFor = async fn => { const end = Date.now() + 5000; while (!fn()) { if (Date.now() > end) throw new Error('Fixture wait expired'); await new Promise(resolve => setTimeout(resolve, 5)); } return fn(); };
 
 test('workspace rejection preserves mutable criteria and verification; accepted real disk write freezes atomically', async () => {

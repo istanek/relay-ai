@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname } from "node:path";
 import { displayPath, resolveInside } from "./workspace";
+import { assertOperationMayCommit } from "./operationEffects";
 
 export const MAX_IMAGE_BYTES = 24 * 1024 * 1024;
 export const MAX_PDF_BYTES = 64 * 1024 * 1024;
@@ -29,6 +30,7 @@ export function saveImageArtifact(bytes: Buffer, root: string) {
   if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error("Generated image exceeds 24 MiB or is empty.");
   const type = imageType(bytes), path = `images/generated-${randomUUID()}.${type.extension}`;
   const target = resolveInside(path, root);
+  assertOperationMayCommit();
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, bytes, { flag: "wx" });
   const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -53,6 +55,7 @@ export function saveBrowserScreenshot(bytes: Buffer, root: string) {
       if (same) return { path, bytes: bytes.length, sha256, verified: true, replaced: false, reused: true };
       continue;
     }
+    assertOperationMayCommit();
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, bytes, { flag: "wx" });
     if (readImageArtifact(path, root).sha256 !== sha256) throw new Error("The screenshot changed immediately after saving.");

@@ -4,11 +4,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import electron from "electron";
 import { _electron } from "playwright";
+import '../tests/register.mjs';
+import { launchFolder } from '../tests/helpers.mjs';
 
 // Real hidden Electron browser and trusted webContents input. No model, mocked
 // bridge, app profile, OS pointer input or production server is involved.
-const repo = dirname(dirname(fileURLToPath(import.meta.url)));
-const output = join(repo, "tests/.tmp", `native-browser-geometry-${Date.now()}`);
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const output = join(root, "tests/.tmp", `native-browser-geometry-${Date.now()}`);
 const workspace = join(output, "workspace"), profile = join(output, "profile");
 mkdirSync(workspace, { recursive: true }); mkdirSync(profile);
 writeFileSync(join(workspace, "geometry.html"), `<!doctype html><meta charset="utf-8"><title>Geometry checks</title>
@@ -33,11 +35,11 @@ document.getElementById('close').onclick=()=>drawer.classList.remove('open');
 conceal.onclick=()=>hiddenRegion.style.visibility='hidden';inert.onclick=()=>inertRegion.inert=true;coverIt.onclick=()=>cover.style.display='block';
 </script>`);
 const launcher = join(output, "launch.cjs");
-writeFileSync(launcher, `const {app}=require('electron');app.setPath('userData',${JSON.stringify(profile)});app.on('window-all-closed',()=>{});app.whenReady().then(async()=>{globalThis.browser=(await import(${JSON.stringify(pathToFileURL(join(repo, "electron/browser-sessions.js")).href)})).installAgentBrowser();});`);
+writeFileSync(launcher, `const {app}=require('electron');app.setPath('userData',${JSON.stringify(profile)});app.on('window-all-closed',()=>{});app.whenReady().then(async()=>{globalThis.browser=(await import(${JSON.stringify(pathToFileURL(join(root, "electron/browser-sessions.js")).href)})).installAgentBrowser();});`);
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|SPARK_|AGENT_|TYPESAFE_)/i.test(key)) delete env[key];
-const app = await _electron.launch({ executablePath: electron, args: [launcher], cwd: profile, env, timeout: 30000 });
+const app = await _electron.launch({ executablePath: electron, args: [launcher], cwd: launchFolder(profile), env, timeout: 30000 });
 const proof = { actualElectron: true, cases: [], calls: [] };
 const act = async (action, args = {}) => {
   const result = await app.evaluate(async (_, request) => {

@@ -10,7 +10,7 @@ import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { SUMMARY_TIME_REASON } from "../lib/runBudget.ts";
-import { dispatchToolCall, isRepeatedActionLoop, observeProgress, parseArguments } from "../lib/runLoopDispatch.ts";
+import { dispatchToolCall, observeProgress, parseArguments } from "../lib/runLoopDispatch.ts";
 import { teamActivitySnapshot } from "../lib/teamActivitySnapshot.ts";
 import { waitDeadline } from "../lib/runLoopState.ts";
 
@@ -33,11 +33,34 @@ function setup({ signal, summaryTimeReached = () => false } = {}) {
   const speaker = { bot: getBot(), endpoint: resolveEndpoint("test"), model: "test-model", handoffs: 0 };
   const verdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };
   const ledger = { promptTokens: 0, completionTokens: 0, generatedChars: 0, rounds: 0, toolCount: 0, contextTokens: 0, contextWindow: 0, servedModel: "test-model", modelsUsed: new Set(["Test: test-model"]) };
-  const deps = (overrides = {}) => ({ ctx, speaker, verdict, ledger, requestIndex: 1, looping: false, handoff: async () => { throw new Error("No handoff in this test."); }, ...overrides });
+  const deps = (overrides = {}) => ({ ctx, speaker, verdict, ledger, requestIndex: 1, handoff: async () => { throw new Error("No handoff in this test."); }, ...overrides });
   const rows = () => listMessages(conversation.id).filter(row => row.role === "tool");
   return { temp, conversation, events, ctx, speaker, verdict, ledger, deps, rows };
 }
 const call = (name, args, id = "c1") => ({ id, type: "function", function: { name, arguments: typeof args === "string" ? args : JSON.stringify(args) } });
+
+test("real identical shell output stops after bounded correction while every process containment proof stays recorded", async () => {
+  const f = setup(), command = "echo relay-command-progress-fixture";
+  for (let n = 0; n < 8; n++) {
+    const result = await dispatchToolCall(call("run_command", { command }, `repeat-command-${n}`), f.deps());
+    assert.equal(result.state, "done", result.detail);
+    f.verdict.stagnating = f.ctx.progress.shouldStop(); // Each command is a complete model batch here.
+    f.ctx.progress.correctionDelivered();
+  }
+  assert.equal(f.verdict.stagnating, true);
+  const rows = f.rows(); assert.equal(rows.length, 8);
+  const results = rows.map(row => JSON.parse(row.content));
+  assert.equal(new Set(results.map(result => result.stdout)).size, 1);
+  assert.equal(new Set(results.map(result => result.terminationProof.primaryPid)).size, 8, "Eight real process identities must not be eight new findings");
+  for (const result of results) {
+    assert.equal(result.exitCode, 0); assert.equal(result.command, command);
+    assert.equal(result.terminationProof.empty, true); assert.equal(result.terminationProof.started, true); assert.ok(result.terminationProof.primaryPid > 0);
+  }
+  assert.equal(f.events.filter(event => event.id?.startsWith("progress_") && event.state === "warning").length, 1);
+  const blocked = await dispatchToolCall(call("run_command", { command }, "after-stagnation"), f.deps());
+  assert.equal(blocked.state, "error"); assert.match(blocked.detail, /No further action was started/);
+  assert.equal(blocked.result.terminationProof, undefined, "The rejected ninth call starts no process");
+});
 
 test("unlimited run time dispatches X Search without an infinite timer and still forwards Stop", async () => {
   const controller = new AbortController(), f = setup({ signal: controller.signal }), originalFetch = globalThis.fetch;
@@ -121,13 +144,11 @@ test("actual saved-image recall dispatch records pixels and permits the next too
   assert.equal(f.events.filter(event=>event.id==='image-recall' && event.state==='done').length,1);
 });
 
-test("refused calls are recorded with one error row and never rethrow: bad JSON, a repeated batch, stagnation, the time reserve and Stop", async () => {
+test("refused calls are recorded with one error row and never rethrow: bad JSON, measured stagnation, the time reserve and Stop", async () => {
   const stopped = new AbortController(); stopped.abort(new DOMException("Stopped by the user.", "AbortError"));
   const { events, verdict, ledger, deps, rows, ctx } = setup();
   await dispatchToolCall(call("update_plan", '{"steps":[', "bad"), deps());
   assert.match(rows().at(-1).content, /incomplete or invalid JSON/); assert.equal(JSON.parse(rows().at(-1).content).class, "invalid_arguments"); assert.equal(rows().at(-1).state, "error");
-  await dispatchToolCall(call("update_plan", { steps: [] }, "loop"), deps({ looping: true }));
-  assert.match(rows().at(-1).content, /This action was not repeated/);
   verdict.stagnating = true;
   await dispatchToolCall(call("read_file", { path: "x" }, "stall"), deps());
   assert.match(rows().at(-1).content, /No further action was started/); verdict.stagnating = false;
@@ -138,38 +159,27 @@ test("refused calls are recorded with one error row and never rethrow: bad JSON,
   await dispatchToolCall(call("update_plan", { steps: [] }, "stop"), halted.deps());
   assert.equal(halted.rows().at(-1).state, "stopped"); assert.equal(JSON.parse(halted.rows().at(-1).content).cancelled, true);
   assert.equal(ledger.toolCount, 0, "Refused calls are not counted as tool calls."); assert.equal(timed.ledger.toolCount, 0); assert.equal(halted.ledger.toolCount, 0);
-  assert.equal(events.filter(event => event.type === "stage" && event.state === "error").length, 3, "Bad JSON, the repeated batch and stagnation each end in an error stage on the first fixture.");
+  assert.equal(events.filter(event => event.type === "stage" && event.state === "error").length, 2, "Bad JSON and measured stagnation each end in an error stage on the first fixture.");
   assert.deepEqual(timed.events.map(event => `${event.type}:${event.state}`), ["stage:active", "stage:error"]); assert.equal(timed.rows().length, 1);
   assert.deepEqual(halted.events.map(event => `${event.type}:${event.state}`), ["stage:active", "stage:stopped"]); assert.equal(halted.rows().length, 1);
   assert.equal(ctx.signal, undefined, "The first fixture ran without a Stop signal; only the last refusal was a cancellation.");
 });
 
-test("isRepeatedActionLoop trips on the third identical batch of actions but never on identical inspections", () => {
-  const repeat = { previousActions: "", repeated: 0 };
-  const action = () => [call("update_plan", { steps: [{ step: "Same", status: "pending" }] })];
-  assert.equal(isRepeatedActionLoop(repeat, action()), false); assert.equal(isRepeatedActionLoop(repeat, action()), false); assert.equal(isRepeatedActionLoop(repeat, action()), true);
-  assert.equal(repeat.repeated, 3);
-  assert.equal(isRepeatedActionLoop(repeat, [call("update_plan", { steps: [{ step: "Changed", status: "pending" }] })]), false, "A changed argument resets the count.");
-  assert.equal(repeat.repeated, 1);
-  const inspect = () => [call("read_file", { path: "notes.md" })];
-  for (let index = 0; index < 5; index += 1) assert.equal(isRepeatedActionLoop(repeat, inspect()), false);
-  assert.equal(isRepeatedActionLoop(repeat, [call("read_file", { path: "a" }), call("write_file", { path: "b", content: "" })]), false);
-  assert.equal(isRepeatedActionLoop(repeat, [call("read_file", { path: "a" }), call("write_file", { path: "b", content: "" })]), false);
-  assert.equal(isRepeatedActionLoop(repeat, [call("read_file", { path: "a" }), call("write_file", { path: "b", content: "" })]), true, "A batch with one action is not exempt.");
-});
-
-test("scroll requests use observed progress instead of the third-identical action guard", () => {
-  const repeat = {previousActions:'',repeated:0};
-  const scroll=()=>[call('browser',{action:'scroll',amount:800})];
-  for(let n=0;n<10;n++)assert.equal(isRepeatedActionLoop(repeat,scroll()),false,'A long page can require more than two identical scroll requests');
-  const targeted=()=>[call('browser',{action:'scroll',ref:'e79'})];
-  for(let n=0;n<4;n++)assert.equal(isRepeatedActionLoop(repeat,targeted()),false,'Unreachable targets still use the measured no-progress guard');
-  const click=()=>[call('browser',{action:'click',ref:'e79'})];
-  assert.equal(isRepeatedActionLoop(repeat,click()),false);assert.equal(isRepeatedActionLoop(repeat,click()),false);assert.equal(isRepeatedActionLoop(repeat,click()),true);
-  const mixed=()=>[call('browser',{action:'scroll',amount:800}),call('write_file',{path:'out.txt',content:'same'})];
-  assert.equal(isRepeatedActionLoop(repeat,mixed()),false);assert.equal(isRepeatedActionLoop(repeat,mixed()),false);assert.equal(isRepeatedActionLoop(repeat,mixed()),true);
-  const malformed=()=>[{id:'bad',type:'function',function:{name:'browser',arguments:'{"action":"scroll"'}}];
-  assert.equal(isRepeatedActionLoop(repeat,malformed()),false);assert.equal(isRepeatedActionLoop(repeat,malformed()),false);assert.equal(isRepeatedActionLoop(repeat,malformed()),true);
+test("repeated real reads execute until the actual result stagnates, changing arguments cannot bypass it", async () => {
+  const f=setup(); writeFileSync(join(f.temp.path,'evidence.txt'),'original');
+  for(let n=0;n<3;n++) {
+    writeFileSync(join(f.temp.path,'evidence.txt'),`revision ${n}`);
+    await dispatchToolCall(call('read_file',{path:'evidence.txt'},`changed-${n}`),f.deps());
+    assert.equal(f.rows().at(-1).state,'done'); assert.equal(f.verdict.stagnating,false);
+  }
+  for(let n=0;n<7;n++) {
+    await dispatchToolCall(call('read_file',{path:'evidence.txt',max_lines:100+n},`same-${n}`),f.deps());
+    f.verdict.stagnating = f.ctx.progress.shouldStop(); // One tool per completed model response.
+    f.ctx.progress.correctionDelivered();
+  }
+  assert.equal(f.verdict.stagnating,true);
+  await dispatchToolCall(call('read_file',{path:'evidence.txt'},'refused-after-results'),f.deps());
+  assert.equal(f.rows().at(-1).state,'error'); assert.match(f.rows().at(-1).content,/No further action/);
 });
 
 test("parseArguments accepts only a complete JSON object", () => {
@@ -178,27 +188,32 @@ test("parseArguments accepts only a complete JSON object", () => {
   assert.throws(() => parseArguments("[1]"), /must be a JSON object/); assert.throws(() => parseArguments("null"), /must be a JSON object/);
 });
 
-test("observeProgress warns once after four reads without new evidence and marks the run stagnating after seven", () => {
+test("observeProgress warns but leaves the terminal decision to the completed tool batch", () => {
   const { ctx, verdict, events } = setup();
   const result = { path: "notes.md", sha256: "abc", content: "alpha\nbeta", startLine: 1 };
   for (let index = 0; index < 8; index += 1) {
-    observeProgress(ctx, verdict, "read_file", { path: "notes.md" }, result, "done", `read-${index}`);
-    if (index < 7) assert.equal(verdict.stagnating, false, `read ${index}`);
+    observeProgress(ctx, "read_file", { path: "notes.md" }, result, "done", `read-${index}`);
+    ctx.progress.correctionDelivered();
+    assert.equal(verdict.stagnating, false, `The observer alone cannot commit a stop at read ${index}`);
   }
-  assert.equal(verdict.stagnating, true);
+  assert.equal(ctx.progress.shouldStop(), true);
   const warnings = events.filter(event => event.type === "stage" && event.state === "warning");
   assert.equal(warnings.length, 1); assert.equal(warnings[0].id, "progress_read-4"); assert.match(warnings[0].label, /Changing approach/);
-  // Stagnation is sticky for the run: new evidence afterwards does not clear it. observeProgress only sees the result object; no file is read.
+  // New evidence in the same batch resolves its earlier repeated inspections.
   const fresh = { path: "other.md", sha256: "def", content: "x", startLine: 1 };
-  observeProgress(ctx, verdict, "read_file", { path: "other.md" }, fresh, "done", "new");
+  observeProgress(ctx, "read_file", { path: "other.md" }, fresh, "done", "new");
+  assert.equal(ctx.progress.shouldStop(), false);
+  // Once the caller commits the stop at the batch boundary, an observation can
+  // never clear that terminal run verdict. Normal dispatch refuses further work.
+  verdict.stagnating = true;
+  observeProgress(ctx, "read_file", { path: "other.md" }, fresh, "done", "later");
   assert.equal(verdict.stagnating, true);
-  // Seven reads of one file stop one short of the threshold (the eight reads above did stop). Fresh evidence then resets the count, so the eighth stale read passes; without the reset it would stop.
   const rested = setup();
-  for (let index = 0; index < 7; index += 1) observeProgress(rested.ctx, rested.verdict, "read_file", { path: "notes.md" }, result, "done", `again-${index}`);
-  assert.equal(rested.verdict.stagnating, false);
-  observeProgress(rested.ctx, rested.verdict, "read_file", { path: "other.md" }, fresh, "done", "fresh");
-  observeProgress(rested.ctx, rested.verdict, "read_file", { path: "notes.md" }, result, "done", "later");
-  assert.equal(rested.verdict.stagnating, false, "Fresh evidence before the stop threshold resets the stall count.");
+  for (let index = 0; index < 7; index += 1) { observeProgress(rested.ctx, "read_file", { path: "notes.md" }, result, "done", `again-${index}`); rested.ctx.progress.correctionDelivered(); }
+  assert.equal(rested.ctx.progress.shouldStop(), false);
+  observeProgress(rested.ctx, "read_file", { path: "other.md" }, fresh, "done", "fresh");
+  observeProgress(rested.ctx, "read_file", { path: "notes.md" }, result, "done", "later");
+  assert.equal(rested.ctx.progress.shouldStop(), false, "Fresh evidence before the stop threshold resets the stall count.");
 });
 
 

@@ -1,11 +1,13 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { createConversation, addMessage, closeDb, finishRun, getAgentState, db } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeTool } from "../lib/tools.ts";
-import { verificationIsCurrent } from "../lib/artifactVerification.ts";
+import { artifactPaths, verificationIsCurrent } from "../lib/artifactVerification.ts";
+import { registeredArtifacts } from "../lib/artifactRegistry.ts";
+import { taskContext } from "../lib/taskCoordinator.ts";
 import { acquireWorkspaceWriter, releaseWorkspaceWriter, runToolOperation, operationsForRun } from "../lib/toolOperations.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { readWorkspaceFile } from "../lib/workspace.ts";
@@ -20,8 +22,91 @@ function setup() {
   cleanups.push(() => { finishRun(entry.run.id, "stopped"); releaseWorkspaceWriter(entry.run.id); entry.dispose(); });
   return { root: workspace.path, entry, ctx: { runId: entry.run.id, conversationId: conversation.id, workspace: workspace.path } };
 }
-const contract = path => ({ objective: "Produce a valid file", scope: [path], constraints: [], acceptance: ["File works"],
+const contract = path => ({ objective: "Produce a valid file", scope: [path], constraints: [], acceptance: ["The declared artifact exists"],
+  coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [0] }],
   checks: [{ kind: "file_exists", target: path, description: "Artifact exists" }], decisions: [], risks: [] });
+
+test("deleted explicit helper is excluded from transcripts and project checks, required deleted output still fails", async () => {
+  const { root, ctx } = setup();
+  await executeTool("set_task_contract", contract("result.json"), ctx);
+  for (const args of [{ path: "result.json", content: '{"ok":true}' },
+    { path: "edge.cjs", content: "console.log('edge passed')", purpose: "temporary", expected_hash: "" }]) {
+    const written = await executeTool("write_file", args, ctx);
+    addMessage(ctx.conversationId, "tool", JSON.stringify(written.result), { runId: ctx.runId, name: "write_file", state: "done" });
+  }
+  const executed = await executeTool("run_command", { command: "node edge.cjs", outputs: [] }, ctx);
+  assert.equal(executed.result.exitCode, 0);
+  unlinkSync(join(root, "edge.cjs"));
+  assert.deepEqual(artifactPaths(ctx.conversationId, ctx.runId), ["result.json"]);
+  const verified = await executeTool("verify_task", {}, ctx);
+  assert.equal(verified.result.passed, true);
+  assert.equal(verified.result.results.some(item => /edge.cjs/.test(item.check.target)), false);
+  assert.equal(registeredArtifacts(ctx.runId).find(row => row.path === "edge.cjs").temporary, true);
+  unlinkSync(join(root, "result.json"));
+  assert.equal((await executeTool("verify_task", {}, ctx)).result.passed, false);
+});
+
+test("temporary cannot hide an explicit contract target or reclassify an existing/project file", async () => {
+  const { root, ctx } = setup();
+  await executeTool("set_task_contract", contract("required.json"), ctx);
+  await executeTool("write_file", { path: "required.json", content: "{}", purpose: "temporary" }, ctx);
+  unlinkSync(join(root, "required.json"));
+  assert.equal((await executeTool("verify_task", {}, ctx)).result.passed, false);
+  writeFileSync(join(root, "project.cjs"), "original");
+  await assert.rejects(executeTool("write_file", { path: "project.cjs", content: "replacement", purpose: "temporary" }, ctx), /NEW files/);
+  assert.equal(readFileSync(join(root, "project.cjs"), "utf8"), "original");
+  await executeTool("write_file", { path: "output.txt", content: "required" }, ctx);
+  unlinkSync(join(root, "output.txt"));
+  await assert.rejects(executeTool("write_file", { path: "output.txt", content: "scratch", purpose: "temporary" }, ctx), /cannot be reclassified/);
+});
+
+test("helper purpose survives edits, persistence and worker handback, explicit outputs promote it", async () => {
+  const { root, ctx } = setup();
+  await executeTool("set_task_contract", contract("result.json"), ctx);
+  await executeTool("write_file", { path: "result.json", content: "{}" }, ctx);
+  const childConversation = createConversation("Implementation"), child = beginRun(childConversation.id, root, "test", "test", undefined, { parentRunId: ctx.runId });
+  cleanups.push(() => { finishRun(child.run.id, "stopped"); child.dispose(); });
+  const childCtx = { ...ctx, runId: child.run.id, conversationId: childConversation.id };
+  const helper = await executeTool("write_file", { path: "helper.txt", content: "one", purpose: "temporary" }, childCtx);
+  await executeTool("edit_file", { path: "helper.txt", old_text: "one", new_text: "two", expected_hash: helper.result.sha256 }, childCtx);
+  assert.equal(registeredArtifacts(ctx.runId, true).find(row => row.path === "helper.txt").temporary, true);
+  finishRun(child.run.id, "completed"); child.dispose();
+  assert.equal(artifactPaths(ctx.conversationId, ctx.runId).includes("helper.txt"), false);
+  await executeTool("verify_task", { outputs: ["helper.txt"] }, ctx);
+  assert.equal(artifactPaths(ctx.conversationId, ctx.runId).includes("helper.txt"), true);
+  unlinkSync(join(root, "helper.txt"));
+  assert.equal((await executeTool("verify_task", {}, ctx)).result.passed, false);
+});
+
+test("real assertion failure gives correction guidance, retaining failure and original project tests", async () => {
+  const { root, ctx } = setup();
+  await executeTool("set_task_contract", contract("result.json"), ctx);
+  await executeTool("write_file", { path: "result.json", content: "{}" }, ctx);
+  const originalTest = "console.log('protected original')";
+  writeFileSync(join(root, "check.cjs"), originalTest);
+  const helper = await executeTool("write_file", { path: "edge.cjs", purpose: "temporary", content: "require('node:assert/strict').equal(9007199254740991n / 10000n, 900719925474099n)" }, ctx);
+  const failed = await executeTool("run_command", { command: "node edge.cjs", outputs: [] }, ctx);
+  assert.notEqual(failed.result.exitCode, 0);
+  assert.match(failed.result.testFailureGuidance, /independently from the original requirement/);
+  assert.match(failed.result.testFailureGuidance, /temporary self-test "edge.cjs"/);
+  assert.match(failed.result.testFailureGuidance, /Do not edit user-provided tests/);
+  await executeTool("edit_file", { path: "edge.cjs", old_text: "900719925474099n)", new_text: "900719925474n)", expected_hash: helper.result.sha256 }, ctx);
+  const passed = await executeTool("run_command", { command: "node edge.cjs", outputs: [] }, ctx);
+  assert.equal(passed.result.exitCode, 0);
+  assert.equal(passed.result.testFailureGuidance, undefined);
+  assert.equal(readFileSync(join(root, "check.cjs"), "utf8"), originalTest);
+});
+
+test("identical replacements report no change before reserving a write or freezing the contract", async () => {
+  const { root, ctx } = setup();
+  writeFileSync(join(root, "source.txt"), "unchanged");
+  await executeTool("set_task_contract", contract("source.txt"), ctx);
+  assert.equal(taskContext(ctx.runId).actionsStarted, false);
+  await assert.rejects(executeTool("edit_file", { path: "source.txt", old_text: "unchanged", new_text: "unchanged" }, ctx), /No change:.*No file was written/);
+  assert.equal(taskContext(ctx.runId).actionsStarted, false);
+  assert.equal(registeredArtifacts(ctx.runId).length, 0);
+  assert.equal(readFileSync(join(root, "source.txt"), "utf8"), "unchanged");
+});
 
 test("real HTML with broken inline JSON fails independently despite existence passing", async () => {
   const { root, ctx } = setup();
@@ -51,6 +136,9 @@ test("another run cannot write overlapping workspace until first writer releases
   const other = beginRun(createConversation("Other").id, sub, "test", "test");
   cleanups.push(() => { finishRun(other.run.id, "stopped"); releaseWorkspaceWriter(other.run.id); other.dispose(); });
   await executeTool("write_file", { path: "first.txt", content: "first" }, ctx);
+  assert.doesNotThrow(() => acquireWorkspaceWriter(other.run.id, sub), "the completed write releases its lease while its model run is still active");
+  releaseWorkspaceWriter(other.run.id);
+  acquireWorkspaceWriter(entry.run.id, root); // An explicitly reserved active operation still excludes overlapping writers.
   assert.throws(() => acquireWorkspaceWriter(other.run.id, sub), /reserved/);
   finishRun(entry.run.id, "completed"); assert.equal(releaseWorkspaceWriter(entry.run.id), true);
   assert.doesNotThrow(() => acquireWorkspaceWriter(other.run.id, sub));
@@ -73,7 +161,7 @@ test("Continue cannot weaken the original contract after an actual file write", 
   finishRun(entry.run.id, "needs_review"); releaseWorkspaceWriter(entry.run.id); entry.dispose();
   const continued = beginRun(ctx.conversationId, root, "test", "test", undefined, { resume: true });
   cleanups.push(() => { finishRun(continued.run.id, "stopped"); continued.dispose(); });
-  await assert.rejects(executeTool("set_task_contract", { ...contract("result.json"), checks: [] }, { ...ctx, runId: continued.run.id }), /frozen/);
+  await assert.rejects(executeTool("set_task_contract", { ...contract("result.json"), checks: [], coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [] }] }, { ...ctx, runId: continued.run.id }), /frozen/);
   assert.equal(getAgentState(ctx.conversationId).contract.checks.length, 1);
   assert.equal(readFileSync(join(root, "result.json"), "utf8"), '{"ok":true}');
 });

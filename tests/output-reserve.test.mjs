@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { call, scriptedProvider, statedLimit, text } from "./prefixReplayKit.mjs";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, listMessages } from "../lib/db.ts";
 import { compactionBudget, plannedOutputReserve } from "../lib/contextPolicy.ts";
 import { runChat } from "../lib/llm.ts";
 
@@ -50,7 +50,8 @@ async function readRounds({ ctx, sizes }) {
   addMessage(conversation.id, "user", `Read f1.txt to f${sizes.length}.txt one by one and report anything unusual.`);
   const outcome = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace });
   const lines = readFileSync(join(logs, "spark-chat.log"), "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
-  return { outcome, captured: provider.captured, capacity: lines.find(line => line.event === "run.capacity"), steps: lines.filter(line => line.event === "context.compacted") };
+  return { outcome, captured: provider.captured, reads: listMessages(conversation.id).filter(row => row.role === "tool" && row.name === "read_file"),
+    capacity: lines.find(line => line.event === "run.capacity"), steps: lines.filter(line => line.event === "context.compacted") };
 }
 /** The rounds whose read_file result a request sends (whole, or as a packed view that keeps an excerpt), and those it
  * sends whole (with the file's last line). */
@@ -90,6 +91,11 @@ test("32k: a scripted 20-round run keeps its last 8 tool results, compacts once,
 test("16k: the compacted memory never takes the response's planned reserve", async () => {
   const run = await readRounds({ ctx: 16384, sizes: Array.from({ length: 8 }, () => 1200) });
   assert.equal(run.outcome.status, "completed");
+  assert.equal(run.reads.length, 8);
+  for (const [index, result] of run.reads.entries()) {
+    assert.equal(result.state, "done", "Hypothetical future memory must not make physically fitting small reads fail");
+    assert.ok(result.content.includes(`END-OF-f${index + 1}`), "Each small file is actually returned through its last line");
+  }
   assert.ok(run.steps.length > 0, "a 16k window compacts");
   const reserve = run.capacity.outputReserve;
   assert.ok(reserve >= 2048, `the planned reserve is ${reserve}`);

@@ -154,7 +154,7 @@ export function recordRound(speed: SpeedLedger | undefined, facts: RoundFacts): 
     if (t.source && facts.kind && !speed.sources.includes(t.source)) speed.sources.push(t.source);
     speed.samples.push({ t, kind: facts.kind, outcome: facts.outcome, wireChars: wire?.wireChars ?? null, sysChars: wire?.sysChars ?? null, prefixChars: wire?.prefixChars ?? null });
     speed.prepareMs += facts.prepareMs;
-    // The closing turn's fixed 2,048 cap says nothing about input pressure.
+    // Closing-only responses do not measure room available to action turns.
     if (facts.kind !== "closing") speed.maxTokensMin = Math.min(speed.maxTokensMin ?? Infinity, cfg.maxTokens);
     if (shape) {
       speed.packedMax = Math.max(speed.packedMax, shape.packed); speed.omittedMax = Math.max(speed.omittedMax, shape.omittedUnits);
@@ -229,6 +229,7 @@ export function speedStats(speed: SpeedLedger): RunSpeed {
     decodeTps, decodeSource, reasoningTokens: reasoning.length ? total(reasoning) : null,
     ttftMs: median(ttft), ttftMaxMs: ttft.length ? Math.max(...ttft) : null, firstContentMs: median(known(sent.map(sample => sample.t.firstContentMs))),
     prepareMs: Math.round(speed.prepareMs), waitMs: total(known(all.map(sample => sample.t.waitMs))),
+    queueMs: total(all.map(sample => sample.t.queueMs ?? 0)), queueRequests: total(all.map(sample => sample.t.queueRequests ?? 0)),
     modelMs: total(known(all.map(sample => sample.t.waitMs))) + total(known(all.map(sample => sample.t.streamMs))),
     toolsMs: Math.round(speed.toolsMs), reviewMs: Math.round(speed.reviewMs),
     retries: total(all.map(sample => Math.max(0, sample.t.attempts - 1))) + all.filter(sample => sample.outcome === "context-retry" || sample.outcome === "stream-recovery").length,

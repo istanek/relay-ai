@@ -1,4 +1,5 @@
 import { backupDatabaseIfDue, resumeBackupRemoval } from "./dbBackup";
+import { drainQueuedContinuations, stopQueuedContinuations } from "./queuedContinuations";
 import { addMessage, createConversation, db, getRun, newId, recoverInterruptedRuns } from "./db";
 import { beginRun, stopRun } from "./runs";
 import { executeRun } from "./execution";
@@ -217,6 +218,7 @@ export function tickTasks(now = Date.now()) {
   recoverInterruptedRuns();
   expirePendingApprovals(now);
   reconcileTasks();
+  void drainQueuedContinuations().catch(error => log("warn", "steering.tick_failed", describeError(error)));
   refreshLocalServer(now);
   refreshEngineBuild(now);
   const due = (task: ScheduledTask) => Math.min(task.run_requested || Infinity, task.enabled ? task.next_run : Infinity);
@@ -254,6 +256,7 @@ export function startScheduler() {
 }
 export function stopScheduler() {
   shared.sparkTaskStopped = true;
+  stopQueuedContinuations();
   clearInterval(shared.sparkTaskTimer); shared.sparkTaskTimer = undefined;
 }
 export async function settleTasks() { await Promise.allSettled([...(shared.sparkTaskJobs ?? [])]); }

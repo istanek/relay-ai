@@ -20,6 +20,8 @@ import { isPortableFixer, portableBot } from "@/lib/portableFixer";
 import { commandDigest, commandId, commandProjection, commandStore, CommandConflict, consumeRetainedCommands, existingCommand, getUserCommand, queuedCommandIds, recordChatCommand } from "@/lib/userCommands";
 import { taskTransaction } from "@/lib/taskSchema";
 import { normalizeImageAttachments } from "@/lib/attachmentNormalization";
+import { assertQueuedContinuation } from "@/lib/queuedContinuations";
+import { codingFollowUpAction } from "@/lib/codingRequest";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -46,6 +48,8 @@ export async function POST(request: Request) {
   if (body?.codingTask !== undefined && typeof body.codingTask !== "boolean") return Response.json({ error: "Choose whether this is a coding task." }, { status: 400 });
   if (body?.codingMode !== undefined && (body.codingTask !== true || !["auto", "manual", "automatic"].includes(body.codingMode))) return Response.json({ error: "Choose a valid coding route." }, { status: 400 });
   const content = String(body?.message?.content ?? "").trim();
+  const queueSourceRunId = typeof body.queueSourceRunId === "string" ? body.queueSourceRunId : undefined;
+  if (body.queueSourceRunId !== undefined && (!queueSourceRunId || body.resume !== true)) return Response.json({ error: "A queued continuation must identify its source run and continue its task." }, { status: 400 });
   const rawAttachments = body?.message?.attachments ?? [];
   if (!Array.isArray(rawAttachments) || rawAttachments.length > 20) return Response.json({ error: "At most 20 attachments are allowed." }, { status: 400 });
   let attachments: Attachment[] = rawAttachments.filter(entry => entry && typeof entry === "object").map(entry => ({
@@ -60,7 +64,7 @@ export async function POST(request: Request) {
   let intentId: string, intentHash: string, queuedIds: string[];
   try {
     intentId = commandId(body.commandId); queuedIds = queuedCommandIds(body.queuedMessageIds);
-    intentHash = commandDigest({ conversationId, content, attachments, queuedIds, resume: body.resume === true,
+    intentHash = commandDigest({ conversationId, content, attachments, queuedIds, ...(queueSourceRunId ? { queueSourceRunId } : {}), resume: body.resume === true,
       model: body.model ?? null, endpoint: body.endpoint ?? null, keepCurrentBot: body.keepCurrentBot === true, codingTask: body.codingTask === true, codingMode: body.codingMode ?? null });
     const saved = existingCommand(intentId, conversationId, "chat", intentHash);
     if (saved) return Response.json({ ...commandProjection(saved), duplicate: true });
@@ -83,8 +87,12 @@ export async function POST(request: Request) {
     const previous = body.resume === true ? listRuns(conversationId).at(-1) : undefined;
     const continuingCoding = previous ? codingTask(previous.id) : null;
     if (body.resume === true && body.codingTask === true && !continuingCoding) throw new Error("Start a new task to enable coding orchestration; Continue preserves the original mode.");
-    const coding = body.resume === true ? continuingCoding : body.codingTask === true ? assertCodingConversation(conversationId, body.codingMode) : null;
-    const approvedOwner = coding?.orchestratorBotId || (body.resume === true ? resumeTaskOwner(conversationId) : undefined);
+    const savedRoute = body.keepCurrentBot !== true ? codingRoute(conversationId) : undefined;
+    const firstRequest = !db().prepare("SELECT 1 FROM messages WHERE conversation_id=? AND role='user' LIMIT 1").get(conversationId);
+    const selectedCoding = body.codingTask === true || (body.codingTask === undefined && savedRoute && (firstRequest || codingFollowUpAction(content)));
+    const coding = body.resume === true ? continuingCoding : selectedCoding ? assertCodingConversation(conversationId, body.codingMode) : null;
+    const approvedOwner = body.resume === true ? resumeTaskOwner(conversationId)
+      : coding?.orchestratorBotId || (savedRoute ? assertCodingConversation(conversationId).orchestratorBotId : undefined);
     if (approvedOwner) assertGoogleConversationAccess(conversationId, approvedOwner);
     else assertBotRoutingConversation(conversationId);
     let bot;
@@ -100,6 +108,7 @@ export async function POST(request: Request) {
     commandStore();
     entry = taskTransaction(db(), () => {
       if (existingCommand(intentId, conversationId, "chat", intentHash)) throw new CommandConflict("This command was already accepted.");
+      if (queueSourceRunId) assertQueuedContinuation(conversationId, queueSourceRunId, queuedIds, content);
       const accepted = beginRun(conversationId, workspace, endpoint.id, model, undefined, { resume: body.resume === true, botId: bot.id });
       reservation.entry = accepted;
       if (pinned) pinCodingConfig(accepted.run.id, pinned);

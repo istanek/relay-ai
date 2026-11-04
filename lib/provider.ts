@@ -16,7 +16,10 @@ import { isPortableFixer, portableEndpoint } from "./portableFixer";
 import { isTaskBudgetError } from "./taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
 import { llamaToolSchema } from "./llamaToolSchema";
-import { InterruptedModelStreamError } from "./interruptedStream";
+import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";
+import { watchModelStream } from "./modelStreamWatchdog";
+import { withInferenceObserver } from "./inferenceAdmission";
+import { providerRetry, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
 import { ModelEndpointError } from "./modelEndpointError";
 import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
 import type { PastReasoning } from "./modelContext";
@@ -141,7 +144,7 @@ export const backendQuirks = (url: string, model: string) => ({ ...quirksFor(url
 
 /** Retry only before a response stream starts, so completed actions are never replayed.
  * The caller supplies the tool catalog; this module never reaches into it. */
-async function request(cfg: TurnConfig, messages: Message[], stream: boolean, signal?: AbortSignal, tools?: ToolDefinition[], telemetry?: TurnTelemetry): Promise<Response> {
+async function request(cfg: TurnConfig, messages: Message[], stream: boolean, signal?: AbortSignal, tools?: ToolDefinition[], telemetry?: TurnTelemetry, retryObserver?: ProviderRetryObserver): Promise<Response> {
   const known = quirksFor(cfg.endpoint.baseUrl, cfg.model);
   const hosted = hostedProtocol(cfg.endpoint);
   const ollama = isOllamaEndpoint(cfg.endpoint);
@@ -169,11 +172,10 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     let response: Response;
     log("debug", "provider.request", { endpoint: cfg.endpoint.id, model: cfg.model, stream, attempt, tools: toolDefinitions?.length ?? 0, projected, messages: messages.length, reasoning: reasoningLabel(reasoning), reasoningSource: cfg.reasoningSource, maxTokens: cfg.maxTokens });
     try {
-      if (telemetry) { markDispatch(telemetry); markBudget(telemetry, body.reasoning_budget_tokens, body.reasoning_budget_message); }
       response = await taskModelFetch({ purpose: stream ? "chat" : "auxiliary", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl}/chat/completions`, {
         method: "POST", redirect: "error", headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) },
         body: JSON.stringify(body), signal,
-      });
+      }, () => { if (telemetry) { markDispatch(telemetry); markBudget(telemetry, body.reasoning_budget_tokens, body.reasoning_budget_message); } });
     } catch (error) {
       if (isTaskBudgetError(error)) throw error;
       signal?.throwIfAborted();
@@ -231,11 +233,9 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: offender.key });
       continue;
     }
-    if ([429, 502, 503, 504].includes(response.status) && retries++ < 2) {
-      const retryAfter = response.headers.get("retry-after");
-      const delay = retryAfter && !Number.isNaN(Number(retryAfter)) ? Number(retryAfter) * 1000 : retryAfter ? Date.parse(retryAfter) - Date.now() : 300 * retries;
-      await wait(boundedNumber(delay, 500, 100, 10000), signal);
-      continue;
+    if ([429, 502, 503, 504].includes(response.status) && retries < 2) {
+      const retry = providerRetry(response.status, retries + 1, response.headers.get("retry-after"), text);
+      if (retry) { retries++; await waitForProviderRetry(retry, cfg.endpoint.id, cfg.model, signal, retryObserver); continue; }
     }
     const hint = grammarRejected && projected
       ? " The tool schema was already reduced for llama.cpp, so this server build or model template rejects the tool grammar itself. From a source checkout, `node scripts/llama-grammar-check.mjs <base-url>` finds the offending tool against the loaded model."
@@ -252,7 +252,13 @@ export type TurnResult = {
 
 /** `tools` is the catalog offered for this turn; `useTools: false` withholds it (closing summaries).
  * `telemetry` is caller-owned and filled in place, so the timings of a request that throws survive. */
-export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (text: string) => void; onToolArguments?: (index: number, name: string, raw: string, force?: boolean) => void; signal?: AbortSignal; useTools?: boolean; tools?: ToolDefinition[]; telemetry?: TurnTelemetry };
+export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (text: string) => void; onToolArguments?: (index: number, name: string, raw: string, force?: boolean) => void; signal?: AbortSignal; useTools?: boolean; tools?: ToolDefinition[]; telemetry?: TurnTelemetry;
+  /** Deliberate pre-stream cooldown; not output or evidence of task progress. */
+  onRetryWait?: ProviderRetryObserver;
+  /** Waiting for local inference capacity is not a stalled model stream. */
+  onQueueWait?: (waiting: boolean) => void;
+  /** Internal transport policy override for controlled runtime probes. Not a task budget. */
+  semanticIdleMs?: number };
 export const offeredTools = (options: StreamCallbacks): ToolDefinition[] | undefined => options.useTools === false ? undefined : options.tools;
 /** The order the server sees: template servers and Anthropic take every system message up front. */
 export const sendsSystemFirst = (cfg: TurnConfig): boolean => cfg.endpoint.type === "anthropic"
@@ -260,18 +266,17 @@ export const sendsSystemFirst = (cfg: TurnConfig): boolean => cfg.endpoint.type 
 export async function streamTurn(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
   assertImageInputSupported(messages, cfg);
   const activity = runActivity(taskUsageRunId())?.model();
-  const watched: StreamCallbacks = activity ? { ...options,
-    onDelta: text => { if (text) activity.output(); options.onDelta(text); },
-    onThinking: text => { if (text) activity.output(); options.onThinking(text); },
-    onToolArguments: (index, name, raw, force) => { if (name || raw) activity.output(); options.onToolArguments?.(index, name, raw, force); },
-  } : options;
+  const telemetry = options.telemetry ?? newTurnTelemetry();
+  const watchdog = watchModelStream({ ...options, telemetry }, () => activity?.output()), watched = watchdog.callbacks;
   try {
-    if (cfg.endpoint.type === "anthropic") return await streamAnthropic(messages, cfg, watched);
-    if (cfg.ollamaContext) return await streamOllama(messages, cfg, watched);
-    const telemetry = options.telemetry ?? newTurnTelemetry();
-    telemetry.source = isOllamaEndpoint(cfg.endpoint) ? "ollama-v1" : "openai";
-    try { return await streamCompatible(messages, cfg, watched, telemetry); } finally { markEnd(telemetry); }
-  } finally { activity?.end(); }
+    return await withInferenceObserver({ telemetry, onQueueWait: watched.onQueueWait }, async () => {
+      if (cfg.endpoint.type === "anthropic") return await streamAnthropic(messages, cfg, watched);
+      if (cfg.ollamaContext) return await streamOllama(messages, cfg, watched);
+      telemetry.source = isOllamaEndpoint(cfg.endpoint) ? "ollama-v1" : "openai";
+      try { return await streamCompatible(messages, cfg, watched, telemetry); } finally { markEnd(telemetry); }
+    });
+  } catch (error) { return watchdog.check(error); }
+  finally { watchdog.dispose(); activity?.end(); }
 }
 
 /**
@@ -280,18 +285,12 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
  * action (InterruptedModelStreamError) instead of failing with the transport's bare message. Only the reads are caught
  * here; an error the loop body throws, such as an error event from the provider, passes through unchanged.
  */
-async function* untilDropped(payloads: AsyncGenerator<string>, cfg: TurnConfig, signal?: AbortSignal): AsyncGenerator<string> {
-  try { yield* payloads; } catch (error) {
-    signal?.throwIfAborted();
-    log("warn", "provider.stream_dropped", { endpoint: cfg.endpoint.id, model: cfg.model, ...describeError(error) });
-  }
-}
-
 async function streamCompatible(messages: Message[], cfg: TurnConfig, options: StreamCallbacks, telemetry: TurnTelemetry): Promise<TurnResult> {
-  const response = await request(cfg, messages, true, options.signal, offeredTools(options), telemetry);
+  const response = await request(cfg, messages, true, options.signal, offeredTools(options), telemetry, options.onRetryWait);
   const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "", telemetry };
   const partials = new Map<number, ToolCall>();
-  for await (const payload of untilDropped(sseData(response.body!, options.signal), cfg, options.signal)) {
+  for await (const payload of readUntilDisconnected(sseData(response.body!, options.signal), options.signal,
+    error => log("warn", "provider.stream_dropped", { endpoint: cfg.endpoint.id, model: cfg.model, ...describeError(error) }))) {
     options.signal?.throwIfAborted();
     if (payload.trim() === "[DONE]") break;
     let parsed;

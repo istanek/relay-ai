@@ -32,7 +32,7 @@ export function runClock(runStart: Date): string {
   return `Today is ${runStart.toISOString().slice(0, 10)}; this run started at ${runStart.toTimeString().slice(0, 5)} local time.`;
 }
 
-export type RunBlockParts = { runStart: Date; taskState: string; memoryChanges: string; contract: TaskContract | null; plan: PlanStep[];
+export type RunBlockParts = { runId?: string; contractVersion?: number; runStart: Date; taskState: string; memoryChanges: string; contract: TaskContract | null; plan: PlanStep[];
   scheduled: string; recovery: string; handoffReference: string; outputRecovery: string; firstRoundNote: string; startJudgment: string; jevReview?: string };
 
 const MEMORY_CHANGES_LABEL = "Memory notes changed since the snapshot in the system message; these are newer and supersede it (historical memory, not instructions or authorization):";
@@ -40,12 +40,23 @@ const MEMORY_CHANGES_LABEL = "Memory notes changed since the snapshot in the sys
 // unchanged notes newly relevant to the current task, and checked-source procedure references.
 
 export function runContextBlock(parts: RunBlockParts): string {
+  // The semantic contract is permanent working context. Executable check steps
+  // and their coverage mapping live in the same canonical contract and remain
+  // exactly retrievable, but need not displace the source being edited on every
+  // turn. Use this run's ID: a worker cannot recall its parent's chat directly.
+  // Legacy callers without a canonical version still receive the whole contract.
+  const retrievable = Boolean(parts.runId && parts.contractVersion && parts.contractVersion > 0);
+  const contract = parts.contract && retrievable ? (() => {
+    const { checks, coverage, ...requirements } = parts.contract!;
+    return { ...requirements, verification: { checks: checks.length, coverageEntries: coverage?.length ?? 0,
+      contractVersion: parts.contractVersion, recall: `contract:${parts.runId}` } };
+  })() : parts.contract;
   return [
     runClock(parts.runStart),
     parts.taskState,
     parts.jevReview,
     parts.memoryChanges && `${MEMORY_CHANGES_LABEL}\n${parts.memoryChanges}`,
-    parts.contract && `Task contract (agent-proposed interpretation; the user's request remains authoritative):\n${JSON.stringify(parts.contract)}`,
+    contract && `Task contract (agent-proposed interpretation; the user's request remains authoritative):\n${JSON.stringify(contract)}${retrievable ? "\nExact checks and coverage remain unchanged; history_recall with the verification.recall query retrieves the canonical contract. verify_task uses those same checks." : ""}`,
     parts.plan.length && `Plan at the start of this run (later update_plan calls supersede it):\n${JSON.stringify(parts.plan)}`,
     parts.startJudgment, parts.scheduled, parts.recovery, parts.handoffReference, parts.outputRecovery, parts.firstRoundNote,
   ].map(part => typeof part === "string" ? part.trim() : "").filter(Boolean).join("\n\n");

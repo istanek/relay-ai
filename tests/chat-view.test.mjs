@@ -67,6 +67,23 @@ test("a fresh request clears plan and contract, Continue keeps them, and switchi
   assert.deepEqual(added.turns, [{ id: "turn-1", question: "Q", attachments: [], stages: [], thinking: "", reply: "", stats: null, error: null, done: false }]); assert.equal(added.running, true);
 });
 
+test("a server continuation finished between polls replaces the Team attempt without reopening closed UI or changing an editor target", () => {
+  const previous = { ...EMPTY_CHAT_VIEW, openedConversation: conversation,
+    panel: { ...EMPTY_CHAT_VIEW.panel, open: true, runId: "before" } };
+  const observed = { type: "polled", snapshot: snapshot([run("before"), run("after")]), turns: [{ ...newTurn("latest", "Follow-up", []), run: run("after"), done: true }] };
+  const next = chatViewReducer(previous, observed);
+  assert.equal(next.panel.runId, "after"); assert.equal(next.running, false); assert.equal(next.runId, null);
+  assert.equal(chatViewReducer(next, observed), next, "An unchanged completed snapshot should not keep rerendering.");
+  const closed = chatViewReducer({ ...previous, panel: { ...previous.panel, open: false, dismissed: true } }, observed);
+  assert.equal(closed.panel.runId, "after"); assert.equal(closed.panel.open, false); assert.equal(closed.panel.dismissed, true);
+  for (const tab of ["code", "browser"]) {
+    const inspecting = { ...previous.panel, tab, code: { kind: "file", path: "saved.ts", root: "C:\\ws", runId: "before" } };
+    assert.equal(chatViewReducer({ ...previous, panel: inspecting }, observed).panel, inspecting);
+  }
+  const locked = { ...previous.panel, locked: true };
+  assert.equal(chatViewReducer({ ...previous, panel: locked }, observed).panel, locked);
+});
+
 test("stream events update only their turn: stages merge by id, text accumulates on the last speaker, replace_reply marks the rejected part withdrawn", () => {
   let state = started();
   state = stream(state, { type: "stage", id: "s1", label: "Reading a file", icon: "docs", state: "active" });

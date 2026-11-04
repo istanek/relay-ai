@@ -1,6 +1,6 @@
 "use client";
 import { ExportObsidianButton } from "./ObsidianSettings";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { ReviewFile } from "./CodeReview";
@@ -16,16 +16,16 @@ export function artifactDownloadUrl(target: ReviewFile) {
   return `${artifactUrl(target)}&download=1${target.sha256 ? `&sha256=${encodeURIComponent(target.sha256)}` : ""}`;
 }
 /** Hands a supported file to the desktop's default application. */
-export function OpenFileButton({ target, label = "Open ↗" }: { target: ReviewFile; label?: string }) {
+export function OpenFileButton({ target, label = "Open ↗", children, className }: { target: ReviewFile; label?: string; children?: ReactNode; className?: string }) {
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   if (!isHtml(target.path) && !isImage(target.path) && !isPdf(target.path)) return null;
-  return <span className="sp-open-artifact"><button type="button" disabled={busy} aria-label={`Open ${target.path} in default app`} onClick={async () => {
+  return <span className="sp-open-artifact"><button type="button" className={className} disabled={busy} aria-label={`Open ${target.path} in default app`} onClick={async () => {
     setBusy(true); setError("");
     try {
       const response = await fetch("/api/artifacts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ file: target.path, root: target.root, runId: target.runId, ...(target.sha256 ? { sha256: target.sha256 } : {}) }) });
       const data = await response.json(); if (!response.ok) throw new Error(data.error);
     } catch (error) { setError((error as Error).message); } finally { setBusy(false); }
-  }}>{busy ? "Opening…" : label}</button>{error && <small role="alert">{error}</small>}</span>;
+  }}>{busy ? "Opening…" : children ?? label}</button>{error && <small role="alert">{error}</small>}</span>;
 }
 export function PdfPreview({ target }: { target: ReviewFile }) {
   const [file, setFile] = useState<{ name: string; bytes: number; sha256: string } | null>(null), [error, setError] = useState("");

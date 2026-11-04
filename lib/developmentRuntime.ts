@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, renameSync, statfsSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
@@ -8,7 +7,8 @@ import { setSetting } from "./db";
 import { assertNativePE, extractRuntimeZip, nativeArchitecture, saveVerifiedRuntime } from "./nativeRuntime";
 import { removeTreeSync } from "./removeTree";
 import { developmentEnvironment, findDevelopmentExecutable, findNpmCli, managedExecutable, type DevelopmentRuntime } from "./runtimePaths";
-import { resolveInside } from "./workspace";
+import { resolveInside, startWorkspaceCommand } from "./workspace";
+import { assertOperationMayCommit, operationEffects, settledOperationFailure, withOperationEffects } from "./operationEffects";
 
 // Curated official full distributions (not Python's embeddable distribution).
 // Sources: python.org/ftp/python/3.13.15/windows-3.13.15.json and
@@ -37,22 +37,18 @@ export function developmentStatus() {
   return { automatic: process.platform === "win32" && ["arm64", "x64"].includes(nativeArchitecture()), arch: nativeArchitecture(),
     runtimes: (["python", "node"] as const).map(runtime => ({ runtime, path: findDevelopmentExecutable(runtime), managed: Boolean(managedExecutable(runtime)), installing: jobs().has(runtime), version: releases[runtime].version })) };
 }
-export function runDevelopmentHelper(exe: string, args: string[], signal: AbortSignal, root?: string, timeout = 120000, environment?: NodeJS.ProcessEnv): Promise<string> {
-  signal.throwIfAborted();
-  return new Promise((resolveRun, reject) => {
+export async function runDevelopmentHelper(exe: string, args: string[], signal: AbortSignal, root?: string, timeout = 120000, environment?: NodeJS.ProcessEnv): Promise<string> {
+  assertOperationMayCommit(signal);
     const env = environment ? { ...environment } : root ? developmentEnvironment(root) : commandEnvironment();
     // App-host variables must not turn a downloaded Node executable into Electron.
     delete env.ELECTRON_RUN_AS_NODE; delete env.PYTHONHOME; delete env.PYTHONPATH;
-    const child = spawn(exe, args, { windowsHide: true, cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
-    let output = "", stopped = false;
-    const append = (data: Buffer) => { output = (output + data.toString()).slice(-8192); };
-    child.stdout.on("data", append); child.stderr.on("data", append);
-    const stop = () => { stopped = true; if (child.pid && process.platform === "win32") spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true, stdio: "ignore" }).on("error", () => child.kill()); else child.kill(); };
-    const timer = setTimeout(stop, timeout); signal.addEventListener("abort", stop, { once: true });
-    const clean = () => { clearTimeout(timer); signal.removeEventListener("abort", stop); };
-    child.once("error", error => { clean(); reject(error); });
-    child.once("close", code => { clean(); if (signal.aborted) reject(signal.reason); else if (stopped || code !== 0) reject(new Error(stopped ? "Runtime preparation timed out." : `Runtime check failed: ${output.slice(-1600)}`)); else resolveRun(output.trim()); });
-  });
+    const result = await startWorkspaceCommand("Runtime preparation", timeout, root ?? process.cwd(), signal, { environment: env, program: { executable: exe, args } });
+    const output = `${result.stdout}${result.stderr}`.slice(-8192);
+    if (signal.aborted || result.timedOut || result.exitCode !== 0 || result.terminationError) {
+      const failure = signal.aborted ? signal.reason : new Error(result.terminationError || (result.timedOut ? "Runtime preparation timed out." : `Runtime check failed: ${output.slice(-1600)}`));
+      throw withOperationEffects(failure, { dispatch: "not_dispatched", localExecutionSettled: !result.terminationError, localWriteStarted: true });
+    }
+    return output.trim();
 }
 const run = runDevelopmentHelper;
 async function verify(runtime: DevelopmentRuntime, exe: string, signal: AbortSignal) {
@@ -67,7 +63,7 @@ async function verify(runtime: DevelopmentRuntime, exe: string, signal: AbortSig
 }
 async function install(runtime: DevelopmentRuntime, signal: AbortSignal): Promise<string> {
   const existing = findDevelopmentExecutable(runtime);
-  if (existing) { try { await verify(runtime, existing, signal); return existing; } catch { signal.throwIfAborted(); } }
+  if (existing) { try { await verify(runtime, existing, signal); return existing; } catch (error) { if (operationEffects(error)?.localExecutionSettled === false) throw error; signal.throwIfAborted(); } }
   if (process.platform !== "win32") throw new Error("Automatic runtime download currently supports Windows only. Configure a working Python/Node installation.");
   const release = developmentRelease(runtime), home = developmentHome();
   mkdirSync(home, { recursive: true });
@@ -84,6 +80,7 @@ async function install(runtime: DevelopmentRuntime, signal: AbortSignal): Promis
     const exe = join(source, `${runtime}.exe`); assertNativePE(exe, release.arch);
     await verify(runtime, exe, signal); signal.throwIfAborted();
     const destination = join(home, `${runtime}-${release.version}-${release.arch}-${randomUUID().slice(0, 8)}`);
+    assertOperationMayCommit(signal);
     writeFileSync(join(source, "spark-runtime.json"), JSON.stringify({ ...release, installed: Date.now() }));
     renameSync(source, destination);
     const installed = join(destination, `${runtime}.exe`); setSetting(`development.${runtime}`, installed); return installed;
@@ -108,6 +105,8 @@ async function exclusive(key: string, signal: AbortSignal, action: (signal: Abor
   const promise = action(combined).finally(() => jobs().delete(key)); jobs().set(key, { promise, controller }); return promise;
 }
 export async function ensureDevelopmentRuntime(runtime: DevelopmentRuntime, root: string, signal = new AbortController().signal) {
+  try {
+  signal.throwIfAborted();
   if (!["python", "node"].includes(runtime)) throw new Error("Unsupported development runtime.");
   const exe = await exclusive(runtime, signal, current => install(runtime, current));
   let environment: string | null = null;
@@ -115,11 +114,12 @@ export async function ensureDevelopmentRuntime(runtime: DevelopmentRuntime, root
     const path = resolveInside(".venv", root), python = join(path, process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
     if (existsSync(path)) {
       if (!existsSync(join(path, "pyvenv.cfg")) || !existsSync(python)) throw new Error("The existing .venv is incomplete. It was preserved; repair or rename it before retrying.");
-    } else { mkdirSync(path); await run(exe, ["-I", "-m", "venv", path], current, root); }
+    } else { assertOperationMayCommit(current); mkdirSync(path); await run(exe, ["-I", "-m", "venv", path], current, root); }
     await run(python, ["-I", "-m", "pip", "--version"], current, root);
     return path;
   });
   return { runtime, executable: exe, environment, ready: true, next: runtime === "python" ? "run_command now uses the project's .venv. Install required dependencies with python -m pip install ...; then run and verify the task." : "run_command can use node and npm.cmd on Windows. Install dependencies in the project, then build/test. Global tools and system installers are separate actions." };
+  } catch (error) { throw operationEffects(error) ? error : settledOperationFailure(error); }
 }
 export const developmentInstructions = () => process.platform !== "win32"
   ? "For Python or Node.js coding tasks, use ensure_runtime to verify an existing installation and prepare Python .venv. Automatic runtime downloads are unavailable on this platform. Use python -m pip or npm as appropriate, respecting approval mode. Report missing tools instead of assuming they were installed."

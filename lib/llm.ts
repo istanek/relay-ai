@@ -1,6 +1,6 @@
 import { addMessage, appendRuntimeNote, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "./db";
 import { responseLanguage } from "./responseLanguage";
-import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction } from "./context";
+import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens } from "./context";
 import { availableTools } from "./tools";
 import { codingInstruction } from "./codingOrchestrationState";
 import { log } from "./log";
@@ -26,17 +26,18 @@ import { withGoogleRun, googleAccountInstructions } from "./googleWorkspacePolic
 import { withResearchBudget, researchBudgetInstruction } from "./researchBudget";
 import { recoveryInstruction } from "./runRecovery";
 import { handoffReferenceInstruction } from "./handoffReference";
-import { RunProgress } from "./runProgress";
+import { RunProgress, PROGRESS_CORRECTION } from "./runProgress";
+import { RunRecoveryEpisode } from "./runRecoveryEpisode";
 import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./steering";
 import { hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerification";
 import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
-import { runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type RepeatGuard, type ProseState, type LoopVerdict } from "./runLoopState";
+import { runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
 import { isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery, outputCutoff } from "./runLoopTurn";
 import { encodeAnswerDetail, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
-import { dispatchToolCall, isRepeatedActionLoop } from "./runLoopDispatch";
+import { dispatchToolCall } from "./runLoopDispatch";
 import { evaluateFinalAnswer, runResumeVerification } from "./runLoopCompletion";
 import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
 import { newTurnTelemetry } from "./turnTelemetry";
@@ -45,6 +46,7 @@ import { echoAtRunStart } from "./reasoningEcho";
 import { suggestSkills } from "./jevAssistance";
 import { jevRunInstruction } from "./jevRunContext";
 import { missingRequestBrief } from "./requestBrief";
+import { runEvidenceContract } from "./runEvidenceContext";
 import { hasSelectedSharedScreen } from "./sharedScreen";
 import { chromeReadRequested, shouldSelectCurrentChromeTab } from "./chromeAuto";
 import { pinBrowserTarget } from "./browserTarget";
@@ -200,8 +202,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const discoveryMs = performance.now() - discoveryStarted;
   Object.assign(cfg, capacity, { contextTokens: capacity.limit, maxTokens: effectiveOutputTokens(settings.maxTokens, capacity.limit, capacity.maxOutputTokens) });
   const budget: OutputBudget = { outputCeiling: cfg.maxTokens, recoveringOutput: false, resumedFromCutoff: false };
-  // Compaction measures the history against a budget that reserves the run's ceiling, so a closing answer's smaller one
-  // or one request's limit does not move its thresholds (lib/contextPolicy.ts).
+  // Compaction reserves the run's ceiling, so a single request's context-limited
+  // response allowance does not move its thresholds (lib/contextPolicy.ts).
   cfg.outputReserve = budget.outputCeiling;
   // room: what the context leaves for the response after the indispensable input; max_tokens is min(ceiling, room), at
   // least 128 tokens, as before run blocks and notes. Their labels and limit lines take it only above 1 KiB
@@ -298,6 +300,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   };
   // The rows the previous request compacted away: the first guess for this one.
   let lastOmitted: ReadonlySet<string> = new Set();
+  let sourceBytes = 0;
   /** One request's messages. When the request compacts away a note whose facts the model still needs (the response limit
    * above all, so it never reads a larger limit than max_tokens), they are told again on a row it keeps and the request is
    * prepared again; the same selection then reuses the stored memory. */
@@ -305,14 +308,19 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     let assumed = lastOmitted;
     // Only a run's first request may restore history compacted for a smaller window: a restore rewrites the prefix.
     cfg.restoreHistory = first;
-    // A compaction step's summaries are written before the response limit is planned, so its views are the size planned.
-    await summarizeForCompaction(conversationId, { ...budgetedConfig(), maxTokens: budget.outputCeiling }, root, pressure, speaker.bot, options.signal, emit);
     for (let pass = 1; ; pass += 1) {
-      const prepared = await prepareMessages(conversationId, requestIndex, noteRound(requestIndex, first, steering, pressure, assumed), root, options.signal, emit, pressure, speaker.bot);
+      // Plan against the actual draft: its runtime note can itself cross the
+      // compaction threshold. Summaries must exist before packed views are
+      // committed; then refit the same unsent note to their measured size.
+      let config = noteRound(requestIndex, first, steering, pressure, assumed);
+      const summarized = await summarizeForCompaction(conversationId, { ...config, maxTokens: budget.outputCeiling }, root, pressure, speaker.bot, options.signal, emit);
+      if (summarized) config = noteRound(requestIndex, first, steering, pressure, assumed);
+      const prepared = await prepareMessages(conversationId, requestIndex, config, root, options.signal, emit, pressure, speaker.bot);
       const omitted = lastOmitted = new Set(prepared.omittedIds);
       if (first || pass === 3 || sameTold(visibleTold(statements, assumed), visibleTold(statements, omitted))) {
         const stated = visibleTold(statements, omitted).limit ?? budget.outputCeiling;
         if (stated > cfg.maxTokens) log("warn", "run.guard", { runId: options.runId, guard: "stated-limit", stated, maxTokens: cfg.maxTokens });
+        sourceBytes = sourceReadBudget(conversationId, budgetedConfig(), root, pressure, speaker.bot);
         return prepared;
       }
       assumed = omitted;
@@ -323,6 +331,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const summaryTimeReached = () => options.remainingMs !== undefined && options.remainingMs() <= summaryReserveMs;
   const prose: ProseState = { hadProse: false, visibleProse: "" };
   const counters: RecoveryCounters = { semanticRepairs: 0, outputRecoveries: 0, streamRecoveries: 0 };
+  const recoveryEpisode = new RunRecoveryEpisode();
   const previousRun = options.resume ? listRuns(conversationId).filter(run => run.id !== options.runId).at(-1) : undefined;
   budget.recoveringOutput = budget.resumedFromCutoff = previousRun?.status === "budget_exhausted" && /output token limit|tool arguments were cut off/i.test(previousRun.error);
   if (budget.recoveringOutput) reduceOutputReasoning(cfg);
@@ -330,7 +339,6 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   // anyway, so no earlier run's turn carries its reasoning from now on (lib/reasoningEcho.ts).
   const coldStart = echoAtRunStart(conversationId, cfg);
   logCapacity(ledger.speed, options.runId, cfg, { discoveryMs, outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, outputReserve: outputReserveFor(cfg, speaker.bot, conversationId), modelMaxOutput: capacity.maxOutputTokens, coldStart });
-  const repeat: RepeatGuard = { previousActions: "", repeated: 0 };
   const verdict: LoopVerdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };
   const ctx: RunContext = { conversationId, runId: options.runId, root, signal: options.signal, remainingMs: options.remainingMs, emit, settings, roster, maxRounds, summaryReserveMs, summaryTimeReached, progress, modelReasoning };
   const handoffDeps: HandoffDeps = { ctx, cfg, speaker, guard, budget, ledger, identity };
@@ -371,7 +379,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       const row = addMessage(conversationId, "assistant", "", { runId: options.runId, botSnapshot: JSON.stringify(botIdentity(speaker.bot)) });
       const call = { id: `screen_context_${row.id}`, type: "function" as const, function: { name: observeTool, arguments: "{}" } };
       updateMessage(row.id, "", "", JSON.stringify([call]));
-      await dispatchToolCall(call, { ctx, speaker, verdict, ledger, requestIndex: nextRequestIndex(conversationId), looping: false,
+      await dispatchToolCall(call, { ctx, speaker, verdict, ledger, requestIndex: nextRequestIndex(conversationId),
         handoff: async () => { throw new Error("An automatic screen observation cannot transfer the task."); } });
       options.signal?.throwIfAborted();
     }
@@ -417,8 +425,11 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       identity();
     }
     // After the resume verification, so the recovery packet reports the current check results.
-    blockParts = { startJudgment, runStart, jevReview: jevRunInstruction(options.runId), taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
-      contract: startState.contract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",
+    // Consultations have no mutable conversation contract. Resolve the existing
+    // task binding so all requirements reach them without copying owner state.
+    const runContract = isWorker() && options.runId ? runEvidenceContract(conversationId, options.runId)?.contract ?? null : startState.contract;
+    blockParts = { runId: options.runId, contractVersion: taskContext(options.runId)?.contractVersion, startJudgment, runStart, jevReview: jevRunInstruction(options.runId), taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
+      contract: runContract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",
       recovery: options.resume ? recoveryInstruction(conversationId, options.runId) : "", handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(),
       outputRecovery: budget.resumedFromCutoff ? OUTPUT_RECOVERY_HINT : "" };
     // A limit an earlier run's note or block stated may still be in the prompt, after the head: the block states the current one.
@@ -431,13 +442,16 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     statements = [{ told: { ...baseline } }];
     // One closing answer is allowed after the bounded action budget. The shared
     // request meter protects its final slot from actions, retries and reducers.
+    const limitClosing = (reason: string) => {
+      verdict.finalReason = reason; verdict.closingCause = "limit"; verdict.closingStatus = "budget_exhausted";
+    };
     for (let round = 0; round <= maxRounds; round += 1) {
       options.signal?.throwIfAborted();
-      if (summaryTimeReached() && !verdict.finalReason) verdict.finalReason = SUMMARY_TIME_REASON;
+      if (summaryTimeReached() && (!verdict.finalReason || verdict.closingCause === "stagnation")) limitClosing(SUMMARY_TIME_REASON);
       const shared = taskRequestAllowance(options.runId);
-      if (shared && shared.usableRequests !== null && shared.usableRequests <= 1 && !verdict.finalReason) verdict.finalReason = shared.parentReserve
-        ? `The worker is reserving its last available request for a closing handback and leaving ${shared.parentReserve} shared requests for the main bot's review.` : SHARED_RESERVE_REASON;
-      if (round === maxRounds && !verdict.finalReason) verdict.finalReason = attemptLimitReason(maxRounds);
+      if (shared && shared.usableRequests !== null && shared.usableRequests <= 1 && (!verdict.finalReason || verdict.closingCause === "stagnation")) limitClosing(shared.parentReserve
+        ? `The worker is reserving its last available request for a closing handback and leaving ${shared.parentReserve} shared requests for the main bot's review.` : SHARED_RESERVE_REASON);
+      if (round === maxRounds && (!verdict.finalReason || verdict.closingCause === "stagnation")) limitClosing(attemptLimitReason(maxRounds));
       let final = Boolean(verdict.finalReason);
       if (final) prepareClosing(cfg, budget);
       // Messages typed while the agent worked arrive here: after the previous round's tool results (provider order
@@ -447,7 +461,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         // takeQueuedMessages commits the transcript row and its consumption together.
         steered.add(item.messageId!);
         emit({ type: "user_message", messageId: item.messageId!, queueId: item.id, content: item.content });
-        repeat.previousActions = ""; repeat.repeated = 0; progress.resetForUserMessage();
+        progress.resetForUserMessage();
         log("info", "steering.delivered", { runId: options.runId, round, chars: item.content.length });
       }
       // One interruptible step per round ("Send now" in the chat): it covers the model request and the round's tools, never the closing round.
@@ -458,23 +472,23 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       try { prepared = await prepareRound(requestIndex, round === 0, steered); }
       catch (error) {
         if (!isTaskBudgetError(error) || !error.closingReserved || final) throw error;
-        verdict.finalReason = error.message; final = true; prepareClosing(cfg, budget);
+        limitClosing(error.message); final = true; prepareClosing(cfg, budget);
         prepared = await prepareRound(requestIndex, round === 0, steered);
       }
       // A reducer may legitimately spend the penultimate request during context
       // preparation. Change this request to the closing answer before dispatch,
-      // prepared again because the closing answer has a smaller response limit.
+      // prepared again with auxiliary reduction disabled for the closing answer.
       const afterPreparation = taskRequestAllowance(options.runId);
-      if (!final && (afterPreparation?.usableRequests ?? Infinity) <= 1) {
-        verdict.finalReason = afterPreparation?.parentReserve
-          ? `The worker is reserving its last available request for a closing handback and leaving ${afterPreparation.parentReserve} shared requests for the main bot's review.` : SHARED_RESERVE_REASON;
+      if ((!final || verdict.closingCause === "stagnation") && (afterPreparation?.usableRequests ?? Infinity) <= 1) {
+        limitClosing(afterPreparation?.parentReserve
+          ? `The worker is reserving its last available request for a closing handback and leaving ${afterPreparation.parentReserve} shared requests for the main bot's review.` : SHARED_RESERVE_REASON);
         final = true; prepareClosing(cfg, budget);
         prepared = await prepareRound(requestIndex, round === 0, steered);
       }
       let prepareMs = performance.now() - prepareStarted;
       // The recovery hint reaches the model through the recover_output result (or the run block after a Continue), and a
       // retracted answer's review flags through a note, so only the worker policy and the closing instruction are added here.
-      appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
+      appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount, verdict.closingCause === "stagnation") : undefined });
       ledger.contextTokens = prepared.estimatedTokens;
       ledger.contextWindow = prepared.limit;
       const stored = addMessage(conversationId, "assistant", "", { runId: options.runId, state: "active", botSnapshot: JSON.stringify(botIdentity(speaker.bot)) });
@@ -495,6 +509,14 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           content += text; ledger.generatedChars += text.length; checkpoint(); emit({ type: "delta", text });
         },
         onThinking: (text: string) => { reasoning += text; ledger.generatedChars += text.length; checkpoint(); emit({ type: "thinking", delta: text }); },
+        onQueueWait: (waiting: boolean) => emit({ type: "stage", id: `inference_queue_${stored.id}`,
+          label: waiting ? "Waiting for model slot" : step.signal?.aborted ? "Model wait cancelled" : "Model request started",
+          icon: "chart", state: waiting ? "active" : step.signal?.aborted ? "stopped" : "done",
+          detail: waiting ? "Another request is using this model server. This task will continue automatically; Stop cancels the wait."
+            : step.signal?.aborted ? "Stopped before this request was sent to the model." : "The queued request has started." }),
+        onRetryWait: (retry: import("./providerRetry").ProviderRetry | null) => emit({ type: "stage", id: `provider_wait_${stored.id}`,
+          label: "Waiting for model server", icon: "chart", state: retry ? "active" : step.signal?.aborted ? "stopped" : "done",
+          ...(retry ? { detail: `The model server returned HTTP ${retry.status}. Retrying in ${Math.ceil(retry.delayMs / 1000)} s.` } : {}) }),
         telemetry: newTurnTelemetry(),
       };
       const requestTurn = () => {
@@ -522,7 +544,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           const retryStarted = performance.now();
           prepared = await prepareRound(requestIndex, round === 0, steered, pressure);
           prepareMs = performance.now() - retryStarted;
-          appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount) : undefined });
+          appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount, verdict.closingCause === "stagnation") : undefined });
           ledger.contextTokens = prepared.estimatedTokens; ledger.contextWindow = prepared.limit;
           callbacks.telemetry = newTurnTelemetry();
           turn = await requestTurn();
@@ -536,8 +558,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           record({ outcome: "interrupted" });
           continue;
         }
-        if (canRecoverStream(error, { aborted: Boolean(options.signal?.aborted), final, streamRecoveries: counters.streamRecoveries, round, maxRounds, summaryTimeReached, roundsRemaining: () => taskRequestAllowance(options.runId)?.usableRequests ?? Infinity })) {
+        if (canRecoverStream(error, { aborted: Boolean(options.signal?.aborted), final, streamRecoveries: recoveryEpisode.at(progress.revision()).streamRecoveries, round, maxRounds, summaryTimeReached, roundsRemaining: () => taskRequestAllowance(options.runId)?.usableRequests ?? Infinity })) {
           record({ outcome: "stream-recovery", turn: error.result });
+          recoveryEpisode.used("stream", progress.revision(), round);
           recordStreamRecovery(error, ctx, { storedId: stored.id, content, reasoning, earlierProse }, speaker, ledger, counters);
           continue;
         }
@@ -545,7 +568,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           // A transport retry may reach the reserved slot. It has not emitted
           // content or actions; preserve its ledger, then make one closing turn.
           updateMessage(stored.id, "", "", "", "rejected");
-          verdict.finalReason = error.message;
+          limitClosing(error.message);
           record({ outcome: "error" });
           continue;
         }
@@ -561,7 +584,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       ledger.promptTokens += turn.promptTokens;
       ledger.completionTokens += turn.completionTokens;
       if (turn.servedModel) ledger.servedModel = turn.servedModel;
-      record({ kind: final ? "closing" : turn.finishReason === "length" ? "cutoff" : turn.toolCalls.length ? "tool" : "answer", turn });
+      record({ kind: turn.finishReason === "length" ? "cutoff" : final ? "closing" : turn.toolCalls.length ? "tool" : "answer", turn });
       prose.hadProse ||= Boolean(content.trim());
       if (content.trim()) prose.visibleProse = prose.visibleProse ? `${prose.visibleProse}\n\n${content}` : content;
       // The reason travels with the retraction: this text is on screen being read, and the client folds it away under
@@ -597,7 +620,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (targetRead) {
           const call = turn.toolCalls[0], toolsStarted = performance.now();
           try {
-            await dispatchToolCall(call, { ctx: { ...ctx, signal: step.signal }, speaker, verdict, ledger, requestIndex, looping: false,
+            await dispatchToolCall(call, { ctx: { ...ctx, signal: step.signal }, speaker, verdict, ledger, requestIndex,
               handoff: async () => { throw new Error("A read to identify the current Chrome target cannot transfer the task."); } });
           } finally { addTime(ledger.speed, "toolsMs", toolsStarted); }
           options.signal?.throwIfAborted();
@@ -620,19 +643,53 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       }
 
       if (final) {
+        // Only a repetition guard may hand a complete summary to the ordinary
+        // completion authority. A deadline/shared limit supersedes that cause,
+        // including while the closing request (or its transport retry) ran.
+        const expireStagnation = () => {
+          if (verdict.closingCause !== "stagnation") return;
+          if (summaryTimeReached()) limitClosing(SUMMARY_TIME_REASON);
+          else if ((taskRequestAllowance(options.runId)?.usableRequests ?? Infinity) <= 0) limitClosing(SHARED_RESERVE_REASON);
+        };
+        expireStagnation();
         verdict.status = verdict.closingStatus;
-        log("info", "run.closing", { runId: options.runId, status: verdict.status, reason: verdict.finalReason.slice(0, 200), summary: Boolean(content.trim()) });
-        if (!content.trim()) emit({ type: "error", message: `${verdict.finalReason} The model did not produce a closing summary.` });
+        const partial = turn.finishReason === "length";
+        if (verdict.closingCause === "stagnation" && !partial && content.trim() && !turn.toolCalls.length) {
+          const candidate: LoopVerdict = { ...verdict, status: "completed" };
+          const decision = await evaluateFinalAnswer({ ctx, speaker, guard, counters, verdict: candidate, ledger, identity },
+            { round, storedId: stored.id, content, retractCandidate, markCorrected, markRevision, recordedOnly: true });
+          options.signal?.throwIfAborted();
+          expireStagnation();
+          if (verdict.closingCause === "stagnation" && decision === "break") {
+            verdict.status = candidate.status;
+            verdict.finalReason = candidate.status === "completed" ? "" : candidate.finalReason;
+          } else verdict.status = verdict.closingStatus;
+        }
+        if (partial) {
+          verdict.finalReason += ` The closing summary was cut off at its ${cfg.maxTokens.toLocaleString("en-US")}-token response limit; its text is partial.`;
+          updateMessage(stored.id, content, reasoning, "", "error", verdict.finalReason);
+          emit({ type: "error", message: verdict.finalReason });
+        }
+        log("info", "run.closing", { runId: options.runId, status: verdict.status, reason: verdict.finalReason.slice(0, 200), summary: !partial && !turn.toolCalls.length && Boolean(content.trim()), ...(partial ? { partial: true } : {}) });
+        if (!partial && !content.trim()) emit({ type: "error", message: `${verdict.finalReason} The model did not produce a closing summary.` });
         break;
       }
       if (turn.finishReason === "length") {
-        if (canRecoverOutput({ outputRecoveries: counters.outputRecoveries, round, maxRounds, lastRecoveryRound: counters.lastOutputRecoveryRound })) {
+        if (canRecoverOutput({ ...recoveryEpisode.at(progress.revision()), round, maxRounds })) {
+          recoveryEpisode.used("output", progress.revision(), round);
           recordOutputRecovery(cfg, ctx, stored.id, counters, budget, outputCutoff(content, cutOff), round);
           continue;
         }
-        const tried = counters.outputRecoveries === 1 ? "One automatic recovery was" : `${counters.outputRecoveries} automatic recoveries were`;
-        verdict.status = "budget_exhausted"; verdict.finalReason = outputLimitReason(cfg.maxTokens, cutOffTool) + (counters.outputRecoveries ? ` ${tried} already attempted; it will not repeat indefinitely.` : ""); break;
+        const episodeCount = recoveryEpisode.at(progress.revision()).outputRecoveries;
+        const tried = episodeCount === 1 ? "One automatic recovery was" : `${episodeCount} automatic recoveries were`;
+        verdict.status = "budget_exhausted"; verdict.finalReason = outputLimitReason(cfg.maxTokens, cutOffTool) + (episodeCount ? ` ${tried} already attempted for this unchanged work; it will not repeat indefinitely.` : ""); break;
       }
+      // Only a complete response to an action-capable request can act on the
+      // correction. Rejected/partial/cutoff requests and closing summaries do
+      // not count; compaction must have retained its actual instruction body.
+      if (callbacks.useTools && callbacks.tools?.length && prepared.messages.some(message => typeof message.content === "string"
+        ? message.content.includes(PROGRESS_CORRECTION)
+        : message.content?.some(part => part.type === "text" && part.text.includes(PROGRESS_CORRECTION)))) progress.correctionDelivered();
       // The withdrawal reason expires once a sent request told it; a round with no room for it keeps it for the next.
       if (statements.some(item => item.told.repair === verdict.repairNote || item.told.repair === BRIEF_REPAIR)) verdict.repairNote = undefined;
       if (!turn.toolCalls.length) {
@@ -643,14 +700,16 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         break;
       }
 
-      const looping = isRepeatedActionLoop(repeat, turn.toolCalls, options.runId);
       // The handoff callback is created per call so it sees the messages as sent, including a context retry.
       // The round's tools run under the step signal: "Send now" stops the running tool and gives the rest an interrupted result.
-      const stepCtx = { ...ctx, signal: step.signal };
+      const reads = turn.toolCalls.filter(call => call.function.name === "read_file").length;
+      const callBytes = estimateTokens([{ role: "assistant", content, tool_calls: turn.toolCalls }]) * 3;
+      const stepCtx = { ...ctx, signal: step.signal,
+        sourcePageBytes: reads ? Math.max(0, Math.floor((sourceBytes - callBytes) / reads)) : undefined };
       const toolsStarted = performance.now();
       try {
         for (const call of turn.toolCalls) {
-          await dispatchToolCall(call, { ctx: stepCtx, speaker, verdict, ledger, requestIndex, looping,
+          await dispatchToolCall(call, { ctx: stepCtx, speaker, verdict, ledger, requestIndex,
             handoff: createHandoffCallback(handoffDeps, { messages: prepared.messages, toolCallCount: turn.toolCalls.length, storedId: stored.id }) });
         }
       } finally { addTime(ledger.speed, "toolsMs", toolsStarted); }
@@ -661,10 +720,12 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       }
       // Finish every recorded call with a result, including calls skipped after Stop.
       options.signal?.throwIfAborted();
-      if (looping || verdict.stagnating) {
+      if (progress.shouldStop()) {
+        verdict.stagnating = true;
+        verdict.closingCause = "stagnation";
         verdict.closingStatus = "needs_review";
-        verdict.finalReason = verdict.stagnating ? progress.reason() : "Stopped a repeated tool-call loop with no progress. The task remains unfinished.";
-        log("warn", "run.guard", { runId: options.runId, guard: verdict.stagnating ? "stagnation" : "identical-calls", rounds: ledger.rounds, toolCalls: ledger.toolCount });
+        verdict.finalReason = progress.reason();
+        log("warn", "run.guard", { runId: options.runId, guard: "stagnation", rounds: ledger.rounds, toolCalls: ledger.toolCount });
       }
     }
     return { status: verdict.status, reason: verdict.finalReason, stats: stats() };

@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { imageType, MAX_IMAGE_BYTES, saveImageArtifact } from "./artifacts";
 import { combinedSignal } from "./limits";
+import { assertOperationMayCommit } from "./operationEffects";
 
 /**
  * A picture an MCP server produced, kept the way a generated one is kept: a file in the workspace, so the chat shows it
@@ -65,8 +66,10 @@ const TEXT_URL = /https?:\/\/[^\s"'<>)\]}]+/g;
  * the note, so a failure reads as a failure rather than a missing picture.
  */
 export async function savePictures(content: unknown[], root: string | undefined, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const pictures: McpPicture[] = [], failures: string[] = [], seen = new Set<string>();
   const save = (bytes: Buffer, from: string) => {
+    assertOperationMayCommit(signal);
     const file = saveImageArtifact(bytes, root!);
     const picture: McpPicture = { path: file.path, sha256: file.sha256, bytes: file.bytes, from };
     pictures.push(picture);
@@ -74,11 +77,12 @@ export async function savePictures(content: unknown[], root: string | undefined,
   };
   const out = [];
   for (const block of content as Record<string, unknown>[]) {
+    signal?.throwIfAborted();
     if (!block || typeof block !== "object") { out.push(block); continue; }
     if (block.type === "image" || block.type === "audio") {
       if (root && block.type === "image" && pictures.length < MAX_PICTURES && base64(block.data)) {
         try { out.push({ type: "image", mimeType: block.mimeType, path: save(Buffer.from(String(block.data), "base64"), "content").path }); continue; }
-        catch (error) { failures.push(`an attached image ${error instanceof Error ? error.message : String(error)}`); }
+        catch (error) { signal?.throwIfAborted(); if (error instanceof Error && error.name === "AbortError") throw error; failures.push(`an attached image ${error instanceof Error ? error.message : String(error)}`); }
       }
       out.push({ type: block.type, mimeType: block.mimeType, note: "Binary content omitted from text context." });
       continue;
@@ -92,7 +96,7 @@ export async function savePictures(content: unknown[], root: string | undefined,
       seen.add(raw);
       signal?.throwIfAborted();
       try { save(await fetchImage(url, signal), raw); }
-      catch (error) { failures.push(`${raw} ${error instanceof Error ? error.message : String(error)}`); }
+      catch (error) { signal?.throwIfAborted(); if (error instanceof Error && error.name === "AbortError") throw error; failures.push(`${raw} ${error instanceof Error ? error.message : String(error)}`); }
     }
   }
   return { content: out, pictures, failures };

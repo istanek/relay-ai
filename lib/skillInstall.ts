@@ -6,6 +6,7 @@ import { addSkill, listSkills, skillsHome } from "./skills";
 import { commandEnvironment } from "./commandEnvironment";
 import { ensureDevelopmentRuntime, runDevelopmentHelper } from "./developmentRuntime";
 import { removeTreeSync } from "./removeTree";
+import { assertOperationMayCommit, operationEffects, settledOperationFailure } from "./operationEffects";
 
 export const SKILLS_CLI_VERSION = "1.7.0";
 export function skillInstallPlan(repository: string, skill: string) {
@@ -69,6 +70,7 @@ export async function downloadSkillArchive(source: string, skill: string, stage:
     if (bytes.readUInt32LE(offset) === 0x06054b50 && offset + 22 + bytes.readUInt16LE(offset + 20) === bytes.length) { revision = bytes.subarray(offset + 22).toString("utf8"); break; }
   }
   if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error("Repository archive does not identify its source commit.");
+  assertOperationMayCommit(signal);
   const archive = join(stage, "repository.zip"), folder = join(stage, "source", skill); mkdirSync(stage, { recursive: true }); writeFileSync(archive, bytes, { flag: "wx" });
   await runDevelopmentHelper(join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(selectedArchiveScript, "utf16le").toString("base64")], signal, undefined, 120000,
     { ...commandEnvironment(), SPARK_SKILL_ARCHIVE: archive, SPARK_SKILL_TARGET: folder, SPARK_SKILL_NAME: skill });
@@ -88,6 +90,7 @@ export async function downloadSkillSource(source: string, skill: string, stage: 
   if (matches.length !== 1) throw new Error("Choose an exact skill folder name with one matching SKILL.md in the repository.");
   const prefix = matches[0].path.slice(0, -"SKILL.md".length), files = (tree.tree as Entry[]).filter(entry => entry.path.startsWith(prefix) && entry.type !== "tree");
   if (files.length > 1000 || files.reduce((sum, file) => sum + (file.size || 0), 0) > 25 * 1024 ** 2) throw new Error("Skill resources exceed the supported size.");
+  assertOperationMayCommit(signal);
   const folder = join(stage, "source", skill); mkdirSync(folder, { recursive: true });
   for (const file of files) {
     const name = file.path.slice(prefix.length);
@@ -97,6 +100,7 @@ export async function downloadSkillSource(source: string, skill: string, stage: 
     const bytes = await publicBytes(`https://raw.githubusercontent.com/${source}/${commit.sha}/${file.path.split("/").map(encodeURIComponent).join("/")}`, file.size, signal);
     const hash = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
     if (bytes.length !== file.size || hash !== file.sha) throw new Error("Downloaded skill file failed its Git integrity check.");
+    assertOperationMayCommit(signal);
     mkdirSync(dirname(target), { recursive: true }); writeFileSync(target, bytes, { flag: "wx" });
   }
   return { folder, revision: commit.sha };
@@ -114,16 +118,19 @@ function validateTree(root: string) {
   }; scan(root, 0);
 }
 export async function installSkill(repository: string, skill: string, workspace: string, signal = new AbortController().signal) {
+  try {
+  signal.throwIfAborted();
   const plan = skillInstallPlan(repository, skill), home = skillsHome();
   if (!home) throw new Error("No agent folder is configured.");
   if (listSkills().length >= 64) throw new Error("At most 64 skills can be registered.");
   const node = await ensureDevelopmentRuntime("node", workspace, signal);
   signal = AbortSignal.any([signal, AbortSignal.timeout(300000)]);
-  mkdirSync(home, { recursive: true });
+  assertOperationMayCommit(signal); mkdirSync(home, { recursive: true });
   const stage = join(home, `.download-${randomUUID()}`), destination = join(home, `${skill}-${randomUUID()}`);
   mkdirSync(stage);
   try {
     const downloaded = await downloadSkillSource(plan.source, skill, stage, signal);
+    assertOperationMayCommit(signal);
     const config = join(stage, "npmrc"), globalConfig = join(stage, "global-npmrc"); writeFileSync(config, "registry=https://registry.npmjs.org/\nignore-scripts=true\naudit=false\nfund=false\n"); writeFileSync(globalConfig, "");
     const env: NodeJS.ProcessEnv = { NODE_ENV: "production" };
     for (const key of ["SystemRoot", "SYSTEMROOT", "WINDIR", "ComSpec", "COMSPEC", "PATHEXT"]) if (process.env[key]) env[key] = process.env[key];
@@ -138,6 +145,7 @@ export async function installSkill(repository: string, skill: string, workspace:
     if (!source) throw new Error("The skills CLI did not install the requested skill. Check its exact name and source repository.");
     if (lstatSync(source).isSymbolicLink()) throw new Error("The downloaded skill must be a regular folder.");
     validateTree(source);
+    assertOperationMayCommit(signal);
     writeFileSync(join(source, "spark-source.json"), JSON.stringify({ repository: plan.repository, revision: downloaded.revision, skill, cli: plan.cli, installed: Date.now() }), { flag: "wx" });
     renameSync(source, destination);
     const id = addSkill({ path: destination });
@@ -147,4 +155,5 @@ export async function installSkill(repository: string, skill: string, workspace:
       try { removeTreeSync(stage, { force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* Locked temporary files can be removed later. */ }
     }
   }
+  } catch (error) { throw operationEffects(error) ? error : settledOperationFailure(error); }
 }

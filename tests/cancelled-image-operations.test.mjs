@@ -8,6 +8,7 @@ import { beginRun } from '../lib/runs.ts';
 import { executeTool } from '../lib/tools.ts';
 import { ImageGenerationError, imageGenerationFailure } from '../lib/imageGenerationError.ts';
 import { operationsForRun, recoverWorkspaceWriters, releaseWorkspaceWriter, runToolOperation } from '../lib/toolOperations.ts';
+import { withOperationEffects } from '../lib/operationEffects.ts';
 import { recordAgentJournal, putAgentMemory } from '../lib/agentMemory.ts';
 import { deletionCleanupStatus, resumeDeletionCleanup } from '../lib/deletionOutbox.ts';
 import { DELETE } from '../app/api/conversations/[id]/route.ts';
@@ -44,9 +45,14 @@ function resultRow(run, content = cancellation) {
 }
 async function cancelled({ legacy = false, running = false } = {}) {
   const run = entry();
-  await assert.rejects(runToolOperation('generate_image', args, run.run.id, temp.path, async () => { throw new ImageGenerationError('cancelled', 'dispatch'); }), { name: 'ImageGenerationError' });
+  await assert.rejects(runToolOperation('generate_image', args, run.run.id, temp.path, async () => { throw withOperationEffects(new ImageGenerationError('cancelled', 'dispatch'), { dispatch: 'dispatched_unknown', localExecutionSettled: true, localWriteStarted: false }); }), { name: 'ImageGenerationError' });
   const operation = operationsForRun(run.run.id)[0], message = resultRow(run);
-  if (legacy) db().prepare("UPDATE tool_operations SET state='outcome_unknown',detail='Historical interruption' WHERE id=?").run(operation.id);
+  if (legacy) {
+    db().prepare("UPDATE tool_operations SET state='outcome_unknown',dispatch_state='',local_settled=0,lifecycle_version=0,detail='Historical interruption' WHERE id=?").run(operation.id);
+    // Reconstruct the historical whole-run lease; new admission must refuse
+    // an unsettled same-run operation, even in a test recreating old data.
+    db().prepare("INSERT OR REPLACE INTO workspace_write_owners(scope,run_id,acquired) SELECT scope,run_id,started FROM tool_operations WHERE id=?").run(operation.id);
+  }
   if (!running) stop(run);
   return { run, operation, message };
 }
@@ -92,7 +98,7 @@ test('legacy exact cancellation recovers after SQLite reopen without changing it
   assert.equal(db().prepare('SELECT 1 FROM tool_operations WHERE id=?').get(operation.id), undefined);
 });
 
-for (const variant of ['running', 'missing end', 'generic abort', 'ambiguous result', 'ambiguous operation', 'wrong timing', 'different conversation']) {
+for (const variant of ['running', 'missing end', 'generic abort', 'ambiguous result', 'ambiguous operation', 'wrong timing', 'different conversation', 'new lifecycle record']) {
   test(`legacy recovery keeps ${variant} evidence blocked`, async () => {
     setup(); const { run, operation, message } = await cancelled({ legacy: true, running: variant === 'running' });
     if (variant === 'missing end') db().prepare('UPDATE tool_operations SET ended=NULL WHERE id=?').run(operation.id);
@@ -101,6 +107,7 @@ for (const variant of ['running', 'missing end', 'generic abort', 'ambiguous res
     if (variant === 'ambiguous operation') db().prepare("INSERT INTO tool_operations(id,run_id,scope,tool,input_hash,state,started,ended,detail) SELECT 'second-operation',run_id,scope,tool,input_hash,state,started,ended,detail FROM tool_operations WHERE id=?").run(operation.id);
     if (variant === 'wrong timing') db().prepare('UPDATE messages SET created=? WHERE id=?').run(operation.started - 1, message.id);
     if (variant === 'different conversation') db().prepare('UPDATE messages SET conversation_id=? WHERE id=?').run(createConversation('Other').id, message.id);
+    if (variant === 'new lifecycle record') db().prepare('UPDATE tool_operations SET lifecycle_version=1 WHERE id=?').run(operation.id);
     recoverWorkspaceWriters();
     assert.equal(operationsForRun(run.run.id)[0].state, 'outcome_unknown');
     assert.equal((await remove(run.run.conversation_id)).status, 409);
@@ -124,7 +131,8 @@ test('a specialist may retry for a new explicit user root, but another worker of
   addMessage(originalRoot.run.conversation_id, 'user', 'Generate the requested picture.', { runId: originalRoot.run.id });
   const first = entry('Original specialist', { parentRunId: originalRoot.run.id });
   db().prepare('INSERT INTO delegated_runs VALUES (?,?,?)').run(first.run.id, originalRoot.run.id, 'First specialist');
-  await assert.rejects(runToolOperation('generate_image', args, first.run.id, temp.path, async () => { throw new ImageGenerationError('cancelled', 'dispatch'); }));
+  await assert.rejects(runToolOperation('generate_image', args, first.run.id, temp.path, async () => { throw withOperationEffects(new ImageGenerationError('cancelled', 'dispatch'),
+    { dispatch: 'dispatched_unknown', localExecutionSettled: true, localWriteStarted: false }); }));
   resultRow(first); stop(first);
   const automatic = entry('Automatic replacement specialist', { parentRunId: originalRoot.run.id });
   db().prepare('INSERT INTO delegated_runs VALUES (?,?,?)').run(automatic.run.id, originalRoot.run.id, 'Automatic replacement');

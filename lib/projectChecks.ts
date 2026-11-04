@@ -132,12 +132,16 @@ export function planProjectChecks(paths: string[], root: string, contractCommand
 
 /** The exact plan is prepared before approval. Its commands and source bytes cannot be silently rediscovered afterward. */
 export async function runProjectChecks(plan: ProjectCheckPlan, root: string, signal?: AbortSignal, emit?: Emit): Promise<{ results: CheckResult[]; notes: string[] }> {
+  signal?.throwIfAborted();
   const results: CheckResult[] = [], notes = [...plan.notes], deadline = Date.now() + MAX_TOTAL_MS;
   for (const [index, item] of plan.checks.entries()) {
-    signal?.throwIfAborted();
+    // A returned cancelled command contains the actual termination receipt.
+    // Hand it to verification; do not discard it at the next check boundary.
+    if (signal?.aborted) break;
     if (deadline - Date.now() < 100) { notes.push(`${item.check.description}: not run — the automatic checks' two-minute allowance was used.`); continue; }
     const id = `project-check-${index}`;
     emit?.({ type: "stage", id, label: item.check.description, icon: "chart", state: "active" });
+    if (signal?.aborted) break;
     let result: CheckResult;
     try {
       assertProjectCheckInputs(plan, root);

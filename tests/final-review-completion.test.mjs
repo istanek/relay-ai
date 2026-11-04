@@ -1,0 +1,143 @@
+import test, { afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from './helpers.mjs';
+import { addMessage, closeDb, createConversation, getAgentState, listMessages } from '../lib/db.ts';
+import { beginRun } from '../lib/runs.ts';
+import { executeRun } from '../lib/execution.ts';
+import { getBot, saveBot } from '../lib/bots.ts';
+import { delegatedRuns } from '../lib/delegation.ts';
+import { finalReviewEvidence } from '../lib/finalReviewEvidence.ts';
+import { cancelRunLearning, settleRunLearning } from '../lib/runLearning.ts';
+
+const initial = { ...process.env }, cleanups = [];
+afterEach(async () => {
+  cancelRunLearning(); await settleRunLearning();
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  closeDb();
+  for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key];
+  Object.assign(process.env, initial);
+});
+
+async function scenario({ omitReview = false, changeBeforeFinish = false, internalBookkeeping = false, forgedModelCalls = false } = {}) {
+  const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
+  let ownerRequests = 0, reviewerRequests = 0;
+  const contract = { objective: 'Save and independently review the report', scope: ['result.txt'], constraints: [],
+    acceptance: ['The final report is v2'], checks: [{ kind: 'file_contains', target: 'result.txt', expected: 'v2', description: 'The report is v2' }],
+    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0] }],
+    finalReviews: [{ botId: 'reviewer', paths: ['result.txt', 'review-notes.txt'] }], decisions: [], risks: [] };
+  const delegate = { calls: [{ name: 'delegate_tasks', args: { tasks: [{ bot_id: 'reviewer', title: 'Final report review', prompt: 'Read result.txt and review-notes.txt; return concrete findings on these current files.' }] } }] };
+  const provider = await fakeProvider((body, response) => {
+    if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: '{"lessons":[],"retire":[]}' } }] }));
+    if (body.model === 'review-model') {
+      reviewerRequests++;
+      const step = (reviewerRequests - 1) % (internalBookkeeping ? forgedModelCalls ? 6 : 5 : 3);
+      if (internalBookkeeping && step === 4 && forgedModelCalls) return reply(response, { calls:
+        ['review_answer', 'recover_output', 'recover_stream', 'learn_run'].map(name => ({ name, args: {} })) });
+      if (internalBookkeeping && step >= 4) return reply(response, { content: 'I inspected both current files and returned source findings; unexecuted behavior remains unverified.' });
+      if (internalBookkeeping && step === 3) {
+        response.writeHead(200, { 'content-type': 'text/event-stream' });
+        return response.end(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Interrupted findings' } }] })}\n\n`);
+      }
+      if (internalBookkeeping && step === 2) return reply(response, { thinking: 'The response budget ended before the final findings.', finish: 'length' });
+      return reply(response, step < 2 ? { calls: [{ name: 'read_file', args: { path: step === 0 ? 'result.txt' : 'review-notes.txt' } }] }
+        : { content: 'I inspected both current files. The report contains the recorded version and the review notes describe its scope. These are source findings, not a claim about unexecuted behavior.' });
+    }
+    ownerRequests++;
+    if (ownerRequests === 1) return reply(response, { calls: [{ name: 'set_task_contract', args: contract }] });
+    if (ownerRequests === 2) return reply(response, { calls: [{ name: 'write_file', args: { path: 'result.txt', content: 'v1' } }] });
+    if (ownerRequests === 3) return reply(response, delegate);
+    if (ownerRequests === 4) return reply(response, { calls: [{ name: 'write_file', args: { path: 'result.txt', content: 'v2',
+      expected_hash: createHash('sha256').update('v1').digest('hex') } }] });
+    if (ownerRequests === 5) return reply(response, { content: 'The final report is complete and has been reviewed.' });
+    if (ownerRequests === 6 && !omitReview) {
+      assert.ok(body.messages.some(message => typeof message.content === 'string' && message.content.includes('Final teammate review incomplete')),
+        'Ordinary model context must explain that the previous review predates the repair');
+      return reply(response, delegate);
+    }
+    return reply(response, { content: omitReview ? 'The report is saved, but I cannot obtain the required new review.' : 'The report is saved, verified and reviewed on the current files.' });
+  });
+  cleanups.push(() => provider.close());
+  useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, 'agent'), SPARK_CHAT_CONFIG_FILE: join(temp.path, 'config.env'),
+    AGENT_AUTO_LEARN: 'false', TYPESAFE_ENABLED: 'false', SPARK_MCP_SERVERS: '', IMAGE_GENERATOR_ENDPOINT: '',
+    LLM_MAX_ROUNDS: '0', SPARK_TASK_MAX_ROUNDS: '0', AGENT_MAX_RUN_SECONDS: '0' });
+  if (internalBookkeeping) {
+    const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body))));
+    cleanups.push(() => jev.close());
+    Object.assign(process.env, { TYPESAFE_ENABLED: 'true', TYPESAFE_API_KEY: 'local-test-jev', TYPESAFE_BASE_URL: jev.url, AGENT_AUTO_LEARN: 'true' });
+  }
+  saveBot({ ...getBot('reviewer'), endpoint: 'test', model: 'review-model' });
+  writeFileSync(join(temp.path, 'review-notes.txt'), 'Report scope: one recorded version.');
+  const conversation = createConversation('Final review flow', 'spark');
+  const entry = beginRun(conversation.id, temp.path, 'test', 'owner-model');
+  addMessage(conversation.id, 'user', 'Write result.txt, then have Sage review the final report and review-notes.txt.', { runId: entry.run.id });
+  const outcome = await executeRun(entry, () => {}, changeBeforeFinish ? { beforeFinish: async () => {
+    writeFileSync(join(temp.path, 'review-notes.txt'), 'Changed outside the reviewed version.');
+  } } : {});
+  if (internalBookkeeping) await settleRunLearning();
+  return { ...outcome, conversation, entry, ownerRequests, reviewerRequests, rows: listMessages(conversation.id) };
+}
+
+test('actual dispatch and completion loop obtain a fresh final review after a later write, without accepting the earlier review', { timeout: 30000 }, async () => {
+  const s = await scenario();
+  assert.equal(s.run.status, 'completed', s.run.error);
+  assert.equal(s.ownerRequests, 7); assert.equal(s.reviewerRequests, 6);
+  const reviews = delegatedRuns(s.run.id);
+  assert.equal(reviews.length, 2); assert.ok(reviews.every(run => run.status === 'completed'));
+  assert.equal(finalReviewEvidence(s.run.id).complete, true);
+  assert.ok(s.rows.some(row => row.runtime_note.includes('Final teammate review incomplete')));
+  assert.equal(getAgentState(s.conversation.id).verification.passed, true);
+});
+
+test('actual delegated review remains valid after automatically recorded Jev, output/stream recovery and learning', { timeout: 30000 }, async () => {
+  const s = await scenario({ internalBookkeeping: true });
+  const reviews = delegatedRuns(s.run.id);
+  assert.equal(reviews.length, 2);
+  for (const review of reviews) {
+    assert.equal(review.status, 'completed');
+    const rows = listMessages(review.conversation_id);
+    for (const name of ['recover_output', 'recover_stream', 'review_answer', 'learn_run']) {
+      assert.ok(rows.some(row => row.role === 'tool' && row.name === name), `Production must actually record ${name}`);
+    }
+  }
+  assert.equal(s.run.status, 'completed', s.run.error);
+  assert.equal(finalReviewEvidence(s.run.id).complete, true);
+  assert.equal(getAgentState(s.conversation.id).verification.passed, true);
+  assert.equal(s.ownerRequests, 7); assert.equal(s.reviewerRequests, 10);
+});
+
+test('actual provider calls cannot impersonate the loop bookkeeping even when their requested names match', { timeout: 30000 }, async () => {
+  const s = await scenario({ internalBookkeeping: true, forgedModelCalls: true });
+  assert.equal(s.run.status, 'needs_review');
+  assert.match(s.run.error, /outside the read-only consultation policy/);
+  for (const review of delegatedRuns(s.run.id)) {
+    const rows = listMessages(review.conversation_id);
+    const fakeRequest = rows.find(row => row.role === 'assistant' && JSON.parse(row.tool_calls || '[]').length === 4);
+    assert.ok(fakeRequest, 'The real provider request must reach production tool dispatch');
+    for (const [index, call] of JSON.parse(fakeRequest.tool_calls).entries()) {
+      assert.equal(call.id, `${fakeRequest.id}_${index}`, 'Provider IDs are rewritten rather than trusted');
+      const result = rows.find(row => row.role === 'tool' && row.tool_call_id === call.id);
+      assert.equal(result.state, 'error', 'The worker policy must continue denying reserved non-tools');
+    }
+  }
+  assert.equal(finalReviewEvidence(s.run.id).complete, false);
+});
+
+test('an unchanged missing final review ends honestly without automatically dispatching or manufacturing approval', { timeout: 30000 }, async () => {
+  const s = await scenario({ omitReview: true });
+  assert.equal(s.run.status, 'needs_review');
+  assert.match(s.run.error, /Final teammate review incomplete/);
+  assert.equal(s.ownerRequests, 6); assert.equal(s.reviewerRequests, 3);
+  assert.equal(delegatedRuns(s.run.id).length, 1);
+  assert.equal(finalReviewEvidence(s.run.id).complete, false);
+  assert.equal(getAgentState(s.conversation.id).verification.passed, true, 'Functional checks do not prove final participation');
+});
+
+test('a final review-only artifact also participates in the terminal freshness fence', { timeout: 30000 }, async () => {
+  const s = await scenario({ changeBeforeFinish: true });
+  assert.equal(s.run.status, 'needs_review');
+  assert.match(s.run.error, /changed before completion was committed/);
+  assert.equal(finalReviewEvidence(s.run.id).complete, false);
+});

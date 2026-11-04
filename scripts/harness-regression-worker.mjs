@@ -21,6 +21,7 @@ const contract = (target, expected) => call("set_task_contract", {
   objective: "Repair the requested fixture", scope: [target], constraints: ["Preserve the acceptance check"],
   acceptance: ["The artifact contains the required value"],
   checks: [{ kind: "file_contains", target, expected, description: "Original acceptance" }], decisions: [], risks: [],
+  coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [0] }],
 });
 
 try {
@@ -139,7 +140,7 @@ try {
     respond = () => {
       if (!dispatched) {
         dispatched = true;
-        return { calls: [call("delegate_tasks", { tasks: [{ title: "Read-only fixture", prompt: "Inspect the fixture workspace and return findings. Do not write." }] }),
+        return { calls: [call("delegate_tasks", { tasks: [{ bot_id: "spark", title: "Read-only fixture", prompt: "Inspect the fixture workspace and return findings. Do not write." }] }),
           write("must-not-exist.txt", "late action")] };
       }
       const children = database.db().prepare("SELECT r.id FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE d.parent_run_id=? AND r.status='running'").all(entry.run.id);
@@ -207,7 +208,10 @@ try {
     let index = 0;
     facts.warnings = 0; facts.correctionSeen = false;
     respond = body => {
-      facts.correctionSeen ||= JSON.stringify(body.messages).includes("one small targeted edit");
+      facts.correctionSeen ||= body.messages.some(message => typeof message.content === "string"
+        && message.content.includes("Stop repeating the same reads/searches.")
+        && message.content.includes("use your permitted role:")
+        && message.content.includes("Other owners may repair directly with current bytes and verify the result."));
       if (!body.tools?.length) return { content: "The repair remains unfinished." };
       index++;
       return { calls: [index % 2

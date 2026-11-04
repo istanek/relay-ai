@@ -169,6 +169,9 @@ test('conversation deletion preserves uncertain operation evidence and the owned
 test('the user can release a workspace an unconfirmed action reserved, and the record says who released it',async()=>{
   const root=setup(),entry=start(createConversation('Uncertain work'),root);
   await assert.rejects(runToolOperation('run_command',{command:'fixture'},entry.run.id,root,async()=>{throw new Error('Uncertain outcome');}),/Uncertain/);finish(entry,'failed');
+  // Old journals had no local executor identity/settlement contract. Preserve
+  // that explicit migration acknowledgement, not a bypass for new local work.
+  db().prepare('UPDATE tool_operations SET lifecycle_version=0 WHERE run_id=?').run(entry.run.id);
   // Nothing else clears this: settleOperation only hears from a background command that finished.
   const blocked=start(createConversation('Blocked by it'),root);
   assert.throws(()=>acquireWorkspaceWriter(blocked.run.id,root),/reserved/);

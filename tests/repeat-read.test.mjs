@@ -126,6 +126,16 @@ test("a 32k prompt can omit a 13KB source, restore a targeted range and perform 
   const saved = saveCall('read_file', { path:'index.html' }, first.result);
   assert.ok(saved.handle); tracker.observe('read_file', {}, first.result, 'done');
   for (let n=0;n<12;n++) addMessage(context.conversationId, 'assistant', `Earlier task detail ${n}. ` + 'Historical detail does not contain the source bytes. '.repeat(800), { runId:context.runId });
+  // Two newer real sources exceed the bounded source horizon. Bookkeeping
+  // exchanges alone must not displace an otherwise useful source read.
+  for (const name of ['helper-a', 'helper-b']) {
+    const path = `${name}.js`;
+    writeWorkspaceFile(path, `export const name = ${JSON.stringify(name)};`, root);
+    const read = await executeTool('read_file', { path }, context);
+    assert.equal(read.result.error, undefined);
+    saveCall('read_file', { path }, read.result);
+  }
+  saveCall('list_files', {}, {entries:[]});
   saveCall('list_files', {}, {entries:[]});
   const cfg = { endpoint:resolveEndpoint('test'), model:'fixture', contextTokens:32768, maxTokens:4096, outputReserve:16384, skipAuxiliaryReduction:true, enableThinking:false, temperature:0 };
   const compacted = await prepareMessages(context.conversationId, 1, cfg, root);

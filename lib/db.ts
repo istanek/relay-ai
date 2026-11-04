@@ -71,7 +71,7 @@ export type ObservationRow = {
 /** The last compaction step of a conversation (agent_state.compaction), or the restore that undid one. task: the contract
  * and plan the compacted-memory message states, frozen with it. limit: the window it compacted for; a larger window
  * restores the history. memory and forced: how the step's request was fitted, for its telemetry (lib/context.ts). */
-export type CompactionRecord = { atRequest: number; limit: number; budget: number; beforeTokens: number; afterTokens: number;
+export type CompactionRecord = { atRequest: number; limit: number; budget: number; beforeTokens: number; afterTokens: number; evidence?: { runId: string; after: string; text: string; briefText: string; brief?: boolean };
   packed: number; omitted: number; task: string; memory?: "none" | "reused" | "reducer" | "extractive"; forced?: boolean };
 
 export type AttachmentRow = {
@@ -432,7 +432,7 @@ export function recoverInterruptedRuns(handle: DatabaseSync = db()) {
       if (changed.changes) finishTaskAttempt(handle, run.id, terminal.status, terminal.reason);
     });
   }
-  settleOrphanedBackgroundCommands(handle);
+  settleOrphanedProcesses(handle);
 }
 
 /** run_command background (lib/backgroundCommands.ts) keeps its operation executing with this detail, and the pid,
@@ -440,23 +440,35 @@ export function recoverInterruptedRuns(handle: DatabaseSync = db()) {
 export const BACKGROUND_OPERATION = "Background process running";
 
 /**
- * A background command's operation is settled when its run stops the process. When the app that ran it died first (a
- * crash, Task Manager, power loss), nothing would ever settle it, and it reserved the workspace for every chat with no
- * way to undo that. On Windows the process tree ended with that app: it runs in a kill-on-close job that its launcher
+ * Every owned process is journaled by the common launcher. A crash cannot run
+ * its normal settlement callback. On Windows the process tree ended with the app: it runs in a kill-on-close job that its launcher
  * ends when the app's pipe closes (lib/windowsJob.ts). Elsewhere the operation is settled once its process group is gone.
  * A foreground command cut off by a crash keeps its unknown outcome: what it did before it ended is not known.
  */
-function settleOrphanedBackgroundCommands(handle: DatabaseSync) {
+function settleOrphanedProcesses(handle: DatabaseSync) {
   if (!handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_operations'").get()) return;
-  const held = handle.prepare(`SELECT o.id, o.detail, r.owner_pid, r.owner_instance, r.owner_started FROM tool_operations o JOIN runs r ON r.id = o.run_id
-    WHERE o.state = 'executing' AND o.tool = 'run_command' AND o.detail LIKE ? AND r.status <> 'running'`).all(`${BACKGROUND_OPERATION}%`) as { id: string; detail: string; owner_pid: number; owner_instance: string; owner_started: string }[];
+  for (const [name, type] of [["resource_kind", "TEXT NOT NULL DEFAULT ''"], ["resource_pid", "INTEGER"], ["resource_started", "TEXT NOT NULL DEFAULT ''"], ["resource_host_pid", "INTEGER"], ["resource_host_started", "TEXT NOT NULL DEFAULT ''"], ["resource_role", "TEXT NOT NULL DEFAULT ''"], ["lifecycle_version", "INTEGER NOT NULL DEFAULT 0"], ["dispatch_state", "TEXT NOT NULL DEFAULT ''"], ["local_settled", "INTEGER NOT NULL DEFAULT 0"]]) addColumn(handle, "tool_operations", name, type);
+  const held = handle.prepare(`SELECT o.id, o.tool, o.detail, o.resource_kind, o.resource_role, o.lifecycle_version, o.resource_pid, o.resource_started, o.resource_host_pid, o.resource_host_started, r.owner_pid, r.owner_instance, r.owner_started FROM tool_operations o JOIN runs r ON r.id = o.run_id
+    WHERE o.state IN ('executing','outcome_unknown') AND o.local_settled=0 AND (o.resource_kind<>'' OR (o.lifecycle_version=0 AND o.tool='run_command' AND o.detail LIKE ?)) AND r.status <> 'running'`).all(`${BACKGROUND_OPERATION}%`) as { id: string; tool: string; detail: string; resource_kind: string; resource_role: string; lifecycle_version: number; resource_pid: number | null; resource_started: string; resource_host_pid: number | null; resource_host_started: string; owner_pid: number; owner_instance: string; owner_started: string }[];
   for (const operation of held) {
     // This app's own process is still stopping it (lib/backgroundCommands.ts settles it), or another live app owns it.
     if (runOwnerAlive(operation)) continue;
-    const pid = Number(/\(pid (\d+)\)/.exec(operation.detail)?.[1] ?? 0);
-    if (process.platform !== "win32" && (!pid || processExists(pid, true))) continue;
-    handle.prepare("UPDATE tool_operations SET state = 'completed', ended = ?, detail = ? WHERE id = ? AND state = 'executing'")
-      .run(Date.now(), "Background process ended with the app that ran it.", operation.id);
+    // Only old rows fall back to prose. New rows identify both the contained
+    // process and (on Windows) the job host, which may still be draining children.
+    const pid = operation.resource_kind ? operation.resource_pid || 0 : Number(/\(pid (\d+)\)/.exec(operation.detail)?.[1] ?? 0);
+    if (operation.resource_kind && !["windows-job", "posix-process-group"].includes(operation.resource_kind)) continue;
+    if (operation.resource_kind === "posix-process-group" || (!operation.resource_kind && process.platform !== "win32")) {
+      if (!pid || processExists(pid, true)) continue;
+    } else {
+      if (operation.resource_host_pid && runOwnerAlive({ owner_pid: operation.resource_host_pid, owner_started: operation.resource_host_started })) continue;
+      if (pid && runOwnerAlive({ owner_pid: pid, owner_started: operation.resource_started })) continue;
+      if (operation.resource_kind && !operation.resource_host_pid) continue; // No job lifetime evidence.
+    }
+    const background = operation.resource_role === "background" || (operation.lifecycle_version === 0 && operation.tool === "run_command" && operation.detail.startsWith(BACKGROUND_OPERATION));
+    handle.prepare("UPDATE tool_operations SET state = ?, ended = ?, detail = detail || ' · ' || ?, local_settled=1,dispatch_state=CASE WHEN ? THEN dispatch_state ELSE 'dispatched_unknown' END WHERE id = ? AND state IN ('executing','outcome_unknown')")
+      .run(background ? "completed" : "remote_outcome_unknown", Date.now(), background
+        ? "Background process ended with the app that ran it."
+        : "Owned process ended with the app. Local writes stopped; its operation outcome remains unknown and replay is blocked.", background ? 1 : 0, operation.id);
   }
 }
 

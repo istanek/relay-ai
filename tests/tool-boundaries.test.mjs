@@ -42,7 +42,8 @@ function setup(coding = false) {
   const context = { conversationId: conv.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal };
   return { root: temp.path, conv, entry, context, nodeRuntime };
 }
-const contract = checks => ({ objective: 'Deliver a checked result', scope: ['index.html'], constraints: [], decisions: [], risks: [], acceptance: ['Declared checks pass'], checks });
+const contract = checks => ({ objective: 'Deliver a checked result', scope: ['index.html'], constraints: [], decisions: [], risks: [], acceptance: ['Declared artifact checks pass'], checks,
+  coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: checks.map((_check, index) => index) }] });
 const fileCheck = { kind: 'file_contains', target: 'index.html', expected: 'Ready', description: 'Expected page content' };
 const putCommand = (path, text) => process.platform === 'win32'
   ? `Set-Content -LiteralPath '${path.replaceAll("'", "''")}' -Value '${text.replaceAll("'", "''")}' -Encoding UTF8`

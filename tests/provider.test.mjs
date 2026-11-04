@@ -82,6 +82,22 @@ test("a detected llama.cpp server receives the projected schema from the first r
   assert.equal(hosted.requests.length, 1);
 });
 
+test("llama acceptance grammar can emit an expectation after choosing its predicate and target", () => {
+  const original = availableTools();
+  for (const definitions of [original, llamaToolSchema(original).tools]) {
+    const check = definitions.find(tool => tool.function.name === "set_task_contract").function.parameters.properties.requirements.items.properties.checks.items;
+    // llama.cpp emits required keys first, then optional keys in schema order.
+    // A skipped optional key is no longer available later in the generated JSON.
+    const optionalKeys = Object.keys(check.properties).filter(key => !check.required.includes(key));
+    const remainingAfterSelector = optionalKeys.slice(optionalKeys.indexOf("selector") + 1);
+    assert.ok(remainingAfterSelector.includes("expected"), "Choosing a selector must not make its exact expected value unreachable.");
+    assert.ok(optionalKeys.indexOf("assertion") < optionalKeys.indexOf("selector"));
+    assert.equal(check.required.includes("expected"), false, "Focus/visibility checks still omit expected; runtime enforces predicate-specific requirements.");
+    assert.ok(check.properties.assertion.enum.includes("text_equals"));
+    assert.ok(check.properties.assertion.enum.includes("focused"));
+  }
+});
+
 test("SSE handles split UTF-8, CRLF, comments and a final unterminated frame", async () => {
   const bytes = new TextEncoder().encode(': comment\r\ndata: {"text":"Ž🦊"}\r\n\r\ndata: [DONE]');
   const body = new ReadableStream({ start(controller) { for (const byte of bytes) controller.enqueue(Uint8Array.of(byte)); controller.close(); } });

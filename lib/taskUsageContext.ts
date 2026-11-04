@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { reserveTaskRound, settleTaskUsage, taskContext, type TaskUsage } from "./taskCoordinator";
 import { reserveRoutingModelRequest, settleRoutingModelRequest } from "./routingModelUsage";
+import { acquireInference, admittedResponse } from "./inferenceAdmission";
 
 type UsageContext = { runId: string; purpose?: string; allowCompleted?: boolean; reserveClosing?: boolean };
 type UsageRuntime = { context: AsyncLocalStorage<UsageContext>; responses: WeakMap<Response, string>; routingResponses?: WeakMap<Response, string> };
@@ -27,14 +28,18 @@ export function taskUsageRunId() { return usageContext.getStore()?.runId; }
  * No prompt, credentials or response body are copied into this ledger. */
 export async function taskModelFetch(request: Pick<TaskUsage, "purpose" | "endpoint" | "model">, input: string | URL, init: RequestInit, onDispatch?: () => void): Promise<Response> {
   init.signal?.throwIfAborted();
+  const release = await acquireInference(input, request.endpoint, init.signal);
   const current = usageContext.getStore();
-  const reserveClosing = current?.reserveClosing && (current.purpose !== "closing_summary" || Boolean(taskContext(current.runId)?.parentRunId));
-  const requestId = current ? reserveTaskRound(current.runId, { allowCompleted: current.allowCompleted, reserveClosing,
-    request: { ...request, purpose: current.purpose || request.purpose } }) : undefined;
-  const routingId = !current ? reserveRoutingModelRequest(request) : undefined;
+  let requestId: string | undefined, routingId: string | undefined;
   try {
+    init.signal?.throwIfAborted();
+    const reserveClosing = current?.reserveClosing && (current.purpose !== "closing_summary" || Boolean(taskContext(current.runId)?.parentRunId));
+    requestId = current ? reserveTaskRound(current.runId, { allowCompleted: current.allowCompleted, reserveClosing,
+      request: { ...request, purpose: current.purpose || request.purpose } }) : undefined;
+    routingId = !current ? reserveRoutingModelRequest(request) : undefined;
     onDispatch?.();
-    const response = await fetch(input, init);
+    const raw = await fetch(input, init);
+    const response = release ? admittedResponse(raw, release, init.signal) : raw;
     if (routingId) {
       routingResponses.set(response, routingId);
       if (!response.ok) settleRoutingModelRequest(routingId, { error: `HTTP ${response.status}` });
@@ -45,6 +50,7 @@ export async function taskModelFetch(request: Pick<TaskUsage, "purpose" | "endpo
     }
     return response;
   } catch (error) {
+    release?.();
     if (routingId) settleRoutingModelRequest(routingId, { error: error instanceof Error ? error.name : "RequestError" });
     if (requestId) settleTaskUsage(requestId, { error: error instanceof Error ? error.name : "RequestError" });
     throw error;

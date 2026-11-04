@@ -1,13 +1,78 @@
 import { codingParentRun, codingTask } from "./codingOrchestrationState";
-import { getRun, listAttachments, listMessages } from "./db";
-import type { RunReceipt } from "./types";
+import { realpathSync } from "node:fs";
+import { db, getRun, listAttachments, listMessages } from "./db";
+import { taskContext } from "./taskCoordinator";
+import { splitHandle } from "./observations";
+import { readWorkspaceFile, resolveInside } from "./workspace";
+import { sourceReadCoverage } from "./sourceReadCoverage";
+import type { RunReceipt, TaskContract } from "./types";
+
+const LOCAL_SOURCE_TOOLS = new Set(["list_files", "read_file", "search_files", "view_image"]);
+const canonicalPath = (path: string) => { const value = realpathSync(path); return process.platform === "win32" ? value.toLowerCase() : value; };
+const jsonObject = (text: string): Record<string, unknown> => {
+  try { const value = JSON.parse(text); return value && typeof value === "object" && !Array.isArray(value) ? value : {}; }
+  catch { return {}; }
+};
+
+/** Classify the assigned evidence workflow, not the correctness of findings.
+ * Only a registered coding task's explicitly designated local-source consultant
+ * qualifies. Mixed/research evidence stays with Jev, even for the same bot.
+ * Exact full-source coverage, freshness and owner verification remain separate. */
+function finalCodeConsultation(runId: string): boolean {
+  const task = taskContext(runId), run = getRun(runId);
+  if (!task?.parentRunId || !task.contractVersion || !run) return false;
+  const parent = getRun(task.parentRunId), coding = codingTask(task.parentRunId);
+  if (!parent || coding?.taskId !== task.taskId || !db().prepare(
+    "SELECT 1 FROM delegated_runs WHERE run_id=? AND parent_run_id=?").get(runId, parent.id)) return false;
+  try {
+    if (canonicalPath(run.workspace) !== canonicalPath(parent.workspace)) return false;
+    const saved = db().prepare("SELECT payload FROM task_contracts WHERE task_id=? AND version=?")
+      .get(task.taskId, task.contractVersion) as { payload: string } | undefined;
+    const contract = saved ? JSON.parse(saved.payload) as TaskContract : null;
+    const botId = jsonObject(run.bot_snapshot ?? "").id;
+    const paths = contract?.finalReviews?.filter(review => review.botId === botId).flatMap(review => review.paths) ?? [];
+    if (!paths.length) return false;
+    const rows = listMessages(run.conversation_id).filter(row => row.run_id === runId);
+    const calls = new Map<string, { name: string; args: Record<string, unknown> } | null>();
+    for (const row of rows) if (row.role === "assistant" && row.tool_calls) {
+      const values = JSON.parse(row.tool_calls);
+      if (!Array.isArray(values)) return false;
+      for (const call of values) {
+        if (typeof call?.id !== "string" || typeof call.function?.name !== "string") return false;
+        const name = call.function.name;
+        if (!LOCAL_SOURCE_TOOLS.has(name) && !NO_EVIDENCE_TOOLS.has(name)) return false;
+        calls.set(call.id, calls.has(call.id) ? null : { name, args: jsonObject(call.function.arguments) });
+      }
+    }
+    const tools = rows.filter(row => row.role === "tool" && !NO_EVIDENCE_TOOLS.has(row.name));
+    if (tools.some(row => row.state !== "done" || !LOCAL_SOURCE_TOOLS.has(row.name))) return false;
+    return paths.some(path => {
+      const identity = canonicalPath(resolveInside(path, run.workspace));
+      const current = readWorkspaceFile(path, run.workspace);
+      const reads: Record<string, unknown>[] = [];
+      for (const row of tools) {
+        const call = calls.get(row.tool_call_id);
+        if (row.name !== "read_file" || call?.name !== row.name || typeof call.args.path !== "string") continue;
+        const value = jsonObject(splitHandle(row.content).content);
+        if (value.error || value.sha256 !== current.sha256 || typeof value.path !== "string") continue;
+        if (canonicalPath(resolveInside(call.args.path, run.workspace)) !== identity
+          || canonicalPath(resolveInside(value.path, run.workspace)) !== identity) continue;
+        reads.push(value);
+      }
+      // One actual source range establishes the workflow; it does not establish
+      // completed review. The unchanged finalReviewEvidence gate requires every
+      // current line, subsequent findings, and a completed consultation.
+      return sourceReadCoverage(reads, current.content).ranges.length > 0;
+    });
+  } catch { return false; } // Unavailable or malformed evidence never opts out.
+}
 
 /** Coding review belongs to the registered orchestrator and deterministic checks.
  * Names, prompt keywords and the selected bot alone never opt a run out of Jev. */
 export function codingReviewApplicability(runId?: string): RunReceipt["jevReview"] {
   if (!runId) return undefined;
   const parent = codingParentRun(runId);
-  if (!codingTask(runId) && !(parent && codingTask(parent))) return undefined;
+  if (!codingTask(runId) && !(parent && codingTask(parent)) && !finalCodeConsultation(runId)) return undefined;
   return { applicability: "not_applicable", reason: "coding_orchestration" };
 }
 

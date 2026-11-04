@@ -16,6 +16,24 @@ function installProbe(key, requestedChecks) {
   let epoch = 0;
   let nextId = 0;
   const select = Document.prototype.querySelectorAll, rect = Element.prototype.getBoundingClientRect;
+  const scroll = Element.prototype.scrollIntoView, hitTest = Document.prototype.elementFromPoint;
+  const focus = HTMLElement.prototype.focus, contains = Node.prototype.contains;
+  const clientWidth = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth").get;
+  const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight").get;
+  const exactText = requestedChecks.some(check => check.assertion === "text_equals") ? Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText").get : null;
+  const activeElement = requestedChecks.some(check => check.assertion === "focused") ? Object.getOwnPropertyDescriptor(Document.prototype, "activeElement").get : null;
+  const scrollWidth = requestedChecks.some(check => check.assertion === "no_horizontal_overflow") ? Object.getOwnPropertyDescriptor(Element.prototype, "scrollWidth").get : null;
+  // Capture native, brand-checked getters before page scripts can shadow an
+  // element's value or replace its prototype getter. DOM expandos are not proof.
+  const valueGetters = (requestedChecks.some(check => check.assertion === "value") ? [HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement] : [])
+    .map(type => Object.getOwnPropertyDescriptor(type.prototype, "value").get);
+  const formValue = element => {
+    for (const getter of valueGetters) {
+      try { return { nativeFormValue: true, value: getter.call(element).slice(0, 2000) }; }
+      catch { /* A native getter rejects an element of the wrong DOM type. */ }
+    }
+    return { nativeFormValue: false, value: null };
+  };
   const style = window.getComputedStyle.bind(window), now = performance.now.bind(performance);
   const getContext = HTMLCanvasElement.prototype.getContext;
   const visible = element => {
@@ -26,6 +44,19 @@ function installProbe(key, requestedChecks) {
       if (css.display === "none" || ["hidden", "collapse"].includes(css.visibility) || Number(css.opacity) === 0) return false;
     }
     return true;
+  };
+  const inView = element => {
+    const box = rect.call(element), width = clientWidth.call(document.documentElement), height = clientHeight.call(document.documentElement);
+    const fits = box.width > 0 && box.height > 0 && box.left >= 0 && box.top >= 0 && box.right <= width && box.bottom <= height;
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const dx = Math.min(1, box.width / 2), dy = Math.min(1, box.height / 2);
+    const points = [[x,y], [box.left+dx,y], [box.right-dx,y], [x,box.top+dy], [x,box.bottom-dy]];
+    const unobscured = fits && points.every(([px,py]) => {
+      const hit = hitTest.call(document, px, py);
+      return hit && (hit === element || contains.call(element, hit));
+    });
+    return { inViewport: fits, unobscured, sampledPoints: fits ? points.length : 0,
+      viewport: { width, height }, bounds: { left: box.left, top: box.top, right: box.right, bottom: box.bottom } };
   };
   function register(gl, canvas, kind) {
     if (!gl || contexts.has(gl)) return;
@@ -116,6 +147,16 @@ function installProbe(key, requestedChecks) {
       const matches = select.call(document, assertion.selector), observedAt = now();
       const elements = Array.from(matches).slice(0, 32).map(element => {
         const seen = visible(element), result = { tag: element.tagName.toLowerCase(), visible: seen };
+        if (assertion.assertion === "in_view") return { ...result, ...inView(element) };
+        if (assertion.assertion === "text_contains") return { ...result, text: (element.textContent ?? "").slice(0, 16000) };
+        if (assertion.assertion === "text_equals") {
+          const text = exactText.call(element);
+          return { ...result, text: text.slice(0, 16000), textTruncated: text.length > 16000 };
+        }
+        if (assertion.assertion === "focused") return { ...result, focused: activeElement.call(document) === element };
+        if (assertion.assertion === "no_horizontal_overflow") return { ...result, clientWidth: clientWidth.call(element), scrollWidth: scrollWidth.call(element),
+          pageClientWidth: clientWidth.call(document.documentElement), pageScrollWidth: scrollWidth.call(document.documentElement) };
+        if (assertion.assertion === "value") return { ...result, ...formValue(element) };
         if (assertion.assertion === "images_loaded") return { ...result, loaded: element instanceof HTMLImageElement && element.complete && element.naturalWidth > 0 && element.naturalHeight > 0,
           width: element instanceof HTMLImageElement ? element.naturalWidth : 0, height: element instanceof HTMLImageElement ? element.naturalHeight : 0 };
         if (assertion.assertion === "webgl_rendered") {
@@ -135,7 +176,40 @@ function installProbe(key, requestedChecks) {
     }
     return results;
   };
+  // Keep one action's identity and geometry, not coordinates from an earlier
+  // click. The caller samples again after 50 ms before dispatching any input.
+  let previousTarget = null;
   // The page can read observations, but cannot replace the observer or write its private draw records.
+  const target = (selector, prepare = false, fill = false, focusOnly = false) => {
+    const previous = prepare ? null : previousTarget;
+    previousTarget = null;
+    const found = select.call(document, selector);
+    if (found.length !== 1) return { error: "Action selector must match exactly one element" };
+    const element = found[0];
+    if (!visible(element) || element.closest('[inert], [aria-hidden="true"]') || element.disabled) return { error: "Action target is hidden, inert or disabled" };
+    if (prepare) scroll.call(element, { block: "center", inline: "center", behavior: "instant" });
+    const box = rect.call(element), x = Math.max(0, box.left) + (Math.min(innerWidth, box.right) - Math.max(0, box.left)) / 2,
+      y = Math.max(0, box.top) + (Math.min(innerHeight, box.bottom) - Math.max(0, box.top)) / 2;
+    const hit = hitTest.call(document, x, y);
+    if (!(x >= 0 && y >= 0 && x < innerWidth && y < innerHeight) || !hit || hit !== element && !element.contains(hit)) return { error: "Action target is outside the viewport or covered" };
+    previousTarget = { element, left: box.left, top: box.top, right: box.right, bottom: box.bottom };
+    if (!previous || previous.element !== element || ["left", "top", "right", "bottom"].some(edge => Math.abs(previous[edge] - box[edge]) > 0.25)) {
+      return { error: "Action target is still moving or changing; waiting for stable position" };
+    }
+    if (fill) {
+      if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) || element.readOnly
+        || element instanceof HTMLInputElement && !["text", "search", "email", "url", "tel", "password"].includes(element.type)) return { error: "fill requires an editable text input or textarea" };
+      focus.call(element);
+      element.select();
+    }
+    if (focusOnly) {
+      focus.call(element);
+      if (document.activeElement !== element) return { error: "focus target did not receive keyboard focus" };
+    }
+    return { x, y };
+  };
+  Object.defineProperty(inspect, "target", { value: target });
+  Object.freeze(inspect);
   Object.defineProperty(window, key, { value: inspect, writable: false, configurable: false });
 }
 
@@ -145,10 +219,26 @@ export function assessBrowserAssertions(assertions, before, after) {
     const first = before[index], last = after[index], minCount = assertion.minCount ?? 1;
     const problems = [];
     if (!last || last.error) problems.push(last?.error || "Browser observations unavailable");
-    if ((last?.matched ?? 0) < minCount) problems.push(`Expected at least ${minCount} matches, observed ${last?.matched ?? 0}`);
+    if (assertion.assertion !== "hidden" && (last?.matched ?? 0) < minCount) problems.push(`Expected at least ${minCount} matches, observed ${last?.matched ?? 0}`);
     if ((last?.matched ?? 0) > 32) problems.push("Selector matches more than the bounded 32 elements; narrow it");
     for (const [i, element] of (last?.elements ?? []).entries()) {
+      if (assertion.assertion === "hidden") { if (element.visible) problems.push(`Element ${i + 1} is still visible`); continue; }
       if (!element.visible) problems.push(`Element ${i + 1} has no visible layout`);
+      if (assertion.assertion === "in_view") {
+        if (element.inViewport !== true) problems.push(`Element ${i + 1} is clipped by the viewport`);
+        else if (element.unobscured !== true) problems.push(`Element ${i + 1} is covered at a sampled hit-test point`);
+      }
+      if (assertion.assertion === "text_contains" && !element.text?.includes(assertion.expected)) problems.push(`Element ${i + 1} lacks expected text`);
+      if (assertion.assertion === "text_equals" && (typeof element.text !== "string" || element.textTruncated
+        || element.text.replace(/\s+/g, " ").trim() !== assertion.expected.replace(/\s+/g, " ").trim())) problems.push(`Element ${i + 1} does not have the exact expected rendered text`);
+      if (assertion.assertion === "focused" && element.focused !== true) problems.push(`Element ${i + 1} does not have keyboard focus`);
+      if (assertion.assertion === "no_horizontal_overflow" && (!(element.clientWidth > 0) || !Number.isFinite(element.scrollWidth)
+        || element.scrollWidth > element.clientWidth + 1 || !(element.pageClientWidth > 0) || !Number.isFinite(element.pageScrollWidth)
+        || element.pageScrollWidth > element.pageClientWidth + 1)) problems.push(`Element ${i + 1} or the page has horizontal overflow or unavailable geometry`);
+      if (assertion.assertion === "value") {
+        if (!element.nativeFormValue) problems.push(`Element ${i + 1} is not a native input, textarea or select; value properties and attributes on other elements are not form values`);
+        else if (element.value !== assertion.expected) problems.push(`Element ${i + 1} has a different native form value`);
+      }
       if (assertion.assertion === "images_loaded" && !element.loaded) problems.push(`Element ${i + 1} is not a decoded image`);
       if (assertion.assertion === "webgl_rendered") {
         if (!element.context || element.draws < 1 || !element.drewPixels || !element.sample?.nonzero || element.sampleError) problems.push(`Element ${i + 1} has no observed WebGL draw that changed readable framebuffer pixels`);

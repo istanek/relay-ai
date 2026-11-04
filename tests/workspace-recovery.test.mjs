@@ -36,7 +36,10 @@ async function legacyRefusal(root, { running = false, ambiguous = false, errorTe
   const operation = operationsForRun(owner.entry.run.id)[0];
   // Reproduce only the persisted state the old application wrote for this real
   // refusal. No remote operation, model or process execution is fabricated.
-  db().prepare("UPDATE tool_operations SET state='outcome_unknown',detail=? WHERE id=?").run('Action interrupted or failed after intent was recorded. Its outcome needs review.', operation.id);
+  db().prepare("UPDATE tool_operations SET state='outcome_unknown',local_settled=0,lifecycle_version=0,detail=? WHERE id=?").run('Action interrupted or failed after intent was recorded. Its outcome needs review.', operation.id);
+  // Legacy versions kept the run-wide writer after this refusal. Current code
+  // releases settled operations immediately, so reproduce that old owner too.
+  db().prepare("INSERT OR REPLACE INTO workspace_write_owners(scope,run_id,acquired) SELECT scope,run_id,started FROM tool_operations WHERE id=?").run(operation.id);
   addMessage(owner.ctx.conversationId, 'tool', JSON.stringify({ error: errorText, cancelled: false }), { runId: owner.entry.run.id, name: 'verify_task', state: 'error', detail: errorText });
   if (ambiguous) addMessage(owner.ctx.conversationId, 'tool', JSON.stringify({ error: 'Different verification result' }), { runId: owner.entry.run.id, name: 'verify_task', state: 'error', detail: 'Different verification result' });
   if (!running) finish(owner.entry);
@@ -137,9 +140,19 @@ for (const variant of ['running', 'ambiguous', 'different error']) test(`legacy 
   assert.equal(operationsForRun(owner.entry.run.id)[0].state, 'outcome_unknown');
 });
 
+test('legacy prose migration cannot override a new unsettled operation record', async () => {
+  const root = setup(), owner = await legacyRefusal(root);
+  db().prepare('UPDATE tool_operations SET lifecycle_version=1 WHERE run_id=?').run(owner.entry.run.id);
+  const next = run(root);
+  assert.throws(() => acquireWorkspaceWriter(next.entry.run.id, root), /Workspace busy/);
+  assert.equal(operationsForRun(owner.entry.run.id)[0].state, 'outcome_unknown');
+  assert.equal(operationsForRun(owner.entry.run.id)[0].local_settled, 0);
+});
+
 test('blocked chat can inspect the holding chat without changing a real unknown outcome', async () => {
   const root = setup(), owner = run(root, 'Earlier task requiring review');
   await assert.rejects(runToolOperation('mcp_call', { tool: 'uncertain' }, owner.entry.run.id, root, async () => { throw new Error('Connection ended after dispatch'); }), /Connection ended/);
+  db().prepare('UPDATE tool_operations SET lifecycle_version=0 WHERE run_id=?').run(owner.entry.run.id); // Legacy acknowledgement fixture.
   finish(owner.entry, 'failed');
   const next = run(root, 'Blocked task');
   assert.equal(operationsForRun(next.entry.run.id).length, 0);

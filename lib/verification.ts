@@ -1,10 +1,12 @@
 import { statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import { getAgentState, listMessages, saveVerification } from "./db";
 import { splitHandle } from "./observations";
 import { readWorkspaceFile, resolveInside, runWorkspaceCommand } from "./workspace";
 import { excerpt } from "./limits";
 import type { CheckResult, Emit, Verification } from "./types";
-import { artifactPaths, artifactManifest, contractDigest, independentArtifactChecks, retainVerificationEvidence, hasVerifiableArtifacts } from "./artifactVerification";
+import { artifactPaths, artifactManifest, contractDigest, independentArtifactChecks, retainVerificationEvidence, hasVerifiableArtifacts, taskAcceptanceCoverage, projectCoverageResults } from "./artifactVerification";
 import { assertProjectCheckInputs, planProjectChecks, runProjectChecks } from "./projectChecks";
 import { acceptanceCommandSyntax } from "./acceptanceCommandSyntax";
 import { sourcePageIssue } from "./sourcePageQuality";
@@ -18,6 +20,7 @@ import { artifactScopeAcknowledged, unresolvedArtifactScope } from "./artifactRe
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { browserAssertion, htmlVerifier, validateBrowserChecks, type HtmlRuntimeResult } from "./browserAcceptance";
 import { assertReviewRecoveryVerification } from "./reviewRecoveryScope";
+import { requiresContractCoverage } from "./contractCoverage";
 
 /** Freeze discovery before the approval dialog; execution never substitutes a newly discovered command. */
 export function prepareVerificationPlan(conversationId: string, root: string, runId?: string) {
@@ -31,11 +34,29 @@ export function prepareVerificationPlan(conversationId: string, root: string, ru
 }
 export type VerificationPlan = ReturnType<typeof prepareVerificationPlan>;
 
-/** Freshness hashes and process bookkeeping stay in the persisted receipt, not the model's context.
- * Keep every check, actual command, nonempty output and error so the agent can repair failures. */
+/** Raw input manifests and process bookkeeping stay in the persisted receipt;
+ * a bounded derived version identifies the inputs. Keep every check, actual
+ * command, nonempty output and error so the agent can repair failures. */
 export function verificationForModel(verification: Verification) {
+  // This identity is derived from the verifier's existing input receipt, never
+  // supplied by the model. Equivalent manifest ordering/path spelling is inert.
+  const versions = (files: NonNullable<Verification["artifacts"]>) => files.map(file => {
+    const path = posix.normalize(file.path.replaceAll("\\", "/"));
+    return { path: process.platform === "win32" ? path.toLowerCase() : path, sha256: file.sha256, bytes: file.bytes,
+      ...("missing" in file && file.missing === true ? { missing: true } : {}) };
+  }).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  const evidenceVersion = verification.contractHash && verification.artifacts
+    ? createHash("sha256").update(JSON.stringify({ contract: verification.contractHash, artifacts: versions(verification.artifacts),
+      projectInputs: versions(verification.projectChecks?.configFiles ?? []) })).digest("hex") : undefined;
   return {
     passed: verification.passed,
+    ...(!verification.passed && !verification.cancelled && verification.results.some(r => !r.passed && r.check.kind === "browser" && r.check.assertion) ? {
+      selfTestCorrection: 'Fix implementation defects. If the browser self-test is wrong, owner must verify_task then set_task_contract operation="correct_check", correctionReason, finalReviews:[], and ONE exact saved requirement with ONE corrected check (same description). Only an exact text/value selector and expectation, or appended missing setup, may change. Independent final reviewer for this file is required. Workers return this finding to owner; do not repeat unchanged checks or alter correct code to satisfy a bad test.',
+    } : {}),
+    ...(evidenceVersion ? { evidenceVersion } : {}),
+    ...(verification.cancelled ? { cancelled: true } : {}),
+    checksPassed: verification.checksPassed ?? verification.results.every(result => result.passed),
+    ...(verification.acceptanceCoverage ? { acceptanceCoverage: verification.acceptanceCoverage } : {}),
     results: verification.results.map(result => {
       if (!result.evidence || typeof result.evidence !== "object" || Array.isArray(result.evidence)) return result;
       const evidence = Object.fromEntries(Object.entries(result.evidence).filter(([key, value]) => {
@@ -59,7 +80,8 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
     signal?.throwIfAborted();
     assertReviewRecoveryVerification(plan);
     validateBrowserChecks(contract?.checks ?? []);
-    if (!contract?.checks.length && !hasVerifiableArtifacts(conversationId, runId) && !artifactScopeAcknowledged(runId)) throw new Error(NO_ACCEPTANCE_CHECKS);
+    if (!contract?.checks.length && !requiresContractCoverage(contract, false)
+      && !hasVerifiableArtifacts(conversationId, runId) && !artifactScopeAcknowledged(runId)) throw new Error(NO_ACCEPTANCE_CHECKS);
     assertProjectCheckInputs(plan.projectChecks, root);
     if (plan.contractHash !== contractDigest(conversationId)) throw new Error("Acceptance criteria changed after verification was prepared. Prepare a new verification.");
     if (JSON.stringify(plan.versions) !== JSON.stringify(htmlVersionEvidence(conversationId, root, runId))) throw new Error("The HTML version changed after verification was prepared. Prepare a new verification.");
@@ -73,14 +95,35 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
     evidence: { outputScopeUnspecified: true } });
   for (const detail of plan.versions.issues) results.push({ check: { kind: "file_exists", target: ".", description: "HTML version creation evidence" }, passed: false, detail, evidence: { htmlVersionReviewRequired: true } });
   const paths = plan.paths, contractHash = plan.contractHash;
+  // At check boundaries all awaited adapters have returned. Preserve their
+  // actual cancellation/termination evidence instead of turning a settled
+  // command into an unknown action by throwing the run's AbortError here.
+  // In-flight exceptions still propagate; they have no returned settlement.
+  const stopped = (): Verification => {
+    const verification: Verification = { passed: false, checksPassed: false, cancelled: true, checkedAt: Date.now(), contractHash, artifacts: [],
+      results: [...results, { check: { kind: "file_exists", target: ".", description: "Verification interrupted" }, passed: false,
+        detail: "Stopped before verification finished. Remaining checks were not run; no completion or artifact freshness is claimed.", evidence: { cancelled: true, notRun: true } }] };
+    saveVerification(conversationId, verification);
+    return verification;
+  };
   const browserResults = new Map<string, HtmlRuntimeResult>();
+  let unsettledCommand = false;
+  const notRun = (check: CheckResult["check"]): CheckResult => ({ check, passed: false,
+    detail: "Not run: a previous command's local termination was not confirmed. Its process identity and write reservation must be retained.",
+    evidence: { notRun: true, localTerminationUnconfirmed: true } });
   let initialArtifacts: string;
   try { initialArtifacts = JSON.stringify(artifactManifest(paths, root)); }
   catch { initialArtifacts = "missing-or-unreadable"; }
   for (const [index, check] of (contract?.checks ?? []).entries()) {
-    signal?.throwIfAborted();
+    if (signal?.aborted) return stopped();
     const id = `acceptance-${index}`;
+    if (unsettledCommand) {
+      const result = notRun(check); results.push(result);
+      emit?.({ type: "stage", id, label: check.description, detail: result.detail, icon: "chart", state: "error" });
+      continue;
+    }
     emit?.({ type: "stage", id, label: check.description, icon: "chart", state: "active" });
+    if (signal?.aborted) return stopped();
     let passed = false, detail = "";
     let evidence: unknown;
     try {
@@ -98,6 +141,7 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
           if (check.expected) passed &&= outcome.stdout.includes(check.expected);
           evidence = { ...outcome, stdout: excerpt(outcome.stdout, 6000), stderr: excerpt(outcome.stderr, 6000) };
           detail = outcome.terminationError || `Exit ${outcome.exitCode}${outcome.timedOut ? "; timed out" : ""}${outcome.cancelled ? "; stopped" : ""}`;
+          unsettledCommand = Boolean(outcome.terminationError);
         }
       } else if (check.kind === "file_exists") {
         const actualTarget = htmlVerificationTarget(check.target, root, plan.versions);
@@ -114,20 +158,23 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
         const actualTarget = uniqueArtifactPaths([htmlVerificationTarget(check.target, root, plan.versions)], root)[0];
         const verifier = htmlVerifier();
         if (!verifier) throw new Error("Browser acceptance checks require the desktop browser verifier; syntax checks cannot prove this behavior.");
-        const related = (contract?.checks ?? []).filter(candidate => candidate.kind === "browser"
+        const scenario = JSON.stringify(check.steps ?? []);
+        const cacheKey = check.steps?.length ? `${actualTarget}\n${scenario}` : actualTarget;
+        const related = (contract?.checks ?? []).filter(candidate => candidate.kind === "browser" && JSON.stringify(candidate.steps ?? []) === scenario
           && uniqueArtifactPaths([htmlVerificationTarget(candidate.target, root, plan.versions)], root)[0] === actualTarget);
-        let runtime = browserResults.get(actualTarget);
+        let runtime = browserResults.get(cacheKey);
         if (!runtime) {
-          runtime = await verifier({ file: resolveInside(actualTarget, root), root, assertions: related.map(browserAssertion) }, signal);
-          browserResults.set(actualTarget, runtime);
+          runtime = await verifier({ file: resolveInside(actualTarget, root), root, assertions: related.map(browserAssertion), ...(check.steps?.length ? { steps: check.steps } : {}) }, signal);
+          browserResults.set(cacheKey, runtime);
         }
         const observed = runtime.assertions?.[related.indexOf(check)];
-        passed = runtime.pagePassed === true && observed?.passed === true;
+        passed = !runtime.cancelled && runtime.pagePassed === true && observed?.passed === true && (!check.steps?.length || runtime.completedSteps === check.steps.length);
         detail = observed?.detail ?? "The browser did not return evidence for this assertion.";
         if (!passed && runtime.errors.length) detail += `; ${runtime.errors.join("; ").slice(0, 1000)}`;
-        if (!passed) detail += "; Checked a fresh page with empty storage and no setup clicks. Earlier interactive browser actions are not reused.";
+        if (!passed) detail += check.steps?.length ? `; Completed ${runtime.completedSteps ?? 0}/${check.steps.length} declared setup steps in an isolated page.` : "; Checked a fresh page with empty storage and no setup clicks. Earlier interactive browser actions are not reused.";
         evidence = { path: actualTarget, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), assertion: observed ?? null,
-          execution: { mode: "fresh_page", setupActions: 0, interactiveSessionReused: false },
+          ...(runtime.cancelled ? { cancelled: true, terminationProof: runtime.terminationProof } : {}),
+          execution: { mode: check.steps?.length ? "isolated_scenario" : "fresh_page", setupActions: runtime.completedSteps ?? 0, interactiveSessionReused: false },
           runtimeErrors: runtime.errors, blockedRequests: runtime.blockedRequests ?? 0, externalRequests: runtime.externalRequests ?? [] };
       } else {
         const pages = listMessages(conversationId).filter(row => row.role === "tool" && row.name === "fetch_page" && row.state === "done").map(row => {
@@ -144,21 +191,35 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
     results.push({ check, passed, detail, evidence });
     emit?.({ type: "stage", id, label: check.description, detail, icon: "chart", state: passed ? "done" : "error" });
   }
-  signal?.throwIfAborted();
+  if (signal?.aborted) return stopped();
   // Generated syntax checks target the actual paths above. Arbitrary project
   // scripts have no such binding and cannot certify a renamed deliverable.
   const redirected = plan.versions.bindings.length > 0 || plan.versions.issues.length > 0;
-  const project = await runProjectChecks(redirected ? { ...plan.projectChecks, checks: plan.projectChecks.checks.filter(item => item.kind === "syntax") } : plan.projectChecks, root, signal, emit);
+  const projectPlan = redirected ? { ...plan.projectChecks, checks: plan.projectChecks.checks.filter(item => item.kind === "syntax") } : plan.projectChecks;
+  // One verify_task owns one process identity. Never replace an unresolved
+  // command's identity with a later checker, even if that later checker exits.
+  const project = unsettledCommand ? { results: [] as CheckResult[], notes: [...projectPlan.notes] }
+    : await runProjectChecks(projectPlan, root, signal, emit);
+  unsettledCommand ||= project.results.some(result => Boolean((result.evidence as { terminationError?: string } | undefined)?.terminationError));
+  if (unsettledCommand) {
+    for (const item of projectPlan.checks) if (!project.results.some(result => result.check === item.check)) project.results.push(notRun(item.check));
+    project.notes.push("Remaining checks were not run because local command termination is unconfirmed. No passing completion or artifact freshness is claimed.");
+  }
   if (!contract?.checks.length && !paths.length && artifactScopeAcknowledged(runId)) project.notes.push("No file deliverables were declared. No acceptance or artifact checks ran; this records output scope only, not verification of semantic requirements.");
   results.push(...project.results);
-  try { assertProjectCheckInputs(plan.projectChecks, root); }
+  if (signal?.aborted) return stopped();
+  try { if (!unsettledCommand) assertProjectCheckInputs(plan.projectChecks, root); }
   catch (error) { results.push({ check: { kind: "file_exists", target: ".", description: "Stable source and project configuration" }, passed: false,
     detail: String(error), evidence: { sourceChangedDuringChecks: true } }); }
   if (redirected) for (const item of plan.projectChecks.checks.filter(item => item.kind === "project")) results.push({ check: item.check, passed: false, detail: HTML_VERSION_COMMAND_BLOCKER, evidence: { htmlVersionReviewRequired: true, versions: plan.versions.bindings } });
   let artifacts: Verification["artifacts"] = [];
-  try {
+  if (unsettledCommand) {
+    for (const path of paths) results.push(notRun({ kind: "file_exists", target: path, description: `Independent artifact check: ${path}` }));
+    results.push(notRun({ kind: "file_exists", target: ".", description: "Stable artifact evidence" }));
+  } else try {
     const before = artifactManifest(paths, root);
     results.push(...await independentArtifactChecks(paths, root, signal, browserResults));
+    if (signal?.aborted) return stopped();
     artifacts = artifactManifest(paths, root);
     if (initialArtifacts !== JSON.stringify(artifacts) || JSON.stringify(before) !== JSON.stringify(artifacts) || contractHash !== contractDigest(conversationId)
       || JSON.stringify(plan.versions) !== JSON.stringify(htmlVersionEvidence(conversationId, root, runId))) throw new Error("Artifacts, version targets or criteria changed during verification. Verify the current version again.");
@@ -166,10 +227,13 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
     signal?.throwIfAborted();
     results.push({ check: { kind: "file_exists", target: ".", description: "Stable artifact evidence" }, passed: false, detail: String(error), evidence: {} });
   }
-  const verification: Verification = { passed: results.every(result => result.passed), results, checkedAt: Date.now(), contractHash, artifacts,
+  if (signal?.aborted) return stopped();
+  const checksPassed = results.every(result => result.passed), acceptanceCoverage = taskAcceptanceCoverage(conversationId, results, runId, projectCoverageResults(project.results, projectPlan));
+  const verification: Verification = { passed: checksPassed && (!acceptanceCoverage || acceptanceCoverage.complete), checksPassed,
+    ...(acceptanceCoverage ? { acceptanceCoverage } : {}), results, checkedAt: Date.now(), contractHash, artifacts,
     ...(plan.projectChecks.inputs.length || project.notes.length ? { projectChecks: { notes: project.notes, configFiles: plan.projectChecks.inputs } } : {}) };
   try { retainVerificationEvidence(conversationId, root, verification); }
-  catch (error) { verification.passed = false; verification.results.push({ check: { kind: "file_exists", target: ".", description: "Retain evidence" }, passed: false, detail: String(error), evidence: {} }); }
+  catch (error) { verification.passed = false; verification.checksPassed = false; verification.results.push({ check: { kind: "file_exists", target: ".", description: "Retain evidence" }, passed: false, detail: String(error), evidence: {} }); }
   saveVerification(conversationId, verification);
   return verification;
 }

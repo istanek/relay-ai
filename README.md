@@ -15,14 +15,18 @@ be produced on a Mac or a macOS CI runner.
 What the app can do, for someone who is going to use it:
 [the feature guide](docs/FEATURES.md).
 
-Version **2.4.0**: [release notes](docs/RELEASE-2.4.0.md).
+Test candidate **2.5.0-rc.1**: [release notes](docs/RELEASE-2.5.0-rc.1.md)
+and [focused tester guide](docs/TESTING-2.5.0-rc.1.md).
 Download Windows **ARM64** or **x64 (Intel/AMD)** installers, checksums and payload
 manifests from the
-[GitLab release](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.4.0).
-macOS **Apple Silicon (arm64)** and **Intel (x64)** packages have their own
-[GitHub macOS release](https://github.com/istanek/relay-ai/releases/tag/v2.4.0-macos).
-Both distributions use the same source revision and README, including the macOS
-fixes from 2.3.0 and all subsequent fixes described below.
+[GitLab candidate](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.5.0-rc.1)
+or [GitHub candidate](https://github.com/istanek/relay-ai/releases/tag/v2.5.0-rc.1).
+This candidate targets Windows. ARM64 packages are cross-built and checked for
+their target architecture; native Windows ARM64 validation remains outstanding.
+The previous macOS **2.4.0** packages remain available in the separate
+[macOS release](https://github.com/istanek/relay-ai/releases/tag/v2.4.0-macos);
+they do not contain these new changes. The current source retains macOS support
+but a new macOS package requires its own native build and validation.
 Close Relay AI before upgrading, then use the installer for your computer's
 architecture and keep the existing installation folder. Your profile, bots,
 settings, chats and workspace files are retained. The installers are unsigned.

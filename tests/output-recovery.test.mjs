@@ -279,15 +279,15 @@ test("a long answer cut off mid-text continues where it stopped, with the partia
   assert.match(listMessages(conversation.id).find(row => row.name === "recover_output").detail, /The answer was cut off at the 4,096-token response limit/);
 });
 
-test("two cutoffs in one long task both recover when work happened between them; a third is refused", async () => {
+test("a later progress episode gets its own output recovery; repeated unchanged results do not renew it", async () => {
   const { root, provider } = await setup((body, response, count) => {
-    if (count === 1 || count === 3 || count === 5) return reply(response, { thinking: "Too much planning.", finish: "length" });
+    if (count === 1 || count === 3 || count === 5 || count === 7) return reply(response, { thinking: "Too much planning.", finish: "length" });
     reply(response, { calls: [{ name: "list_files", args: {} }] });
   });
   const conversation = fixtureConversation();
   const outcome = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
   assert.equal(outcome.status, "budget_exhausted");
   assert.match(outcome.reason, /2 automatic recoveries were already attempted/);
-  assert.equal(listMessages(conversation.id).filter(row => row.name === "recover_output").length, 2);
-  assert.equal(provider.requests.length, 5);
+  assert.equal(listMessages(conversation.id).filter(row => row.name === "recover_output").length, 3);
+  assert.equal(provider.requests.length, 7);
 });

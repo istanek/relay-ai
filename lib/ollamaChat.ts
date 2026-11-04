@@ -8,6 +8,7 @@ import { isTaskBudgetError } from "./taskCoordinator";
 import { InterruptedModelStreamError } from "./interruptedStream";
 import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readOllamaDone, type TurnTelemetry } from "./turnTelemetry";
 import { cancelOnAbort } from "./sse";
+import { providerRetry, waitForProviderRetry } from "./providerRetry";
 
 /** Native Ollama supports num_ctx; its OpenAI compatibility endpoint does not. */
 export async function streamOllama(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
@@ -32,19 +33,20 @@ async function streamNative(messages: Message[], cfg: TurnConfig, options: Strea
   for (let attempt = 0; attempt < 3; attempt++) {
     options.signal?.throwIfAborted();
     try {
-      markDispatch(telemetry);
       response = await taskModelFetch({ purpose: "chat", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl.replace(/\/v1$/, "")}/api/chat`, {
         method: "POST", redirect: "error", signal: options.signal,
         headers: { "content-type": "application/json", ...(cfg.endpoint.apiKey && cfg.endpoint.apiKey !== "not-needed" ? { authorization: `Bearer ${cfg.endpoint.apiKey}` } : {}) },
         body: JSON.stringify({ model: cfg.model, messages: history, stream: true,
           options: { num_ctx: cfg.ollamaContext, num_predict: cfg.maxTokens, temperature: cfg.temperature },
           ...(reasoning?.kind === "think" ? { think: reasoning.value } : {}), ...(options.useTools !== false && options.tools?.length ? { tools: options.tools } : {}) }),
-      });
+      }, () => markDispatch(telemetry));
     } catch (error) { if (isTaskBudgetError(error) || attempt === 2 || options.signal?.aborted) throw error; await wait(300 * (attempt + 1), options.signal); continue; }
     if (response.ok) { markHeaders(telemetry); break; }
-    const error = (await response.text()).slice(0, 500);
-    if (![429, 502, 503, 504].includes(response.status) || attempt === 2) throw new Error(`Model endpoint returned ${response.status}. ${error}`);
-    await wait(300 * (attempt + 1), options.signal);
+    const text = await response.text(), error = text.slice(0, 500);
+    const retry = [429, 502, 503, 504].includes(response.status) && attempt < 2
+      ? providerRetry(response.status, attempt + 1, response.headers.get("retry-after"), text) : undefined;
+    if (!retry) throw new Error(`Model endpoint returned ${response.status}. ${error}`);
+    await waitForProviderRetry(retry, cfg.endpoint.id, cfg.model, options.signal, options.onRetryWait);
   }
   if (!response?.ok || !response.body) throw new Error("Ollama returned no stream.");
   const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "", telemetry };
@@ -71,7 +73,9 @@ async function streamNative(messages: Message[], cfg: TurnConfig, options: Strea
   try {
     for (;;) {
       options.signal?.throwIfAborted();
-      const part = await reader.read();
+      let part: ReadableStreamReadResult<Uint8Array>;
+      try { part = await reader.read(); }
+      catch { options.signal?.throwIfAborted(); throw new InterruptedModelStreamError(result); }
       buffer += part.done ? decoder.decode() : decoder.decode(part.value, { stream: true });
       let newline;
       while ((newline = buffer.indexOf("\n")) >= 0) { accept(buffer.slice(0, newline)); buffer = buffer.slice(newline + 1); }

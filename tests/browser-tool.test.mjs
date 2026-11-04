@@ -16,7 +16,7 @@ import { DESKTOP_ONLY, browserTimings, closeBrowserSession } from "../lib/browse
 import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
 import { PACK_THRESHOLD_BYTES } from "../lib/observations.ts";
 import { RunProgress } from "../lib/runProgress.ts";
-import { dispatchToolCall, isRepeatedActionLoop } from "../lib/runLoopDispatch.ts";
+import { dispatchToolCall } from "../lib/runLoopDispatch.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
 import { buildReceipt } from "../lib/receipts.ts";
@@ -437,7 +437,7 @@ test("screenshots are workspace files named by content, shown in the side panel,
   assert.equal(listMessages(conversation.id).length, 0, "executeTool alone stores nothing");
 });
 
-test("the progress guard: identical snapshots are no new evidence whatever their timing, a changed page is, and three identical batches loop", async () => {
+test("the progress guard: identical snapshots are no new evidence whatever their timing, a changed page is, and no-op actions use the same measured policy", async () => {
   const pages = formPages();
   const { root, conversation, entry } = setup({ pages });
   writeFileSync(join(root, "form.html"), "<p>form</p>");
@@ -453,10 +453,11 @@ test("the progress guard: identical snapshots are no new evidence whatever their
   await dispatch({ action: "open", url: "form.html" });
   const rows = () => listMessages(conversation.id).filter(row => row.role === "tool");
   assert.equal(rows()[0].state, "done"); assert.ok(!rows()[0].content.includes("obs_"), "never archived");
-  for (let index = 0; index < 7; index++) { await dispatch({ action: "snapshot" }); assert.equal(verdict.stagnating, false, `snapshot ${index + 1}`); }
+  for (let index = 0; index < 6; index++) { await dispatch({ action: "snapshot" }); verdict.stagnating = ctx.progress.shouldStop(); ctx.progress.correctionDelivered(); assert.equal(verdict.stagnating, false, `snapshot ${index + 1}`); }
   const timings = new Set(rows().slice(1).map(row => JSON.parse(row.content).ms));
   assert.ok(timings.size > 1, "the snapshots differed in timing");
   await dispatch({ action: "snapshot" });
+  verdict.stagnating = ctx.progress.shouldStop();
   assert.equal(verdict.stagnating, true, "the seventh repeat of the same snapshot stops the inspection loop");
   assert.ok(events.some(event => event.label === "Changing approach after repeated inspection"));
   const fresh = new RunProgress();
@@ -466,8 +467,6 @@ test("the progress guard: identical snapshots are no new evidence whatever their
   await dispatch({ action: "click", ref: "e2" });
   // One stall before the click; if the click had been no new evidence, a repeated snapshot now would be the third.
   assert.equal(ctx.progress.observe("browser", { action: "snapshot" }, JSON.parse(rows()[2].content), "done").stalled, 1, "a changed page counted as new evidence");
-  const repeat = { repeated: 0, previousActions: "" }, batch = [{ id: "x", type: "function", function: { name: "browser", arguments: json({ action: "snapshot" }) } }];
-  assert.deepEqual([isRepeatedActionLoop(repeat, batch), isRepeatedActionLoop(repeat, batch), isRepeatedActionLoop(repeat, batch)], [false, false, true]);
   const stage = events.findLast(event => event.type === "stage" && event.state === "done");
   assert.equal(stage.label, "Using the browser"); assert.equal(stage.icon, "globe");
 });
@@ -521,7 +520,9 @@ test("Send now ends a browser action but keeps a page that answers; Stop closes 
   stopRun(entry.run.id);
   await assert.rejects(stopping, { name: "AbortError" });
   assert.deepEqual(browser.aborts.at(-1), { action: "wait", keepSession: false });
-  assert.equal((await executeTool("browser", { action: "snapshot" }, { ...context, signal: undefined })).result.error, "The browser session was closed (stopped); open the page again.");
+  const callsAfterStop = browser.calls.length;
+  await assert.rejects(executeTool("browser", { action: "snapshot" }, { ...context, signal: undefined }), { name: "AbortError" });
+  assert.equal(browser.calls.length, callsAfterStop, "Omitting the signal cannot bypass persisted Stop or call the closed browser");
 });
 
 test("the run receipt lists a browser screenshot among the file changes, once per picture", async () => {

@@ -4,6 +4,7 @@ import { mcpServers, publicMcpServers, saveMcpServer, listMcpTools, mcpRequireme
 import { mcpRuntimeKind } from "./mcpRuntime";
 import { developmentPlan } from "./developmentRuntime";
 import { credentialFragments } from "./secretValues";
+import { assertOperationMayCommit, operationEffects, settledOperationFailure } from "./operationEffects";
 
 const field = (value: unknown, name: string, max: number) => { if (typeof value !== "string" || !value.trim() || value.length > max || /[\0\r\n]/.test(value)) throw new Error(`Invalid ${name}.`); return value.trim(); };
 function publicUrl(value: unknown, name: string) {
@@ -47,13 +48,14 @@ export function mcpSetupCatalog() {
   return publicMcpServers().map(server => ({ id: server.id, name: server.name, transport: server.transport, status: server.status, missing: server.missing, oauth: server.oauth, tools: server.tools, sourceUrl: server.sourceUrl }));
 }
 export async function registerMcpFromAgent(input: Record<string, unknown>, workspace: string, signal?: AbortSignal) {
+  try {
   const { server } = mcpSetupPlan(input, workspace);
   signal?.throwIfAborted();
   const previous = mcpServers().find(item => item.id === server.id);
   if (previous) {
     // Retry after an interrupted setup is idempotent. Credentials and user edits stay intact.
     if (["name", "transport", "url", "command", "cwd", "sourceUrl", "authentication"].some(key => String(previous[key as keyof McpServerConfig] || "") !== String(server[key as keyof McpServerConfig] || "")) || JSON.stringify(previous.args) !== JSON.stringify(server.args) || JSON.stringify(previous.requiredEnv || []) !== JSON.stringify(server.requiredEnv || [])) throw new Error("That server ID already has a different configuration. It was preserved; use another ID or edit it in Settings.");
-  } else await saveMcpServer(server, true);
+  } else { assertOperationMayCommit(signal); await saveMcpServer(server, true); }
   signal?.throwIfAborted();
   const current = mcpServers().find(item => item.id === server.id)!, requirements = mcpRequirements(current);
   if (requirements.missing.length || requirements.oauth) return { configured: true, connected: false, server: mcpSetupCatalog().find(item => item.id === server.id),
@@ -63,7 +65,9 @@ export async function registerMcpFromAgent(input: Record<string, unknown>, works
     return { configured: true, connected: true, server: mcpSetupCatalog().find(item => item.id === server.id), tools: tools.map(tool => ({ name: tool.name, description: tool.description })),
       next: "The server is available in Settings → Accounts and MCP → MCP servers and can be used in this chat. Discover exact schemas with mcp_list_tools; use mcp_call only within the user's task." };
   } catch (error) {
+    if (operationEffects(error)?.localExecutionSettled === false) throw error;
     signal?.throwIfAborted();
     return { configured: true, connected: false, server: mcpSetupCatalog().find(item => item.id === server.id), error: (error as Error).message, next: "Configuration was saved, but connection failed. Diagnose the concrete error; do not report the server as ready. Retry the same configuration or use Settings → Accounts and MCP → MCP servers." };
   }
+  } catch (error) { throw operationEffects(error) ? error : settledOperationFailure(error); }
 }

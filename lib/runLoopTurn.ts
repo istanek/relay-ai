@@ -10,7 +10,7 @@ import type { OutputBudget, RecoveryCounters, RunContext, RunLedger, Speaker } f
 
 /**
  * Request-side guards of the agent loop: the provider's context rejection and
- * the two once-only automatic recoveries (an interrupted stream, a
+ * the bounded per-progress-episode recoveries (an interrupted stream, a
  * reasoning-only output cutoff). Predicates are pure; the record* functions
  * perform the writes, log lines and events in the order the loop always used,
  * and the loop keeps its own `continue`. Live reads (time left, shared rounds)
@@ -34,7 +34,7 @@ export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: Ru
   updateMessage(round.storedId, round.content, round.reasoning, "", "rejected", "Replaced: the provider interrupted this response.");
   ctx.emit({ type: "replace_reply", text: round.earlierProse, rejectedMessageId: round.storedId, reason: "Replaced: the provider interrupted this response." });
   if (ctx.runId) endCodeProgress(ctx.runId, ctx.emit);
-  const detail = "The provider interrupted the response. Its incomplete text and tool calls were discarded. Continuing once from the last completed action; earlier actions will not be replayed.";
+  const detail = `${error.causeKind === "idle" ? "The model connection stopped producing output." : "The provider interrupted the response."} Its incomplete text and tool calls were discarded. Continuing once from the last completed action; earlier actions will not be replayed.`;
   const id = `stream_recovery_${round.storedId}`;
   addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, botSnapshot: JSON.stringify(botIdentity(speaker.bot)), toolCalls: JSON.stringify([{ id, type: "function", function: { name: "recover_stream", arguments: "{}" } }]) });
   addMessage(ctx.conversationId, "tool", JSON.stringify({ interrupted: true, incompleteCallsExecuted: false, instruction: "Continue the original task. Use completed tool results already in history. Generate any unfinished tool call again in full; no action from the interrupted response was executed." }), { runId: ctx.runId, botSnapshot: JSON.stringify(botIdentity(speaker.bot)), name: "recover_stream", toolCallId: id, detail });
@@ -47,7 +47,7 @@ export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: Ru
  * answer (continued from where it stopped) or a cut-off tool call (never
  * executed; rebuilt in smaller steps). Until 2026-09-24 only the reasoning case
  * recovered, so a model writing a large file ended the whole run after one
- * request. Bounded: at most twice per run, and never twice in a row, because a
+ * request. Bounded: at most twice per progress episode, and never twice in a row, because a
  * second consecutive cutoff means the smaller-steps request did not help.
  */
 export const OUTPUT_RECOVERY_LIMIT = 2;

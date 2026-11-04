@@ -4,6 +4,7 @@ import { db, getConversation, getConversationDelegation, listMessages } from "./
 import { judgeSpecialist } from "./typesafe";
 import { assertGoogleConversationAccess, inheritGoogleSources } from "./googleWorkspacePolicy";
 import type { AgentRun } from "./types";
+import { explicitCodingAction } from "./codingRequest";
 
 type Specialty = "images" | "code" | "research" | "review" | "science" | "writing";
 export type BotSuggestion = { bot: BotIdentity; reason: string };
@@ -36,8 +37,7 @@ function taskSpecialties(message: string, hasImages: boolean): Specialty[] {
   const found: Specialty[] = [];
   if (/\b(draw|paint|illustrate|nakresli|namaluj|ilustruj)\b/.test(text)
     || /\b(create|generate|make|design|vytvor|vygeneruj|navrhni|udelej)\b[^.!?\n]{0,65}\b(image|picture|illustration|logo|poster|artwork|obraz\w*|fotk\w*|ilustr\w*|plakat\w*)\b/.test(text)) found.push("images");
-  if (/\b(debug|implement|refactor|naprogramuj|implementuj|refaktoruj)\b/.test(text)
-    || /\b(fix|write|build|repair|create|make|oprav|napis|vytvor|udelej)\b[^.!?\n]{0,65}\b(code|bug|test|function|script|component|html|css|javascript|typescript|website|webpage|web app|web page|app|application|kod\w*|chybu|skript\w*|funkci|komponent\w*|aplikac\w*|webov\w*)\b/.test(text)) found.push("code");
+  if (explicitCodingAction(text)) found.push("code");
   if (/\b(research|investigate|fact.check|prozkoumej|over|vyhledej)\b/.test(text)
     || /\b(find|search|look up|najdi|hledej)\b[^.!?\n]{0,65}\b(sources|evidence|latest|news|papers|studies|zdroj\w*|dukaz\w*|novink\w*|zprav\w*|studie)\b/.test(text)
     || /\b(udelej|proved|zpracuj|napis)\b[^.!?\n]{0,65}\bresers\w*\b/.test(text)) found.push("research");

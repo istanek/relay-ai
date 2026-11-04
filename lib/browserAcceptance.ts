@@ -1,25 +1,24 @@
-import type { AcceptanceCheck } from "./types";
+import type { AcceptanceCheck, BrowserCheckStep } from "./types";
+import { normalizeBrowserAssertion, normalizeBrowserSteps } from "../electron/browser-acceptance-contract.js";
 
-export type BrowserAssertion = { assertion: "visible" | "images_loaded" | "webgl_rendered"; selector: string; minCount?: number; animated?: boolean };
+export type BrowserAssertion = { assertion: NonNullable<AcceptanceCheck["assertion"]>; selector: string; expected?: string; minCount?: number; animated?: boolean };
 export type BrowserAssertionResult = { passed: boolean; assertion: BrowserAssertion; matched: number; detail: string; elements: Record<string, unknown>[] };
-export type HtmlRuntimeResult = { passed: boolean; pagePassed?: boolean; errors: string[]; blockedRequests?: number; externalRequests?: string[]; assertions?: BrowserAssertionResult[] };
-export type HtmlVerifier = (options: { file: string; root: string; selectors?: string[]; assertions?: BrowserAssertion[] }, signal?: AbortSignal) => Promise<HtmlRuntimeResult>;
+export type HtmlRuntimeResult = { passed: boolean; pagePassed?: boolean; errors: string[]; blockedRequests?: number; externalRequests?: string[]; assertions?: BrowserAssertionResult[]; completedSteps?: number;
+  cancelled?: true; terminationProof?: { kind: "isolated-browser"; viewDestroyed: true; connectionsClosed: true; storageCleared: true } };
+export type HtmlVerifier = (options: { file: string; root: string; selectors?: string[]; assertions?: BrowserAssertion[]; steps?: BrowserCheckStep[] }, signal?: AbortSignal) => Promise<HtmlRuntimeResult>;
 
 /** Structured, application-owned browser checks only. Never accept executable page expressions. */
 export function browserAssertion(check: AcceptanceCheck): BrowserAssertion {
-  if (check.kind !== "browser" || !["visible", "images_loaded", "webgl_rendered"].includes(check.assertion ?? "")) throw new Error("browser checks require assertion: visible, images_loaded or webgl_rendered.");
+  if (check.kind !== "browser") throw new Error("Browser assertions require kind: browser.");
   if (!/\.html?$/i.test(check.target)) throw new Error("browser checks require a workspace .html or .htm file as target.");
-  if (typeof check.selector !== "string" || !check.selector.trim() || check.selector.length > 300) throw new Error("browser checks require a CSS selector of at most 300 characters.");
-  if (check.expected !== undefined) throw new Error("browser checks do not use expected text; choose the structured assertion and selector.");
-  if (check.minCount !== undefined && (!Number.isInteger(check.minCount) || check.minCount < 1 || check.minCount > 32)) throw new Error("browser minCount must be an integer from 1 to 32.");
-  if (check.animated !== undefined && (typeof check.animated !== "boolean" || check.assertion !== "webgl_rendered")) throw new Error("animated is only valid for a webgl_rendered browser check.");
-  return { assertion: check.assertion!, selector: check.selector, ...(check.minCount === undefined ? {} : { minCount: check.minCount }), ...(check.animated === undefined ? {} : { animated: check.animated }) };
+  normalizeBrowserSteps(check.steps);
+  return normalizeBrowserAssertion(check) as BrowserAssertion;
 }
 
 export function validateBrowserChecks(checks: readonly AcceptanceCheck[]) {
   for (const check of checks) {
     if (check.kind === "browser") browserAssertion(check);
-    else if ([check.assertion, check.selector, check.minCount, check.animated].some(value => value !== undefined)) throw new Error("Browser assertion fields require kind: browser.");
+    else if ([check.assertion, check.selector, check.minCount, check.animated, check.steps].some(value => value !== undefined)) throw new Error("Browser assertion fields require kind: browser.");
   }
 }
 

@@ -307,17 +307,20 @@ for (const redirect of ["junction", "replacement ancestor"]) test(`existing nest
   const branch = join(f.target, "Fixer-1.8.0-arm64", "runtime", "resources", "app", ".next", "standalone", "node_modules", "fixture");
   const sourceToPause = join(f.root, nested, "second.js"), openActual = fs.promises.open;
   let changed = false;
+  let injectionError;
   const mocked = mock.method(fs.promises, "open", async (...args) => {
     if (!changed && String(args[0]) === sourceToPause && args[1] === "r") {
       changed = true;
-      assert.equal(await readFile(join(branch, "deep", "leaf", "first.js"), "utf8"), "// first.js");
-      await rename(branch, `${branch}-original`);
-      if (redirect === "junction") await symlink(external, branch, "junction");
-      else {
-        await mkdir(branch);
-        // Preserve the final parent inode: checking only that directory would miss this changed ancestor.
-        await rename(join(`${branch}-original`, "deep"), join(branch, "deep"));
-      }
+      try {
+        assert.equal(await readFile(join(branch, "deep", "leaf", "first.js"), "utf8"), "// first.js");
+        await rename(branch, `${branch}-original`);
+        if (redirect === "junction") await symlink(external, branch, "junction");
+        else {
+          await mkdir(branch);
+          // Preserve the final parent inode: checking only that directory would miss this changed ancestor.
+          await rename(join(`${branch}-original`, "deep"), join(branch, "deep"));
+        }
+      } catch (error) { injectionError = error; throw error; }
     }
     return openActual(...args);
   });
@@ -325,6 +328,9 @@ for (const redirect of ["junction", "replacement ancestor"]) test(`existing nest
   t.after(() => { mocked.mock.restore(); syncBuiltinESMExports(); });
   await f.exporter.start({ destinationToken: chosen.token, profile });
   const final = await finish(f.exporter);
+  // The exporter catches copy errors. Surface fixture failures separately, rather
+  // than mistaking an unsuccessful Windows rename for a cleanup regression.
+  assert.ifError(injectionError);
   assert.equal(changed, true); assert.equal(final.job.state, "failed");
   assert.match(final.job.error, /could not be fully removed/);
   assert.deepEqual(await readdir(external), ["keep.txt"]);

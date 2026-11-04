@@ -45,15 +45,16 @@ export type ToolStageState = "active" | "queued" | "done" | "error" | "stopped" 
 /** Observed task activity, independent of model transport and terminal run outcomes. */
 export type RunTaskPhase = "intake" | "assign" | "work" | "review";
 
-export type CodingActivityPhase = "planning" | "coding" | "waiting" | "reviewing" | "returned" | "completed" | "attention" | "stopping" | "stopped";
+export type CodingActivityPhase = "planning" | "working" | "coding" | "waiting" | "reviewing" | "returned" | "completed" | "attention" | "stopping" | "stopped";
 export type CodingActivityParticipant = { bot: BotIdentity; runId?: string; phase: CodingActivityPhase; label: string };
-export type CodingActivity = { runId: string; reviewer: CodingActivityParticipant; worker: CodingActivityParticipant };
+export type CodingActivity = { runId: string; reviewer: CodingActivityParticipant; worker: CodingActivityParticipant; activity?: import("./attemptActivity").AttemptActivity };
 
 export type Conversation = {
   bot_id: string;
   coding?: { orchestratorBotId: string; workerBotId: string };
   /** Roles of this chat's current/latest run, never inferred from an old routing preference. */
   codingActivity?: CodingActivity;
+  activity?: import("./attemptActivity").AttemptActivity;
   handoffBotIds?: string[];
   delegation?: ConversationDelegation;
   running?: boolean;
@@ -127,6 +128,8 @@ export type RunSpeed = {
   firstContentMs: number | null;
   prepareMs: number;
   waitMs: number;
+  queueMs?: number;
+  queueRequests?: number;
   modelMs: number;
   toolsMs: number;
   reviewMs: number;
@@ -261,11 +264,21 @@ export type SemanticReview = {
   model: string; probabilities: Record<string, number>; coverage: "complete" | "excerpted";
   detail: string; inputHash: string; ms: number; usage: { input_tokens: number; output_tokens: number } | null;
 };
+export type BrowserCheckStep = { action: "click" | "fill" | "focus" | "reload" | "viewport" | "press"; selector?: string; value?: string; width?: number; height?: number; key?: "Escape" | "Enter" | "Tab" | "Shift+Tab" | "Space" };
 export type AcceptanceCheck = { kind: "command" | "file_exists" | "file_contains" | "source_url" | "browser"; target: string; expected?: string; description: string;
-  assertion?: "visible" | "images_loaded" | "webgl_rendered"; selector?: string; minCount?: number; animated?: boolean };
-export type TaskContract = { objective: string; scope: string[]; constraints: string[]; acceptance: string[]; checks: AcceptanceCheck[]; decisions: string[]; risks: string[]; proposedBy: "agent"; runId: string };
+  assertion?: "visible" | "in_view" | "hidden" | "text_contains" | "text_equals" | "focused" | "no_horizontal_overflow" | "value" | "images_loaded" | "webgl_rendered"; selector?: string; minCount?: number; animated?: boolean; steps?: BrowserCheckStep[] };
+export type FinalReviewObligation = { botId: string; paths: string[] };
+export type TaskContract = { objective: string; scope: string[]; constraints: string[]; acceptance: string[]; checks: AcceptanceCheck[]; decisions: string[]; risks: string[]; proposedBy: "agent"; runId: string;
+  /** Explicitly requested independent final reviews; recorded evidence must match the final artifact versions. */
+  finalReviews?: FinalReviewObligation[];
+  /** Absent only on historical contracts. New contracts link each requirement to actual checks. */
+  coverageVersion?: 1; coverage?: import("./contractCoverage").AcceptanceCoverage[] };
 export type CheckResult = { check: AcceptanceCheck; passed: boolean; detail: string; evidence: unknown };
 export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number; contractHash?: string; artifacts?: { path: string; sha256: string; bytes: number }[];
+  /** Stop after a settled check retains its unsuccessful receipt, never freshness or completion. */
+  cancelled?: true;
+  /** Executed checks alone cannot certify requested requirements they never cover. */
+  checksPassed?: boolean; acceptanceCoverage?: import("./contractCoverage").ContractCoverage;
   projectChecks?: { notes: string[]; configFiles: { path: string; sha256: string; bytes: number; missing?: true }[] } };
 export type RunReceipt = {
   jevUsage?: import("./jevUsageTypes").JevUsageSummary;

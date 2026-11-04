@@ -31,12 +31,12 @@ export function codingWorkerAnchor(parts: readonly ResponsePart[], worker: { id:
 }
 
 /** A worker's completion is separate from the main bot's acceptance of the task. */
-export function codingWorkerPhase(status: RunStatus, parentStatus: RunStatus, reviewer: string, latest = true): { label: string; note?: string } {
+export function codingWorkerPhase(status: RunStatus, parentStatus: RunStatus, reviewer: string, latest = true, parentPhase?: string | null): { label: string; note?: string } {
   if (status === "running") return { label: "Implementation in progress" };
   if (!latest) return { label: "Earlier implementation · Further work requested" };
   if (parentStatus === "running") return {
-    label: status === "completed" ? "Implementation returned · Review pending" : "Partial implementation · Review pending",
-    note: `The coding step has ended. ${reviewer} is still reviewing the result; the task is not finished.`,
+    label: `${status === "completed" ? "Implementation returned" : "Partial implementation"} · ${parentPhase === "review" ? "Reviewing results" : "Task in progress"}`,
+    note: `The coding step has ended. ${reviewer} ${parentPhase === "review" ? "is reviewing the result" : "is continuing the task"}; the task is not finished.`,
   };
   if (parentStatus === "completed") return { label: "Implementation returned · Review complete" };
   return { label: `Implementation ${status.replaceAll("_", " ")} · ${parentStatus === "stopped" ? "Task stopped" : "Review incomplete"}`,

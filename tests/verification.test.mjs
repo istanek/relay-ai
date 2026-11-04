@@ -23,7 +23,8 @@ function setup() {
   return { conv, entry, context: { conversationId: conv.id, runId: entry.run.id, workspace: root.path }, options: { endpoint: "test", model: "test-model", workspace: root.path, runId: entry.run.id } };
 }
 const contract = { objective: "Create verified report", scope: ["report.txt"], constraints: [], acceptance: ["Report contains verified result"],
-  checks: [{ kind: "file_contains", target: "report.txt", expected: "verified result", description: "Expected result is present" }], decisions: [], risks: [] };
+  checks: [{ kind: "file_contains", target: "report.txt", expected: "verified result", description: "Expected result is present" }], decisions: [], risks: [],
+  coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [0] }] };
 
 test("failed-model receipts export the terminal error even from an older saved record", async () => {
   const { entry } = setup();
@@ -55,7 +56,9 @@ test("deterministic completion gate annotates an unverified answer, repairs work
   const receipt = buildReceipt(entry.run.id); saveReceipt(entry.run.id, receipt);
   assert.equal(receipt.changes[0].path, "report.txt"); assert.equal(receipt.verification.passed, true);
   assert.ok(JSON.parse(getRun(entry.run.id).receipt).changes[0].sha256);
-  await assert.rejects(executeTool("set_task_contract", { ...contract, checks: [] }, context), /frozen/);
+  const originalContract = getAgentState(conv.id).contract;
+  await assert.rejects(executeTool("set_task_contract", { ...contract, checks: [] }, context), /no longer running/);
+  assert.deepEqual(getAgentState(conv.id).contract, originalContract, "A completed attempt cannot change the frozen contract");
 });
 
 test("alternating identical failed checks and blocker explanations stops after one recovery with criteria unchanged", async () => {
@@ -104,7 +107,9 @@ test("MCP mutations invalidate prior acceptance and cannot weaken the task contr
     assert.equal(registeredArtifacts(context.runId)[0].producer, "mcp_call");
     assert.equal(registeredArtifacts(context.runId)[0].sha256, outcome.result.artifacts[0].sha256);
     addMessage(conv.id, "tool", JSON.stringify(outcome.result), { runId: context.runId, name: "mcp_call", state: "done" });
+    const originalContract = getAgentState(conv.id).contract;
     await assert.rejects(executeTool("set_task_contract", { ...contract, checks: [] }, context), /frozen/);
+    assert.deepEqual(getAgentState(conv.id).contract, originalContract, "MCP mutations cannot weaken the frozen contract");
     assert.equal((await executeTool("verify_task", {}, context)).result.passed, false);
   } finally {
     await disconnectMcp();

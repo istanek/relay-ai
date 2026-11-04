@@ -198,6 +198,7 @@ test("nothing is asked where a contract could not be written down anyway", async
 
 test("the contract is read by somebody who did not write it, as a step and nothing more", async () => {
   const contract = { objective: "Raise the Send button's contrast.", scope: ["app/spark.css"], constraints: [],
+    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "behavior", checkIndexes: [] }],
     acceptance: ["The button text contrast is at least 4.5:1"], checks: [], decisions: [], risks: [] };
   const { judge, jev } = await setup((body, response) =>
     body.messages.some(message => message.role === "tool" && message.name === "set_task_contract")
@@ -210,13 +211,16 @@ test("the contract is read by somebody who did not write it, as a step and nothi
   assert.ok(plan, "the contract is judged when it is written");
   assert.equal(plan.state.declared_objective, contract.objective);
   assert.deepEqual(plan.state.acceptance_criteria, [{ id: "criterion_1", text: contract.acceptance[0] }]);
-  assert.ok(jev.requests.indexOf(plan) < jev.requests.findIndex(item => "addresses_request" in item.questions),
-    "the plan is read before the answer, which is the only moment reading it can still matter");
+  assert.equal(jev.requests.some(item => "addresses_request" in item.questions), false,
+    "The advisory plan review cannot let the unverified contrast claim bypass deterministic completion");
+  assert.ok(rows.findIndex(row => row.name === "set_task_contract") < rows.findIndex(row => row.name === "verify_task"),
+    "The contract and its plan review precede the completion check");
   assert.equal(rows.filter(row => row.name === "review_plan").length, 0, "it is a step, not a tool call in the history");
 });
 
 test("a plan aimed somewhere else is reported, and the run carries on regardless", async () => {
   const contract = { objective: "Write a report about buttons.", scope: [], constraints: [],
+    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [] }],
     acceptance: ["The report mentions contrast"], checks: [], decisions: [], risks: [] };
   const stages = [];
   const { judge } = await setup((body, response) =>
@@ -235,7 +239,8 @@ test("a plan aimed somewhere else is reported, and the run carries on regardless
   assert.equal(step.state, "warning");
   assert.match(step.detail, /aiming at a different outcome/);
   assert.match(step.detail, /The run continues/);
-  assert.equal(getRun(entry.run.id).status, "completed", "an opinion about the plan never decides the run");
+  assert.equal(getRun(entry.run.id).status, "needs_review", "The incomplete evidence gate decides the run, not the advisory plan opinion");
+  assert.match(getRun(entry.run.id).error, /full task acceptance is unverified/);
 });
 
 test("the specialist judgment fills the keyword router's silence, and only where it is silent", async () => {

@@ -1,11 +1,11 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, db, finishRun, getRun, getConversation, deleteConversation, listMessages, listConversations } from "../lib/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
-import { executeRun } from "../lib/execution.ts";
+import { executeRun, runAnswer } from "../lib/execution.ts";
 import { delegateTasks, delegatedRuns } from "../lib/delegation.ts";
 import { createTask, changeTask, scheduledTasks, settleTasks, taskHistory, tickTasks, stopScheduler } from "../lib/scheduledTasks.ts";
 import { asWorker } from "../lib/workerPolicy.ts";
@@ -131,6 +131,8 @@ test("task API rejects cross-origin creation and invalid schedule data", async (
 });
 
 test("delegated workers execute concurrently, persist evidence, and exclude mutation tools", async () => {
+  // This fixture represents a server provisioned for three concurrent requests.
+  process.env.LLM_TEST_MAX_CONCURRENT_REQUESTS = "3";
   let arrivals = 0, release; const gate = new Promise(resolve => release = resolve);
   const { temp, provider } = await setup(async (body, response) => {
     arrivals++; if (arrivals === 3) release(); await gate;
@@ -161,13 +163,87 @@ test("delegated workers execute concurrently, persist evidence, and exclude muta
   assert.ok(results.every(result => !getConversation(result.conversationId)), "Deleting a parent also deletes its grouped worker chats");
 });
 
+test("a long reviewer handback returns its final findings without dropping durable working notes", async () => {
+  const final = "FINAL VERDICT: source reviewed; fix the older-order receipt before accepting. Browser checks remain with the parent.";
+  const notes = Array.from({ length: 3 }, (_, n) => `Working note ${n}: ${"recorded source finding; ".repeat(400)}`);
+  const { temp } = await setup((_body, response, count) => count <= notes.length
+    ? reply(response, { content: notes[count - 1], calls: [{ name: "read_file", args: { path: "source.txt" } }] })
+    : reply(response, { content: final }));
+  writeFileSync(join(temp.path, "source.txt"), "A small source for repeated review.\n");
+  const { context } = parent(temp.path);
+  const [result] = await delegateTasks([{ title: "Review current source", prompt: "Review source.txt and return final findings. Record brief working notes." }], context);
+  assert.equal(result.status, "completed");
+  assert.equal(result.answer, final, "Working notes must not fill the handback prefix and cut off the actual verdict");
+  assert.equal(result.truncated, false);
+  const recorded = listMessages(result.conversationId);
+  for (const note of notes) assert.ok(recorded.some(row => row.content === note), "Original notes remain intact for history recall");
+  assert.ok(recorded.some(row => row.content === final));
+});
+
+test("a reviewer handback preserves the complete explicitly continued response", async () => {
+  const first = "First findings: the source has a receipt accuracy bug.";
+  const last = "Remaining findings: preserve the selected order when printing. Actual browser verification belongs to the parent.";
+  const { temp } = await setup((_body, response, count) => reply(response, count === 1
+    ? { content: first, finish: "length" } : { content: last }));
+  const { context } = parent(temp.path);
+  const [result] = await delegateTasks([{ title: "Review evidence", prompt: "Explain the supplied receipt-source findings." }], context);
+  assert.equal(result.status, "completed");
+  assert.equal(result.answer, `${first}\n\n${last}`);
+  assert.equal(result.truncated, false);
+});
+
+test("an interrupted or tool-only last response cannot resurrect an earlier verdict", () => {
+  const prior = { role: "assistant", run_id: "run", state: "done", content: "Old candidate before further work.", tool_calls: "", bot_snapshot: "{}" };
+  for (const last of [
+    { state: "error", content: "Incomplete closing summary" },
+    { state: "stopped", content: "Stopped partial response" },
+    { state: "rejected", content: "Discarded interrupted output" },
+    { state: "done", content: "", tool_calls: "" },
+    { state: "done", content: "Checking this before accepting.", tool_calls: JSON.stringify([{ id: "call", function: { name: "read_file" } }]) },
+  ]) assert.equal(runAnswer([prior, { ...prior, ...last }], "run"), "");
+  assert.equal(runAnswer([prior, { ...prior, run_id: "another", content: "Other run" }], "run"), prior.content);
+  assert.equal(runAnswer([prior, { ...prior, content: "Revised final finding." },
+    { ...prior, content: "", bot_snapshot: "", tool_calls: JSON.stringify([{ id: "jev", function: { name: "review_answer" } }]) }], "run"), "Revised final finding.");
+});
+
+test("recorded background learning cannot hide a worker's final answer", () => {
+  const final = { role: "assistant", run_id: "run", state: "done", content: "Final source review: receipt needs a repair.", tool_calls: "", bot_snapshot: "{}" };
+  const learning = { ...final, content: "", bot_snapshot: JSON.stringify({ id: "reviewer" }),
+    tool_calls: JSON.stringify([{ id: "learn_run_reviewer", type: "function", function: { name: "learn_run", arguments: "{}" } }]) };
+  const result = { ...final, role: "tool", content: '{"saved":1}', name: "learn_run", tool_call_id: "learn_run_reviewer" };
+  assert.equal(runAnswer([final, learning, result], "run"), final.content);
+});
+
 test("parent cancellation stops every worker", async () => {
+  process.env.LLM_TEST_MAX_CONCURRENT_REQUESTS = "3";
   const { temp, provider } = await setup((_body, response) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.write(": fixture waiting\n\n"); });
   const { entry, context } = parent(temp.path);
   const work = delegateTasks(["A", "B"].map(title => ({ title, prompt: title })), context);
   await until(() => provider.requests.length === 2); stopRun(entry.run.id);
   const results = await work; assert.ok(results.every(result => result.status === "stopped"));
   assert.ok(delegatedRuns(entry.run.id).every(run => run.status === "stopped"));
+});
+
+test("concurrent delegation batches cannot exceed three live workers, even while existing requests wait", async () => {
+  process.env.LLM_TEST_MAX_CONCURRENT_REQUESTS = "3";
+  const {temp,provider}=await setup((_body,response)=>{response.writeHead(200,{'content-type':'text/event-stream'});response.write(': still waiting\n\n');});
+  const {entry,context}=parent(temp.path);
+  const running=delegateTasks(['A','B','C'].map(title=>({title,prompt:title})),context);
+  await until(()=>provider.requests.length===3);
+  await assert.rejects(delegateTasks([{title:'Fourth',prompt:'Must not start'}],context),/three delegated workers.*concurrently/);
+  assert.equal(provider.requests.length,3);stopRun(entry.run.id);
+  assert.ok((await running).every(worker=>worker.status==='stopped'));
+});
+
+test("parent Stop cancels both an active local worker and a worker queued for its model slot", async () => {
+  const { temp, provider } = await setup((_body,response)=>{response.writeHead(200,{'content-type':'text/event-stream'});response.write(': waiting\n\n');});
+  const { entry, context } = parent(temp.path);
+  const work = delegateTasks(['A','B'].map(title=>({title,prompt:title})),context);
+  await until(()=>provider.requests.length===1&&delegatedRuns(entry.run.id).length===2);
+  stopRun(entry.run.id);
+  assert.ok((await work).every(worker=>worker.status==='stopped'));
+  assert.equal(provider.requests.length,1,'The queued worker never reached the server');
+  assert.ok(delegatedRuns(entry.run.id).every(run=>run.status==='stopped'));
 });
 
 test("a saved worker cannot be restarted through chat with unrestricted parent tools", async () => {
@@ -189,8 +265,9 @@ test("delegation budget survives batches and a failed worker does not erase succ
   const first = await delegateTasks([{ title: "Bad", prompt: "Fail" }, { title: "Good", prompt: "Succeed" }, { title: "Other", prompt: "Succeed" }], context);
   assert.deepEqual(first.map(result => result.status), ["failed", "completed", "completed"]);
   await delegateTasks(["D", "E", "F"].map(title => ({ title, prompt: title })), context);
-  await assert.rejects(delegateTasks([{ title: "Too many", prompt: "No" }], context), /six delegated workers/);
-  assert.equal(delegatedRuns(entry.run.id).length, 6);
+  const later = await delegateTasks([{ title: "Later independent task", prompt: "Continue useful work" }], context);
+  assert.equal(later[0].status, "completed");
+  assert.equal(delegatedRuns(entry.run.id).length, 7, "Finished workers do not consume concurrent capacity or impose a hidden lifetime cap");
 });
 
 test("saved schedules survive reopening SQLite and a dead owner is paused without replay", async () => {

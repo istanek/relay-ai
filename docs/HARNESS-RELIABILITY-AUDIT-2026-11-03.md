@@ -5,6 +5,10 @@ incidentu `mvzukv63s1dyiv`. Tento dokument odlišuje opravené vady, skutečně
 reprodukované další vady a rizika zjištěná čtením kódu. Není prohlášením, že Relay
 už prošel několikahodinovým zátěžovým testem.
 
+Navazující implementace, skutečné testy i další nalezené vady jsou zaznamenané v
+[konsolidaci harnessu](HARNESS-CONSOLIDATION-2026-11-03.md). Nálezy níže popisují
+výchozí stav auditu; průběžné výsledky se nezapisují zpětně jako původní úspěchy.
+
 ## Závěr
 
 **Ano, v řídicí logice se nahromadily překrývající se mechanismy.** Nejde hlavně

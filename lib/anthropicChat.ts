@@ -1,10 +1,12 @@
 import type { Endpoint, Message, ToolCall, TurnConfig, TurnResult, StreamCallbacks } from "./provider";
 import { providerHeaders } from "./providerProtocol";
 import type { ToolDefinition } from "./toolTypes";
-import { boundedNumber, wait } from "./limits";
+import { wait } from "./limits";
+import { providerRetry, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
 import { sseData } from "./sse";
 import { OutputLimitError } from "./outputBudget";
 import { ModelEndpointError } from "./modelEndpointError";
+import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";
 import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 import { isTaskBudgetError } from "./taskCoordinator";
 import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readAnthropicUsage, type TurnTelemetry } from "./turnTelemetry";
@@ -43,7 +45,7 @@ function history(messages: Message[]) {
   return { ...(system.length ? { system } : {}), messages: turns };
 }
 
-async function request(messages: Message[], cfg: TurnConfig, stream: boolean, signal?: AbortSignal, tools?: ToolDefinition[], telemetry?: TurnTelemetry) {
+async function request(messages: Message[], cfg: TurnConfig, stream: boolean, signal?: AbortSignal, tools?: ToolDefinition[], telemetry?: TurnTelemetry, retryObserver?: ProviderRetryObserver) {
   const body = JSON.stringify({ model: cfg.model, max_tokens: cfg.maxTokens, stream, ...history(messages),
     // Extended thinking needs signed native blocks persisted across tool rounds.
     // Keep this adapter in standard mode until that separate capability is supported.
@@ -54,9 +56,8 @@ async function request(messages: Message[], cfg: TurnConfig, stream: boolean, si
     signal?.throwIfAborted();
     let response: Response;
     try {
-      if (telemetry) markDispatch(telemetry);
       response = await taskModelFetch({ purpose: stream ? "chat" : "auxiliary", endpoint: cfg.endpoint.id, model: cfg.model }, `${cfg.endpoint.baseUrl}/messages`, { method: "POST", redirect: "error", signal,
-        headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) }, body });
+        headers: { "content-type": "application/json", ...providerHeaders(cfg.endpoint) }, body }, () => { if (telemetry) markDispatch(telemetry); });
     } catch (error) {
       if (isTaskBudgetError(error)) throw error;
       signal?.throwIfAborted();
@@ -64,9 +65,10 @@ async function request(messages: Message[], cfg: TurnConfig, stream: boolean, si
       await wait(300 * (attempt + 1), signal); continue;
     }
     if (response.ok && response.body) { if (telemetry) markHeaders(telemetry); return response; }
-    const detail = (await response.text()).replaceAll(cfg.endpoint.apiKey, "[redacted]").slice(0, 500);
+    const text = await response.text(), detail = text.replaceAll(cfg.endpoint.apiKey, "[redacted]").slice(0, 500);
     if ([429, 500, 502, 503, 504, 529].includes(response.status) && attempt < 2) {
-      await wait(boundedNumber(Number(response.headers.get("retry-after")) * 1000, 500, 100, 10000), signal); continue;
+      const retry = providerRetry(response.status, attempt + 1, response.headers.get("retry-after"), text);
+      if (retry) { await waitForProviderRetry(retry, cfg.endpoint.id, cfg.model, signal, retryObserver); continue; }
     }
     // In the OpenAI-compatible path's words, so the run's banner names the connection and hides Continue for a refused
     // key (lib/reviewPresentation.ts failureNotice; review 2026-10-21).
@@ -86,12 +88,12 @@ export async function streamAnthropic(messages: Message[], cfg: TurnConfig, opti
 }
 
 async function streamMessages(messages: Message[], cfg: TurnConfig, options: StreamCallbacks, telemetry: TurnTelemetry): Promise<TurnResult> {
-  const response = await request(messages, cfg, true, options.signal, options.useTools === false ? undefined : options.tools, telemetry);
+  const response = await request(messages, cfg, true, options.signal, options.useTools === false ? undefined : options.tools, telemetry, options.onRetryWait);
   const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "", telemetry };
   const blocks = new Map<number, PartialBlock>();
   let stopped = false, started = false, toolCount = 0;
   const appendText = (text: string) => { if (text) markToken(telemetry, "content"); result.content += text; result.generatedChars += text.length; options.onDelta(text); };
-  for await (const payload of sseData(response.body!, options.signal)) {
+  for await (const payload of readUntilDisconnected(sseData(response.body!, options.signal), options.signal)) {
     options.signal?.throwIfAborted();
     if (payload.length > 4 * 1024 * 1024) throw new Error("Anthropic stream frame too large.");
     const event = JSON.parse(payload);
@@ -143,7 +145,7 @@ async function streamMessages(messages: Message[], cfg: TurnConfig, options: Str
     } else if (event.type === "message_stop") { stopped = true; break; }
   }
   options.signal?.throwIfAborted();
-  if (!started || !stopped || !result.finishReason) throw new Error("The Anthropic stream ended before a completion marker. Partial text was kept; retry to continue.");
+  if (!started || !stopped || !result.finishReason) throw new InterruptedModelStreamError(result);
   if (result.finishReason === "length" && toolCount) throw new OutputLimitError(result, cfg.maxTokens);
   if (result.finishReason === "refusal") throw new Error("Claude declined this request.");
   if (!["stop", "tool_calls", "length"].includes(result.finishReason)) throw new Error(`Claude did not finish this turn (${result.finishReason}).`);

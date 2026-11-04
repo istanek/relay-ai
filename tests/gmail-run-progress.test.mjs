@@ -36,6 +36,7 @@ test('Gmail repeated result sets do not gain progress from queries, estimates, c
   for (let n = 0; n < 7; n++) {
     measured = observe(tracker, n % 2 ? [...messages].reverse() : messages.slice(0, 7), { query: `newer_than:12h subject:alternative${n}`, nextPageToken: `cursor-${n}`, resultSizeEstimate: 100 + n });
     warnings += Number(measured.warning);
+    tracker.correctionDelivered();
   }
   assert.equal(warnings, 1); assert.equal(measured.stop, true);
   assert.match(tracker.instruction(), /source links and precise coverage/);
@@ -171,18 +172,19 @@ test('explicit attempt cap stops while accurately leaving a larger shared task a
   assert.equal(provider.requests.length, 2); assert.equal(taskContext(entry.run.id).roundsRemaining, 78);
 });
 
-test('stagnation in the final allowed batch pairs every call and still produces exactly one closing answer', async () => {
+test('the final allowed batch preserves every call and one closing answer while the explicit round limit takes precedence', async () => {
   const { provider, conversation, run } = await fixture((body, response) => body.tools
     ? reply(response, { calls: Array.from({ length: 10 }, (_, n) => ({ name: 'gmail_search', args: { account_id: 'fixture', query: `newer_than:12h variant${n}`, limit: 12 } })) })
-    : reply(response, { content: 'One source snippet was retrieved. Repeated searches added no evidence; full bodies have not been reviewed.' }), { rounds: 1, google: true });
+    : reply(response, { content: 'One source snippet was retrieved. Repeated searches added no evidence; full bodies have not been reviewed.' }), { rounds: 2, google: true });
   const outcome = await run();
-  assert.equal(outcome.status, 'needs_review'); assert.equal(provider.requests.length, 2);
-  assert.equal(outcome.stats.toolCalls, 8, 'Skipped calls must not count as executed');
+  assert.equal(outcome.status, 'budget_exhausted'); assert.match(outcome.reason, /attempt's limit of 2 tool rounds/);
+  assert.equal(provider.requests.length, 3);
+  assert.equal(outcome.stats.toolCalls, 20, 'The original and corrected finite batches execute before committing stagnation');
   const messages = listMessages(conversation.id), calls = messages.filter(row => row.tool_calls).flatMap(row => JSON.parse(row.tool_calls));
   const results = messages.filter(row => row.role === 'tool');
-  assert.equal(calls.length, 10); assert.equal(results.length, 10);
+  assert.equal(calls.length, 20); assert.equal(results.length, 20);
   for (const call of calls) assert.equal(results.filter(row => row.tool_call_id === call.id).length, 1);
-  assert.equal(results.filter(row => row.state === 'error').length, 2);
+  assert.equal(results.filter(row => row.state === 'error').length, 0);
   assert.equal(messages.filter(row => row.role === 'assistant' && row.content).length, 1);
 });
 

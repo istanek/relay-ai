@@ -1,4 +1,5 @@
 import { renameSync } from "node:fs";
+import { assertOperationMayCommit } from "./operationEffects";
 
 /**
  * Replace a file by renaming a complete temporary copy over it - the write either happened or it did not, with no
@@ -16,6 +17,7 @@ const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
 
 export function replaceFile(temp: string, target: string) {
   for (let attempt = 0; ; attempt++) {
+    assertOperationMayCommit();
     try { return renameSync(temp, target); }
     catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? "";

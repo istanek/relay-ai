@@ -1,6 +1,6 @@
 import { db, getRun } from "./db";
 import { splitHandle } from "./observations";
-import { maskKnownSecrets } from "./secretValues";
+import { snapshotSecretMasker } from "./secretValues";
 import { receiptReviewSummary } from "./reviewPresentation";
 import { jevUsageForRun } from "./jevUsage";
 import { runWithCurrentOperations } from "./runOperationView";
@@ -24,6 +24,7 @@ const bot = (snapshot?: string) => {
 
 /** Mask before excerpting: truncating a key first would leave a partial credential in the download. */
 class ExportBudget {
+  private readonly mask = snapshotSecretMasker();
   remaining = 3 * 1024 * 1024;
   omissions: Omission[] = [];
   omissionCount = 0;
@@ -34,7 +35,7 @@ class ExportBudget {
   clean(value: unknown, path: string, depth = 0, nodes = { left: 10000 }): unknown {
     if (--nodes.left < 0 || depth > 16) { this.note(path, "structure limit"); return "[omitted: structure limit]"; }
     if (typeof value === "string") {
-      const masked = maskKnownSecrets(value).replace(/data:[\w.+/-]+(?:;[\w=.+-]+)*;base64,[A-Za-z0-9+/=\s]+/g, "[media data omitted]");
+      const masked = this.mask(value).replace(/data:[\w.+/-]+(?:;[\w=.+-]+)*;base64,[A-Za-z0-9+/=\s]+/g, "[media data omitted]");
       if (masked.length > RUN_EXPORT_LIMITS.fieldCharacters) {
         this.note(path, "text excerpt", masked.length, RUN_EXPORT_LIMITS.fieldCharacters);
         return masked.slice(0, RUN_EXPORT_LIMITS.fieldCharacters) + "\n[truncated in diagnostic export]";

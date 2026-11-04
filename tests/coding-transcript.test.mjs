@@ -39,9 +39,10 @@ test("tool-only parent dispatch survives a reload as the worker's timeline ancho
 });
 
 test("worker finished does not imply the task passed while the main bot reviews or stops", () => {
-  const pending = codingWorkerPhase("completed", "running", "Spark");
-  assert.match(pending.label, /Review pending/);
-  assert.match(pending.note, /Spark is still reviewing.*task is not finished/);
+  const pending = codingWorkerPhase("completed", "running", "Spark", true, "review");
+  assert.match(pending.label, /Reviewing results/);
+  assert.match(pending.note, /Spark is reviewing the result.*task is not finished/);
+  assert.match(codingWorkerPhase("completed", "running", "Spark", true, "work").label, /Task in progress/);
   assert.match(codingWorkerPhase("completed", "completed", "Spark").label, /Review complete/);
   for (const status of ["needs_review", "failed", "budget_exhausted"]) assert.match(codingWorkerPhase("completed", status, "Spark").label, /Review incomplete/);
   assert.match(codingWorkerPhase("completed", "stopped", "Spark").label, /Task stopped/);

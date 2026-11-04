@@ -3,9 +3,9 @@ import { beginRun, stopRun } from "./runs";
 import { asCodingWorker, isWorker } from "./workerPolicy";
 import { getBot } from "./bots";
 import { resolveEndpoint } from "./provider";
-import { localModelChanging } from "./localModels";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./googleWorkspacePolicy";
-import { acquireWorkspaceWriter, operationsForRun, releaseWorkspaceWriter } from "./toolOperations";
+import { operationsForRun, releaseWorkspaceWriter } from "./toolOperations";
+import { quiesceRunResources } from "./runResources";
 import { artifactManifest, artifactPaths, verificationIsCurrent } from "./artifactVerification";
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { codingArtifactPaths, codingChildren, codingConnectionHash, codingStore, codingTask } from "./codingOrchestrationState";
@@ -23,7 +23,7 @@ import { invalidCheckerReason } from "./verificationFailure";
 import { codingParentReviewReserve } from "./codingReviewBudget";
 import { codingWorkerEvidence } from "./codingWorkerEvidence";
 import { codingContractRequirement } from "./codingContract";
-import { harnessSettings } from "./harnessSettings";
+import { sourceReadCoverage } from "./sourceReadCoverage";
 
 /** One synchronous reservation and an awaited child: the parent never executes tools alongside its writer. */
 export async function dispatchCodingWorker(input: { title: string; prompt: string }, context: ToolContext) {
@@ -52,12 +52,17 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   const remainingRequests = parentTask ? parentTask.roundsRemaining : 0;
   if (remainingRequests !== null && remainingRequests < 5) throw new Error("Insufficient shared requests for a worker and parent review; at least five are required and no worker was started.");
   const parentReserve = codingParentReviewReserve(remainingRequests);
+  // Model-process management belongs to dispatch, not read-only review queries.
+  const { localModelChanging } = await import("./localModels");
+  context.signal.throwIfAborted();
   const worker = getBot(config.workerBotId), endpoint = resolveEndpoint(config.endpoint);
   if (JSON.stringify(worker) !== JSON.stringify(config.worker) || codingConnectionHash(endpoint) !== config.connectionHash) throw new Error("The pinned worker or connection changed. Start a new coding task with the intended settings; the worker was not silently replaced.");
   if (localModelChanging(endpoint.baseUrl)) throw new Error("The coding worker's model is still loading.");
   assertGoogleConversationAccess(context.conversationId, config.orchestratorBotId);
   assertGoogleConversationAccess(context.conversationId, worker.id);
-  if (!releaseWorkspaceWriter(parent.id)) throw new Error("The parent's earlier operation is still running or has an unknown outcome. Inspect it before starting a coding worker.");
+  const resources = await quiesceRunResources(parent.id, new Error("Quiescing preview processes before coding handoff."));
+  context.signal.throwIfAborted();
+  if (!resources.settled || !releaseWorkspaceWriter(parent.id)) throw new Error("A local process from the earlier step has not settled. Coding handoff waits for its termination proof; no worker started.");
   let entry: ReturnType<typeof beginRun> | undefined;
   try {
     taskTransaction(db(), () => {
@@ -67,14 +72,13 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
       const conversation = createConversation(`Coding worker: ${input.title}`, worker.id);
       bindGoogleWorkerConversation(conversation.id);
       inheritGoogleSources(context.conversationId, conversation.id, worker.id);
-      entry = beginRun(conversation.id, parent.workspace, endpoint.id, config.model, harnessSettings().maxRunSeconds === 0 ? undefined : 300, { parentRunId: parent.id, botId: worker.id });
+      entry = beginRun(conversation.id, parent.workspace, endpoint.id, config.model, undefined, { parentRunId: parent.id, botId: worker.id });
       db().prepare("INSERT INTO delegated_runs VALUES (?,?,?)").run(entry.run.id, parent.id, input.title);
       codingStore().prepare("INSERT INTO coding_workers VALUES (?,?,?,?)").run(entry.run.id, config.taskId, parent.id, current.length + 1);
       codingStore().prepare("INSERT INTO coding_worker_budgets (run_id,parent_reserve) VALUES (?,?)").run(entry.run.id, parentReserve);
       saveContract(conversation.id, structuredClone(contract));
-      addMessage(conversation.id, "user", `${input.prompt}\n\nFixed original acceptance contract (do not weaken or replace):\n${JSON.stringify(contract)}`, { runId: entry.run.id });
+      addMessage(conversation.id, "user", `${input.prompt}\n\nThe fixed original acceptance contract is in the app's run context. Do not weaken or replace it.`, { runId: entry.run.id });
       saveVerification(context.conversationId, null);
-      acquireWorkspaceWriter(entry.run.id, parent.workspace);
     });
   } catch (error) { entry?.dispose(); throw error; }
   const child = entry!;
@@ -97,17 +101,21 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
     }, { maxRounds: remainingRequests === null ? undefined : remainingRequests - parentReserve - 1, modelReasoning: context.modelReasoning }));
     context.signal.throwIfAborted();
     if (result.run.status === "stopped") { stopRun(parent.id); context.signal.throwIfAborted(); }
-    const uncertain = operationsForRun(child.run.id).some(operation => ["executing", "outcome_unknown"].includes(operation.state));
-    if (uncertain || !releaseWorkspaceWriter(child.run.id)) throw new Error("The worker left an operation with an unknown outcome. Writer ownership is retained; automatic repair is blocked.");
-    // Reclaim before the parent reads/verifies so another chat cannot mutate between review steps.
-    acquireWorkspaceWriter(parent.id, parent.workspace);
+    if (!releaseWorkspaceWriter(child.run.id)) throw new Error("The worker left an unconfirmed local process. Writer ownership is retained until it has stopped.");
+    // Each mutating/check operation owns its write lease. Model waits and source
+    // review do not reserve the whole workspace; manifest checks reject changes
+    // between verification and completion. Remote uncertainty blocks replay only.
     saveVerification(context.conversationId, null);
     let artifacts: ReturnType<typeof artifactManifest> = [], evidenceError = "";
     try { artifacts = artifactManifest(artifactPaths(context.conversationId, parent.id), parent.workspace); }
     catch (error) { evidenceError = error instanceof Error ? error.message : String(error); }
     context.emit?.({ type: "stage", id: child.run.id, label: input.title, icon: "draft", state: result.run.status === "completed" ? "done" : "warning", detail: `Worker ${result.run.status}; main bot must read artifacts and verify.` });
     return { result: { runId: child.run.id, conversationId: child.run.conversation_id, workerBotId: worker.id, status: result.run.status,
-      error: result.run.error, answer: result.answer.slice(0, 4000), truncated: result.answer.length > 4000, artifacts, evidenceError,
+      // A settled worker's failed checks are delivered evidence, not a failed
+      // dispatch. Keep its status/reason while allowing the parent to review
+      // the actual changes and decide the next batch. Thrown dispatch/cleanup
+      // errors still follow the ordinary tool-error path below.
+      workerError: result.run.error, answer: result.answer.slice(0, 4000), truncated: result.answer.length > 4000, artifacts, evidenceError,
       workerEvidence: codingWorkerEvidence(listMessages(child.run.conversation_id), child.run.id,
         getAgentState(child.run.conversation_id).verification, verificationIsCurrent(child.run.conversation_id, parent.workspace)),
       ...(config.repairPolicy === "budget" ? { repairPolicy: "orchestrator_decides_within_shared_budget", remainingRequests: taskContext(parent.id)?.roundsRemaining } : { remainingRepairs: config.maxRepairs - children.length }),
@@ -196,7 +204,7 @@ export function codingReviewState(runId: string, requireVerification = false): C
   const gap = (phase: CodingReviewState["phase"], reason: string): CodingReviewState => ({ phase, ...(child ? { childRunId: child.id } : {}), reason });
   if (!child) return gap("worker", "No coding worker has run. Define structured output criteria and dispatch the configured coding worker before claiming completion.");
   if (!child.ended || child.status === "running") return gap("blocked", "The coding worker has not finished.");
-  if (children.some(run => operationsForRun(run.id).some(op => ["executing", "outcome_unknown"].includes(op.state)))) return gap("blocked", "A coding worker operation has an unknown outcome and needs user review.");
+  if (children.some(run => operationsForRun(run.id).some(op => !op.local_settled && ["executing", "outcome_unknown"].includes(op.state)))) return gap("blocked", "A coding worker's local operation has not settled. Inspect its recorded result before continuing writes.");
   let paths: string[];
   try { paths = uniqueArtifactPaths([...codingArtifactPaths(runId), ...(getAgentState(parent.conversation_id).contract?.checks ?? []).filter(check => ["file_exists", "file_contains", "browser"].includes(check.kind)).map(check => check.target)], parent.workspace); }
   catch { return gap("blocked", "A resulting artifact path is outside the workspace or unavailable. Inspect the actual files before review."); }
@@ -220,15 +228,20 @@ export function codingReviewState(runId: string, requireVerification = false): C
   }
   const inspected = new Map<string, { first: number; last: number }[]>();
   const totalLines = new Map<string, number>();
+  const sourcePages = new Map<string, Record<string, unknown>[]>();
   for (const row of reads) {
     try {
       const value = JSON.parse(splitHandle(row.content).content), identity = canonical(value.path);
-      if (typeof value.content !== "string" || !Number.isSafeInteger(value.startLine) || value.startLine < 1 || !Number.isSafeInteger(value.totalLines) || value.totalLines < 1) continue;
       if (!current.some(file => canonical(file.path) === identity && file.sha256 === value.sha256)) continue;
-      const ranges = inspected.get(identity) ?? [];
-      ranges.push({ first: value.startLine, last: Math.min(value.totalLines, value.startLine + value.content.split("\n").length - 1) });
-      inspected.set(identity, ranges); totalLines.set(identity, value.totalLines);
+      const pages = sourcePages.get(identity) ?? [];
+      pages.push(value); sourcePages.set(identity, pages);
     } catch { /* Uninspectable evidence cannot count as reviewed. */ }
+  }
+  for (const [identity, pages] of sourcePages) {
+    try {
+      const coverage = sourceReadCoverage(pages, readFileSync(identity, "utf8"));
+      inspected.set(identity, coverage.ranges); totalLines.set(identity, coverage.totalLines);
+    } catch { /* Missing current source cannot be treated as inspected. */ }
   }
   // Versions the main bot had seen whole before the worker started: its reads of one version covering every line, what
   // it wrote whole, and its edits of a version it had seen. A few lines read to diagnose do not review the rest.

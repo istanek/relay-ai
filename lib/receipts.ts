@@ -102,7 +102,7 @@ export function buildReceipt(runId: string): RunReceipt {
     if (message.name === "x_search" && Array.isArray(result.sources)) receipt.sources.push(...result.sources);
   }
   for (const artifact of registeredArtifacts(runId, true)) {
-    if (artifact.sha256 && artifact.bytes !== null) (receipt.artifacts ??= []).push({ path: artifact.path, sha256: artifact.sha256, bytes: artifact.bytes, producer: artifact.producer, runId: artifact.runId });
+    if (!artifact.temporary && artifact.sha256 && artifact.bytes !== null) (receipt.artifacts ??= []).push({ path: artifact.path, sha256: artifact.sha256, bytes: artifact.bytes, producer: artifact.producer, runId: artifact.runId });
   }
   for (const artifact of registeredArtifacts(runId)) {
     if (["write_file", "edit_file", "generate_image", "browser"].includes(artifact.producer) && artifact.sha256 && !receipt.changes.some(change => artifactKey(change.path) === artifactKey(artifact.path) && change.sha256 === artifact.sha256)) {

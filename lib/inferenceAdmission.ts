@@ -1,0 +1,115 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { TurnTelemetry } from "./turnTelemetry";
+
+type Observer = { onQueueWait?: (waiting: boolean) => void; telemetry?: TurnTelemetry };
+type Ticket = { limit: number; start: () => void };
+type Lane = { active: Set<Ticket>; waiting: Ticket[] };
+type Runtime = { lanes: Map<string, Lane>; observer: AsyncLocalStorage<Observer> };
+// Shared across Next server chunks. A permit covers one HTTP response, never a
+// run: an orchestrator awaiting its children must not own their inference slot.
+const shared = globalThis as typeof globalThis & { relayInferenceAdmission?: Runtime };
+const runtime = shared.relayInferenceAdmission ??= { lanes: new Map(), observer: new AsyncLocalStorage<Observer>() };
+
+export function withInferenceObserver<T>(observer: Observer, work: () => T): T {
+  return runtime.observer.run(observer, work);
+}
+
+/** Loopback model servers are serial by default. Remote servers are unchanged
+ * unless explicitly configured. Aliases, models and API paths on one server
+ * share its lane. No DNS lookup, credentials, URL path or prompt is retained. */
+export function inferencePolicy(input: string | URL, endpoint: string): { key: string; limit: number } | null {
+  const url = new URL(input);
+  if (!['http:', 'https:'].includes(url.protocol)) return null;
+  const local = /^(?:localhost|127\.0\.0\.1|\[::1\])$/i.test(url.hostname);
+  const setting = process.env[`LLM_${endpoint.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_MAX_CONCURRENT_REQUESTS`];
+  const configured = setting !== undefined && /^[1-8]$/.test(setting.trim()) ? Number(setting) : null;
+  if (!local && configured === null) return null;
+  return { key: `${url.protocol}//${local ? 'loopback' : url.hostname.toLowerCase()}:${url.port || (url.protocol === 'https:' ? '443' : '80')}`,
+    limit: configured ?? 1 };
+}
+
+function pump(key: string, lane: Lane) {
+  while (lane.waiting.length) {
+    // Different connection aliases cannot enlarge an already reserved budget.
+    const limit = Math.min(...[...lane.active, ...lane.waiting].map(ticket => ticket.limit));
+    if (lane.active.size >= limit) break;
+    const ticket = lane.waiting.shift()!;
+    lane.active.add(ticket);
+    ticket.start();
+  }
+  if (!lane.active.size && !lane.waiting.length) runtime.lanes.delete(key);
+}
+
+export function inferenceAdmissionSnapshot() {
+  return [...runtime.lanes].map(([backend, lane]) => ({ backend, active: lane.active.size, queued: lane.waiting.length,
+    limit: Math.min(...[...lane.active, ...lane.waiting].map(ticket => ticket.limit)) }));
+}
+
+export async function acquireInference(input: string | URL, endpoint: string, signal?: AbortSignal | null): Promise<(() => void) | null> {
+  signal?.throwIfAborted();
+  const policy = inferencePolicy(input, endpoint);
+  if (!policy) return null;
+  const { key, limit } = policy, observer = runtime.observer.getStore();
+  const lane = runtime.lanes.get(key) ?? { active: new Set<Ticket>(), waiting: [] };
+  runtime.lanes.set(key, lane);
+  const started = performance.now();
+  let waiting = false;
+  const notify = (value: boolean) => { try { observer?.onQueueWait?.(value); } catch { /* Optional presentation. */ } };
+  const recordWait = () => {
+    if (!observer?.telemetry) return;
+    observer.telemetry.queueMs = (observer.telemetry.queueMs ?? 0) + (waiting ? Math.max(0, Math.round(performance.now() - started)) : 0);
+    observer.telemetry.queueRequests = (observer.telemetry.queueRequests ?? 0) + Number(waiting);
+  };
+  return new Promise((resolve, reject) => {
+    const ticket: Ticket = { limit, start: () => {
+      signal?.removeEventListener('abort', cancel);
+      if (waiting) notify(false);
+      recordWait();
+      let released = false;
+      resolve(() => { if (released) return; released = true; lane.active.delete(ticket); pump(key, lane); });
+    } };
+    const cancel = () => {
+      const index = lane.waiting.indexOf(ticket);
+      if (index < 0) return;
+      lane.waiting.splice(index, 1);
+      if (waiting) notify(false);
+      recordWait();
+      reject(signal!.reason);
+      pump(key, lane);
+    };
+    lane.waiting.push(ticket);
+    signal?.addEventListener('abort', cancel, { once: true });
+    if (signal?.aborted) { cancel(); return; }
+    pump(key, lane);
+    if (lane.waiting.includes(ticket)) { waiting = true; notify(true); }
+  });
+}
+
+/** Headers do not finish generation. Hold the permit until EOF, cancellation,
+ * or a read error; cancel the upstream reader even when Stop arrives between
+ * reads. Response bodies stay streaming and are never buffered or cloned. */
+export function admittedResponse(response: Response, release: () => void, signal?: AbortSignal | null): Response {
+  if (!response.body) { release(); return response; }
+  const reader = response.body.getReader();
+  let finished = false;
+  const finish = () => { if (finished) return; finished = true; signal?.removeEventListener('abort', abort); release(); };
+  const cancel = async (reason?: unknown) => { try { await reader.cancel(reason); } finally { finish(); } };
+  const abort = () => { void cancel(signal?.reason).catch(() => undefined); };
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        signal?.throwIfAborted();
+        const item = await reader.read();
+        signal?.throwIfAborted();
+        if (item.done) { finish(); controller.close(); }
+        else controller.enqueue(item.value);
+      } catch (error) { finish(); controller.error(error); }
+    },
+    cancel,
+  }, { highWaterMark: 0 });
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) abort();
+  const wrapped = new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+  for (const field of ['url', 'redirected', 'type'] as const) Object.defineProperty(wrapped, field, { value: response[field] });
+  return wrapped;
+}

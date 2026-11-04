@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import electron from 'electron';
+import { _electron } from 'playwright';
+import '../tests/register.mjs';
+import { launchFolder } from '../tests/helpers.mjs';
+
+// Executes the production verifier in real isolated Chromium windows. No mocked
+// bridge, model or recorded acceptance result; no OS pointer manipulation.
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const output = join(root, 'tests/.tmp', `native-browser-scenarios-${Date.now()}`), workspace = join(output, 'workspace'), profile = join(output, 'profile');
+mkdirSync(workspace, { recursive: true }); mkdirSync(profile);
+const file = join(workspace, 'index.html');
+writeFileSync(file, `<!doctype html><meta charset="utf-8"><style>body{font:18px sans-serif}button,input{padding:14px}#box{position:relative;display:inline-block}#overlay{position:absolute;inset:0;background:red}</style>
+<button id="open">Open</button><section id="cart" hidden><button id="increment">Add</button><output id="count"></output><button id="close">Close</button></section>
+<input id="name" value="old"><button id="save">Save</button><p id="saved"></p>
+<span id="box"><button id="covered">Covered</button><span id="overlay"></span></span><div inert><button id="inert">Inert</button></div><button id="hidden" hidden>Hidden</button>
+<script>let n=Number(localStorage.getItem('count')||0);count.textContent=n;saved.textContent=localStorage.getItem('name')||'';
+document.getElementById('open').onclick=()=>cart.hidden=false;document.getElementById('close').onclick=()=>cart.hidden=true;
+increment.onclick=()=>{count.textContent=++n;localStorage.setItem('count',n)};
+save.onclick=()=>{localStorage.setItem('name',document.getElementById('name').value);saved.textContent=document.getElementById('name').value};
+covered.onclick=()=>{throw Error('Covered control was clicked')};inert.onclick=()=>{throw Error('Inert control was clicked')};</script>`);
+const valuesFile = join(workspace, 'values.html');
+writeFileSync(valuesFile, `<!doctype html><html id="themeRoot"><meta charset="utf-8"><style>body{font:18px sans-serif}button,input,textarea,select{padding:12px}</style>
+<button id="themeToggle">Toggle theme</button><input id="actual" value="real native"><textarea id="notes">real notes</textarea><select id="choice"><option value="real selection">Real selection</option></select>
+<script>
+document.documentElement.dataset.theme=localStorage.getItem('theme')||'dark';
+themeToggle.onclick=()=>{const theme=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=theme;localStorage.setItem('theme',theme)};
+document.documentElement.setAttribute('value','light');document.documentElement.value='light';
+Object.defineProperty(document.getElementById('actual'),'value',{get:()=> 'fabricated own value'});
+for(const type of [HTMLInputElement,HTMLTextAreaElement,HTMLSelectElement]) Object.defineProperty(type.prototype,'value',{get:()=> 'fabricated prototype value'});
+</script></html>`);
+const motionFile = join(workspace, 'motion.html');
+writeFileSync(motionFile, `<!doctype html><meta charset="utf-8"><style>
+button{padding:12px}#drawer{position:fixed;top:100px;left:400px;transform:translateX(280px);transition:transform .32s ease}
+#drawer.open{transform:none}#increment{width:30px;padding:0;height:30px}
+</style><button id="open">Open</button><section id="drawer"><button id="increment">+</button></section><input id="result" readonly>
+<script>
+let clicks=Number(localStorage.getItem('clicks')||0), moving=Number(localStorage.getItem('moving')||0);
+const update=()=>{result.value=clicks+'/'+moving;localStorage.setItem('clicks',clicks);localStorage.setItem('moving',moving)};update();
+document.getElementById('open').onclick=()=>drawer.classList.add('open');
+increment.onpointerdown=()=>{if(drawer.getAnimations().some(a=>a.playState==='running'))moving++;update()};
+increment.onclick=()=>{clicks++;update()};
+</script>`);
+const unstableFile = join(workspace, 'unstable.html');
+writeFileSync(unstableFile, `<!doctype html><meta charset="utf-8"><style>
+@keyframes move{from{transform:translateX(0)}to{transform:translateX(400px)}}
+#moving{position:absolute;top:100px;left:100px;animation:move 2s linear infinite alternate}
+</style><button id="moving">Moving</button><script>moving.onpointerdown=()=>console.error('Unexpected input on unstable target');</script>`);
+const replacingFile = join(workspace, 'replacing.html');
+writeFileSync(replacingFile, `<!doctype html><meta charset="utf-8"><div id="host"><button id="moving">Replacing</button></div>
+<script>document.addEventListener('pointerdown',()=>console.error('Unexpected input on unstable target'));setInterval(()=>{host.firstChild.replaceWith(host.firstChild.cloneNode(true))},10);</script>`);
+const launcher = join(output, 'launch.cjs');
+writeFileSync(launcher, `const {app}=require('electron');app.setPath('userData',${JSON.stringify(profile)});app.on('window-all-closed',()=>{});app.whenReady().then(async()=>{globalThis.verify=(await import(${JSON.stringify(pathToFileURL(join(root, 'electron/html-verifier.js')).href)})).verifyHtml;});`);
+const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|SPARK_|AGENT_|TYPESAFE_)/i.test(key)) delete env[key];
+const app = await _electron.launch({ executablePath: electron, args: [launcher], cwd: launchFolder(profile), env, timeout: 30000 });
+const proof = { actualElectron: true, windowsHidden: true, nativeInput: 'CDP only', cases: [], passed: false };
+const run = async (name, steps, assertion, expectedPass, page = file) => {
+  const result = await app.evaluate(async (_, input) => {
+    while (!globalThis.verify) await new Promise(resolve => setTimeout(resolve, 10));
+    return globalThis.verify(input);
+  }, { file: page, root: workspace, steps, assertions: [assertion] });
+  proof.cases.push({ name, result });
+  assert.equal(result.passed, expectedPass, `${name}: ${result.errors.join('; ')}`);
+  return result;
+};
+try {
+  const actions = [{ action: 'click', selector: '#open' }, ...Array.from({ length: 4 }, () => ({ action: 'click', selector: '#increment' })), { action: 'reload' }, { action: 'click', selector: '#open' }];
+  const counted = await run('four actual increments survive reload', actions, { assertion: 'text_contains', selector: '#count', expected: '4' }, true);
+  assert.equal(counted.completedSteps, 7);
+  await run('separate check gets empty storage', [{ action: 'click', selector: '#open' }], { assertion: 'text_contains', selector: '#count', expected: '0' }, true);
+  await run('typed value survives save and reload', [{ action: 'fill', selector: '#name', value: 'Night shift' }, { action: 'click', selector: '#save' }, { action: 'reload' }], { assertion: 'text_contains', selector: '#saved', expected: 'Night shift' }, true);
+  await run('actual input value', [{ action: 'fill', selector: '#name', value: 'Relay' }], { assertion: 'value', selector: '#name', expected: 'Relay' }, true);
+  await run('close hides previously open drawer', [{ action: 'click', selector: '#open' }, { action: 'click', selector: '#close' }], { assertion: 'hidden', selector: '#cart' }, true);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const motion = await run(`animated drawer receives exactly two settled clicks ${attempt + 1}`,
+      [{ action: 'click', selector: '#open' }, { action: 'click', selector: '#increment' }, { action: 'click', selector: '#increment' }, { action: 'reload' }],
+      { assertion: 'value', selector: '#result', expected: '2/0' }, true, motionFile);
+    assert.equal(motion.completedSteps, 4);
+  }
+  for (const [name, page] of [['moving', unstableFile], ['replaced', replacingFile]]) {
+    const unstable = await run(`never dispatch input to a continuously ${name} target`, [{ action: 'click', selector: '#moving' }],
+      { assertion: 'visible', selector: 'body' }, false, page);
+    assert.equal(unstable.completedSteps, 0);
+    assert.ok(unstable.errors.some(error => error.includes('still moving or changing')));
+    assert.ok(unstable.errors.every(error => !error.includes('Unexpected input')));
+  }
+  await run('incorrect predicate fails', [], { assertion: 'value', selector: '#name', expected: 'fabricated' }, false);
+  const fakeRoot = await run('html value expando and attribute cannot pass through an ID selector', [], { assertion: 'value', selector: '#themeRoot', expected: 'light' }, false, valuesFile);
+  assert.equal(fakeRoot.assertions[0].elements[0].nativeFormValue, false);
+  assert.equal(fakeRoot.assertions[0].elements[0].value, null);
+  assert.match(fakeRoot.assertions[0].detail, /not a native input/);
+  await run('input own value cannot fake native evidence', [], { assertion: 'value', selector: '#actual', expected: 'fabricated own value' }, false, valuesFile);
+  await run('input native value survives own and prototype shadows', [], { assertion: 'value', selector: '#actual', expected: 'real native' }, true, valuesFile);
+  await run('textarea native value survives prototype replacement', [], { assertion: 'value', selector: '#notes', expected: 'real notes' }, true, valuesFile);
+  await run('select native value survives prototype replacement', [], { assertion: 'value', selector: '#choice', expected: 'real selection' }, true, valuesFile);
+  await run('visible attribute selector proves actual theme after toggle and reload', [{ action: 'click', selector: '#themeToggle' }, { action: 'reload' }], { assertion: 'visible', selector: 'html[data-theme="light"]' }, true, valuesFile);
+  for (const selector of ['#covered', '#inert', '#hidden']) {
+    const blocked = await run(`refuse ${selector}`, [{ action: 'click', selector }], { assertion: 'visible', selector: 'body' }, false);
+    assert.equal(blocked.completedSteps, 0);
+  }
+  const cleanup = await app.evaluate(async ({ BrowserWindow }, input) => {
+    const controller = new AbortController();
+    const pending = globalThis.verify(input, controller.signal);
+    setTimeout(() => controller.abort(new Error('Native scenario Stop')), 50);
+    const result = await pending;
+    return { cancelled: result.cancelled, passed: result.passed, settled: result.terminationProof?.viewDestroyed, windows: BrowserWindow.getAllWindows().length };
+  }, { file, root: workspace, steps: Array.from({ length: 20 }, () => ({ action: 'reload' })), assertions: [{ assertion: 'visible', selector: 'body' }] });
+  assert.deepEqual(cleanup, { cancelled: true, passed: false, settled: true, windows: 0 }); proof.cases.push({ name: 'Stop closes actual verifier window', cleanup });
+  const actionCleanup = await app.evaluate(async ({ BrowserWindow }, input) => {
+    const controller = new AbortController();
+    const pending = globalThis.verify(input, controller.signal);
+    setTimeout(() => controller.abort(new Error('Stop while waiting for stable target')), 500);
+    const result = await pending;
+    return { cancelled: result.cancelled, passed: result.passed, settled: result.terminationProof?.viewDestroyed, windows: BrowserWindow.getAllWindows().length };
+  }, { file: unstableFile, root: workspace, steps: [{ action: 'click', selector: '#moving' }], assertions: [] });
+  assert.deepEqual(actionCleanup, { cancelled: true, passed: false, settled: true, windows: 0 }); proof.cases.push({ name: 'Stop interrupts target stability wait', cleanup: actionCleanup });
+  // The same native observations also pass through the actual saved contract,
+  // verifyTask, per-scenario cache and artifact-version evidence path.
+  Object.assign(process.env, { SPARK_CHAT_DB: join(profile, 'acceptance.db'), AGENT_WORKSPACE: workspace,
+    SPARK_AGENT_HOME: join(profile, 'agent'), SPARK_CHAT_CONFIG_FILE: join(profile, 'config.env'),
+    SPARK_DEFAULT_TEAM: 'presets', SPARK_MCP_HIDDEN: '*', LLM_TEST_URL: 'http://127.0.0.1:1/v1' });
+  const db = await import('../lib/db.ts'), { beginRun } = await import('../lib/runs.ts');
+  const { executeTool } = await import('../lib/tools.ts'), { verifyTask } = await import('../lib/verification.ts');
+  const conversation = db.createConversation('Native acceptance integration'), entry = beginRun(conversation.id, workspace, 'test', 'unused');
+  let verifierCalls = 0;
+  globalThis.__sparkChatVerifyHtml = async input => { verifierCalls++; return app.evaluate(async (_, input) => globalThis.verify(input), input); };
+  try {
+    const checks = [
+      { kind: 'browser', target: 'index.html', assertion: 'text_contains', selector: '#count', expected: '4', steps: actions, description: 'Cart count persists' },
+      { kind: 'browser', target: 'index.html', assertion: 'visible', selector: '#cart', steps: actions, description: 'Reopened cart visible' },
+      { kind: 'browser', target: 'index.html', assertion: 'hidden', selector: '#cart', description: 'Fresh page starts closed' },
+    ];
+    await executeTool('set_task_contract', { objective: 'Verify actual cart persistence', scope: ['index.html'], constraints: [], acceptance: ['Four increments survive reload and reopening'], checks, decisions: [], risks: [],
+      coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'behavior', checkIndexes: [0, 1, 2] }] },
+      { conversationId: conversation.id, runId: entry.run.id, workspace, signal: entry.controller.signal });
+    const result = await verifyTask(conversation.id, workspace, entry.controller.signal, undefined, entry.run.id);
+    assert.equal(result.passed, true, JSON.stringify(result.results.filter(item => !item.passed)));
+    assert.equal(verifierCalls, 2, 'same steps share a page; fresh-load check uses a separate page');
+    assert.equal(result.results[0].evidence.execution.setupActions, 7);
+    assert.equal(result.results[2].evidence.execution.setupActions, 0);
+    proof.cases.push({ name: 'saved contract/native verifier/versioned evidence', verifierCalls, result });
+    db.closeDb();
+    assert.deepEqual(db.getAgentState(conversation.id).contract.checks, checks, 'scenario survives real SQLite reopen');
+    proof.cases.push({ name: 'contract survives SQLite reopen', passed: true });
+  } finally { db.finishRun(entry.run.id, 'stopped'); entry.dispose(); db.closeDb(); delete globalThis.__sparkChatVerifyHtml; }
+  proof.passed = true;
+} finally {
+  await app.close(); writeFileSync(join(output, 'proof.json'), JSON.stringify(proof, null, 2)); console.log(JSON.stringify({ output, passed: proof.passed, cases: proof.cases.length }));
+}

@@ -95,6 +95,8 @@ test("delegated X passes share the parent's four-pass allowance across concurren
 });
 
 test("parent Stop cancels delegated in-flight X searches without another provider request", async () => {
+  // Both cloud model and cloud X API are hosted on one local fixture port.
+  process.env.LLM_TEST_MAX_CONCURRENT_REQUESTS = "3";
   let searches = 0;
   const { entry, context } = await setup((body, response, _count, request) => {
     if (request.url.endsWith("/responses")) {
@@ -104,8 +106,11 @@ test("parent Stop cancels delegated in-flight X searches without another provide
   });
   const work = withResearchBudget(() => delegateTasks(["A", "B"].map(title => ({ title, bot_id: "researcher", prompt: `Research ${title}` })), context));
   for (let i = 0; i < 400 && searches < 2; i++) await new Promise(resolve => setTimeout(resolve, 5));
-  assert.equal(searches, 2); stopRun(entry.run.id);
+  assert.equal(searches, 2);
+  const stoppedAt = performance.now();
+  stopRun(entry.run.id);
   const results = await work;
+  assert.ok(performance.now() - stoppedAt < 5000, 'Parent Stop must settle its workers promptly, independently of HTTP fixture teardown');
   assert.equal(searches, 2); assert.ok(results.every(result => result.status === "stopped"));
   assert.ok(delegatedRuns(entry.run.id).every(run => run.status === "stopped"));
   const attempts = delegatedRuns(entry.run.id).flatMap(run => listMessages(run.conversation_id).filter(row => row.name === "x_search"));

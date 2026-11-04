@@ -89,24 +89,21 @@ test("S2: a reasoning-only output cutoff recovers once through a recover_output 
   assert.equal(JSON.parse(trace.toolRows[0].content).noActionExecuted, true);
 });
 
-test("S3: the third identical action call is refused, the loop closes without tools and the run needs review", async () => {
-  const trace = await scenario((body, response, count) => {
-    if (count <= 3) reply(response, { calls: [{ name: "update_plan", args: { steps: [{ step: "Same plan", status: "in_progress" }] } }] });
+test("S3: repeated unchanged actions are measured after execution and end after bounded correction", async () => {
+  const trace = await scenario((body, response) => {
+    if (body.tools) reply(response, { calls: [{ name: "update_plan", args: { steps: [{ step: "Same plan", status: "in_progress" }] } }] });
     else reply(response, { content: "Closing summary: the task remains unfinished." });
-  });
-  assert.deepEqual(trace.events, ["plan", "context", "speaker:<msg>", "stage:<msg>_0:active", "plan", "stage:<msg>_0:done", "context", "speaker:<msg>", "stage:<msg>_0:active", "plan", "stage:<msg>_0:done",
-    "context", "speaker:<msg>", "stage:<msg>_0:active", "stage:<msg>_0:error", "context", "speaker:<msg>", "delta", "stats"]);
-  assert.deepEqual(trace.shape, [USER, CALLS, TOOL("update_plan"), CALLS, TOOL("update_plan"), CALLS, TOOL("update_plan", "error"), PROSE]);
+  }, { ledgerCap: 40 });
   assert.equal(trace.outcome.status, "needs_review");
-  assert.equal(trace.outcome.reason, "Stopped a repeated tool-call loop with no progress. The task remains unfinished.");
-  assert.equal(trace.outcome.stats.rounds, 4); assert.equal(trace.outcome.stats.toolCalls, 2, "A refused call is not counted as a tool call.");
-  assert.match(trace.toolRows[2].content, /This action was not repeated/); assert.equal(JSON.parse(trace.toolRows[2].content).cancelled, false);
-  assert.equal(trace.requests.length, 4);
-  assert.equal(trace.requests[3].tools, undefined, "The closing request carries no tools."); assert.equal(trace.requests[3].max_tokens, 2048);
-  assert.match(trace.requests[3].messages.at(-1).content, /Stopped a repeated tool-call loop/);
+  assert.match(trace.outcome.reason, /no new evidence or changed result/);
+  assert.equal(trace.outcome.stats.toolCalls, 8, "Initial plan plus seven measured no-ops; the third valid call is never preempted.");
+  assert.equal(trace.toolRows.length, 8);assert.ok(trace.toolRows.every(row=>row.state==='done'));
+  assert.equal(trace.events.filter(event=>event.startsWith('stage:progress_')&&event.endsWith(':warning')).length,1);
+  assert.equal(trace.requests.length,9);assert.equal(trace.requests.at(-1).tools,undefined);
+  assert.match(trace.requests.at(-1).messages.at(-1).content,/repeated inspections/);
 });
 
-test("S3b: identical inspection calls are exempt from the repetition guard and the run completes with tools still offered", async () => {
+test("S3b: three identical reads stay within the measured correction allowance and keep tools available", async () => {
   const trace = await scenario((body, response, count) => {
     if (count <= 3) reply(response, { calls: [{ name: "read_file", args: { path: "notes.md" } }] });
     else reply(response, { content: "Read the notes three times; nothing changed." });
@@ -124,13 +121,13 @@ test("S4: when the shared ledger reserves its last request, a failed transport r
     if (body.tools) { response.writeHead(503, { "retry-after": "0.1" }); response.end("Temporary provider failure"); return; }
     reply(response, { content: "The shared allowance is spent; the task remains unfinished." });
   }, { ledgerCap: 2 });
-  assert.deepEqual(trace.events, ["plan", "context", "speaker:<msg>", "context", "speaker:<msg>", "delta", "stats"]);
+  assert.deepEqual(trace.events, ["plan", "context", "speaker:<msg>", "stage:provider_wait_<msg>:active", "stage:provider_wait_<msg>:done", "context", "speaker:<msg>", "delta", "stats"]);
   assert.deepEqual(trace.shape, [USER, ["assistant", "", "rejected", false, false], PROSE]);
   assert.equal(trace.outcome.status, "budget_exhausted");
   assert.match(trace.outcome.reason, /reserving its last shared model request/);
   assert.equal(trace.outcome.stats.rounds, 1); assert.equal(trace.outcome.stats.toolCalls, 0);
   assert.equal(trace.requests.length, 2, "The reserved slot is never spent on another failing action request.");
-  assert.ok(Array.isArray(trace.requests[0].tools)); assert.equal(trace.requests[1].tools, undefined); assert.equal(trace.requests[1].max_tokens, 2048);
+  assert.ok(Array.isArray(trace.requests[0].tools)); assert.equal(trace.requests[1].tools, undefined); assert.equal(trace.requests[1].max_tokens, 4096);
   assert.equal(trace.assistantRows[0].content, ""); assert.match(trace.assistantRows[1].content, /allowance is spent/);
 });
 

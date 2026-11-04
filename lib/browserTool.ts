@@ -19,6 +19,8 @@ import { contextLimit, readConfig, resolveEndpoint } from "./provider";
 import { approveBrowserAction, decideApproval, pendingApprovals } from "./toolApprovals";
 import type { ToolContext, ToolOutcome } from "./tools";
 import { ensureWorkspace } from "./workspace";
+import { assertOperationMayCommit } from "./operationEffects";
+import { assertExternalOperationReplayAllowed, recordExternalOperation } from "./toolOperations";
 
 /**
  * The built-in browser as the model's `browser` tool (docs/BROWSER.md). The
@@ -283,7 +285,7 @@ async function withActed(error: unknown, answer: Promise<BrowserReply>): Promise
     new Promise(resolve => { timer = setTimeout(resolve, ACTED_WAIT_MS); })]);
   clearTimeout(timer);
   if (!acted?.sent?.length && !acted?.decided?.length) return error;
-  return Object.assign(new Error(error instanceof Error ? error.message : "Interrupted."), { name: "AbortError", interrupted: true, acted: printable(acted) });
+  return Object.assign(new Error(error instanceof Error ? error.message : "Interrupted."), { name: "AbortError", ...(interruptedStep(error) ? { interrupted: true } : {}), acted: printable(acted) });
 }
 
 async function act(bridge: BrowserBridge, request: BrowserRequest, signal?: AbortSignal): Promise<BrowserReply> {
@@ -304,7 +306,7 @@ async function act(bridge: BrowserBridge, request: BrowserRequest, signal?: Abor
   } catch (error) {
     // Main closes a stopped session itself; a session that stopped answering is closed here.
     if (error instanceof BridgeTimeout) void bridge.close(request.session).catch(() => { /* Already gone. */ });
-    if (interrupted && answer) throw await withActed(error, answer);
+    if (signal?.aborted && answer) throw await withActed(error, answer);
     throw error;
   } finally {
     clearTimeout(timer);
@@ -601,6 +603,8 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
     inspectedElement = element;
   }
   const mode = approvalMode(), requests: RequestOutcome[] = [], refused: RefusedRequest[] = [];
+  const intent = { url: state.url, action, target: inspectedElement ? { role: inspectedElement.role, name: inspectedElement.name } : args.ref, text: args.text, key: args.key };
+  assertExternalOperationReplayAllowed(root, "browser", intent);
   let element = inspectedElement, sentMore = 0;
   try {
     let reply = await act(bridge, { ...request, ...checked, ...(allowsRequests(mode, state) ? { allowRequests: true } : {}) }, context.signal);
@@ -619,7 +623,7 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
     const acted = actedOf(error);
     element ??= acted?.element;
     const target: Target = element ? { ref: element.ref, role: element.role, name: element.name } : { ref: args.ref, role: "element", name: "" };
-    throw sentBeforeInterrupt(error, context.signal, [...requests, ...sentAtOnce(acted ?? {})], sentMore + (acted?.sentMore ?? 0), actionPhrase(action, target, keyName));
+    throw sentBeforeInterrupt(error, context, root, intent, [...requests, ...sentAtOnce(acted ?? {})], sentMore + (acted?.sentMore ?? 0), actionPhrase(action, target, keyName));
   }
 }
 
@@ -628,11 +632,13 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
  * way, an approved request): the interrupted result says first what went, from the replies so far and main's answer to
  * the abort, or a model told only to check its effects could order a second time. Anything else passes unchanged.
  */
-function sentBeforeInterrupt(error: unknown, signal: AbortSignal | undefined, requests: RequestOutcome[], sentMore: number, phrase: string): unknown {
-  if (!signal?.aborted || !interruptedStep(signal.reason)) return error;
+function sentBeforeInterrupt(error: unknown, context: ToolContext, root: string, intent: Record<string, unknown>, requests: RequestOutcome[], sentMore: number, phrase: string): unknown {
+  const signal = context.signal;
+  if (!signal?.aborted) return error;
   const sent = requestReport({ requests, refused: [], sentMore }, phrase).fields.sent as string[] | undefined;
   if (!sent) return error;
-  return Object.assign(new Error(alreadySent(sent, phrase, error instanceof Error ? error.message : "Interrupted.")), { name: "AbortError", interrupted: true });
+  recordExternalOperation(context.runId, root, "browser", intent, `Browser request sent before Stop/interruption: ${sent.map(withoutQueries).join("; ")}. Local browser dispatch ended; inspect the destination before repeating this action.`);
+  return Object.assign(new Error(alreadySent(sent, phrase, error instanceof Error ? error.message : "Interrupted.")), { name: "AbortError", ...(interruptedStep(signal.reason) ? { interrupted: true } : {}) });
 }
 
 /**
@@ -787,6 +793,7 @@ async function screenshot(bridge: BrowserBridge, context: ToolContext, state: Ru
   const reply = await act(bridge, { session: state.key, action: "screenshot" }, context.signal);
   adopt(state, reply); count(reply);
   if (reply.error || !reply.png) return errorReply(reply, state, root, reply.error ?? "the browser returned no picture");
+  assertOperationMayCommit(context.signal);
   const file = saveBrowserScreenshot(Buffer.isBuffer(reply.png) ? reply.png : Buffer.from(reply.png), root);
   if (context.runId && context.emit) publishCodeProgress({ id: `${context.runId}:${file.path}`, runId: context.runId, root, path: file.path, content: "", phase: "saved", operation: "write", sha256: file.sha256 }, context.emit);
   const pixels = await acceptsImages(context, state);

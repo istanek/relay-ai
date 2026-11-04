@@ -6,6 +6,7 @@ import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.
 import { addMessage, closeDb, createConversation, finishRun, getSetting, listConversations, listMessages, setSetting } from "../lib/db.ts";
 import { bots, getBot, saveBot } from "../lib/bots.ts";
 import { automaticTaskRoute } from "../lib/taskRouting.ts";
+import { bindCodingRoute } from "../lib/codingRouting.ts";
 import { automaticCodingConfig } from "../lib/codingRouting.ts";
 import { pinCodingConfig, prepareCodingConfig } from "../lib/codingOrchestrationState.ts";
 import { beginRun } from "../lib/runs.ts";
@@ -112,9 +113,9 @@ test("paired browser page and form requests stay with their bot before research 
   assert.equal(server.requests.length, 0, "scope preservation does not depend on another judgment");
   assert.equal(tabReads, 0, "routing only preserves ownership; the scoped read performs access later");
   const research = await automaticTaskRoute({ botId: "spark", conversationId: conversation.id, message: "Najdi srovnani pujcek od ceskych bank." });
-  assert.equal(research.suggestion.bot.id, "archive", "ordinary research still uses normal specialist routing");
+  assert.equal(research.suggestion, null, "A later research request retains this conversation's owner.");
   globalThis.__sparkChromeTabs.hasRemembered = () => false;
-  const unpaired = await automaticTaskRoute({ botId: "spark", conversationId: conversation.id, message: "Projdi web banky." });
+  const unpaired = await automaticTaskRoute({ botId: "spark", message: "Projdi web banky." });
   assert.equal(unpaired.suggestion.bot.id, "archive", "wording alone never creates browser permission");
 });
 
@@ -241,15 +242,15 @@ test("twenty long overlapping profiles preserve a routable roster by explicitly 
   assert.equal(server.requests.length, 1, "An oversized request must not trigger an inference call or drop candidates to fit.");
 });
 
-test("contextual, uncertain and explicit stay choices retain source history without a fallback", async () => {
+test("established conversations bypass the global router and retain source history", async () => {
   const { judge, server } = await setup(), conversation = createConversation("Earlier assignment", source.botId);
   addMessage(conversation.id, "user", "An earlier task which is never copied into another chat.");
-  for (const select of [() => "unclear", () => "stay", body => ({ choice: optionFor(body, "code", "code"), p: .7 })]) {
-    judge.select = select; const before = server.requests.length, result = await automaticTaskRoute({ ...source, message: "Yes, build it.", conversationId: conversation.id });
-    assert.equal(result.coding, null); assert.equal(result.suggestion, null); assert.equal(server.requests.length, before + 1);
+  for (const choice of ["unclear", "stay", "job_1"]) {
+    judge.select = () => choice;
+    const result = await automaticTaskRoute({ ...source, message: "Yes, build it.", conversationId: conversation.id });
+    assert.equal(result.coding, null); assert.equal(result.suggestion, null);
   }
-  assert.match(server.requests[0].questions.task_route.criteria.unclear, /Earlier conversation is not forwarded/);
-  assert.equal(server.requests[0].questions.task_route.criteria.continue_code, undefined);
+  assert.equal(server.requests.length, 0);
   assert.equal(listConversations().length, 1); assert.equal(listMessages(conversation.id).length, 1);
 });
 
@@ -280,124 +281,27 @@ test("profile, teammate and source grants changed in flight discard a formerly v
   }
 });
 
-test("same-chat coding edits retain review while questions stay current", async () => {
-  const { temp, judge, server } = await setup(), { conversation, input } = codingChat(temp);
-  judge.select = () => "continue_code";
-  assert.deepEqual((await automaticTaskRoute(input)).coding, { orchestratorBotId: "spark", workerBotId: "writer" });
-  assert.deepEqual(server.requests[0].state.current_coding_task, { orchestratorBotId: "spark", workerBotId: "writer" });
-  assert.match(server.requests[0].questions.task_route.criteria.continue_code, /No chat transfer occurs/);
-  assert.equal(server.requests[0].state.bots[0].job_option, "stay");
-  assert.equal(server.requests[0].state.bots[0].code_option, "continue_code");
-  assert.equal(server.requests[0].questions.task_route.criteria.job_0, undefined, "Current non-coding role has only one choice.");
-  assert.equal(server.requests[0].questions.task_route.criteria.code_0, undefined, "Existing worker has only one coding choice.");
-  judge.select = () => "stay"; assert.equal((await automaticTaskRoute({ ...input, message: "Why that algorithm?" })).coding, null);
-  const explanation = beginRun(conversation.id, temp.path, "test", "test-model", undefined, { botId: "writer" });
-  addMessage(conversation.id, "user", "Why that algorithm?", { runId: explanation.run.id });
-  addMessage(conversation.id, "assistant", "An explanation without code changes.", { runId: explanation.run.id });
-  finishRun(explanation.run.id, "completed"); explanation.dispose();
-  judge.select = () => "continue_code";
-  assert.deepEqual((await automaticTaskRoute({ ...input, message: "Now change that button to blue." })).coding, { orchestratorBotId: "spark", workerBotId: "writer" });
-  assert.deepEqual(server.requests.at(-1).state.current_coding_task, { orchestratorBotId: "spark", workerBotId: "writer" });
-  assert.equal(listMessages(conversation.id).length, 3); assert.equal(listConversations().length, 1);
-});
-
-test("same-chat visual follow-ups retain a masked coding artifact brief and nonempty context before optional personas", async () => {
+test("selected coding ownership survives the first empty chat and every follow-up without classifier latency", async () => {
   const { temp, judge, server } = await setup();
-  const secret = "PRIVATE_ROUTING_ARTIFACT_SECRET_92"; process.env.ROUTING_ARTIFACT_SECRET = secret;
-  const contract = { objective: `Implement the coffee brand website with WebGL. ${secret}`, scope: ["index.html"], constraints: [], decisions: [], risks: [], acceptance: ["The website works"],
-    checks: [{ kind: "file_exists", target: "index.html", description: "Website exists" }, { kind: "command", target: "node private-check.cjs", description: "Original test" }] };
-  const { conversation, input } = codingChat(temp, contract);
-  for (const bot of bots()) saveBot({ ...bot, instructions: bot.description + " Detailed responsibility and boundary. ".repeat(90) });
-  for (let n = 0; n < 4; n++) addMessage(conversation.id, "assistant", `Current website verification ${n}. ` + "The existing index.html was read and checked. ".repeat(30));
-  for (let n = 0; n < 4; n++) addMessage(conversation.id, "assistant", "");
-  judge.select = () => "continue_code";
-  const result = await automaticTaskRoute({ ...input, message: "Change the design to a quiet editorial style." });
-  assert.deepEqual(result.coding, existingPair);
-  const body = server.requests.at(-1);
-  assert.match(body.state.current_coding_artifact.objective, /coffee brand website/);
-  assert.deepEqual(body.state.current_coding_artifact.artifacts, ["index.html"]);
-  assert.equal(body.state.recent_conversation_context.length, 4);
-  assert.ok(body.state.recent_conversation_context.every(row => row.text.trim()));
-  assert.ok(Buffer.byteLength(JSON.stringify(body.state)) <= 8000);
-  assert.ok(body.state.bots.some(bot => bot.instructions_excerpted));
-  assert.doesNotMatch(JSON.stringify(body), /PRIVATE_ROUTING_ARTIFACT_SECRET_92|private-check/);
-  assert.match(body.questions.task_route.criteria.continue_code, /visual style/);
-  // The preserved artifact is context, never an instruction to force delegation or override a valid negative answer.
-  judge.select = () => "stay";
-  assert.equal((await automaticTaskRoute({ ...input, message: "Explain that design; do not make changes or delegate." })).coding, null);
-  const ordinary = createConversation("Unrelated chat", "writer");
-  await automaticTaskRoute({ ...input, conversationId: ordinary.id, message: "Explain this design concept." });
-  assert.equal(server.requests.at(-1).state.current_coding_artifact, undefined);
-});
-
-test("a leading coding continuation preserves existing review below the new-transfer threshold", async () => {
-  const { temp, judge, server } = await setup(), { input } = codingChat(temp);
-  const explanation = beginRun(input.conversationId, temp.path, "test", "test-model", undefined, { botId: "writer" });
-  addMessage(input.conversationId, "assistant", "An explanation with no implementation.", { runId: explanation.run.id });
-  finishRun(explanation.run.id, "completed"); explanation.dispose();
-  const message = "Add editing to the existing task while preserving saved data. private-routing-fixture-text";
-  judge.select = body => {
-    // Reproduce the observed confidence .79 with selected probability under the separate .85 application gate.
-    const answer = jevAnswers(body, { task_route: { choice: "continue_code", p: .84 } }).answers.task_route;
-    answer.confidence = .79; return answer;
-  };
-  const result = await automaticTaskRoute({ ...input, message });
-  assert.deepEqual(result.coding, existingPair); assert.match(result.notice, /existing coding team and independent review/);
-  assert.equal(server.requests.length, 1); assert.equal(listConversations().length, 1);
-  const events = readFileSync(join(temp.path, "logs", "spark-chat.log"), "utf8").trim().split("\n").map(line => JSON.parse(line));
-  const decision = events.findLast(event => event.event === "routing.task_decision");
-  assert.equal(decision.choice, "continue_code"); assert.equal(decision.selectedProbability, .84); assert.equal(decision.confidence, .79);
-  assert.equal(decision.decision, "coding"); assert.equal(decision.reason, "existing_team_uncertain");
-  assert.equal(decision.conversationId, input.conversationId); assert.equal(decision.orchestratorBotId, "spark");
-  assert.doesNotMatch(JSON.stringify(events), /private-routing-fixture-text|Add editing|Build a calculator/);
-  for (const select of [() => ({ choice: "continue_code", p: .7 })]) {
-    judge.select = select;
-    assert.deepEqual((await automaticTaskRoute(input)).coding, existingPair);
+  const empty = createConversation("Selected team", "writer");
+  bindCodingRoute(empty.id, { botId: "writer" }, false, "writer");
+  assert.deepEqual((await automaticTaskRoute({ botId: "writer", conversationId: empty.id, message: "Build the page" })).coding, existingPair);
+  const { input } = codingChat(temp);
+  for (const message of ["Make that button red.", "Why that algorithm?", "Change the design to Japanese minimalism.", "x".repeat(3001)]) {
+    judge.select = () => "job_1";
+    assert.deepEqual((await automaticTaskRoute({ ...input, message })).coding, existingPair);
   }
-  judge.select = () => "stay";
-  assert.equal((await automaticTaskRoute({ ...input, message: "Explain the code; do not change it or delegate." })).coding, null);
-  const last = JSON.parse(readFileSync(join(temp.path, "logs", "spark-chat.log"), "utf8").trim().split("\n").at(-1));
-  assert.equal(last.reason, "current_role"); assert.equal(last.selectedProbability, .96);
-});
-
-test("unavailable Jev and unusable selected-model routing cannot infer coding from chat history", async () => {
-  const { temp, judge, server } = await setup(), { input } = codingChat(temp);
   judge.status = 503;
-  assert.equal((await automaticTaskRoute(input)).coding, null);
+  assert.deepEqual((await automaticTaskRoute(input)).coding, existingPair);
   delete process.env.TYPESAFE_API_KEY;
-  assert.equal((await automaticTaskRoute(input)).coding, null);
-  assert.equal((await automaticTaskRoute({ ...input, message: "x".repeat(3001) })).coding, null);
-  assert.equal((await automaticTaskRoute({ ...input, message: "界".repeat(2800) })).coding, null);
-  assert.equal((await automaticTaskRoute({ botId: "writer", message: input.message })).coding, null);
-  const other = createConversation("Unrelated chat", "writer");
-  assert.equal((await automaticTaskRoute({ ...input, conversationId: other.id })).coding, null);
-  assert.equal(server.requests.filter(body => body.questions).length, 1);
-  assert.equal(server.requests.filter(body => body.messages).length, 4); assert.equal(listConversations().length, 2);
+  assert.deepEqual((await automaticTaskRoute(input)).coding, existingPair);
+  assert.equal(server.requests.length, 0, "Neither Jev nor selected-model classification runs on existing ownership.");
+  const events = readFileSync(join(temp.path, "logs", "spark-chat.log"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.findLast(event => event.event === "routing.task_decision").reason, "bound_conversation");
 });
 
-test("uncertain artifact questions do not require a worker just because this chat used one", async () => {
-  const { temp, judge } = await setup(), { input } = codingChat(temp);
-  const message = "muzu vzit jen ten html a poslat ho emailem, nebo potrebuji i jine soubory?";
-  for (const select of [
-    body => { const raw = jevAnswers(body, { task_route: { choice: "stay", p: .54 } }).answers.task_route; raw.confidence = .5; return raw; },
-    body => ({ choice: optionFor(body, "writing"), p: .44 }),
-    () => "unclear",
-  ]) {
-    judge.select = select;
-    const result = await automaticTaskRoute({ ...input, message });
-    assert.equal(result.coding, null); assert.equal(result.suggestion, null);
-    assert.match(result.notice, /stays with the current bot/);
-    const event = JSON.parse(readFileSync(join(temp.path, "logs", "spark-chat.log"), "utf8").trim().split("\n").at(-1));
-    assert.equal(event.decision, "stay"); assert.equal(event.reason, "uncertain");
-  }
-  judge.select = () => "continue_code";
-  assert.deepEqual((await automaticTaskRoute({ ...input, message: "Now add an export button." })).coding, existingPair);
-  assert.equal(listConversations().length, 1); assert.equal(listMessages(input.conversationId).length, 1);
-});
-
-test("existing-team uncertainty cannot bypass permission changes or cancellation", async () => {
-  const { temp, judge } = await setup(), { input } = codingChat(temp), profiles = bots();
-  judge.select = () => ({ choice: "continue_code", p: .7 });
+test("existing-team ownership rechecks permissions and respects cancellation before choosing a route", async () => {
+  const { temp, server } = await setup(), { input } = codingChat(temp), profiles = bots();
   for (const mutate of [
     () => saveBot({ ...getBot("writer"), teammates: [] }),
     () => saveBot({ ...getBot("spark"), teammates: [] }),
@@ -405,13 +309,13 @@ test("existing-team uncertainty cannot bypass permission changes or cancellation
     () => saveBot({ ...getBot("spark"), tools: ["read_file"] }),
     () => setSetting(`google.sources.${input.conversationId}`, JSON.stringify([{ accountId: "revoked", service: "gmail" }])),
   ]) {
-    setSetting("bot_profiles", JSON.stringify(profiles)); setSetting(`google.sources.${input.conversationId}`, "[]"); judge.mutate = mutate;
-    const result = await automaticTaskRoute(input); assert.equal(result.coding, null); assert.match(result.notice, /changed/);
+    setSetting("bot_profiles", JSON.stringify(profiles)); setSetting(`google.sources.${input.conversationId}`, "[]"); mutate();
+    const result = await automaticTaskRoute(input); assert.equal(result.coding, null); assert.ok(result.notice);
   }
   setSetting("bot_profiles", JSON.stringify(profiles)); setSetting(`google.sources.${input.conversationId}`, "[]");
-  const controller = new AbortController(); judge.mutate = () => controller.abort();
+  const controller = new AbortController(); controller.abort();
   assert.equal((await automaticTaskRoute(input, controller.signal)).coding, null);
-  assert.equal((await automaticTaskRoute(input, controller.signal)).coding, null);
+  assert.equal(server.requests.length, 0);
 });
 
 test("malformed or inconsistent distributions never select a route", async () => {

@@ -1,4 +1,4 @@
-/** A pending queue claim keeps this attempt's Stop intent even after the user starts another task. */
+/** Renderer delivery retries for a Stop intent; continuation policy lives on the server. */
 export type RunStopIntent = { conversationId: string; runId: string | null; stopped: boolean; pending?: boolean };
 
 export function createRunStopIntents(storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">) {
@@ -33,11 +33,10 @@ export function createRunStopIntents(storage?: Pick<Storage, "getItem" | "setIte
     return intent;
   };
   return {
-    capture,
     stop(conversationId: string, runId: string) { Object.assign(capture(conversationId, runId), { stopped: true, pending: true }); save(); },
     acknowledge(conversationId: string, runId: string) { const intent = capture(conversationId, runId); intent.pending = false; save(); },
     pending(conversationId: string): RunStopIntent[] { load(); return [...chats.get(conversationId)?.values() ?? []].filter(intent => intent.pending); },
-    // A deliberate new request supersedes every old claim, including a completed run's delayed response.
+    // Explicit sends can clear acknowledged Stop delivery history for this chat.
     userSend(conversationId: string) {
       load();
       for (const intent of chats.get(conversationId)?.values() ?? []) intent.stopped = true;
@@ -45,10 +44,6 @@ export function createRunStopIntents(storage?: Pick<Storage, "getItem" | "setIte
       save();
     },
   };
-}
-
-export function mayAutoSendFollowUp(intent: RunStopIntent, justFinished: boolean, status?: string | null, cancelRequested?: number | boolean | null) {
-  return justFinished && Boolean(intent.runId) && !intent.stopped && !cancelRequested && (status === "completed" || status === "needs_review");
 }
 
 /** Run cancellation goes out first. Screen/Chrome cleanup must never delay it or mask its error. */

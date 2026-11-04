@@ -28,6 +28,9 @@ test("disconnect detaches an observer while separate chats run and Stop remains 
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "Still working" } }] })}\n\n`);
   });
+  // This test observes two simultaneous streams; provision that capacity.
+  process.env.LLM_TEST_MAX_CONCURRENT_REQUESTS = "2";
+  cleanups.push(() => { delete process.env.LLM_TEST_MAX_CONCURRENT_REQUESTS; });
   workspace();
   const first = createConversation("First"), second = createConversation("Second");
   const disconnect = new AbortController();

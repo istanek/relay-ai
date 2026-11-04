@@ -1,21 +1,26 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { addMessage, closeDb, createConversation, getAgentState, insertRun, listMessages, saveContract } from '../lib/db.ts';
-import { recordedRunEvidence, runEvidenceInstruction } from '../lib/runEvidenceContext.ts';
+import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { addMessage, closeDb, createConversation, getAgentState, insertRun, listMessages, saveContract, finishRun, db } from '../lib/db.ts';
+import { recordedRunEvidence, runEvidenceInstruction, requiredRunEvidence } from '../lib/runEvidenceContext.ts';
 import { prepareMessages, estimateTokens } from '../lib/context.ts';
 import { resolveEndpoint } from '../lib/provider.ts';
 import { executeTool } from '../lib/tools.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
+import { bindRunToTask, recordTaskContract } from '../lib/taskCoordinator.ts';
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(() => { closeDb(); for (const fn of cleanups.splice(0)) fn();
   for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key];
   Object.assign(process.env, initial);
 });
-function setup() {
+function setup({ disk = false } = {}) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider('http://127.0.0.1:1/v1');
+  if (disk) process.env.SPARK_CHAT_DB = join(temp.path, 'evidence.sqlite');
   const conversation = createConversation('Recorded evidence');
-  for (const id of ['current','other']) insertRun({ id, conversation_id: conversation.id, status: 'running', workspace: temp.path, endpoint: 'test', model: 'test', started: Date.now(), ...(id === 'other' ? { status: 'completed' } : {}) });
+  for (const id of ['other','current']) insertRun({ id, conversation_id: conversation.id, status: 'running', workspace: temp.path, endpoint: 'test', model: 'test', started: Date.now(), ...(id === 'other' ? { status: 'completed' } : {}) });
   const call = (name, args, result, { runId = 'current', state = 'done', content } = {}) => {
     const callId = `call-${listMessages(conversation.id).length}`;
     const assistant = addMessage(conversation.id, 'assistant', content || '', { runId, toolCalls: JSON.stringify([{ id: callId, type: 'function', function: { name, arguments: JSON.stringify(args) } }]) });
@@ -77,6 +82,72 @@ test('partial artifact writes survive compaction without claiming the task compl
   assert.doesNotMatch(text,/UNTRUSTED PRIVATE PROMPT|PRIVATE COMMAND|copy.png|other.txt/);
 });
 
+test('900-character evidence retains the latest real write with exact scoped hash and recall identity', async () => {
+  const { call, conversation, temp } = setup();
+  const context = { conversationId: conversation.id, workspace: temp.path, runId: 'current' };
+  call('write_file', {}, { path: 'previous.html', sha256: 'a'.repeat(64) });
+  const args = { path: 'index.html', content: '<h1>Current repair bytes</h1>' };
+  const written = await executeTool('write_file', args, context);
+  assert.equal(written.result.error, undefined);
+  const saved = call('write_file', args, written.result);
+  const hash = createHash('sha256').update(readFileSync(join(temp.path, args.path))).digest('hex');
+  assert.equal(written.result.sha256, hash);
+  for (let n = 0; n < 3; n++) call('read_file', {}, { path: `source-${n}.html`, sha256: hash });
+  call('edit_file', {}, { path: 'failed.html', sha256: 'b'.repeat(64), error: 'Not changed' }, { state: 'error' });
+  call('write_file', {}, { path: 'other.html', sha256: 'c'.repeat(64) }, { runId: 'other' });
+  const before = listMessages(conversation.id);
+  const text = runEvidenceInstruction(conversation.id, 'current', 900);
+  assert.ok(text.length > 0 && text.length <= 900);
+  const data = JSON.parse(text.slice(text.indexOf('\n') + 1));
+  assert.deepEqual(data.recordedArtifactWrites, [{ messageId: saved.tool.id, tool: 'write_file', path: args.path, sha256: hash }]);
+  assert.equal(data.latestOwnVerification, undefined, 'A write alone cannot establish acceptance');
+  assert.doesNotMatch(text, /failed\.html|other\.html|previous\.html|Current repair bytes/);
+  const recalled = await executeTool('history_recall', { query: saved.tool.id }, context);
+  assert.ok(recalled.result.text.includes(hash));
+  assert.deepEqual(listMessages(conversation.id), before, 'Projection and recall leave original records unchanged');
+});
+
+test('tiny projection preserves a write beside fresh verification when both fit', () => {
+  const { call, conversation } = setup();
+  const hash = 'd'.repeat(64);
+  const saved = call('edit_file', {}, { path: 'index.html', sha256: hash });
+  const verified = call('verify_task', {}, { passed: true, results: [{ passed: true }] });
+  call('delegate_tasks', {}, { workers: Array.from({ length: 3 }, (_, n) =>
+    ({ runId: `review-${n}`, bot: { id: 'einstein' }, status: 'completed' })) });
+  const text = runEvidenceInstruction(conversation.id, 'current', 570);
+  assert.ok(text.length > 0 && text.length <= 570);
+  const data = JSON.parse(text.slice(text.indexOf('\n') + 1));
+  assert.equal(data.latestOwnVerification.messageId, verified.tool.id);
+  assert.equal(data.latestOwnVerification.passed, true);
+  assert.equal(data.latestOwnVerification.beforeLaterMutation, false);
+  assert.deepEqual(data.recordedArtifactWrites, [{ messageId: saved.tool.id, tool: 'edit_file', path: 'index.html', sha256: hash }]);
+});
+
+test('long write paths never displace failed verification or break too-small evidence budgets', () => {
+  const { call, conversation } = setup();
+  const path = 'nested/' + 'x'.repeat(135) + '.html';
+  const saved = call('write_file', {}, { path, sha256: 'e'.repeat(64) });
+  const failed = call('verify_task', {}, { passed: false, results: [{ passed: false,
+    check: { target: 'index.html', selector: '#receipt', description: 'Receipt reflects current quantities' },
+    detail: 'Expected current quantities, observed stale receipt' }], error: 'Acceptance checks failed' }, { state: 'error' });
+  const before = listMessages(conversation.id);
+  for (const cap of [0, 1, 139, 300, 570, 900]) {
+    const text = runEvidenceInstruction(conversation.id, 'current', cap);
+    assert.ok(text.length <= cap, `${cap}: ${text.length}`);
+    if (!text) continue;
+    const data = JSON.parse(text.slice(text.indexOf('\n') + 1));
+    assert.equal(data.latestOwnVerification.messageId, failed.tool.id);
+    assert.equal(data.latestOwnVerification.passed, false);
+    assert.equal(data.latestOwnVerification.beforeLaterMutation, false);
+    assert.equal(data.latestOwnVerification.failedChecks[0].selector, '#receipt');
+    if (cap === 570) assert.equal(data.recordedArtifactWrites, undefined, 'Fresh failure has priority when the long write cannot also fit');
+    if (data.recordedArtifactWrites) assert.deepEqual(data.recordedArtifactWrites,
+      [{ messageId: saved.tool.id, tool: 'write_file', path, sha256: 'e'.repeat(64) }]);
+  }
+  assert.ok(runEvidenceInstruction(conversation.id, 'current', 570), 'Keep available failed-check evidence');
+  assert.deepEqual(listMessages(conversation.id), before);
+});
+
 test('recorded source provenance and completed own checks remain in actual prepared prompt after history omission', async () => {
   const { temp, conversation, call } = setup();
   addMessage(conversation.id, 'user', 'Finish the website review.', { runId:'current' });
@@ -92,7 +163,7 @@ test('recorded source provenance and completed own checks remain in actual prepa
     contextTokens:32768, temperature:0, enableThinking:false, skipAuxiliaryReduction:true, runContext:{runId:'current',block:'Current task'} };
   const prepared = await prepareMessages(conversation.id, 12, cfg, temp.path);
   assert.ok(prepared.omittedIds.includes(original.assistant.id));
-  const ledger = prepared.messages.find(m => typeof m.content === 'string' && m.content.includes('Recorded run evidence at compaction'));
+  const ledger = prepared.messages.find(m => typeof m.content === 'string' && m.content.includes('Required task evidence'));
   assert.ok(ledger); assert.match(ledger.content, /"total":0/); assert.match(ledger.content, /brand.md/);
   assert.equal(ledger.role,'user');
   assert.match(ledger.content, /"click":1/); assert.ok(ledger.content.includes(checked.tool.id));
@@ -102,7 +173,12 @@ test('recorded source provenance and completed own checks remain in actual prepa
   call('browser',{action:'click'},{changed:'3'});
   const next = await prepareMessages(conversation.id,13,cfg,temp.path);
   assert.equal(next.messages[0].content,prepared.messages[0].content,'System head stays fixed');
-  assert.equal(next.messages.find(m=>typeof m.content==='string' && m.content.includes('Recorded run evidence at compaction')).content,ledger.content,'Snapshot remains byte-stable until another compaction');
+  const nextLedger = next.messages.find(m=>typeof m.content==='string' && m.content.includes('Required task evidence'));
+  assert.equal(nextLedger.content,ledger.content,'Checkpoint stays frozen until the next compaction');
+  const history = messages => messages.filter(m=>m.role!=='system');
+  assert.deepEqual(history(next.messages).slice(0, history(prepared.messages).length), history(prepared.messages), 'Actual subsequent evidence appends after the stable checkpoint');
+  assert.match(next.messages.findLast(m=>m.role==='tool').content,/3/);
+  assert.equal(next.shape.compacted,false);
 });
 
 test('long runs remain bounded and report omitted groups; close or new session does not inherit identity', () => {
@@ -270,14 +346,105 @@ test('32k projection with 16k output reserve retains bounded browser outcomes an
   const cfg={endpoint:resolveEndpoint('test'),model:'test',contextTokens:32768,maxTokens:4096,outputReserve:16384,temperature:0,enableThinking:false,skipAuxiliaryReduction:true,runContext:{runId:'current',block:'Current repair'}};
   const prepared=await prepareMessages(conversation.id,152,cfg,temp.path);
   assert.ok(prepared.omittedIds.includes(observations[0].tool.id));
-  const ledger=prepared.messages.find(m=>typeof m.content==='string'&&m.content.includes('Recorded run evidence at compaction'));
+  const ledger=prepared.messages.find(m=>typeof m.content==='string'&&m.content.includes('Required task evidence'));
   assert.ok(ledger,'Bounded ledger fits alongside the actual task contract');
   assert.equal(ledger.content.includes(runEvidenceInstruction(conversation.id,'current',4800)),false,'A smaller complete ledger was selected under real output reservation pressure');
-  assert.ok(ledger.content.includes(failed.tool.id)); assert.match(ledger.content,/\.drawer\.open/);
-  assert.ok(observations.some(o=>ledger.content.includes(o.tool.id)),'Actual control observation IDs survive, not counts alone');
+  let evidence = ledger.content;
+  if (evidence.includes('history_recall query')) {
+    // The bounded working horizon may leave only the required durable pointer.
+    // Exercise that pointer: exact failed checks and control observations must
+    // remain accessible, rather than asserting a particular verbose projection.
+    assert.match(evidence, /history_recall query "run:current"/);
+    evidence = '';
+    for (let page = 1, pages = 1; page <= pages; page++) {
+      const recalled = await executeTool('history_recall', { query: 'run:current', page }, { conversationId: conversation.id, workspace: temp.path });
+      assert.equal(recalled.result.error, undefined);
+      pages = recalled.result.pages; evidence += recalled.result.text;
+    }
+  }
+  assert.ok(evidence.includes(failed.tool.id)); assert.match(evidence,/\.drawer\.open/);
+  assert.ok(observations.some(o=>evidence.includes(o.tool.id)),'Actual control observation IDs survive, not counts alone');
   assert.match(prepared.messages.findLast(m=>m.role==='tool').content,/LATEST_REQUIRED_SOURCE_BYTES/);
   assert.equal(prepared.omittedIds.includes(latest.tool.id),false);
-  assert.ok(estimateTokens(prepared.messages)<32768-16384,'Prompt remains within the reserved window');
+  assert.ok(prepared.estimatedTokens + cfg.maxTokens + 1024 <= cfg.contextTokens,'Prompt and actual reply remain within the physical window');
   assert.doesNotMatch(prepared.messages[0].content,/Recorded run evidence/);
   assert.ok(getAgentState(conversation.id).compaction,'Actual compaction executed');
+});
+
+
+test('immutable contract and frozen checkpoint survive SQLite reopen; Continue is historical and fresh tasks get new criteria', async () => {
+  const {temp, conversation, call}=setup({disk:true});
+  addMessage(conversation.id,'user','Keep ORIGINAL_REQUIRED_ACCEPTANCE and repair the page.',{runId:'current'});
+  bindRunToTask('current');
+  const original={objective:'Repair current page',scope:['index.html'],constraints:[],decisions:[],risks:[],proposedBy:'agent',runId:'current',
+    acceptance:['ORIGINAL_REQUIRED_ACCEPTANCE'],checks:[{kind:'file_contains',target:'index.html',expected:'required',description:'Required output'}],
+    coverageVersion:1,coverage:[{acceptanceIndex:0,kind:'artifact',checkIndexes:[0]}]};
+  const {proposedBy,runId,...contractArgs}=original;
+  await executeTool('set_task_contract',contractArgs,{conversationId:conversation.id,runId:'current',workspace:temp.path});
+  const contracted=call('set_task_contract',original,{contract:original});
+  const artifact=call('write_file',{}, {path:'index.html',sha256:'a'.repeat(64)});
+  const failed=call('verify_task',{}, {passed:false,error:'Acceptance checks failed',results:[{passed:false,check:original.checks[0],detail:'Missing required text'}]},{state:'error'});
+  // The immutable task version, not a newer mutable conversation projection, is authoritative.
+  saveContract(conversation.id,{...original,runId:'other',acceptance:['WRONG_NEWER_PROJECTION']});
+  assert.match(requiredRunEvidence(conversation.id,'current'),/ORIGINAL_REQUIRED_ACCEPTANCE/);
+  assert.doesNotMatch(requiredRunEvidence(conversation.id,'current'),/WRONG_NEWER_PROJECTION/);
+  const index=requiredRunEvidence(conversation.id,'current',true);
+  assert.match(index,/history_recall query "run:current"/);
+  const indexed=await executeTool('history_recall',{query:'run:current'},{conversationId:conversation.id,runId:'current',workspace:temp.path});
+  for(const id of [contracted.tool.id,artifact.tool.id,failed.tool.id])assert.ok(indexed.result.text.includes(id));
+  assert.match(indexed.result.text,/"contractVersion":1/);assert.match(indexed.result.text,/contract:current/);
+  const exactContract=await executeTool('history_recall',{query:'contract:current'},{conversationId:conversation.id,runId:'current',workspace:temp.path});
+  assert.match(exactContract.result.text,/ORIGINAL_REQUIRED_ACCEPTANCE/);
+  assert.doesNotMatch(indexed.result.text,/WRONG_NEWER_PROJECTION/);
+  const stranger=createConversation('Unrelated');
+  await assert.rejects(executeTool('history_recall',{query:'run:current'},{conversationId:stranger.id,workspace:temp.path}),/does not belong/);
+  for(let n=0;n<65;n++)call('list_files',{}, {entries:[`history-${n}-`+'prior source evidence '.repeat(100)]});
+  const cfg={endpoint:resolveEndpoint('test'),model:'test',contextTokens:32768,maxTokens:512,temperature:0,enableThinking:false,skipAuxiliaryReduction:true,runContext:{runId:'current',block:'Current task'}};
+  const prepared=await prepareMessages(conversation.id,70,cfg,temp.path);
+  const checkpoint=getAgentState(conversation.id).compaction;
+  assert.ok(checkpoint.evidence);assert.ok(prepared.omittedIds.includes(contracted.tool.id));
+  assert.match(checkpoint.evidence.text,/ORIGINAL_REQUIRED_ACCEPTANCE/);
+  closeDb();
+  assert.deepEqual(getAgentState(conversation.id).compaction,checkpoint,'Actual SQLite reopen preserves the exact checkpoint, anchor and contract version');
+  const reopened=await prepareMessages(conversation.id,71,cfg,temp.path);
+  assert.deepEqual(reopened.messages,prepared.messages);assert.equal(reopened.shape.compacted,false);
+  assert.equal(getAgentState(conversation.id).compaction.atRequest,70,'No repeated compaction without new pressure');
+  const recalled=await executeTool('history_recall',{query:failed.tool.id},{conversationId:conversation.id,runId:'current',workspace:temp.path});
+  assert.match(recalled.result.text,/Missing required text/);
+  finishRun('current','needs_review');
+  insertRun({id:'continued',conversation_id:conversation.id,status:'running',workspace:temp.path,endpoint:'test',model:'test',started:Date.now()});
+  bindRunToTask('continued',{resume:true});
+  assert.match(requiredRunEvidence(conversation.id,'continued'),/ORIGINAL_REQUIRED_ACCEPTANCE/);
+  assert.match(requiredRunEvidence(conversation.id,'continued'),/Previous attempt only/);
+  const continued=await executeTool('history_recall',{query:'run:continued'},{conversationId:conversation.id,runId:'continued',workspace:temp.path});
+  assert.match(continued.result.text,/contract:continued/);assert.match(continued.result.text,/"previousRunId":"current"/);
+  const continuedContract=await executeTool('history_recall',{query:'contract:continued'},{conversationId:conversation.id,runId:'continued',workspace:temp.path});
+  assert.match(continuedContract.result.text,/ORIGINAL_REQUIRED_ACCEPTANCE/);
+  finishRun('continued','stopped');
+  insertRun({id:'fresh',conversation_id:conversation.id,status:'running',workspace:temp.path,endpoint:'test',model:'test',started:Date.now()});
+  bindRunToTask('fresh');addMessage(conversation.id,'user','Now summarize a different file.',{runId:'fresh'});
+  assert.equal(requiredRunEvidence(conversation.id,'fresh'),'','An ordinary new task inherits neither the old contract nor old success');
+  recordTaskContract('fresh',{...original,runId:'fresh',acceptance:['FRESH_CRITERIA']});
+  const fresh=requiredRunEvidence(conversation.id,'fresh');
+  assert.match(fresh,/contract:fresh/);assert.doesNotMatch(fresh,/ORIGINAL_REQUIRED_ACCEPTANCE|WRONG_NEWER_PROJECTION/);
+  const freshContract=await executeTool('history_recall',{query:'contract:fresh'},{conversationId:conversation.id,runId:'fresh',workspace:temp.path});
+  assert.match(freshContract.result.text,/FRESH_CRITERIA/);
+  assert.doesNotMatch(freshContract.result.text,/ORIGINAL_REQUIRED_ACCEPTANCE|WRONG_NEWER_PROJECTION/);
+  const saved=db().prepare('SELECT payload FROM task_contracts WHERE source_run_id=?').get('current');
+  assert.match(saved.payload,/ORIGINAL_REQUIRED_ACCEPTANCE/);
+});
+
+
+test('contract changes mark older check receipts historical without invalidating unchanged source reads',()=>{
+  const {call,facts,conversation}=setup();
+  call('read_file',{path:'index.html'},{path:'index.html',sha256:'same'});
+  call('verify_task',{}, {passed:false,results:[{check:{description:'Old expectation'},passed:false,detail:'Old failed result'}]}, {state:'error'});
+  call('set_task_contract',{}, {saved:true,contractVersion:2,criteriaChanged:true});
+  assert.equal(facts().latestOwnVerification.beforeLaterContractChange,true);
+  assert.equal(facts().workspaceFilesRead[0].beforeLaterMutation,false);
+  assert.match(runEvidenceInstruction(conversation.id,'current'),/beforeLaterContractChange/);
+  call('verify_task',{}, {passed:true,results:[{passed:true}]});
+  assert.equal(facts().latestOwnVerification.beforeLaterContractChange,undefined);
+  call('set_task_contract',{}, {saved:true,contractVersion:2,criteriaChanged:false});
+  assert.equal(facts().latestOwnVerification.beforeLaterContractChange,undefined,'Idempotent save is not a criteria change');
 });

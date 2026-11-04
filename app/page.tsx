@@ -1,4 +1,5 @@
 "use client";
+import { codingFollowUpAction } from "@/lib/codingRequest";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ICONS, type IconName } from "@/lib/icons";
@@ -9,8 +10,8 @@ import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
 import { needsRoutingConfirmation, routingDecisionGate, type RoutingDecision } from "@/lib/routingConfirmation";
 import RoutingConfirmation, { type RoutingProposal } from "./RoutingConfirmation";
 import RoutingProgress from "./RoutingProgress";
-import { createRunStopIntents, mayAutoSendFollowUp, requestRunStop, type RunStopIntent } from "@/lib/runStop";
-import { consumeSentDraft, restoreUnsentDraft, retainQueuedMessages } from "@/lib/composerDraft";
+import { createRunStopIntents, requestRunStop } from "@/lib/runStop";
+import { consumeSentDraft, retainQueuedMessages } from "@/lib/composerDraft";
 import { useComposerDrafts } from "./useComposerDrafts";
 import { stepSummary } from "@/lib/responsePresentation";
 import { CONTINUE_PROMPT, isContinuePrompt } from "@/lib/continuePrompt";
@@ -258,7 +259,8 @@ export default function Home() {
   const composerKey = activeId ?? `new-chat:${activeBotId}`;
   const hostedCoding = currentConversation?.coding;
   // An ordinary explanation can be the latest turn without ending this chat's earlier coding work.
-  // Reuse only a persisted team from this exact conversation when the router chooses to continue it.
+  // Reuse the persisted team from this exact conversation. Intake cannot silently
+  // replace a continuing task's owner; a different team starts an explicit new chat.
   const conversationCoding = useMemo(() => hostedCoding ?? turns.slice().reverse().find(turn => turn.run?.conversation_id === activeId && turn.run.coding)?.run?.coding,
     [activeId, hostedCoding, turns]);
   // A new ordinary request can start before the conversation snapshot loses its previous coding team.
@@ -293,7 +295,6 @@ export default function Home() {
     if (!activeId) return;
     setQueues(current => ({ ...current, [activeId]: typeof value === "function" ? value(current[activeId] ?? []) : value }));
   }, [activeId]);
-  const [followUp, setFollowUp] = useState<{ conversationId: string; text: string; items: { id: string; content: string }[]; stopIntent: RunStopIntent } | null>(null);
   const stopIntents = useRef(createRunStopIntents()).current;
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
@@ -911,28 +912,22 @@ export default function Home() {
     }
   }, [setPending, delegation, conversationLoading, routingBusy]);
 
-  const send = useCallback(async (override?: string, followUpText?: string, automaticFollowUp?: RunStopIntent, queuedItems?: { id: string; content: string }[]) => {
-    const question = (override ?? followUpText ?? draft).trim();
-    const attachments = override || followUpText !== undefined ? [] : pending;
-    const queuedMessageIds = override ? [] : queuedItems?.map(item => item.id) ?? composers[composerKey]?.queuedMessageIds ?? [];
-    let codingPair: CodingPair | null = null;
+  const send = useCallback(async (override?: string, regeneratedText?: string) => {
+    const question = (override ?? regeneratedText ?? draft).trim();
+    const attachments = override || regeneratedText !== undefined ? [] : pending;
+    if (regeneratedText !== undefined) setDraft(regeneratedText);
+    const queuedMessageIds = override ? [] : composers[composerKey]?.queuedMessageIds ?? [];
+    let codingPair: CodingPair | null = !override && activeId ? conversationCoding ?? null : null;
     let targetBot = activeBot;
     let automaticallySelected = false;
     // Local to this exact send, never reused by Continue, a draft edit, or another chat.
     let jevUsageBatch: string | undefined;
-    // Retained messages remain durable until an explicit send commits them in this same chat.
-    const retainFollowUp = () => {
-      if (followUpText === undefined) return;
-      setComposers(current => {
-        return { ...current, [composerKey]: queuedItems?.length ? retainQueuedMessages(queuedItems, current[composerKey]) : restoreUnsentDraft({ text: followUpText, attachments: [] }, current[composerKey]) };
-      });
-    };
-    if ((!question && !attachments.length) || delegation || historicalBotView || running || view.transport === "reconnecting" || (activeId && (commandInbox.get(activeId) || queueInbox.get(activeId) || stopIntents.pending(activeId).length)) || botSaving || uploading || conversationLoading || routingRequest.current) { retainFollowUp(); return; }
-    if (automaticFollowUp?.stopped || !canLeaveEditor()) { retainFollowUp(); return; }
-    if (!automaticFollowUp && activeId) stopIntents.userSend(activeId);
+    if ((!question && !attachments.length) || delegation || historicalBotView || running || view.transport === "reconnecting" || (activeId && (commandInbox.get(activeId) || queueInbox.get(activeId) || stopIntents.pending(activeId).length)) || botSaving || uploading || conversationLoading || routingRequest.current) { return; }
+    if (!canLeaveEditor()) { return; }
+    if (activeId) stopIntents.userSend(activeId);
     setCodingRoutingNotice("");
 
-    if (!override && !queuedMessageIds.length) {
+    if (!override && !queuedMessageIds.length && !(activeId && (conversationCoding || turns.length))) {
       const controller = new AbortController(), navigation = navigationRef.current;
       const routingModel = activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice;
       routingRequest.current = controller; dispatch({ type: "routingStarted" });
@@ -943,7 +938,7 @@ export default function Home() {
         if (response.ok) {
           const data: { automatic?: boolean; suggestion?: { bot: BotIdentity; reason: string } | null; coding?: CodingPair | null; notice?: string; jevUsageBatch?: string } = await response.json();
           // A stale decision must not move a different chat, clear its draft or show a notice there.
-          if (navigation !== navigationRef.current || routingRequest.current !== controller) { retainFollowUp(); return; }
+          if (navigation !== navigationRef.current || routingRequest.current !== controller) { return; }
           if (typeof data.jevUsageBatch === "string") jevUsageBatch = data.jevUsageBatch;
           if (data.automatic === true) {
             if (data.coding) {
@@ -962,7 +957,7 @@ export default function Home() {
         }
       } catch { if (navigation === navigationRef.current && routingRequest.current === controller) setCodingRoutingNotice(`Automatic routing is unavailable; continuing with ${activeBot.name}.`); }
       finally { clearTimeout(timeout); }
-      if (navigation !== navigationRef.current || routingRequest.current !== controller) { retainFollowUp(); return; }
+      if (navigation !== navigationRef.current || routingRequest.current !== controller) { return; }
       dispatch({ type: "routingFinished", offer: null });
       const continuingTeam = Boolean(activeId && codingPair && conversationCoding?.workerBotId === codingPair.workerBotId
         && conversationCoding?.orchestratorBotId === codingPair.orchestratorBotId);
@@ -977,8 +972,8 @@ export default function Home() {
         setRoutingProposal({ current: participant(activeBot), target: participant(targetBot), ...(reviewer ? { reviewer: participant(reviewer) } : {}) });
         const answer = await decision.result;
         if (routingDecision.current === decision) { routingDecision.current = null; setRoutingProposal(null); }
-        if (navigation !== navigationRef.current || routingRequest.current !== controller) { retainFollowUp(); return; }
-        if (answer === "cancel") { routingRequest.current = null; retainFollowUp(); inputRef.current?.focus(); return; }
+        if (navigation !== navigationRef.current || routingRequest.current !== controller) { return; }
+        if (answer === "cancel") { routingRequest.current = null; inputRef.current?.focus(); return; }
         if (answer === "stay") {
           targetBot = activeBot; codingPair = null;
           // Enforced server-side for this run, including when the declined suggestion was coding orchestration.
@@ -989,14 +984,14 @@ export default function Home() {
       routingRequest.current = null;
     }
 
-    if (automaticFollowUp?.stopped || !canLeaveEditor()) { retainFollowUp(); return; }
+    if (!canLeaveEditor()) { return; }
 
     const codingOrchestrator = codingPair ? bots.find(bot => bot.id === codingPair!.orchestratorBotId) : undefined;
-    const orchestrated = Boolean(codingPair);
+    const orchestrated = Boolean(codingPair) && (!activeId || !turns.length || automaticallySelected || codingFollowUpAction(question));
     const resumeMain = override && hostedCoding ? bots.find(bot => bot.id === hostedCoding.orchestratorBotId) : undefined;
-    const executionBot = orchestrated ? codingOrchestrator : resumeMain ?? targetBot;
+    const executionBot = codingOrchestrator ?? resumeMain ?? targetBot;
     const selectedModel = executionBot?.endpoint && executionBot.model ? { endpoint: executionBot.endpoint, model: executionBot.model } : choice;
-    if (!selectedModel) { setUploadError("Choose a model for the bot before sending this task."); retainFollowUp(); return; }
+    if (!selectedModel) { setUploadError("Choose a model for the bot before sending this task."); return; }
     dispatch({ type: "routingCleared" });
     // A coding teammate does not own the conversation. Keep it with the bot
     // the user addressed, independently of who implements and who reviews.
@@ -1005,7 +1000,7 @@ export default function Home() {
     const sameCodingTeam = conversationCoding?.workerBotId === codingPair?.workerBotId && conversationCoding?.orchestratorBotId === codingPair?.orchestratorBotId;
     const newCodingChat = orchestrated && !sameCodingTeam;
     if (switchingBot || newCodingChat) await screenShare.current?.stop({ reason: "chat_changed" });
-    if (!canLeaveEditor()) { retainFollowUp(); return; }
+    if (!canLeaveEditor()) { return; }
     navigationRef.current += 1;
     stopSpeaking();
     submittedCommand.current = null;
@@ -1028,8 +1023,8 @@ export default function Home() {
         if (!response.ok || !data.conversation) throw new Error(data.error || "Could not create this chat.");
         created = data.conversation;
       } catch (error) { if (abortRef.current === controller) setUploadError((error as Error).message); }
-      if (!created) { if (abortRef.current === controller) { dispatch({ type: "runFinished" }); streamingRef.current = false; abortRef.current = null; } retainFollowUp(); return; }
-      if (abortRef.current !== controller) { retainFollowUp(); return; }
+      if (!created) { if (abortRef.current === controller) { dispatch({ type: "runFinished" }); streamingRef.current = false; abortRef.current = null; } return; }
+      if (abortRef.current !== controller) { return; }
       conversationId = created.id;
       setActiveId(created.id);
       dispatch({ type: "conversationCreated", conversation: created });
@@ -1046,10 +1041,10 @@ export default function Home() {
 
     const turnId = `turn-${Date.now()}`;
 
-    setSubmittedCoding({ conversationId, pair: codingPair
+    setSubmittedCoding({ conversationId, pair: orchestrated && codingPair
       ? codingPair
       : override ? hostedCoding ?? null : null });
-    if (!override && followUpText === undefined) {
+    if (!override) {
       setComposers(current => ({ ...current, [composerKey]: consumeSentDraft({ text: draft, attachments, queuedMessageIds }, current[composerKey]) }));
     }
     dispatch({ type: "turnAdded", id: turnId, question, attachments });
@@ -1150,7 +1145,7 @@ export default function Home() {
         }
       } catch { /* Last rendered data is still available. */ }
     }
-  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, endpoints, uploading, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, running, setDraft, setPending, setQueued, jumpToLatest, setActiveId, showAutomaticReview, hostedCoding, conversationCoding, canLeaveEditor, composerKey, composers, stopIntents, view.transport, commandInbox, queueInbox]);
+  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, endpoints, uploading, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, running, setDraft, setPending, setQueued, jumpToLatest, setActiveId, showAutomaticReview, hostedCoding, conversationCoding, canLeaveEditor, composerKey, composers, stopIntents, view.transport, commandInbox, queueInbox, turns.length]);
 
   // Stable handlers for the memoised turns. Continue always sends with the latest `send`, which changes per keystroke.
   const sendRef = useRef(send);
@@ -1380,14 +1375,12 @@ export default function Home() {
     const timer = setInterval(() => void sync(), 1500);
     return () => { controller.abort(); clearInterval(timer); };
   }, [running, activeId, runId, setQueued, queueInbox, queueRevision]);
-  // When a run ends, what it did not take is claimed: sent as the next request after a delivered answer, otherwise put back into the composer.
+  // The server delivers eligible queued steering. The renderer only restores retained drafts.
   const runningRef = useRef<{ id: string | null; running: boolean; runId: string | null }>({ id: null, running: false, runId: null });
   useEffect(() => {
-    const before = runningRef.current;
     runningRef.current = { id: activeId, running, runId };
     if (running || !activeId || conversationLoading || view.transport === "reconnecting" || commandInbox.get(activeId) || queueInbox.get(activeId) || stopIntents.pending(activeId).length) return;
-    const conversationId = activeId, justFinished = before.running && before.id === activeId;
-    const stopIntent = stopIntents.capture(conversationId, justFinished ? before.runId : runId), navigation = navigationRef.current;
+    const conversationId = activeId, navigation = navigationRef.current;
     void (async () => {
       try {
         const response = await fetch("/api/chat/queue", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "claim", conversationId }) });
@@ -1395,22 +1388,16 @@ export default function Home() {
         if (navigation !== navigationRef.current || activeIdRef.current !== conversationId) return;
         if (response.ok) setQueued(current => current.length ? [] : current);
         if (!response.ok || !data.items?.length) return;
-        const text = data.items.map(item => item.content).join("\n\n");
-        if (navigation === navigationRef.current && activeIdRef.current === conversationId && mayAutoSendFollowUp(stopIntent, justFinished, data.runStatus, data.cancelRequested) && !data.items.some(item => item.state === "retained")) setFollowUp({ conversationId, text, items: data.items, stopIntent });
-        else setComposers(current => ({ ...current, [conversationId]: retainQueuedMessages(data.items!, current[conversationId]) }));
+        setComposers(current => ({ ...current, [conversationId]: retainQueuedMessages(data.items!, current[conversationId]) }));
       } catch { /* Nothing claimed; a later open retries. */ }
     })();
   }, [running, activeId, conversationLoading, runId, stopIntents, setQueued, view.transport, commandInbox, queueInbox, queueRevision]);
-  useEffect(() => {
-    if (!followUp || running || conversationLoading || followUp.conversationId !== activeId) return;
-    const text = followUp.text;
-    setFollowUp(null);
-    void send(undefined, text, followUp.stopIntent, followUp.items);
-  }, [followUp, running, conversationLoading, activeId, send]);
 
   // Reopening a conversation can observe an existing run without a second agent.
+  const listedRunId = conversations.find(item => item.id === activeId)?.lastRunId;
+  const observedRunId = runId || [...turns].reverse().find(turn => turn.run)?.run?.id;
   useEffect(() => {
-    if (!activeId || (!running && view.transport !== "reconnecting" && !commandInbox.get(activeId) && !stopIntents.pending(activeId).length) || streamingRef.current) return;
+    if (!activeId || (!running && (!listedRunId || listedRunId === observedRunId) && view.transport !== "reconnecting" && !commandInbox.get(activeId) && !stopIntents.pending(activeId).length) || streamingRef.current) return;
     const controller = new AbortController(), navigation = navigationRef.current;
     let busy = false, lastSnapshot = "";
     const refresh = async () => {
@@ -1476,7 +1463,7 @@ export default function Home() {
     const disposeObserver = observeConversation({ refresh, failed, signal: controller.signal });
     document.addEventListener("visibilitychange", visible);
     return () => { controller.abort(); disposeObserver(); document.removeEventListener("visibilitychange", visible); };
-  }, [activeId, activeBotId, conversationOwner, running, runId, view.transport, showAutomaticReview, loadConversations, commandInbox, stopIntents]);
+  }, [activeId, activeBotId, conversationOwner, running, runId, listedRunId, observedRunId, view.transport, showAutomaticReview, loadConversations, commandInbox, stopIntents]);
 
   const shownRun = [...turns].reverse().find(turn => turn.run)?.run;
   // A chat keeps the folder its first run used, so changing the working folder leaves open chats where they were.

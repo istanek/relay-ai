@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { ActionNotStarted, notStarted } from "./failures";
 import { log } from "./log";
-import { settleOperation } from "./toolOperations";
+import { attachOperationResource, settleOperation, type OperationResource } from "./toolOperations";
 import { startWorkspaceCommand, type CommandResult } from "./workspace";
+import { registerRunResource } from "./runResources";
 
 /**
  * run_command with `background`: a dev server or a watcher keeps running while the agent tests against it.
@@ -15,7 +16,7 @@ import { startWorkspaceCommand, type CommandResult } from "./workspace";
  */
 type Stream = "stdout" | "stderr";
 type Entry = {
-  id: string; runId: string; command: string; pid: number | null; started: number;
+  id: string; runId: string; command: string; pid: number | null; identity?: Promise<OperationResource>; started: number;
   /** out: the newest output, at most 2 × KEEP characters a stream; total: every character; reported: those a result showed. */
   out: Record<Stream, string>; total: Record<Stream, number>; reported: Record<Stream, number>; lastOutput: number; readyAt: number;
   controller: AbortController; done?: Promise<CommandResult>; result?: CommandResult; endReported: boolean;
@@ -154,6 +155,7 @@ export async function startBackgroundCommand(command: string, root: string, runI
   try {
     entry.done = startWorkspaceCommand(command, LIFETIME_MS, root, entry.controller.signal, {
       env: { PYTHONUNBUFFERED: "1" },
+      resourceRole: "background", onResource: identity => { entry.identity = identity; },
       onStart: pid => { entry.pid = pid; },
       onSpawn: kill => { entry.killNow = kill; },
       onOutput: (stream, text) => capture(entry, stream, text),
@@ -161,6 +163,9 @@ export async function startBackgroundCommand(command: string, root: string, runI
       outputTruncated: false, terminationError: `The command runner failed, so the process may still run: ${error instanceof Error ? error.message : String(error)}` }));
   } catch (error) { throw notStarted(error); }
   registry().set(entry.id, entry);
+  registerRunResource(runId, { id: entry.id, kind: "command",
+    cancel: reason => { entry.stopping = true; entry.controller.abort(reason); entry.wake?.(); },
+    settled: entry.done!.then(result => !result.terminationError) });
   const stop = () => { entry.controller.abort(signal?.reason); entry.wake?.(); };
   signal?.addEventListener("abort", stop, { once: true });
   try {
@@ -174,10 +179,15 @@ export async function startBackgroundCommand(command: string, root: string, runI
     const result = entry.result;
     return { result: report(entry, {}), detail: result.terminationError || `${short} - ${result.cancelled ? "stopped" : `exited (${result.exitCode})`} before it was left running` };
   }
+  const identity = await entry.identity;
   return {
     result: report(entry, { note: "Keeps running in the background until this run ends; it is then stopped. Repeat this exact call to read its newer output." }),
     detail: `${short} - running in the background${entry.pid ? ` (pid ${entry.pid})` : ""}`,
-    holdOperation: id => { entry.operationId = id; if (entry.result) settle(entry); },
+    holdOperation: id => {
+      entry.operationId = id;
+      if (identity) attachOperationResource(id, identity);
+      if (entry.result) settle(entry);
+    },
   };
 }
 

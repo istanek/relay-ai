@@ -1,5 +1,1189 @@
 # Technical handoff: Relay AI
 
+## Current checkpoint — 4 November 2026
+
+**Release preparation in progress: 2.5.0-rc.1, Windows x64/ARM64.** The user
+authorized today's test release and asked whether Spectre should become an
+independent supervisor. Spectre remains passive; that separate-process design is
+proposed follow-up work, not a late runtime addition to this candidate.
+
+The fresh longer-test entry run on v51 stopped with `needs_review` before its
+Stop/restart workload: `tests/.tmp/live-team-repair-1793801267368/proof.json`.
+It exposed contradictory reviewer-field instructions for `correct_check`, plus
+the inability to fix a single wrong setup selector. These are corrected in
+`.release/relay-release-correction-preview-v52`. The existing launchers still
+select v51; the user profile and workspace have not been changed. Targeted tests
+70/70 and both typechecks pass. A fresh real-model retry and full regressions are
+running. Do not publish until the blocking live case has been assessed.
+
+README and draft release/tester notes target 2.5.0-rc.1; package and lock versions
+are updated and About's embedded notes regenerated. No release commit, installer,
+tag or publication exists yet. `scripts/check-packaged-app.mjs` makes the previous
+real packaged smoke reusable and adds optional old-package-to-new-package chat
+and bot-settings migration on a disposable profile, without an OS installation.
+
+### Previous validated short-task checkpoint
+
+**Shared acceptance/review fixes and local preview v51 are ready.** Both public
+CMD launchers select `.release/relay-acceptance-correction-preview-v51`, BUILD_ID
+`4eENoKS9qF2sPeYm0q60h`. No installer, publication, version bump or Git push.
+The preexisting dirty worktree and previous previews remain intact.
+
+- Exact rendered text, actual keyboard focus and document overflow checks run in
+  the native verifier. New contracts explicitly declare requested final reviewers;
+  completed findings must follow current-file inspection after relevant changes.
+- Owners can correct one failed browser self-test through the existing versioned
+  contract/event ledger. Goals and other checks stay fixed; old verification and
+  review become stale. A concise correction record survives compaction/Continue.
+  Independent review is required, not automatic semantic proof of the correction.
+- Real Qwen diagnosis identified an optional-property ordering failure in the
+  llama.cpp tool grammar. Moving expected after assertion/selector fixes the
+  demonstrated omission without weakening validation or guessing test values.
+- Full checkout suite: **3,175 passes, zero failures/cancellations, four skips**
+  (3,179 total). Build, TypeScript/check-JS and scoped lint pass. All 516 runtime
+  files match the frozen build. Logs: `tests/.tmp/correction-v51-*`.
+- Actual Electron native suite: 30 expected outcomes, including rejection of
+  deliberately broken totals, storage, focus and mobile overflow. Exact public
+  CMD opened a visible app window; seven cleanup regressions pass.
+- Fresh actual same-prompt trials both passed all seven independent browser
+  scenarios and fresh review: all three bots on local Qwen completed in 466.36 s
+  (10 registered checks); GLM/Qwen/DeepSeek hybrid completed in 177.82 s (eight
+  checks). Both produced the same minimal correct file. Whole-GPU sampled peaks:
+  25,608 / 24,800 MiB. Jev helpers ran externally in **both** arms. No statistically
+  meaningful accuracy, per-agent KV, multi-hour or native ARM64/macOS claim.
+- Failed exploratory runs and successful correction continuations are preserved.
+  Original site/configuration stayed unchanged; copied credentials were removed.
+
+Design, failure diagnosis, exact proofs and limitations:
+[ACCEPTANCE-REVIEW-2026-11-04.md](ACCEPTANCE-REVIEW-2026-11-04.md).
+Comparison: `tests/.tmp/acceptance-v51-comparison.json`. Close the existing Relay
+instance before running `C:\Claude\Spark_Chat\Spustit-Relay-AI-Aktualni.cmd`.
+
+## Previous harness-contract checkpoint — 4 November 2026
+
+**The next reliability fixes and local preview v44 are ready.** Both public CMD
+launchers select `.release/relay-harness-contracts-preview-v44`, BUILD_ID
+`-mgpmKPG5DYFZKyaprUib`. v41 and v43 remain preserved. No installer, release,
+version bump or Git push was performed; the existing dirty worktree is intact.
+
+- Model-facing task contracts now nest checks under requirement text and compile
+  to the existing durable indexed format. Existing histories remain supported;
+  extensions preserve original requirements/checks. Coding coordinators no longer
+  advertise command checks they cannot execute.
+- Explicit new temporary helpers have a durable artifact purpose. Deleting one
+  no longer makes it a missing deliverable. Original files cannot be reclassified;
+  explicit outputs and contract/review targets remain required. Helpers are
+  omitted from delivered outputs but their changes/failures remain auditable.
+- Failed assertions receive focused self-test recovery guidance. Identical file
+  replacements reject before writing or freezing the task. This does not grant
+  permission to weaken user tests or automatically decide that a test is wrong.
+- Full regression: **3,162 passes, zero failures/cancellations, four skips**,
+  3,166 tests in 312.60 s. Both TypeScript configurations and scoped ESLint pass
+  (two existing unused-argument warnings). Build and 515-file runtime/source
+  match pass. Evidence: `tests/.tmp/contracts-v44-*.log` and
+  `contracts-v44-source-proof.json`.
+- Final real-Qwen comparison: **5/6 completed and passed independent checks**;
+  all four team trials used actual implementation/review workers on the same
+  Qwen3.8-27B-UD-Q4_K_M. Baseline was 2/6 completed but already 5/6 quality passes.
+  Do not claim overall accuracy improvement. Single cart still got stuck on a
+  wrong self-test, repeated rejected no-op edits, and left a scratch file behind;
+  it remains `needs_review`. No goal, oracle, failure or status was relaxed.
+- The model server disappeared during specialized cart; the user reloaded it.
+  That interrupted row remains recorded, alongside an explicit rerun and the
+  remaining intervals trials. All final trials share source hash
+  `51520e405d4459a2941a5b95055450fc9d18253c0631dd907988256c3fb4bb84`.
+  Do not describe timing/cache samples as an uninterrupted session.
+- Actual built Electron + Qwen: `ui-local-inference-1793788051775/proof.json`
+  under `tests/.tmp`. Queue visible in chat/Team, queued Stop 53 ms with zero
+  dispatches, other chat unaffected, diagnostics rendered, no page errors or
+  mocked provider/runs. Detached native launcher and exact public CMD opened
+  visible 1180 x 820 windows: `preview-launcher-1793788036995/proof.json` and
+  `preview-cmd-launcher-1793788129424/proof.json`. Seven cleanup tests pass.
+
+Full design, six-row result table, unresolved limitation and proof paths:
+[HARNESS-CONTRACTS-2026-11-04.md](HARNESS-CONTRACTS-2026-11-04.md).
+Raw comparison: `tests/.tmp/harness-comparison.json`; earlier candidates and
+interrupted runs are retained. Existing one-request local admission is included;
+it does not shrink the server's preallocated KV pool. No multi-hour endurance or
+native ARM64/macOS validation is claimed. Close the existing Relay instance before
+using `C:\Claude\Spark_Chat\Spustit-Relay-AI-Aktualni.cmd` to load the new build.
+
+## Previous local-inference checkpoint — 4 November 2026
+
+**Local inference admission and actual Qwen comparison are complete.** The local
+launchers now select `.release/relay-local-budget-preview-v43`, BUILD_ID
+`uY-8VBc04ZDd8mChjJf6B`. v41 remains available as the previous preview. No
+installer, publication, version bump or Git push was performed. The extensive
+pre-existing dirty worktree was preserved.
+
+- One model HTTP request at a time per loopback backend by default, including
+  aliases and auxiliary calls. A permit covers response consumption, not a run
+  or tool call; delegation does not hold the parent's model slot. FIFO waiting,
+  queued Stop before dispatch, semantic-idle suspension while queued, and queue
+  telemetry/diagnostics are implemented. Remote concurrency is unchanged unless
+  explicitly configured. This is per Node process/backend, not a GPU-wide lock.
+- Full regression: **3,154 passed, zero failures/cancellations, four skipped**,
+  3,158 tests, 303.25 seconds. TypeScript and scoped ESLint pass. Proofs:
+  `tests/.tmp/local-budget-final-suite/` and `local-budget-final-static/`.
+  Build and 513-file lib/app/electron match: `local-budget-v43-build/`.
+- Actual Qwen smoke: `local-inference-smoke-1793782130614/proof.json` under
+  `tests/.tmp`; one active request, FIFO next request, queued cancellation with
+  zero dispatches. Actual Electron + Qwen UI:
+  `ui-local-inference-1793782073492/proof.json` and `waiting-for-model.png`.
+  Waiting is visible in chat/Team; queued Stop settled in 41 ms without stopping
+  the other chat; queue diagnostics rendered. No provider mocking or seeded runs.
+- Actual detached native launcher: `preview-launcher-1793781969330/proof.json`.
+  Both public CMD `--check` invocations resolve the v43 BUILD_ID. Cleanup tests
+  confirm both v41 and v43 remain protected. The actual public CMD opened a
+  visible 1180×820 Relay desktop window with an isolated profile:
+  `tests/.tmp/preview-cmd-launcher-1793783495325/proof.json`.
+- **The pilot did not establish generally reliable task completion.** Six real
+  local-Qwen runs over two authored cases produced five correct final programs,
+  but only two completed tasks. Generic cart and specialized intervals completed
+  with both implementation and independent review. Specialized cart never
+  dispatched a worker because contract indices were repeatedly invalid. Single
+  runs had correct code but failed their own checks/closure. Generic intervals
+  hit a real artifact-lifecycle defect: removed scratch file `tmp_edge.cjs` was
+  still treated as a mandatory output. This is not repaired by the admission
+  work; do not claim all harness issues are resolved.
+- All bots in all six trials used **Qwen3.8-27B-UD-Q4_K_M**, context 32k,
+  output 4096, temperature zero, reasoning off. Jev/learning/cloud access were
+  disabled in disposable profiles. Peak active inference was one, no permits
+  remained afterward, and 1,058 GPU samples had no probe errors. Whole-GPU peaks
+  were 22.84–23.88 GiB on the 5090. Existing four server slots, caches, installed
+  profile, model settings and user workspace were left intact.
+- Full protocol, measured table and unresolved findings:
+  [LOCAL-INFERENCE-BUDGET-2026-11-04.md](LOCAL-INFERENCE-BUDGET-2026-11-04.md).
+  Raw immutable baseline: `tests/.tmp/local-ablation-final-2026-11-04/`, including
+  `summary.json`, `analysis.json`, `results.csv`, per-trial DB/grade/workspace and
+  resource samples. Source fingerprint
+  `eb275f47237b1a20e36b88133c8eb748b40f9463e151c1e152c1a56cd6d0b46d`.
+  Benchmark execution is finished; its 600s/80-request ceilings did not modify
+  application settings. No multi-hour or native ARM64/macOS proof is claimed.
+
+The follow-up reliability work is implemented and measured in the current v44
+checkpoint above. This section retains the original baseline findings.
+
+## Previous local-preview checkpoint — 4 November 2026
+
+**Final local-preview checkpoint: actual task acceptance and final regression passed.** The newest frozen local candidate is
+`.release/relay-harness-consolidation-preview-v41`, BUILD_ID
+`z8ehEOCwe_AcgXqAgl_gD`; all 527 runtime inputs match the checkout.
+
+- Real v40 ordinary Continue `mw1itznhojnehq` naturally completed in
+  **22m45.289s** on the original task `mw1ey2c83tgvlx`. The owner and Einstein
+  inspected the complete current source; 39 executed checks and all 20
+  requirements passed. Independent Chrome checked 18 functional scenarios and
+  four desktop/mobile modal cases. The actual final chat link returned 200 and
+  rendered the unchanged HTML in an isolated native window. Team showed
+  Recorded/Done, one card per bot and a working detail toggle.
+- The three actual runs used 169 model rounds, 286 tools and 68 compactions.
+  Mia handed back `needs_review` for the then-unregistered final requirement;
+  Spark resolved it and completed the whole task. No status or historical
+  failure was rewritten. No Stop was used during this attempt or cleanup.
+- Proof: `tests/.tmp/live-modal-qa-continue-1793760723822/proof.json`;
+  compact metrics: `accepted-summary.json` beside it. Credentials were removed,
+  copied bot settings restored, installed configuration and historical evidence
+  preserved. All runs settled; only journaled native screenshots were added.
+- v40 full regression finished with 3,132 passes, nine failures and four
+  environment skips. Eight failures were missing native DOM methods in the GL
+  counter fixture; one exposed legacy contracts incorrectly projected as
+  individually unlinked requirements. Both are fixed. A new legacy test initially
+  lacked its historical run binding; that fixture is corrected. The original
+  failing source-budget test stays unchanged and passes, as do all 20 related
+  current-source/recall tests. The test HTTP server now closes admission before
+  active connections, and delegated Stop has an explicit latency assertion.
+- v41 changes only `lib/runEvidenceContext.ts` among the 527 runtime inputs:
+  unversioned legacy contracts no longer invent a missing-link projection. The
+  versioned branch used by the successful live task is unchanged. Exact scope
+  proof: `tests/.tmp/v41-validation-boundary-proof.json`. Do not describe the v40
+  live run as a new model run on v41.
+- On actual v41: build, type/lint checks, 11 native responsive-verifier cases,
+  five UI checks against an unmodified copy of the actual completed task, and
+  a visible detached desktop-launch check passed. Proofs respectively:
+  `runtime-stage-v41-source.json`, `v41-final-static-proof.json`,
+  `native-responsive-verification-1793762336548/proof.json`,
+  `actual-v41-recorded-ui-1793762336525/proof.json`,
+  `preview-launcher-1793762448348/proof.json` under `tests/.tmp`.
+- Full v41 regression: **3,142 passed, zero failed/cancelled, 4 environment skips out of 3,146 tests in 1038.212s; source/test manifests unchanged.**
+  Proof: `tests/.tmp/consolidation-full-suite-final-v41-proof.json`.
+  Source manifest `7dfdc1ed4417d4c95c9104db0c872dbf7cbd4e034e90ff667a539a263a0e959f`;
+  tests manifest `0fdd32a4130020c0340d631dbc624ef58971ddc8f6e2c3219f0074ef17ecd667`.
+- Both local launchers now point to v41 with `.next-consolidation`:
+  `C:\Claude\Spark_Chat\Spustit-Relay-AI-Aktualni.cmd` and the repository's
+  `Spustit-Relay-AI-Nahled.cmd`. Both `--check` invocations selected the correct
+  BUILD_ID. The actual public CMD also launched a visible desktop window in an
+  isolated profile, then closed cleanly.
+  Promotion proof: `tests/.tmp/local-preview-v41-promotion-1793763283819/proof.json`.
+  Exact CMD proof: `tests/.tmp/preview-cmd-launcher-1793763296636/proof.json`.
+  No installer, publication, version bump or Git push was performed.
+  No live provider run or acceptance test remains running.
+
+Scope limits: Windows x64 was tested natively. Native ARM64/macOS and continuous
+multi-hour success are not established by this 22-minute continuation. Repeated
+inspection was still observed (49 of Einstein's 54 source reads overlapped fully),
+so the result proves completion through compaction, not optimal model efficiency.
+Preserve that limitation rather than adding another completion authority.
+
+The following checkpoints are historical and their process sessions have ended.
+
+**Newest checkpoint:** v40 actual ordinary Continue is running as
+`mw1itznhojnehq`, same task `mw1ey2c83tgvlx`, attempt 4. Frozen build
+`VIKXDKomSPhrz2xrTdF8Q` matches all 527 runtime inputs. Driver
+`tests/.tmp/live-modal-qa-continue-v40.mjs`, output
+`tests/.tmp/live-modal-qa-continue-1793760723822`. Keep its exact prompt, all 20
+criteria, original 10 checks and required final-review evidence. No launcher
+promotion until natural completion, full current source/review/verification,
+independent 18 functional + four modal checks, actual UI and link acceptance.
+Live process session `64598`. Watcher `tests/.tmp/watch-v40-live.py` is read-only.
+
+Full v40 suite is running as `91190`, manifests frozen. Eight GL resource-counter
+tests currently fail because their deliberately minimal DOM fixture lacks Node
+and the native clientWidth/clientHeight getters; the actual Electron runtime
+passes. The prepared fixture update preserves every original counter assertion
+and throws if GL-only checks invoke the new geometry methods. All eight pass in
+scratch. After the full suite settles, apply
+`tests/.tmp/prepare-probe-resource-fixture.py --apply`, rerun required checks and
+record a fresh test manifest. Do not edit frozen source/tests mid-suite.
+
+v40 build, statics and 114 focused regressions passed. Final native runtime
+passed 23 scenarios, including the unchanged actual Mia HTML at 1280/360px,
+trusted Escape and real pointer Close, plus clipped/covered negative cases:
+`tests/.tmp/native-responsive-verification-1793760609254/proof.json`.
+Generic reproducible native check: `scripts/native-responsive-verification.mjs`.
+Source digest `670aca5a5c08cd74eeadcff1b32a012a18f558ec3118b76382b2b3c7380cd8e4`,
+tests digest `02b297b6a25c3253c3db0b7ef3dda1a60a526c1aa6eb224ba35c62e21c390bf6`.
+
+The preceding v39 full suite passed 3,138 tests, zero failed, four environment
+skips in 1,051.943s with unchanged manifests. v40 adds saved viewport/Escape/
+in_view checks and a bounded canonical missing-check projection to the existing
+checkpoint. Linked checks are not verification passes. No new state authority.
+
+Historical checkpoint: v38 failed long-run acceptance and was deliberately
+stopped through the ordinary API after repeated unchanged worker handbacks.
+Owner `mw1h3ik0yqzjhp`: 33m22.631s; family 327 model rounds, 612 tools, 142
+compactions. Stop acknowledged in 234ms and the family settled in 339ms. This
+is not natural completion. All cleanup/preservation flags passed, no cleanup
+Stop, no altered old proofs, and installed settings remained unchanged. See
+`tests/.tmp/live-modal-qa-continue-1793757803698/terminal-summary.json` and
+`deliberate-stop-proof.json`. All strict acceptance flags remain false.
+
+Confirmed additional mismatch: interactive browser supports viewport and
+Escape, but saved native acceptance only supports click/fill/reload and cannot
+express viewport containment/occlusion. Canonical requirement 20 still lacks a
+check. The owner checkpoint preserves only the first five earlier criteria,
+omitting the actual unlinked final requirement from its inline projection.
+Do not weaken that criterion or count repeated inspection as successful work.
+
+v39 fixes the actual compaction preparation order and the four obsolete test
+expectations/fixtures. Build `GdOsdQJkrHlUE6-LxwRtV` passed, 527 input matches,
+digest `2b2df7737f17f5744cabc997a0ca255167ea254e49e6fed9eae1412b8b07f5d1`.
+checkJs, ESLint and diff checks passed. Full suite `48076` is running with root
+runtime/tests frozen; source digest
+`e783aa4b571f85cee3ca29f7f3a94f34e0d2c254a480ff930aa6bb2500cd1479`,
+tests digest `c451bea64f913e1ec566c8be2428da0f566afac410772f5a48a37274472e7560`.
+
+While that suite runs, a separate scratch prototype adds native viewport,
+Escape and `in_view` assertions (viewport containment and five native hit-test
+points) to the existing verifier. Production checkout is unchanged by it.
+Actual Electron prototype validation passed 23 cases, including desktop/mobile
+pointer Close and Escape on the exact unchanged Mia coffee HTML, plus clipped
+and covered negative cases. Proof:
+`tests/.tmp/native-responsive-verification-1793759880273/proof.json`.
+Apply `tests/.tmp/prepare-responsive-verification.py --apply` only after v39
+suite settles; it checks original source hashes before changing five files.
+Then add persisted-contract/schema tests, concise canonical missing-coverage
+projection, statics/build/full suite and another real ordinary continuation.
+Do not promote v39 just because its suite passes: the demonstrated missing
+verification capability and repeated recalls still need the final candidate.
+
+The following v38 snapshot is historical:
+
+**Active validation:** frozen v38 build `WQMdK073G6SLmtt6ALrQV` passed with
+527 matched inputs (digest `a33e3ab7590595f970154d9ca73d36f5ebf6817a49c77dd3d816f90615aa5522`).
+Its full suite finished: 3,142 tests, 3,133 passed, five failed, four environment
+skips, 1,130.01s; source and tests remained unchanged. Three failures concern
+old designated-review scenarios, one asserts the old owner guidance text, and
+one is a confirmed compaction ordering defect: a 32k request packs the source
+without calling its configured summarizer after a late runtime note crosses
+the threshold. Scratch diagnostic retains the unmodified failing test and
+captures request 12 / before 15,317 / budget 16,975 / reduced 0. Do not weaken
+that test without resolving the cause.
+
+Real v38 ordinary Continue is running as `mw1h3ik0yqzjhp` (same task
+`mw1ey2c83tgvlx`, attempt 3 from `mw1fu809glctp2`). Driver:
+`tests/.tmp/live-modal-qa-continue-v38.mjs`, SHA
+`45e3b804b77d9b7ee89151c70aa2fff69a6483d9e45f3826eab30e34c2d61bb6`.
+Proof directory: `tests/.tmp/live-modal-qa-continue-1793757803698`.
+Mia `mw1h569eo3hrxx` handed back naturally needs_review after 116 rounds,
+without edits. Owner actually used incremental contract extension: version 3
+has 10 checks, requirement 18 linked, requirement 19 still missing at the last
+snapshot. No final success claim yet. The v38 stage, active driver and pinned
+observers stay immutable through cleanup. After its full suite completed,
+checkout-only v39 work resumed: plan summaries after the actual draft runtime
+note, then refit the unsent note before committing packed views. The original
+32k compaction test passes unchanged with its one real reducer request. Other
+focused tests are still running. Three obsolete review fixtures now use allowed
+recall plus actual source and expect incomplete child review to remain unfinished;
+the owner guidance assertion follows the existing incremental extension path.
+These checkout edits do not change the still-running v38 app. No installer or
+launcher promotion.
+
+**v38 is in targeted validation; it is not yet accepted.** The later v37
+ordinary Continue `mw1fu809glctp2` finished naturally `needs_review` in
+15m47.702s. Its configured provider recovered from one real HTTP429 after the
+normal 60-second retry. The remaining failure is therefore not just provider
+availability: Spark never registered coverage for requirements 19/20, and
+delegated that owner-only action to Mia. Einstein completed after reading only
+582 of 1,335 current source lines. The parent correctly rejected that partial
+review. Strict proof remains false at
+`tests/.tmp/live-modal-qa-continue-1793755689709/proof.json`; its terminal summary
+and public evidence retain all four natural outcomes and successful cleanup.
+
+v38 adds `operation: "extend_verification"` to the existing owner contract tool:
+only new checks/links are supplied, while the server preserves the canonical
+task and prior checks. Exact retries reuse the existing version. The designated
+final reviewer now uses the same source-evidence authority before handback and
+receives precise missing-page feedback in its own context. Ordinary unrelated
+consultations keep their existing completion policy. No new controller, task
+ledger, weakened acceptance or provider/model override was added. Full v38
+build/regression and one ordinary same-task continuation are still required.
+The v37 results below remain historical evidence, not v38 acceptance.
+
+**v37 build/statics/full regression passed; live QA remains incomplete.** Do not
+promote a launcher, build an installer, publish or ask the user to test yet.
+Version remains 2.4.0. Preserve the extensive authorized working tree on
+`fix/run-evidence-review`.
+
+Latest: v36 ordinary live closure and supplemental UI passed, but its completed
+full suite had3131tests/3123pass/4fail/4environment skips, unchanged inputs,
+1037.27s. All four failures came from the two diagnosed message/limit-precedence
+issues below. v37 corrects only two runtime files (`llm.ts`,
+`runLoopCompletion.ts`) and strengthens three affected test files. The existing
+delegation-budget and run-loop-trace tests remain byte-identical. Focused84/84
+and TypeScript/checkJs/lint/diff passed. Freeze:
+`tests/.tmp/v37-stagnation-reason-freeze.json`.
+
+v37 build84160 and statics41038 exited0. Stage
+`.release/relay-harness-consolidation-preview-v37` has BUILD_ID
+`dyZqz2zwLapTXWXF5wfoV`, all527 build inputs matched, digest
+`3a609d3dd827191f4f71eb8bfe4b3eadd10954203b060e3d657fd6d42593c0ee`;
+build56.765s. checkJs, full ESLint and diff checks passed. Full suite92150
+finished and was collected with exit0: 3131 tests, 3127 passed, zero failed or
+cancelled, four environment skips, 1042.376s. Skips are Windows symlink creation
+permissions and POSIX permission behavior; they are not reported as passes.
+Both source and test manifests are unchanged. Proof:
+`tests/.tmp/consolidation-full-suite-final-v37-proof.json`. Frozen518source
+digest `3536a1a4137ae54537627aebe4d013094646eaf0bb0f5de1dc1f68e0e4b0c041`;
+600tests/scripts digest
+`ad326ae37b5a9294574c9b8f8a97f181d2fbc5a6d9362b64cbde590a55d8a3f4`.
+Root independently reviewed the tiny runtime delta; final_ui review CLEAN.
+The ordinary NEW modal QA task after completed v36 retains pinned
+original18criteria/8checks plus two real modal findings. Root reviewed and
+authorized ONE live task against the exact v37 build and scratch driver SHA
+`dbea7306ed131e1f3ff2600fd666df8e7be56f0a38d08949bdb8ab868d4c4666`.
+Final PREPARE_ONLY proof: `tests/.tmp/live-modal-qa-followup-1793754155750/proof.json`.
+This is preparation evidence, not a successful live run. Original history and
+existing files/checkers stay immutable; genuine new authored verification files
+need exact current-family journal/settled artifact provenance. No manual fixes.
+Public launchers still point to v3; no installer/release/publication.
+
+The authorized new v37 QA task ended naturally failed on provider429:
+session96768 was collected exit1; Node59672 belongs to that finished driver.
+owner `mw1ey2c7mk12yh`, task `mw1ey2c83tgvlx`, proof directory
+`tests/.tmp/live-modal-qa-followup-1793754196826`. The normal API created a new
+task and retained the original18 criteria/8 checks and required final reviewer,
+then added the two modal requirements. Mia worker `mw1f02xnqn8dky` made two
+journaled HTML edits (receipt close handler and modal stacking). First
+verification passed11/11 checks but covered18/20 requirements, correctly
+remaining unfinished. Both Mia and owner exhausted their normal60/120s retries.
+The provider reported TPM limit130000000/current usage1546416007, not Relay
+request-budget exhaustion. Owner duration11m23.083s; no deliberate Stop or
+cleanup Stop. Original18/18 independent Chrome checks passed on actual edited
+HTML SHA `244e8141600321bd3fe9857ab921dca098eb453cbf7ff747722dae4f4f7013d7`.
+No Einstein review or current owner verification exists for this new task; all
+strict task/artifact acceptance flags remain false. Historical records, pinned
+tests, unrelated files, settings and credential cleanup passed. Exact whole
+workspace equality is false solely because a real journaled browser screenshot
+was added; scoped workspace preservation passed. No manual product fix,
+acceptance waiver, seeded run or extra QA attempt. A separate native modal
+diagnostic examined the actual settled file without changing this failed
+proof or claiming task completion.
+
+Separate native artifact diagnostic passed4/4 (both dialogs at1281px and360px):
+Close received a real pointer event and closed, a separately reopened dialog
+closed with Escape, and geometry/hit tests proved the right edge and Close
+control were visible above the drawer. Proof:
+`tests/.tmp/coffee-modal-failed-artifact-diagnostic-1793755004371/proof.json`.
+The original completed-task observer remains pinned/unchanged; a separate entry
+requires the real failed/settled source record and reuses its unchanged browser
+assertions. Both task/artifact acceptance flags stay false; this diagnostic
+passes only its four UI observations. All four before screenshots were visually
+checked by final_ui, and root checked the desktop and360px receipt images.
+Actual HTML/proofs/testers remained unchanged; the browser was closed. The
+remaining missing evidence is final Einstein review and owner acceptance after
+the provider becomes available, not either reproduced modal defect.
+
+Single minimal availability probe subsequently returned HTTP200 in2237ms,
+9input/5output tokens, no retry/history/tools/app run. All credential/settings
+and source-proof cleanup checks passed. Proof:
+`tests/.tmp/nvidia-availability-once-1793755392911/proof.json`. This is not proof
+of long-request capacity. Root reviewed and authorized ONE
+ordinary Continue of failed v37 owner `mw1ey2c7mk12yh`, same task/pins/models,
+all20requirements, actual earlier Mia writes, current final Einstein review and
+owner source/full verification. No required new edit merely to satisfy a test,
+no fabricated completed worker, no custom repair steering, no automatic retry
+of the whole attempt. Reviewed driver SHA
+`6206441f79f0d2482f31f88cc272b74cdd21a6170666136894a9b50174a1fe01`;
+PREPARE_ONLY `tests/.tmp/live-modal-qa-continue-1793755633601/proof.json`.
+Live admission is confirmed: session33557/Node65316, output
+`tests/.tmp/live-modal-qa-continue-1793755689709`, new owner
+`mw1fu809glctp2`, attempt2 of task `mw1ey2c83tgvlx`, previous owner
+`mw1ey2c7mk12yh`, resume_bound1, same models/workspace/criteria. It is running;
+do not claim completion or promote launchers before its strict checks finish.
+
+Concise current validation report: [HARNESS-VALIDATION-2026-11-04.md](HARNESS-VALIDATION-2026-11-04.md).
+
+The actual same-task continuation `mw1881k202nbvu` ran for 73m02.5s, with
+628 family model rounds, 1,048 tool results, 226 compactions and 14 real Mia edits.
+The final unchanged artifact passes all original 18 independent Chrome checks,
+but Spark repeated review after all deterministic completion obligations were
+current and satisfied. Its eleventh request incorrectly claimed no final review
+had completed. Root ended this confirmed reproduction through ordinary Stop;
+by dispatch time the twelfth review was active. This is **deliberately aborted
+FAILED**, not a natural terminal pass. Strict driver exit1 (`stopped` versus
+`completed`) remains unchanged. Stop ACK266ms/family settled267ms; all seven
+preservation/cleanup flags passed, no running family, settings restored and
+credentials removed. Proofs: `tests/.tmp/live-v32-task-continue-1793742901090/`
+(`proof.json`, `terminal-metrics.json`, `deliberate-stop-proof.json`).
+
+Two confirmed corrections are authorized in existing components:
+
+- `final_regression`: the brief durable checkpoint drops completed review and
+  verification facts, keeping only recall handles while old pending guidance
+  survives. Retain bounded canonical current review/verification facts and exact
+  recall IDs in the existing context projection, including brief mode. Reuse
+  existing freshness/source authority; do not auto-complete, infer approval or
+  weaken evidence requirements.
+- `live_repair_diagnosis`: extend existing coding-review applicability to
+  structurally designated, source-only final code consultations. Ordinary or
+  mixed research still uses Jev; historical .88 concerns/statuses remain intact.
+  No new controller, schema or probability threshold.
+
+Both corrections are independently reviewed and frozen. Closure/context tests
+passed 99/99; applicability tests passed 42/42, with TypeScript and static checks.
+The actual v33 recorded-context reconstruction retains the exact tenth review,
+handback message, current source fingerprint and verification for 348 additional
+estimated tokens. This is a reconstruction, not a new successful model run.
+Freeze proofs: `tests/.tmp/v34-closure-freeze.json` and
+`tests/.tmp/v34-final-source-review-proposal/freeze.json`.
+
+Root has started the v34 staged build, full serial suite and final statics using
+`tests/.tmp/build-consolidation-v34.py`, `full-v34-audit.py` and
+`v34-final-static.py`. Runtime/tests must remain unchanged during validation.
+`final_ui` has prepared a normal same-task Continue using the exact app prompt,
+without coaching, forged status, criteria or artifacts. Build and statics passed:
+stage `.release/relay-harness-consolidation-preview-v34`, BUILD_ID
+`FAjCNt7pUU57Wygnz0bfZ`, 527 matching inputs, digest
+`8949acf3af08365e0212a97276f6ac0c859b9caac5a979af8ec7ce2aa8fbd1ad`.
+Full serial suite session98019 finished/collected exit1: 3,104 tests, 3,099 pass,
+one import-cycle failure, four environment skips; source/test manifests unchanged.
+One actual Continue was admitted: owner `mw1bmsqgaqgg9s`, same task
+`mw16mf0j37ty85`, attempt3 after `mw1881k202nbvu`. Proof directory:
+`tests/.tmp/live-v34-closure-continue-1793748632747`. It retained a current prior
+Einstein review through actual brief compaction and dispatched no new children.
+However it repeated seven passing verifications on unchanged source and did not
+finish. Root authorized ordinary Stop after this concrete reproduction: ACK28ms,
+family settled135ms. Preserve deliberately aborted FAILED. Cleanup is complete:
+no running family/processes, settings restored, credentials removed. Only a
+new journaled browser screenshot changed the unrelated-workspace manifest;
+the original strict false flag remains in the failed proof, with provenance
+explained separately in `terminal-summary.json`. No original files changed.
+
+The full suite found a static import cycle through context -> coding orchestration
+-> local model management -> tools. Root has corrected this by loading model
+management only inside its existing async dispatch, rechecking cancellation and
+then validating pinned configuration. The unchanged import-cycle test passes.
+No cycle-test exception or duplicated review authority. Separately, actual-context reconstruction confirms both exact
+review pages and the no-blocking-defects finding survived before the repeated
+verification: `tests/.tmp/v34-current-findings-1793749223584/projection-proof.json`.
+The actual progress replay found changing generated order times in passing DOM
+samples, followed by recalls of each new verification receipt, repeatedly reset
+the stagnation allowance. Both full review pages survived in the model request.
+Freeze is released. `final_regression` is implementing a narrow existing-policy
+fix: derived receipt input-version fingerprint; typed passing-assertion outcome
+projection; exact scoped verification-receipt page identity; conditional final
+delivery guidance. Raw evidence and failed/partial checks remain intact. Six new
+regressions pass. The wider affected group passed161/161; final focused tests
+passed26/26 after fail-closed hardening. TypeScript/checkJs/lint/diff passed and
+independent review is CLEAN. Freeze: `tests/.tmp/v35-progress-freeze.json`.
+
+v35 stage `.release/relay-harness-consolidation-preview-v35` is built, BUILD_ID
+`Geog3ym0ZT09BfoiLgx7V`, 50.524s. All527runtime inputs match, digest
+`5356d79b19820dc62df548c1384b8db9b3edd76db895bb4d02acb1b8f8867156`.
+Build10111/statics77035 finished/collected exit0. Full serial suite17233 finished/collected exit1: 3,110 tests, 3,105 passed, one wording-only benchmark failure, four environment skips, zero cancellations; 1,053.075 seconds. All518source and599script/test inputs remained identical. Proof: tests/.tmp/consolidation-full-suite-final-v35-proof.json.
+Root authorized ONE actual ordinary attempt4 Continue using independently
+reviewed `tests/.tmp/live-v35-closure-continue.mjs` (SHA
+`9d89118f021913a6d0cf2626141f2e642311ab3032809c21008576637e341b9d`)
+and v34 failed proof. `final_ui` owns launch/observation/cleanup, no steering or
+new QA scope. The exact app Continue prompt, same task, original18 criteria,
+native checks, model pins and historical failures remain. Only newly created,
+proven native browser observations may extend the workspace; existing unrelated
+files and test pins must remain identical. Runtime and tests are frozen again.
+No closure, artifact or whole-task acceptance has yet been established for v35.
+Actual attempt4 has ended: owner `mw1ct7r8r0vx2m`, task
+`mw16mf0j37ty85`, previous `mw1bmsqgaqgg9s`, work key `mw16mez63x4fj2`.
+Driver session72149 was owned/collected by `final_ui`; output
+`tests/.tmp/live-v35-closure-continue-1793750610143`. No new QA message or steering.
+Initial resume verification was automatic (not model latency); first model tool
+batch arrived54.723s after admission. Final: natural needs_review, strict driver
+exit1; 9m14.630s,20rounds,38tools,19compactions, no edits/children. Actual NVIDIA429
+waits60+120s recovered. All8cleanup/preservation flags passed,0running/processes,
+credentials removed. Original18/18 Chrome checks passed on unchanged HTML.
+Current gate audit: finalReviewEvidence.complete=true, ownerSourceReview=null,
+owner verification current/passed/coverageComplete all true. The model's complete
+public final answer delivers the HTML link and11passing checks/18covered, with
+explicit unverified limits. Preserve this FAILED proof; it is not a closure pass.
+
+Confirmed next lifecycle defect: `llm.ts` latches closingStatus=needs_review on
+stagnation, then copies that status after the final no-tools answer without
+calling ordinary `evaluateFinalAnswer`. Thus valid final delivery cannot clear
+the earlier status even with current gates. After full-suite completion and actual
+cleanup, root thawed source/tests and authorized `final_regression` to reuse
+`evaluateFinalAnswer` in a recorded-only mode. Only a complete, nonempty,
+no-tools closing answer caused by typed stagnation is eligible, and it must have
+a positive current artifact-verification receipt under the existing role policy.
+No-contract/no-artifact research cannot be promoted merely because closing prose
+exists. Missing gates, pending steering, required new Jev review, unknown
+operations, Stop, budget/provider failures and unsettled resources remain
+incomplete. No new verification/review/action dispatch or recovery loop.
+The final execution freshness and cancellation fences remain unchanged.
+
+The suite has one wording-only benchmark failure so far: `inspection-loop`
+recognizes two old role-guidance substrings that the new PROGRESS_CORRECTION
+unnecessarily paraphrased. Restore those exact runtime sentences after thaw;
+leave the benchmark unchanged and retain the new conditional delivery guidance.
+v36 runtime and tests are frozen: `tests/.tmp/v36-recorded-completion-freeze.json`.
+Root and final_ui independently reviewed the patch. New production-loop fixture
+passed21/21, including genuine empty scope verification, actual approved handoff,
+current source/review gates, terminal mutation, Stop and exhaustion. The original
+affected run was88/90; two new fixture setup failures remain in its old log and
+the entire corrected21-case file passed. Additional closing/resource/unlimited
+budget tests passed7/7. TypeScript/checkJs/lint/diff passed. No aggregate full
+suite pass is claimed from these groups.
+
+Build session2939 finished/collected exit0 in71.917s: stage
+`.release/relay-harness-consolidation-preview-v36`, BUILD_ID
+`ERFUjLxUY7Ac2yO1-VGrJ`, all527runtime inputs matching, digest
+`7481b346cfafd60d4ab1a1005db84e8debae8ca3c8992afb713516edd0f50df4`.
+Full serial suite60503 is running. Final statics62416 finished/collected exit0.
+Full suite froze518source files (digest
+`b0628ccf52ded4aa39a953501029027a82e038566c6790b7a03fb01b2bf3c90d`)
+and600test/script files (digest
+`786262eda71cc1b37572b75d4c9a67182af0ce0d4d83dcf36a8a586771b10f48`).
+`final_ui` prepared the exact ordinary attempt5 Continue from natural v35
+needs_review, preserving old proofs/task/profile/model/artifact/test pins.
+Syntax/PREPARE_ONLY and independent driver review passed; final driver SHA
+`3027be1ada4990a46c03308de5994051b58d2bede03c19a08a82ef6c417fc20b`.
+Root explicitly authorized ONE ordinary Continue on this exact build. Approval
+review accepted the existing user consent. It is now actually running:
+`mw1e2ig9g7798p`, same task `mw16mf0j37ty85`, attempt5 after
+`mw1ct7r8r0vx2m`. `final_ui` owns exec40013/Node35904 and cleanup; output
+`tests/.tmp/live-v36-closure-continue-1793752723286`. No steering, new QA prompt,
+manual artifact change or retry. Runtime/tests stay frozen. Natural completion,
+settled UI, strict18/18 browser checks and cleanup remain pending.
+Public launchers still point to v3.
+
+The running v36 suite has two diagnosed failures so far (around test1881):
+`delegation-budget` correctly keeps a research consultation incomplete, but the
+new ineligible-summary message incorrectly invents artifact duties; preserve its
+original repetition reason instead. `gmail-run-progress` final allowed batch
+correctly reports budget_exhausted under the new explicit precedence, while the
+old fixture expects needs_review. Its20call/20result/one-closing assertions must
+remain. `final_regression` has a root-approved tiny correction for AFTER thaw:
+retain candidate.finalReason until true completed acceptance; no-artifact/role
+ineligibility returns the original reason; substantive stale/failed evidence
+keeps precise ordinary verification diagnostics. Update only the Gmail status
+expectation and assert its actual attempt-limit reason. No edits yet: suite and
+live v36 remain frozen. v37 wrappers are prepared, not launched.
+
+Actual v36 ordinary Continue naturally COMPLETED in7m18.590s:25model rounds,
+37tools,21compactions, no new children/edits/retries/cutoffs. Current source
+coverage1329/1329, prior required review current, owner verification passed/current
+with full18requirement coverage. Independent original18/18 Chrome checks passed.
+All history/pins/settings/workspace/credential/cleanup flags passed; no active
+family/processes. Driver exit0 and closureRegressionPassed=true. Known modal QA
+still makes artifactAcceptancePassed/taskAcceptancePassed=false. Proof:
+`tests/.tmp/live-v36-closure-continue-1793752723286/proof.json`; compact public
+`terminal-summary.json` alongside it. The actual path was an ordinary final
+answer BEFORE stagnation (no run.guard/run.closing), not a live recordedOnly
+branch demonstration; the changed branch is covered by21production regressions.
+
+The original expanded screenshot raced artifact auto-open and shows Code & files;
+preserve it without claiming Team visual evidence. Original collapsed Team
+capture genuinely shows Recorded/Run completed/Done. Supplemental actual-record
+read-only UI verification passed5/5 with expanded/collapsed/result images:
+`tests/.tmp/actual-v36-closure-ui-1793753406036/proof.json`. No credentials/model
+calls or new runs; original/copied evidence unchanged. Root independently viewed
+the original completed Team and working website. The app link returned200 and
+rendered real HTML in an isolated native renderer at the OS-open boundary; this
+does not claim the user's default OS browser was launched.
+
+Additional real Chrome diagnostics found an OPEN artifact defect: the receipt's
+close button receives the native click but has no handler; Escape works. The
+cart drawer also overlaps both modals. Proof:
+`tests/.tmp/coffee-modal-hit-diagnostic-1793747955702/proof.json`.
+The original 18 scenarios do not cover this. First validate ordinary closure;
+then send these genuine findings as a normal repair follow-up. A closure pass
+alone is explicitly not whole-task/artifact acceptance or launcher promotion.
+
+Frozen v33 stage remains byte-identical across all527runtime inputs:
+`tests/.tmp/v33-terminated-stage-integrity.json`. Its full regression passed
+3,083/3,087, with four environment skips and zero failures; this does not
+override the failed actual whole-task test. Actual cloud429 recovery occurred
+four times with60s waits and later real progress. User explicitly approved the exact
+coffee-demo/history/bot-config egress to NVIDIA/Ollama Cloud/Jev; do not ask again
+for the same scoped validation. Public launchers still point to accepted v3.
+
+## Validation history — 3 November 2026
+
+The dated milestones below retain intermediate states and superseded plans.
+Use the current checkpoint above for ongoing work.
+
+Current frozen candidate v33 is built, BUILD_ID `YS2MFaheO5Qxx6jKwHBuD`, stage
+`.release/relay-harness-consolidation-preview-v33`, build/bundle 101.767s.
+All 527 runtime inputs match, digest
+`d8082417f63cfe4cb5a372ac3a61d85ec0970b40f3203f56d250df2b27204b01`.
+Build session1157 and final statics34785 completed/collected exit0; checkJs,
+full lint and diff check passed (`tests/.tmp/v33-final-static-proof.json`).
+Full serial regression session87277 completed/collected PASS: 3,087 tests,
+3,083 passes, zero failures/cancellations, four environment skips, 1,142.361s.
+Three skips require Windows symlink privileges; one is POSIX-only permissions.
+All manifests unchanged, no retries. Proof:
+`tests/.tmp/consolidation-full-suite-final-v33-proof.json`. Source518files digest
+`dd69e5042e64447af55ed7419659436716a6103af2ace7ba530fac4a99f10b35`,
+tests596files digest
+`a3ac87cded5ca4a20e9409758309300664c62082264099253a7a2a13fcbe8b73`.
+All runtime/tests frozen. `final_ui` is explicitly authorized for ONE ordinary
+Continue of SAME v32 task using reviewed `tests/.tmp/live-v32-task-continue.mjs`
+and original `tests/.tmp/live-model-capability-1793740209635/proof.json` on this
+exact build. No manual repairs, unlocks, contract changes or automatic retries.
+If naturally successful/cleaned, it will run prepared production-gate observer
+and actual completed-record UI; if failed, preserve/report instead of retrying.
+No user-ready launcher, installer or publication yet.
+
+The first actual Continue launch was rejected by automatic approval review
+BEFORE process creation, citing insufficiently specific authorization for
+task/workspace context sent to NVIDIA. No attempt2, Electron process, credential
+copy or inference started; prior owner/proof remain unchanged. The rejection
+explicitly permits read-only checks to establish authorized/low-risk scope
+before a fresh approval review. `final_ui` is preparing that scope evidence
+(test-only task lineage/workspace, no personal memory or account bindings,
+endpoint hosts, credential fallback). It must not retry or use another launcher
+without root's assessment of that evidence; if still blocked, explain the exact
+auto-review rejection and ask the user for explicit approval. Local full suite
+continues unaffected.
+
+The read-only scope audit is complete:
+`tests/.tmp/v33-blocked-launch-scope-proof.json`. All 32 conversations map to
+five coffee-demo task histories; there are no personal memories, procedures,
+project knowledge, Google accounts/bindings or unrelated chats. Current task has
+two runs and no attachments; historical attachments are demo browser/image
+outputs. Destinations are inference-api.nvidia.com (Spark/Mia), ollama.com
+(Einstein) and api.typesafe.ai (Jev). Real saved bot instructions and local paths
+remain configuration; normal tool access is not an OS sandbox.
+ONE renewed direct approval request with these new facts was also rejected:
+the review still requires explicit consent to send demo sources/history/bot
+metadata to those three destinations. No new attempt or process started.
+The user has now EXPLICITLY APPROVED the exact request via
+request_user_input_async: "Ano, schvaluji tento živý test". The question named
+demo HTML/images, this task's history, bot configuration and all three hosts.
+Root instructed final_ui to launch the one previously scoped ordinary Continue
+through the same direct command, using this explicit consent in approval review.
+Approval review accepted that consent. A first shell command failed before Node
+because this machine's PowerShell Out-File module is broken; direct Node launch
+without shell redirection then succeeded (no extra model attempt).
+Actual run `mw1881k202nbvu` is RUNNING, same task `mw16mf0j37ty85`, attempt2,
+previous `mw16mf0hwbk2iv`, exec session57496, Node PID54236. Output:
+`tests/.tmp/live-v32-task-continue-1793742901090`. Admission preserved all
+original prefixes, pinned models and full Mia snapshot; no steering or retry.
+Final_ui owns its natural outcome, cleanup and subsequent actual UI acceptance.
+Local regression is now complete and passing; no launcher or success claim
+before whole-task acceptance. In the actual continuation, the third Einstein
+consultation passed the current full-source evidence gate, then reported an
+Add-to-cart quantity-cap defect. Spark dispatched Mia without operator steering;
+she made three journaled edits and passed all ten declared checks. The next
+Einstein review found a cents-rounding discrepancy between the cart and stored
+orders, including rejection on re-import. Spark dispatched another Mia repair.
+These are real artifact changes in the same task, not replayed or seeded results.
+The prior review's source-version evidence is invalidated by later edits.
+Natural completion, final current-source review, independent browser acceptance
+and completed-record UI verification are still pending.
+
+The same live run has now exposed another confirmed role/evidence mismatch.
+Fifth final reviewer `mw19lnx62659u7` read all 1,327 current lines but Jev
+received only 320 distinct lines from read results plus search snippets,
+`deterministic_checks:null`, no task objective and no structured acceptance
+criteria. Its generic unsupported-completion concern (.88) is understandable
+for that transmitted data, not proof of a specific defect or a proven false
+positive. The run stayed `needs_review`; Spark naturally obtained a sixth,
+qualified completed review and continues. The fifth judgment remains immutable.
+Read-only diagnosis and exact request hashes are in
+`tests/.tmp/live-v32-task-continue-1793742901090/reviewer5-advisory/diagnosis.json`.
+Root's intended correction, AFTER natural terminal/frozen validation: extend
+existing coding-review applicability only to structurally designated source-only
+final consultations. Keep research/mixed evidence on Jev; preserve historical
+concerns, full-current-source checks and owner verification. Do not declare the
+known mismatch resolved merely because a later wording passed. No source change
+has yet been made, and the actual v33 run must settle naturally first.
+
+Later live progress (about 54 minutes into the same continuation): Mia
+`mw18uhcti3fst1` completed after 1,173s, nine edits, 133 model rounds,
+194 tool results and 56 compactions. Actual NVIDIA 429 waits of 60 seconds are
+recorded at 22:22:47.876Z and 22:38:57.459Z, with subsequent real progress.
+The sixth Einstein `mw19q52lexn9ga` completed with qualified source findings.
+Spark then chose another real repair: Mia `mw19vlzw3o5nje` completed two edits
+in 140s to validate persisted orders and compare IDs. Current artifact now has
+SHA prefix/suffix `c16f36af…dd59fb1`, invalidating earlier review hashes. The
+seventh Einstein `mw1a0k1040kp1p` ended `needs_review` after 51 rounds/109 tools
+and repeated inspections, explicitly admitting missing current source portions.
+Owner remains running naturally. `live_repair_diagnosis` is checking this
+second incident read-only for model failure versus a concrete context/guidance
+defect; no new code, Stop, manual repair or retry is authorized while frozen.
+
+Later decisive finding: production snapshot
+`tests/.tmp/v33-current-gates-1793747004848/proof.json` has complete/current final
+review, no missing owner source, and fresh passing full-coverage verification on
+the unchanged `c16f36af…dd59fb1` artifact. Reviews nine and ten completed. Yet
+owner dispatched an ELEVENTH review `mw1amp9ahmuk3a`, with call
+`mw1amhdnd4qfh4_0` claiming "No final Einstein review was completed previously".
+Root therefore authorized ONE ordinary Stop to end this reproduced failed
+validation. This supersedes the earlier natural-terminal-only waiting rule:
+the result must be recorded as deliberately aborted FAILED, never natural pass.
+`final_ui` owns Stop acknowledgement, cleanup, original evidence preservation
+and release of the checkout freeze only after cleanup. No successful-record UI
+or weakened success assertions may be used on the failed attempt.
+`final_regression` now diagnoses canonical ready facts versus actual owner
+context/compaction/recovery projection, read-only until a concrete defect is
+established. `live_repair_diagnosis` prepares the separate narrow coding-review
+applicability patch under `tests/.tmp` ONLY; it has not been applied.
+The seventh review's paging/guard was correct; its separate audit does not
+justify weakening source coverage or adding a new retry controller.
+Scratch v34 build/full/static wrappers are prepared but not run:
+`tests/.tmp/build-consolidation-v34.py`, `full-v34-audit.py`,
+`v34-final-static.py`. No launcher/installer/publication promotion.
+
+The Send now correction is implemented:
+preserve the cancelled result and terminationProof, append the original
+cancellationReason to model payload/detail. Existing assertion is strengthened,
+not relaxed. Consultation test retains owner/history assertions and checks the
+exact separate advisory delivered to the parent. Focused 51/51, native Chromium
+Stop/resume/unknown-cleanup 3/3 and statics passed:
+`tests/.tmp/v33-cancellation-proof.json`.
+Provider cooldown correction is implemented in the three existing model
+transports, watchdog and model-stage callback. It preserves two retries/request
+metering and Stop/deadline; respects Retry-After, uses 60/120s transient429
+fallback and fails explicit hard-quota codes. Final affected tests67/67 and
+TypeScript passed; source freeze proof `tests/.tmp/provider-retry-source-freeze.json`.
+Controlled local HTTP tests include an actual11s advertised wait, absent-header
+fallback cancellation in all three adapters, full lifecycle Stop, shared budget
+and single file action after retry. These are not external NVIDIA recovery proof.
+An initial lower-level Stop fixture failure is retained; final test uses the
+actual executeRun/stopRun lifecycle rather than changing product behavior.
+Independent reviews passed. No new source/test edit while validation runs.
+
+Latest frozen candidate v32 failed acceptance, BUILD_ID `mUrmFUv3c5-Cth2mE2PdP`, stage
+`.release/relay-harness-consolidation-preview-v32`. Build/bundle passed in
+72.054 seconds; all 526 runtime inputs match the stage/checkout manifest,
+digest `dc9272adc596d3d4eece42f6dd4bf0c1fe9472033104f432f93fa5b51b19e4d8`.
+It retains settled Stop receipts through command, project-check, native-browser
+and independent-artifact verification. Cancellation is unsuccessful; remaining
+checks do not start. Native teardown must be proven before returning cancellation.
+Unknown termination remains unknown, and the old v31 row is unchanged.
+The second correction keeps fulfilled consultations completed under uncertain
+Jev advisories, retains that advisory in the parent's handback and excludes its
+claims from automatic learning. Strong concerns and owner evidence gates remain.
+Both changes passed independent review. Native command Stop/resume 2/2, browser
+Stop/resume/unknown-cleanup 3/3, native scenarios 29/29 and statics passed.
+Focused verification had one Windows EPERM rename in an unchanged test; its
+original failure is retained and that unchanged file passed 7/7 on one rerun.
+Consultation focused tests passed 88/88 plus final wording recheck 8/8.
+Proof: `tests/.tmp/v32-verification-final-proof.json`.
+
+Full serial regression session `12587` completed/collected: 3,069 tests,
+3,063 passes, two failures, four environmental skips, zero cancellations,
+1,079.904 seconds. All 517 source/package and 595 test/script inputs unchanged.
+Proof: `tests/.tmp/consolidation-full-suite-final-v32-proof.json`.
+The failures are a stale consultation negative-lean expectation in
+`run-outcome.test.mjs:242`, and a real Send now regression: preserved cancelled
+tool receipts omit the original interruption/incomplete-effects warning.
+`final_regression` is authorized to fix only the dispatch reason and affected
+tests, preserving termination evidence and the existing steering assertion.
+
+Actual original-fixture model session `3026` also completed/collected exit 1:
+root `mw16mf0hwbk2iv`, task `mw16mf0j37ty85`, output
+`tests/.tmp/live-model-capability-1793740209635`. It naturally FAILED on NVIDIA
+HTTP 429 TPM limits, first Mia then Spark, after 13m15.467s. Mia made 15 real
+edits; independent Chrome progressed 16/18 → 17/18 → 18/18. No final Einstein
+review or owner verification occurred, so this is not a successful whole task.
+Owner seven rounds/three compactions; Mia 97 rounds/34 compactions. All cleanup
+and original-preservation guards passed. No Stop, manual repair or retry.
+Proof SHA256 `e46c96570a8657dd1fd2edd3ed6b28ab82dd83946e0f1177df16a9342c1ca925`.
+`live_repair_diagnosis` has completed the read-only cooldown diagnosis and is
+implementing the correction described above; no new model request is authorized
+yet. Checkout freeze is released, while the
+staged build and failed receipts remain immutable. `final_ui` still has the
+supplemental production evidence observer and successful-record native UI check
+prepared for an actual completed task. No launcher, installer or publication.
+
+Latest status: whole-task acceptance is still open; do not ask the user to test
+an unfinished candidate. v27 naturally ended `needs_review` after 93m37.770s:
+Spark continued unchanged inspections after completed/APPROVE fourth Einstein
+and its own current-source/full-coverage passing checks. Three Mia workers made
+57 journaled edits; unchanged final artifact passes independent Chrome18/18.
+Family771rounds/319compactions, no injected retries/cutoffs/forced packing or
+operator steering. All eight runs settled; all seven cleanup/original checks
+passed. Raw driver exit1 retained. Proof:
+`tests/.tmp/live-model-capability-1793730787119/v27-terminal-summary.json`.
+Owner closure diagnosis confirms retained completed-review/passed-verification/
+source facts. The final repeated inspection stop is genuine, not the earlier
+four-page cap or a plan gate. A separate completion conflict is proven:
+`finalReviewEvidence` treats harness-generated Jev `review_answer` as a forbidden
+consultation action. This gate would reject the actual completed final review.
+v31 now fixes only that distinction in `finalReviewEvidence.ts`, including the
+four exact provenance-bound internal Jev/output/stream/learning pairs. Every
+durable operation and model-requested forged pair still fails the unchanged
+policy; no tool catalog expansion. Affected90/90 and statics passed, independent
+review clean. Actual backup replay correctly still rejects the last reviewer:
+1,203/1,455 lines, missing273–469 and800–854; all reads follow the real latest
+command, no later invalidation. Canonical rows/status unchanged. Proofs:
+`tests/.tmp/v31-advisory-validation.json`, `tests/.tmp/v31-recorded-advisory-proof.json`,
+`tests/.tmp/v31-review-boundary-proof.json`.
+v31 build session17654 passed48.452s: stage
+`.release/relay-harness-consolidation-preview-v31`, BUILD_ID
+`uaSuR4G0L815O4JN3BAmd`,526matchingruntimeinputs/digest
+`d0f8a321f761e609d3c4153b73581b6f9bd19f54e56d248025e9a5a853454012`.
+Fullsuite72989 completed and collected:3059tests/3055pass/0fail/4environment
+skips/0cancelled,1071.395s. Three skips Windows symlink privileges; one POSIX-only
+permissions. All source/test manifests unchanged, no retries. Proof:
+`tests/.tmp/consolidation-full-suite-final-v31-proof.json`.
+The v31 suite and actual trial are finished; its frozen stage remains immutable.
+Source changes may now address the next proven defect below.
+Before:517runtime digest9398825be4b9b7cd66172cef078c5e241ca255ff8d5649ff4d143953608d8c71;
+592tests digestc694eb1e80dfda23d59d34ce15894a2d9b9ec79d2acdd5c3760c922152e85a42.
+One ordinary actual-model Continue was admitted, session58010; output
+`tests/.tmp/live-preserved-task-continue-1793737580120`; run`mw15251kd3sgo0`,
+same task`mw1101houzckvo`, previous`mw1101hnua2hll`, original workspace/models/
+criteria preserved. Spark repaired its current-source coverage, passed fresh
+verification, then the gate rejected incomplete prior reviewer coverage and
+Spark itself requested a new complete read-only review. New reviewer returned
+import/reset findings; Mia dispatch then correctly refused a changed connection:
+scratch bridge had restored only Spark, leaving copied Mia local/glm-5.3-flash
+instead of pinned nvidia/openai/openai/gpt-6.1-sol. All other bot fields match.
+Confirmed test setup defect; no product policy change or midrun setting/artifact
+fix. Root authorized ordinary Stop; ACK34ms/family302ms, owner stopped and
+reviewer needs_review. Cleanup passed; independentChrome18/18, original artifact/
+history/testers/installed config preserved. Original failed proof retained.
+Scratch offline gate audit also needed a Windows --import file URL; corrected
+separate audit still says incomplete review. Both scratch fixes reviewed clean.
+
+Root explicitly authorized ONE corrected normal Continue after that diagnosis.
+Session61773, output`tests/.tmp/live-preserved-task-continue-1793738562014`,
+root`mw15mpbq2lzz1p`, SAMEtask`mw1101houzckvo`, previous`mw15251kd3sgo0`.
+Before POST the full current Mia snapshot matched the pinned one after normal
+API model selection; reviewer unchanged. Driver SHA
+`0fb7673b6c835f5af100375f4555d66a8c97a9945d3de63f3809d45aff810d42`.
+The corrected trial naturally FAILED as `needs_review` after 222 seconds,
+17 model rounds, 24 recalls, 10 source reads, five verify calls, two browser
+calls and zero new workers. First verification passed; three later calls were
+blocked by prior stopped operation `6f256224-292c-4407-85e4-13b64ec379a5`.
+Its Windows job was settled but orphan recovery recorded `remote_outcome_unknown`.
+The resume `{}` and normal `{outputs: [...]}` calls have different fingerprints,
+explaining why only the former ran. Do not manually unlock or change that ledger.
+Independent Chrome passed 18/18 with unchanged HTML, but final review remains
+incomplete and owner findings unresolved. Both copied bot profiles restored,
+temporary credentials removed, family settled and original history/settings/
+testers preserved. Proof and public diagnosis are in the same output directory.
+`final_regression` owns the minimal lifecycle correction and real Stop/resume
+regression; `live_repair_diagnosis` is separately investigating whether partial
+Jev evidence wrongly changes a delivered consultation's execution status.
+`final_ui` independently reviews the changes. No further model trial authorized.
+The scratch ordinary Continue driver
+`tests/.tmp/live-preserved-task-continue.mjs` is prepared and independently reviewed
+clean. It preserves the same task/artifact/history/criteria, pins actual canonical
+finalReviews, handles admission-cleanup gaps and checks actual model rounds.
+Model launch was explicitly authorized by root after build and both independent
+reviews; do not launch another attempt automatically.
+Proofs: `v27-closure-gates.json` and `v27-closure-diagnosis.json` in the actual
+trial folder.
+
+Frozen v30 includes all three fixes below. Stage
+`.release/relay-harness-consolidation-preview-v30`, BUILD_ID
+`umNHfTzhnp5msmizsi9bE`, build/bundle34.382s, all526runtime inputs match
+digest `a664ce9df3906f79b038768792e963902b751a18c4505b6647845eef40a8d460`.
+Full serial suite session42011 was intentionally stopped for the above concrete
+gate defect:1,064 completed,1,062pass,2environment skips,no observedfailure,
+342.955s. NOT a full-suite pass. Source/test manifests remained identical and
+owned process tree exited; freeze released. `tests/.tmp/v30-intentional-stop-proof.json`.
+Before manifests:517runtime/package inputs
+`99cd079a9956563d7b065b13ee276cae473a3acbd65057674f0fb94250ba5b8f`;
+592script/test inputs
+`0f0e665fd694f0b7f94a3840a703fceb4732325c981af11a2c62fb0a8f2d66a3`.
+`final_ui` completed actual-record UI5/5 on a consistent copy of v27 terminal
+failure on frozenv30: one Einstein/four assignments, truthful phase, collapse,
+exact receipt10/10+18/18, actualHTML/api200 with unchangedSHA. Four captures
+visually checked; all original/copy evidence unchanged,0new/active runs and
+0leftover test processes. First two failed probes were diagnosed scratch
+dynamic-import adapter errors; only adapter corrected and failures retained.
+This is native UI validation, not whole-task success. No source edits/models.
+Proof: `tests/.tmp/v30-actual-record-ui-summary.json`.
+
+Frozen v29 includes a bounded older-finding index in fallback memory and a
+consistent 32 KiB allowance for paged text restoration (separate four-image
+allowance). Original journals, completion conditions, overlap/source checks and
+stalled-episode counters are preserved. Focused tests passed 145/145 and 61/61;
+actual-record replay and independent delta review passed. Build/bundle passed
+in 50.932 s: stage `.release/relay-harness-consolidation-preview-v29`, build
+`3qqy0NBbWyTOVw0CYthJp`, 526 matching inputs. See
+`tests/.tmp/runtime-stage-v29-source.json`, `tests/.tmp/v29-actual-note-index-proof.json`
+and `tests/.tmp/v29-recorded-recovery-proof.json`.
+
+The v29 full suite was intentionally stopped after 673 completed checks
+(672 pass, one environment skip, no observed failures), NOT a full pass. The
+reason is a newly confirmed contract-context defect: consultation chats have
+null local `agent_state.contract`, so their permanent context omitted thirteen
+of the eighteen full requirements despite the canonical contract being present.
+The narrow `lib/llm.ts` canonical lookup correction and
+`tests/consultation-contract-context.test.mjs` are now complete and reviewed.
+Affected149/149 and static checks passed; twenty-five captured prepared provider
+requests preserve all18semantic criteria across actual compaction without
+changing child state, canonical rows or read-only tool policy. Scripted provider
+responses are not a real-model acceptance claim. Actual recorded old950-byte
+block has0fullcriteria; corrected5318-byteprojection retainsall18 and scoped
+recall for8checks/18coverage mappings. Proofs: `tests/.tmp/v30-contract-validation.json`
+and `tests/.tmp/v30-recorded-child-contract-proof.json`.
+The v29 test-owned tree was stopped and cleaned up without touching the actual
+v27 model process. Inputs remained unchanged; freeze released. Proofs:
+`tests/.tmp/v29-intentional-stop-proof.json` and
+`tests/.tmp/live-model-capability-1793730787119/v27-reviewer-contract-context.json`.
+
+v28 contains a narrow consistency fix: existing diagnostic report-path
+normalization now also applies to typed command-check evidence inside
+`verify_task`. All browser text/dates and saved evidence remain literal.
+Focused 85/85 and static checks passed. Actual production verification ran the
+unchanged eighteen-scenario Chromium checker twice, both passed; old progress
+reported fresh/fresh, new progress fresh/not-fresh, original artifact unchanged.
+Proof `tests/.tmp/actual-verification-progress-v28-1793733280820/proof.json`.
+Frozen stage `.release/relay-harness-consolidation-preview-v28`, build
+`vtv_1VzmfPrDT40RkEk9l`, build/bundle 60.944 s, 526 matching inputs; manifest
+`tests/.tmp/runtime-stage-v28-source.json`. Full serial suite session 74319
+finished: 3,050 tests, 3,046 passed, zero failed, four environmental skips,
+zero cancelled, 1,011.047 seconds. All files unchanged and no retries;
+before/after-manifest digests are
+`27570162123dc3596641e85aa139f75d2ad84650b60810753c0b74e6d047cad3`
+(517 runtime/package files) and
+`53f3ef455ff18530584e38d3417046422ca84f237bfb65c13f4ec347ba1f879c`
+(591 scripts/tests). Three skips require Windows symlink privileges, one tests
+POSIX-only permissions. Proof and after-manifests saved, source freeze released:
+`tests/.tmp/consolidation-full-suite-final-v28-proof.json`.
+
+The actual immutable v27 team trial remains active. Mia naturally completed
+after 2,444 s / 323 rounds / 33 mutations with 18/18 project and 10/10 native
+checks passing. Exact 1,749-character final handback reached Spark untruncated;
+41 working notes remain in history. Memory has zero nested old-summary headers
+after 771 omitted messages. Einstein returned concrete source findings in an
+exact 5,552-character final handback, and Spark dispatched Mia again to repair
+them (worker `mw12o9xpx3oma8`), without operator intervention. This reviewer
+result is needs_review, not acceptance. Root/full independent acceptance and
+actual-record UI checks on v28 remain pending. No launcher
+promotion, installer or remote publication.
+
+Frozen v27: `.release/relay-harness-consolidation-preview-v27`, build
+`txcbHCEEjNxs2h3bBD0Uj`, 526 matching runtime inputs, build/bundle 50.577 s;
+manifest `tests/.tmp/runtime-stage-v27-source.json`. Focused 91/91 and all static
+checks passed. Final full suite passed: 3,047 tests, 3,043 passed, zero failed,
+four environmental skips, zero cancelled, 966.526 seconds. All 517 runtime/package
+and 591 script/test files remained byte-identical; after-manifests saved and
+freeze released. Proof `tests/.tmp/consolidation-full-suite-final-v27-proof.json`.
+One matched NVIDIA trial is still underway on the immutable staged build.
+Staged UI 7/7, six inspected captures, visible launcher and packaged cart 20/20 passed;
+all test UI processes/runs cleaned up. Proof `tests/.tmp/v27-native-validation-summary.json`.
+Actual model trial session 28218, output `tests/.tmp/live-model-capability-1793730787119`,
+root `mw1101hnua2hll`, task `mw1101houzckvo`; driver/fixture/checks/reviewer unchanged.
+
+v27 is under local validation for a confirmed native input race: the animated
+cart button can move out of the target coordinate between location/press/release.
+Eight baseline repeats passed; two of twelve passively instrumented repeats
+failed with exact delivery traces. No input latency was injected and the original
+HTML/check stayed unchanged. The fix waits for stable element identity/bounds
+using the existing cancellable 50 ms polling before sending a single click.
+Actual native scenarios passed29/29. The exact unchanged cart check passed20/20
+(8baseline+12passive), final native value3 and exactly two plus clicks after
+motion settled; no input retry. Source-level test used v26 Electron, not packaged
+v27 yet. See `tests/.tmp/native-browser-scenarios-1793730552671/proof.json` and
+`tests/.tmp/native-cart-race-v27-source-1793730529053/proof.json`. Then build
+v27 and run one matched NVIDIA whole-task trial; no GLM retry.
+Proof: `tests/.tmp/native-cart-race-v26-1793729977223/diagnosis.json`.
+
+Frozen v26 regression candidate: `.release/relay-harness-consolidation-preview-v26`,
+build `1IpuDpIuDTB_V5QmcJa7S`, 526 matching inputs, build/bundle77.28s.
+It fixes another concrete inter-agent failure: every ordinary working note was
+prepended to the final handback, then the prefix was clipped at4k/18k. Real
+reviewers and Mia lost final obligations this way. `execution.runAnswer` now
+selects the final response, retaining explicitly linked prose continuations and
+ignoring synthetic post-run learning. Original notes remain in history; empty,
+interrupted or tool-only final responses cannot revive an old verdict.
+Focused84/84; final autonomy22/22 and static checks pass. Full frozen v26 suite
+finished: 3,047 tests / 3,043 passed / zero failed / four environmental skips,
+1,004.225 seconds. All 517 runtime/package and 591 script/test files unchanged;
+final manifests saved and freeze released. Native UI7/7 and visible launcher
+passed; workers API on an actual SQLite backup returned exact final responses
+in279ms with notes/originals unchanged. No probe-created runs or leftover
+Electron processes. Proof `tests/.tmp/v26-native-validation-summary.json`.
+The v23 NVIDIA run ended needs_review after43.5min:29edits, completed Einstein
+review, independent18/18 but native9/10 (quantity2 instead of3). Full cleanup
+and originals unchanged. The next single matched NVIDIA trial uses v27 with
+the unchanged fixture/driver/contract/reviewer/checks after native validation.
+Do not promote launchers or ask the user to test until strict whole-task acceptance.
+
+Prior v25 validation:
+Frozen v25: `.release/relay-harness-consolidation-preview-v25`,
+build `ZmqvdEnMRHpHXnedKaLkP`, 526 matching runtime inputs. It fixes fallback
+working-memory recursion while retaining attachment names/excerpts/recall paths,
+and fixes synchronous report export repeatedly enumerating secrets per string.
+Actual long-run SQLite export measured 5,356 ms before / 93 ms after. The native
+HTTP endpoint returned 200 in 219 ms with the same bounded 3.15 MB; source profile unchanged.
+Native UI 7/7, six inspected captures and visible launcher pass, with full cleanup. Focused context/attachment/history 49/49, export 5/5,
+and static checks pass. Full serial suite: 3,043 tests / 3,039 passed / zero failures /
+four environmental skips, 1,025.867 seconds. All 517 runtime/package and 591
+scripts/tests unchanged; proof `tests/.tmp/consolidation-full-suite-final-v25-proof.json`.
+Root stopped the v25 GLM task (session18618) on pending key-store approval after
+a wrong-directory command; no approval bypass. Stop ACK215ms/family242ms;
+strict final checks/cleanup underway. Existing live diagnosis agent owns the
+frozen v23 NVIDIA comparison (session2693), then one matched current-v25 trial
+without changing fixture/contracts/checks. No launcher promotion or installer.
+
+Superseded v24 introduced a journal-derived fallback working memory (no
+recursive previous summaries) and concise ordinary working-note instructions
+for coding workers. Production-compaction reproduction showed a later finding
+was previously lost; all 33 focused context checks and static checks now pass.
+The v24 suite was stopped after three attachment-provenance regressions, preserved as a partial failed run. v25 corrects the implementation. Actual acceptance is still open.
+Both old v22 baselines were normally Stop-requested after long diagnostic runs;
+classify them as interrupted, not completed. All evidence is retained. Do not
+promote a launcher or ask the user to test an unfinished candidate.
+
+Frozen v23: `.release/relay-harness-consolidation-preview-v23`, build
+`CsveqW-DgeZ6cOy97Dnwm`, 526 matching runtime inputs. Fixes closing output
+truncation/telemetry and asks reviewers to retain brief ordinary-text findings
+while reading large sources; browser checks belong to the parent. Affected
+55 tests and static checks passed. Native UI 7/7 and visible launcher passed.
+The actual v23 GLM task failed after two inspection-only Mia attempts and zero
+edits; cleanup passed. Its closing delivery completed on the actual provider,
+but no Einstein run occurred. The frozen v23 serial suite ended 3,036 passed / 1 stale closing-cap assertion
+failed / 4 skips, all inputs unchanged. The assertion was corrected to configured
+4,096 and passed its 2-test rerun without changing deadline semantics. A matched
+v23 NVIDIA trial waits for old baseline cleanup. No automatic GLM retry.
+No accepted launcher yet. No source/test edits during the v23 full suite.
+
+The frozen v22 candidate is `.release/relay-harness-consolidation-preview-v22`,
+build `ZctG-LipybkMd0F0g2i-E`, with all 526 runtime inputs matching the source
+manifest. Native UI 7/7 and visible-launcher checks pass, as do focused source
+inspection/context/progress checks. The full serial suite passed 3,035 tests,
+zero failed, four environment skips; all inputs stayed unchanged. Actual
+GLM/matched NVIDIA tasks are still being observed. Both repaired the functional
+artifact, but reviewer closure is unresolved. One NVIDIA attempt failed the immutable-contract
+check after model transcription drift; retain that failure. No launcher promotion.
+
+This follows a concrete v21 completion failure. GLM's
+web passes 18/18 independent checks, but Spark reread already-inspected source
+using a stale gap message and never reached final verification/Einstein review.
+Exact replay confirms all 1,427 source lines were already exposed correctly.
+The fix adds a bounded current inspection cursor derived from original tool
+records; it does not disable the progress guard. A separate real 16k source
+admission defect removes an unnecessary optional-summary reservation while
+preserving planned output. Do not promote a launcher yet.
+
+Previous frozen internal candidate is v21, build `us0qEsBCXVsEbSmvlTpas`, in
+`.release/relay-harness-consolidation-preview-v21`. All 526 runtime inputs match
+the frozen stage. It adds typed final-review obligations and context-budgeted
+source paging to v20. Read the current candidate section in the implementation
+record below. GLM ended needs_review; NVIDIA was operator-stopped after 41.4 min
+at 17/18 when report filenames falsely counted as progress. Native
+desktop and actual interrupted-provider checks passed. The serial suite ended
+3,024 pass / 5 fail / 4 environment skips; fixture corrections and the genuine
+small-window fix have focused passing tests. The user explicitly does not want unfinished previews:
+finish the complete strict scenario before offering testing or changing a
+launcher. The v20 test launcher described below remains historical/unaccepted.
+
+The accepted consolidation is implemented locally on `fix/run-evidence-review`.
+Read [the implementation and validation record](HARNESS-CONSOLIDATION-2026-11-03.md)
+for the authoritative responsibilities, exact candidate and retained failures.
+Candidate v20 is `.release/relay-harness-consolidation-preview-v20`, build
+`8b0PEa5QB9n9wPkBR_hmT`. It adds only the history-index role-precedence correction
+to v19; 28/28 focused tests and exact persisted-run replay pass. All 523 runtime
+inputs match the checkout and stage. The separate local test launcher is
+`C:/Claude/Spark_Chat/Spustit-Relay-AI-Konsolidace-Test.cmd`; close the installed
+app before launching this with its existing settings/history.
+The exact new command passed actual visible-window startup and cleanup using
+an isolated profile: `tests/.tmp/preview-launcher-1793719686479/proof.json`.
+Public launchers still select the earlier v3 preview
+below until final acceptance succeeds. No installer or remote publication was
+requested for this stage.
+
+The changes consolidate worker policy, progress/recovery, process settlement,
+completion, whole-attempt activity and server-owned continuation. Requirement
+coverage now prevents passing unrelated checks from establishing completion.
+Final v19 focused groups passed 104/104 context/recovery and 50/50 coding
+handoff/orchestration tests, plus typecheck/checkJs/lint/diff checks. On v19, native
+desktop UI passed 7/7 and visible launch passed. Two actual provider stream
+interruptions recovered successfully. The actual GLM task completed in 22.5
+minutes with 34 journal-backed edits, fresh Spark source review/verification,
+and all 18 independent functional checks passing. Its strict team acceptance
+still fails: Einstein returned useful findings before the last repairs, but no
+second review inspected final bytes. The stronger-model task ended needs_review
+at 14/18 after 11 edits. These are retained failures; no multi-hour or universal
+completion claim and no public-launcher switch. See the linked evidence record.
+Contract replay is idempotent; history recovery uses a bounded work index with
+exact scoped recall. Versioned working context preserves every requirement
+while keeping executable checker data in the canonical store. This is not a
+new agent layer or a group-chat feature. Continue, output recovery and failed
+verification now follow the same role policy. Process IDs remain ownership
+evidence but cannot make identical command results count as task progress.
+Stagnation is evaluated after a complete tool batch and after the model received
+an actionable correction. A later edit in the same batch is no longer refused
+because earlier reads repeated known content.
+
+The context selector also protects at most two complementary raw source
+exchanges through plan/list housekeeping, within the existing physical window,
+latest-user/run scope and recorded revision. Compact evidence can preserve the
+latest proven write beside verification. A new actual GLM test exposed an output
+headroom tradeoff: retained input left 1,229 tokens for a repeated contract tool
+call, which was cut off twice. The follow-up now admits optional old sources only
+within the existing planned output reserve; replay restores 9,013 output tokens
+for recovery. This still requires a new live run; neither a model switch nor
+more input retention is a blanket completion fix.
+
+Do not infer end-to-end success from the regression suite or native UI proofs.
+Earlier actual model candidates reported completion while independent Chrome
+checks found functional defects. Those failures are retained, and the same
+unfinished task is being continued against fixed testers. The latest independent
+product result on the v16 stronger-model task is 15/18; it produced fourteen
+actual mutations but did not finish and was operator-stopped after repeated
+inspection. Final Einstein/Spark evidence was also missing. The v15 GLM
+continuation and fresh v16 GLM comparison failed. Matched fresh v18 GLM ended
+with the output cutoff above, unchanged 13/18 source and no dispatched worker;
+the v18 stronger-model task naturally ended unfinished at 15/18 after seven
+genuine edits. It exposed a second defect: a productive child returning
+`needs_review` was misclassified as a failed dispatch, so Spark stopped before
+receiving its next work turn. The follow-up separates child status from result
+delivery and measures progress from evidence rather than wording or IDs.
+Full v18 serial regression finished with 2,988 passes, one stale repeat-read
+fixture failure and four skips out of 2,993 tests; exact source/test manifests
+were unchanged throughout. Do not
+describe the candidate as accepted or change the public launcher prematurely. Stop/restart and
+provider interruption have separate actual Windows x64 evidence. Multi-hour
+endurance and native ARM64/macOS execution remain unproved.
+
 ## Team repair and harness reliability audit — 3 November 2026, latest local preview
 
 Local launchers select `.release/relay-team-repair-preview-v3`, build

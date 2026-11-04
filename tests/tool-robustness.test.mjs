@@ -13,7 +13,7 @@ import { runChat } from "../lib/llm.ts";
 import { classifyFailure } from "../lib/failures.ts";
 import { acquireWorkspaceWriter, operationsForRun, releaseWorkspaceWriter, runToolOperation, waitForWorkspaceWriter } from "../lib/toolOperations.ts";
 import { BACKGROUND_PER_RUN, startBackgroundCommand, stopBackgroundCommands } from "../lib/backgroundCommands.ts";
-import { isRepeatedActionLoop } from "../lib/runLoopDispatch.ts";
+import { RunProgress } from "../lib/runProgress.ts";
 import { buildReceipt } from "../lib/receipts.ts";
 import { runWorkspaceCommand } from "../lib/workspace.ts";
 import { plainStderr } from "../lib/windowsJob.ts";
@@ -83,18 +83,21 @@ test("an empty path lists or searches the workspace root, but a path that names 
   await assert.rejects(executeTool("write_file", { path: "", content: "x" }, context), /write_file\.path must be a string/);
 });
 
-test("a contract check with an empty target is dropped with a note instead of rejecting the whole contract", async () => {
+test("an empty check target rejects the whole contract without silently shifting requirement indexes", async () => {
   const root = setup();
   const { conv, context } = running(root);
   const contract = { objective: "Ship the page", scope: ["index.html"], constraints: [], acceptance: ["The page exists"], decisions: [], risks: [],
-    checks: [{ kind: "command", target: "", description: "Builds" }, { kind: "file_exists", target: "index.html", description: "Page exists" }, { kind: "source_url", target: "   ", description: "Cited" }] };
-  const result = await executeTool("set_task_contract", contract, context);
-  assert.deepEqual(result.result.contract.checks.map(check => check.target), ["index.html"]);
-  assert.match(result.result.note, /^2 checks without a target dropped; give a check a target to keep it\.$/);
-  assert.equal(result.detail, "1 acceptance checks proposed; 2 checks without a target dropped");
+    checks: [{ kind: "command", target: "", description: "Builds" }, { kind: "file_exists", target: "index.html", description: "Page exists" }, { kind: "source_url", target: "   ", description: "Cited" }],
+    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [1] }] };
+  await assert.rejects(executeTool("set_task_contract", contract, context), /checks(?:\.0|\[0?\])\.target/);
+  assert.equal(getAgentState(conv.id).contract, null);
+  assert.equal(contract.checks.length, 3, "Rejected input retains the original check indexes");
+  const clean = await executeTool("set_task_contract", { ...contract, checks: [contract.checks[1]], coverage: [{ ...contract.coverage[0], checkIndexes: [0] }] }, context);
+  assert.equal(clean.result.saved, true);
+  assert.equal(clean.result.requirements, 1);
+  assert.equal(clean.result.checks, 1);
   assert.deepEqual(getAgentState(conv.id).contract.checks.map(check => check.target), ["index.html"]);
-  const clean = await executeTool("set_task_contract", { ...contract, checks: [contract.checks[1]] }, context);
-  assert.equal(clean.result.note, undefined, "a contract with no empty target says nothing extra");
+  assert.deepEqual(getAgentState(conv.id).contract.coverage[0].checkIndexes, [0]);
   await assert.rejects(executeTool("set_task_contract", { ...contract, checks: [{ kind: "command", description: "No target at all" }] }, context), /target is required/);
 });
 
@@ -109,6 +112,7 @@ test("a second chat waits for the workspace writer, shows the wait with the hold
   const root = setup();
   const { holder, waiter } = twoChats(root);
   await executeTool("write_file", { path: "first.txt", content: "first" }, holder.context);
+  acquireWorkspaceWriter(holder.entry.run.id, root); // Explicit active-effect reservation; the completed write itself releases its lease.
   const details = [], started = Date.now();
   const write = executeTool("write_file", { path: "second.txt", content: "second" }, { ...waiter.context, progress: detail => details.push(detail) });
   await sleep(1300);
@@ -128,6 +132,7 @@ test("while the other chat is in its first run, still \"New chat\", the waiting 
   const holder = running(root, "New chat"), waiter = running(root, "Waiting chat");
   addMessage(holder.conv.id, "user", request, { runId: holder.entry.run.id });
   await executeTool("write_file", { path: "first.txt", content: "first" }, holder.context);
+  acquireWorkspaceWriter(holder.entry.run.id, root); // Explicit active-effect reservation; the completed write itself releases its lease.
   const details = [], line = "Waiting for “Build the landing page for the spring campaign, with a hero…” to finish changing files in this workspace · 0 s";
   await assert.rejects(executeTool("write_file", { path: "second.txt", content: "second" }, { ...waiter.context, progress: detail => details.push(detail) }), /Workspace busy: another chat/);
   assert.equal(details[0], line);
@@ -137,6 +142,7 @@ test("while the other chat is in its first run, still \"New chat\", the waiting 
   assert.equal(details.at(-1), line, "the holder is still the first chat");
   finishRun(holder.entry.run.id, "completed"); releaseWorkspaceWriter(holder.entry.run.id);
   await executeTool("write_file", { path: "third.txt", content: "third" }, nameless.context);
+  acquireWorkspaceWriter(nameless.entry.run.id, root); // The next active effect owns the writer while its run remains live.
   const late = [];
   await assert.rejects(executeTool("write_file", { path: "fourth.txt", content: "fourth" }, { ...waiter.context, progress: detail => late.push(detail) }), /Workspace busy/);
   assert.equal(late[0], "Waiting for another chat to finish changing files in this workspace · 0 s");
@@ -147,6 +153,7 @@ test("after the bounded wait the action fails as workspace_busy: no chat title f
   process.env.AGENT_WRITER_WAIT_MS = "1200";
   const { holder, waiter } = twoChats(root);
   await executeTool("write_file", { path: "first.txt", content: "first" }, holder.context);
+  acquireWorkspaceWriter(holder.entry.run.id, root); // Explicit active-effect reservation; the completed write itself releases its lease.
   const started = Date.now();
   let message = "";
   await assert.rejects(executeTool("write_file", { path: "second.txt", content: "second" }, waiter.context), error => { message = error.message; return true; });
@@ -183,6 +190,7 @@ test("Stop ends the wait for the writer at once", async () => {
   const root = setup();
   const { holder, waiter } = twoChats(root);
   await executeTool("write_file", { path: "first.txt", content: "first" }, holder.context);
+  acquireWorkspaceWriter(holder.entry.run.id, root); // Explicit active-effect reservation; the completed write itself releases its lease.
   const write = executeTool("write_file", { path: "second.txt", content: "second" }, waiter.context);
   await sleep(300);
   const stopped = Date.now();
@@ -207,6 +215,7 @@ test("Send now ends the wait for the writer: the call is interrupted, the wait s
   const holder = running(root, "Holder chat");
   waiter = running(root, "Waiting chat");
   await executeTool("write_file", { path: "first.txt", content: "first" }, holder.context);
+  acquireWorkspaceWriter(holder.entry.run.id, root); // Explicit active-effect reservation; the completed write itself releases its lease.
   addMessage(waiter.conv.id, "user", "Zapiš druhý soubor.", { runId: waiter.entry.run.id });
   const events = [], started = Date.now();
   const outcome = await runChat(waiter.conv.id, event => events.push(event), { endpoint: "test", model: "test-model", workspace: root, runId: waiter.entry.run.id, signal: waiter.entry.controller.signal });
@@ -396,7 +405,8 @@ process.stdin.resume();`);
   }
   for (const pid of tree) await until(() => gone(pid), "the Windows job ended the tree with its app");
   assert.equal(getRun(started.runId).status, "interrupted");
-  assert.deepEqual({ ...operation() }, { state: "completed", detail: "Background process ended with the app that ran it." });
+  assert.equal(operation().state, "completed");
+  assert.match(operation().detail, /Background process running.*Background process ended with the app that ran it\./);
   const later = createConversation("Later chat"), next = beginRun(later.id, dir.path, "test", "test-model");
   try {
     await executeTool("write_file", { path: "later.txt", content: "later" }, { conversationId: later.id, runId: next.run.id, workspace: dir.path, signal: next.controller.signal });
@@ -504,20 +514,23 @@ test("a repeated call reports a process that ended since its last report once; t
   assert.equal(operationsForRun(entry.run.id).length, 2);
 });
 
-test("repeating a background call that only reads output is not a loop: the identical-calls guard leaves it, and still stops a repeated start", { timeout: 60000 }, async () => {
-  const root = setup();
-  const { entry, context } = running(root);
-  const command = windows ? "Write-Output 'listening on port 4321'; Start-Sleep -Seconds 60" : "echo 'listening on port 4321'; sleep 60";
-  const batch = [{ id: "c1", type: "function", function: { name: "run_command", arguments: JSON.stringify({ command, background: true }) } }];
-  const repeat = { previousActions: "", repeated: 0 };
-  assert.equal(isRepeatedActionLoop(repeat, batch, entry.run.id), false);
-  await executeTool("run_command", { command, background: true }, context);
-  for (let round = 0; round < 4; round++) assert.equal(isRepeatedActionLoop(repeat, batch, entry.run.id), false, `poll ${round + 1}`);
-  const foreground = [{ id: "c2", type: "function", function: { name: "run_command", arguments: JSON.stringify({ command: "Write-Output again" }) } }];
-  assert.deepEqual([1, 2, 3].map(() => isRepeatedActionLoop(repeat, foreground, entry.run.id)), [false, false, true], "a repeated foreground command is still a loop");
+test("background polls execute once and use actual output progress, bounded unchanged polls stop", { timeout: 60000 }, async () => {
+  const root=setup(),{entry,context}=running(root),progress=new RunProgress();
+  const command=windows?"Write-Output 'listening on port 4321'; Start-Sleep -Seconds 60":"echo 'listening on port 4321'; sleep 60";
+  const args={command,background:true};
+  const started=await executeTool('run_command',args,context);
+  assert.equal(progress.observe('run_command',args,started.result,'done').fresh,true);
+  let measured;
+  for(let n=0;n<10;n++) {
+    const poll=await executeTool('run_command',args,context);
+    assert.equal(poll.result.poll,true);assert.equal(poll.result.pid,started.result.pid);
+    measured=progress.observe('run_command',args,poll.result,'done');
+    progress.correctionDelivered();
+    if(measured.stop)break;
+  }
+  assert.equal(measured.stop,true,'Repeated unchanged output is bounded, independent of identical arguments');
+  assert.equal(operationsForRun(entry.run.id).length,1,'Polling never restarted the command');
   await stopBackgroundCommands(entry.run.id);
-  const fresh = { previousActions: "", repeated: 0 };
-  assert.deepEqual([1, 2, 3].map(() => isRepeatedActionLoop(fresh, batch, entry.run.id)), [false, false, true], "after the run stopped it, the same call would start it again");
 });
 
 test("a run_command call that failed before it ran, or was stopped, is a failure in the receipt and never a command without one", () => {
@@ -537,8 +550,9 @@ test("a run_command call that failed before it ran, or was stopped, is a failure
 test("run_command describes bounded background lifetime and declared foreground outputs with portable schema types", () => {
   const command = tools.find(tool => tool.function.name === "run_command");
   assert.deepEqual(command.function.parameters.properties.background, { type: "boolean" });
-  assert.match(command.function.description, /background keeps a server or watcher running until this run ends; returns pid and first output/);
-  assert.match(command.function.description, /file deliverables require a foreground action/);
+  assert.match(command.function.description, /background returns pid\/first output/);
+  assert.match(command.function.description, /keeps server\/watcher until run ends/);
+  assert.match(command.function.description, /file deliverables require foreground action/);
   assert.equal(command.function.parameters.properties.outputs.type, "array");
   assert.equal(command.function.parameters.properties.outputs.items.type, "string");
 });

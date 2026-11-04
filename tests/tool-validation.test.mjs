@@ -18,7 +18,7 @@ test("argument validation states the bound and what was received, so the model c
   await assert.rejects(executeTool("read_file", { path: "x", max_lines: 5000 }, context), /read_file\.max_lines must be an integer from 1 to 2000; received 5000\./);
   await assert.rejects(executeTool("update_plan", { steps: new Array(13).fill({ step: "s", status: "pending" }) }, context), /update_plan\.steps must be an array with at most 12 items; received 13 items\./);
   await assert.rejects(executeTool("update_plan", { steps: [{ step: "s", status: "later" }] }, context), /status must be one of pending, in_progress, completed; received "later"\./);
-  await assert.rejects(executeTool("read_file", { path: "x", lines: 3 }, context), /read_file\.lines is unknown\. Allowed: path, start_line, max_lines\./);
+  await assert.rejects(executeTool("read_file", { path: "x", lines: 3 }, context), /read_file\.lines is unknown\. Allowed: path, start_line, max_lines, start_column\./);
 });
 
 test("an over-long handoff reason is shortened to the display limit instead of costing the round", async () => {

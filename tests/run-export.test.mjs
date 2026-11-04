@@ -98,3 +98,15 @@ test("long runs retain final answer and explicitly bound fields, messages and to
   assert.ok(result.export.omissions.some(row => row.reason === "message limit"));
   assert.ok(Buffer.byteLength(JSON.stringify(result)) < RUN_EXPORT_LIMITS.payloadBytes);
 });
+
+test("each export snapshots current keys and masks their literal and JSON-escaped forms", () => {
+  const parent = run("rotated-export-key");
+  process.env.EXPORT_TEST_SECRET = 'original-test-secret-12345';
+  message(parent, "assistant", process.env.EXPORT_TEST_SECRET);
+  assert.doesNotMatch(JSON.stringify(buildRunExport(parent)), /original-test-secret-12345/);
+  const changed = process.env.EXPORT_TEST_SECRET = 'new-test-"quoted"-key\\12345';
+  const row = message(parent, "assistant", `Literal: ${changed}; encoded: ${JSON.stringify(changed).slice(1, -1)}`);
+  const exported = buildRunExport(parent);
+  const content = exported.diagnostics.timeline.messages.find(item => item.id === row.id).content;
+  assert.equal(content, 'Literal: [redacted]; encoded: [redacted]');
+});

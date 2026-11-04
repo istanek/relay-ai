@@ -2,16 +2,17 @@ import { addMessage, getRun } from "./db";
 import { log } from "./log";
 import { commandDigest, commandId, commandStore, existingCommand, type UserCommand } from "./userCommands";
 import { taskTransaction } from "./taskSchema";
+import { retainUncontinuableMessages } from "./queuedContinuations";
 
 /**
  * Messages the user types while an agent is working, as in Claude Code: they
  * wait here and the run loop delivers them at the start of its next round,
  * after every tool call of the current round has its result, so the stored
  * conversation keeps the provider-valid order assistant(tool_calls) → tool →
- * user. Whatever a run did not deliver (Stop, a limit, a failure) is claimed by
- * the chat when the run ends and sent as a follow-up or put back into the
- * composer. Acceptance and delivery are durable; a claim never removes the
- * last copy before a new transcript row commits.
+ * user. The server admits an undelivered follow-up only against its original
+ * task. Stop, a failure, or a newer task retain the text for explicit user
+ * action. The renderer only restores retained drafts; it never owns execution.
+ * Acceptance and delivery are durable until a new transcript row commits.
  */
 export type QueuedMessage = { id: string; runId: string; conversationId: string; content: string; created: number; state: string; messageId?: string };
 
@@ -81,9 +82,9 @@ export function claimLeftovers(conversationId: string): { items: QueuedMessage[]
   const handle = commandStore();
   return taskTransaction(handle, () => {
     if (handle.prepare("SELECT 1 FROM runs WHERE conversation_id=? AND status='running' LIMIT 1").get(conversationId)) throw new Error("The agent is still running; it takes queued messages at its next step.");
-    const items = queuedMessages(conversationId), runs = items.map(item => getRun(item.runId));
+    retainUncontinuableMessages(conversationId);
+    const items = queuedMessages(conversationId).filter(item => item.state === "retained"), runs = items.map(item => getRun(item.runId));
     const cancelled = runs.some(run => Boolean(run?.cancel_requested) || run?.status === "stopped");
-    handle.prepare("UPDATE user_commands SET state='retained',updated=? WHERE conversation_id=? AND kind='steering' AND state='queued'").run(Date.now(), conversationId);
     return { items: items.map(item => ({ ...item, state: "retained" })), runStatus: cancelled ? "stopped" : runs.some(run => !run) ? "interrupted" : runs.find(run => run?.status !== "completed")?.status ?? runs.at(-1)?.status ?? null, cancelRequested: cancelled };
   });
 }

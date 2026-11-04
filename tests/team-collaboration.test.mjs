@@ -61,7 +61,7 @@ test('Stop and every unsuccessful outcome clear the active stage without claimin
     stage(recorder, 'review', 'review');
     db().prepare('UPDATE runs SET cancel_requested=? WHERE id=?').run(Date.now(), entry.run.id);
     let graph = teamActivitySnapshot(entry.run.id);
-    assert.equal(graph.phase, null); assert.equal(graph.phaseStatus, 'Stopping');
+    assert.equal(graph.phase, null); assert.equal(graph.phaseStatus, 'Stop accepted · finishing cleanup');
     finishRun(entry.run.id, outcome);
     graph = teamActivitySnapshot(entry.run.id);
     assert.equal(graph.phase, null); assert.equal(graph.running, false);
@@ -78,7 +78,7 @@ test('legacy activity has a conservative fallback and a completed root cannot co
   const orphan = begin(root, { parentRunId: parent.run.id });
   finishRun(parent.run.id, 'completed');
   const graph = teamActivitySnapshot(parent.run.id);
-  assert.equal(graph.phase, null); assert.equal(graph.running, true);
+  assert.equal(graph.phase, 'work'); assert.equal(graph.running, true);
   assert.match(graph.phaseStatus, /Assigned work still running/);
   assert.equal(graph.nodes.find(node => node.id === orphan.run.id).state, 'working');
 });
@@ -102,7 +102,7 @@ test('actual workers, approval and Stop are shown without converting child compl
   db().prepare("INSERT INTO task_approvals VALUES (?,?,?,?,?,?,'pending',?,?,NULL,NULL,'')").run('approval', child.run.id, taskContext(child.run.id).taskId, '{}', 'digest', 'binding', Date.now(), Date.now() + 60000);
   graph = teamActivitySnapshot(parent.run.id); assert.equal(graph.nodes[1].status, 'Waiting for your approval');
   db().prepare('UPDATE runs SET cancel_requested=? WHERE id=?').run(Date.now(), child.run.id);
-  assert.equal(teamActivitySnapshot(parent.run.id).nodes[1].status, 'Stopping');
+  assert.equal(teamActivitySnapshot(parent.run.id).nodes[1].status, 'Stop accepted · finishing cleanup');
   db().prepare('UPDATE runs SET cancel_requested=NULL WHERE id=?').run(child.run.id);
   finishRun(child.run.id, 'completed');
   graph = teamActivitySnapshot(parent.run.id); assert.equal(graph.nodes[1].state, 'completed'); assert.equal(graph.running, true); assert.notEqual(graph.phase, 'done');

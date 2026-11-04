@@ -25,7 +25,9 @@ function setup() {
   return { root: temp.path, entry, context: { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal } };
 }
 const check = extra => ({ kind: 'browser', target: 'index.html', assertion: 'webgl_rendered', selector: '#scene', animated: true, description: 'WebGL actually animates', ...extra });
-const contract = checks => ({ objective: 'Build a working page', scope: ['index.html'], constraints: [], acceptance: ['Requested browser behavior works'], checks, decisions: [], risks: [] });
+const contract = (checks, kind = 'behavior') => ({ objective: 'Build a working page', scope: ['index.html'], constraints: [],
+  acceptance: checks.map(check => check.description), checks, decisions: [], risks: [], coverageVersion: 1,
+  coverage: checks.map((_check, acceptanceIndex) => ({ acceptanceIndex, kind, checkIndexes: [acceptanceIndex] })) });
 
 test('browser check schema is explicit, bounded and cannot accept executable expressions', async () => {
   const { context } = setup();
@@ -35,7 +37,28 @@ test('browser check schema is explicit, bounded and cannot accept executable exp
     assert.throws(() => browserAssertion(invalid));
   }
   await assert.rejects(executeTool('set_task_contract', contract([check({ script: 'return true' })]), context), /script|unknown|unexpected|unsupported/i);
-  await assert.rejects(executeTool('set_task_contract', contract([check({ kind: 'file_exists' })]), context), /Browser assertion fields/);
+  await assert.rejects(executeTool('set_task_contract', contract([check({ kind: 'file_exists' })], 'artifact'), context), /Browser assertion fields/);
+});
+
+test('exact rendered outcomes, focus and overflow keep negative evidence and accept only isolated keyboard keys', () => {
+  const exact = { assertion: 'text_equals', selector: '#total', expected: '$36.00' };
+  const observation = text => [{ matched: 1, elements: [{ visible: true, text }] }];
+  assert.equal(assessBrowserAssertions([exact], [], observation('  $36.00\n'))[0].passed, true);
+  for (const wrong of ['$360.00', '$18.00', 'Price: $36.00', '$'])
+    assert.equal(assessBrowserAssertions([exact], [], observation(wrong))[0].passed, false, wrong);
+  assert.equal(assessBrowserAssertions([exact], [], [{ matched: 1, elements: [{ visible: true, text: '$36.00', textTruncated: true }] }])[0].passed, false);
+  for (const [assertion, good, bad] of [
+    ['focused', { focused: true }, { focused: false }],
+    ['no_horizontal_overflow', { clientWidth: 390, scrollWidth: 390, pageClientWidth: 390, pageScrollWidth: 390 }, { clientWidth: 390, scrollWidth: 390, pageClientWidth: 390, pageScrollWidth: 900 }],
+  ]) {
+    const check = { assertion, selector: '#target' };
+    for (const [details, passed] of [[good, true], [bad, false], [{}, false]])
+      assert.equal(assessBrowserAssertions([check], [], [{ matched: 1, elements: [{ visible: true, ...details }] }])[0].passed, passed);
+  }
+  for (const key of ['Escape', 'Enter', 'Tab', 'Shift+Tab', 'Space'])
+    assert.doesNotThrow(() => browserAssertion({ kind: 'browser', target: 'index.html', ...exact, steps: [{ action: 'focus', selector: '#add' }, { action: 'press', key }] }));
+  for (const key of ['Control+W', 'Alt+F4', 'Meta+A', 'F12'])
+    assert.throws(() => browserAssertion({ kind: 'browser', target: 'index.html', ...exact, steps: [{ action: 'press', key }] }));
 });
 
 test('HTML words cannot satisfy browser acceptance when desktop runtime is unavailable', async () => {
@@ -47,9 +70,24 @@ test('HTML words cannot satisfy browser acceptance when desktop runtime is unava
   assert.equal(verified.artifacts.length, 1);
 });
 
+test('non-form value predicates are refused before freezing and native control selectors remain valid', async () => {
+  const { context } = setup();
+  const valueCheck = selector => ({ kind: 'browser', target: 'index.html', assertion: 'value', selector, expected: 'light', description: 'Theme control has the expected current value' });
+  for (const selector of ['html', 'body', 'HTML[data-theme="light"]', 'div#theme.current:not(.hidden)', 'output#theme']) {
+    await assert.rejects(executeTool('set_task_contract', contract([valueCheck(selector)], 'artifact'), context), /native input, textarea or select.*visible.*html\[data-theme=/);
+    assert.equal(getAgentState(context.conversationId).contract, null, 'invalid predicate did not freeze a contract');
+  }
+  for (const selector of ['#name', 'input#name', 'textarea[name="notes"]', 'select.theme', 'body input', 'html > input', ':is(input, textarea)']) {
+    assert.equal(browserAssertion(valueCheck(selector)).selector, selector);
+  }
+  const actualTheme = { ...valueCheck('html[data-theme="light"]'), assertion: 'visible', description: 'Current document carries the visible light-theme attribute' }; delete actualTheme.expected;
+  await executeTool('set_task_contract', contract([actualTheme], 'artifact'), context);
+  assert.deepEqual(getAgentState(context.conversationId).contract.checks, [actualTheme]);
+});
+
 test('grouped browser checks reuse one page and retain individual pass/fail evidence', async () => {
   const { context, root } = setup(); let calls = 0;
-  const imageCheck = check({ assertion: 'images_loaded', selector: 'img', minCount: 3 }); delete imageCheck.animated;
+  const imageCheck = check({ assertion: 'images_loaded', selector: 'img', minCount: 3, description: 'Product images decode visibly' }); delete imageCheck.animated;
   const checks = [imageCheck, check()];
   globalThis.__sparkChatVerifyHtml = async input => {
     calls++; assert.equal(input.assertions.length, 2);
@@ -77,7 +115,7 @@ test('missing assertion evidence fails closed even if a runtime returns passed',
 test('browser checks bind the proven new HTML sibling and cannot reuse stale bytes', async () => {
   const { context, root } = setup();
   const criterion = { kind: 'browser', target: 'index.html', assertion: 'visible', selector: 'canvas', description: 'Canvas is visible' };
-  await executeTool('set_task_contract', contract([criterion]), context);
+  await executeTool('set_task_contract', contract([criterion], 'artifact'), context);
   const expected_hash = readWorkspaceFile('index.html', root).sha256;
   writeFileSync(join(root, 'index.html'), '<!doctype html><p>External version, preserve</p>');
   const outcome = await executeTool('write_file', { path: 'index.html', content: '<!doctype html><canvas></canvas>', expected_hash }, context);
@@ -97,7 +135,7 @@ test('browser checks bind the proven new HTML sibling and cannot reuse stale byt
 
 test('actual Windows slash/case aliases become one artifact and one independent check', { skip: process.platform !== 'win32' }, async () => {
   const { context, root } = setup(); mkdirSync(join(root, 'images')); writeFileSync(join(root, 'images', 'data.json'), '{"ok":true}');
-  await executeTool('set_task_contract', contract([{ kind: 'file_exists', target: 'images/data.json', description: 'File exists' }]), context);
+  await executeTool('set_task_contract', contract([{ kind: 'file_exists', target: 'images/data.json', description: 'File exists' }], 'artifact'), context);
   for (const path of ['images\\data.json', 'IMAGES/DATA.JSON']) addMessage(context.conversationId, 'tool', JSON.stringify({ path }), { name: 'write_file', state: 'done', runId: context.runId });
   assert.equal(artifactPaths(context.conversationId, context.runId).length, 1);
   const paths = prepareVerificationPlan(context.conversationId, root, context.runId).paths;
@@ -116,4 +154,44 @@ test('animation requires new draws and changed framebuffer, not CSS changes or a
   assert.equal(assessBrowserAssertions([assertion], before, [frame({ contextId: 2, draws: 10, sampledAt: 900, sample: { digest: 'b', nonzero: true } })])[0].passed, false);
   assert.equal(assessBrowserAssertions([{ ...assertion, animated: false }], before, [frame({ drewPixels: false })])[0].passed, false, 'clearColor plus a clipped draw is not rendered geometry');
   assert.equal(assessBrowserAssertions([assertion], before, [frame({ draws: 10, sampledAt: 900, sample: { digest: 'b', nonzero: true } })])[0].passed, true);
+});
+
+
+test('saved responsive scenarios validate dimensions and isolated Escape before admission', async () => {
+  const { context, root } = setup();
+  const scenario = width => ({kind:'browser',target:'index.html',description:`Dialog contained at ${width}`,assertion:'in_view',selector:'#dialog',
+    steps:[{action:'viewport',width,height:800},{action:'click',selector:'#open'}]});
+  const invalid = [
+    {action:'viewport',width:239,height:800}, {action:'viewport',width:360}, {action:'viewport',width:360,height:800,key:'Escape'},
+    {action:'viewport',width:360.5,height:800}, {action:'press',key:'Control+W'}, {action:'press',key:'Escape',selector:'body'},
+    {action:'click',selector:'#open',width:360}, {action:'reload',key:'Escape'}, {action:'press',key:'Escape',script:'return true'},
+  ];
+  for (const step of invalid) {
+    await assert.rejects(executeTool('set_task_contract',contract([{...scenario(360),steps:[step]}]),context));
+    assert.equal(getAgentState(context.conversationId).contract,null);
+  }
+  const checks=[scenario(360),scenario(1280),{...scenario(360),description:'Escape closes dialog',assertion:'hidden',steps:[...scenario(360).steps,{action:'press',key:'Escape'}]}];
+  await executeTool('set_task_contract',contract(checks),context);
+  assert.deepEqual(getAgentState(context.conversationId).contract.checks,checks);
+  // Controlled bridge only checks dispatch/cache separation. Real Chromium
+  // geometry, pointer/Escape and negative cases are exercised by native runs.
+  const calls=[];
+  globalThis.__sparkChatVerifyHtml=async input=>{
+    calls.push(input.steps ?? []);
+    return {passed:true,pagePassed:true,errors:[],completedSteps:input.steps?.length ?? 0,
+      assertions:(input.assertions ?? []).map(assertion=>({assertion,passed:true,matched:1,detail:'Recorded bridge response',elements:[]}))};
+  };
+  const result=await verifyTask(context.conversationId,root,context.signal,undefined,context.runId);
+  assert.equal(result.passed,true,JSON.stringify(result.results));
+  assert.equal(calls.length,4,'Three independent scenarios plus the fresh-page artifact check');
+  assert.deepEqual(calls,[...checks.map(check=>check.steps),[]]);
+  assert.ok(result.results.filter(check=>check.check.kind==='browser').every(check=>check.evidence.execution.interactiveSessionReused===false));
+});
+
+
+test('browser validation distinguishes a missing required expectation from an inapplicable one',async()=>{
+  const {normalizeBrowserAssertion}=await import('../electron/browser-acceptance-contract.js');
+  assert.throws(()=>normalizeBrowserAssertion({assertion:'text_equals',selector:'#total'}),/text_equals.*#total.*requires an explicit expected string.*Add the expected field/);
+  assert.throws(()=>normalizeBrowserAssertion({assertion:'focused',selector:'#button',expected:'true'}),/focused.*#button.*Remove its expected field/);
+  assert.deepEqual(normalizeBrowserAssertion({assertion:'text_equals',selector:'#total',expected:'$18'}),{assertion:'text_equals',selector:'#total',expected:'$18'});
 });

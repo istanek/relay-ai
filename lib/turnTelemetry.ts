@@ -11,6 +11,9 @@ export type TurnTelemetry = {
   source: TurnSource | null;
   /** HTTP attempts, including transport retries and compatibility fallbacks. */
   attempts: number;
+  /** Admission wait across attempts; absent for older records/remote servers. */
+  queueMs?: number;
+  queueRequests?: number;
   /** Turn start -> dispatch of the attempt that answered. */
   waitMs: number | null;
   /** Dispatch -> response headers. */
@@ -49,7 +52,7 @@ type Payload = Record<string, unknown>;
 const num = (value: unknown): number | null => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 const payload = (value: unknown): Payload | null => value && typeof value === "object" && !Array.isArray(value) ? value as Payload : null;
 const ms = (ns: unknown) => { const value = num(ns); return value === null ? null : Math.round(value / 1e6); };
-type NumberField = { [K in keyof TurnTelemetry]: TurnTelemetry[K] extends number | null ? K : never }[keyof TurnTelemetry];
+type NumberField = { [K in keyof TurnTelemetry]-?: TurnTelemetry[K] extends number | null ? K : never }[keyof TurnTelemetry];
 /** A field the chunk does not carry keeps the value an earlier chunk reported. */
 function put(t: TurnTelemetry, field: NumberField, value: unknown) {
   const known = num(value);
@@ -183,6 +186,8 @@ export function turnLogFields(t: TurnTelemetry): Record<string, number | string>
   const fields: Record<string, number | string> = {};
   if (t.source) fields.src = t.source;
   if (t.attempts !== 1) fields.attempts = t.attempts;
+  if (t.queueMs) fields.queueMs = Math.round(t.queueMs);
+  if (t.queueRequests) fields.queueRequests = t.queueRequests;
   for (const key of ["waitMs", "headersMs", "ttftMs", "firstContentMs", "streamMs", "promptTokens", "cachedTokens", "cacheWriteTokens", "prefillTokens", "prefillMs",
     "outputTokens", "reasoningTokens", "reasoningBudget", "decodeMs", "loadMs", "draftTokens", "draftAccepted"] as const) {
     const value = t[key];

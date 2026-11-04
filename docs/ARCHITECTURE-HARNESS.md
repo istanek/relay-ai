@@ -1,5 +1,17 @@
 # Technická příloha: současný agentní harness
 
+Aktuální stav konsolidace z 3. 11. 2026 je v
+[implementaci a ověření harnessu](HARNESS-CONSOLIDATION-2026-11-03.md#what-was-consolidated),
+navazující na [audit spolehlivosti](HARNESS-RELIABILITY-AUDIT-2026-11-03.md).
+Navazující změny z 4. 11. jsou popsány v
+[kontraktech úkolů](HARNESS-CONTRACTS-2026-11-04.md) a
+[ověřování, aktuálnosti review a opravách vlastních kontrol](ACCEPTANCE-REVIEW-2026-11-04.md).
+Jde o společnou cestu harnessu; testovací kávový web nepřidává doménová pravidla
+do produkčního runtime. Poslední ověřený náhled a měření jsou v
+[technickém handoffu](TECHNICAL-HANDOFF.md).
+Níže zůstává historický snímek zářijové implementace; jeho limity a rozdělení
+odpovědností nepopisují současnou pracovní větev.
+
 Stav zdrojů z 21. 9. 2026, pracovní větev `fix/handoff-continuation`. Příloha k [celkové architektuře](ARCHITECTURE-REVIEW.md) popisuje aktuální implementaci včetně dosud nevydaných oprav v této větvi. Neznamená, že je tato verze již v nainstalované aplikaci. Nejde o návrh, který by byl implementován automaticky podle tohoto dokumentu.
 
 > Stav k 22. 9. 2026: tato příloha je datovaný snímek. Od jeho vzniku se změnilo:

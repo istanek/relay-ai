@@ -42,14 +42,16 @@ async function routed(extra = {}) {
 test("automatic coding keeps the source chat owner while the actual main owns orchestration", async () => {
   const { provider } = await setup(); assert.equal(getSetting("coding.orchestration"), null);
   const source = createConversation("Source", "artist"); addMessage(source.id, "user", "PRIVATE_OLD_CHAT");
-  const decision = await suggest(req("bots/suggest", { botId: "artist", message: "make a aplication", conversationId: source.id }));
+  const existing = await suggest(req("bots/suggest", { botId: "artist", message: "make a aplication", conversationId: source.id }));
+  assert.equal((await existing.json()).coding, null); assert.equal(provider.requests.length, 0, "An established chat keeps its owner without classification.");
+  const decision = await suggest(req("bots/suggest", { botId: "artist", message: "make a aplication" }));
   assert.equal(decision.status, 200); const result = await decision.json();
   assert.equal(result.automatic, true); assert.deepEqual(result.coding, { orchestratorBotId: "spark", workerBotId: "mia" });
   assert.deepEqual(Object.keys(provider.requests[0].questions), ["task_route"]);
   const conversation = await routed({ codingSourceConversationId: source.id });
   assert.equal(conversation.bot_id, "artist");
   assert.equal(codingRoute(conversation.id).automatic, 2); assert.deepEqual(listMessages(conversation.id), []);
-  const response = await chat(req("chat", { conversationId: conversation.id, codingTask: true, codingMode: "automatic", message: { content: "Build a calculator app." } }));
+  const response = await chat(req("chat", { conversationId: conversation.id, message: { content: "Build a calculator app." } }));
   assert.equal(response.status, 200, await response.clone().text()); await response.text();
   const run = listRuns(conversation.id).at(-1), pinned = codingTask(run.id);
   assert.equal(JSON.parse(run.bot_snapshot).id, "spark"); assert.equal(pinned.workerBotId, "mia"); assert.equal(pinned.model, "mia-model"); assert.equal(pinned.repairPolicy, "budget");

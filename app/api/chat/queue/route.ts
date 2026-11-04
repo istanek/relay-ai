@@ -1,6 +1,7 @@
 import { claimLeftovers, interruptStep, queueMessage, queuedMessages, removeQueuedMessage } from "@/lib/steering";
 import { sameOriginJson } from "@/lib/http";
 import { getUserCommand } from "@/lib/userCommands";
+import { drainQueuedContinuations } from "@/lib/queuedContinuations";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -31,6 +32,7 @@ export async function POST(request: Request) {
     if (body.action === "interrupt") return Response.json({ interrupted: interruptStep(conversationId, String(body.runId ?? "")) });
     if (body.action === "remove") return Response.json({ removed: removeQueuedMessage(conversationId, String(body.id ?? "")) });
     if (body.action === "claim") {
+      await drainQueuedContinuations(conversationId);
       return Response.json(claimLeftovers(conversationId));
     }
     return Response.json({ error: "Unknown queue action." }, { status: 400 });

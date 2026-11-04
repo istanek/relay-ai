@@ -109,7 +109,7 @@ test("source-owned routing preserves Google provenance and requires access for t
   assert.equal(provider.requests.length, 0);
   assert.deepEqual(listMessages(conversation.id), []);
 });
-test("source-owned coding run retains the main reviewer identity and ordinary follow-ups return to the source bot", async () => {
+test("saved coding team keeps its coordinator for questions without forcing implementation, then reuses the same team for edits", async () => {
   const { third, provider } = await setup(), { conversation } = await routed(third);
   const response = await chat(req("chat", { conversationId: conversation.id, codingTask: true, message: { content: "Build a calculator app" }, endpoint: "test", model: "main-model" }));
   assert.equal(response.status, 200); await response.text();
@@ -125,11 +125,20 @@ test("source-owned coding run retains the main reviewer identity and ordinary fo
   const afterQuestion = await (await getChat(new Request("http://localhost"), { params: Promise.resolve({ id: conversation.id }) })).json();
   const questionRun = afterQuestion.runs.at(-1);
   assert.equal(codingTask(questionRun.id), null, "A new ordinary question does not inherit the previous run's coding gate.");
-  assert.equal(JSON.parse(questionRun.bot_snapshot).id, third.id);
+  assert.equal(JSON.parse(questionRun.bot_snapshot).id, "spark", "Task ownership stays with the approved coordinator even for an ordinary answer.");
   assert.doesNotMatch(questionRun.error ?? "", /Coding review incomplete/);
   assert.equal(afterQuestion.conversation.coding, undefined, "The visible current workflow is an ordinary answer.");
   assert.equal(codingRoute(conversation.id).worker_bot_id, "coder", "The saved route remains available for actual coding follow-ups.");
   assert.deepEqual(afterQuestion.runs.find(run => run.id === snapshot.runs.at(-1).id).coding, conversation.coding);
+  const edit = await chat(req("chat", { conversationId: conversation.id,
+    message: { content: "Change the calculator background to blue." }, endpoint: "test", model: "worker-model" }));
+  assert.equal(edit.status, 200); await edit.text();
+  const afterEdit = await (await getChat(new Request("http://localhost"), { params: Promise.resolve({ id: conversation.id }) })).json();
+  const editRun = afterEdit.runs.at(-1), editTask = codingTask(editRun.id);
+  assert.equal(JSON.parse(editRun.bot_snapshot).id, "spark");
+  assert.equal(editTask.orchestratorBotId, "spark"); assert.equal(editTask.workerBotId, "coder");
+  assert.notEqual(editTask.taskId, codingTask(snapshot.runs.at(-1).id).taskId, "An authorized refinement is a new scope, not the original acceptance contract.");
+  assert.deepEqual(afterEdit.conversation.coding, conversation.coding);
 });
 
 test("Spark and directly addressed Mia each retain their coding chats; legacy worker-owned chats remain usable", async () => {
