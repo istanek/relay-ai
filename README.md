@@ -42,7 +42,7 @@ After a worker reaches its limit, unambiguous sequential work by the same bot
 reuses its card. **Previous attempts** retains earlier chats; concurrent work stays
 separate. See [Team activity](docs/TEAM-ACTIVITY-PANEL.md).
 
-**Spectre** is the passive run-diagnostics view in **Run details**. It distinguishes
+The initial **Spectre** is the passive run-diagnostics view in **Run details**. It distinguishes
 model waiting/output, tool execution, review, approvals, working children and
 terminal states. It can flag prolonged silence, repeated steps without new
 evidence and uncertain action outcomes. Silence alone does not prove failure, and
@@ -50,8 +50,6 @@ generated text alone does not prove progress. Spectre reads recorded state while
 the view is open. It does **not** restart bots, reset limits, retry actions or make
 background model calls. New worker attempts are decisions by the coordinator,
 subject to the existing limits and permissions. See [Spectre](docs/RUN-HEALTH.md).
-
-![Relay AI architecture with Spectre and Jev](docs/images/relay-ai-architecture-spectre-en.png)
 
 Advanced connection options now preserve focus and stay open while you type or
 paste a URL. Settings conflict recovery and routing cancellation have readable
@@ -65,6 +63,31 @@ handles transient sharing conflicts without overwriting unrelated files. Expande
 mock reliability checks cover process cleanup, dispatch and tool policy; these
 reports do not measure live-model quality. Existing Chrome sharing, Jev recovery,
 revised-answer history, verified previews and macOS packaging fixes remain included.
+
+### Development architecture — 5 November 2026
+
+This diagram describes source on **`feat/spectre-supervision`**, including changes
+after the published **2.5.0-rc.1** candidate. It is not a release-readiness claim.
+
+![Relay AI development architecture: coordinator and specialists, local inference queue, implementation and verification loop, persisted context, advisory Jev and a separate Spectre observer](docs/images/relay-ai-architecture-spectre-en.png)
+
+The desktop main process still hosts the backend. **Spectre now also runs a
+separate read-only observer**, checking app responsiveness and bounded run-state
+snapshots even when Run details is closed. The app can restart that observer;
+Spectre does not automatically restart the app or resume interrupted tasks.
+
+The harness shares a **local inference queue** across bots: one active model
+request per loopback server by default, with explicit configuration overrides.
+This does not guarantee VRAM fit or change default cloud concurrency. Coding work
+returns to the owner for source inspection and ordinary verification; failed
+checks feed repairs under the existing progress, Stop and permission controls.
+Bounded context retention carries original requirements, current source evidence,
+recorded failures and review checkpoints. **Jev remains advisory.**
+
+See [Spectre and its limits](docs/RUN-HEALTH.md),
+[local inference admission](docs/LOCAL-INFERENCE-BUDGET-2026-11-04.md),
+[context and verification changes](docs/CODING-INPUT-RETENTION-2026-11-05.md), and
+[diagram notes](docs/images/relay-ai-architecture-spectre-en.md).
 
 ### New in source after 2.4.0: bot memory and shared project knowledge
 
