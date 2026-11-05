@@ -24,6 +24,7 @@ import { codingParentReviewReserve } from "./codingReviewBudget";
 import { codingWorkerEvidence } from "./codingWorkerEvidence";
 import { codingContractRequirement } from "./codingContract";
 import { sourceReadCoverage } from "./sourceReadCoverage";
+import { codingAssignment } from "./codingAssignment";
 
 /** One synchronous reservation and an awaited child: the parent never executes tools alongside its writer. */
 export async function dispatchCodingWorker(input: { title: string; prompt: string }, context: ToolContext) {
@@ -77,7 +78,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
       codingStore().prepare("INSERT INTO coding_workers VALUES (?,?,?,?)").run(entry.run.id, config.taskId, parent.id, current.length + 1);
       codingStore().prepare("INSERT INTO coding_worker_budgets (run_id,parent_reserve) VALUES (?,?)").run(entry.run.id, parentReserve);
       saveContract(conversation.id, structuredClone(contract));
-      addMessage(conversation.id, "user", `${input.prompt}\n\nThe fixed original acceptance contract is in the app's run context. Do not weaken or replace it.`, { runId: entry.run.id });
+      addMessage(conversation.id, "user", codingAssignment(parent.id, conversation.id, input.prompt, current.at(-1)?.id), { runId: entry.run.id });
       saveVerification(context.conversationId, null);
     });
   } catch (error) { entry?.dispose(); throw error; }

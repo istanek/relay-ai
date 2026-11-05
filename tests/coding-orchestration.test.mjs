@@ -19,6 +19,8 @@ import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
 import { readWorkspaceFile } from "../lib/workspace.ts";
 import { buildReceipt } from "../lib/receipts.ts";
 import { codingReviewApplicability } from "../lib/reviewApplicability.ts";
+import { codingAssignment } from "../lib/codingAssignment.ts";
+import { recall } from "../lib/observations.ts";
 import { receiptReviewSummary, runNotice } from "../lib/reviewPresentation.ts";
 import { evaluateFinalAnswer } from "../lib/runLoopCompletion.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
@@ -68,6 +70,57 @@ const task = { title: "Repair sort", prompt: "Fix sort.cjs numeric sort. Preserv
 const waitFor = async fn => { const until = Date.now() + 10000; while (!fn()) { if (Date.now() > until) throw new Error("Timed out waiting for fixture condition"); await new Promise(resolve => setTimeout(resolve, 10)); } return fn(); };
 const enableJev = provider => Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "isolated-fixture-key", TYPESAFE_BASE_URL: provider.url });
 const codingNA = { applicability: "not_applicable", reason: "coding_orchestration" };
+
+test("coding assignment delivers original and steering separately from an incorrect coordinator diagnosis", async () => {
+  const s = await setup((body, res) => {
+    const text = body.messages.map(row => row.content).filter(value => typeof value === 'string').join('\n');
+    assert.match(text, /Original user request \(verbatim/);
+    assert.match(text, /Repair the numeric sort and verify it/);
+    assert.match(text, /Latest user instruction/);
+    assert.match(text, /Keep equal values in their original order/);
+    assert.match(text, /proposed diagnosis \(not verified facts\)/);
+    assert.match(text, /Sort strings lexicographically/);
+    reply(res, { content: 'The proposed string comparison conflicts with the numeric sort requirement; no edit made.' });
+  });
+  const p = parent(s);
+  taskContext(p.entry.run.id); // Capture the original before subsequent steering.
+  addMessage(p.conv.id, 'user', 'Keep equal values in their original order.', { runId: p.entry.run.id });
+  const originalContract = JSON.stringify(getAgentState(p.conv.id).contract);
+  await dispatchCodingWorker({ title: 'Repair sort', prompt: 'Sort strings lexicographically.' }, p.context);
+  assert.equal(JSON.stringify(getAgentState(p.conv.id).contract), originalContract);
+  assert.equal(readFileSync(join(s.root, 'sort.cjs'), 'utf8'), 'module.exports = values => [...values].sort();\n');
+});
+
+test("long coding originals remain exactly recallable only inside the assigned conversation", async () => {
+  const s = await setup(), p = parent(s), recipient = createConversation('Recipient', 'coder');
+  const original = 'Preserve all requirements: ' + 'žluťoučký '.repeat(900) + 'FINAL REQUIREMENT: retain empty inputs';
+  db().prepare('UPDATE agent_tasks SET objective=? WHERE id=?').run(original, taskContext(p.entry.run.id).taskId);
+  const text = codingAssignment(p.entry.run.id, recipient.id, 'Do the assigned repair.');
+  const carried = JSON.parse(text.split('Original user request (verbatim unless explicitly excerpted):\n')[1].split('\n\n')[0]);
+  assert.equal(carried.excerpted, true);
+  assert.ok(carried.text.length <= 4000);
+  let restored = '', page = 1, record;
+  do { record = recall(carried.recall.handle, page++, recipient.id); restored += record.text; } while (page <= record.pages);
+  assert.equal(restored, original);
+  assert.equal(recall(carried.recall.handle, 1, p.conv.id), null);
+  assert.equal(s.provider.requests.length, 0);
+});
+
+test("repair assignments carry recorded failures but reject an unrelated task's evidence", async () => {
+  const s = await setup(), p = parent(s), recipient = createConversation('Repair', 'coder');
+  const childConversation = createConversation('Previous worker', 'coder');
+  const child = beginRun(childConversation.id, s.root, 'test', 'worker-model', undefined, { parentRunId: p.entry.run.id });
+  cleanup.push(() => child.dispose());
+  const row = addMessage(childConversation.id, 'tool', JSON.stringify({ command: 'node check.cjs', exitCode: 1,
+    stdout: '', stderr: 'expected [1,2,10], actual [1,10,2]' }), { runId: child.run.id, name: 'run_command', state: 'error' });
+  finishRun(child.run.id, 'needs_review'); child.dispose();
+  const packet = codingAssignment(p.entry.run.id, recipient.id, 'My hypothesis is a data issue.', child.run.id);
+  assert.ok(packet.includes(row.id));
+  assert.match(packet, /expected \[1,2,10\], actual \[1,10,2\]/);
+  assert.match(packet, /historical, may be stale/);
+  const other = parent(s);
+  assert.doesNotMatch(codingAssignment(other.entry.run.id, recipient.id, 'Other task', child.run.id), /expected \[1,2,10\]/);
+});
 
 for (const maxRunSeconds of [0, 900]) test(`actual coding dispatch honors ${maxRunSeconds === 0 ? "unlimited user time" : "the finite child time bound"} and parent Stop`, async () => {
   let arrived = false;
@@ -603,13 +656,14 @@ test("actual main-worker-main flow transfers writer, reviews current files and r
 test("prepared coding requests preserve the semantic contract and scoped exact recall across SQLite reopen and Continue", async () => {
   let calls = 0, expectedContract;
   const requests = [], assignments = ["Implement numeric sorting.\n  Keep exact assigned scope and whitespace.\n", "Inspect the same numeric implementation after Continue.\n"];
-  const reference = "\n\nThe fixed original acceptance contract is in the app's run context. Do not weaken or replace it.";
+  const assignmentLabel = "Coordinator's assigned batch and proposed diagnosis (not verified facts):\n";
   const s = await setup((body, response) => {
     assert.equal(body.model, "worker-model");
     const index = calls++, ordinal = Math.floor(index / 4), step = index % 4;
     assert.ok(ordinal < 2, "Both actual workers finish in four fixture responses, including explicit contract recall");
     const block = body.messages.find(message => typeof message.content === "string" && message.content.startsWith("[Run context from the app, not a user request]"));
-    const user = body.messages.find(message => message.role === "user" && message.content === assignments[ordinal] + reference);
+    const user = body.messages.find(message => message.role === "user" && typeof message.content === 'string'
+      && message.content.includes(assignmentLabel + assignments[ordinal] + '\n\n'));
     assert.ok(block && user, "The assignment is byte-for-byte preserved and the durable block reaches the actual provider request");
     assert.equal((block.content + user.content).split(expectedContract).length - 1, 0, "Executable checks do not displace source in the permanent request prefix");
     const projected = JSON.parse(block.content.match(/Task contract[^\n]*:\n(\{[^\n]+\})/)[1]);
@@ -643,7 +697,8 @@ test("prepared coding requests preserve the semantic contract and scoped exact r
   assert.ok(savedBlock.includes(`contract:${first.result.runId}`));
   assert.ok(!savedBlock.includes(expectedContract));
   assert.equal(JSON.stringify(getAgentState(first.result.conversationId).contract), expectedContract, "The canonical child contract remains complete");
-  assert.equal(rows.find(row => row.role === "user").content, assignments[0] + reference);
+  assert.equal(rows.find(row => row.role === "user").content, requests[0].user);
+  assert.ok(requests[0].user.includes(assignmentLabel + assignments[0] + '\n\n'));
   assert.deepEqual(requests.slice(0, 4).map(request => request.block), Array(4).fill(requests[0].block), "Later requests append without rewriting the contract prefix");
   assert.throws(() => recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [] }), /frozen/);
   const originalTask = taskContext(p.entry.run.id).taskId;

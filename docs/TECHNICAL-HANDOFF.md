@@ -2,7 +2,42 @@
 
 ## Current feature checkpoint — 5 November 2026
 
-**Latest coding/preview follow-up:**
+**Latest assignment/context investigation:**
+[controlled replay and semantic audit](CODING-ASSIGNMENT-2026-11-05.md).
+The original failed coding run's first coordinator assignment already changed
+offsets into page numbers and altered lifecycle requirements. The spec was read;
+this was not solely compaction loss. Dispatch now carries the actual original
+user request separately from the coordinator's proposal, latest user steering
+and actual prior worker failures. Long originals have scoped exact recall.
+The old/new controlled replay went from 124/125 to 125/125, but the passing
+attempt took more requests (43 vs 25); one observation is not a quality benchmark.
+
+Current build: `lT4yCnNI6vuZCxzGKAZ5t`,
+`.release/relay-assignment-origin-20261105` / `.next-assignment`, 538 matching
+runtime inputs. Full regressions: 3241 pass, 0 fail, 7 skipped (3248 total).
+Focused checks 46/46; types/checkJs/lint pass. Actual desktop narrow team replay
+still failed before dispatch with Qwen thinking Off; with explicit test-only Low
+it completed in 187.954 seconds, 26 total requests, original 125/125 tests,
+unchanged inputs, progress artifact, active reload and terminal Spectre/UI pass.
+The broader external specification audit nevertheless finds four residual
+defects (28/32 groups pass). The new audit does not modify the original tests.
+User reasoning settings and provider selection are unchanged. Fresh full-project
+Low comparisons both failed: team 109/125 original cases and 12/32 extra audit
+groups after 900.988 s (69 requests/24 compactions); direct worker 115/125 and
+23/32 after 631.432 s (58/23). Both stopped on repeated inspections, preserved
+original inputs, lacked progress.md, and passed terminal UI/Spectre checks.
+The team coordinator invented a purported full specification after exact source
+text left the active context. The worker's provenance wrapper did not prevent
+that full-task failure. The server launched at 32k and advertised four slots;
+this does not measure four private KV caches. At most one slot was processing,
+with sampled device-wide GPU about 25–26 GiB.
+These single observations do not establish a universal routing/model preference.
+Next: exact requirement retention and bounded implementation batches, measured
+against the archived failures; do not solve a semantic failure by raising limits.
+No successful continuous 1–2 hour coding run, native ARM64/macOS result or stable
+release readiness is claimed.
+
+**Previous coding/preview checkpoint:**
 [protocol, actual results and limitations](CODING-REPAIR-2026-11-05.md).
 The isolated current build is `sFicaHpN9MiQDYgVs6KdQ` in
 `.release/relay-command-evidence-20261105` (`.next-command-evidence`), with all
