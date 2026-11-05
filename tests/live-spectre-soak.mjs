@@ -86,7 +86,17 @@ try {
   await app.evaluate(({ powerSaveBlocker }) => powerSaveBlocker.start('prevent-app-suspension'));
   const page = await appWindow(app); await page.getByRole('button', { name: 'New chat', exact: true }).waitFor();
   page.on('pageerror', error => sample({ event: 'desktop_page_error', error: String(error) }));
-  page.on('response', response => { if (response.status() >= 400) sample({ event: 'desktop_http_error', status: response.status(), path: new URL(response.url()).pathname }); });
+  page.on('response', async response => {
+    if (response.status() < 400) return;
+    const url = new URL(response.url());
+    // Only the isolated workspace request's diagnostic fields; never log
+    // arbitrary query strings or authentication headers.
+    const workspaceError = url.pathname === '/api/workspace' ? {
+      file: url.searchParams.get('file'), runId: url.searchParams.get('runId'),
+      error: (await response.json().catch(() => ({}))).error,
+    } : {};
+    sample({ event: 'desktop_http_error', status: response.status(), path: url.pathname, ...workspaceError });
+  });
   // The hidden test window can expose SSR controls before their handlers are
   // hydrated. Wait for the real client endpoint load, then exercise Settings.
   await page.getByText('Finding models…', { exact: true }).waitFor({ state: 'hidden' });

@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { createConversation, closeDb, finishRun } from "../lib/db.ts";
@@ -43,6 +43,25 @@ test("The editor saves full files with hash checking and rejects stale edits, tr
   assert.equal((await PATCH(request({ ...body, expectedHash: "" }))).status, 400);
   assert.equal((await PATCH(request(body))).status, 200); assert.equal(readFileSync(path, "utf8"), "print(2)\n");
   assert.equal((await PATCH(request({ ...body, content: "stale" }))).status, 409); assert.equal(readFileSync(path, "utf8"), "print(2)\n");
+});
+
+test("removed preview files have a distinct result; invalid paths and binary reads stay errors", async () => {
+  const root = setup(), file = join(root, "helper.cjs");
+  writeFileSync(file, "console.log('temporary');");
+  const read = () => GET(new Request("http://localhost/api/workspace?file=helper.cjs"));
+  assert.equal((await read()).status, 200);
+  unlinkSync(file);
+  const missing = await read();
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await missing.json(), { code: "file_missing", error: "This file is no longer in the workspace.", root });
+  assert.equal((await GET(new Request("http://localhost/api/workspace?file=../absent.cjs"))).status, 400);
+  assert.equal((await GET(new Request("http://localhost/api/workspace?file=helper.cjs&runId=absent"))).status, 404);
+  writeFileSync(file, Buffer.from([0, 1, 2]));
+  assert.equal((await read()).status, 400);
+  writeFileSync(file, "restored");
+  const restored = await read();
+  assert.equal(restored.status, 200);
+  assert.equal((await restored.json()).content, "restored");
 });
 
 test("Editing uses the run's pinned workspace and refuses to race a live coding run", async () => {

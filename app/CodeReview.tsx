@@ -74,14 +74,19 @@ function CurrentFileReview({ target, onEditLockChange }: { target: ReviewFile; o
   const [preview, setPreview] = useState(isMarkdown(target.path));
   const [file, setFile] = useState<FilePage | null>(null);
   const [error, setError] = useState("");
+  const [missing, setMissing] = useState(false);
   const [request, setRequest] = useState({ line: 1, revision: 0 });
   const firstHash = useRef<string | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    setFile(null); setError("");
+    setFile(null); setError(""); setMissing(false);
     const query = new URLSearchParams({ file: target.path, ...(preview ? { preview: "1" } : {}), line: String(request.line), ...(target.runId ? { runId: target.runId } : {}) });
     void fetch(`/api/workspace?${query}`, { signal: controller.signal, cache: "no-store" }).then(async response => {
       const data = await response.json();
+      if (response.status === 404 && data.code === "file_missing" && data.root === target.root) {
+        if (!controller.signal.aborted) setMissing(true);
+        return;
+      }
       if (!response.ok) throw new Error(data.error || "Could not read this file.");
       if (data.root !== target.root) throw new Error("The working folder has changed. Reopen the file from Workspace.");
       if (!controller.signal.aborted) {
@@ -107,7 +112,9 @@ function CurrentFileReview({ target, onEditLockChange }: { target: ReviewFile; o
     </div></div>
     <p className="sp-review-location">{target.root}</p>
     {changed && <p className="sp-review-notice" role="status">{target.sha256 ? "This file has changed since this run. Showing its current contents." : "This file has changed since you opened it. Showing its current contents."}</p>}
-    {error ? <div className="sp-review-empty" role="alert">{error}<button type="button" onClick={() => load(request.line)}>Try again</button></div> : file ? <>
+    {missing ? <div className="sp-review-empty" role="status">This file is no longer in the workspace. It may have been moved or removed.
+      {target.runId && <p>Open Changes to inspect any recorded edits. This does not restore the file.</p>}</div>
+      : error ? <div className="sp-review-empty" role="alert">{error}<button type="button" onClick={() => load(request.line)}>Try again</button></div> : file ? <>
       {preview ? <MarkdownPreview content={file.content} target={target} /> : <CodeContent key={`${file.sha256}:${file.startLine}`} content={file.content} language={fileLanguage(target.path)} startLine={file.startLine} />}
       <footer className="sp-review-footer">
         {!preview && file.totalLines > 1000 && <button type="button" disabled={file.startLine <= 1} onClick={() => load(Math.max(1, file.startLine - 1000))}>Previous lines</button>}

@@ -51,7 +51,13 @@ export async function GET(request?: Request) {
       return Response.json({ root, entries, weight, commands, limited: entries.length >= 500, running: run?.status === "running" }, { headers: { "cache-control": "no-store" } });
     }
     return Response.json(summary());
-  } catch (error) { return Response.json({ error: (error as Error).message }, { status: 400 }); }
+  } catch (error) {
+    // A recorded change may outlive its file (for example, a cleaned-up helper).
+    // Preserve that distinction from invalid paths and other read failures.
+    if (query.has("file") && (error as NodeJS.ErrnoException).code === "ENOENT")
+      return Response.json({ code: "file_missing", error: "This file is no longer in the workspace.", root }, { status: 404, headers: { "cache-control": "no-store" } });
+    return Response.json({ error: (error as Error).message }, { status: 400 });
+  }
 }
 
 export async function POST(request: Request) {

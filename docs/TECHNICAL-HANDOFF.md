@@ -2,6 +2,33 @@
 
 ## Current feature checkpoint — 5 November 2026
 
+**Latest coding/preview follow-up:**
+[protocol, actual results and limitations](CODING-REPAIR-2026-11-05.md).
+The isolated current build is `sFicaHpN9MiQDYgVs6KdQ` in
+`.release/relay-command-evidence-20261105` (`.next-command-evidence`), with all
+537 runtime inputs matching the checkout. A missing current-preview file now
+has a distinct 404 result and a clear UI state; saved Changes remain accessible.
+The actual final-build Electron test passed deletion, historical diff, restoration
+and usable composer, with the missing-file screenshot visually verified.
+Worker handoff now includes bounded actual command outcomes, including failures
+before verify_task, explicit excerpts and staleness after later edits/commands.
+It does not change completion criteria, budgets or model routing.
+
+The first realistic coding repair passed in **15m02s** on local Qwen Q4 alone:
+Spark plus two serial Forge attempts, eleven modules, 125/125 original acceptance
+cases, unchanged specification/tests, 143 requests and 46 compactions, no manual
+Continue. This first trial predates command-result handoff and is not evidence
+of that change's effect. Incremental model-written progress notes were not
+reliably maintained; progress.md only appeared late. The **final-build trial
+failed** at 124/125 after 21m54s: pagination confused offset with page number,
+the repair repeated the mistake, progress.md was missing and the run ended
+`needs_review`. Its six actual handed-back command receipts (four failed exits)
+match the original journal. Spectre terminal status, initial/20-minute desktop
+reloads and final composer passed; no page/HTTP errors. This is still not a
+reliable hours-long coding release. The full regression suite passed **3,238 /
+zero failures / seven skips**; both type checks, lint and production build pass.
+Main branches, published release and installed settings remain unchanged.
+
 **Latest completion-evidence follow-up:**
 [implementation, real tests and limitations](OUTCOME-VERIFICATION-2026-11-05.md).
 The final local stage is `.release/relay-outcome-20261105-final`, build
@@ -20,7 +47,8 @@ The same forced-read case passed with GPT-6.1-sol: 150/150 correct in 318.144 s.
 Qwen passed the ordinary script-permitted version: 150/150 correct in 48.376 s.
 These are separate protocols; neither is a new successful hours-long coding run.
 The ordinary-data UI recorded one workspace HTTP 400 after temporary-helper
-removal, while reload/composer remained usable; the exact target is not captured.
+removal, while reload/composer remained usable. The follow-up above reproduced
+the exact target as the removed `build-audit.cjs` helper and corrected its preview.
 Installed settings, main branches and existing preview launchers are unchanged.
 
 **Latest model comparison:** [full protocol and evidence](MODEL-COMPARISON-2026-11-05.md).

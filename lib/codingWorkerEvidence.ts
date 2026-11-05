@@ -39,7 +39,35 @@ export function codingWorkerEvidence(rows: MessageRow[], runId: string, verifica
   });
   // Keep early errors as well as the latest page observations. Missing coverage stays explicit.
   const selected = [...new Set([...browser.filter(item => item.error || item.errorCount || item.errors.length || item.failedRequests.length || item.state === "error").slice(0, 3), ...browser.slice(-5)])];
+  // A worker can stop before verify_task. Preserve its actual test failures so
+  // the coordinator can request a specific repair instead of starting diagnosis
+  // from scratch. Command success is not an acceptance verdict.
+  const commands = own.flatMap((row, index) => {
+    if (row.role !== "tool" || row.name !== "run_command") return [];
+    let value: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(splitHandle(row.content).content);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) value = parsed;
+    } catch { /* Missing results remain unknown, never a successful exit. */ }
+    const stdout = typeof value.stdout === "string" ? value.stdout : "";
+    const stderr = typeof value.stderr === "string" ? value.stderr : "";
+    const command = typeof value.command === "string" ? value.command : "";
+    return [{ messageId: row.id, state: row.state,
+      command: command.slice(0, 400), commandExcerpted: command.length > 400,
+      exitCode: typeof value.exitCode === "number" ? value.exitCode : null,
+      timedOut: value.timedOut === true, cancelled: value.cancelled === true,
+      error: typeof value.error === "string" ? value.error.slice(0, 400) : undefined,
+      stdoutTail: stdout.slice(-1000), stderrHead: stderr.slice(0, 1500),
+      stdoutOmittedChars: Math.max(0, stdout.length - 1000), stderrOmittedChars: Math.max(0, stderr.length - 1500),
+      beforeLaterEditOrCommand: index < lastEdit }];
+  });
+  // At most three receipts: the last command plus the two latest failures.
+  // Earlier failures remain available in the journal, not repeated in full.
+  const failures = commands.filter(item => item.state === "error" || item.exitCode !== 0 || item.error || item.timedOut || item.cancelled).slice(-2);
+  const commandSelection = commands.filter(item => item === commands.at(-1) || failures.includes(item));
   return {
+    commands: { total: commands.length, omitted: commands.length - commandSelection.length, observations: commandSelection,
+      note: "Recorded command outcomes only, not an acceptance verdict. Output is excerpted where indicated. Results before later edits/commands need fresh checks; the parent must still review files and verify the fixed contract." },
     browser: { total: browser.length, omitted: browser.length - selected.length, observations: selected,
       note: "Tool observations only, not an acceptance verdict. Excerpts and observations before later edits/commands may need fresh checks." },
     verification: verification ? { passed: verification.passed, current: verificationCurrent, checkedAt: verification.checkedAt,
