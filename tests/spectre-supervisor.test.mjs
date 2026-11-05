@@ -187,6 +187,10 @@ test('an unavailable database is reported once and observed after it becomes ava
   };
   await until(events => events.some(event => event.event === 'activity_unavailable'));
   database = new DatabaseSync(path);
+  // The observer may already be opening the newly created file. Mirror the
+  // production database's WAL mode and allow that short read to finish before
+  // creating the fixture schema, especially on slower native ARM64 runners.
+  database.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL');
   database.exec(`CREATE TABLE runs(id TEXT PRIMARY KEY,status TEXT,started INTEGER,ended INTEGER,cancel_requested INTEGER);
     CREATE TABLE run_activity(run_id TEXT PRIMARY KEY,phase TEXT,last_evidence INTEGER,stalled_steps INTEGER);
     CREATE TABLE task_approvals(run_id TEXT,state TEXT,expires INTEGER);
