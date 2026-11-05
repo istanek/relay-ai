@@ -94,7 +94,9 @@ function verificationFailureReason(verification: Verification | null, error?: st
   if (!failed.length && coverage && !coverage.complete) {
     const missing = coverage.requirements.filter(requirement => requirement.status !== "covered");
     const detail = [...coverage.errors, ...missing.slice(0, 3).map(requirement => `${requirement.acceptanceIndex + 1}. ${requirement.requirement}: ${requirement.detail}`)].join("; ").slice(0, 900);
-    const next = executionPolicy().repairsFailedVerification
+    const next = missing.some(requirement => requirement.limitation === "source_read_collection_unsupported")
+      ? "The application cannot currently verify the full collection of individual reads. Do not repeat or alter the contract to claim it has; explain this limitation and preserve the results."
+      : executionPolicy().repairsFailedVerification
       ? VERIFICATION_EXTENSION_GUIDANCE
       : "Return the missing coverage and actual results to the parent; do not change inherited criteria or expand the assigned batch.";
     return `Verification incomplete: the executed checks passed, but full task acceptance is unverified. ${detail} ${next}`;

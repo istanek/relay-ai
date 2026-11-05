@@ -35,3 +35,46 @@ The complete local Windows x64 automated suite passed 3,207 tests with 7 skipped
 A separate real Electron test killed the desktop process during model work, then reopened the profile. The interrupted run was recorded as interrupted and was not automatically replayed. The same test confirmed that a user's accepted Stop remains stopped after a hard crash. Automatic backend task restart and full isolation of the backend from the desktop process are not implemented; see [SPECTRE-RECOVERY-BOUNDARY.md](./SPECTRE-RECOVERY-BOUNDARY.md).
 
 Native Windows ARM64 and macOS automated suites exercise platform-specific code, but the 76-minute desktop/model run above was performed only on Windows x64. Automated tests and subprocess fault injection do not substitute for an equivalent long live-model run on those platforms.
+## Source-read follow-up
+
+The archived transcript was checked against a reconstructed copy of the exact
+synthetic inputs from the soak generator. The run recorded reads of 2,412
+distinct service paths, all with matching current hashes and full source pages.
+The remaining 3,588 files did not have matching recorded exposure. This is source exposure, not proof
+that any record was classified correctly.
+
+The model's contract linked the per-record `read_file` requirement to a CSV
+uniqueness count. A passing count is not evidence that individual sources were
+read. Coverage now conservatively reports such an explicit per-file `read_file`
+obligation as unverified. This narrow guard does not interpret arbitrary
+natural-language requirements; even a correct task with such a requirement
+cannot yet receive a passing coverage badge. Other model-authored mappings can
+still be semantically wrong and need independent review.
+
+An experimental full source-exposure check over the captured 6,000-file run
+correctly detected incomplete coverage, but took about 15.6 seconds in a
+synchronous implementation. It was not included: running it synchronously
+in the application could block progress and make Stop unresponsive. The
+remaining implementation needs cancellable, nonblocking processing; exact
+task-attempt and workspace ownership; evidence provenance; full-page and
+current-hash checks; and freshness at completion. Actual classification
+correctness additionally requires its own independent check.
+
+A later real five-file task with the same model finished in about 30 seconds:
+it read the five records and produced the expected CSV. It did not create a task
+contract or call the verifier. Accordingly it did not exercise the new guard,
+and it demonstrates that the guard cannot cover tasks with no such contract.
+
+A second real five-file task explicitly requested the contract and reached the
+new guard: the shell check passed, while the per-file obligation was marked
+unverified. The model had in fact read all five files, but repeatedly extended
+and reran the checks in an attempt to overcome the limitation. It reached
+`needs_review` after 5 minutes 16 seconds. This confirms a false-positive
+completion was prevented, while also exposing an avoidable retry loop and the
+fact that genuinely completed source reads cannot yet be certified by this
+guard. A more explicit limitation message was added after this run; its effect
+was checked in another isolated production Electron run with the same local
+model and five-file prompt. That run recorded one verification attempt after
+the contract, explained the unsupported check and ended `needs_review` in 75
+seconds. It still could not certify the five reads that did actually happen;
+this is an honest limitation, not completion of the source-verification work.

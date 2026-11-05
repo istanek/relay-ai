@@ -138,6 +138,20 @@ test('missing links, empty references, duplicate entries and wrong evidence kind
   assert.equal(contractCoverage(valid, [{ check: { ...validBrowser, selector: '#other' }, passed: true, detail: 'Other assertion', evidence: {} }]).complete, false);
 });
 
+test('a passing output count does not prove every individual read_file happened', () => {
+  const check = { kind: 'command', target: 'count-output', description: 'Unique records = 6000' };
+  const contract = { ...original('fixture'), acceptance: ['All 6000 records were individually read with read_file'], checks: [check],
+    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'behavior', checkIndexes: [0] }] };
+  const result = { check, passed: true, detail: 'Exit 0', evidence: { stdout: '6000' } };
+  const coverage = contractCoverage(contract, [result]);
+  assert.equal(coverage.complete, false);
+  assert.equal(coverage.requirements[0].status, 'unverified');
+  assert.match(coverage.requirements[0].detail, /output counts do not prove/i);
+  const unrelated = { ...contract, acceptance: ['The output contains all 6000 records'] };
+  assert.equal(contractCoverage(unrelated, [result]).complete, true, 'The narrow guard must not invent source-read obligations');
+  assert.equal(contractCoverage(contract, [{ ...result, passed: false }]).requirements[0].status, 'failed');
+});
+
 test('missing browser assertions report the field to repair and never save or infer a successful check', async () => {
   const { root, context, conversation } = setup();
   writeFileSync(join(root, 'index.html'), '<button id="add">Add</button><div id="total">$18.00</div>');

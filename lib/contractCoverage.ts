@@ -4,7 +4,7 @@ export type AcceptanceCoverage = { acceptanceIndex: number; kind: "behavior" | "
 export type ContractCoverage = {
   version: 1 | null; complete: boolean; errors: string[];
   requirements: { acceptanceIndex: number; requirement: string; kind?: AcceptanceCoverage["kind"]; checkIndexes: number[]; projectChecks: string[];
-    status: "covered" | "failed" | "unverified"; detail: string }[];
+    status: "covered" | "failed" | "unverified"; detail: string; limitation?: "source_read_collection_unsupported" }[];
 };
 
 /** Old non-coding histories keep their prior semantics. Newly declared mappings
@@ -129,6 +129,16 @@ export function contractCoverage(contract: TaskContract | null | undefined, resu
     for (const name of projectChecks) matched.push(projectResults.filter(result => result.check.description === name));
     if (!matched.length || matched.some(items => !items.length)) return { ...base, status: "unverified", detail: "At least one declared check has no recorded result." };
     if (matched.some(items => items.some(result => !result.passed))) return { ...base, status: "failed", detail: "At least one declared check did not pass." };
+    // A model-authored mapping from an output check to an explicit per-file
+    // read requirement cannot prove the requested tool calls took place. In
+    // particular, a row count or a unique-key count says nothing about which
+    // source files were exposed to the agent. Until a task-scoped, fresh
+    // source-inspection verifier is available, report this narrow obligation
+    // honestly even if every linked command or project check passed. This is
+    // a negative-evidence guard, not a general semantic parser or proof that
+    // other requirements are actually covered by their declared checks.
+    if (/\bread_file\b/i.test(requirement) && /\b(?:all|each|every|individually|individual|per[- ]file)\b/i.test(requirement))
+      return { ...base, status: "unverified", limitation: "source_read_collection_unsupported", detail: "This version cannot independently verify individual read_file coverage for a whole collection. Output counts do not prove the files were read. Report this verification limitation; changing or repeating these checks cannot resolve it." };
     return { ...base, status: "covered", detail: "All linked checks passed." };
   });
   return { version, complete: !errors.length && results !== undefined && requirements.every(item => item.status === "covered"), requirements, errors };
