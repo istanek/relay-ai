@@ -2,6 +2,18 @@
 
 ## Current feature checkpoint — 5 November 2026
 
+**Latest model comparison:** [full protocol and evidence](MODEL-COMPARISON-2026-11-05.md).
+On the same current Electron build/driver/150-source task, Qwen Q4 produced
+14/150 correct rows in 3m26s; GPT-6.1-sol through NVIDIA produced 150/150 correct
+rows and completed in 6m59s. Both passed the actual desktop interaction checks.
+Qwen's narrow exposure/existence checks passed despite wrong values; semantic
+completion assurance remains unresolved, not repaired by this comparison.
+Both providers passed all eight short artifact cases. A missing-input grader
+defect was fixed and re-tested twice per real provider (all four passed).
+The original 8/10 and 9/10 reports remain archived. Only test tooling/grading
+and documentation changed; the production runtime, installed defaults and
+release/main branches remain unchanged. No new retry rule was introduced.
+
 The current tested UI runtime is `79e87ea` on `feat/spectre-supervision`, build
 `EAJFmrHfsqENJRqyyY9D8` in `.release/relay-spectre-live-steps-20261105`, using
 `.next-live-steps`. All 536 compared runtime inputs match. The preceding runtime
@@ -65,10 +77,11 @@ in `tests/.tmp/source-proof-6000-thinking-off-external-load.jsonl`.
 
 The final CSV was compared independently with captured actual source values;
 do not grade it as a success from file existence or source exposure. Model
-quality versus compaction needs a matched comparison: the passing 1,500-source
+quality versus compaction needed a matched comparison: the passing 1,500-source
 run had thinking on until output recovery, unlike the 6,000-source run. No
-stronger-model comparison or new model-specific production rules have been
-introduced for this observation. The source-audit workload also did not
+stronger-model comparison had yet been run at that checkpoint; the subsequent
+comparison linked above now supplies one pair. No new model-specific production
+rules were introduced for this observation. The source-audit workload also did not
 delegate to other bots; it is not a multi-agent coding quality benchmark. A
 second 150-source task on the identical new build/driver/fixture, with thinking
 on from launch, also failed after 8m04s without a CSV (`needs_review`). It used

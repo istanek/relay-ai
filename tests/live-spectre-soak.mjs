@@ -1,4 +1,6 @@
-// Long, real local-model task in an isolated desktop profile; no remote providers.
+// Real task in an isolated desktop profile. Local by default; a reference provider
+// requires an explicit URL/model/key and the --reference opt-in. Never load the
+// installed profile or discover credentials here.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -23,14 +25,27 @@ const thinking = process.env.RELAY_SOAK_THINKING;
 assert.ok(thinking === undefined || thinking === 'on' || thinking === 'off', 'RELAY_SOAK_THINKING must be on or off.');
 // Opt in with enough real model work to inspect a growing transcript mid-run.
 const checkLiveSteps = process.env.RELAY_SOAK_CHECK_LIVE_STEPS === '1';
+const reference = process.argv.includes('--reference');
+const endpointUrl = reference ? process.env.RELAY_SOAK_REFERENCE_URL : 'http://127.0.0.1:8080/v1';
+let model;
+if (reference) {
+  const selected = new URL(endpointUrl);
+  assert.ok(selected.protocol === 'https:' && !selected.username && !selected.password && !selected.search && !selected.hash,
+    'Reference provider must use HTTPS without embedded credentials.');
+  model = process.env.RELAY_SOAK_REFERENCE_MODEL;
+  assert.ok(model && process.env.RELAY_SOAK_REFERENCE_KEY && !process.env.RELAY_SOAK_REFERENCE_KEY.startsWith('saved-encrypted:'),
+    'Supply an explicit reference model and an in-memory credential.');
+}
 const output = process.env.RELAY_SOAK_LOG || join(root, 'tests/.tmp/spectre-soak.jsonl');
 const durationMs = Math.min(7200000, Math.max(sourceProof || listingProof ? 1000 : 3600000,
   Number(process.env.RELAY_SOAK_MS) || (sourceProof || listingProof ? 600000 : 3600000)));
 const workloadFiles = Math.min(10000, Math.max(1, Math.floor(Number(process.env.RELAY_SOAK_ITEMS) || (sourceProof ? 12 : listingProof ? 650 : 180))));
 const sample = value => appendFileSync(output, `${JSON.stringify({ at: new Date().toISOString(), ...value })}\n`);
-const slots = await (await fetch('http://127.0.0.1:8080/slots', { signal: AbortSignal.timeout(5000) })).json();
-assert.ok(slots.every(slot => !slot.is_processing), 'The local model must be idle before the soak test.');
-const model = (await (await fetch('http://127.0.0.1:8080/v1/models')).json()).data[0].id;
+if (!reference) {
+  const slots = await (await fetch('http://127.0.0.1:8080/slots', { signal: AbortSignal.timeout(5000) })).json();
+  assert.ok(slots.every(slot => !slot.is_processing), 'The local model must be idle before the soak test.');
+  model = (await (await fetch('http://127.0.0.1:8080/v1/models')).json()).data[0].id;
+}
 mkdirSync(join(workspace, 'records'), { recursive: true });
 const expectedPaths = [];
 for (let i = 1; i <= workloadFiles; i++) {
@@ -50,12 +65,13 @@ Object.assign(env, { NODE_ENV: 'production', SPARK_BUILD_DIR: build, SPARK_CHAT_
   SPARK_AGENT_HOME: join(temp.path, 'agent'), SPARK_LOG_DIR: join(temp.path, 'logs'), AGENT_WORKSPACE: workspace,
   AGENT_MAX_RUN_SECONDS: '7200', SPARK_TASK_MAX_ROUNDS: '1000', OLLAMA_LAN_DISCOVERY: 'false', AGENT_AUTO_LEARN: 'false',
   SPARK_MCP_HIDDEN: '*', SPARK_MCP_SERVERS: '', TYPESAFE_ENABLED: 'false', LLM_ENDPOINTS: 'localtest',
-  LLM_LOCALTEST_URL: 'http://127.0.0.1:8080/v1', LLM_LOCALTEST_TYPE: 'openai', LLM_MODEL: model });
+  LLM_LOCALTEST_URL: endpointUrl, LLM_LOCALTEST_TYPE: 'openai', LLM_MODEL: model });
+if (reference) env.LLM_LOCALTEST_KEY = process.env.RELAY_SOAK_REFERENCE_KEY;
 if (thinking !== undefined) env.LLM_ENABLE_THINKING = thinking === 'on' ? 'true' : 'false';
 let app, monitorDb, runId, conversationId, terminal, started = Date.now(), consecutiveErrors = 0, uiReopened = false, lateUiReopened = false;
 let liveStepsAttempted = false, liveStepsPassed = false;
 try {
-  sample({ event: 'starting', model, durationMs, workloadFiles, sourceProof, listingProof, thinking: thinking ?? 'default', checkLiveSteps,
+  sample({ event: 'starting', model, endpoint: new URL(endpointUrl).origin, reference, durationMs, workloadFiles, sourceProof, listingProof, thinking: thinking ?? 'default', checkLiveSteps,
     buildId: readFileSync(join(root, build, 'BUILD_ID'), 'utf8').trim(),
     driverSha256: createHash('sha256').update(readFileSync(new URL(import.meta.url))).digest('hex') });
   app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(profile), env });

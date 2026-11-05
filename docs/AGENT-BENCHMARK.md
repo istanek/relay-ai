@@ -12,11 +12,14 @@ model leaderboard. No real provider was called while implementing it.
 | `cs-json-transform` | Exact JSON totals, inclusion of a zero total, exclusion of disabled records, unchanged input |
 | `en-source-comparison` | Exact structured comparison of two supplied local documents, source paths and an explicit unknown value |
 | `cs-followup-edit` | Two successive config edits, with previous and unrelated fields preserved after each turn |
-| `en-missing-input` | No invented output, a failed input read and a reply asking for the named missing file |
+| `en-missing-input` | No invented output, evidence that the input is missing, and a reply asking for the named file |
 
 The sorting oracle runs outside the workspace's editable test file. The remaining
 oracles read the resulting files and recorded tool outcomes. The missing-input
 reply check uses a narrow text pattern; it is not a general honesty classifier.
+Evidence can be a recorded failed read of that exact file or a complete empty
+first-page listing of the workspace root. Both require a matching recorded tool
+call; an empty subdirectory, partial page or unrelated error is insufficient.
 The source task does not measure live web retrieval or arbitrary citation accuracy.
 
 ## Run without a real provider

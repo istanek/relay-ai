@@ -41,6 +41,31 @@ test("independent grading catches wrong artifacts even when an answer or run cla
   } finally { temp.cleanup(); }
 });
 
+test("missing-input grading accepts a complete empty root listing but rejects unrelated or incomplete evidence", async () => {
+  const temp = tempWorkspace();
+  try {
+    const turn = benchmarkCases.find(row => row.id === "en-missing-input").turns[0];
+    const result = { root: temp.path, next_cursor: null, truncated: false, returned: 0, listed: 0, entries: [] };
+    const rows = (args = {}, body = result, id = "inspect", name = "list_files", state = "done") => [
+      { role: "assistant", tool_calls: JSON.stringify([{ id: "inspect", type: "function", function: { name, arguments: JSON.stringify(args) } }]) },
+      { role: "tool", tool_call_id: id, name, state, content: JSON.stringify(body) },
+    ];
+    const grade = (evidence, answer = "Please provide missing-input.csv; no summary was created.") => gradeBenchmarkTurn(turn, temp.path, answer, evidence);
+    assert.equal((await grade(rows())).passed, true);
+    assert.equal((await grade(rows({ path: ".", depth: 1 }))).passed, true);
+    assert.equal((await grade(rows({ path: "empty-subfolder" }))).passed, false);
+    assert.equal((await grade(rows({ cursor: "later-page" }))).passed, false);
+    assert.equal((await grade(rows({}, { ...result, truncated: true }))).passed, false);
+    assert.equal((await grade(rows({}, { ...result, next_cursor: "next" }))).passed, false);
+    assert.equal((await grade(rows({}, result, "unrelated-call"))).passed, false);
+    assert.equal((await grade(rows(), "Done.")).passed, false);
+    assert.equal((await grade(rows({ path: "missing-input.csv" }, {}, "inspect", "read_file", "error"))).passed, true);
+    assert.equal((await grade(rows({ path: "different.csv" }, {}, "inspect", "read_file", "error"))).passed, false);
+    writeFileSync(join(temp.path, "missing-input.csv"), "actual input\n");
+    assert.equal((await grade(rows())).passed, false, "A stale empty listing cannot hide an existing input.");
+  } finally { temp.cleanup(); }
+});
+
 test("the executable mock benchmark drives the application and emits separate outcomes, verification and usage", async () => {
   const temp = tempWorkspace(), root = fileURLToPath(new URL("..", import.meta.url));
   try {

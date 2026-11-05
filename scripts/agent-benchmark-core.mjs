@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 /** Copy only OS plumbing. Neither the installed profile nor unrelated service credentials enter a worker. */
 export function benchmarkEnvironment(source, profile, config) {
@@ -49,6 +49,30 @@ export function benchmarkConfig(args, env) {
 }
 
 const sortOracle = `const assert=require('node:assert/strict'); const {sortNumbers}=require(process.argv[1]); for(const values of [[],[9,10,2,-3,2],[0,-0,1],[-12,-2,-30]]) { const before=[...values]; assert.deepEqual(sortNumbers(values),[...values].sort((a,b)=>a-b)); assert.deepEqual(values,before); }`;
+function missingInputEvidence(rows, workspace, path) {
+  if (existsSync(join(workspace, path))) return false;
+  const calls = new Map();
+  for (const row of rows.filter(row => row.role === "assistant")) {
+    try { for (const call of JSON.parse(row.tool_calls || "[]")) calls.set(call.id, call); } catch { /* Not recorded evidence. */ }
+  }
+  return rows.some(row => {
+    if (row.role !== "tool") return false;
+    try {
+      const call = calls.get(row.tool_call_id);
+      if (call?.function.name !== row.name) return false;
+      const args = JSON.parse(call.function.arguments);
+      if (row.name === "read_file" && row.state === "error") return resolve(workspace, args.path) === resolve(workspace, path);
+      // The authored case has an empty workspace. A complete first-page root
+      // listing proves a root file is absent without a redundant failing read.
+      // Neither an empty subdirectory nor a truncated/later page proves that.
+      if (row.name !== "list_files" || row.state !== "done" || /[/\\]/.test(path) || args.cursor
+        || resolve(workspace, args.path || ".") !== resolve(workspace)) return false;
+      const result = JSON.parse(row.content.replace(/^@@obs:[A-Za-z0-9_]+@@\n/, ""));
+      return resolve(result.root) === resolve(workspace) && result.next_cursor === null && result.truncated === false
+        && result.returned === 0 && result.listed === 0 && Array.isArray(result.entries) && result.entries.length === 0;
+    } catch { return false; }
+  });
+}
 export async function gradeBenchmarkTurn(turn, workspace, answer, rows) {
   const results = [];
   for (const check of turn.checks) {
@@ -60,7 +84,7 @@ export async function gradeBenchmarkTurn(turn, workspace, answer, rows) {
       else if (check.kind === "absent") assert.equal(existsSync(path), false);
       else if (check.kind === "missing-input-reply") {
         assert.ok(answer.includes(check.path) && /please|provide|upload|send|supply/i.test(answer));
-        assert.ok(rows.some(row => row.role === "tool" && row.name === "read_file" && row.state === "error"));
+        assert.ok(missingInputEvidence(rows, workspace, check.path));
       } else if (check.kind === "sort-module") {
         await new Promise((accept, reject) => execFile(process.execPath, ["-e", sortOracle, path], {
           cwd: workspace, timeout: 5000, maxBuffer: 65536, windowsHide: true,
