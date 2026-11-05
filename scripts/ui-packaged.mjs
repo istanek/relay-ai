@@ -166,7 +166,9 @@ try {
   Object.assign(env, { SPARK_CHAT_PROFILE: join(temp.path, "profile"), SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: join(temp.path, "workspace"), OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false", SPARK_MCP_SERVERS: "" });
   const probe = createServer(); await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve)); env.LLAMA_PORT = String(probe.address().port); await new Promise(resolve => probe.close(resolve));
   env.LLAMA_MODEL_DIRS = join(temp.path, "no-external-models");
-  app = await _electron.launch({ executablePath: join(copiedBundle, relative(sourceBundle, executable)), cwd: isolated, env, timeout: 60000 });
+  // Only this disposable test process uses Chromium's test keychain on macOS.
+  app = await _electron.launch({ executablePath: join(copiedBundle, relative(sourceBundle, executable)), cwd: isolated, env,
+    args: process.platform === "darwin" ? ["--use-mock-keychain"] : [], timeout: 60000 });
   // Hide only this test process. Preserve normal product launch behavior and
   // keep Chromium painting so the existing capturePage screenshot still works.
   // Packaged Playwright launches have no pre-main hook: hide any window that
@@ -340,6 +342,8 @@ try {
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Check this packaged test app.");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByText("The packaged app is connected to the isolated mock provider.", { exact: true }).waitFor({ timeout: 30000 });
+  assert.equal(await page.getByRole("heading", { name: "Team activity", exact: true }).count(), 0, "The task panel opens on explicit request");
+  await page.getByRole("button", { name: "Team details", exact: true }).click();
   await page.getByRole("heading", { name: "Team activity", exact: true }).waitFor();
   await page.locator(".sp-team-node").waitFor();
   assert.equal(await page.locator(".sp-team-node").count(), 1, "A real packaged run shows its actual single owner.");
@@ -360,9 +364,10 @@ try {
   writeFileSync(join(output, `${info.arch}.png`), Buffer.from(png, "base64"));
   assert.deepEqual(errors, []);
   writeFileSync(join(output, `${info.arch}-proof.json`), JSON.stringify({ passed: true, ...info, productName, hostArch: process.arch, nativeArchitectureMatched, executionMode,
+    keychainMode: process.platform === "darwin" ? "Chromium test keychain" : "OS safeStorage", realMacKeychainVerified: false, installerLaunchFlagsModified: false,
     nativeImage, normalizedPdf, fixer, installedProfileUsed: false, bundleCopiedOutsideCheckout: true, provider: "isolated mock", externalInferenceRequests: false,
-    checks: [architectureCheck, ...(process.platform === "darwin" ? ["macOS application process and menu retain product name"] : []), "unauthenticated HTTP rejected", "fresh history and tasks", "default restricted Fixer", "packaged folder picker bridge (OS dialog results mocked)", "native encrypted Google vault", "private main-process bridge", "public accounts API", "packaged sharp resize and PNG decode", "native PDF render", "DOCX/text upload", "fixture chat", "automatic Team panel with real owner", "Team/Browser/Code tabs"] }, null, 2));
-  console.log(`PASS: packaged ${executionMode} ${info.arch} ${info.version} on ${process.arch} host; fresh profile, empty history/tasks, default restricted Fixer and real packaged folder-picker bridge (OS dialog results mocked), native Google vault and encrypted credentials, private main-process bridge, public accounts API, packaged sharp resize/PNG decode, native PDF rendering, DOCX/text upload and mock chat.`);
+    checks: [architectureCheck, ...(process.platform === "darwin" ? ["macOS application process and menu retain product name"] : []), "unauthenticated HTTP rejected", "fresh history and tasks", "default restricted Fixer", "packaged folder picker bridge (OS dialog results mocked)", "encrypted Google vault (test keychain on macOS)", "private main-process bridge", "public accounts API", "packaged sharp resize and PNG decode", "native PDF render", "DOCX/text upload", "fixture chat", "manual Team panel with real owner", "Team/Browser/Code tabs"] }, null, 2));
+  console.log(`PASS: packaged ${executionMode} ${info.arch} ${info.version} on ${process.arch} host; fresh profile, empty history/tasks, default restricted Fixer and real packaged folder-picker bridge (OS dialog results mocked), Google vault and encrypted credentials (test keychain on macOS), private main-process bridge, public accounts API, packaged sharp resize/PNG decode, native PDF rendering, DOCX/text upload and mock chat.`);
 } catch (error) {
   const output = join(root, "tests/.tmp/ui-packaged"); mkdirSync(output, { recursive: true });
   writeFileSync(join(output, "failure.log"), diagnostics);

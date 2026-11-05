@@ -72,8 +72,13 @@ hosts. Each job runs the unit suite, lint, type checks, packaging audits, signat
 and executable-architecture checks, and isolated desktop regressions. Its artifacts
 include DMG/ZIP files, SHA-256 checksums, payload manifests and the repository README.
 The workflow does not publish a release. Verify both jobs and both source manifests
-before publishing a separate `v<version>-macos` GitHub release. Its tag must resolve
-to the same commit as the Windows `v<version>` tag; attach the identical README.
+before publishing a separate `v<version>-macos` GitHub release. Normally its tag
+resolves to the Windows `v<version>` commit. If a required Mac platform fix was
+omitted from that source, base the Mac branch on the Windows tag, retain the
+version, and record the additional commit and exact runtime diff in the release
+notes and payload manifests. Never move the existing Windows tag or claim the
+two commits are identical. Attach the Windows README and a separate Mac build
+report describing the platform correction, tested architectures and limitations.
 
 The pipeline defaults to one native Windows ARM64 runner tagged `windows-arm64`.
 `verify` checks host/native-module architecture, lint, tests and TypeScript on

@@ -1,5 +1,27 @@
 # Technical handoff: Relay AI
 
+## macOS RC regression for the Windows agent — 5 November 2026
+
+Branch `codex/release-2.5.0-rc.1-macos` starts from the published Windows
+`v2.5.0-rc.1` runtime (`8f20d71`). That source dropped the earlier Mac process-name
+fix: an actual packaged launch reported `next-server (v16.4.5)` instead of
+`Relay AI`. The patch restores `process.title = displayName` in `startServer()`'s
+`finally` block in `electron/main.js`. Keep it when editing desktop startup from
+Windows; Next runs in Electron's process and changes its name on macOS.
+
+`scripts/ui-packaged.mjs` checks the process and menu against the bundle product
+name, also after requests. Its disposable Mac test uses a test keychain and opens
+the quiet Team panel explicitly; those flags do not enter the installed app.
+The new Mac release retains RC1 features and version, with its extra platform
+commit recorded separately from the immutable Windows tag. Independent Spectre
+supervision remains on its own development branch and is not included here.
+
+The Windows-tag baseline passed 3,102 tests on native macOS ARM64 (77 platform
+skips), types, lint and a clean production dependency audit. The new packaged
+identity assertion failed on the unmodified RC1 as expected. Final fixed-package
+and installed-Preview results belong in the Mac release's BUILD-REPORT.md; the
+baseline alone is not proof the correction passed.
+
 ## Current checkpoint — 4 November 2026
 
 ### Latest candidate checkpoint (supersedes the preparation notes below)
