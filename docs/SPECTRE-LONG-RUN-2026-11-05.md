@@ -125,10 +125,11 @@ To repeat the short test against a built desktop checkout and an idle model at
 node --experimental-strip-types --import ./tests/register.mjs tests/live-spectre-soak.mjs --source-proof
 ```
 
-The driver uses a disposable profile/workspace, no cloud providers, and a
-ten-minute test stop deadline. Without `--source-proof`, the original one-to-two
-hour observation mode remains unchanged. Both modes record actual elapsed time;
-finishing early never counts as an hour of testing.
+The driver uses a disposable profile/workspace and no cloud providers. Proof
+modes default to a ten-minute stop deadline; `RELAY_SOAK_MS` can explicitly extend
+it up to two hours. Without a proof flag, the original one-to-two-hour observation
+mode remains unchanged. All modes record actual elapsed time; finishing early
+never counts as an hour of testing. `RELAY_SOAK_ITEMS` sets the workload size.
 
 The first full automated run found a 16k-context regression: verbose new tool
 descriptions left too little reply headroom. The schema was shortened; the
@@ -136,7 +137,7 @@ original test and its minimum reserve were retained and passed. Focused checks
 also cover pagination, changed bytes, Continue versus a new task, cancellation,
 ambiguous journal identities, workspace boundaries and deferred closure context.
 
-The final complete Windows x64 automated suite passed **3,215 tests**, with
+At the source-read checkpoint, the complete Windows x64 automated suite passed **3,215 tests**, with
 **zero failures** and seven skipped (3,222 total), in 559 seconds. Both TypeScript
 checks and lint of the changed source/test files passed. The production build
 passed; all eleven changed runtime files matched the live-tested stage byte for
@@ -152,3 +153,138 @@ are bounded to 10,000 text files, 20,000 directory entries, 32 MiB in total and
 2 MiB per file; symlinks/junctions and binary inputs fail explicitly. This change
 does not move the backend out of Electron, implement autonomous crash restart,
 or establish new native ARM64/macOS validation.
+
+## Listing larger workspaces
+
+The old `list_files` tool returned at most 500 entries and suggested narrowing
+the path. A flat directory with more than 500 files could not be fully enumerated
+that way. The tool now supplies bounded asynchronous pages with `next_cursor`,
+`truncated` and a per-page `returned` entry count. The cursor also retains `listed`
+(entries returned so far) and `first_path`, so normal history compaction does not
+force the model to reconstruct a running total or re-list the first page.
+Old saved cursors still navigate but omit cumulative fields they did not retain.
+These fields describe traversal progress, not an immutable directory total or
+trusted completion evidence. Keep the same path and depth
+and pass `next_cursor` as `cursor`. A null cursor means this traversal ended.
+Pages are capped at 500 entries and normally 6,000 bytes of entry JSON; a single
+long filename can exceed the byte target so traversal can still make progress.
+
+The cursor is scoped to the workspace, directory and depth. Listing skips
+discovered symlinks/junctions and generated dependency folders, preserves an
+explicitly selected junction workspace, and checks resolved containment before
+traversing each directory. Cancellation is checked between asynchronous reads.
+These are live directory pages, not a frozen snapshot: changes before the cursor
+require a fresh listing. They do not certify source reads or task completion.
+The workspace browser's existing synchronous listing API is unchanged.
+
+Before the live-driven cumulative-progress correction below, the complete Windows x64 suite passed **3,221 tests**,
+with zero failures and seven skipped (3,228 total), in 321 seconds. Both TypeScript
+configurations and changed-file lint passed. The production build completed via
+the full bundling path; build `pNT2lAu2rC01Yjsr0G_p2` matches 536 checked runtime,
+extension, public and package inputs in the checkout, including both changed
+runtime source files. Logs and input hashes are recorded in
+`tests/.tmp/listing-final-full-suite.log` and
+`tests/.tmp/listing-runtime-equivalence.json`.
+
+`tests/workspace-listing.test.mjs` checks full enumeration of 1,203 real files,
+recursive order across page boundaries, bounded results, empty/end pages,
+cursor scope, traversal protection, cancellation and a junction workspace.
+The same cases also run on Electron's Node. The existing 16k context-head check
+retains its minimum response reserve; no limit was weakened to accommodate the
+new schema.
+
+The live driver additionally supports `--listing-proof` (650 files by default).
+It asks the actual local model to follow pages through the desktop app, compares
+every recorded filename against the generated directory, rejects a terminal
+command workaround, and checks the reported count and endpoint filenames.
+Its output archive distinguishes an actual pass from merely starting the test.
+
+The first actual 650-file run returned all files in eight pages but failed as a
+task: after history compaction the model lost its running count, repeated pages
+and reached the unchanged stagnation guard (`needs_review`, 168 seconds).
+This motivated the cumulative cursor metadata above; increasing retry allowances
+would only prolong that loop. The failed record remains in
+`tests/.tmp/listing-proof-live.jsonl` and its archives.
+
+The corrected production build `vLgQZwJZwJp5qBQZ9rAjU` passed the same real
+650-file task in **63 seconds**, eight `list_files` calls, with no command
+workaround or repeated pages. The test compared all recorded filenames to the
+actual generated directory and checked the final count and first/last names.
+Settings worked and the active chat reopened after reload with a visible Stop
+control and the original single run. Evidence:
+`tests/.tmp/listing-progress-retry-live.jsonl` and its SQLite/app/observer archives.
+All 536 compared runtime inputs match this build.
+
+An intervening launch failed its Settings assertion before starting a model
+task (`tests/.tmp/listing-progress-live.jsonl`). The hidden-window driver could
+click server-rendered controls before client hydration; it now waits for the real
+client endpoint load before its first click and captures page/HTTP errors. The
+successful repeat above uses that readiness check. This does not convert the
+failed launch into a successful test.
+
+Final regression after that correction: **3,222 passed, zero failed, seven
+skipped** (3,229 total), 317 seconds; both TypeScript configurations and changed
+file lint passed. Log: `tests/.tmp/listing-progress-full-suite.log`.
+The same fully bundled build also passed the 12-input source/output proof in
+32 seconds, including interactive Settings and reopening its running chat.
+Evidence: `tests/.tmp/source-proof-interactive-live.jsonl` and archives.
+
+The long-run sampler now reads persisted status through a read-only SQLite
+connection and probes the real task HTTP route for independent supervision.
+It no longer downloads the entire growing conversation every 15 seconds. The
+task route still assembles its normal operation/attempt data; this is not a new
+constant-cost monitoring endpoint.
+
+### Desktop-test boundary found during the larger run
+
+An attempted UI reload during the 3,000-input run exposed missing static assets
+in the earlier `.next-source-proof/standalone` directory. Its backend and model
+task kept running, but scripts/styles returned 404 and the chat could not be
+opened interactively. The presence of the server-rendered New chat button was
+not sufficient evidence of a working UI. This limits the earlier source-proof
+runs to their actual backend/model/verification coverage; they do not establish
+successful interactive desktop behavior.
+
+The newer isolated `.next-listing` stage was built through the complete
+`npm run build` path, including `bundle.mjs`. Actual Electron checks opened and
+closed Settings and opened it again after reload. A separate actual observer
+freeze was reported unavailable, replaced after exit, and resumed observation.
+The proof driver now refuses a build with missing bundled static assets,
+exercises Settings, and requires the active chat to reopen with a visible Stop
+control and the same single run. A page reload check that fails is not counted
+as a pass just because the backend finishes.
+
+### 3,000-input real-model result
+
+The isolated Qwen3.8-27B-UD-Q4_K_M task `mw382ufe93gn1d` ran from 07:26:53
+to 08:27:46 UTC on 5 November: **60 minutes 53 seconds**, one attempt, no manual
+Continue or injected repair instructions. It reached `completed` with a passing
+recorded `source_read` check for all 3,000 inputs. A separate comparison against
+the input generator confirmed exactly 3,000 CSV rows: no missing identities,
+duplicates, wrong values or wrong classifications. The model found and inserted
+a temporarily missing service-1500 row during its own final checks. It also
+recovered from two edit errors and one command error. Those historical errors
+remain recorded; success means the final result passed, not that every step did.
+
+The sampler recorded 244 samples, no probe errors and no unavailable-observer
+sample. Main-process RSS ranged from 192 to 308 MiB; the final sample was 290 MiB.
+The app recorded 227 model rounds, 3,227 tool calls and 202 context compactions;
+one output recovery and one stream recovery occurred. This was a single-agent
+local-model workload, not a simultaneous multi-agent test.
+Whole-card GPU use measured from 07:47:54 UTC onward ranged from 24,869 to 24,961
+MiB out of 32,607 MiB. That is a partial-window measurement of the whole RTX 5090,
+not isolated model/KV usage or a multiple-worker quality comparison. The observer
+sample can trail the authoritative run state by its polling interval.
+
+This run used the older `A5UZ4GeuBrQL7O0LRyoAP` build. The missing-static-assets
+boundary above applies: it establishes long backend/model/verification behavior,
+not long interactive-UI behavior, and does not test the new paginated listing.
+The test's two explicitly requested contract checks prove input exposure and
+output existence; exact derived output correctness was additionally checked
+outside the app. This is not evidence that arbitrary weak contracts prove every
+user requirement, nor that the earlier failed 6,000-input workload now passes.
+
+Local evidence: `tests/.tmp/source-proof-3000-live.jsonl`, its SQLite/CSV archives,
+`tests/.tmp/source-proof-3000-summary.json` and the independent progress/GPU log.
+The CSV SHA-256 is
+`d9a8d9256724a310dd92634a06577dd0533f2850ea37969874ef697721acc82b`.

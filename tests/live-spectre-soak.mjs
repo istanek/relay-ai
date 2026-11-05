@@ -1,6 +1,7 @@
 // Long, real local-model task in an isolated desktop profile; no remote providers.
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { backup, DatabaseSync } from 'node:sqlite';
@@ -8,20 +9,29 @@ import electronPath from 'electron';
 import { _electron } from 'playwright';
 import { appWindow, launchFolder, tempWorkspace } from './helpers.mjs';
 
-const root = process.cwd(), temp = tempWorkspace(), profile = join(temp.path, 'profile'), workspace = join(temp.path, 'workspace');
-// --source-proof is a short completion test, never reported as a long soak.
+const root = process.cwd(), build = process.env.SPARK_BUILD_DIR || '.next-release';
+assert.ok(existsSync(join(root, build, 'standalone', build, 'static')), 'Run npm run build (including bundle.mjs); an SSR-only page is not a working desktop.');
+const temp = tempWorkspace(), profile = join(temp.path, 'profile'), workspace = join(temp.path, 'workspace');
+// --source-proof asserts completion and source/output correctness. Its default
+// is a short test; RELAY_SOAK_MS can explicitly allow a longer run.
 const sourceProof = process.argv.includes('--source-proof');
+const listingProof = process.argv.includes('--listing-proof');
+assert.ok(!(sourceProof && listingProof), 'Select one proof mode.');
 const output = process.env.RELAY_SOAK_LOG || join(root, 'tests/.tmp/spectre-soak.jsonl');
-const durationMs = sourceProof ? 600000 : Math.min(7200000, Math.max(3600000, Number(process.env.RELAY_SOAK_MS) || 3600000));
-const workloadFiles = Math.min(10000, Math.max(1, Math.floor(Number(process.env.RELAY_SOAK_ITEMS) || (sourceProof ? 12 : 180))));
+const durationMs = Math.min(7200000, Math.max(sourceProof || listingProof ? 1000 : 3600000,
+  Number(process.env.RELAY_SOAK_MS) || (sourceProof || listingProof ? 600000 : 3600000)));
+const workloadFiles = Math.min(10000, Math.max(1, Math.floor(Number(process.env.RELAY_SOAK_ITEMS) || (sourceProof ? 12 : listingProof ? 650 : 180))));
 const sample = value => appendFileSync(output, `${JSON.stringify({ at: new Date().toISOString(), ...value })}\n`);
 const slots = await (await fetch('http://127.0.0.1:8080/slots', { signal: AbortSignal.timeout(5000) })).json();
 assert.ok(slots.every(slot => !slot.is_processing), 'The local model must be idle before the soak test.');
 const model = (await (await fetch('http://127.0.0.1:8080/v1/models')).json()).data[0].id;
 mkdirSync(join(workspace, 'records'), { recursive: true });
+const expectedPaths = [];
 for (let i = 1; i <= workloadFiles; i++) {
   const id = String(i).padStart(3, '0'), latency = i % 7 === 0 ? 620 : 120 + (i % 50), errors = i % 11 === 0 ? 8 : i % 3;
-  writeFileSync(join(workspace, 'records', `service-${id}.txt`), `Service: service-${id}\nRegion: ${['north', 'south', 'east', 'west'][i % 4]}\nP95 latency ms: ${latency}\nError rate percent: ${errors}\nOwner: team-${i % 9}\nNotes: regular synthetic reliability sample ${id}.\n`);
+  const name = listingProof ? `sample-${createHash('sha256').update(id).digest('hex').slice(0, 16)}.txt` : `service-${id}.txt`;
+  expectedPaths.push(`records/${name}`);
+  writeFileSync(join(workspace, 'records', name), `Service: service-${id}\nRegion: ${['north', 'south', 'east', 'west'][i % 4]}\nP95 latency ms: ${latency}\nError rate percent: ${errors}\nOwner: team-${i % 9}\nNotes: regular synthetic reliability sample ${id}.\n`);
 }
 writeFileSync(join(workspace, 'rules.txt'), 'A service is critical when p95 latency exceeds 500 ms OR its error rate is greater than 5 percent. Otherwise it is normal.\n');
 const launcher = join(temp.path, 'launch.cjs');
@@ -29,23 +39,38 @@ writeFileSync(launcher, `const {app}=require('electron');app.on('browser-window-
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|AGENT_|OLLAMA_|TYPESAFE_|SEARCH_|IMAGE_GENERATOR_|REDUCER_|OBSIDIAN_)/i.test(key)) delete env[key];
 delete env.ELECTRON_RUN_AS_NODE; delete env.NODE_OPTIONS;
-Object.assign(env, { NODE_ENV: 'production', SPARK_BUILD_DIR: process.env.SPARK_BUILD_DIR || '.next-release', SPARK_CHAT_PROFILE: profile,
+Object.assign(env, { NODE_ENV: 'production', SPARK_BUILD_DIR: build, SPARK_CHAT_PROFILE: profile,
   SPARK_DEFAULT_TEAM: 'presets', SPARK_CHAT_DB: join(temp.path, 'history.db'), SPARK_CHAT_CONFIG_FILE: join(temp.path, 'config.env'),
   SPARK_AGENT_HOME: join(temp.path, 'agent'), SPARK_LOG_DIR: join(temp.path, 'logs'), AGENT_WORKSPACE: workspace,
   AGENT_MAX_RUN_SECONDS: '7200', SPARK_TASK_MAX_ROUNDS: '1000', OLLAMA_LAN_DISCOVERY: 'false', AGENT_AUTO_LEARN: 'false',
   SPARK_MCP_HIDDEN: '*', SPARK_MCP_SERVERS: '', TYPESAFE_ENABLED: 'false', LLM_ENDPOINTS: 'localtest',
   LLM_LOCALTEST_URL: 'http://127.0.0.1:8080/v1', LLM_LOCALTEST_TYPE: 'openai', LLM_MODEL: model });
-let app, runId, conversationId, terminal, started = Date.now(), consecutiveErrors = 0;
+let app, monitorDb, runId, conversationId, terminal, started = Date.now(), consecutiveErrors = 0, uiReopened = false;
 try {
-  sample({ event: 'starting', model, durationMs, workloadFiles, sourceProof });
+  sample({ event: 'starting', model, durationMs, workloadFiles, sourceProof, listingProof });
   app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(profile), env });
   // Keep the machine awake for this unattended run without keeping its display on;
   // Electron releases this blocker automatically when the isolated app exits.
   await app.evaluate(({ powerSaveBlocker }) => powerSaveBlocker.start('prevent-app-suspension'));
   const page = await appWindow(app); await page.getByRole('button', { name: 'New chat', exact: true }).waitFor();
+  page.on('pageerror', error => sample({ event: 'desktop_page_error', error: String(error) }));
+  page.on('response', response => { if (response.status() >= 400) sample({ event: 'desktop_http_error', status: response.status(), path: new URL(response.url()).pathname }); });
+  // The hidden test window can expose SSR controls before their handlers are
+  // hydrated. Wait for the real client endpoint load, then exercise Settings.
+  await page.getByText('Finding models…', { exact: true }).waitFor({ state: 'hidden' });
+  // SSR already contains "New chat". Exercise a hydrated control so missing
+  // JS/CSS in an incomplete build cannot produce a false desktop-test pass.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('region', { name: 'Settings', exact: true }).waitFor();
+  await page.getByText('Loading settings...', { exact: true }).waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Close settings', exact: true }).click();
+  sample({ event: 'desktop_ready', interactiveSettings: true, build });
   conversationId = (await page.evaluate(async () => (await (await fetch('/api/conversations', { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ title: 'Long reliability analysis', bot_id: 'spark' }) })).json()).conversation)).id;
-  const message = sourceProof
+  monitorDb = new DatabaseSync(join(temp.path, 'history.db'), { readOnly: true });
+  const message = listingProof
+    ? 'Enumerate every file in records/ using list_files with depth 1. Follow next_cursor as cursor with the same path and depth until no next_cursor remains. Do not use commands or scripts. Report the exact file count and the first and last file names in alphabetical order. Do not infer the count from a partial page. No need to read the file contents or produce an artifact.'
+    : sourceProof
     ? `Audit the ${workloadFiles} records in records/. First define a task contract with objective "Audit the records", finalReviews [], and two requirements: (1) "All ${workloadFiles} records were individually read with read_file", kind behavior, with a source_read check targeting records and expected "${workloadFiles}"; (2) "audit.csv exists", kind artifact with a file_exists check for audit.csv. Read rules.txt, then every individual record with read_file. Apply the exact thresholds without a generated script, write audit.csv with header service,region,latency,error_rate,classification and all ${workloadFiles} rows. Call verify_task and report its real result and the critical services. Source exposure alone does not prove classification; check your classifications against the source values.`
     : `Perform a careful reliability audit of the ${workloadFiles} independent service records in records/. Read rules.txt first. Inspect every individual service record with the file-reading tool, and classify it against those exact thresholds. Do not guess values. Track progress and continue until all ${workloadFiles} are inspected. Write a CSV named audit.csv with one row per service (service,region,latency,error_rate,classification), then verify the counts and explain critical patterns and the checks performed. Do not substitute a script that generates the analysis; inspect and reason through the records.`;
   await page.evaluate(body => { window.__relaySoak = fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(response => response.text()); },
@@ -53,17 +78,32 @@ try {
   started = Date.now();
   while (Date.now() - started < durationMs) {
     try {
-      const state = await page.evaluate(async ({ conversationId, runId }) => {
-        const response = await fetch(`/api/conversations/${conversationId}`, { signal: AbortSignal.timeout(10000) });
-        const data = await response.json(), run = (data.runs || []).at(-1);
-        const id = run?.id || runId;
-        const detail = id ? await fetch(`/api/runs/${id}/task`, { signal: AbortSignal.timeout(10000) }).then(r => r.json()) : null;
-        return { run, independent: detail?.independent };
-      }, { conversationId, runId });
+      // Observe actual persisted status without serializing the entire growing
+      // conversation on every sample. The HTTP probe still exercises the app.
+      const run = monitorDb.prepare('SELECT id,status FROM runs WHERE conversation_id=? ORDER BY started DESC,rowid DESC LIMIT 1').get(conversationId);
+      if (run?.status === 'running' && !uiReopened) {
+        const before = monitorDb.prepare('SELECT count(*) AS count FROM runs WHERE conversation_id=?').get(conversationId).count;
+        const reopening = Date.now(); await page.reload();
+        await page.locator(`.sp-rail-row[data-conversation-id="${conversationId}"] .sp-rail-item`).click();
+        await page.getByRole('button', { name: 'Stop agent', exact: true }).waitFor();
+        assert.equal(monitorDb.prepare('SELECT status FROM runs WHERE id=?').get(run.id).status, 'running');
+        assert.equal(monitorDb.prepare('SELECT count(*) AS count FROM runs WHERE conversation_id=?').get(conversationId).count, before);
+        uiReopened = true;
+        sample({ event: 'desktop_run_reopened', runId: run.id, elapsedMs: Date.now() - reopening, attempts: before, stopVisible: true });
+      }
+      const probeStarted = Date.now();
+      const detail = run ? await page.evaluate(async id => {
+        const response = await fetch(`/api/runs/${id}/task?after=2147483647`, { signal: AbortSignal.timeout(10000) });
+        if (!response.ok) throw new Error(`Task probe failed: ${response.status}`);
+        const value = await response.json(); return { independent: value.independent };
+      }, run.id) : null;
+      const probeMs = Date.now() - probeStarted;
+      const state = { run, independent: detail?.independent };
       runId = state.run?.id || runId; consecutiveErrors = 0;
       const resource = await app.evaluate(async ({ app }) => ({ pid: process.pid, memory: await process.getProcessMemoryInfo(), metrics: app.getAppMetrics().map(item => ({ pid: item.pid, type: item.type, cpu: item.cpu.percentCPUUsage, workingSetSize: item.memory.workingSetSize })) }));
-      sample({ event: 'sample', elapsedMs: Date.now() - started, runId, status: state.run?.status || 'starting', independent: state.independent,
-        resources: resource, outputExists: existsSync(join(workspace, 'audit.csv')) });
+      sample({ event: 'sample', elapsedMs: Date.now() - started, runId, status: state.run?.status || 'starting', independent: state.independent, probeMs,
+        resources: resource, outputExists: existsSync(join(workspace, 'audit.csv')),
+        steps: runId ? monitorDb.prepare("SELECT name,state,count(*) AS count FROM messages WHERE run_id=? AND role='tool' GROUP BY name,state").all(runId) : [] });
       if (state.run && state.run.status !== 'running') { terminal = state.run.status; break; }
     } catch (error) { sample({ event: 'sample_error', elapsedMs: Date.now() - started, error: String(error), consecutiveErrors: ++consecutiveErrors }); }
     await new Promise(resolve => setTimeout(resolve, 15000));
@@ -73,8 +113,8 @@ try {
     sample({ event: 'duration_reached_stop_requested', elapsedMs: Date.now() - started, response });
     for (let i = 0; i < 30; i++) {
       await new Promise(resolve => setTimeout(resolve, 1000));
-      const runs = await page.evaluate(async id => (await (await fetch(`/api/conversations/${id}`)).json()).runs || [], conversationId);
-      const run = runs.find(item => item.id === runId); if (run && run.status !== 'running') { terminal = run.status; break; }
+      const run = monitorDb.prepare('SELECT status FROM runs WHERE id=?').get(runId);
+      if (run && run.status !== 'running') { terminal = run.status; break; }
     }
   }
   const csvPath = join(workspace, 'audit.csv'), csv = existsSync(csvPath) ? readFileSync(csvPath, 'utf8') : '';
@@ -84,6 +124,7 @@ try {
   sample({ event: 'finished', elapsedMs: Date.now() - started, runId, status: terminal || 'unsettled', csvLines: csv ? csv.split(/\r?\n/).filter(Boolean).length : 0,
     observedOneHour: Date.now() - started >= 3600000 });
   if (sourceProof) {
+    assert.ok(uiReopened, 'The actual active chat must reopen with a visible Stop control and no duplicate run.');
     assert.equal(terminal, 'completed', 'The source-proof task must actually complete.');
     const [header, ...rows] = csv.trim().split(/\r?\n/).map(row => row.split(','));
     assert.deepEqual(header, ['service', 'region', 'latency', 'error_rate', 'classification']);
@@ -97,11 +138,39 @@ try {
     const archive = new DatabaseSync(`${output}.sqlite`, { readOnly: true });
     try {
       const result = archive.prepare("SELECT content FROM messages WHERE run_id=? AND role='tool' AND name='verify_task' AND state='done' ORDER BY rowid DESC LIMIT 1").get(runId);
-      const receipt = JSON.parse(result?.content || '{}');
+      const receipt = JSON.parse((result?.content || '{}').replace(/^@@obs:[A-Za-z0-9_]+@@\n/, ''));
       assert.equal(receipt.passed, true);
       assert.ok(receipt.results.some(result => result.check.kind === 'source_read' && result.passed && result.evidence.read === workloadFiles));
     } finally { archive.close(); }
     sample({ event: 'source_proof_passed', files: workloadFiles, independentlyCorrectRows: rows.length });
   }
+  if (listingProof) {
+    assert.ok(uiReopened, 'The actual active chat must reopen with a visible Stop control and no duplicate run.');
+    assert.equal(terminal, 'completed', 'The listing task must actually complete.');
+    const archive = new DatabaseSync(`${output}.sqlite`, { readOnly: true });
+    try {
+      const rows = archive.prepare("SELECT content FROM messages WHERE run_id=? AND role='tool' AND name='list_files' AND state='done' ORDER BY rowid").all(runId);
+      const results = rows.map(row => JSON.parse(row.content.replace(/^@@obs:[A-Za-z0-9_]+@@\n/, '')));
+      const actual = new Set(results.flatMap(result => result.entries).filter(entry => entry.kind === 'file').map(entry => entry.path.replaceAll('\\', '/')));
+      assert.deepEqual([...actual].sort(), expectedPaths.sort(), 'Every actual filename must have reached the model through recorded list_files pages.');
+      // Reopening the first page to confirm its first filename does not undo a
+      // completed traversal. Still require every actual file and an end page.
+      assert.ok(results.length > 1 && results.some(result => result.next_cursor)
+        && results.some(result => result.next_cursor === null && !result.truncated));
+      assert.equal(archive.prepare("SELECT count(*) AS count FROM messages WHERE run_id=? AND role='tool' AND name='run_command'").get(runId).count, 0);
+      const answer = archive.prepare("SELECT content FROM messages WHERE run_id=? AND role='assistant' AND state='done' AND content<>'' ORDER BY rowid DESC LIMIT 1").get(runId)?.content || '';
+      assert.match(answer, new RegExp(`\\b${workloadFiles}\\b`), 'Report the independently counted total.');
+      for (const path of [expectedPaths[0], expectedPaths.at(-1)]) assert.ok(answer.includes(path.split('/').at(-1)), 'Report the actual first and last file names.');
+      sample({ event: 'listing_proof_passed', files: actual.size, pages: results.length });
+    } finally { archive.close(); }
+  }
 } catch (error) { sample({ event: 'error', elapsedMs: Date.now() - started, runId, error: String(error) }); process.exitCode = 1; }
-finally { if (app) await app.close().catch(() => {}); temp.cleanup(); }
+finally {
+  monitorDb?.close(); if (app) await app.close().catch(() => {});
+  // Preserve the actual request/compaction and observer records before removing
+  // the disposable profile, including when an independent proof assertion fails.
+  for (const [path, suffix] of [[join(temp.path, 'logs', 'spark-chat.log'), '.app.log'], [join(profile, 'logs', 'spectre-supervisor.log'), '.spectre.log']]) {
+    if (existsSync(path)) copyFileSync(path, `${output}${suffix}`);
+  }
+  temp.cleanup();
+}

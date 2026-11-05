@@ -4,19 +4,24 @@
 
 Work continues on `feat/spectre-supervision`; the published 2.5.0-rc.1 release
 below has not been replaced. Independent Spectre supervision is read-only.
-Real 76-minute and one-hour local Qwen tasks exposed output-budget, progress and
-source-provenance failures; neither establishes successful long-task completion.
-The latest work adds cancellable task-scoped `source_read` checks and fresh-source
-completion gates. The real 12-record Electron/Qwen test passes with independently
-correct CSV values. See [measured results and limits](SPECTRE-LONG-RUN-2026-11-05.md)
+Earlier 76-minute and one-hour local Qwen tasks exposed output-budget, progress
+and source-provenance failures. A later **61-minute, 3,000-input task passed**:
+all source reads were verified and every independently checked CSV value was
+correct, with no missing or duplicate rows and no manual Continue. Its older
+test build lacked bundled UI assets, so that is backend/model evidence only.
+The current build fixes large-directory enumeration with asynchronous pages and
+retains cumulative listing progress through model-history compaction. The actual
+650-file desktop task and 12-record source/output proof pass with interactive UI
+reload and a single continuing run. See [measured results and limits](SPECTRE-LONG-RUN-2026-11-05.md)
 and [the separate-backend boundary](SPECTRE-RECOVERY-BOUNDARY.md).
 
-Final local validation: 3,215 automated passes, zero failures, seven skipped;
+Final local validation: 3,222 automated passes, zero failures, seven skipped;
 both TypeScript checks and changed-file lint pass. Production build
-`A5UZ4GeuBrQL7O0LRyoAP` matches all eleven modified runtime files and passed the
-real source-proof test. The feature branch includes the repeatable command
-`tests/live-spectre-soak.mjs --source-proof`; use its documented Node loader and
-the selected production build. No installer was created for this checkpoint.
+`vLgQZwJZwJp5qBQZ9rAjU` matches 536 compared runtime inputs. The repeatable driver
+`tests/live-spectre-soak.mjs` supports `--source-proof` and `--listing-proof`;
+use its documented Node loader and a fully bundled production build. A new
+4,000-input interactive desktop run is underway; it must not be called passed
+until its independent final assertions finish. No installer was created.
 
 The latest native ARM64/macOS runs remain unverified because GitHub runners were
 blocked by account billing/spending approval. Do not describe the current branch
