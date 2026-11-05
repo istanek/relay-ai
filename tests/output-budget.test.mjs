@@ -108,6 +108,30 @@ test("repeated oversized tool batches are bounded without executing any of the r
   for (let i = 0; i < 33; i++) assert.equal(existsSync(join(root, `unsafe-${i}.txt`)), false);
 });
 
+test("a source batch that cannot fit is rejected before any mixed action and retried with one read", async () => {
+  let turn = 0;
+  const { root, provider } = await setup((body, response) => {
+    turn++;
+    if (turn === 1) return reply(response, { calls: [
+      ...Array.from({ length: 30 }, (_, i) => ({ name: "read_file", args: { path: `${i}-${'a'.repeat(1200)}.txt` } })),
+      { name: "write_file", args: { path: "unsafe.txt", content: "must not execute", expected_hash: "" } },
+    ] });
+    if (turn === 2) {
+      assert.equal(existsSync(join(root, "unsafe.txt")), false);
+      assert.ok(body.messages.some(message => message.role === "tool" && message.name === "recover_stream" && /just one read_file call/.test(message.content)));
+      return reply(response, { calls: [{ name: "write_file", args: { path: "safe.txt", content: "complete", expected_hash: "" } }] });
+    }
+    reply(response, { content: "Created safe.txt." });
+  });
+  process.env.LLM_CONTEXT_TOKENS = "16384";
+  const conversation = createConversation("Source batch recovery"); addMessage(conversation.id, "user", "Create safe.txt.");
+  const result = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
+  assert.equal(result.status, "completed", result.reason); assert.equal(provider.requests.length, 3);
+  assert.equal(readFileSync(join(root, "safe.txt"), "utf8"), "complete");
+  assert.equal(listMessages(conversation.id).filter(row => row.name === "read_file").length, 0);
+  assert.equal(listMessages(conversation.id).filter(row => row.name === "write_file").length, 1);
+});
+
 for (const reasoningOnly of [false, true]) test(`output exhaustion with ${reasoningOnly ? "only reasoning" : "partial prose"} preserves progress and reports the actual per-response limit`, async () => {
   const { root, provider } = await setup((_body, response) => reply(response, { ...(reasoningOnly ? { thinking: "Working through the code." } : { content: "Partial code explanation." }), finish: "length" }));
   const conversation = createConversation("Cutoff"); addMessage(conversation.id, "user", "Write code");

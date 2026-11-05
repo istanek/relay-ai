@@ -27,6 +27,10 @@ for (let i = 1; i <= 6000; i++) {
   writeFileSync(join(workspace, 'records', `service-${id}.txt`), `Service: service-${id}\nRegion: ${['north', 'south', 'east', 'west'][i % 4]}\nP95 latency ms: ${latency}\nError rate percent: ${errors}\nOwner: team-${i % 9}\nNotes: regular synthetic reliability sample ${id}.\n`);
 }
 writeFileSync(join(workspace, 'rules.txt'), 'A service is critical when p95 latency exceeds 500 ms OR its error rate is greater than 5 percent. Otherwise it is normal.\n');
+// Carry forward an actual partial output from the same disposable snapshot.
+// The independent validator still decides whether its rows are correct.
+const previousOutput = snapshot.replace(/\.sqlite$/, '.csv');
+if (previousOutput !== snapshot && existsSync(previousOutput)) copyFileSync(previousOutput, join(workspace, 'audit.csv'));
 writeFileSync(launcher, `const {app}=require('electron');app.on('browser-window-created',(_event,w)=>{w.show=()=>{};w.showInactive=()=>{};});import(${JSON.stringify(pathToFileURL(join(root, 'electron/main.js')).href)});`);
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|AGENT_|OLLAMA_|TYPESAFE_|SEARCH_|IMAGE_GENERATOR_|REDUCER_|OBSIDIAN_)/i.test(key)) delete env[key];

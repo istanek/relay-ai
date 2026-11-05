@@ -35,6 +35,7 @@ import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
 import { runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
 import { isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery, outputCutoff } from "./runLoopTurn";
+import { InterruptedModelStreamError } from "./interruptedStream";
 import { encodeAnswerDetail, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { dispatchToolCall } from "./runLoopDispatch";
@@ -548,6 +549,14 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           ledger.contextTokens = prepared.estimatedTokens; ledger.contextWindow = prepared.limit;
           callbacks.telemetry = newTurnTelemetry();
           turn = await requestTurn();
+        }
+        // Do not commit a whole batch when even a small useful source result
+        // cannot fit beside its call list. No call in this response has run;
+        // the bounded recovery asks the model for one read instead.
+        if (!final && turn.finishReason !== "length") {
+          const reads = turn.toolCalls.filter(call => call.function.name === "read_file").length;
+          const callBytes = estimateTokens([{ role: "assistant", content, tool_calls: turn.toolCalls }]) * 3;
+          if (reads > 1 && Math.floor((sourceBytes - callBytes) / reads) < 800) throw new InterruptedModelStreamError(turn, "source_batch");
         }
       } catch (error) {
         // "Send now": the partial answer stays as said, no half-streamed tool call runs, and the next round starts with the new message.

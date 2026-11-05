@@ -10,9 +10,11 @@ export async function* readUntilDisconnected(payloads: AsyncGenerator<string>, s
 /** The provider ended before committing a completion. No tool calls are executable. */
 export class InterruptedModelStreamError extends Error {
   readonly result: TurnResult;
-  readonly causeKind: "dropped" | "idle" | "tool_batch";
-  constructor(result: TurnResult, causeKind: "dropped" | "idle" | "tool_batch" = "dropped") {
-    super(causeKind === "tool_batch"
+  readonly causeKind: "dropped" | "idle" | "tool_batch" | "source_batch";
+  constructor(result: TurnResult, causeKind: "dropped" | "idle" | "tool_batch" | "source_batch" = "dropped") {
+    super(causeKind === "source_batch"
+      ? "The requested read batch leaves too little context for useful source results. No calls from that response were executed."
+      : causeKind === "tool_batch"
       ? "The model requested more than 32 tool calls in one response. No calls from that response were executed."
       : causeKind === "idle"
       ? "The model connection stopped producing content, reasoning or tool arguments. Partial text was kept; no incomplete action was executed."
