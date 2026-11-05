@@ -36,6 +36,25 @@ function setup({ coding = false, persistent = false } = {}) {
 }
 const mapped = contract => ({ ...contract, coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0] }] });
 
+test('a successful count command cannot cover a stated different exact count', async () => {
+  const f = setup();
+  const script = join(f.temp.path, 'count.cjs'); writeFileSync(script, "process.stdout.write('52\\n');");
+  const check = { kind: 'command', target: 'node count.cjs', description: 'total lines = 6001' };
+  saveContract(f.chat.id, { ...f.contract, scope: [], acceptance: [], checks: [check] });
+  let result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
+  let measured = result.results.find(item => item.check.description === check.description);
+  assert.equal(measured.evidence.exitCode, 0); assert.equal(measured.passed, false);
+  assert.match(measured.detail, /measured 52.*6001/); assert.equal(result.passed, false);
+  writeFileSync(script, "process.stdout.write('16001\\n');");
+  result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
+  measured = result.results.find(item => item.check.description === check.description);
+  assert.equal(measured.passed, false, 'A numeric substring is not equality');
+  writeFileSync(script, "process.stdout.write('6001\\n');");
+  result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
+  measured = result.results.find(item => item.check.description === check.description);
+  assert.equal(measured.passed, true); assert.equal(result.passed, true);
+});
+
 test('a declared but unverified requirement cannot complete before any check or artifact exists', async () => {
   const f = setup();
   const contract = { objective: 'Implement the requested behavior', scope: [], constraints: [], acceptance: ['Return the correct numeric ordering'],

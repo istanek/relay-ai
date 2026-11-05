@@ -148,6 +148,16 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
           if (check.expected) passed &&= outcome.stdout.includes(check.expected);
           evidence = { ...outcome, stdout: excerpt(outcome.stdout, 6000), stderr: excerpt(outcome.stderr, 6000) };
           detail = outcome.terminationError || `Exit ${outcome.exitCode}${outcome.timedOut ? "; timed out" : ""}${outcome.cancelled ? "; stopped" : ""}`;
+          // A scalar measurement is not a passing assertion just because its
+          // process exited successfully. If the check itself states an exact
+          // count and prints one integer, a mismatch is direct negative
+          // evidence even when the model omitted the expected field. This does
+          // not infer a pass from prose or replace real executable checks.
+          const count = /\b(?:count|rows?|lines?|unique)\b[^\r\n]{0,100}?(?:=|equals?)\s*([0-9][0-9,]*)\b/i.exec(check.description);
+          const measured = /^\s*([0-9]+)\s*$/.exec(outcome.stdout);
+          if (passed && count && measured && !outcome.outputTruncated && BigInt(count[1].replaceAll(",", "")) !== BigInt(measured[1])) {
+            passed = false; detail += `; measured ${measured[1]}, but the check states ${count[1]}`;
+          }
           unsettledCommand = Boolean(outcome.terminationError);
         }
       } else if (check.kind === "file_exists") {
