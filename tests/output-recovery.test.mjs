@@ -191,7 +191,7 @@ test("Continue disables local thinking after a truncated write but an unrelated 
   assert.equal(readFileSync(join(root, "resume.html"), "utf8"), "<!doctype html><title>Resumed</title>");
   mode = "fresh";
   await runChat(fixtureConversation().id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
-  assert.equal(provider.requests.length, 5, "the first run recovers once from the cut-off write, then stops at the second consecutive cutoff");
+  assert.equal(provider.requests.length, 6, "the first run uses two distinct recoveries, then stops after another cutoff");
   assert.equal(harnessSettings().maxOutputTokens, 4096);
 });
 

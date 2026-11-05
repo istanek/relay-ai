@@ -333,7 +333,7 @@ function recordedFixture() {
 
 test("Continue packet indexes original request, unchanged checks and previous failure without rewriting or reading another chat", async () => {
   const { temp, conversation, entry } = recordedFixture();
-  const original = addMessage(conversation.id, "user", "Keep the original chart and repair its sample data.", { runId: entry.run.id });
+  const original = addMessage(conversation.id, "user", "Keep the original chart and repair its sample data. Do not use a script to generate the result.", { runId: entry.run.id });
   const contract = { objective: "Repair original chart", scope: ["chart.html"], constraints: ["Do not weaken tests"], acceptance: ["JSON parses"],
     checks: [{ kind: "command", target: "node verify-chart.mjs", description: "Original JSON check" }], decisions: [], risks: [], proposedBy: "agent", runId: entry.run.id };
   saveContract(conversation.id, contract);
@@ -346,6 +346,8 @@ test("Continue packet indexes original request, unchanged checks and previous fa
   addMessage(conversation.id, "user", "Continue", { runId: next.run.id });
   const before = JSON.stringify(listMessages(conversation.id)), packet = recoveryPacket(conversation.id, next.run.id);
   assert.equal(packet.source.originalRequestMessageId, original.id);
+  assert.deepEqual(packet.originalRequest, { text: original.content, complete: true, hasAttachments: false });
+  assert.match(recoveryInstruction(conversation.id, next.run.id), /Do not use a script to generate the result/);
   assert.equal(packet.previous.recordedStatus, "budget_exhausted");
   assert.equal(packet.recentFailureMessages[0].messageId, failed.id);
   const context = { conversationId: conversation.id, workspace: temp.path, runId: next.run.id };

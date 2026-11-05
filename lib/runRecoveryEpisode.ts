@@ -5,17 +5,19 @@ export class RunRecoveryEpisode {
   private revision = -1;
   private counts = { stream: 0, output: 0 };
   private lastOutputRound: number | undefined;
+  private lastOutputKind: "reasoning" | "prose" | "tool" | undefined;
 
   at(revision: number) {
     if (revision !== this.revision) {
       this.revision = revision;
       this.counts = { stream: 0, output: 0 };
       this.lastOutputRound = undefined;
+      this.lastOutputKind = undefined;
     }
-    return { streamRecoveries: this.counts.stream, outputRecoveries: this.counts.output, lastRecoveryRound: this.lastOutputRound };
+    return { streamRecoveries: this.counts.stream, outputRecoveries: this.counts.output, lastRecoveryRound: this.lastOutputRound, lastOutputKind: this.lastOutputKind };
   }
-  used(kind: "stream" | "output", revision: number, round: number) {
+  used(kind: "stream" | "output", revision: number, round: number, outputKind?: "reasoning" | "prose" | "tool") {
     this.at(revision); this.counts[kind]++;
-    if (kind === "output") this.lastOutputRound = round;
+    if (kind === "output") { this.lastOutputRound = round; this.lastOutputKind = outputKind; }
   }
 }

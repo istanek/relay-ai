@@ -54,6 +54,34 @@ try {
   await new Promise(resolve => setTimeout(resolve, 5000));
   const later = await page.evaluate(async id => (await (await fetch(`/api/conversations/${id}`)).json()).runs || [], chat.id);
   assert.equal(later.length, 1); assert.equal(later[0].status, 'interrupted');
+  const idleDeadline = Date.now() + 60000; let idle = false;
+  while (Date.now() < idleDeadline) {
+    idle = (await (await fetch('http://127.0.0.1:8080/slots', { signal: AbortSignal.timeout(5000) })).json()).every(slot => !slot.is_processing);
+    if (idle) break; await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  assert.ok(idle, 'The first model request must end before starting the Stop test.');
+  const stopChat = await page.evaluate(async () => (await (await fetch('/api/conversations', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title: 'Stop before real crash', bot_id: 'spark' }) })).json()).conversation);
+  await page.evaluate(body => { window.__relayStopCrash = fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(response => response.text()).catch(() => 'disconnected'); },
+    { conversationId: stopChat.id, endpoint: 'localtest', model, message: { content: 'Read evidence.txt with the read_file tool and explain it in detail.', attachments: [] } });
+  let stopRun, modelProcessing = false; const stopDeadline = Date.now() + 60000;
+  while (Date.now() < stopDeadline) {
+    const runs = await page.evaluate(async id => (await (await fetch(`/api/conversations/${id}`)).json()).runs || [], stopChat.id);
+    if (runs.at(-1)?.status === 'running') stopRun = runs.at(-1).id;
+    modelProcessing ||= (await (await fetch('http://127.0.0.1:8080/slots', { signal: AbortSignal.timeout(5000) })).json()).some(slot => slot.is_processing);
+    if (stopRun && modelProcessing) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.ok(stopRun && modelProcessing, 'The second real model request must be running before Stop.');
+  const stopped = await page.evaluate(async id => { const response = await fetch(`/api/runs/${id}/stop`, { method: 'POST' }); return response.status; }, stopRun);
+  assert.equal(stopped, 200, 'Stop must be durably accepted before crashing the app.');
+  const stoppedPid = await app.evaluate(() => process.pid), stoppedExit = new Promise(resolve => app.process().once('exit', resolve));
+  process.kill(stoppedPid, 'SIGKILL'); await stoppedExit; await app.close().catch(() => {}); app = undefined;
+  assert.throws(() => process.kill(stoppedPid, 0), { code: 'ESRCH' });
+  app = await launch(); page = await appWindow(app); await page.getByRole('button', { name: 'New chat', exact: true }).waitFor();
+  const stopRecovered = await page.evaluate(async id => (await (await fetch(`/api/conversations/${id}`)).json()).runs || [], stopChat.id);
+  assert.equal(stopRecovered.length, 1); assert.equal(stopRecovered[0].id, stopRun);
+  assert.equal(stopRecovered[0].status, 'stopped', 'An accepted Stop must survive the crash and never turn into Continue.');
   console.log(JSON.stringify({ passed: true, realElectron: true, actualModel: model, realToolEvidence: evidence, elapsedMs: Date.now() - started,
-    oldProcessExited: true, statusAfterRestart: recovered[0].status, automaticReplay: false }));
+    oldProcessExited: true, statusAfterRestart: recovered[0].status, acceptedStopAfterRestart: stopRecovered[0].status, automaticReplay: false }));
 } finally { if (app) await app.close().catch(() => {}); temp.cleanup(); }

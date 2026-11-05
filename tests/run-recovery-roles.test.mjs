@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, insertRun, listMessages, saveContract, setSetting } from '../lib/db.ts';
+import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, insertRun, listMessages, saveContract, setSetting } from '../lib/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { runChat } from '../lib/llm.ts';
-import { recoveryPacket } from '../lib/runRecovery.ts';
+import { recoveryInstruction, recoveryPacket } from '../lib/runRecovery.ts';
 import { PROGRESS_CORRECTION } from '../lib/runProgress.ts';
 import { bindRunToTask, recordTaskContract, taskContext } from '../lib/taskCoordinator.ts';
 import { executeTool } from '../lib/tools.ts';
@@ -76,6 +76,8 @@ test('durable Continue packet stays bounded, follows explicit ancestry and recal
   const packet = recoveryPacket(f.conversation.id, current.run.id), before = JSON.stringify(packet);
   assert.equal(packet.source.previousRunId, f.first.run.id);
   assert.equal(packet.source.originalRequestMessageId, f.original.id);
+  assert.deepEqual(packet.originalRequest, { text: null, complete: false, hasAttachments: false });
+  assert.match(recoveryInstruction(f.conversation.id, current.run.id), /Before modifying files or claiming completion, retrieve the entire original request/);
   assert.equal(packet.previous.latestVerification.recordedPassed, false);
   assert.equal(packet.previous.latestVerification.failedChecks[0].detail, 'Missing requested data');
   assert.ok(before.length < 3200, `Recovery packet was ${before.length} characters`);
@@ -102,6 +104,19 @@ test('durable Continue packet stays bounded, follows explicit ancestry and recal
   assert.equal(inaccessible.result.matches, 0);
   setSetting(`google.sources.${f.conversation.id}`, JSON.stringify([{ accountId: 'missing', service: 'gmail' }]));
   assert.throws(() => recoveryPacket(f.conversation.id, current.run.id), /Google|access|account/i);
+});
+
+test('Continue recalls document attachments and does not pretend recalled images were inspected', async () => {
+  const f = fixture();
+  addAttachment(f.original.id, { name: 'requirements.txt', mime: 'text/plain', kind: 'document', text: 'Do not overwrite the original.', data: '' });
+  addAttachment(f.original.id, { name: 'design.png', mime: 'image/png', kind: 'image', text: '', data: 'data:image/png;base64,AA==' });
+  const current = resume(f), packet = recoveryPacket(f.conversation.id, current.run.id);
+  assert.deepEqual(packet.originalRequest, { text: f.original.content, complete: false, hasAttachments: true });
+  const instruction = recoveryInstruction(f.conversation.id, current.run.id);
+  assert.match(instruction, /Images are only referenced in recalled history/);
+  const recalled = await recallAll(packet.recall.originalRequest, { conversationId: f.conversation.id, runId: current.run.id, workspace: f.root });
+  assert.match(recalled, /Do not overwrite the original/);
+  assert.match(recalled, /\[attachment design.png\] \[image\]/);
 });
 
 test('resumed coding coordinator receives role-safe recovery and progress correction, dispatches repair and independently verifies current output', async () => {

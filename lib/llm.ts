@@ -675,9 +675,11 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         break;
       }
       if (turn.finishReason === "length") {
-        if (canRecoverOutput({ ...recoveryEpisode.at(progress.revision()), round, maxRounds })) {
-          recoveryEpisode.used("output", progress.revision(), round);
-          recordOutputRecovery(cfg, ctx, stored.id, counters, budget, outputCutoff(content, cutOff), round);
+        const cutoff = outputCutoff(content, cutOff), episode = recoveryEpisode.at(progress.revision());
+        if (canRecoverOutput({ ...episode, currentKind: cutoff.kind, round, maxRounds })) {
+          const strict = episode.outputRecoveries === 1 && episode.lastRecoveryRound === round - 1;
+          recoveryEpisode.used("output", progress.revision(), round, cutoff.kind);
+          recordOutputRecovery(cfg, ctx, stored.id, counters, budget, cutoff, round, strict);
           continue;
         }
         const episodeCount = recoveryEpisode.at(progress.revision()).outputRecoveries;
