@@ -35,7 +35,7 @@ export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: Ru
   updateMessage(round.storedId, round.content, round.reasoning, "", "rejected", replaced);
   ctx.emit({ type: "replace_reply", text: round.earlierProse, rejectedMessageId: round.storedId, reason: replaced });
   if (ctx.runId) endCodeProgress(ctx.runId, ctx.emit);
-  const detail = `${error.causeKind === "source_batch" ? "The requested read batch left too little context for useful source results." : error.causeKind === "tool_batch" ? "The model requested more than 32 actions in one response." : error.causeKind === "idle" ? "The model connection stopped producing output." : "The provider interrupted the response."} Its text and tool calls were discarded. Continuing once from the last completed action; earlier actions will not be replayed.`;
+  const detail = `${error.causeKind === "source_batch" ? "The requested read batch left too little context for useful source results." : error.causeKind === "tool_batch" ? "The model requested more than 32 actions in one response." : error.causeKind === "idle" ? "The model connection stopped producing output." : "The provider interrupted the response."} Its ${error.causeKind === "source_batch" ? "" : "incomplete "}text and tool calls were discarded. Continuing once from the last completed action; earlier actions will not be replayed.`;
   const id = `stream_recovery_${round.storedId}`;
   addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, botSnapshot: JSON.stringify(botIdentity(speaker.bot)), toolCalls: JSON.stringify([{ id, type: "function", function: { name: "recover_stream", arguments: "{}" } }]) });
   const instruction = error.causeKind === "source_batch"
