@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { addMessage, appendRuntimeNote, getAgentState, getRun, listMessages, nextRequestIndex, saveJevSkip } from "./db";
+import { addMessage, appendRuntimeNote, db, getAgentState, getRun, listMessages, nextRequestIndex, saveJevSkip } from "./db";
 import { codingReviewState, type CodingReviewState } from "./codingOrchestration";
 import { artifactManifest, hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerification";
 import { prepareVerificationPlan } from "./verification";
@@ -24,6 +24,7 @@ import { executionPolicy, executionRole, requiresArtifactVerification } from "./
 import { quiesceRunResources } from "./runResources";
 import { finalReviewEvidence } from "./finalReviewEvidence";
 import { operationsForRun } from "./toolOperations";
+import { taskContext, taskRequestAllowance } from "./taskCoordinator";
 import { type HandoffGuard, type LoopVerdict, type RecoveryCounters, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
 /**
@@ -45,6 +46,22 @@ export type FinalAnswerRound = { round: number; storedId: string; content: strin
   recordedOnly?: boolean };
 const codingReminders = new WeakMap<RunContext, Set<string>>();
 const verificationReminders = new WeakMap<RunContext, Map<string, { reason: string; checkedAt?: number }>>();
+const planReminders = new WeakSet<RunContext>();
+
+/** A conversation-wide plan may belong to another task. Only the newest
+ * recorded plan from this durable task can inform this task's completion. */
+export function unfinishedTaskPlan(conversationId: string, runId?: string): number {
+  const task = taskContext(runId);
+  if (!task) return 0;
+  const row = db().prepare(`SELECT a.task_id,m.content FROM messages m LEFT JOIN task_attempts a ON a.run_id=m.run_id
+    WHERE m.conversation_id=? AND m.role='tool' AND m.name='update_plan' AND m.state='done' ORDER BY m.rowid DESC LIMIT 1`)
+    .get(conversationId) as { task_id: string | null; content: string } | undefined;
+  if (!row || row.task_id !== task.taskId) return 0;
+  try {
+    const steps: unknown = JSON.parse(row.content).steps;
+    return Array.isArray(steps) ? steps.filter(step => step && typeof step === "object" && (step.status === "pending" || step.status === "in_progress")).length : 0;
+  } catch { return 0; }
+}
 
 
 /** A failed result never proves success. These hashes only prevent retrying unchanged inputs automatically. */
@@ -189,6 +206,21 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     verdict.status = "needs_review";
     verdict.finalReason = `The transfer to ${speaker.bot.name} was approved, but the recipient did not continue the task and repeated an outdated transfer acknowledgement. The task is unfinished; no further transfer approval is pending.`;
     ctx.emit({ type: "error", message: verdict.finalReason });
+    return "break";
+  }
+  const unfinished = unfinishedTaskPlan(ctx.conversationId, ctx.runId);
+  if (unfinished) {
+    if (round.recordedOnly) { verdict.status = "needs_review"; return "break"; }
+    const reason = `The task's recorded plan still has ${unfinished} unfinished ${unfinished === 1 ? "step" : "steps"}. A final answer alone does not establish that the work is complete.`;
+    const remaining = taskRequestAllowance(ctx.runId)?.usableRequests ?? Infinity;
+    if (!round.recordedOnly && !verdict.stagnating && !planReminders.has(ctx) && round.round + 1 < ctx.maxRounds && !ctx.summaryTimeReached() && remaining > 1) {
+      planReminders.add(ctx);
+      appendRuntimeNote(storedId, `UNFINISHED TASK PLAN: ${reason} Continue the original task if the remaining work is feasible. Update the plan only to reflect work actually completed. If a prerequisite or budget blocks the work, give the user the precise blocker and unfinished steps; do not claim completion.`);
+      ctx.emit({ type: "stage", id: `plan_recovery_${storedId}`, label: "Continuing unfinished work", icon: "list", state: "warning", detail: reason });
+      return "continue";
+    }
+    verdict.status = "needs_review"; verdict.closingStatus = "needs_review"; verdict.finalReason = reason;
+    ctx.emit({ type: "error", message: reason });
     return "break";
   }
   // An unconstrained/research summary has no positive recorded completion

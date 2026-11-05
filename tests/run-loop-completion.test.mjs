@@ -10,7 +10,7 @@ import { beginRun } from "../lib/runs.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
-import { evaluateFinalAnswer, runResumeVerification } from "../lib/runLoopCompletion.ts";
+import { evaluateFinalAnswer, runResumeVerification, unfinishedTaskPlan } from "../lib/runLoopCompletion.ts";
 import { executeTool } from "../lib/tools.ts";
 import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
 import { recordRunArtifacts } from "../lib/artifactRegistry.ts";
@@ -69,6 +69,34 @@ test("a plain answer without a contract or artifacts ends the run; an empty answ
   assert.equal(await evaluateFinalAnswer(deps, round("Here is the answer.")), "break");
   assert.equal(rows().length, 0); assert.equal(calls.retract, 0); assert.deepEqual(events, []);
   await assert.rejects(evaluateFinalAnswer(deps, round("   ")), /The model returned no answer\./);
+});
+
+test("a continued task with unfinished recorded plan gets one opportunity to continue and never reports false completion", async () => {
+  const s = setup(), steps = [{ step: "Inspect records", status: "completed" }, { step: "Write all CSV rows", status: "in_progress" }, { step: "Verify counts", status: "pending" }];
+  addMessage(s.conversation.id, "tool", JSON.stringify({ steps }), { runId: s.ctx.runId, name: "update_plan", state: "done" });
+  finishRun(s.ctx.runId, "needs_review", "Unfinished"); s.entry.dispose();
+  const resumed = beginRun(s.conversation.id, s.temp.path, "test", "test-model", undefined, { resume: true });
+  cleanups.push(() => { finishRun(resumed.run.id, "stopped"); resumed.dispose(); });
+  s.ctx.runId = resumed.run.id;
+  const candidate = addMessage(s.conversation.id, "assistant", "I cannot finish the audit; most rows remain missing.", { runId: resumed.run.id });
+  assert.equal(unfinishedTaskPlan(s.conversation.id, resumed.run.id), 2);
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round(candidate.content, { storedId: candidate.id })), "continue");
+  assert.equal(s.verdict.status, "completed", "The run is still active; the candidate is not a terminal completion");
+  assert.match(s.rows().find(row => row.id === candidate.id).runtime_note, /UNFINISHED TASK PLAN/);
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round(candidate.content, { storedId: candidate.id })), "break");
+  assert.equal(s.verdict.status, "needs_review"); assert.match(s.verdict.finalReason, /2 unfinished steps/);
+});
+
+test("a new task never inherits another task's unfinished plan", async () => {
+  const s = setup();
+  addMessage(s.conversation.id, "tool", JSON.stringify({ steps: [{ step: "Old work", status: "in_progress" }] }), { runId: s.ctx.runId, name: "update_plan", state: "done" });
+  finishRun(s.ctx.runId, "needs_review", "Old task"); s.entry.dispose();
+  const next = beginRun(s.conversation.id, s.temp.path, "test", "test-model");
+  cleanups.push(() => { finishRun(next.run.id, "stopped"); next.dispose(); });
+  s.ctx.runId = next.run.id;
+  assert.equal(unfinishedTaskPlan(s.conversation.id, next.run.id), 0);
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("Here is the new answer.")), "break");
+  assert.equal(s.verdict.status, "completed");
 });
 
 test("a protected computer owner still owes an explicit final review without automatic executable verification", async () => {
