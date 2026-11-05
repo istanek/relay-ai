@@ -10,8 +10,8 @@ fix: an actual packaged launch reported `next-server (v16.4.5)` instead of
 Windows; Next runs in Electron's process and changes its name on macOS.
 
 `scripts/ui-packaged.mjs` checks the process and menu against the bundle product
-name, also after requests. Its disposable Mac test uses a test keychain and opens
-the quiet Team panel explicitly; those flags do not enter the installed app.
+name, also after requests. Its disposable Mac test uses a test keychain and
+verifies RC1's automatically opened Team panel; those flags do not enter the installed app.
 The new Mac release retains RC1 features and version, with its extra platform
 commit recorded separately from the immutable Windows tag. Independent Spectre
 supervision remains on its own development branch and is not included here.
