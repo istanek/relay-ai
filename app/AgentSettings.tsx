@@ -6,6 +6,7 @@ import ContextSelect from "./ContextSelect";
 import AgentProfile from "./AgentProfile";
 import IntegrationsSettings from "./IntegrationsSettings";
 import AccountsSettings from "./AccountsSettings";
+import RemoteControlSettings from "./RemoteControlSettings";
 import ObsidianSettings from "./ObsidianSettings";
 import SpeechSettings from "./SpeechSettings";
 import DevelopmentSettings from "./DevelopmentSettings";
@@ -83,7 +84,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
   }, [section]);
   const [expandedConnection, setExpandedConnection] = useState<string | null>(null);
   const ui = useUiPreferences();
-  const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["speech", "Voice"], ["services", "Jev, X & search"], ["agent", "Agent"], ["transfer", "Bots & tasks transfer"], ["identity", "Identity & memory"], ["mcp", "Accounts and MCP"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"], ["diagnostics", "Diagnostics"], ["about", "About"]];
+  const sections = [["connections", "Connections"], ["local", "Local models"], ["images", "Image generator"], ["speech", "Voice"], ["services", "Jev, X & search"], ["agent", "Agent"], ["transfer", "Bots & tasks transfer"], ["identity", "Identity & memory"], ["mcp", "Accounts and MCP"], ["remote", "Remote control"], ["skills", "Skills"], ["obsidian", "Obsidian"], ["appearance", "Appearance"], ["diagnostics", "Diagnostics"], ["about", "About"]];
   const [error, setError] = useState("");
   const [revision, setRevision] = useState("");
   const [credentialRevision, setCredentialRevision] = useState("");
@@ -134,15 +135,17 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
   useEffect(() => { if (localConnection) mergeLocal(localConnection); }, [localConnection, mergeLocal]);
   const windowSaved = (saved: WindowSaved) => { mergeLocal(saved.connection); setWindowRevision(value => value + 1); };
   const edited = useMemo(() => Boolean(settings && connections && savedDraft && JSON.stringify({ settings, connections }) !== JSON.stringify(savedDraft)), [settings, connections, savedDraft]);
-  const dirty = edited || applyTaskLimitToExisting || Boolean(typeSafeKey || removeTypeSafeKey) || hasRemoteConnectionForm(remoteForm);
+  const [remoteDirty, setRemoteDirty] = useState(false);
+  const remoteSave = useRef<(() => Promise<boolean>) | null>(null);
+  const dirty = remoteDirty || edited || applyTaskLimitToExisting || Boolean(typeSafeKey || removeTypeSafeKey) || hasRemoteConnectionForm(remoteForm);
   /**
    * Unsaved edits are not thrown away by closing: Escape, ×, Done and a chat clicked in the sidebar (the page asks
    * through leaveAsked) all show Save / Discard / Keep editing instead. An API key typed here used to vanish that
    * way, and the earlier fix covered switching sections only (audit 2026-10-21).
    */
   const [leaving, setLeaving] = useState(false);
-  const unsaved = useMemo(() => unsavedSections(savedDraft, { settings, connections }, { typeSafeKey: Boolean(typeSafeKey || removeTypeSafeKey), remoteForm: hasRemoteConnectionForm(remoteForm) }),
-    [savedDraft, settings, connections, typeSafeKey, removeTypeSafeKey, remoteForm]);
+  const unsaved = useMemo(() => new Set([...unsavedSections(savedDraft, { settings, connections }, { typeSafeKey: Boolean(typeSafeKey || removeTypeSafeKey), remoteForm: hasRemoteConnectionForm(remoteForm) }), ...(remoteDirty ? ["remote"] : [])]),
+    [savedDraft, settings, connections, typeSafeKey, removeTypeSafeKey, remoteForm, remoteDirty]);
   const requestClose = () => { if (dirty) setLeaving(true); else onClose(); };
   const leaveAskedAtOpen = useRef(leaveAsked);
   useEffect(() => { if (leaveAsked !== leaveAskedAtOpen.current) setLeaving(true); }, [leaveAsked]);
@@ -293,6 +296,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
         {tab === "diagnostics" && <DiagnosticsSettings />}
         {tab === "about" && <AboutSettings />}
         {tab === "mcp" && <><AccountsSettings /><h3>MCP servers</h3><IntegrationsSettings section="mcp" /></>}
+        <div hidden={tab !== "remote"}><RemoteControlSettings onDirtyChange={setRemoteDirty} saveRef={remoteSave} /></div>
         {tab === "skills" && <IntegrationsSettings key={tab} section="skills" />}
         {tab === "obsidian" && <ObsidianSettings />}
         {tab === "images" && <div className="sp-agent-fields">
@@ -449,7 +453,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
       {/* The card's second row: however short the window, the section list and the content scroll above it. */}
       <footer>{leaving && dirty ? <div className="sp-settings-leave" ref={leaveBar} role="group" aria-label="Unsaved changes">
         <span role="alert">Unsaved changes in {sections.filter(([id]) => unsaved.has(id)).map(([, label]) => label).join(", ") || "Settings"}. Save them before leaving?</span>
-        <div className="sp-footer-actions"><button type="button" className="is-primary" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button>
+        <div className="sp-footer-actions"><button type="button" className="is-primary" onClick={() => { if (remoteDirty) { setTab("remote"); void remoteSave.current?.(); } else void save(); }} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : remoteDirty ? "Save remote settings" : "Save settings"}</button>
           <button type="button" disabled={saving} onClick={onClose}>Discard changes</button>
           <button type="button" disabled={saving} onClick={() => setLeaving(false)}>Keep editing</button></div>
       </div> : tab === "local" ? <>
@@ -457,7 +461,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
         <span>{dirty ? "Other sections have unsaved changes." : "Model changes apply immediately."}</span>
         <div className="sp-footer-actions">{dirty && <button type="button" className="is-primary" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button>}
           <button type="button" className={dirty ? undefined : "is-primary"} onClick={requestClose}>Done</button></div>
-      </> : ["identity", "appearance", "mcp", "skills", "obsidian", "speech", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "speech" ? "Listening and speaking both run on this machine. Nothing is sent anywhere." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}{dirty && " Other sections have unsaved changes."}</span><button type="button" onClick={requestClose}>Done</button></> : <><span>{keyProtection === "os" ? "Keys are stored encrypted in this profile. Portable export uses a separate password." : "Keys are stored in the app's local configuration."}</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
+      </> : ["identity", "appearance", "mcp", "remote", "skills", "obsidian", "speech", "transfer", "diagnostics", "about"].includes(tab) ? <><span>{tab === "about" ? "" : tab === "diagnostics" ? "Read-only. Copy the report when asking for help." : tab === "appearance" ? "Appearance is saved automatically." : tab === "speech" ? "Listening and speaking both run on this machine. Nothing is sent anywhere." : tab === "transfer" ? "Review compatibility before importing." : "Each section has its own Save control."}{dirty && " Other sections have unsaved changes."}</span><button type="button" onClick={requestClose}>Done</button></> : <><span>{keyProtection === "os" ? "Keys are stored encrypted in this profile. Portable export uses a separate password." : "Keys are stored in the app's local configuration."}</span><button type="button" onClick={() => void save()} disabled={!settings || !connections || saving || Boolean(testing)}>{saving ? "Saving…" : "Save settings"}</button></>}</footer>
     </div>
   </section>;
 }

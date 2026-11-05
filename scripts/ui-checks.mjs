@@ -37,7 +37,7 @@ export const SUITE = [
 ];
 export const BY_NAME = [
   "bot-icon", "chat-search", "chrome-tab", "coding-browser", "coding-orchestration", "connection-advanced", "file-changes", "fixer", "jev-usage",
-  "local-startup-preference", "portable-lifecycle", "routing-confirmation", "splash", "startup-perf", "tailscale", "workspace-recovery",
+  "local-startup-preference", "portable-lifecycle", "remote-control", "routing-confirmation", "splash", "startup-perf", "tailscale", "workspace-recovery",
 ];
 export const ELSEWHERE = {
   "local-inference": "actual loaded local model, two real chats and queued Stop against an explicit frozen stage; no provider fixtures",

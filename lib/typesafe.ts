@@ -1,3 +1,4 @@
+import { remoteModelPolicy } from "./remoteModelPolicy";
 import { createHash } from "node:crypto";
 import { REVIEW_THRESHOLDS, decideAnswer, noulDecision, openQuestions, reviewCriterionLabel } from "./reviewPresentation";
 import { EVIDENCE_GAPS, blockingGaps, evidenceCoverage, reviewGaps } from "./reviewCoverage";
@@ -147,6 +148,7 @@ export function reviewLanguage(text: string): "cs" | "en" | "other" {
  * caller treats silence as no opinion.
  */
 async function askTypeSafe(request: unknown, options: { model: string; purpose: string; rejectedEvent: string; timeoutMs: number; attempts: number; signal?: AbortSignal; runId?: string; conversationId?: string; redactText: (text: string) => string; spendRound?: boolean }) {
+  if (remoteModelPolicy()) throw new Error("Jev helpers are disabled for remote model profiles.");
   const key = process.env.TYPESAFE_API_KEY?.trim();
   if (!key) throw new Error("TypeSafe API key is not configured.");
   const base = (process.env.TYPESAFE_BASE_URL || "https://api.typesafe.ai/v1").replace(/\/$/, "");

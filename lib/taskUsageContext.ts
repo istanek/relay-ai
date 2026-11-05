@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { reserveTaskRound, settleTaskUsage, taskContext, type TaskUsage } from "./taskCoordinator";
 import { reserveRoutingModelRequest, settleRoutingModelRequest } from "./routingModelUsage";
 import { acquireInference, admittedResponse } from "./inferenceAdmission";
+import { assertRemoteModelRequest, remoteModelPolicy } from "./remoteModelPolicy";
 
 type UsageContext = { runId: string; purpose?: string; allowCompleted?: boolean; reserveClosing?: boolean };
 type UsageRuntime = { context: AsyncLocalStorage<UsageContext>; responses: WeakMap<Response, string>; routingResponses?: WeakMap<Response, string> };
@@ -28,6 +29,8 @@ export function taskUsageRunId() { return usageContext.getStore()?.runId; }
  * No prompt, credentials or response body are copied into this ledger. */
 export async function taskModelFetch(request: Pick<TaskUsage, "purpose" | "endpoint" | "model">, input: string | URL, init: RequestInit, onDispatch?: () => void): Promise<Response> {
   init.signal?.throwIfAborted();
+  assertRemoteModelRequest(request.endpoint, request.model, input);
+  if (remoteModelPolicy()) init = { ...init, redirect: "error" };
   const release = await acquireInference(input, request.endpoint, init.signal);
   const current = usageContext.getStore();
   let requestId: string | undefined, routingId: string | undefined;

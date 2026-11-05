@@ -52,6 +52,7 @@ export const API_POLICIES: Record<string, Policy> = {
   "/api/capabilities": READ, "/api/chat": READ_POST, "/api/chat/queue": READ_POST, "/api/chat/cancel": JSON_POST,
   "/api/conversations": READ_POST, "/api/development-runtime": READ, "/api/diagnostics": READ,
   "/api/integrations": READ_POST,
+  "/api/remote-control": READ_POST,
   "/api/local-models": { methods: ["GET", "HEAD", "POST", "DELETE"], body: "json" },
   "/api/local-models/window": READ_POST, "/api/local-models/speed": READ,
   "/api/model-choice": JSON_POST, "/api/model-library": READ_POST,

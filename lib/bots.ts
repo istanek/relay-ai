@@ -5,6 +5,7 @@ import { validBotImage } from "./botImage";
 import { ALL_TOOL_NAMES } from "./toolMetadata";
 import { log } from "./log";
 import bundled from "./defaultBots";
+import { remoteBotModel } from "./remoteModelPolicy";
 import { FIXER_BOT, validateComputerAccess } from "./fixerBot";
 import { parseComputerAccess } from "./computerAccessPolicy";
 import { isPortableFixer, portableBot } from "./portableFixer";
@@ -73,7 +74,7 @@ function addBrowserTool(profiles: BotProfile[], stored: boolean): BotProfile[] {
 export function getBot(id = isPortableFixer() ? FIXER_BOT.id : DEFAULT_BOT.id): BotProfile {
   const bot = bots().find(item => item.id === id);
   if (!bot) throw new Error("This bot no longer exists. Choose another bot.");
-  return bot;
+  return remoteBotModel(bot);
 }
 export function saveBot(input: Record<string, unknown>) {
   if (isPortableFixer()) throw new Error("Change portable access through Connection & access.");
