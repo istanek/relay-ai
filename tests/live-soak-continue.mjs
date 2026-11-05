@@ -18,7 +18,7 @@ assert.ok(slots.every(slot => !slot.is_processing), 'The local model must be idl
 const model = (await (await fetch('http://127.0.0.1:8080/v1/models')).json()).data[0].id;
 copyFileSync(snapshot, databasePath);
 const db = new DatabaseSync(databasePath), previous = db.prepare('SELECT id,conversation_id,status FROM runs ORDER BY started DESC LIMIT 1').get();
-assert.equal(previous?.status, 'budget_exhausted');
+assert.ok(['budget_exhausted', 'failed', 'needs_review'].includes(previous?.status), `Expected an unfinished captured run, got ${previous?.status}`);
 // Only the copied transcript is relocated; the original captured database stays untouched.
 db.prepare('UPDATE runs SET workspace=? WHERE conversation_id=?').run(workspace, previous.conversation_id); db.close();
 mkdirSync(join(workspace, 'records'), { recursive: true });

@@ -318,7 +318,8 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
     for (const fragment of delta.tool_calls ?? []) {
       markToken(telemetry, "tool");
       const index = fragment.index ?? 0;
-      if (!Number.isInteger(index) || index < 0 || index >= 32) throw new Error("Model requested too many tool calls in one round (maximum 32).");
+      if (!Number.isInteger(index) || index < 0) throw new Error("Invalid model tool call index.");
+      if (index >= 32) throw new InterruptedModelStreamError(result, "tool_batch");
       const call = partials.get(index) ?? { id: fragment.id ?? `call_${index}`, type: "function", function: { name: "", arguments: "" } };
       if (fragment.id) call.id = fragment.id;
       if (fragment.function?.name) call.function.name = fragment.function.name;

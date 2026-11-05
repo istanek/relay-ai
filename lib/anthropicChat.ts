@@ -111,7 +111,7 @@ async function streamMessages(messages: Message[], cfg: TurnConfig, options: Str
       if (!started || !Number.isInteger(event.index) || event.index < 0 || event.index >= 128 || blocks.has(event.index)) throw new Error("Invalid Anthropic content block index.");
       const partial: PartialBlock = { type: block?.type, json: "", input: block?.input ?? {}, closed: false };
       if (block?.type === "tool_use") {
-        if (++toolCount > 32) throw new Error("Model requested too many tool calls in one round (maximum 32).");
+        if (++toolCount > 32) throw new InterruptedModelStreamError(result, "tool_batch");
         if (!block.id || !block.name) throw new Error("Anthropic tool call has no ID or name.");
         partial.call = { id: block.id, type: "function", function: { name: block.name, arguments: "" } };
       } else if (block?.type !== "text") {

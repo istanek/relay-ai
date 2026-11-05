@@ -62,7 +62,7 @@ async function streamNative(messages: Message[], cfg: TurnConfig, options: Strea
     if (typeof data.message?.thinking === "string") { if (data.message.thinking) markToken(telemetry, "reasoning"); result.reasoning += data.message.thinking; result.generatedChars += data.message.thinking.length; options.onThinking(data.message.thinking); }
     for (const call of data.message?.tool_calls ?? []) {
       markToken(telemetry, "tool");
-      if (result.toolCalls.length >= 32) throw new Error("Too many tool calls (maximum 32).");
+      if (result.toolCalls.length >= 32) throw new InterruptedModelStreamError(result, "tool_batch");
       const args = JSON.stringify(call.function?.arguments ?? {});
       if (args.length > 3 * 1024 * 1024) throw new Error("Tool arguments exceed the 3 MiB limit.");
       result.toolCalls.push({ id: call.id || `call_${randomUUID()}`, type: "function", function: { name: String(call.function?.name ?? ""), arguments: args } } as ToolCall);

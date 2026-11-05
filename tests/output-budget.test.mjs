@@ -80,6 +80,34 @@ test("a second consecutive truncated tool call gets one distinct small-action re
   assert.equal(listMessages(conversation.id).filter(row => row.name === "recover_output").length, 2);
 });
 
+test("an oversized tool batch executes nothing and recovers once with smaller complete actions", async () => {
+  let turn = 0;
+  const { root, provider } = await setup((body, response) => {
+    turn++;
+    if (turn === 1) return reply(response, { calls: Array.from({ length: 33 }, (_, i) => ({ name: "write_file", args: { path: `unsafe-${i}.txt`, content: "must not execute", expected_hash: "" } })) });
+    if (turn === 2) {
+      assert.ok(body.messages.some(message => message.role === "tool" && message.name === "recover_stream" && /at most 16 complete tool calls/.test(message.content)));
+      for (let i = 0; i < 33; i++) assert.equal(existsSync(join(root, `unsafe-${i}.txt`)), false);
+      return reply(response, { calls: [{ name: "write_file", args: { path: "safe.txt", content: "complete", expected_hash: "" } }] });
+    }
+    reply(response, { content: "Created safe.txt." });
+  });
+  const conversation = createConversation("Tool batch recovery"); addMessage(conversation.id, "user", "Create safe.txt.");
+  const result = await runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root });
+  assert.equal(result.status, "completed", result.reason); assert.equal(provider.requests.length, 3);
+  assert.equal(readFileSync(join(root, "safe.txt"), "utf8"), "complete");
+  assert.equal(listMessages(conversation.id).filter(row => row.name === "recover_stream").length, 1);
+  assert.equal(listMessages(conversation.id).filter(row => row.name === "write_file").length, 1);
+});
+
+test("repeated oversized tool batches are bounded without executing any of the requests", async () => {
+  const { root, provider } = await setup((_body, response) => reply(response, { calls: Array.from({ length: 33 }, (_, i) => ({ name: "write_file", args: { path: `unsafe-${i}.txt`, content: "must not execute", expected_hash: "" } })) }));
+  const conversation = createConversation("Repeated large batches"); addMessage(conversation.id, "user", "Create a file.");
+  await assert.rejects(runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root }), /more than 32 tool calls/);
+  assert.equal(provider.requests.length, 2);
+  for (let i = 0; i < 33; i++) assert.equal(existsSync(join(root, `unsafe-${i}.txt`)), false);
+});
+
 for (const reasoningOnly of [false, true]) test(`output exhaustion with ${reasoningOnly ? "only reasoning" : "partial prose"} preserves progress and reports the actual per-response limit`, async () => {
   const { root, provider } = await setup((_body, response) => reply(response, { ...(reasoningOnly ? { thinking: "Working through the code." } : { content: "Partial code explanation." }), finish: "length" }));
   const conversation = createConversation("Cutoff"); addMessage(conversation.id, "user", "Write code");
