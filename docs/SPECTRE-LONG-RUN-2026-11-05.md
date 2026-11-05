@@ -395,8 +395,45 @@ with one attempt. Across 53 samples the task probe took 4–71 ms with no errors
 or unavailable-observer samples. Main RSS was 199–281 MiB, renderer 129–235 MiB.
 CSV SHA-256: `12c3abb50660aa5a5cc2b207c6a7efefa08d5ef1f7a0f2603ec4fff287dbf375`.
 
-A same-request 4,000-input repeat on this build started at 10:10 UTC with a
-two-hour maximum (`mw3dxrzgn1y6z8`). Its updated test driver additionally reloads
-the actual chat after 45 minutes and checks the composer after termination;
-runtime app inputs are unchanged. Completion remains pending. Do not treat
-the 240-input pass as a passed hour-long task or as multiple-agent validation.
+A same-request 4,000-input repeat on this build (`mw3dxrzgn1y6z8`) **failed after
+5m03s**, with 15 distinct source records read and one CSV row saved. Qwen returned
+7,846 output tokens, including 7,845 reasoning tokens, with `finish_reason=stop`
+and no answer or tool call. The loop immediately raised "The model returned no
+answer." No compaction had occurred: this failure is separate from the earlier
+read-progress loss. The initial oversized tool batch had recovered, and the
+completed source reads had renewed the existing recovery allowance.
+
+The driver archived the actual database before its final UI assertion, which
+also failed because it checked the visible SSR composer before client hydration.
+That assertion is not evidence of a locked conversation. It now waits for the
+actual enabled composer before checking final usability. The same driver also
+checks a late reload after 45 minutes. Evidence for this failed run remains in
+`source-proof-4000-read-progress-live.jsonl` and its SQLite/CSV/app/observer files.
+
+### Empty normal-stop responses
+
+The next correction treats a response with normal `stop`, no answer text and no
+tool calls as an unusable completion. It uses the existing stream-recovery
+allowance: one retry per actual progress episode, preserving completed actions,
+task scope and the shared request budget. A reasoning-only empty response lowers
+reasoning for this run using the existing output-recovery function. Persisted
+generation settings remain unchanged. Repeated emptiness without progress ends
+with an accurate error; filtering, Stop, closing and output cutoffs retain their
+own semantics. This adds no new autonomous task restart or retry controller.
+
+Four new controlled-provider regressions exercise preserved writes, allowance
+renewal only after intervening tool progress, consecutive empty responses,
+filtering and cancellation during recovery. All 91 focused tests and both type
+checks and changed-file lint pass. The complete suite passes 3,228 tests with
+zero failures and seven skips (3,235 total; 334.6 seconds).
+
+Production build `YvS1NpBNKCDTye3vBz2iw` in the isolated empty-response stage
+matches all 536 compared runtime inputs. A real 12-input task
+(`mw3egzki4umoci`) passed in 32 seconds: all CSV values independently correct,
+active-chat reload with one attempt and a usable final composer after actual
+hydration. It does not claim to have naturally triggered the empty-response
+case. Evidence: `source-proof-12-empty-response-live.jsonl` and its archives.
+A same-request 4,000-input task (`mw3ej5wtbtz2bl`) started at 10:27 UTC with a
+two-hour maximum, independent file/GPU sampling and late/final UI checks. Its
+result is pending. The short passes are not hour-long or simultaneous
+multi-agent validation.

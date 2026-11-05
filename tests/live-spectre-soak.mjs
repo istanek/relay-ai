@@ -45,7 +45,7 @@ Object.assign(env, { NODE_ENV: 'production', SPARK_BUILD_DIR: build, SPARK_CHAT_
   AGENT_MAX_RUN_SECONDS: '7200', SPARK_TASK_MAX_ROUNDS: '1000', OLLAMA_LAN_DISCOVERY: 'false', AGENT_AUTO_LEARN: 'false',
   SPARK_MCP_HIDDEN: '*', SPARK_MCP_SERVERS: '', TYPESAFE_ENABLED: 'false', LLM_ENDPOINTS: 'localtest',
   LLM_LOCALTEST_URL: 'http://127.0.0.1:8080/v1', LLM_LOCALTEST_TYPE: 'openai', LLM_MODEL: model });
-let app, monitorDb, runId, conversationId, terminal, started = Date.now(), consecutiveErrors = 0, uiReopened = false;
+let app, monitorDb, runId, conversationId, terminal, started = Date.now(), consecutiveErrors = 0, uiReopened = false, lateUiReopened = false;
 try {
   sample({ event: 'starting', model, durationMs, workloadFiles, sourceProof, listingProof });
   app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(profile), env });
@@ -91,6 +91,17 @@ try {
         uiReopened = true;
         sample({ event: 'desktop_run_reopened', runId: run.id, elapsedMs: Date.now() - reopening, attempts: before, stopVisible: true });
       }
+      if (run?.status === 'running' && uiReopened && !lateUiReopened && Date.now() - started >= 45 * 60000) {
+        const before = monitorDb.prepare('SELECT count(*) AS count FROM runs WHERE conversation_id=?').get(conversationId).count;
+        const reopening = Date.now(); await page.reload();
+        await page.locator(`.sp-rail-row[data-conversation-id="${conversationId}"] .sp-rail-item`).click();
+        await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor();
+        const current = monitorDb.prepare('SELECT status FROM runs WHERE id=?').get(run.id).status;
+        await page.getByRole('button', { name: 'Stop agent', exact: true }).waitFor({ state: current === 'running' ? 'visible' : 'hidden' });
+        assert.equal(monitorDb.prepare('SELECT count(*) AS count FROM runs WHERE conversation_id=?').get(conversationId).count, before);
+        lateUiReopened = true;
+        sample({ event: 'desktop_late_run_reopened', runId: run.id, elapsedMs: Date.now() - reopening, attempts: before, status: current });
+      }
       const probeStarted = Date.now();
       const detail = run ? await page.evaluate(async id => {
         const response = await fetch(`/api/runs/${id}/task?after=2147483647`, { signal: AbortSignal.timeout(10000) });
@@ -101,8 +112,10 @@ try {
       const state = { run, independent: detail?.independent };
       runId = state.run?.id || runId; consecutiveErrors = 0;
       const resource = await app.evaluate(async ({ app }) => ({ pid: process.pid, memory: await process.getProcessMemoryInfo(), metrics: app.getAppMetrics().map(item => ({ pid: item.pid, type: item.type, cpu: item.cpu.percentCPUUsage, workingSetSize: item.memory.workingSetSize })) }));
+      const outputPath = join(workspace, 'audit.csv'), outputExists = existsSync(outputPath);
+      const outputRows = outputExists ? Math.max(0, readFileSync(outputPath, 'utf8').trim().split(/\r?\n/).filter(Boolean).length - 1) : 0;
       sample({ event: 'sample', elapsedMs: Date.now() - started, runId, status: state.run?.status || 'starting', independent: state.independent, probeMs,
-        resources: resource, outputExists: existsSync(join(workspace, 'audit.csv')),
+        resources: resource, outputExists, outputRows,
         steps: runId ? monitorDb.prepare("SELECT name,state,count(*) AS count FROM messages WHERE run_id=? AND role='tool' GROUP BY name,state").all(runId) : [] });
       if (state.run && state.run.status !== 'running') { terminal = state.run.status; break; }
     } catch (error) { sample({ event: 'sample_error', elapsedMs: Date.now() - started, error: String(error), consecutiveErrors: ++consecutiveErrors }); }
@@ -123,8 +136,22 @@ try {
   if (csv) writeFileSync(`${output}.csv`, csv);
   sample({ event: 'finished', elapsedMs: Date.now() - started, runId, status: terminal || 'unsettled', csvLines: csv ? csv.split(/\r?\n/).filter(Boolean).length : 0,
     observedOneHour: Date.now() - started >= 3600000 });
+  if (terminal) {
+    await page.reload();
+    await page.locator(`.sp-rail-row[data-conversation-id="${conversationId}"] .sp-rail-item`).click();
+    const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+    await composer.waitFor();
+    // The visible SSR composer starts disabled while the client loads its
+    // connections. Observe real hydration before asserting final usability.
+    await page.waitForFunction(() => document.querySelector('[aria-label="Message"]')?.matches(':enabled'));
+    await page.getByRole('button', { name: 'Stop agent', exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await composer.isEnabled(), true);
+    assert.equal(await page.getByRole('button', { name: 'New chat', exact: true }).isEnabled(), true);
+    sample({ event: 'desktop_finished_usable', runId, status: terminal, composerEnabled: true, stopVisible: false });
+  }
   if (sourceProof) {
     assert.ok(uiReopened, 'The actual active chat must reopen with a visible Stop control and no duplicate run.');
+    if (Date.now() - started >= 3600000) assert.ok(lateUiReopened, 'An hour-long task must survive a late desktop reload, not just its initial reload.');
     assert.equal(terminal, 'completed', 'The source-proof task must actually complete.');
     const [header, ...rows] = csv.trim().split(/\r?\n/).map(row => row.split(','));
     assert.deepEqual(header, ['service', 'region', 'latency', 'error_rate', 'classification']);

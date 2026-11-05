@@ -25,27 +25,33 @@ export function canRecoverStream(error: unknown, gate: { aborted: boolean; final
 }
 
 /** The interrupted response returned no executable call: reject its row, keep the earlier prose, record one recovery pair. */
-export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: RunContext, round: { storedId: string; content: string; reasoning: string; earlierProse: string }, speaker: Speaker, ledger: RunLedger, counters: RecoveryCounters): void {
+export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: RunContext, round: { storedId: string; content: string; reasoning: string; earlierProse: string }, speaker: Speaker, ledger: RunLedger, counters: RecoveryCounters, reasoningChange = ""): void {
   counters.streamRecoveries++;
   log("info", "run.guard", { runId: ctx.runId, guard: "stream-recovery", endpoint: speaker.endpoint.id, model: speaker.model });
   ledger.rounds++; ledger.promptTokens += error.result.promptTokens; ledger.completionTokens += error.result.completionTokens;
   // This request has not returned any executable calls. Earlier completed
   // tools remain in history; never replay them or salvage truncated JSON.
-  const replaced = error.causeKind === "source_batch" ? "Replaced: the requested read batch would not fit the context." : error.causeKind === "tool_batch" ? "Replaced: the model requested too many actions at once." : "Replaced: the provider interrupted this response.";
+  const empty = error.causeKind === "empty";
+  const replaced = empty ? "Replaced: the model ended without an answer or action." : error.causeKind === "source_batch" ? "Replaced: the requested read batch would not fit the context." : error.causeKind === "tool_batch" ? "Replaced: the model requested too many actions at once." : "Replaced: the provider interrupted this response.";
   updateMessage(round.storedId, round.content, round.reasoning, "", "rejected", replaced);
   ctx.emit({ type: "replace_reply", text: round.earlierProse, rejectedMessageId: round.storedId, reason: replaced });
   if (ctx.runId) endCodeProgress(ctx.runId, ctx.emit);
-  const detail = `${error.causeKind === "source_batch" ? "The requested read batch left too little context for useful source results." : error.causeKind === "tool_batch" ? "The model requested more than 32 actions in one response." : error.causeKind === "idle" ? "The model connection stopped producing output." : "The provider interrupted the response."} Its ${error.causeKind === "source_batch" ? "" : "incomplete "}text and tool calls were discarded. Continuing once from the last completed action; earlier actions will not be replayed.`;
+  const detail = empty
+    ? `The model ended without an answer or tool call. Continuing once from the last completed action${reasoningChange}; earlier actions will not be replayed.`
+    : `${error.causeKind === "source_batch" ? "The requested read batch left too little context for useful source results." : error.causeKind === "tool_batch" ? "The model requested more than 32 actions in one response." : error.causeKind === "idle" ? "The model connection stopped producing output." : "The provider interrupted the response."} Its ${error.causeKind === "source_batch" ? "" : "incomplete "}text and tool calls were discarded. Continuing once from the last completed action; earlier actions will not be replayed.`;
   const id = `stream_recovery_${round.storedId}`;
   addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, botSnapshot: JSON.stringify(botIdentity(speaker.bot)), toolCalls: JSON.stringify([{ id, type: "function", function: { name: "recover_stream", arguments: "{}" } }]) });
-  const instruction = error.causeKind === "source_batch"
+  const instruction = empty
+    ? "The previous response ended with no answer or action. Continue the original task from completed results, with brief reasoning and one small complete next action allowed by your role, or a final answer if the work is verified. Do not repeat completed actions, restart the task or expand its scope."
+    : error.causeKind === "source_batch"
     ? "The requested batch was too large for this context and none of its actions ran. Retry with just one read_file call in the next response. Use completed results from earlier responses; do not repeat completed actions."
     : error.causeKind === "tool_batch"
     ? "The response requested more than 32 tool calls and none of them ran. Continue from completed results only. Use at most 16 complete tool calls in a response; do not repeat already completed actions."
     : "Continue the original task. Use completed tool results already in history. Generate any unfinished tool call again in full; no action from the interrupted response was executed.";
-  addMessage(ctx.conversationId, "tool", JSON.stringify({ interrupted: true, incompleteCallsExecuted: false, instruction }), { runId: ctx.runId, botSnapshot: JSON.stringify(botIdentity(speaker.bot)), name: "recover_stream", toolCallId: id, detail });
-  ctx.emit({ type: "stage", id, label: "Recovering interrupted response", icon: "list", state: "active", detail });
-  ctx.emit({ type: "stage", id, label: "Recovering interrupted response", icon: "list", state: "done", detail });
+  addMessage(ctx.conversationId, "tool", JSON.stringify({ interrupted: !empty, ...(empty ? { empty: true } : {}), incompleteCallsExecuted: false, instruction }), { runId: ctx.runId, botSnapshot: JSON.stringify(botIdentity(speaker.bot)), name: "recover_stream", toolCallId: id, detail });
+  const label = empty ? "Recovering empty response" : "Recovering interrupted response";
+  ctx.emit({ type: "stage", id, label, icon: "list", state: "active", detail });
+  ctx.emit({ type: "stage", id, label, icon: "list", state: "done", detail });
 }
 
 /**

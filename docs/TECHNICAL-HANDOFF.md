@@ -46,10 +46,23 @@ match the checkout. Full suite: 3,224 passed, zero failed, seven skipped.
 The real repeated 240-input task **passed in 13m03s**, with all rows independently
 checked, no missing/duplicate data, 14 compactions and one attempt. It saved
 partial results before finishing collection and repaired its own omissions.
-A 4,000-input repeat began at 10:10 UTC on the same build with a two-hour maximum;
-that long-task result remains pending. Its test driver additionally checks a
-late desktop reload and the final composer. Do not conflate the short pass with
-completed hour-long validation or independent backend crash recovery.
+A 4,000-input repeat on the same build **failed after 5m03s**, before compaction:
+Qwen returned 7,845 reasoning tokens with a normal `stop` but no answer or tool
+call. The harness treated this as a terminal error. Its single saved CSV row is
+not a completion result. The test's final composer assertion also raced client
+hydration; the archived database preserves the underlying model failure.
+
+The next correction routes empty normal-stop responses through the existing
+bounded stream recovery, retaining completed actions and lowering reasoning for
+that run when the empty response contains reasoning. Filtering, cancellation,
+closing turns and output cutoffs keep their existing semantics. All 91 focused
+tests, both type checks and changed-file lint pass. Full suite: 3,228 passed,
+zero failed, seven skipped (3,235 total). Build `YvS1NpBNKCDTye3vBz2iw` matches
+536 runtime inputs. A real 12-input task passed in 32 seconds with independently
+correct output, active-chat reload and the final usable composer after hydration.
+A same-request 4,000-input task (`mw3ej5wtbtz2bl`) is running from 10:27 UTC,
+with a two-hour maximum. Do not conflate the short pass with completed hour-long
+validation, or ordinary task recovery with independent backend crash recovery.
 
 The latest native ARM64/macOS runs remain unverified because GitHub runners were
 blocked by account billing/spending approval. Focused checks of commit `22ce763`

@@ -550,6 +550,13 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           callbacks.telemetry = newTurnTelemetry();
           turn = await requestTurn();
         }
+        // Some reasoning models report a normal stop after reasoning alone.
+        // Treat that unusable response like other bounded request recoveries,
+        // before final-answer evaluation. A refusal/filter, cutoff or closing
+        // response retains its own semantics; earlier tools must never replay.
+        if (!final && turn.finishReason === "stop" && !turn.content.trim() && !turn.toolCalls.length) {
+          throw new InterruptedModelStreamError(turn, "empty");
+        }
         // Do not commit a whole batch when even a small useful source result
         // cannot fit beside its call list. No call in this response has run;
         // the bounded recovery asks the model for one read instead.
@@ -570,7 +577,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (canRecoverStream(error, { aborted: Boolean(options.signal?.aborted), final, streamRecoveries: recoveryEpisode.at(progress.revision()).streamRecoveries, round, maxRounds, summaryTimeReached, roundsRemaining: () => taskRequestAllowance(options.runId)?.usableRequests ?? Infinity })) {
           record({ outcome: "stream-recovery", turn: error.result });
           recoveryEpisode.used("stream", progress.revision(), round);
-          recordStreamRecovery(error, ctx, { storedId: stored.id, content, reasoning, earlierProse }, speaker, ledger, counters);
+          const reasoningChange = error.causeKind === "empty" && reasoning.trim() ? reduceOutputReasoning(cfg) : "";
+          recordStreamRecovery(error, ctx, { storedId: stored.id, content, reasoning, earlierProse }, speaker, ledger, counters, reasoningChange);
           continue;
         }
         if (isTaskBudgetError(error) && error.closingReserved && !final && !content && !reasoning) {
