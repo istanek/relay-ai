@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { addMessage, appendRuntimeNote, db, getAgentState, getRun, listMessages, nextRequestIndex, saveJevSkip } from "./db";
 import { codingReviewState, type CodingReviewState } from "./codingOrchestration";
-import { artifactManifest, hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerification";
+import { artifactManifest, hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "./artifactVerification";
 import { prepareVerificationPlan } from "./verification";
 import { projectCheckInputsCurrent } from "./projectChecks";
 import { acceptanceCommandSyntax } from "./acceptanceCommandSyntax";
@@ -73,8 +73,13 @@ function verificationInputs(ctx: RunContext) {
       try { return artifactManifest([path], ctx.root)[0]; }
       catch { return { path, missingOrUnreadable: true }; }
     });
-    const sourceChecks = plan.contract?.checks.some(check => check.kind === "source_url");
-    const sources = sourceChecks ? listMessages(ctx.conversationId).filter(row => row.name === "fetch_page" && row.state === "done").map(row => row.content) : [];
+    const sourceChecks = plan.contract?.checks.some(check => check.kind === "source_url" || check.kind === "source_read");
+    const sources: unknown[] = sourceChecks ? listMessages(ctx.conversationId).filter(row => row.name === "fetch_page" && row.state === "done").map(row => row.content) : [];
+    if (plan.contract?.checks.some(check => check.kind === "source_read")) {
+      const task = taskContext(ctx.runId);
+      sources.push(task ? db().prepare("SELECT m.id FROM messages m JOIN task_attempts a ON a.run_id=m.run_id WHERE a.task_id=? AND m.name='read_file' AND m.state='done' ORDER BY m.rowid").all(task.taskId)
+        : listMessages(ctx.conversationId).filter(row => row.run_id === ctx.runId && row.name === "read_file" && row.state === "done").map(row => row.id));
+    }
     const fingerprint = createHash("sha256").update(JSON.stringify({ contract: plan.contractHash, files,
       projectChecks: plan.projectChecks.checks, projectInputs: plan.projectChecks.inputs, sources })).digest("hex");
     const verification = getAgentState(ctx.conversationId).verification;
@@ -235,7 +240,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     verdict.status = "needs_review";
     return "break";
   }
-  if (round.recordedOnly && (!recorded!.results.every(result => result.passed) || !verificationIsCurrent(ctx.conversationId, ctx.root))) {
+  if (round.recordedOnly && (!recorded!.results.every(result => result.passed) || !(await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, ctx.signal)))) {
     return requirePassingVerification(deps, round, verificationInputs(ctx).fingerprint,
       recorded?.passed === false ? undefined : "No current successful artifact verification supports completion of this summary.");
   }
@@ -277,7 +282,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   }
   const codingGap = ctx.runId ? codingReviewState(ctx.runId) : null;
   if (codingGap) return requireCodingReview(deps, round, codingGap);
-  if ((task.contract?.checks.length || task.contract?.finalReviews?.length || requiresContractCoverage(task.contract, false) || hasVerifiableArtifacts(ctx.conversationId, ctx.runId)) && !verificationIsCurrent(ctx.conversationId, ctx.root)) {
+  if ((task.contract?.checks.length || task.contract?.finalReviews?.length || requiresContractCoverage(task.contract, false) || hasVerifiableArtifacts(ctx.conversationId, ctx.runId)) && !(await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, ctx.signal))) {
     const inputs = verificationInputs(ctx);
     // The agent may have explicitly run verify_task already. Its current failed result needs a repair/explanation,
     // not another automatic execution of the same command. A repeated final answer also cannot restart that loop.
@@ -294,13 +299,13 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     });
     addTime(ledger.speed, "toolsMs", verifyStarted);
     ctx.signal?.throwIfAborted();
-    const passed = checked.state === "done" && checked.result.passed === true && verificationIsCurrent(ctx.conversationId, ctx.root);
+    const passed = checked.state === "done" && checked.result.passed === true && (await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, ctx.signal));
     // A failed check has precise persisted diagnostics; only a refused or
     // interrupted verification without results should replace those details.
     const verificationError = !Array.isArray(checked.result.results) && typeof checked.result.error === "string" ? checked.result.error : undefined;
     if (!passed) return requirePassingVerification(deps, round, verificationInputs(ctx).fingerprint, verificationError);
   }
-  const verificationGap = ctx.runId ? codingReviewState(ctx.runId, true) : null;
+  const verificationGap = ctx.runId ? codingReviewState(ctx.runId, true, await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, ctx.signal)) : null;
   if (verificationGap) return requireCodingReview(deps, round, verificationGap);
   }
   // The owner settles required participation. A designated consultation checks

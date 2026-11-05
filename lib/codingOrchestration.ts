@@ -6,7 +6,7 @@ import { resolveEndpoint } from "./provider";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./googleWorkspacePolicy";
 import { operationsForRun, releaseWorkspaceWriter } from "./toolOperations";
 import { quiesceRunResources } from "./runResources";
-import { artifactManifest, artifactPaths, verificationIsCurrent } from "./artifactVerification";
+import { artifactManifest, artifactPaths, verificationIsCurrent, verificationWithSourcesIsCurrent } from "./artifactVerification";
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { codingArtifactPaths, codingChildren, codingConnectionHash, codingStore, codingTask } from "./codingOrchestrationState";
 import { markTaskAction, taskContext } from "./taskCoordinator";
@@ -117,7 +117,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
       // errors still follow the ordinary tool-error path below.
       workerError: result.run.error, answer: result.answer.slice(0, 4000), truncated: result.answer.length > 4000, artifacts, evidenceError,
       workerEvidence: codingWorkerEvidence(listMessages(child.run.conversation_id), child.run.id,
-        getAgentState(child.run.conversation_id).verification, verificationIsCurrent(child.run.conversation_id, parent.workspace)),
+        getAgentState(child.run.conversation_id).verification, await verificationWithSourcesIsCurrent(child.run.conversation_id, parent.workspace, context.signal)),
       ...(config.repairPolicy === "budget" ? { repairPolicy: "orchestrator_decides_within_shared_budget", remainingRequests: taskContext(parent.id)?.roundsRemaining } : { remainingRepairs: config.maxRepairs - children.length }),
       requiredNext: "Read current files yourself, inspect recorded workerEvidence, then run verify_task. Use the browser to cover gaps and check risky behavior; do not blindly repeat every worker step. Missing, excerpted or stale evidence is not proof. Verify before your final answer; worker completion is only a handback for your review." }, detail: `Coding worker returned ${result.run.status}; parent review and verification are required.` };
   } catch (error) {
@@ -198,7 +198,7 @@ function reviewScope(path: string, workspace: string, sha256: string, known: Set
 }
 
 /** Deterministic evidence gate. Its phase is code-owned; never parse the human-readable reason to route a repair. */
-export function codingReviewState(runId: string, requireVerification = false): CodingReviewState | null {
+export function codingReviewState(runId: string, requireVerification = false, verificationCurrent?: boolean): CodingReviewState | null {
   const config = codingTask(runId), parent = getRun(runId); if (!config || !parent) return null;
   const children = codingChildren(runId), child = children.at(-1);
   const gap = (phase: CodingReviewState["phase"], reason: string): CodingReviewState => ({ phase, ...(child ? { childRunId: child.id } : {}), reason });
@@ -280,7 +280,7 @@ export function codingReviewState(runId: string, requireVerification = false): C
   ].join(" "));
   if (requireVerification) {
     const verification = getAgentState(parent.conversation_id).verification;
-    if (!verification?.results.length || verification.checkedAt < child.ended || !verificationIsCurrent(parent.conversation_id, parent.workspace)) return gap("verification", "The main bot has not passed fresh structured and harness-owned checks against the current artifacts after the worker finished.");
+    if (!verification?.results.length || verification.checkedAt < child.ended || !(verificationCurrent ?? verificationIsCurrent(parent.conversation_id, parent.workspace))) return gap("verification", "The main bot has not passed fresh structured and harness-owned checks against the current artifacts after the worker finished.");
   }
   return null;
 }

@@ -265,7 +265,7 @@ export type SemanticReview = {
   detail: string; inputHash: string; ms: number; usage: { input_tokens: number; output_tokens: number } | null;
 };
 export type BrowserCheckStep = { action: "click" | "fill" | "focus" | "reload" | "viewport" | "press"; selector?: string; value?: string; width?: number; height?: number; key?: "Escape" | "Enter" | "Tab" | "Shift+Tab" | "Space" };
-export type AcceptanceCheck = { kind: "command" | "file_exists" | "file_contains" | "source_url" | "browser"; target: string; expected?: string; description: string;
+export type AcceptanceCheck = { kind: "command" | "file_exists" | "file_contains" | "source_url" | "source_read" | "browser"; target: string; expected?: string; description: string;
   assertion?: "visible" | "in_view" | "hidden" | "text_contains" | "text_equals" | "focused" | "no_horizontal_overflow" | "value" | "images_loaded" | "webgl_rendered"; selector?: string; minCount?: number; animated?: boolean; steps?: BrowserCheckStep[] };
 export type FinalReviewObligation = { botId: string; paths: string[] };
 export type TaskContract = { objective: string; scope: string[]; constraints: string[]; acceptance: string[]; checks: AcceptanceCheck[]; decisions: string[]; risks: string[]; proposedBy: "agent"; runId: string;

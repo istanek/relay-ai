@@ -105,6 +105,19 @@ test('actual compacted owner HTTP request retains closure facts after old handba
   assert.deepEqual(finalReviewEvidence('root'), before, 'Context projection cannot approve findings or mutate authoritative evidence');
 });
 
+test('a source-read checkpoint distinguishes deferred freshness from failed verification', async () => {
+  const s = await fixture(); await s.review();
+  const contract = { ...s.contract, checks: [...s.contract.checks,
+    { kind: 'source_read', target: 'report.txt', expected: '1', description: 'Full report read' }] };
+  recordTaskContract('root', contract);
+  const checked = await s.call(s.root, 'verify_task', { outputs: ['report.txt'] });
+  assert.equal(checked.result.passed, true);
+  const data = closure(requiredRunEvidence(s.chat.id, 'root', true));
+  assert.equal(data.verification.current, null);
+  assert.equal(data.verification.recordedPassed, true);
+  assert.match(data.verification.freshness, /unknown is not a failed check/);
+});
+
 test('missing, incomplete and stale obligations stay explicit and a changed source invalidates both review and verification', async () => {
   const s = await fixture({ reviewers: ['reviewer', 'second', 'third'] }); await s.review({ id: 'one-current' });
   await s.review({ id: 'partial-second', botId: 'second', read: false });

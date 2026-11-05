@@ -339,6 +339,9 @@ function closureEvidence(conversationId: string, runId: string, contract: TaskCo
   const saved = parsed.find(row => row.name === "verify_task" && verification && row.created >= verification.checkedAt && row.value.passed === verification.passed);
   const sameContract = state.contract && JSON.stringify({ ...state.contract, runId: undefined }) === JSON.stringify({ ...contract, runId: undefined });
   const current = Boolean(saved && sameContract && listRuns(conversationId).at(-1)?.id === runId && verificationIsCurrent(conversationId, run.workspace));
+  // Do not turn a deliberately deferred filesystem scan into a failed check.
+  // The async completion fence checks source bytes; compaction stays lightweight.
+  const sourceFreshnessPending = Boolean(saved && sameContract && verification?.passed && contract.checks.some(check => check.kind === "source_read"));
   const sources = current ? verification?.artifacts ?? [] : [];
   const ownerReview = codingTask(runId) ? codingReviewState(runId) : undefined;
   const correctionRow = db().prepare("SELECT payload FROM task_events WHERE task_id=? AND type='contract_check_corrected' ORDER BY sequence DESC LIMIT 1")
@@ -348,14 +351,15 @@ function closureEvidence(conversationId: string, runId: string, contract: TaskCo
     ...(correction ? { recordedCheckCorrection: { version: correction.version, index: correction.index,
       oldExpected: observationText((correction.previousCheck as Record<string, unknown>)?.expected, 100),
       newExpected: observationText((correction.correctedCheck as Record<string, unknown>)?.expected, 100),
-      next: !current ? "verify_task on the corrected criteria (first finish any missing owner source reads); do not diagnose the superseded check again"
+      next: !current && !sourceFreshnessPending ? "verify_task on the corrected criteria (first finish any missing owner source reads); do not diagnose the superseded check again"
         : !review.complete ? "obtain fresh independent final review" : "resolve reviewer findings and deliver the result",
       note: "Correction already saved. Description is retained as its audit identity; the assertion's expected field is authoritative. Earlier check failures are historical." } } : {}),
     reviews: review.reviews.map((item, index) => ({ obligation: index, botId: item.botId, status: item.status, runId: item.runId,
       messageId: parsed.find(row => row.name === "delegate_tasks" && Array.isArray(row.value.workers) && row.value.workers.some(worker =>
         worker && typeof worker === "object" && worker.runId === item.runId))?.id })),
-    verification: { messageId: saved?.id, runId: saved?.run_id, current, recordedPassed: saved ? verification?.passed : undefined,
-      coverageComplete: current ? verification?.acceptanceCoverage?.complete : false },
+    verification: { messageId: saved?.id, runId: saved?.run_id, current: sourceFreshnessPending ? null : current, recordedPassed: saved ? verification?.passed : undefined,
+      coverageComplete: sourceFreshnessPending ? undefined : current ? verification?.acceptanceCoverage?.complete : false,
+      ...(sourceFreshnessPending ? { freshness: "Source bytes will be checked asynchronously at completion. This checkpoint did not rescan them; unknown is not a failed check. Do not repeat verification solely because freshness is deferred." } : {}) },
     ownerSourceReview: ownerReview === undefined ? { phase: "not_applicable" } : ownerReview === null ? { phase: "current" }
       : { phase: ownerReview.phase, childRunId: ownerReview.childRunId, reason: ownerReview.reason.slice(0, 240) },
     sources: sources.slice(0, 3).map(file => ({ path: file.path.slice(0, 120), sha256: file.sha256 })), omittedSources: Math.max(0, sources.length - 3) };

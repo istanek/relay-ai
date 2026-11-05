@@ -161,13 +161,13 @@ export const tools: ToolDefinition[] = [
       projectChecks: { type: "array", maxItems: 64, items: { type: "string", minLength: 1, maxLength: 300 }, description: "Pinned project names; not syntax checks." },
     }, required: ["acceptanceIndex", "kind", "checkIndexes"] } },
     checks: { type: "array", maxItems: 64, items: { type: "object", properties: {
-      kind: { type: "string", enum: ["command", "file_exists", "file_contains", "source_url", "browser"] }, target: { ...str("Command/relative file/exact fetched URL; browser: workspace HTML."), maxLength: 2000 },
+      kind: { type: "string", enum: ["command", "file_exists", "file_contains", "source_url", "source_read", "browser"] }, target: { ...str("Command/path/URL; source_read: recursive text; browser: HTML."), maxLength: 2000 },
       description: { type: "string", minLength: 1, maxLength: 160 },
       assertion: { type: "string", enum: ["visible", "in_view", "hidden", "text_contains", "text_equals", "focused", "no_horizontal_overflow", "value", "images_loaded", "webgl_rendered"] },
       selector: { type: "string", minLength: 1, maxLength: 300 },
       // llama.cpp grammars order optional keys. Keep the value after its predicate/target:
       // after emitting assertion or selector, the model cannot return to an earlier expected.
-      expected: { ...str("text_equals: exact rendered text, whitespace normalized; value: form value; otherwise substring.", true), maxLength: 1000 },
+      expected: { ...str("source_read: count 1-10000; text_equals: exact normalized text; value: input; else substring.", true), maxLength: 1000 },
       minCount: integer("browser: minimum; all pass; default 1.", 1, 32),
       animated: { type: "boolean", description: "WebGL pixel changes, not CSS motion." },
       steps: { type: "array", maxItems: 24, description: "Each check starts empty at page top. Repeat setup in EVERY check. For in_view, reveal/populate controls then focus one to scroll them into view.", items: { type: "object", properties: {
@@ -686,6 +686,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       if (contract.finalReviews?.length === 0) delete contract.finalReviews;
       for (const check of contract.checks) if (check.kind === "command" && check.expected === "") delete check.expected;
       for (const check of contract.checks) if (check.kind === "file_contains" && !check.expected) throw new Error("file_contains requires expected text.");
+      for (const check of contract.checks) if (check.kind === "source_read" && (!/^[1-9]\d{0,4}$/.test(check.expected ?? "") || Number(check.expected) > 10000)) throw new Error("source_read requires an exact expected file count from 1 to 10000.");
       if (context.runId) assertTaskContractMutable(context.runId, contract, corrected?.correction);
       const referencesProject = contract.coverage?.some(entry => entry.projectChecks?.length);
       const projectPlan = referencesProject ? parentCoding && context.runId && codingChildren(context.runId).length

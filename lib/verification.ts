@@ -21,6 +21,7 @@ import { uniqueArtifactPaths } from "./artifactPaths";
 import { browserAssertion, htmlVerifier, validateBrowserChecks, type HtmlRuntimeResult } from "./browserAcceptance";
 import { assertReviewRecoveryVerification } from "./reviewRecoveryScope";
 import { requiresContractCoverage } from "./contractCoverage";
+import { sourceReadEvidence } from "./sourceReadEvidence";
 
 /** Freeze discovery before the approval dialog; execution never substitutes a newly discovered command. */
 export function prepareVerificationPlan(conversationId: string, root: string, runId?: string) {
@@ -134,7 +135,10 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
     let passed = false, detail = "";
     let evidence: unknown;
     try {
-      if (check.kind === "command") {
+      if (check.kind === "source_read") {
+        const result = await sourceReadEvidence(check, root, runId, signal);
+        passed = result.passed; detail = result.detail; evidence = result.evidence;
+      } else if (check.kind === "command") {
         const issue = commandIssues.find(problem => problem.checkIndex === index);
         if (plan.versions.bindings.length || plan.versions.issues.length) {
           evidence = { htmlVersionReviewRequired: true, versions: plan.versions.bindings };

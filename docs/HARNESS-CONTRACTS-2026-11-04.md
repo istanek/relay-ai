@@ -43,6 +43,34 @@ is now the extension key.
 
 ## Artifact lifecycle
 
+### Source exposure checks (5 November follow-up)
+
+When a requirement calls for individually reading an input collection, output
+row counts do not prove that those reads happened. Declare a `behavior`
+requirement with a `source_read` check, for example:
+
+```json
+{
+  "requirement": "All 12 records were individually read with read_file",
+  "kind": "behavior",
+  "checks": [{
+    "kind": "source_read",
+    "target": "records",
+    "expected": "12",
+    "description": "Complete current source exposure"
+  }]
+}
+```
+
+The path is a relative text file or recursive directory; the expected value is
+the exact file count. The check joins actual full current read receipts across
+attempts/workers of this durable task and rechecks source versions at completion.
+It does not certify interpretation or output correctness. Add independent checks
+for those requirements. Limits, real-run observations and remaining boundaries
+are recorded in [the source-read follow-up](SPECTRE-LONG-RUN-2026-11-05.md#cancellable-source-read-verification).
+
+### Disposable helpers
+
 New disposable scripts can be created with `write_file` and
 `purpose: "temporary"`. The file must be absent; the normal atomic expected-hash
 check enforces creation without overwriting another file. Existing project files

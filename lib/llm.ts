@@ -29,7 +29,7 @@ import { handoffReferenceInstruction } from "./handoffReference";
 import { RunProgress, PROGRESS_CORRECTION } from "./runProgress";
 import { RunRecoveryEpisode } from "./runRecoveryEpisode";
 import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./steering";
-import { hasVerifiableArtifacts, verificationIsCurrent } from "./artifactVerification";
+import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "./artifactVerification";
 import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
@@ -395,7 +395,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         && availableTools(speaker.bot, conversationId, cfg.supportsImages).some(tool => tool.function.name === "read_chrome_tab");
     }
     if (!clarifyOnly) void askCheckable();
-    if (options.resume && (existingContract?.checks.length || hasVerifiableArtifacts(conversationId, options.runId)) && !verificationIsCurrent(conversationId, root)) {
+    if (options.resume && (existingContract?.checks.length || hasVerifiableArtifacts(conversationId, options.runId)) && !(await verificationWithSourcesIsCurrent(conversationId, root, options.signal))) {
       await runResumeVerification({ ctx, speaker, ledger, verdict });
     }
     // Asked once, before the first round: does this request end in something a later check could look at? A run that

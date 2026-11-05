@@ -8,7 +8,7 @@ import { prepareRunLearning, type LearningSnapshot } from "./learning";
 import { startRunLearning, recordLearningState } from "./runLearning";
 import { backupAgentRun } from "./obsidian";
 import { isWorker, requiresArtifactVerification } from "./workerPolicy";
-import { verificationIsCurrent } from "./artifactVerification";
+import { verificationWithSourcesIsCurrent } from "./artifactVerification";
 import type { ScheduledRunInfo } from "./taskTypes";
 import { getBot } from "./bots";
 import type { Emit, RunStats, RunStatus } from "./types";
@@ -125,9 +125,11 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       // Owned writers were quiesced before final checks in the normal loop. An
       // external edit during title/cleanup can still invalidate the result; never
       // commit a stale success after the last asynchronous boundary.
+      const verifiedCurrent = terminal.status === "completed" && verificationFence
+        ? await verificationWithSourcesIsCurrent(run.conversation_id, run.workspace, controller.signal).catch(() => false) : true;
       const reviewChanged = terminal.status === "completed" && !isWorker() && getAgentState(run.conversation_id).contract?.finalReviews?.length
         && !finalReviewEvidence(run.id).complete;
-      if (terminal.status === "completed" && (verificationFence && !verificationIsCurrent(run.conversation_id, run.workspace) || reviewChanged)) {
+      if (terminal.status === "completed" && (!verifiedCurrent || reviewChanged)) {
         terminal = { status: "needs_review", reason: reviewChanged
           ? "The final reviewed files or review evidence changed before completion was committed. The required teammate must inspect the current version before this task is complete."
           : "The verified files or check inputs changed before completion was committed. The earlier checks do not verify the current output. Continue to inspect and verify the changed version." };

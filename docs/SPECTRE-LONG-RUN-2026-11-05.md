@@ -35,7 +35,7 @@ The complete local Windows x64 automated suite passed 3,207 tests with 7 skipped
 A separate real Electron test killed the desktop process during model work, then reopened the profile. The interrupted run was recorded as interrupted and was not automatically replayed. The same test confirmed that a user's accepted Stop remains stopped after a hard crash. Automatic backend task restart and full isolation of the backend from the desktop process are not implemented; see [SPECTRE-RECOVERY-BOUNDARY.md](./SPECTRE-RECOVERY-BOUNDARY.md).
 
 Native Windows ARM64 and macOS automated suites exercise platform-specific code, but the 76-minute desktop/model run above was performed only on Windows x64. Automated tests and subprocess fault injection do not substitute for an equivalent long live-model run on those platforms.
-## Source-read follow-up
+## Initial source-read follow-up (superseded by the implementation below)
 
 The archived transcript was checked against a reconstructed copy of the exact
 synthetic inputs from the soak generator. The run recorded reads of 2,412
@@ -78,3 +78,77 @@ model and five-file prompt. That run recorded one verification attempt after
 the contract, explained the unsupported check and ended `needs_review` in 75
 seconds. It still could not certify the five reads that did actually happen;
 this is an honest limitation, not completion of the source-verification work.
+
+## Cancellable source-read verification
+
+The next implementation replaces that temporary unsupported-check guard with
+`source_read`, an explicit acceptance check for a workspace-relative text file
+or recursive directory and an exact expected file count. It collects actual
+`read_file` receipts from attempts and workers of the same durable task and
+workspace. It requires the matching earlier tool call, a successful result,
+the current full-file hash and complete current lines/fragments. Duplicate call
+or result identities, partial pages, changed inputs and another task's reads
+cannot establish coverage. Continue can reuse the same task's evidence.
+
+The filesystem scan is asynchronous and journal inspection yields between
+bounded pages. The captured 6,000-record run was checked against the exact
+reconstructed synthetic inputs: 2,412 complete reads, 3,588 missing. Two measured
+scans took 4.4 and 5.0 seconds; concurrent 20 ms heartbeats had maximum intervals
+of 28 and 26 ms. Separate real-filesystem cancellation checks settled in less
+than 1 ms after their timer requested cancellation. This is an in-process cancellation
+measurement, not a measurement of the desktop Stop button or an OS-wide latency
+guarantee.
+
+A passing receipt includes a digest of the checked input collection. Async
+completion and continuation gates rescan current source evidence and compare
+that digest; reading a new source version does not validate outputs checked
+against an older version. Compaction reports deferred source freshness as
+unknown, not failed, rather than asking for redundant verification on every
+checkpoint. This adds no model judge and does not increase request limits.
+
+The short real Electron/Qwen test completed three times in roughly 45 seconds.
+Each used an isolated profile, 12 synthetic service inputs and the real local
+Qwen3.8 27B Q4 endpoint. The first build was followed by two runs of final build
+`A5UZ4GeuBrQL7O0LRyoAP`. The final repeat used the checked-in test driver and
+independently asserted every CSV row against the source generator, a completed
+run and a passing recorded `source_read` result. All 12 rows matched. This is a
+passing small end-to-end test, **not** a successful repeat of the 6,000-input
+hour-long workload. The prior failed long runs above remain failures.
+
+Local evidence: `tests/.tmp/source-proof-live.jsonl`,
+`tests/.tmp/source-proof-final-live.jsonl` and
+`tests/.tmp/source-proof-driver-live.jsonl`, with their SQLite and CSV archives.
+To repeat the short test against a built desktop checkout and an idle model at
+`127.0.0.1:8080`, select that build with `SPARK_BUILD_DIR`, then run:
+
+```powershell
+node --experimental-strip-types --import ./tests/register.mjs tests/live-spectre-soak.mjs --source-proof
+```
+
+The driver uses a disposable profile/workspace, no cloud providers, and a
+ten-minute test stop deadline. Without `--source-proof`, the original one-to-two
+hour observation mode remains unchanged. Both modes record actual elapsed time;
+finishing early never counts as an hour of testing.
+
+The first full automated run found a 16k-context regression: verbose new tool
+descriptions left too little reply headroom. The schema was shortened; the
+original test and its minimum reserve were retained and passed. Focused checks
+also cover pagination, changed bytes, Continue versus a new task, cancellation,
+ambiguous journal identities, workspace boundaries and deferred closure context.
+
+The final complete Windows x64 automated suite passed **3,215 tests**, with
+**zero failures** and seven skipped (3,222 total), in 559 seconds. Both TypeScript
+checks and lint of the changed source/test files passed. The production build
+passed; all eleven changed runtime files matched the live-tested stage byte for
+byte. Full-suite log: `tests/.tmp/source-read-final-suite.log`. Automated fixtures
+and the captured-journal replay are distinct from the three real-model desktop
+runs above.
+
+Remaining boundaries: `source_read` proves recorded source exposure, not model
+comprehension, semantic adequacy of model-authored criteria or correctness of
+derived results. Those need separate checks. It is opt-in through the contract;
+ordinary tasks without one do not gain this proof automatically. Collections
+are bounded to 10,000 text files, 20,000 directory entries, 32 MiB in total and
+2 MiB per file; symlinks/junctions and binary inputs fail explicitly. This change
+does not move the backend out of Electron, implement autonomous crash restart,
+or establish new native ARM64/macOS validation.

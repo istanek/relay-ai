@@ -13,6 +13,7 @@ import { coordinatorProjectChecks } from "./codingVerification";
 import { deliverableArtifactPaths, registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
+import { sourceReadEvidence } from "./sourceReadEvidence";
 
 export type ArtifactManifest = { path: string; sha256: string; bytes: number }[];
 const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
@@ -77,7 +78,7 @@ export function artifactManifest(paths: string[], root: string): ArtifactManifes
   });
 }
 
-export function verificationIsCurrent(conversationId: string, root: string): boolean {
+function verificationSnapshotIsCurrent(conversationId: string, root: string): boolean {
   const state = getAgentState(conversationId), verification = state.verification;
   const runId = listRuns(conversationId).at(-1)?.id;
   if (unresolvedArtifactScope(runId)) return false;
@@ -99,6 +100,26 @@ export function verificationIsCurrent(conversationId: string, root: string): boo
     return JSON.stringify(artifactManifest(verification.artifacts.map(file => file.path), root)) === JSON.stringify(verification.artifacts);
   }
   catch { return false; }
+}
+
+/** Synchronous callers cannot certify a collection without checking its bytes.
+ * Completion uses the cancellable async version below; no cached green badge. */
+export function verificationIsCurrent(conversationId: string, root: string): boolean {
+  return !getAgentState(conversationId).contract?.checks.some(check => check.kind === "source_read") && verificationSnapshotIsCurrent(conversationId, root);
+}
+export async function verificationWithSourcesIsCurrent(conversationId: string, root: string, signal?: AbortSignal): Promise<boolean> {
+  const saved = getAgentState(conversationId).verification;
+  if (!verificationSnapshotIsCurrent(conversationId, root)) return false;
+  const runId = listRuns(conversationId).at(-1)?.id;
+  for (const check of getAgentState(conversationId).contract?.checks.filter(item => item.kind === "source_read") ?? []) {
+    const result = saved!.results.find(item => JSON.stringify(item.check) === JSON.stringify(check));
+    if (!result?.passed) return false;
+    signal?.throwIfAborted();
+    const current = await sourceReadEvidence(result.check, root, runId, signal);
+    if (!current.passed || (current.evidence as { sourceVersion?: string }).sourceVersion !== (result.evidence as { sourceVersion?: string } | null)?.sourceVersion) return false;
+  }
+  signal?.throwIfAborted();
+  return getAgentState(conversationId).verification?.checkedAt === saved!.checkedAt && verificationSnapshotIsCurrent(conversationId, root);
 }
 
 /** Where a passing page loaded public subresources from (CDN scripts, fonts), so the detail says it needed the network. */

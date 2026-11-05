@@ -1,5 +1,28 @@
 # Technical handoff: Relay AI
 
+## Current feature checkpoint — 5 November 2026
+
+Work continues on `feat/spectre-supervision`; the published 2.5.0-rc.1 release
+below has not been replaced. Independent Spectre supervision is read-only.
+Real 76-minute and one-hour local Qwen tasks exposed output-budget, progress and
+source-provenance failures; neither establishes successful long-task completion.
+The latest work adds cancellable task-scoped `source_read` checks and fresh-source
+completion gates. The real 12-record Electron/Qwen test passes with independently
+correct CSV values. See [measured results and limits](SPECTRE-LONG-RUN-2026-11-05.md)
+and [the separate-backend boundary](SPECTRE-RECOVERY-BOUNDARY.md).
+
+Final local validation: 3,215 automated passes, zero failures, seven skipped;
+both TypeScript checks and changed-file lint pass. Production build
+`A5UZ4GeuBrQL7O0LRyoAP` matches all eleven modified runtime files and passed the
+real source-proof test. The feature branch includes the repeatable command
+`tests/live-spectre-soak.mjs --source-proof`; use its documented Node loader and
+the selected production build. No installer was created for this checkpoint.
+
+The latest native ARM64/macOS runs remain unverified because GitHub runners were
+blocked by account billing/spending approval. Do not describe the current branch
+as a newly validated cross-platform release or as autonomous recovery after a
+backend crash. Installed profiles and the loaded user model are unchanged.
+
 ## Current checkpoint — 4 November 2026
 
 ### Validated release candidate

@@ -59,7 +59,7 @@ export function extendContractVerification(previous: TaskContract, additions: Pi
 function supports(kind: AcceptanceCoverage["kind"], check: AcceptanceCheck): boolean {
   if (kind === "source") return check.kind === "source_url";
   if (kind === "artifact") return ["file_exists", "file_contains", "command", "browser"].includes(check.kind);
-  return check.kind === "command" || check.kind === "browser" && Boolean(check.assertion
+  return check.kind === "source_read" || check.kind === "command" || check.kind === "browser" && Boolean(check.assertion
     && (check.steps?.length || check.assertion === "images_loaded" || check.assertion === "webgl_rendered"));
 }
 
@@ -112,7 +112,7 @@ export function contractCoverage(contract: TaskContract | null | undefined, resu
         ? ' The browser check is missing the "assertion" field. A selector, expected value and steps alone do not assert anything. Set assertion explicitly, for example "text_equals" with selector and expected, "focused" with selector, or "no_horizontal_overflow". Keep the original requirement and steps; do not relabel behavior as artifact.'
         : entry.kind === "behavior" && browserChecks.length
           ? ' Browser behavior needs scenario steps followed by an explicit assertion (or images_loaded/webgl_rendered). Include the interaction or viewport setup being tested.' : "";
-      errors.push(`Acceptance ${entry.acceptanceIndex} (${entry.kind}) lacks a matching check: behavior needs a command, pinned project check or explicit browser interaction/render assertion; source needs source_url; artifact needs a file, browser or command check.${repair}`);
+      errors.push(`Acceptance ${entry.acceptanceIndex} (${entry.kind}) lacks a matching check: behavior needs a command, source_read, pinned project check or explicit browser interaction/render assertion; source needs source_url; artifact needs a file, browser or command check.${repair}`);
     }
     if (errors.length !== previousErrors) invalid.add(entry.acceptanceIndex);
   }
@@ -132,13 +132,13 @@ export function contractCoverage(contract: TaskContract | null | undefined, resu
     // A model-authored mapping from an output check to an explicit per-file
     // read requirement cannot prove the requested tool calls took place. In
     // particular, a row count or a unique-key count says nothing about which
-    // source files were exposed to the agent. Until a task-scoped, fresh
-    // source-inspection verifier is available, report this narrow obligation
-    // honestly even if every linked command or project check passed. This is
+    // source files were exposed to the agent. Require the task-scoped source_read
+    // check for this narrow obligation even if every command passed. This is
     // a negative-evidence guard, not a general semantic parser or proof that
     // other requirements are actually covered by their declared checks.
-    if (/\bread_file\b/i.test(requirement) && /\b(?:all|each|every|individually|individual|per[- ]file)\b/i.test(requirement))
-      return { ...base, status: "unverified", limitation: "source_read_collection_unsupported", detail: "This version cannot independently verify individual read_file coverage for a whole collection. Output counts do not prove the files were read. Report this verification limitation; changing or repeating these checks cannot resolve it." };
+    if (/\bread_file\b/i.test(requirement) && /\b(?:all|each|every|individually|individual|per[- ]file)\b/i.test(requirement)
+      && !checkIndexes.some(index => checks[index]?.kind === "source_read"))
+      return { ...base, status: "unverified", detail: "Output counts do not prove the files were read. Extend this requirement with a source_read check targeting the required input file/directory and expected exact file count; interpretation and output correctness need separate checks." };
     return { ...base, status: "covered", detail: "All linked checks passed." };
   });
   return { version, complete: !errors.length && results !== undefined && requirements.every(item => item.status === "covered"), requirements, errors };
