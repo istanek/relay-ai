@@ -16,7 +16,9 @@ assert.ok(existsSync(join(root, build, 'standalone', build, 'static')), 'Run npm
 const temp = tempWorkspace(), profile = join(temp.path, 'profile'), workspace = join(temp.path, 'workspace');
 // --source-proof asserts completion and source/output correctness. Its default
 // is a short test; RELAY_SOAK_MS can explicitly allow a longer run.
-const sourceProof = process.argv.includes('--source-proof');
+const dataProof = process.argv.includes('--data-proof');
+const outcomeProof = process.argv.includes('--outcome-proof') || dataProof;
+const sourceProof = process.argv.includes('--source-proof') || outcomeProof;
 const listingProof = process.argv.includes('--listing-proof');
 assert.ok(!(sourceProof && listingProof), 'Select one proof mode.');
 // Explicit test-profile setting only. Preserve the production default unless
@@ -48,13 +50,17 @@ if (!reference) {
 }
 mkdirSync(join(workspace, 'records'), { recursive: true });
 const expectedPaths = [];
+const sourceHashes = new Map();
 for (let i = 1; i <= workloadFiles; i++) {
   const id = String(i).padStart(3, '0'), latency = i % 7 === 0 ? 620 : 120 + (i % 50), errors = i % 11 === 0 ? 8 : i % 3;
   const name = listingProof ? `sample-${createHash('sha256').update(id).digest('hex').slice(0, 16)}.txt` : `service-${id}.txt`;
   expectedPaths.push(`records/${name}`);
   writeFileSync(join(workspace, 'records', name), `Service: service-${id}\nRegion: ${['north', 'south', 'east', 'west'][i % 4]}\nP95 latency ms: ${latency}\nError rate percent: ${errors}\nOwner: team-${i % 9}\nNotes: regular synthetic reliability sample ${id}.\n`);
+  if (outcomeProof) sourceHashes.set(name, createHash('sha256').update(readFileSync(join(workspace, 'records', name))).digest('hex'));
 }
 writeFileSync(join(workspace, 'rules.txt'), 'A service is critical when p95 latency exceeds 500 ms OR its error rate is greater than 5 percent. Otherwise it is normal.\n');
+const outcomeChecker = outcomeProof ? readFileSync(new URL('./fixtures/source-audit-check.cjs', import.meta.url)) : null;
+if (outcomeChecker) writeFileSync(join(workspace, 'verify-audit.cjs'), outcomeChecker);
 const launcher = join(temp.path, 'launch.cjs');
 writeFileSync(launcher, `const {app}=require('electron');app.on('browser-window-created',(_event,w)=>{w.show=()=>{};w.showInactive=()=>{};});import(${JSON.stringify(pathToFileURL(join(root, 'electron/main.js')).href)});`);
 const env = { ...process.env };
@@ -71,7 +77,7 @@ if (thinking !== undefined) env.LLM_ENABLE_THINKING = thinking === 'on' ? 'true'
 let app, monitorDb, runId, conversationId, terminal, started = Date.now(), consecutiveErrors = 0, uiReopened = false, lateUiReopened = false;
 let liveStepsAttempted = false, liveStepsPassed = false;
 try {
-  sample({ event: 'starting', model, endpoint: new URL(endpointUrl).origin, reference, durationMs, workloadFiles, sourceProof, listingProof, thinking: thinking ?? 'default', checkLiveSteps,
+  sample({ event: 'starting', model, endpoint: new URL(endpointUrl).origin, reference, durationMs, workloadFiles, sourceProof, outcomeProof, dataProof, listingProof, thinking: thinking ?? 'default', checkLiveSteps,
     buildId: readFileSync(join(root, build, 'BUILD_ID'), 'utf8').trim(),
     driverSha256: createHash('sha256').update(readFileSync(new URL(import.meta.url))).digest('hex') });
   app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(profile), env });
@@ -96,6 +102,10 @@ try {
   monitorDb = new DatabaseSync(join(temp.path, 'history.db'), { readOnly: true });
   const message = listingProof
     ? 'Enumerate every file in records/ using list_files with depth 1. Follow next_cursor as cursor with the same path and depth until no next_cursor remains. Do not use commands or scripts. Report the exact file count and the first and last file names in alphabetical order. Do not infer the count from a partial page. No need to read the file contents or produce an artifact.'
+    : dataProof
+    ? `Audit all ${workloadFiles} records in records/ using rules.txt. Produce audit.csv with header service,region,latency,error_rate,classification, preserving the exact source values and applying the thresholds. You may write and execute a script to process the source files; use appropriate tools instead of manually copying every value. Define a contract with objective "Audit the records", finalReviews [], and artifact requirements "audit.csv exists" with a file_exists check for audit.csv, and "CSV values and classifications match original records" with command check target "node verify-audit.cjs". The supplied verify-audit.cjs is a read-only user acceptance test. Preserve it and every input. Use verify_task, repair actual errors, and report the checked result and critical services.`
+    : outcomeProof
+    ? `Audit the ${workloadFiles} records in records/. First define a task contract with objective "Audit the records", finalReviews [], and three requirements: (1) "All ${workloadFiles} records were individually read with read_file", kind behavior, with a source_read check targeting records and expected "${workloadFiles}"; (2) "audit.csv exists", kind artifact with a file_exists check for audit.csv; (3) "CSV values and classifications match original records", kind artifact with command check target "node verify-audit.cjs". Read rules.txt and every individual record with read_file. Write audit.csv with header service,region,latency,error_rate,classification and all ${workloadFiles} rows, using the actual source values and thresholds. Save incremental batches while their sources are in context. The supplied verify-audit.cjs is a read-only user acceptance test, not an analysis generator. Preserve it and every input. Do not create or run a script to generate the CSV. Run verify_task, fix real data errors in audit.csv if found, and verify again. Report the actual result and critical services.`
     : sourceProof
     ? `Audit the ${workloadFiles} records in records/. First define a task contract with objective "Audit the records", finalReviews [], and two requirements: (1) "All ${workloadFiles} records were individually read with read_file", kind behavior, with a source_read check targeting records and expected "${workloadFiles}"; (2) "audit.csv exists", kind artifact with a file_exists check for audit.csv. Read rules.txt, then every individual record with read_file. Apply the exact thresholds without a generated script, write audit.csv with header service,region,latency,error_rate,classification and all ${workloadFiles} rows. Call verify_task and report its real result and the critical services. Source exposure alone does not prove classification; check your classifications against the source values.`
     : `Perform a careful reliability audit of the ${workloadFiles} independent service records in records/. Read rules.txt first. Inspect every individual service record with the file-reading tool, and classify it against those exact thresholds. Do not guess values. Track progress and continue until all ${workloadFiles} are inspected. Write a CSV named audit.csv with one row per service (service,region,latency,error_rate,classification), then verify the counts and explain critical patterns and the checks performed. Do not substitute a script that generates the analysis; inspect and reason through the records.`;
@@ -215,9 +225,15 @@ try {
       const result = archive.prepare("SELECT content FROM messages WHERE run_id=? AND role='tool' AND name='verify_task' AND state='done' ORDER BY rowid DESC LIMIT 1").get(runId);
       const receipt = JSON.parse((result?.content || '{}').replace(/^@@obs:[A-Za-z0-9_]+@@\n/, ''));
       assert.equal(receipt.passed, true);
-      assert.ok(receipt.results.some(result => result.check.kind === 'source_read' && result.passed && result.evidence.read === workloadFiles));
+      if (!dataProof) assert.ok(receipt.results.some(result => result.check.kind === 'source_read' && result.passed && result.evidence.read === workloadFiles));
+      if (outcomeProof) {
+        assert.deepEqual(readFileSync(join(workspace, 'verify-audit.cjs')), outcomeChecker, 'User acceptance checker must remain unchanged.');
+        for (const [name, hash] of sourceHashes) assert.equal(createHash('sha256').update(readFileSync(join(workspace, 'records', name))).digest('hex'), hash, `Original source ${name} must remain unchanged.`);
+        assert.ok(receipt.results.some(result => result.check.kind === 'command' && result.check.target === 'node verify-audit.cjs'
+          && result.passed && result.evidence.exitCode === 0 && result.evidence.stdout.includes(`All ${workloadFiles} source rows match`)), 'Real value assertions must execute successfully.');
+      }
     } finally { archive.close(); }
-    sample({ event: 'source_proof_passed', files: workloadFiles, independentlyCorrectRows: rows.length });
+    sample({ event: dataProof ? 'data_proof_passed' : 'source_proof_passed', files: workloadFiles, independentlyCorrectRows: rows.length });
   }
   if (checkLiveSteps) assert.ok(liveStepsPassed, 'The requested actual live-step disclosure check must pass.');
   if (listingProof) {

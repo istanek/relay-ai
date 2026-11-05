@@ -66,7 +66,10 @@ test('advertised contract nests checks; normalization preserves actual verificat
   const schema = availableTools().find(tool => tool.function.name === 'set_task_contract').function.parameters;
   assert.ok(schema.properties.requirements);
   assert.equal(schema.properties.coverage, undefined);
+  assert.ok(schema.required.includes('objective'), 'The model must see that a goal is required, not discover it through repeated tool errors');
   const requirement = { requirement: 'Report contains the required text', kind: 'artifact', checks: original('').checks };
+  await assert.rejects(executeTool('set_task_contract', { finalReviews: [], requirements: [requirement] }, context), /objective.*required/);
+  assert.equal(getAgentState(conversation.id).contract, null);
   await executeTool('set_task_contract', { objective: 'Produce the report', finalReviews: [], requirements: [requirement] }, context);
   const saved = getAgentState(conversation.id).contract;
   assert.deepEqual(saved.acceptance, [requirement.requirement]);
@@ -74,6 +77,10 @@ test('advertised contract nests checks; normalization preserves actual verificat
   await executeTool('write_file', { path: 'report.txt', content: 'required' }, context);
   await executeTool('set_task_contract', { operation: 'extend_verification', finalReviews: [], requirements: [{ ...requirement,
     checks: [{ kind: 'file_exists', target: 'report.txt', description: 'File present' }] }] }, context);
+  await executeTool('set_task_contract', { operation: 'extend_verification', objective: saved.objective, finalReviews: [], requirements: [requirement] }, context);
+  await assert.rejects(executeTool('set_task_contract', { operation: 'extend_verification', objective: 'Weaker goal', finalReviews: [], requirements: [requirement] }, context), /preserve the saved objective/);
+  assert.equal(getAgentState(conversation.id).contract.objective, saved.objective);
+  assert.deepEqual(availableTools().find(tool => tool.function.name === 'set_task_contract').function.parameters, schema, 'Schema stays stable after defining and extending a task');
   assert.deepEqual(getAgentState(conversation.id).contract.coverage[0].checkIndexes, [0, 1]);
   assert.equal((await executeTool('verify_task', {}, context)).result.passed, true);
   await assert.rejects(executeTool('set_task_contract', { operation: 'extend_verification', finalReviews: [], requirements: [{ ...requirement, requirement: 'Weaker replacement' }] }, context), /Unknown saved requirement.*Report contains/);
@@ -115,7 +122,7 @@ test('new contract schema expresses 18 separate requirements and actually verifi
   assert.equal(result.result.passed, true);
   assert.equal(result.result.acceptanceCoverage.requirements.length, 18);
   assert.ok(result.result.acceptanceCoverage.requirements.every(item => item.status === 'covered'));
-  assert.match(result.detail, /18\/18 requirements covered/);
+  assert.match(result.detail, /18\/18 declared requirements covered/);
   assert.deepEqual(getAgentState(conversation.id).contract.acceptance, requirements);
 });
 

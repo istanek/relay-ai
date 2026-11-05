@@ -22,6 +22,7 @@ import { browserAssertion, htmlVerifier, validateBrowserChecks, type HtmlRuntime
 import { assertReviewRecoveryVerification } from "./reviewRecoveryScope";
 import { requiresContractCoverage } from "./contractCoverage";
 import { sourceReadEvidence } from "./sourceReadEvidence";
+import { verificationScope } from "./verificationScope";
 
 /** Freeze discovery before the approval dialog; execution never substitutes a newly discovered command. */
 export function prepareVerificationPlan(conversationId: string, root: string, runId?: string) {
@@ -64,6 +65,7 @@ export function verificationForModel(verification: Verification) {
     ...(evidenceVersion ? { evidenceVersion } : {}),
     ...(verification.cancelled ? { cancelled: true } : {}),
     checksPassed: verification.checksPassed ?? verification.results.every(result => result.passed),
+    scope: verificationScope(verification),
     ...(verification.acceptanceCoverage ? { acceptanceCoverage: verification.acceptanceCoverage } : {}),
     results: verification.results.map(result => {
       if (!result.evidence || typeof result.evidence !== "object" || Array.isArray(result.evidence)) return result;

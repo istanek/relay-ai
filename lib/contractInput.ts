@@ -14,14 +14,14 @@ export function contractInputDefinition(legacy: ToolDefinition, allowCommands = 
     projectChecks: { type: "array", maxItems: 64, items: { type: "string", minLength: 1, maxLength: 300 }, description: "Exact pinned project names; not syntax checks." },
   }, required: ["requirement", "kind", "checks"] };
   return { ...legacy, function: { ...legacy.function,
-    description: "Owner checks. Define: requested finalReviews [{botId,paths}], [] if none. Extend: additions. correct_check: finalReviews MUST be []. Browser: fresh page, steps then assertion; text_equals needs selector/expected.",
+    description: "Owner checks. finalReviews: requested [{botId,paths}], [] if none; correct_check needs []. Browser: fresh page, setup then assertion; text_equals needs selector/expected.",
     parameters: { type: "object", properties: {
-      operation: { type: "string", enum: ["define", "extend_verification", "correct_check"], description: "Define needs objective. Extend adds evidence. Correct one owner-verified failed browser check: keep saved requirement/description; change exact expected/selector OR one setup selector OR append setup. Include correctionReason and finalReviews: []; saved independent review required." },
+      operation: { type: "string", enum: ["define", "extend_verification", "correct_check"], description: "Extend evidence. Correct one failed browser check: keep requirement/description; change exact expected/selector OR one setup selector OR append setup. Needs correctionReason, finalReviews:[] and independent review." },
       correctionReason: { type: "string", minLength: 20, maxLength: 1500 },
-      objective: properties.objective, scope: properties.scope, constraints: properties.constraints,
+      objective: { ...properties.objective, description: "Goal; repeat unchanged for extensions." }, scope: properties.scope, constraints: properties.constraints,
       decisions: properties.decisions, risks: properties.risks, finalReviews: properties.finalReviews,
-      requirements: { type: "array", maxItems: 64, items: requirement, description: "Define: all requirements. Extend: additions. Empty checks stay unverified." },
-    }, required: ["requirements", "finalReviews"] },
+      requirements: { type: "array", maxItems: 64, items: requirement, description: "Requested outcomes/checks. Reads/file presence do not prove values." },
+    }, required: ["objective", "requirements", "finalReviews"] },
   } };
 }
 
@@ -33,6 +33,10 @@ export function normalizeContractInput(args: Record<string, unknown>, previous?:
   const extending = args.operation === "extend_verification" || args.operation === "correct_check";
   if (!rows.length && !(extending && (args.finalReviews as unknown[] | undefined)?.length)) throw new Error("Provide at least one requirement with its checks, or finalReviews to add during extend_verification.");
   if (extending && !previous) throw new Error("Define the task before extending its verification.");
+  if (extending && rest.objective !== undefined) {
+    if (rest.objective !== previous!.objective) throw new Error("Verification extension must preserve the saved objective.");
+    delete rest.objective;
+  }
   const names = rows.map(row => row.requirement);
   if (new Set(names).size !== names.length) throw new Error("Each requirement must appear once; put all its checks in that entry.");
   const checks: AcceptanceCheck[] = [];

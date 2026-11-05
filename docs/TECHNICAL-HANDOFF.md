@@ -2,6 +2,27 @@
 
 ## Current feature checkpoint — 5 November 2026
 
+**Latest completion-evidence follow-up:**
+[implementation, real tests and limitations](OUTCOME-VERIFICATION-2026-11-05.md).
+The final local stage is `.release/relay-outcome-20261105-final`, build
+`YQ8U8fyJTws20g4M9Rvwa` (`.next-outcome`), with 537 matching runtime inputs.
+Tool feedback and receipts distinguish basic/no checks from content assertions.
+The contract schema now requires the objective that execution already required;
+extensions preserve it, with compatibility for older calls. Actual Qwen desktop
+tests passed existence-only disclosure, rejection of wrong data without edits,
+and repair of all 12 rows against the same immutable checker, including reload
+and usable UI. The full suite passed 3,234 tests / zero failures / seven skipped;
+the final no-check receipt branch then passed 23 focused checks.
+The larger forced-individual-read Qwen test still failed: all 150 inputs read,
+23 history recalls, no output, `needs_review` after 221.439 seconds. Do not
+promote this as a reliable long-task release or universal semantic completion.
+The same forced-read case passed with GPT-6.1-sol: 150/150 correct in 318.144 s.
+Qwen passed the ordinary script-permitted version: 150/150 correct in 48.376 s.
+These are separate protocols; neither is a new successful hours-long coding run.
+The ordinary-data UI recorded one workspace HTTP 400 after temporary-helper
+removal, while reload/composer remained usable; the exact target is not captured.
+Installed settings, main branches and existing preview launchers are unchanged.
+
 **Latest model comparison:** [full protocol and evidence](MODEL-COMPARISON-2026-11-05.md).
 On the same current Electron build/driver/150-source task, Qwen Q4 produced
 14/150 correct rows in 3m26s; GPT-6.1-sol through NVIDIA produced 150/150 correct
@@ -14,7 +35,7 @@ The original 8/10 and 9/10 reports remain archived. Only test tooling/grading
 and documentation changed; the production runtime, installed defaults and
 release/main branches remain unchanged. No new retry rule was introduced.
 
-The current tested UI runtime is `79e87ea` on `feat/spectre-supervision`, build
+The preceding model-comparison UI runtime is `79e87ea` on `feat/spectre-supervision`, build
 `EAJFmrHfsqENJRqyyY9D8` in `.release/relay-spectre-live-steps-20261105`, using
 `.next-live-steps`. All 536 compared runtime inputs match. The preceding runtime
 `2224ecb`, build `YvS1NpBNKCDTye3vBz2iw` in
@@ -38,7 +59,7 @@ Changes address failures actually observed in long local-Qwen tasks:
   Real Electron replay of a 3,229-tool archive verifies expansion, keyboard
   collapse/reopen and reload without losing stored history.
 
-Current validation: **3,230 automated passes, zero failures, seven skipped**
+Validation before the completion-evidence follow-up: **3,230 automated passes, zero failures, seven skipped**
 (3,237 total); both TypeScript checks and changed-file lint pass. On `2224ecb`,
 the actual 12-source task passed in 32 seconds, and the **1,500-source
 task passed in 30m23s**: every output value independently correct, every source

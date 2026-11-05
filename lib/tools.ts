@@ -444,8 +444,12 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   }
   for (const key of EMPTY_MEANS_DEFAULT[name] ?? []) if (blank(args[key])) delete args[key];
   if (name === "set_task_contract" && "requirements" in args) {
-    validate(args, contractInputDefinition(definition).function.parameters, name);
-    if ((!args.operation || args.operation === "define") && !args.objective) throw new Error("set_task_contract.objective is required when defining the task.");
+    const input = contractInputDefinition(definition).function.parameters;
+    // The stable model-facing schema requires the goal on every call, avoiding
+    // an optional field that fails only at execution. Older extension calls may
+    // omit it; a supplied goal must still exactly match the immutable contract.
+    if (args.operation === "extend_verification" || args.operation === "correct_check") input.required = input.required?.filter(key => key !== "objective");
+    validate(args, input, name);
     args = normalizeContractInput(args, context.runId ? runEvidenceContract(context.conversationId, context.runId)?.contract : null);
   }
   // Check indexes are part of the frozen requirement mapping. Invalid checks
@@ -740,7 +744,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
             ? "Inspect the evidence and use dispatch_coding_worker for implementation repairs, then inspect the changed source and use verify_task."
             : "Inspect the evidence, fix the cause and verify again.");
       return { result: { ...verificationForModel(result), ...(!result.passed ? { error: feedback } : {}) },
-        detail: `${result.results.filter(check => check.passed).length}/${result.results.length} checks passed${coverage ? `; ${coverage.requirements.filter(item => item.status === "covered").length}/${coverage.requirements.length} requirements covered${coverage.version === null ? " (unmapped)" : ""}` : ""}` };
+        detail: `${result.results.filter(check => check.passed).length}/${result.results.length} checks passed${coverage ? `; ${coverage.requirements.filter(item => item.status === "covered").length}/${coverage.requirements.length} declared requirements covered${coverage.version === null ? " (unmapped)" : ""}` : ""}` };
     }
     case "web_search": {
       // A provider whose key was refused answers through DuckDuckGo, with a note, instead of costing a round (lib/search.ts).

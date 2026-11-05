@@ -11,6 +11,7 @@ import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from 
 import type { ReviewFile } from "./CodeReview";
 import { isMarkdown, isImage, OpenFileButton } from "./ArtifactPreview";
 import { declaredArtifactsFromRun, websiteArtifactsFromRun } from "@/lib/chatTurns";
+import { verificationScope } from "@/lib/verificationScope";
 type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
 import { continuationBrief, isReviewReason, reviewGapNotes, reviewRows, receiptReviewSummary, runNotice } from "@/lib/reviewPresentation";
 
@@ -31,6 +32,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   const commands = useMemo(() => (receipt?.commands ?? []).filter(command => typeof command?.command === "string"), [receipt]);
   const verification = receipt?.verification, notice = runNotice(run, error), review = receiptReviewSummary(receipt);
   const coverage = verification?.acceptanceCoverage;
+  const evidenceScope = verificationScope(verification);
   const coveredRequirements = coverage?.requirements.filter(requirement => requirement.status === "covered").length ?? 0;
   const codingWorkers = receipt?.codingWorkers ?? [];
   const workerChanges = codingWorkers.reduce((total, worker) => total + (worker.recordedChanges ?? 0), 0);
@@ -103,6 +105,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     {receipt.changes.length > 0 && <ul>{receipt.changes.map((change, index) => <li key={index}><code>{change.path}</code> · SHA-256 {change.sha256.slice(0, 12)}</li>)}</ul>}
     {/* Receipts written before lib/receipts.ts skipped a failed call's error row hold entries without a command. */}
     {commands.length > 0 && <ul>{commands.map((command, index) => <li key={index}><code>{command.command.slice(0, 300)}</code> · {command.background ? "ran in the background" : `exit ${command.exitCode ?? "unknown"}`}{command.timedOut ? " · timed out" : ""}{command.cancelled ? " · cancelled" : ""}</li>)}</ul>}
+    {evidenceScope && <p className="sp-modal-note" aria-label="Verification scope">{evidenceScope.detail}</p>}
     {verification && <ul>{verification.results.map((result, index) => <li key={index}>{result.passed ? "✓" : "✗"} {result.check.description}: {result.detail}</li>)}</ul>}
     {coverage && <details className="sp-verification-notes" open={!coverage.complete}>
       <summary>Requirement checks · {coveredRequirements}/{coverage.requirements.length}{coverage.version === null && " · Not mapped"}</summary>

@@ -1,6 +1,7 @@
 import type { AgentRun, CoverageGap, ReviewAnswer, ReviewThresholds, ReviewWeek, SemanticReview, RunReceipt } from "./types";
 import { blockingGaps } from "./reviewCoverage";
 import { CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD } from "./continuePrompt";
+import { verificationScope } from "./verificationScope";
 /** Fixer imports it from here; the one definition is lib/continuePrompt.ts. */
 export { CONTINUE_PROMPT };
 
@@ -489,6 +490,11 @@ export function runNotice(run?: AgentRun, error?: string | null, connections?: s
     return { tone: "warning", title: "Requirements not verified", message: "The executed checks passed, but some task requirements still lack verified evidence. The agent needs to add the missing checks and verify again." };
   if (error && !isReviewReason(error, receipt?.semanticReview)) return { tone: "error", ...failureNotice(error, connections) };
   if (receipt?.verification?.passed === false) return { tone: "error", title: "Checks failed", message: "One or more acceptance checks did not pass." };
+  const scope = verificationScope(receipt?.verification);
+  if (run?.status === "completed" && (!receipt?.verification?.results?.length || (scope?.allPassed && scope.basicOnly))
+    && (receipt?.changes?.length || receipt?.artifacts?.length || receipt?.verification?.artifacts?.length))
+    return { tone: "neutral", title: "Finished · output not verified", message: scope?.detail
+      ?? "No acceptance check results were recorded for these files. Their content and requested behavior were not verified.", canContinue: false };
   if (run?.status === "needs_review") {
     const review = receipt?.semanticReview;
     if (review?.status === "concern") return { tone: "warning", title: "Review needed", message: review.detail };
