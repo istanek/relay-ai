@@ -2,7 +2,7 @@
 
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { markdownCache, renderMarkdown } from "@/lib/markdownRender";
-import { presentResponses, type ResponsePart, type PresentedResponse } from "@/lib/responsePresentation";
+import { presentResponses, presentLiveSteps, type ResponsePart, type PresentedResponse } from "@/lib/responsePresentation";
 import { detectLanguage } from "@/lib/responseLanguage";
 import BotAvatar from "./BotAvatar";
 import CodeBlock from "./CodeBlock";
@@ -53,7 +53,7 @@ const ResponseText = memo(function ResponseText({ content, live = false }: { con
 /** The rows themselves, shared by the live list and the folded one so they cannot drift apart. */
 export function StepRows({ steps }: { steps: NonNullable<ResponsePart["steps"]> }) {
   return <ol className="sp-run-steps" aria-label="Steps">
-    {steps.map(step => <li key={step.id} data-state={step.state}>
+    {steps.map(step => <li key={step.id} data-step-id={step.id} data-state={step.state}>
       <span aria-hidden="true">{step.state === "active" ? "◌" : step.state === "queued" ? "○" : step.state === "done" ? "✓" : step.state === "unverified" ? "?" : "!"}</span>
       <div><strong>{step.label}</strong>{step.detail && <small>{step.detail}</small>}<StageAttachments attachments={step.attachments} /></div>
     </li>)}
@@ -88,18 +88,27 @@ function EarlierAnswer({ part, searchMatch }: { part: PresentedResponse; searchM
 
 function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, afterPart, searchMessageId }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void; run?: Pick<AgentRun, "id" | "workspace">; preserveUpdates?: boolean; afterPart?: (part: ResponsePart) => ReactNode; searchMessageId?: string }) {
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [earlierStepsOpen, setEarlierStepsOpen] = useState(false);
   const runId = run?.id, workspace = run?.workspace;
   const artifactContext = useMemo(() => runId && workspace ? { id: runId, workspace } : undefined, [runId, workspace]);
-  // Live: every round the agent has written stays on screen, in order. Finished: the answer, with the rest in history.
+  // Live prose stays on screen in order; older tool rows fold without discarding
+  // their rounds. Finished: the answer, with the rest in history.
   // A coding timeline keeps its dispatch rounds as durable insertion points for the worker and subsequent review.
   const keepTimeline = Boolean(afterPart);
   const { visible, history, activeMessageId } = useMemo(() => presentResponses(parts, !done || preserveUpdates || keepTimeline, !done), [parts, done, preserveUpdates, keepTimeline]);
+  const liveSteps = useMemo(() => done ? null : presentLiveSteps(visible), [done, visible]);
   // A round folded into Run activity at the end of the turn can still be being read aloud; its Stop is on the answer.
   const answerId = [...visible].reverse().find(part => part.content.trim() && !part.withdrawn && part.earlierVersion !== "superseded")?.id;
   const folded = useMemo(() => [...history.filter(part => part.content.trim()).map(part => part.id), ...visible.filter(part => part.earlierVersion === "superseded").map(part => part.id)], [history, visible]);
   useEffect(() => { if (searchMessageId && history.some(part => part.id === searchMessageId && part.content.trim())) setHistoryOpen(true); }, [searchMessageId, history]);
   return <ChatArtifactContext.Provider value={artifactContext}>
-    {visible.map(part => <Fragment key={part.id}><section className={part.content.trim() && !part.withdrawn ? "sp-bot-response" : undefined} data-bot-id={part.bot.id} data-response-id={part.id}
+    {liveSteps && liveSteps.count > 0 && <details className={styles.history} aria-label="Earlier steps" open={earlierStepsOpen} onToggle={event => setEarlierStepsOpen(event.currentTarget.open)}>
+      <summary>Earlier steps <span>· {liveSteps.count}{liveSteps.failed > 0 && ` · ${liveSteps.failed} failed`}</span></summary>
+      {earlierStepsOpen && <ol className={styles.entries}>{liveSteps.earlier.map(part => <li key={part.id} data-bot-id={part.bot.id}>
+        <header><strong>{part.bot.name}</strong></header><StepRows steps={part.steps} />
+      </li>)}</ol>}
+    </details>}
+    {visible.map(part => <Fragment key={part.id}>{Boolean(part.content.trim() || part.earlierVersion || part.withdrawn || part.handoff || liveSteps?.current.get(part.id)?.length) && <section className={part.content.trim() && !part.withdrawn ? "sp-bot-response" : undefined} data-bot-id={part.bot.id} data-response-id={part.id}
       data-message-id={part.content.trim() && !part.withdrawn ? part.id : undefined} data-review-revision={part.reviewRevision?.action} data-search-match={part.id === searchMessageId || undefined} tabIndex={part.id === searchMessageId ? -1 : undefined}>
       {/* Taken back mid-run. It is folded rather than removed, because it was on screen being read. */}
       {part.earlierVersion ? <EarlierAnswer part={part} searchMatch={part.id === searchMessageId} /> : part.withdrawn
@@ -123,9 +132,9 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
       {/* What the round did, under what it said, while the run is working; the pairing comes from lib/chatTurns.ts.
           A finished turn shows them once for the whole turn instead (StepHistory, app/page.tsx), because by then the
           rounds that made them are themselves folded into the run history above. */}
-      {!done && part.steps?.length ? <div className="sp-live-steps"><StepRows steps={part.steps} /></div> : null}
+      {liveSteps?.current.get(part.id)?.length ? <div className="sp-live-steps"><StepRows steps={liveSteps.current.get(part.id)!} /></div> : null}
       {part.handoff && <div className="sp-handoff" role="status"><BotAvatar bot={part.handoff.from} /><span>{part.handoff.from.name} → {part.handoff.to.name}<small>{part.handoff.reason}</small></span><BotAvatar bot={part.handoff.to} />{onOpenBot && <button type="button" onClick={() => onOpenBot(part.handoff!.to.id)}>Open {part.handoff.to.name} task</button>}</div>}
-    </section>{afterPart?.(part)}</Fragment>)}
+    </section>}{afterPart?.(part)}</Fragment>)}
     {history.length > 0 && <details className={styles.history} aria-label="Run activity" open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}>
       <summary>Run activity <span>· {history.length} {history.length === 1 ? "entry" : "entries"}</span></summary>
       {historyOpen && <ol className={styles.entries}>

@@ -1,11 +1,40 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { presentResponses, SUBSTANTIAL_PROSE } from "../lib/responsePresentation.ts";
+import { presentResponses, presentLiveSteps, RECENT_LIVE_STEPS, SUBSTANTIAL_PROSE } from "../lib/responsePresentation.ts";
 
 const spark = { id: "spark", name: "Spark", avatar: "S", color: "#888" };
 const mia = { id: "mia", name: "Mia", avatar: "M", color: "#999" };
 const part = (id, content = "", thinking = "", bot = spark) => ({ id, bot, content, thinking });
+
+test("a long live run retains every step exactly once while bounding its visible completed rows", () => {
+  const parts = Array.from({ length: 300 }, (_, i) => ({ ...part(`round-${i}`, i === 0 ? "Reading the sources." : "", "", i % 2 ? mia : spark),
+    steps: Array.from({ length: 10 }, (_, j) => ({ id: `step-${i}-${j}`, label: "Reading a file", state: "done" })) }));
+  const before = structuredClone(parts), shown = presentResponses(parts, true);
+  const view = presentLiveSteps(shown.visible);
+  assert.equal([...view.current.values()].flat().length, RECENT_LIVE_STEPS);
+  assert.equal(view.count, 3000 - RECENT_LIVE_STEPS);
+  const all = [...view.current.values()].flat().concat(view.earlier.flatMap(part => part.steps));
+  assert.equal(new Set(all.map(step => step.id)).size, 3000);
+  assert.deepEqual(all.map(step => step.id).sort(), parts.flatMap(part => part.steps.map(step => step.id)).sort());
+  assert.equal(view.earlier[1].bot.id, "mia", "Earlier rows keep their actual speaker.");
+  assert.equal(shown.visible[0].content, "Reading the sources.", "Folding steps does not withdraw user-facing prose.");
+  assert.deepEqual(parts, before, "The journal and response objects remain unchanged.");
+});
+
+test("older active and queued actions stay visible while finished failures remain discoverable", () => {
+  const parts = [{ ...part("old"), steps: [
+    { id: "active", label: "Working", state: "active" },
+    { id: "queued", label: "Queued", state: "queued" },
+    { id: "failure", label: "Failed check", state: "error" },
+  ] }, { ...part("new"), steps: Array.from({ length: RECENT_LIVE_STEPS }, (_, i) => ({ id: `done-${i}`, label: "Saved", state: "done" })) }];
+  const view = presentLiveSteps(parts);
+  assert.deepEqual(view.current.get("old").map(step => step.id), ["active", "queued"]);
+  assert.equal(view.current.get("new").length, RECENT_LIVE_STEPS);
+  assert.equal(view.count, 1); assert.equal(view.failed, 1);
+  assert.equal(view.earlier[0].steps[0].id, "failure");
+  assert.deepEqual(presentLiveSteps([]).earlier, []);
+});
 
 test("dozens of reasoning-only rounds produce no empty main-chat replies", () => {
   const rounds = Array.from({ length: 40 }, (_, i) => part(String(i), "", `Synthetic reasoning fixture ${i}`));

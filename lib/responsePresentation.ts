@@ -24,6 +24,35 @@ export type PresentedResponse = ResponsePart & { earlierVersion?: "superseded" |
 /** Characters of prose from which a finished turn keeps an earlier round on screen instead of folding it away. */
 export const SUBSTANTIAL_PROSE = 400;
 
+/** A live transcript must not mount hours of finished tool rows on every update.
+ * Keep recent results and every pending action visible; older results remain in
+ * a disclosure with their original round and bot. This never changes run data. */
+export const RECENT_LIVE_STEPS = 32;
+export function presentLiveSteps(parts: readonly PresentedResponse[]) {
+  const retained = new Set<ResponseStep>();
+  let completed = 0;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const steps = parts[i].steps ?? [];
+    for (let j = steps.length - 1; j >= 0; j--) {
+      const step = steps[j];
+      if (step.state === "active" || step.state === "queued" || completed++ < RECENT_LIVE_STEPS) retained.add(step);
+    }
+  }
+  const current = new Map<string, ResponseStep[]>();
+  const earlier: { id: string; bot: BotIdentity; steps: ResponseStep[] }[] = [];
+  let count = 0, failed = 0;
+  for (const part of parts) {
+    const recent: ResponseStep[] = [], older: ResponseStep[] = [];
+    for (const step of part.steps ?? []) (retained.has(step) ? recent : older).push(step);
+    current.set(part.id, recent);
+    if (older.length) {
+      earlier.push({ id: part.id, bot: part.bot, steps: older });
+      count += older.length; failed += older.filter(step => step.state === "error").length;
+    }
+  }
+  return { current, earlier, count, failed };
+}
+
 /**
  * Keep conversation output separate from the agent's intermediate rounds.
  * A newly started empty round must not replace the latest meaningful update.

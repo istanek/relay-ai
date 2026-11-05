@@ -17,6 +17,12 @@ const temp = tempWorkspace(), profile = join(temp.path, 'profile'), workspace = 
 const sourceProof = process.argv.includes('--source-proof');
 const listingProof = process.argv.includes('--listing-proof');
 assert.ok(!(sourceProof && listingProof), 'Select one proof mode.');
+// Explicit test-profile setting only. Preserve the production default unless
+// selected before launch, and record it so timings cannot hide a mode change.
+const thinking = process.env.RELAY_SOAK_THINKING;
+assert.ok(thinking === undefined || thinking === 'on' || thinking === 'off', 'RELAY_SOAK_THINKING must be on or off.');
+// Opt in with enough real model work to inspect a growing transcript mid-run.
+const checkLiveSteps = process.env.RELAY_SOAK_CHECK_LIVE_STEPS === '1';
 const output = process.env.RELAY_SOAK_LOG || join(root, 'tests/.tmp/spectre-soak.jsonl');
 const durationMs = Math.min(7200000, Math.max(sourceProof || listingProof ? 1000 : 3600000,
   Number(process.env.RELAY_SOAK_MS) || (sourceProof || listingProof ? 600000 : 3600000)));
@@ -45,9 +51,13 @@ Object.assign(env, { NODE_ENV: 'production', SPARK_BUILD_DIR: build, SPARK_CHAT_
   AGENT_MAX_RUN_SECONDS: '7200', SPARK_TASK_MAX_ROUNDS: '1000', OLLAMA_LAN_DISCOVERY: 'false', AGENT_AUTO_LEARN: 'false',
   SPARK_MCP_HIDDEN: '*', SPARK_MCP_SERVERS: '', TYPESAFE_ENABLED: 'false', LLM_ENDPOINTS: 'localtest',
   LLM_LOCALTEST_URL: 'http://127.0.0.1:8080/v1', LLM_LOCALTEST_TYPE: 'openai', LLM_MODEL: model });
+if (thinking !== undefined) env.LLM_ENABLE_THINKING = thinking === 'on' ? 'true' : 'false';
 let app, monitorDb, runId, conversationId, terminal, started = Date.now(), consecutiveErrors = 0, uiReopened = false, lateUiReopened = false;
+let liveStepsAttempted = false, liveStepsPassed = false;
 try {
-  sample({ event: 'starting', model, durationMs, workloadFiles, sourceProof, listingProof });
+  sample({ event: 'starting', model, durationMs, workloadFiles, sourceProof, listingProof, thinking: thinking ?? 'default', checkLiveSteps,
+    buildId: readFileSync(join(root, build, 'BUILD_ID'), 'utf8').trim(),
+    driverSha256: createHash('sha256').update(readFileSync(new URL(import.meta.url))).digest('hex') });
   app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(profile), env });
   // Keep the machine awake for this unattended run without keeping its display on;
   // Electron releases this blocker automatically when the isolated app exits.
@@ -101,6 +111,28 @@ try {
         assert.equal(monitorDb.prepare('SELECT count(*) AS count FROM runs WHERE conversation_id=?').get(conversationId).count, before);
         lateUiReopened = true;
         sample({ event: 'desktop_late_run_reopened', runId: run.id, elapsedMs: Date.now() - reopening, attempts: before, status: current });
+      }
+      if (checkLiveSteps && run?.status === 'running' && !liveStepsAttempted
+        && monitorDb.prepare("SELECT count(*) AS count FROM messages WHERE run_id=? AND role='tool' AND state='done'").get(run.id).count >= 64) {
+        liveStepsAttempted = true;
+        const fold = page.locator('details[aria-label="Earlier steps"]'), summary = fold.locator(':scope > summary');
+        await summary.waitFor();
+        assert.equal(await fold.locator('[data-step-id]').count(), 0, 'Closed earlier steps must not mount rows.');
+        const current = page.locator('.sp-live-steps [data-step-id]');
+        const beforeIds = await current.evaluateAll(rows => rows.map(row => row.getAttribute('data-step-id')));
+        const finishedRows = await current.evaluateAll(rows => rows.filter(row => !['active','queued'].includes(row.getAttribute('data-state'))).length);
+        assert.ok(finishedRows <= 32, 'The live transcript must bound finished rows.');
+        await summary.click(); await fold.locator('[data-step-id]').first().waitFor();
+        const expanded = await page.locator('[data-step-id]').evaluateAll(rows => rows.map(row => row.getAttribute('data-step-id')));
+        assert.equal(new Set(expanded).size, expanded.length, 'Expansion must not duplicate steps.');
+        assert.ok(beforeIds.every(id => expanded.includes(id)), 'Current steps must remain available across expansion.');
+        const earlierRows = await fold.locator('[data-step-id]').count();
+        assert.ok(earlierRows >= 32, 'The earlier real work remains accessible.');
+        await summary.click(); await page.waitForFunction(() => document.querySelectorAll('details[aria-label="Earlier steps"] [data-step-id]').length === 0);
+        await summary.focus(); await page.keyboard.press('Enter'); await fold.locator('[data-step-id]').first().waitFor();
+        await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelectorAll('details[aria-label="Earlier steps"] [data-step-id]').length === 0);
+        liveStepsPassed = true;
+        sample({ event: 'desktop_live_steps_passed', runId: run.id, finishedRows, earlierRows, keyboardReopened: true, closedRows: 0 });
       }
       const probeStarted = Date.now();
       const detail = run ? await page.evaluate(async id => {
@@ -171,6 +203,7 @@ try {
     } finally { archive.close(); }
     sample({ event: 'source_proof_passed', files: workloadFiles, independentlyCorrectRows: rows.length });
   }
+  if (checkLiveSteps) assert.ok(liveStepsPassed, 'The requested actual live-step disclosure check must pass.');
   if (listingProof) {
     assert.ok(uiReopened, 'The actual active chat must reopen with a visible Stop control and no duplicate run.');
     assert.equal(terminal, 'completed', 'The listing task must actually complete.');
