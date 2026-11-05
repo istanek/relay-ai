@@ -5,16 +5,19 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync, backup } from 'node:sqlite';
 import electronPath from 'electron';
 import { _electron } from 'playwright';
 import { appWindow, launchFolder, tempWorkspace } from './helpers.mjs';
 import { captureLocalModel } from './local-model-capture.mjs';
-import { auditOrderEngine } from './order-engine-spec-audit.mjs';
 
 const root = process.cwd(), build = process.env.SPARK_BUILD_DIR, output = process.env.RELAY_CODING_LOG;
 const single = process.env.RELAY_CODING_MODE === 'single';
+// Explicit follow-up protocol: a recorded output can pass its old tests and
+// still fail the independent specification audit. Never call this a fresh
+// whole-project repair, or require a nonexistent failed old-suite receipt.
+const semanticReplay = process.env.RELAY_CODING_BASELINE === 'specification';
 const thinking = process.env.RELAY_CODING_THINKING || 'off';
 assert.ok(['off', 'low'].includes(thinking), 'Select a recorded thinking mode: off or low.');
 assert.ok(build && output, 'Select a production build and private evidence path.');
@@ -28,7 +31,22 @@ for (const [file, digest] of Object.entries(originalHashes)) assert.equal(digest
 const sample = value => appendFileSync(output, JSON.stringify({ at: new Date().toISOString(), ...value }) + '\n');
 const baseline = spawnSync(process.execPath, ['tests/acceptance.mjs'], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 60000 });
 writeFileSync(`${output}.baseline.log`, baseline.stdout + baseline.stderr);
-assert.equal(baseline.status, 1, 'Initial real project must fail its read-only checks.');
+assert.equal(baseline.status, semanticReplay ? 0 : 1, 'Starting project must match the selected baseline protocol.');
+// Each audit gets fresh ESM modules, including transitive imports. A baseline
+// import in this driver would otherwise cache the broken code for the final
+// audit even after the live worker repaired the files.
+const auditWorkspace = () => {
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL('./order-engine-spec-audit.mjs', import.meta.url)), workspace],
+    { encoding: 'utf8', windowsHide: true, timeout: 60000, maxBuffer: 2 * 1024 * 1024 });
+  assert.ok(result.status === 0 || result.status === 1, `Independent audit could not execute: ${result.error || result.stderr}`);
+  return JSON.parse(result.stdout);
+};
+const baselineAudit = semanticReplay ? auditWorkspace() : null;
+if (semanticReplay) {
+  assert.ok(process.env.RELAY_CODING_SOURCE, 'Specification replay requires an explicit recorded workspace.');
+  assert.ok(baselineAudit.failed > 0, 'The recorded workspace must have a real independently reproduced specification defect.');
+  writeFileSync(`${output}.baseline-spec-audit.json`, JSON.stringify(baselineAudit, null, 2));
+}
 const slots = await (await fetch('http://127.0.0.1:8080/slots')).json();
 assert.ok(slots.every(slot => !slot.is_processing), 'Wait for the local model to be idle.');
 const model = (await (await fetch('http://127.0.0.1:8080/v1/models')).json()).data[0].id;
@@ -49,7 +67,9 @@ let app, db, runId, conversationId, elapsedStart, reloaded = false, lateReload =
 try {
   sample({ event: 'starting', model, thinking, profileIsolated: true, buildId: readFileSync(join(root,build,'BUILD_ID'),'utf8').trim(),
     fixedFiles: originalHashes, source: process.env.RELAY_CODING_SOURCE || 'original-broken-fixture', captured: Boolean(capture), mode: single ? 'single' : 'team',
-    driverSha256: hash(readFileSync(new URL(import.meta.url))), baseline: baseline.stdout.trim().split('\n').at(-1) });
+    driverSha256: hash(readFileSync(new URL(import.meta.url))), baseline: baseline.stdout.trim().split('\n').at(-1),
+    protocol: semanticReplay ? 'recorded-specification-repair' : 'failing-original-suite',
+    ...(baselineAudit ? { baselineAudit: { passed: baselineAudit.passed, failed: baselineAudit.failed, total: baselineAudit.total } } : {}) });
   app = await _electron.launch({ executablePath: electronPath, args: [launcher], cwd: launchFolder(profile), env });
   await app.evaluate(({ powerSaveBlocker }) => powerSaveBlocker.start('prevent-app-suspension'));
   const page = await appWindow(app);
@@ -124,7 +144,7 @@ try {
   // This is external post-run evaluation, not an extra test secretly inserted
   // into the agent's pinned suite. Report both results; a green old suite alone
   // must not become a full benchmark pass when explicit spec requirements fail.
-  const audit = await auditOrderEngine(workspace);
+  const audit = auditWorkspace();
   writeFileSync(`${output}.spec-audit.json`, JSON.stringify(audit, null, 2));
   sample({event:'specification_audit',passed:audit.passed,failed:audit.failed,total:audit.total,
     failures:audit.results.filter(item=>!item.passed)});
@@ -143,7 +163,7 @@ try {
   }
   if (!single) {
     assert.ok(commandReceipts > 0, 'Coordinator must receive real command results from its workers.');
-    assert.ok(failedCommandReceipts > 0, 'The initially broken project must supply actual failing test evidence.');
+    if (!semanticReplay) assert.ok(failedCommandReceipts > 0, 'The initially broken project must supply actual failing test evidence.');
   }
   sample({event:'command_handoff_verified',commandReceipts,failedCommandReceipts});
   assert.equal(run?.status,'completed',single ? 'The coding agent must complete.' : 'Coordinator must complete, not merely receive a worker result.');

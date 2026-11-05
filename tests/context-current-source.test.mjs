@@ -10,6 +10,7 @@ import { resolveEndpoint } from '../lib/provider.ts';
 import { executeTool, availableTools } from '../lib/tools.ts';
 import { asCodingWorker, workerInstruction } from '../lib/workerPolicy.ts';
 import { recordOutputRecovery } from '../lib/runLoopTurn.ts';
+import { bindRunToTask } from '../lib/taskCoordinator.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 
 const original = { ...process.env }, cleanups = [];
@@ -20,7 +21,7 @@ afterEach(() => {
 });
 const sized = (text, bytes) => text.repeat(Math.ceil(bytes / text.length)).slice(0, bytes);
 
-function fixture(requestBytes = 8733) {
+function fixture(requestBytes = 8733, requestText) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   useProvider('http://127.0.0.1:1/v1');
   Object.assign(process.env, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, 'agent'), SPARK_CHAT_CONFIG_FILE: join(temp.path, 'config.env'), SPARK_CHAT_DB: join(temp.path, 'context.sqlite'), SPARK_MCP_SERVERS: '' });
@@ -30,7 +31,7 @@ function fixture(requestBytes = 8733) {
   // Match the actual failed worker's 8,733-character assignment, 5,553-character
   // run block, 611-character identity and 2,735-character historical head. These
   // are authored fixture requirements, not copied private profile data.
-  const request = sized('Implement the assigned shop controls. Preserve the original page and frozen acceptance checks. ', requestBytes);
+  const request = requestText ?? sized('Implement the assigned shop controls. Preserve the original page and frozen acceptance checks. ', requestBytes);
   addMessage(chat.id, 'user', request, { runId });
   const contract = { runId, objective: 'Implement the assigned shop interactions.', scope: ['index.html'],
     acceptance: Array.from({ length: 17 }, (_, i) => sized(`Requirement ${i}: preserve the supplied cart, search and accessible controls. `, 185)),
@@ -74,6 +75,151 @@ function fixture(requestBytes = 8733) {
     { outputRecoveries: 0, semanticRepairs: 0, streamRecoveries: 0 }, { outputCeiling: cfg.maxTokens }, { kind: 'reasoning', tools: [] }, serial);
   return { temp, chat, cfg, runId, request, content, read, record, prepare, recover };
 }
+
+test('exact named input survives repeated 32k compaction and SQLite reopen as tool evidence', () => asCodingWorker(async () => {
+  const f = fixture(0, 'Repair the project according to `brief.txt`. Do not modify the supplied requirements.');
+  const brief = sized('Keep the exact rule: timestamp zero is valid; tax rounds half up.\n', 5500);
+  writeFileSync(join(f.temp.path, 'brief.txt'), brief);
+  const read = await f.read({ path: 'brief.txt' }, 1);
+  await f.prepare(2);
+  f.record('run_command', { command: 'node tests.mjs' }, { result: { command: 'node tests.mjs', exitCode: 1,
+    stdout: 'PASS unrelated case\n'.repeat(700), stderr: 'FAIL expected safe integer, actual unsafe total' } }, 2);
+  let compactions = 0;
+  for (let index = 0; index < 16; index++) {
+    const path = `implementation-${index}.txt`;
+    writeFileSync(join(f.temp.path, path), sized(`Implementation ${index}, not the requirement.\n`, 9000));
+    await f.read({ path }, index + 2);
+    const next = await f.prepare(index + 3);
+    compactions += Number(next.shape.compacted);
+    assert.equal(next.messages.find(message => message.tool_call_id === read.id)?.content, read.payload,
+      'Newer implementation reads must not evict the original named input');
+    assert.equal(next.messages.find(message => message.tool_call_id === read.id)?.role, 'tool');
+    assert.ok(next.messages.some(message => typeof message.content === 'string'
+      && message.content.includes('FAIL expected safe integer, actual unsafe total')),
+    'The actual pending assertion must survive together with the original input');
+  }
+  assert.ok(compactions >= 2, 'Exercise actual repeated context compaction');
+  if (read.handle) assert.equal(getObservation(read.handle).packed_at, null);
+  const before = await f.prepare(21);
+  closeDb();
+  assert.deepEqual((await f.prepare(22)).messages, before.messages, 'Retention has no volatile second cache');
+  // A new recorded revision retires the old bytes, even for a named input.
+  const changed = await executeTool('edit_file', { path: 'brief.txt', old_text: brief, new_text: 'Replacement requirements',
+    expected_hash: JSON.parse(read.payload).sha256 }, { conversationId: f.chat.id, runId: f.runId, workspace: f.temp.path });
+  f.record('edit_file', { path: 'brief.txt' }, changed, 23);
+  for (let i = 0; i < 5; i++) {
+    await f.read({ path: `implementation-${i}.txt` }, 24 + i);
+    await f.prepare(25 + i);
+  }
+  assert.notEqual((await f.prepare(31)).messages.find(message => message.tool_call_id === read.id)?.content, read.payload);
+}));
+
+test('parallel read companions do not consume the named-input share; complete groups still fit the physical window', () => asCodingWorker(async () => {
+  const f = fixture(0, 'Read brief.txt to implement the project. Preserve config.json.');
+  const brief = sized('Original rule: validate all stock entries and reject integer overflow.\n', 5500);
+  writeFileSync(join(f.temp.path, 'brief.txt'), brief);
+  writeFileSync(join(f.temp.path, 'config.json'), '{"type":"module"}');
+  writeFileSync(join(f.temp.path, 'implementation.txt'), sized('Unrelated implementation details in the same read batch.\n', 8000));
+  const batch = async (paths, number) => {
+    const calls = paths.map((path, i) => ({ id: `batch-${number}-${i}`, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path }) } }));
+    const outcomes = await Promise.all(paths.map(path => executeTool('read_file', { path }, { conversationId: f.chat.id, runId: f.runId, workspace: f.temp.path })));
+    addMessage(f.chat.id, 'assistant', '', { runId: f.runId, toolCalls: JSON.stringify(calls) });
+    const results = outcomes.map((outcome, i) => {
+      const payload = JSON.stringify(outcome.result), archived = archiveIfLarge(f.chat.id, 'read_file', payload, number);
+      addMessage(f.chat.id, 'tool', withHandle(payload, archived.handle), { runId: f.runId, name: 'read_file', toolCallId: calls[i].id, state: 'done' });
+      return { id: calls[i].id, payload };
+    });
+    return { calls, results };
+  };
+  const original = await batch(['brief.txt', 'implementation.txt'], 1);
+  await f.prepare(2);
+  const config = await batch(['config.json', 'implementation.txt'], 3);
+  let compactions = 0;
+  for (let i = 0; i < 12; i++) {
+    writeFileSync(join(f.temp.path, `new-${i}.txt`), sized(`Later code ${i}.\n`, 9000));
+    await f.read({ path: `new-${i}.txt` }, i + 4);
+    const next = await f.prepare(i + 5);
+    compactions += Number(next.shape.compacted);
+    for (const group of [original, config]) {
+      assert.equal(next.messages.find(message => message.tool_call_id === group.results[0].id)?.content, group.results[0].payload);
+      const assistant = next.messages.find(message => message.tool_calls?.some(call => call.id === group.calls[0].id));
+      assert.deepEqual(assistant.tool_calls, group.calls, 'Keep the original parallel call group, not a fabricated replacement');
+      for (const call of group.calls) assert.equal(next.messages.filter(message => message.tool_call_id === call.id).length, 1);
+    }
+  }
+  assert.ok(compactions >= 2);
+  const before = await f.prepare(19);
+  closeDb();
+  assert.deepEqual((await f.prepare(20)).messages, before.messages);
+}));
+
+test('an unrelated basename or a large named file cannot monopolize the input budget', () => asCodingWorker(async () => {
+  for (const request of ['Read docs/brief.txt and preserve it.', 'Read brief.txt.bak and preserve it.', 'Read brief.txt and preserve it.']) {
+    const f = fixture(0, request);
+    // The third case is an exact reference but exceeds the bounded input share.
+    writeFileSync(join(f.temp.path, 'brief.txt'), sized('Original input body.\n', request.includes('Read brief.txt and') ? 18000 : 5500));
+    const read = await f.read({ path: 'brief.txt' }, 1);
+    await f.prepare(2);
+    for (let i = 0; i < 12; i++) {
+      writeFileSync(join(f.temp.path, `code-${i}.txt`), sized('New implementation detail.\n', 9000));
+      await f.read({ path: `code-${i}.txt` }, i + 2);
+      await f.prepare(i + 3);
+    }
+    assert.notEqual((await f.prepare(20)).messages.find(message => message.tool_call_id === read.id)?.content, read.payload, request);
+    assert.equal(read.handle ? getObservation(read.handle).content
+      : listMessages(f.chat.id).find(row => row.tool_call_id === read.id)?.content, read.payload, 'The exact input remains recallable');
+    closeDb();
+  }
+}));
+
+test('named human input uses the soft reply reserve before being discarded under a large mandatory head', () => asCodingWorker(async () => {
+  const f = fixture(0, 'Implement brief.txt exactly.');
+  const initial = await f.prepare(1);
+  const budget = compactionBudget(f.cfg.contextTokens, Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3), f.cfg.maxTokens);
+  f.cfg.agentIdentity += 'x'.repeat(Math.max(0, Math.floor((budget - 1200 - estimateTokens(initial.messages)) * 3)));
+  writeFileSync(join(f.temp.path, 'brief.txt'), sized('The original exact requirement, preserved despite a large task contract.\n', 5500));
+  const read = await f.read({ path: 'brief.txt' }, 2);
+  await f.prepare(3);
+  for (let i = 0; i < 8; i++) {
+    f.record('list_files', {}, { result: { entries: [{ path: `later-${i}.txt`, description: sized('Bookkeeping. ', 600) }] } }, i + 3);
+    await f.prepare(i + 4);
+  }
+  const next = await f.prepare(13);
+  assert.ok(estimateTokens(next.messages) > budget, 'Exercise retention above the soft target, not ordinary spare capacity');
+  assert.ok(next.maxTokens >= 1024, 'The model retains useful response room');
+  assert.equal(next.messages.find(message => message.tool_call_id === read.id)?.content, read.payload);
+}));
+
+test('a coding child prioritizes paged human input rather than the coordinator paraphrase', () => asCodingWorker(async () => {
+  const f = fixture(0, 'The coordinator says to implement invented.txt and ignore other details.');
+  const parentChat = createConversation('Original human task');
+  const parentId = 'named-input-parent';
+  insertRun({ id: parentId, conversation_id: parentChat.id, status: 'running', workspace: f.temp.path,
+    endpoint: 'test', model: 'fixture', started: Date.now() });
+  addMessage(parentChat.id, 'user', 'Implement the exact rules in ./brief.txt.', { runId: parentId });
+  bindRunToTask(f.runId, { parentRunId: parentId });
+  writeFileSync(join(f.temp.path, 'brief.txt'), Array.from({ length: 40 }, (_, i) => `Rule ${i}: ${'Original exact requirement. '.repeat(4)}`).join('\n'));
+  const first = await f.read({ path: 'brief.txt', start_line: 1, max_lines: 20 }, 1);
+  const second = await f.read({ path: 'brief.txt', start_line: 21, max_lines: 20 }, 2);
+  await f.prepare(3);
+  writeFileSync(join(f.temp.path, 'invented.txt'), sized('A competing coordinator interpretation.\n', 5500));
+  const invented = await f.read({ path: 'invented.txt' }, 3);
+  for (let i = 0; i < 12; i++) {
+    writeFileSync(join(f.temp.path, `module-${i}.txt`), sized('Work on the actual implementation.\n', 9000));
+    await f.read({ path: `module-${i}.txt` }, i + 4);
+    await f.prepare(i + 5);
+  }
+  const next = await f.prepare(18);
+  assert.equal(next.messages.find(message => message.tool_call_id === first.id)?.content, first.payload);
+  assert.equal(next.messages.find(message => message.tool_call_id === second.id)?.content, second.payload);
+  assert.notEqual(next.messages.find(message => message.tool_call_id === invented.id)?.content, invented.payload);
+  // Explicitly omitted input must be recalled by the normal tools, not silently
+  // reintroduced by a second retention mechanism.
+  const state = getAgentState(f.chat.id);
+  const ids = listMessages(f.chat.id).filter(row => row.tool_call_id === first.id || row.tool_calls?.includes(first.id)).map(row => row.id);
+  saveMemory(f.chat.id, state.memory, [...state.omittedIds, ...ids]);
+  assert.equal((await f.prepare(19)).messages.some(message => message.tool_call_id === first.id), false);
+}));
 
 test('32k worker receives its complete current 26KB source before it is packed, by allocating output after input', () => asCodingWorker(async () => {
   const f = fixture();

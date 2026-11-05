@@ -30,6 +30,39 @@ function setup({ disk = false } = {}) {
   return { temp, conversation, call, facts: () => recordedRunEvidence(listMessages(conversation.id), 'current') };
 }
 
+test('full and brief checkpoints keep actual command assertions with scope, excerpts and staleness', () => {
+  const { conversation, call } = setup({ disk: true });
+  call('run_command', { command: 'other-task' }, { exitCode: 1, stderr: 'OTHER_TASK_FAILURE' }, { runId: 'other', state: 'error' });
+  const stderr = 'FAIL reserve: expected a plain object, actual [Object: null prototype]\n' + 'Detailed assertion evidence.\n'.repeat(200);
+  const stdout = 'PASS earlier test\n'.repeat(400) + '{"passed":119,"failed":6,"total":125}';
+  const failed = call('run_command', { command: 'node tests/acceptance.mjs' },
+    { command: 'node tests/acceptance.mjs', exitCode: 1, stdout, stderr }, { state: 'error' });
+  const extract = text => JSON.parse(text.split('acceptance verdict; history_recall retrieves the full message): ')[1].split('\n')[0]);
+  for (const brief of [false, true]) {
+    const text = requiredRunEvidence(conversation.id, 'current', brief), receipt = extract(text);
+    assert.equal(receipt.messageId, failed.tool.id);
+    assert.equal(receipt.exitCode, 1);
+    assert.ok(stderr.startsWith(receipt.stderrHead));
+    assert.ok(stdout.endsWith(receipt.stdoutTail));
+    assert.match(receipt.stderrHead, /expected a plain object, actual \[Object: null prototype\]/);
+    assert.match(receipt.stdoutTail, /"failed":6/);
+    assert.equal(receipt.stderrOmittedChars, stderr.length - receipt.stderrHead.length);
+    assert.equal(receipt.stdoutOmittedChars, stdout.length - receipt.stdoutTail.length);
+    assert.equal(receipt.beforeLaterEditOrCommand, false);
+    assert.doesNotMatch(text, /OTHER_TASK_FAILURE/);
+  }
+  call('edit_file', {}, { error: 'Possibly changed before failure' }, { state: 'error' });
+  const success = call('run_command', { command: 'node -v' }, { command: 'node -v', exitCode: 0, stdout: 'v22' });
+  const after = extract(requiredRunEvidence(conversation.id, 'current', true));
+  assert.equal(after.beforeLaterEditOrCommand, true);
+  assert.equal(after.latestCommand.messageId, success.tool.id);
+  assert.equal(after.latestCommand.exitCode, 0, 'An unrelated successful command cannot erase an earlier assertion');
+  const expected = requiredRunEvidence(conversation.id, 'current', true);
+  closeDb();
+  assert.equal(requiredRunEvidence(conversation.id, 'current', true), expected);
+  assert.equal(requiredRunEvidence('unrelated-chat', 'current', true), '');
+});
+
 test('current-run provenance distinguishes empty shared lookup, file reads, worker handbacks and own browser sessions', () => {
   const { call, facts, conversation } = setup();
   call('memory', { action:'list', scope:'project' }, { projectNotes:[], total:0, matched:0 });

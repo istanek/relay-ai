@@ -39,7 +39,7 @@ import { InterruptedModelStreamError } from "./interruptedStream";
 import { encodeAnswerDetail, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { dispatchToolCall } from "./runLoopDispatch";
-import { evaluateFinalAnswer, runResumeVerification } from "./runLoopCompletion";
+import { evaluateFinalAnswer, runResumeVerification, runInspectedCodingVerification } from "./runLoopCompletion";
 import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
 import { newTurnTelemetry } from "./turnTelemetry";
 import { modelReasoningSnapshot, runReasoning } from "./modelReasoning";
@@ -739,6 +739,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       }
       // Finish every recorded call with a result, including calls skipped after Stop.
       options.signal?.throwIfAborted();
+      try { await runInspectedCodingVerification({ ctx, speaker, verdict, ledger }, stored.id, step.signal); }
+      catch (error) { if (!step.signal?.aborted || options.signal?.aborted) throw error; }
       if (progress.shouldStop()) {
         verdict.stagnating = true;
         verdict.closingCause = "stagnation";

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { addObservation, getObservation, getAgentState, listAttachments, listMessages, listRuns, markObservationsPacked, newestMessageId, restoreCompaction, runContextBlocks, saveCompaction, saveObservationSummary, saveReasoningFrom, type CompactionRecord, type MessageRow } from "./db";
 import { excerpt } from "./limits";
 import { promptCost } from "./promptCost";
@@ -23,6 +23,7 @@ import { echoedTurns, reasoningEcho, stepHorizon, type ReasoningEcho } from "./r
 import { log } from "./log";
 import { DEFERRED_HEAD_MEMORY, projectedMemoryLimit, saveMemoryProjection } from "./promptHead";
 import { requiredRunEvidence } from "./runEvidenceContext";
+import { taskContext } from "./taskCoordinator";
 
 /** Explicitly an estimate: tokenizers and vision encoders differ by provider. */
 export function estimateTokens(messages: Message[]): number {
@@ -114,7 +115,7 @@ type ArgumentArchive = { handle: string; content: string; tool?: string };
 /** A unit as a compaction step packs it: its observations and its large recorded write/edit arguments as excerpts.
  * handles: observations it packs; archives: argument archives it creates or packs. */
 type Packing = { messages: Message[]; packed: number; handles: string[]; archives: ArgumentArchive[]; deferredImageIds?: string[] };
-type SourceEvidence = { path: string; revision: string; range?: [number, number] };
+type SourceEvidence = { path: string; revision: string; callId: string; range?: [number, number] };
 /** key: what agent_state.omitted_ids records for the unit (its rows, or `block:<run>` for a run block of its own).
  * packed: observations in this unit sent as an excerpt instead of in full. pack: the unit packed, when something in it
  * is not packed yet. block: the unit carries a run context block; the current run's is a unit of its own and
@@ -168,6 +169,29 @@ const overheadOf = (units: Unit[]) => units.reduce((sum, unit) => sum + unit.ove
 /** Two spellings of one folder; Windows paths ignore case. */
 const folderKey = (path: string) => process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
 const sameFolder = (a: string, b: string) => folderKey(a) === folderKey(b);
+
+/** Only exact workspace paths named by the human request get input priority.
+ * This is retention of recorded tool evidence, not promotion of file contents
+ * to instructions. No filename convention, contract paraphrase or disk scan. */
+function namedInput(request: string, path: string, workspace: string): boolean {
+  const local = relative(folderKey(workspace), path).replaceAll("\\", "/");
+  if (!local || local === ".." || local.startsWith("../")) return false;
+  const normalize = (value: string) => process.platform === "win32" ? value.replaceAll("\\", "/").toLowerCase() : value;
+  const text = normalize(request);
+  return [normalize(local), `./${normalize(local)}`, normalize(path)].some(name => {
+    let from = 0;
+    while (from <= text.length) {
+      const at = text.indexOf(name, from);
+      if (at < 0) return false;
+      const before = text[at - 1] ?? "", after = text[at + name.length] ?? "";
+      // Do not match a basename inside another path, URL or longer filename.
+      if (!/[\p{L}\p{N}_./\\:-]/u.test(before) && !/[\p{L}\p{N}_/\\-]/u.test(after)
+        && !(after === "." && /[\p{L}\p{N}_]/u.test(text[at + name.length + 1] ?? ""))) return true;
+      from = at + name.length;
+    }
+    return false;
+  });
+}
 
 /** The history as stored: an observation or a recorded argument is packed when a compaction step packed it. mode "full":
  * everything in full, as it would be after restoreCompaction. echo: which of the model's own turns carry their reasoning
@@ -325,7 +349,7 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
           const content = splitHandle(result.content).content, value = JSON.parse(content);
           if (value.error || typeof value.path !== "string" || !/^[a-f0-9]{64}$/i.test(value.sha256 ?? "")) return [];
           const absolute = resolve(workspace ?? ".", value.path.replaceAll("\\", "/"));
-          const source: SourceEvidence = { path: process.platform === "win32" ? absolute.toLowerCase() : absolute, revision: value.sha256 };
+          const source: SourceEvidence = { path: process.platform === "win32" ? absolute.toLowerCase() : absolute, revision: value.sha256, callId: call.id };
           if (result.name === "read_file" && typeof value.content === "string" && value.content.length
             && Number.isSafeInteger(value.startLine) && value.startLine > 0
             && shown.messages.find(message => message.tool_call_id === call.id)?.content === botToolText(result.name, content))
@@ -493,7 +517,7 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
     let currentStart = 0;
     if (currentRun === undefined) for (let index = all.length - 1; index >= 0; index--) if (all[index].user) { currentStart = index; break; }
     const recent = all.filter((unit, index) => index >= currentStart && unit.toolExchange && unit.runId === currentRun && !keysOf(unit).some(key => omittedKeys.has(key))).slice(-2);
-    const working = new Set(recent.map(unit => unit.key));
+    const working = new Set<string>();
     // Match requiredInputReserve's useful-response floor. The configured output
     // setting is a ceiling; it is not a demand to discard usable source bytes.
     const usefulReply = Math.max(128, Math.min(1024, cfg.outputReserve ?? cfg.maxTokens));
@@ -504,7 +528,6 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
       const brief = unit.evidence ? unit.pack?.() : undefined;
       return brief ? { ...unit, messages: brief.messages } : unit;
     }))) <= ceiling;
-    if (!workingFits(working)) working.clear();
     // Small plan/directory exchanges must not consume the source horizon. Keep
     // at most two complementary, still-visible source exchanges from this user
     // turn and run, only at the latest recorded file revision. These additional
@@ -514,6 +537,42 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
     for (let index = all.length - 1; index >= 0; index--) if (all[index].user) { sourceStart = index; break; }
     const scoped = all.filter((unit, index) => index >= sourceStart && unit.runId === currentRun);
     const revisions = new Map(scoped.flatMap(unit => (unit.sources ?? []).map(source => [source.path, source.revision] as const)));
+    // Preserve exact explicitly named input before unrelated newer source reads.
+    // The task's original request also applies to its coding worker; never mine
+    // the coordinator's rewritten assignment for supposed human requirements.
+    const request = taskContext(currentRun)?.objective || all[sourceStart]?.messages
+      .filter(message => message.role === "user" && typeof message.content === "string")
+      .map(message => message.content).join("\n") || "";
+    const inputCeiling = Math.min(4096, Math.floor(budget / 4));
+    let inputTokens = 0;
+    const inputRanges = new Map<string, [number, number][]>();
+    for (let index = scoped.length - 1; index >= 0; index--) {
+      const unit = scoped[index];
+      if (keysOf(unit).some(key => omittedKeys.has(key))) continue;
+      const inputs = (unit.sources ?? []).filter(source => source.range && revisions.get(source.path) === source.revision
+        && !(inputRanges.get(source.path) ?? []).some(([start, end]) => start <= source.range![0] && end >= source.range![1])
+        && namedInput(request, source.path, workspace));
+      if (!inputs.length) continue;
+      // Charge the named input bytes to their allowance, not unrelated results
+      // returned in the same parallel batch. Atomic call/result groups remain
+      // intact, and workingFits still charges the COMPLETE group to the physical
+      // context ceiling. Batching a requirements read with an implementation read
+      // must not silently remove the requirements' priority.
+      const size = estimateTokens(unit.messages.filter(message => message.role === "tool"
+        && inputs.some(source => source.callId === message.tool_call_id)));
+      const candidate = new Set([...working, unit.key]);
+      // Like the immediate working exchange, explicitly named human input may
+      // use part of the soft reply reservation. A large contract must not evict
+      // the very source it interprets just to reserve an 8k reply. The physical
+      // ceiling still leaves a useful response and the input share stays bounded.
+      if (inputTokens + size > inputCeiling || !workingFits(candidate)) continue;
+      working.add(unit.key); inputTokens += size;
+      for (const source of inputs) inputRanges.set(source.path, [...inputRanges.get(source.path) ?? [], source.range!]);
+    }
+    // Immediate action/recovery metadata still has priority over optional older
+    // source pages, but cannot erase a small named input on every new read.
+    const withRecent = new Set([...working, ...recent.map(unit => unit.key)]);
+    if (workingFits(withRecent)) for (const key of withRecent) working.add(key);
     let covered = new Map<string, [number, number][]>();
     let sourceUnits = 0;
     for (let index = scoped.length - 1; index >= 0 && sourceUnits < 2; index--) {

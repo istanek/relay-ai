@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { addMessage, appendRuntimeNote, db, getAgentState, getRun, listMessages, nextRequestIndex, saveJevSkip } from "./db";
 import { codingReviewState, type CodingReviewState } from "./codingOrchestration";
+import { codingTask } from "./codingOrchestrationState";
 import { artifactManifest, hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "./artifactVerification";
 import { prepareVerificationPlan } from "./verification";
 import { projectCheckInputsCurrent } from "./projectChecks";
+import { sourceReadEvidence } from "./sourceReadEvidence";
 import { acceptanceCommandSyntax } from "./acceptanceCommandSyntax";
 import { requiresContractCoverage, VERIFICATION_EXTENSION_GUIDANCE } from "./contractCoverage";
 import { invalidCheckerReason } from "./verificationFailure";
@@ -47,6 +49,51 @@ export type FinalAnswerRound = { round: number; storedId: string; content: strin
 const codingReminders = new WeakMap<RunContext, Set<string>>();
 const verificationReminders = new WeakMap<RunContext, Map<string, { reason: string; checkedAt?: number }>>();
 const planReminders = new WeakSet<RunContext>();
+const inspectedVerifications = new WeakMap<RunContext, Set<string>>();
+
+type VerificationDeps = Pick<CompletionDeps, "ctx" | "speaker" | "ledger" | "verdict">;
+async function dispatchVerification(deps: VerificationDeps, id: string, options: { label?: string; verificationIntent?: "resume" } = {}) {
+  const { ctx, ledger } = deps;
+  ctx.signal?.throwIfAborted();
+  const call = { id, type: "function" as const, function: { name: "verify_task", arguments: "{}" } };
+  addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([call]) });
+  const started = performance.now();
+  try {
+    return await dispatchToolCall(call, { ...deps, ...options, requestIndex: nextRequestIndex(ctx.conversationId),
+      handoff: async () => { throw new Error("Verification cannot transfer a task."); } });
+  } finally { addTime(ledger.speed, "toolsMs", started); }
+}
+
+/** Source inspection is an executable phase boundary, not a request for the
+ * model to eventually say "done". Verify the owner's current bytes once; the
+ * next normal turn receives the real results and still owns repairs/final prose.
+ * This never marks completion or changes the frozen acceptance criteria. */
+export async function runInspectedCodingVerification(deps: VerificationDeps, batchId: string, signal = deps.ctx.signal): Promise<void> {
+  const { ctx, speaker, verdict } = deps;
+  const config = codingTask(ctx.runId);
+  if (!ctx.runId || !config || config.orchestratorBotId !== speaker.bot.id || !executionPolicy().mayDelegate || !requiresArtifactVerification(speaker.bot)) return;
+  const deferred = () => signal?.aborted || hasQueuedMessages(ctx.runId) || verdict.stagnating || ctx.summaryTimeReached()
+    || (taskRequestAllowance(ctx.runId)?.usableRequests ?? Infinity) < 1;
+  ctx.signal?.throwIfAborted();
+  if (deferred() || codingReviewState(ctx.runId)) return;
+  const task = getAgentState(ctx.conversationId);
+  if (!task.contract || invalidCheckerReason(task.verification)) return;
+  const attempts = inspectedVerifications.get(ctx) ?? new Set<string>();
+  let inputs = await verificationInputs(ctx, signal);
+  if (inputs.currentFailure || attempts.has(inputs.fingerprint) || await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, signal)) return;
+  if (operationsForRun(ctx.runId).some(operation => ["executing", "outcome_unknown", "remote_outcome_unknown"].includes(operation.state))) return;
+  const cleanup = await quiesceRunResources(ctx.runId, new Error("Settle owned resources before inspecting coding results."),
+    Math.min(20_000, Math.max(1, (ctx.remainingMs?.() ?? Infinity) - ctx.summaryReserveMs)));
+  ctx.signal?.throwIfAborted();
+  if (!cleanup.settled || deferred() || codingReviewState(ctx.runId)) return;
+  // Shutdown may change bytes: recheck both source coverage and input identity.
+  inputs = await verificationInputs(ctx, signal);
+  if (inputs.currentFailure || attempts.has(inputs.fingerprint)) return;
+  attempts.add(inputs.fingerprint); inspectedVerifications.set(ctx, attempts);
+  await dispatchVerification({ ...deps, ctx: { ...ctx, signal } }, `inspect_verify_${batchId}`,
+    { label: "Verifying inspected work" });
+  ctx.signal?.throwIfAborted();
+}
 
 /** A conversation-wide plan may belong to another task. Only the newest
  * recorded plan from this durable task can inform this task's completion. */
@@ -66,7 +113,7 @@ export function unfinishedTaskPlan(conversationId: string, runId?: string): numb
 
 
 /** A failed result never proves success. These hashes only prevent retrying unchanged inputs automatically. */
-function verificationInputs(ctx: RunContext) {
+async function verificationInputs(ctx: RunContext, signal = ctx.signal) {
   try {
     const plan = prepareVerificationPlan(ctx.conversationId, ctx.root, ctx.runId);
     const files = plan.paths.map(path => {
@@ -75,11 +122,12 @@ function verificationInputs(ctx: RunContext) {
     });
     const sourceChecks = plan.contract?.checks.some(check => check.kind === "source_url" || check.kind === "source_read");
     const sources: unknown[] = sourceChecks ? listMessages(ctx.conversationId).filter(row => row.name === "fetch_page" && row.state === "done").map(row => row.content) : [];
-    if (plan.contract?.checks.some(check => check.kind === "source_read")) {
-      const task = taskContext(ctx.runId);
-      sources.push(task ? db().prepare("SELECT m.id FROM messages m JOIN task_attempts a ON a.run_id=m.run_id WHERE a.task_id=? AND m.name='read_file' AND m.state='done' ORDER BY m.rowid").all(task.taskId)
-        : listMessages(ctx.conversationId).filter(row => row.run_id === ctx.runId && row.name === "read_file" && row.state === "done").map(row => row.id));
-    }
+    // Receipt IDs are not changed evidence: rereading an unrelated or already
+    // covered source must not restart the same failed project tests. Reuse the
+    // source check's actual content/coverage result, including current versions
+    // and missing pages. This is read-only; it does not record a passing verdict.
+    for (const check of plan.contract?.checks ?? []) if (check.kind === "source_read")
+      sources.push(await sourceReadEvidence(check, ctx.root, ctx.runId, signal));
     const fingerprint = createHash("sha256").update(JSON.stringify({ contract: plan.contractHash, files,
       projectChecks: plan.projectChecks.checks, projectInputs: plan.projectChecks.inputs, sources })).digest("hex");
     const verification = getAgentState(ctx.conversationId).verification;
@@ -89,7 +137,7 @@ function verificationInputs(ctx: RunContext) {
       && JSON.stringify(files) === JSON.stringify(verification.artifacts)
       && (!verification.projectChecks || projectCheckInputsCurrent(verification.projectChecks.configFiles, ctx.root)));
     return { fingerprint, currentFailure };
-  } catch { return { fingerprint: "unreadable-inputs", currentFailure: false }; }
+  } catch { signal?.throwIfAborted(); return { fingerprint: "unreadable-inputs", currentFailure: false }; }
 }
 
 function verificationFailureReason(verification: Verification | null, error?: string): string {
@@ -241,7 +289,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     return "break";
   }
   if (round.recordedOnly && (!recorded!.results.every(result => result.passed) || !(await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, ctx.signal)))) {
-    return requirePassingVerification(deps, round, verificationInputs(ctx).fingerprint,
+    return requirePassingVerification(deps, round, (await verificationInputs(ctx)).fingerprint,
       recorded?.passed === false ? undefined : "No current successful artifact verification supports completion of this summary.");
   }
   // Computer troubleshooting verifies each repair with explicit approved commands.
@@ -267,7 +315,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   }
   const task = getAgentState(ctx.conversationId);
   const recordedCheckerFailure = invalidCheckerReason(task.verification);
-  if (recordedCheckerFailure) return requirePassingVerification(deps, round, verificationInputs(ctx).fingerprint);
+  if (recordedCheckerFailure) return requirePassingVerification(deps, round, (await verificationInputs(ctx)).fingerprint);
   // Older runs may already contain a frozen prose placeholder or malformed shell
   // command. Repairing application files cannot fix that contract. Keep the answer
   // visible and stop instead of asking the model to manufacture a passing wrapper.
@@ -283,27 +331,20 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   const codingGap = ctx.runId ? codingReviewState(ctx.runId) : null;
   if (codingGap) return requireCodingReview(deps, round, codingGap);
   if ((task.contract?.checks.length || task.contract?.finalReviews?.length || requiresContractCoverage(task.contract, false) || hasVerifiableArtifacts(ctx.conversationId, ctx.runId)) && !(await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, ctx.signal))) {
-    const inputs = verificationInputs(ctx);
+    const inputs = await verificationInputs(ctx);
     // The agent may have explicitly run verify_task already. Its current failed result needs a repair/explanation,
     // not another automatic execution of the same command. A repeated final answer also cannot restart that loop.
     if (round.recordedOnly || inputs.currentFailure || verificationReminders.get(ctx)?.has(inputs.fingerprint)) {
       ctx.signal?.throwIfAborted();
       return requirePassingVerification(deps, round, inputs.fingerprint);
     }
-    const id = `verify_${storedId}`;
-    addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "verify_task", arguments: "{}" } }]) });
-    const verifyStarted = performance.now();
-    const checked = await dispatchToolCall({ id, type: "function", function: { name: "verify_task", arguments: "{}" } }, {
-      ctx, speaker, ledger, verdict, requestIndex: nextRequestIndex(ctx.conversationId),
-      handoff: async () => { throw new Error("Verification cannot transfer a task."); },
-    });
-    addTime(ledger.speed, "toolsMs", verifyStarted);
+    const checked = await dispatchVerification(deps, `verify_${storedId}`);
     ctx.signal?.throwIfAborted();
     const passed = checked.state === "done" && checked.result.passed === true && (await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, ctx.signal));
     // A failed check has precise persisted diagnostics; only a refused or
     // interrupted verification without results should replace those details.
     const verificationError = !Array.isArray(checked.result.results) && typeof checked.result.error === "string" ? checked.result.error : undefined;
-    if (!passed) return requirePassingVerification(deps, round, verificationInputs(ctx).fingerprint, verificationError);
+    if (!passed) return requirePassingVerification(deps, round, (await verificationInputs(ctx)).fingerprint, verificationError);
   }
   const verificationGap = ctx.runId ? codingReviewState(ctx.runId, true, await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, ctx.signal)) : null;
   if (verificationGap) return requireCodingReview(deps, round, verificationGap);
@@ -410,16 +451,8 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
 
 /** Continue reruns the saved checks under the same tool approvals. The actual latest result is appended to history before asking the model to repair it. */
 export async function runResumeVerification(deps: { ctx: RunContext; speaker: Speaker; ledger: RunLedger; verdict: LoopVerdict }): Promise<void> {
-  const { ctx, speaker, ledger, verdict } = deps;
+  const { ctx, speaker } = deps;
   if (!requiresArtifactVerification(speaker.bot)) return;
-  const id = `resume_verify_${ctx.runId ?? Date.now()}`;
-  addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "verify_task", arguments: "{}" } }]) });
-  const verifyStarted = performance.now();
-  await dispatchToolCall({ id, type: "function", function: { name: "verify_task", arguments: "{}" } }, {
-    ctx, speaker, ledger, verdict, requestIndex: nextRequestIndex(ctx.conversationId),
-    label: "Checking the unfinished task", verificationIntent: "resume",
-    handoff: async () => { throw new Error("Verification cannot transfer a task."); },
-  });
-  addTime(ledger.speed, "toolsMs", verifyStarted);
+  await dispatchVerification(deps, `resume_verify_${ctx.runId ?? Date.now()}`, { label: "Checking the unfinished task", verificationIntent: "resume" });
   ctx.signal?.throwIfAborted();
 }

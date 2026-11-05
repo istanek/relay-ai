@@ -2,6 +2,63 @@
 
 ## Current feature checkpoint — 5 November 2026
 
+**Current input retention and completion transition:**
+[implementation and actual trials](CODING-INPUT-RETENTION-2026-11-05.md).
+Explicitly named input reads now retain their exact current bytes through
+compaction within a bounded context share. Atomic parallel tool exchanges are
+preserved; unrelated companion reads no longer consume the named-input share.
+The existing bounded command receipt also survives in the full/brief evidence
+checkpoint, with original journal identity, omissions and staleness.
+
+The owner now runs ordinary verify_task after current source inspection is
+complete, without waiting for a final model answer. Actual results feed the
+existing repair/completion loop. Stop, steering, unchanged-input retry suppression
+and frozen checks remain. Retry identity uses actual source coverage/version,
+not new IDs from repeated reads; the first live candidate exposed and corrected
+that duplicate-verification defect.
+
+The inspection candidate `p6kNgm01WJQ-uSc53BEd5` passed 3,251 regressions,
+zero failed, seven skipped (3,258 total); build, types and targeted lint passed.
+
+The controlled local Qwen shipping replay completed in 324.370 seconds:
+125/125 original cases and 32/32 external audit groups passed, inputs unchanged,
+one automatic owner verification, usable final UI and matching Spectre status.
+It starts from a near-complete previous workspace (124/125 baseline), so it is
+not a full-project or long-run pass. Its driver correctly reports a missing
+failed-command handback: the worker repaired before running its first command.
+Six rejected contract submissions and one oversized response also exposed
+continuing model/tool-interface latency. No such missing evidence is fabricated.
+The fresh original-project trial also completed: 847.657 seconds, 79 requests,
+36 compactions, 125/125 original tests, but only 31/32 independent audit groups.
+Inventory still accepts inherited names as available stock. Exact SPEC.md was
+retained in 25/25 owner and 52/52 worker requests after reading, and failures in
+49/49 subsequent worker requests. Protected inputs, UI reload/final composer and
+Spectre checks passed. This is not a full semantic-quality success.
+
+The same trial exposed another checkpoint gap: coding owners without a requested
+independent reviewer did not receive the compact missing-source state. They now
+receive the existing codingReviewState in full and brief checkpoints, without
+adding a reviewer or changing completion requirements. The focused reproduction
+failed before the fix; all 87 focused checks pass afterward, as do types/lint.
+Current production candidate: `BZS-OUftfZwDZFSo7u-wp`,
+`.release/relay-owner-checkpoint-20261105` / `.next-owner-checkpoint`, 538 matching
+runtime inputs. Final full regression passed: 3,251 passed, zero failed, seven
+skipped (3,258 total). The clean real recorded-output repair completed in
+173.629 seconds with 19 requests and four compactions: 125/125 original cases,
+32/32 independent audit groups, protected inputs unchanged, actual command
+handback and terminal UI/Spectre checks passed. Exact SPEC.md remained in all
+nine owner and seven worker requests after reading. The owner verified the
+inspected output automatically; no Continue or cloud fallback was needed.
+
+This repair starts with a green old suite and a failing external audit; the
+actual counterexample is explicitly reported in the prompt. Two invalid
+contract calls before recovery still show model/tool-interface friction. The
+first follow-up also exposed a baseline/final ESM cache error in the test driver;
+both independent audits now run in fresh processes. The clean repeat uses the
+unchanged application candidate and the corrected, separately hashed driver.
+No successful continuous 1–2 hour coding run or native ARM64/macOS execution is
+claimed. Do not promote main or a stable installer based on this narrow success.
+
 **Latest assignment/context investigation:**
 [controlled replay and semantic audit](CODING-ASSIGNMENT-2026-11-05.md).
 The original failed coding run's first coordinator assignment already changed
@@ -12,7 +69,7 @@ and actual prior worker failures. Long originals have scoped exact recall.
 The old/new controlled replay went from 124/125 to 125/125, but the passing
 attempt took more requests (43 vs 25); one observation is not a quality benchmark.
 
-Current build: `lT4yCnNI6vuZCxzGKAZ5t`,
+Earlier assignment-only build: `lT4yCnNI6vuZCxzGKAZ5t`,
 `.release/relay-assignment-origin-20261105` / `.next-assignment`, 538 matching
 runtime inputs. Full regressions: 3241 pass, 0 fail, 7 skipped (3248 total).
 Focused checks 46/46; types/checkJs/lint pass. Actual desktop narrow team replay
@@ -32,8 +89,8 @@ that full-task failure. The server launched at 32k and advertised four slots;
 this does not measure four private KV caches. At most one slot was processing,
 with sampled device-wide GPU about 25–26 GiB.
 These single observations do not establish a universal routing/model preference.
-Next: exact requirement retention and bounded implementation batches, measured
-against the archived failures; do not solve a semantic failure by raising limits.
+The input-retention and completion work described above follows up this earlier
+assignment investigation; it does not solve semantic failures by raising limits.
 No successful continuous 1–2 hour coding run, native ARM64/macOS result or stable
 release readiness is claimed.
 

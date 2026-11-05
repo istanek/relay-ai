@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from './helpers.mjs';
-import { addMessage, closeDb, createConversation, getAgentState, listMessages } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, getAgentState, listMessages, saveVerification } from '../lib/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
 import { getBot, saveBot } from '../lib/bots.ts';
@@ -50,6 +50,10 @@ async function scenario(mode = 'complete') {
     if (!tools) {
       closing++; closingRows = listMessages(conversation.id).filter(row => row.role === 'tool').map(row => row.id);
       assert.ok(correctionSeen || mode === 'round-limit', 'An actual action-capable correction precedes stagnation closure');
+      // Inspection now verifies automatically even if the model omits its own
+      // verify_task call. This case still exercises genuinely missing evidence
+      // at the recorded-only gate, which may not start a new check to replace it.
+      if (mode === 'missing-verification') saveVerification(conversation.id, null);
       if (mode === 'stale') writeFileSync(join(temp.path, 'result.js'), source + '// later external edit\n');
       if (mode === 'steering') queueMessage(conversation.id, entry.run.id, 'Also change the output to v3.');
       if (mode === 'remote-unknown') recordExternalOperation(entry.run.id, temp.path, 'browser', { action: 'click' }, 'Remote request was dispatched, outcome remains unknown.');

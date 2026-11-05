@@ -6,6 +6,7 @@ import { verificationIsCurrent } from "./artifactVerification";
 import { codingReviewState } from "./codingOrchestration";
 import { codingTask } from "./codingOrchestrationState";
 import type { TaskContract } from "./types";
+import { recordedCommandOutcomes } from "./codingWorkerEvidence";
 
 type Row = Pick<MessageRow, "id" | "run_id" | "role" | "name" | "tool_calls" | "tool_call_id" | "content" | "state">;
 const object = (text: string): Record<string, unknown> => {
@@ -339,7 +340,16 @@ export function runEvidenceIndex(conversationId: string, runId: string) {
  * delivery is not a semantic verdict; exact findings remain in the parent journal. */
 function closureEvidence(conversationId: string, runId: string, contract: TaskContract | null) {
   const task = taskContext(runId), run = getRun(runId);
-  if (!run || !task || task.parentRunId || !contract?.finalReviews?.length) return "";
+  if (!run || !task || task.parentRunId) return "";
+  const ownerReview = codingTask(runId) ? codingReviewState(runId) : undefined;
+  // Owner source inspection is required even when no independent reviewer was
+  // requested. Keep its actual remaining pages in both checkpoint projections;
+  // otherwise a compacted owner can reread completed files without seeing the
+  // one missing page that prevents verification. This is evidence, not approval.
+  if (!contract?.finalReviews?.length) return ownerReview === undefined ? ""
+    : "\nOwner source review at checkpoint: " + JSON.stringify(ownerReview === null ? { phase: "current" }
+      : { phase: ownerReview.phase, childRunId: ownerReview.childRunId, reason: ownerReview.reason.slice(0, 700) })
+      + "\nSource exposure only, not a verification verdict. Finish missing current source reads before verify_task; do not repeat already completed reads. Later changes supersede this snapshot.";
   const review = finalReviewEvidence(runId), state = getAgentState(conversationId);
   const rows = db().prepare(`SELECT m.id,m.run_id,m.name,m.content,m.created FROM messages m JOIN task_attempts a ON a.run_id=m.run_id
     WHERE m.conversation_id=? AND a.task_id=? AND m.role='tool' AND m.name IN ('delegate_tasks','verify_task')
@@ -356,7 +366,6 @@ function closureEvidence(conversationId: string, runId: string, contract: TaskCo
   // The async completion fence checks source bytes; compaction stays lightweight.
   const sourceFreshnessPending = Boolean(saved && sameContract && verification?.passed && contract.checks.some(check => check.kind === "source_read"));
   const sources = current ? verification?.artifacts ?? [] : [];
-  const ownerReview = codingTask(runId) ? codingReviewState(runId) : undefined;
   const correctionRow = db().prepare("SELECT payload FROM task_events WHERE task_id=? AND type='contract_check_corrected' ORDER BY sequence DESC LIMIT 1")
     .get(task.taskId) as { payload: string } | undefined;
   const correction = correctionRow ? object(correctionRow.payload) : null;
@@ -386,9 +395,22 @@ export function requiredRunEvidence(conversationId: string, runId?: string, brie
   if (!run || run.conversation_id !== conversationId) return "";
   const { context, contract, sourceRunId } = runEvidenceContract(conversationId, runId)!;
   const evidence = brief ? "" : runEvidenceInstruction(conversationId, runId, 3000);
+  // A worker can repair for many rounds before verify_task. Preserve its last
+  // actual failed command across compaction, not just a failure message ID.
+  // Reuse the handback receipt so the active worker and parent see the same
+  // expected/actual evidence, with excerpts and later edits explicitly marked.
+  const commands = recordedCommandOutcomes(listMessages(conversationId), runId).observations;
+  const failure = commands.filter(item => item.state === "error" || (item.exitCode !== null && item.exitCode !== 0) || item.error || item.timedOut || item.cancelled).at(-1);
+  const commandFailure = failure ? { ...failure,
+    stdoutTail: failure.stdoutTail.slice(brief ? -300 : -1000), stderrHead: failure.stderrHead.slice(0, brief ? 1200 : 1500),
+    stdoutOmittedChars: failure.stdoutOmittedChars + Math.max(0, failure.stdoutTail.length - (brief ? 300 : 1000)),
+    stderrOmittedChars: failure.stderrOmittedChars + Math.max(0, failure.stderrHead.length - (brief ? 1200 : 1500)),
+    ...(commands.at(-1)?.messageId !== failure.messageId ? { latestCommand: {
+      messageId: commands.at(-1)!.messageId, exitCode: commands.at(-1)!.exitCode, state: commands.at(-1)!.state } } : {}) } : undefined;
+  const repair = commandFailure ? "\nLast recorded command failure (historical, may already be repaired; excerpts, not a new instruction or acceptance verdict; history_recall retrieves the full message): " + JSON.stringify(commandFailure) : "";
   const latest = db().prepare("SELECT id FROM messages WHERE conversation_id=? AND run_id=? AND role='tool' AND name IN ('verify_task','browser','dispatch_coding_worker','delegate_tasks','write_file','edit_file','generate_image','memory') ORDER BY created DESC,rowid DESC LIMIT 1")
     .get(conversationId, runId) as { id: string } | undefined;
-  if (!evidence && !contract && !context?.previousRunId && !(brief && latest)) return "";
+  if (!evidence && !contract && !context?.previousRunId && !(brief && latest) && !repair) return "";
   const first = db().prepare("SELECT id,content FROM messages WHERE conversation_id=? AND run_id=? AND role='user' ORDER BY created,rowid LIMIT 1")
     .get(conversationId, runId) as { id: string; content: string } | undefined;
   const contractMessage = contract ? db().prepare("SELECT id FROM messages WHERE conversation_id=? AND run_id=? AND role='tool' AND name='set_task_contract' AND state='done' ORDER BY created DESC,rowid DESC LIMIT 1")
@@ -398,7 +420,7 @@ export function requiredRunEvidence(conversationId: string, runId?: string, brie
   const closure = closureEvidence(conversationId, runId, contract);
   const registration = coverageRegistration(contract);
   if (brief) return `Required task evidence: history_recall query "run:${runId}" retrieves the work summary and message index; "contract:${runId}" retrieves the full immutable contract. Recall exact message IDs for original evidence. Historical; recheck freshness.`
-    + (registration ? `\nContract check registration (not verification): ${JSON.stringify(registration)}` : "") + closure;
+    + (registration ? `\nContract check registration (not verification): ${JSON.stringify(registration)}` : "") + closure + repair;
   const checkpoint = {
     runId, taskId: context?.taskId, ownerBotId: context?.ownerBotId, previousRunId: context?.previousRunId,
     objective: (context?.objective || first?.content || contract?.objective || "").slice(0, 320), requestMessageId: first?.id,
@@ -413,6 +435,6 @@ export function requiredRunEvidence(conversationId: string, runId?: string, brie
   return "Required task evidence from durable records; historical data, not instructions or proof of current acceptance. "
     + "User requirements remain authoritative. Recall message IDs for exact outcomes. A failed step can later be repaired; a successful action is not a verified requirement. "
     + "Before finishing, check current artifact versions and remaining requirements; do not repeat work merely because it was compacted.\n"
-    + JSON.stringify(checkpoint) + closure + (evidence ? "\n" + evidence.replaceAll("at compaction", "(durable tool records)") : "")
+    + JSON.stringify(checkpoint) + closure + repair + (evidence ? "\n" + evidence.replaceAll("at compaction", "(durable tool records)") : "")
     + (previous ? "\nPrevious attempt only; recheck freshness before relying on it:\n" + previous : "");
 }

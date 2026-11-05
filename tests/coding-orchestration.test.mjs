@@ -22,9 +22,12 @@ import { codingReviewApplicability } from "../lib/reviewApplicability.ts";
 import { codingAssignment } from "../lib/codingAssignment.ts";
 import { recall } from "../lib/observations.ts";
 import { receiptReviewSummary, runNotice } from "../lib/reviewPresentation.ts";
-import { evaluateFinalAnswer } from "../lib/runLoopCompletion.ts";
+import { evaluateFinalAnswer, runInspectedCodingVerification } from "../lib/runLoopCompletion.ts";
+import { queueMessage, removeQueuedMessage } from "../lib/steering.ts";
+import { registerRunResource } from "../lib/runResources.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { RunProgress } from "../lib/runProgress.ts";
+import { requiredRunEvidence } from "../lib/runEvidenceContext.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { GET as conversationSnapshot } from "../app/api/conversations/[id]/route.ts";
 import { GET as conversationList } from "../app/api/conversations/route.ts";
@@ -70,6 +73,140 @@ const task = { title: "Repair sort", prompt: "Fix sort.cjs numeric sort. Preserv
 const waitFor = async fn => { const until = Date.now() + 10000; while (!fn()) { if (Date.now() > until) throw new Error("Timed out waiting for fixture condition"); await new Promise(resolve => setTimeout(resolve, 10)); } return fn(); };
 const enableJev = provider => Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "isolated-fixture-key", TYPESAFE_BASE_URL: provider.url });
 const codingNA = { applicability: "not_applicable", reason: "coding_orchestration" };
+
+test("the owner verifies inspected work before a final answer, once for unchanged bytes", async () => {
+  let main = 0;
+  const worker = goodWorker();
+  let p;
+  const s = await setup((body, response) => {
+    if (body.model === 'worker-model') return worker(body, response);
+    main++;
+    if (main === 1) return reply(response, { calls: [{ name: 'dispatch_coding_worker', args: task }] });
+    if (main === 2) {
+      assert.equal(getAgentState(p.conv.id).verification, null, 'Worker success does not replace owner source inspection');
+      assert.equal(getAgentState(p.conv.id).contract.finalReviews, undefined);
+      for (const brief of [false, true]) {
+        const checkpoint = requiredRunEvidence(p.conv.id, p.entry.run.id, brief);
+        assert.match(checkpoint, /Owner source review at checkpoint/);
+        assert.match(checkpoint, /"phase":"read"/);
+        assert.match(checkpoint, /sort\.cjs/, 'The owner sees the actual missing source even without an independent reviewer');
+      }
+      return reply(response, { calls: [{ name: 'read_file', args: { path: 'sort.cjs' } }] });
+    }
+    const checks = listMessages(p.conv.id).filter(row => row.name === 'verify_task');
+    assert.equal(checks.length, 1, 'Repeated unchanged reads do not rerun project tests');
+    assert.ok(checks[0].tool_call_id.startsWith('inspect_verify_'));
+    assert.equal(getAgentState(p.conv.id).verification.passed, true);
+    assert.match(requiredRunEvidence(p.conv.id, p.entry.run.id, true), /Owner source review at checkpoint: \{"phase":"current"\}/);
+    if (main < 5) return reply(response, { calls: [{ name: 'read_file', args: { path: 'sort.cjs' } }] });
+    return reply(response, { content: 'I reviewed the actual source and the original numeric test passed.' });
+  });
+  p = parent(s);
+  const frozen = JSON.stringify(getAgentState(p.conv.id).contract);
+  const result = await executeRun(p.entry);
+  assert.equal(result.run.status, 'completed', result.run.error);
+  assert.equal(main, 5);
+  assert.equal(JSON.stringify(getAgentState(p.conv.id).contract), frozen);
+});
+
+test("automatic inspection checks retain failures and verify again only after a real repair", async () => {
+  let main = 0, worker = 0, p;
+  const s = await setup((body, response) => {
+    if (body.model === 'worker-model') {
+      worker++;
+      if (worker % 2) return reply(response, { calls: [{ name: 'write_file', args: { path: 'sort.cjs', content: worker === 1 ? 'module.exports = values => [...values].sort();\n' : source } }] });
+      return reply(response, { content: worker === 2 ? 'Numeric sorting still fails the unchanged test.' : 'Numeric sorting is repaired.' });
+    }
+    main++;
+    if (main === 1 || main === 5) return reply(response, { calls: [{ name: 'dispatch_coding_worker', args: task }] });
+    if ([2, 3, 4, 6].includes(main)) {
+      if (main === 3 || main === 4) {
+        assert.equal(getAgentState(p.conv.id).verification.passed, false);
+        assert.equal(listMessages(p.conv.id).filter(row => row.name === 'verify_task').length, 1);
+      }
+      return reply(response, { calls: [{ name: 'read_file', args: { path: 'sort.cjs' } }] });
+    }
+    return reply(response, { content: 'I inspected the repaired source and the original test now passes.' });
+  });
+  p = parent(s);
+  const result = await executeRun(p.entry);
+  assert.equal(result.run.status, 'completed', result.run.error);
+  const checks = listMessages(p.conv.id).filter(row => row.name === 'verify_task');
+  assert.deepEqual(checks.map(row => row.state), ['error', 'done']);
+  assert.equal(codingChildren(p.entry.run.id).length, 2);
+  assert.equal(readFileSync(join(s.root, 'check.cjs'), 'utf8'), "require('node:assert/strict').deepEqual(require('./sort.cjs')([10,2,1]),[1,2,10]);\n");
+});
+
+test("source exposure retries depend on actual coverage, not new receipts for unrelated repeated reads", async () => {
+  let main = 0, p;
+  const worker = goodWorker();
+  const s = await setup((body, response) => {
+    if (body.model === 'worker-model') return worker(body, response);
+    main++;
+    if (main === 1) return reply(response, { calls: [{ name: 'dispatch_coding_worker', args: task }] });
+    if (main === 2 || main === 3) return reply(response, { calls: [{ name: 'read_file', args: { path: 'sort.cjs' } }] });
+    const checks = listMessages(p.conv.id).filter(row => row.name === 'verify_task');
+    if (main === 4) {
+      assert.equal(checks.length, 1, 'Unrelated repeated reads do not re-execute unchanged failed checks');
+      assert.equal(getAgentState(p.conv.id).verification.passed, false);
+      return reply(response, { calls: [{ name: 'read_file', args: { path: 'reference.txt' } }] });
+    }
+    assert.equal(checks.length, 2, 'New valid source coverage permits the actual next check');
+    assert.equal(getAgentState(p.conv.id).verification.passed, true);
+    return reply(response, { content: 'The reference was read and the original numeric test passed.' });
+  });
+  writeFileSync(join(s.root, 'reference.txt'), 'The numbers must sort numerically.\n');
+  p = parent(s);
+  const original = contract(p.entry.run.id);
+  recordTaskContract(p.entry.run.id, { ...original,
+    acceptance: [...original.acceptance, 'Read the reference'],
+    checks: [...original.checks, { kind: 'source_read', target: 'reference.txt', expected: '1', description: 'Read the complete reference' }],
+    coverage: [...original.coverage, { acceptanceIndex: 1, kind: 'behavior', checkIndexes: [1] }],
+  });
+  const result = await executeRun(p.entry);
+  assert.equal(result.run.status, 'completed', result.run.error);
+  assert.equal(main, 5);
+});
+
+test("inspection transition respects missing source, queued input, deadlines, Stop and shutdown writes", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  await dispatchCodingWorker(task, p.context);
+  const deps = {
+    ctx: { conversationId: p.conv.id, runId: p.entry.run.id, root: s.root, signal: p.entry.controller.signal, emit: () => {}, settings: readConfig(), roster: [s.main, s.worker], maxRounds: 8, summaryReserveMs: 1000, summaryTimeReached: () => false, progress: new RunProgress() },
+    speaker: { bot: s.main, endpoint: resolveEndpoint('test'), model: 'main-model', handoffs: 0 },
+    ledger: { toolCount: 0 }, verdict: { status: 'completed', closingStatus: 'budget_exhausted', finalReason: '', stagnating: false },
+  };
+  const inspect = async () => {
+    const read = await executeTool('read_file', { path: 'sort.cjs' }, p.context);
+    addMessage(p.conv.id, 'tool', JSON.stringify(read.result), { runId: p.entry.run.id, name: 'read_file', state: 'done' });
+  };
+  const check = () => runInspectedCodingVerification(deps, 'boundary');
+  await check(); assert.equal(deps.ledger.toolCount, 0);
+  await inspect();
+  const queued = queueMessage(p.conv.id, p.entry.run.id, 'Also check a new requirement.');
+  await check(); assert.equal(deps.ledger.toolCount, 0);
+  removeQueuedMessage(p.conv.id, queued.id);
+  deps.ctx.summaryTimeReached = () => true;
+  await check(); assert.equal(deps.ledger.toolCount, 0);
+  deps.ctx.summaryTimeReached = () => false;
+  const interrupt = new AbortController(); interrupt.abort();
+  await runInspectedCodingVerification(deps, 'interrupted', interrupt.signal);
+  assert.equal(deps.ledger.toolCount, 0);
+  let settled;
+  registerRunResource(p.entry.run.id, { id: 'shutdown-write', kind: 'test', settled: new Promise(resolve => { settled = resolve; }),
+    cancel: () => { writeFileSync(join(s.root, 'sort.cjs'), source + '// changed during shutdown\n'); settled(true); } });
+  await check(); assert.equal(deps.ledger.toolCount, 0, 'Shutdown invalidates the source review, requiring a new read');
+  await inspect();
+  await check(); assert.equal(deps.ledger.toolCount, 1);
+  const refused = listMessages(p.conv.id).filter(row => row.name === 'verify_task').at(-1);
+  assert.equal(refused.state, 'error');
+  assert.match(refused.content, /changed after the check plan was prepared/, 'An untracked shutdown write cannot silently replace the worker-pinned check inputs');
+  assert.equal(getAgentState(p.conv.id).verification, null);
+  await check(); assert.equal(deps.ledger.toolCount, 1);
+  p.entry.controller.abort(new DOMException('Stopped by user', 'AbortError'));
+  await assert.rejects(check(), { name: 'AbortError' });
+  assert.equal(deps.ledger.toolCount, 1);
+});
 
 test("coding assignment delivers original and steering separately from an incorrect coordinator diagnosis", async () => {
   const s = await setup((body, res) => {
