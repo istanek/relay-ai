@@ -288,3 +288,32 @@ Local evidence: `tests/.tmp/source-proof-3000-live.jsonl`, its SQLite/CSV archiv
 `tests/.tmp/source-proof-3000-summary.json` and the independent progress/GPU log.
 The CSV SHA-256 is
 `d9a8d9256724a310dd92634a06577dd0533f2850ea37969874ef697721acc82b`.
+
+### Collapsed desktop history during long runs
+
+The subsequent 4,000-input interactive test exposed unnecessary DOM growth:
+`RunReceiptView` mounted its entire tool history even while native `<details>`
+was closed. The visible live steps were accompanied by a second, hidden list.
+At 21 minutes a real CDP measurement counted 25,223 DOM nodes and 3,073 list
+items. Main-process memory and task probes remained responsive; this observation
+does not by itself establish a JavaScript heap leak.
+
+Receipt content is now mounted only while expanded, using the existing disclosure
+state. Collapsing releases its rows; notices, artifacts and the durable run record
+remain available. No task execution, completion or retention rules changed.
+
+`tests/ui-long-run-receipt.mjs` reopens a copy of the **actual completed 3,000-input
+SQLite archive**, with model connections disabled, in real Electron. The old
+build fails the collapsed-row check with 3,229 hidden tool rows. New production
+build `sz7mCzpTdr-pBjOVydz5N` passes: 492 DOM elements initially, 17,122 expanded
+with all 3,229 tools, and 496 after collapsing with zero mounted tool rows.
+Keyboard reopening, focus restoration, page reload and unchanged stored tool
+counts pass. No fabricated messages or provider responses are used. Both type
+checks and changed-file lint pass.
+
+Evidence: `tests/.tmp/long-run-receipt-before-proof.json` (expected reproduction
+failure) and `tests/.tmp/long-run-receipt-proof.json` (fixed desktop pass).
+The ongoing 4,000-input task still uses its original build: do not attribute a
+later UI change to that long-run result. DOM counts establish removed render work,
+not a guaranteed proportional reduction in process RSS. Concurrent local build
+and archive-replay checks mean its resource samples are not an isolated benchmark.

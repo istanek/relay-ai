@@ -17,14 +17,26 @@ and [the separate-backend boundary](SPECTRE-RECOVERY-BOUNDARY.md).
 
 Final local validation: 3,222 automated passes, zero failures, seven skipped;
 both TypeScript checks and changed-file lint pass. Production build
-`vLgQZwJZwJp5qBQZ9rAjU` matches 536 compared runtime inputs. The repeatable driver
+`vLgQZwJZwJp5qBQZ9rAjU` matched 536 compared runtime inputs at `22ce763`. The repeatable driver
 `tests/live-spectre-soak.mjs` supports `--source-proof` and `--listing-proof`;
 use its documented Node loader and a fully bundled production build. A new
 4,000-input interactive desktop run is underway; it must not be called passed
 until its independent final assertions finish. No installer was created.
 
+The growing live history exposed a separate UI issue: collapsed Run details
+still mounted every tool row. Receipt bodies now render only while open. Build
+`sz7mCzpTdr-pBjOVydz5N` matches all 536 current runtime inputs and passes actual
+Electron replay of the completed 3,229-tool record: zero hidden rows, all rows
+available on expansion, keyboard collapse/reopen and reload preserved. The old
+build reproduces the failure. Types and changed-file lint pass. The ongoing long
+test retains its original build; the new UI fix is validated separately.
+
 The latest native ARM64/macOS runs remain unverified because GitHub runners were
-blocked by account billing/spending approval. Do not describe the current branch
+blocked by account billing/spending approval. Focused checks of commit `22ce763`
+were retried on both platforms: [macOS 41996641052](https://github.com/istanek/relay-ai/actions/runs/41996641052)
+and [Windows ARM64 41996651783](https://github.com/istanek/relay-ai/actions/runs/41996651783).
+Both ended before any test step, with the same payment/spending-limit message.
+Do not describe the current branch
 as a newly validated cross-platform release or as autonomous recovery after a
 backend crash. Installed profiles and the loaded user model are unchanged.
 

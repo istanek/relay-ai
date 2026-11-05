@@ -72,12 +72,17 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     {run && run.status !== "running" && <MemoryActivity key={run.id} runId={run.id} />}
     <details className="sp-receipt" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>Run details{steps > 0 && ` · ${steps} step${steps === 1 ? "" : "s"}`}{review && <span className="sp-review-note" data-tone={review.tone}>{review.label}</span>}</summary>
+      {/* A closed native details hides its children but still mounts them. Long
+          runs can contain thousands of tool/verification rows; build those only
+          while expanded and release them again on collapse. The run record stays
+          intact, and notices/artifacts above remain available without expanding. */}
+      {open && <>
       {/* Why the badge says what it says, in the open details rather than in a tooltip nobody can keep on screen. It
           is the first thing under the summary because the badge is what made somebody open this. */}
       {review && <p className="sp-review-reason" data-tone={review.tone}>{review.detail}</p>}
       {stages.length > 0 && <ol className="sp-run-steps" aria-label="Tool history">{stages.map(stage => <li key={stage.id} data-state={stage.state}><span aria-hidden="true">{stage.state === "active" ? "◌" : stage.state === "queued" ? "○" : stage.state === "done" ? "✓" : stage.state === "unverified" ? "?" : "!"}</span><div><strong>{stage.label}</strong><small>{stage.state === "queued" ? "Queued · waiting for the preceding step" : stage.detail || (stage.state === "active" ? "Working…" : stage.state === "done" ? "Completed" : stage.state)}</small><StageAttachments attachments={stage.attachments} /></div></li>)}</ol>}
-      {open && run && <WorkerResults run={run} onOpenConversation={onOpenConversation} />}
-      {open && run && <TaskOversight run={run} initialUsage={receipt?.jevUsage} />}
+      {run && <WorkerResults run={run} onOpenConversation={onOpenConversation} />}
+      {run && <TaskOversight run={run} initialUsage={receipt?.jevUsage} />}
       {run && run.status !== "running" && <ExportObsidianButton kind="report" runId={run.id} label="Export report to Obsidian" />}
       {(run?.error || error) && !isReviewReason(run?.error || error, receipt?.semanticReview) && <p className="sp-run-error-detail"><strong>Technical detail:</strong> {run?.error || error}</p>}
       {stats && <p className="sp-stats">{stats.model} on {stats.endpoint} · {stats.completionTokens} tokens{stats.estimated && " (estimated)"}{generation !== null
@@ -132,6 +137,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
         summary?.focus({ preventScroll: true });
         summary?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
       }}>Collapse run details</button></div>
+      </>}
     </details>
   </div>;
 });
