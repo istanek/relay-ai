@@ -59,7 +59,8 @@ export function unfinishedTaskPlan(conversationId: string, runId?: string): numb
   if (!row || row.task_id !== task.taskId) return 0;
   try {
     const steps: unknown = JSON.parse(row.content).steps;
-    return Array.isArray(steps) ? steps.filter(step => step && typeof step === "object" && (step.status === "pending" || step.status === "in_progress")).length : 0;
+    if (!Array.isArray(steps) || !steps.some(step => step && typeof step === "object" && step.status === "pending")) return 0;
+    return steps.filter(step => step && typeof step === "object" && (step.status === "pending" || step.status === "in_progress")).length;
   } catch { return 0; }
 }
 

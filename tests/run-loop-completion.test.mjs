@@ -99,6 +99,14 @@ test("a new task never inherits another task's unfinished plan", async () => {
   assert.equal(s.verdict.status, "completed");
 });
 
+test("an answer can finish the plan's only in-progress final step", async () => {
+  const s = setup(), steps = [{ step: "Inspect source", status: "completed" }, { step: "Answer", status: "in_progress" }];
+  addMessage(s.conversation.id, "tool", JSON.stringify({ steps }), { runId: s.ctx.runId, name: "update_plan", state: "done" });
+  assert.equal(unfinishedTaskPlan(s.conversation.id, s.ctx.runId), 0);
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("Here is the answer.")), "break");
+  assert.equal(s.verdict.status, "completed");
+});
+
 test("a protected computer owner still owes an explicit final review without automatic executable verification", async () => {
   const s = setup();
   s.speaker.bot = { ...s.speaker.bot, computerAccess: { enabled: true } };
