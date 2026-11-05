@@ -313,7 +313,90 @@ checks and changed-file lint pass.
 
 Evidence: `tests/.tmp/long-run-receipt-before-proof.json` (expected reproduction
 failure) and `tests/.tmp/long-run-receipt-proof.json` (fixed desktop pass).
-The ongoing 4,000-input task still uses its original build: do not attribute a
+The 4,000-input task used its original build: do not attribute a
 later UI change to that long-run result. DOM counts establish removed render work,
 not a guaranteed proportional reduction in process RSS. Concurrent local build
 and archive-replay checks mean its resource samples are not an isolated benchmark.
+
+### 4,000-input interactive test: failed output completion
+
+Run `mw3aonsze6670h` ended `needs_review` after **51 minutes 25 seconds** with
+only the CSV header, so its independent completion assertion **failed**. The
+model planned to read all sources before classifying/writing them, completed
+4,000 distinct record reads, then paged historical results 62 times and repeated
+previous pages. The unchanged stagnation guard stopped it after correction.
+The single command inspected CSV counts; it did not generate the missing data.
+This is not a passed long-task result, despite successful reads and responsive UI.
+
+Actual interactive Settings and the initial active-chat reload passed. A second
+reload at 45 minutes reopened the same run in 2,554 ms with Stop available and
+still one attempt. At termination the composer was usable and Stop disappeared;
+that UI observation does not turn `needs_review` into task completion. Across
+206 samples there were no probe errors or unavailable-observer samples. Main RSS
+ranged from 202 to 406 MiB, renderer RSS 129 to 753 MiB, whole-card GPU use
+24,909–25,056 MiB. Probe times were 4–932 ms. These are mixed-workload observations,
+not an isolated performance or multiple-agent quality benchmark.
+
+Evidence: `tests/.tmp/source-proof-4000-interactive-live.jsonl` plus its SQLite,
+CSV, app and observer archives; `source-proof-4000-summary.json`,
+`source-proof-4000-late-reload.json` and `source-proof-4000-finished-ui.json`.
+
+The next correction revises the existing output-budget guidance: large
+file-producing tasks should read, derive and persist small batches, including
+processed/next IDs, before collecting further inputs. It changes neither the
+test request nor acceptance thresholds, tool permissions, stop behavior or
+stagnation limits. It is **not yet validated by a repeated live task**. An initial
+longer addition to the core prompt reduced 16k response headroom below the
+regression minimum and was rejected. Replacing/shortening existing guidance
+instead preserves that headroom; 36 focused context/output-recovery tests pass.
+
+### Read progress before the first artifact
+
+The shorter 240-record repeat with guidance alone ended `needs_review` after
+19m04s with no output: 374 record reads covered only 80 distinct records. It
+reproduced alternating rereads of compacted groups. Inspection of its actual SQLite checkpoint
+showed that pure file-reading work was absent from the durable evidence projection:
+that projection was emitted only after writes, delegation, browser activity or
+verification. The extractive memory retained filenames but no collection summary.
+
+`recordedRunEvidence` now derives bounded historical read metadata from matching,
+successful tool receipts: calls, distinct complete paths and reads since a
+recorded write. Four or more reads retain that metadata and recent read identities
+in the existing compaction checkpoint, even before the first artifact. The same
+metadata is available through the existing run recall index. Source bodies are
+not pinned, counts do not certify full exposure or correct interpretation, and
+no additional state machine, database or acceptance exemption is introduced.
+The existing guidance asks authorized file-producing tasks to persist derived
+batches before further collection. The normal current-input reservation is unchanged.
+
+Production build `gufpPx5yNTZdVosQTzpkh` in the isolated read-progress stage matches
+536 runtime inputs. Both TypeScript checks pass; changed-file lint has no errors
+(two pre-existing unused destructured variables in the evidence tests). All 72
+focused evidence/context/output tests pass. The full suite passes 3,224 tests
+with zero failures and seven skips (3,231 total). Live completion on this build
+was initially pending; the real short-task result follows. These code checks
+alone do not establish successful long-task recovery.
+
+The new live run `mw3dfrqbe92x45` actually retains `fileReadProgress` at compaction.
+Before collecting all inputs it created `audit_progress.csv`; at 10:01:11 UTC
+an independent read found 50 unique rows, all with correct values/classifications.
+That is evidence of interleaved persistence, not yet full task completion.
+Evidence: `source-proof-240-read-progress-live.jsonl` and
+`source-proof-240-read-progress-partial.json` under `tests/.tmp/`.
+
+The same run subsequently **completed in 13m03s** with all 240 independently
+checked rows correct, no duplicates or missing rows. It repaired five missing
+intermediate rows and completed its last batch without operator instructions.
+Recorded input reads include 15 later rereads during its own repair, not a claim
+that every successful run reads every file exactly once. There were 47 model
+rounds, 307 tool calls, 14 compactions, one stream recovery and one output
+recovery. Initial interactive Settings and active-chat reload (2,302 ms) passed
+with one attempt. Across 53 samples the task probe took 4–71 ms with no errors
+or unavailable-observer samples. Main RSS was 199–281 MiB, renderer 129–235 MiB.
+CSV SHA-256: `12c3abb50660aa5a5cc2b207c6a7efefa08d5ef1f7a0f2603ec4fff287dbf375`.
+
+A same-request 4,000-input repeat on this build started at 10:10 UTC with a
+two-hour maximum (`mw3dxrzgn1y6z8`). Its updated test driver additionally reloads
+the actual chat after 45 minutes and checks the composer after termination;
+runtime app inputs are unchanged. Completion remains pending. Do not treat
+the 240-input pass as a passed hour-long task or as multiple-agent validation.

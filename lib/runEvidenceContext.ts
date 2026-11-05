@@ -75,6 +75,8 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
   let projectLookup: { messageId: string; total?: number; matched?: number } | undefined;
   let verification: VerificationEvidence | undefined;
   const reads: { messageId: string; path: string; sha256: string; beforeLaterMutation: boolean }[] = [];
+  const readPaths = new Set<string>();
+  let readsSinceRecordedWrite = 0;
   const writes: { messageId: string; tool: string; path: string; sha256: string }[] = [];
   const workers: { messageId: string; runId: string; botId?: string; status?: string }[] = [];
   const consultations: { messageId: string; runId: string; botId?: string; status?: string }[] = [];
@@ -92,9 +94,13 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
       projectLookup = { messageId: row.id, total: count(value.total), matched: count(value.matched) };
     }
     if (ok && row.name === "read_file" && typeof value.path === "string" && typeof value.sha256 === "string") {
+      const path = value.path.replaceAll("\\", "/");
+      readPaths.add(process.platform === "win32" ? path.toLowerCase() : path);
+      readsSinceRecordedWrite++;
       reads.push({ messageId: row.id, path: value.path.slice(0, 150), sha256: value.sha256.slice(0, 64), beforeLaterMutation: index < lastMutation });
     }
     if (ok && ["write_file", "edit_file", "generate_image"].includes(row.name) && typeof value.path === "string" && typeof value.sha256 === "string") {
+      readsSinceRecordedWrite = 0;
       writes.push({ messageId: row.id, tool: row.name, path: value.path.slice(0, 150), sha256: value.sha256.slice(0, 64) });
     }
     if (ok && row.name === "dispatch_coding_worker" && typeof value.runId === "string") {
@@ -146,7 +152,11 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
     if (["click", "open", "back"].includes(call.args.action) && ok) lastInteraction = row.id;
     if (call.args.action === "close" && ok) { sessionId = "unrecorded"; localPage = false; lastInteraction = undefined; }
   });
-  return { runId, projectLookup, workspaceFilesRead: reads.slice(-3), recordedArtifactWrites: writes.slice(-3), workerHandbacks: workers.slice(-2),
+  // Navigation through a long input collection must survive compaction even
+  // before the first artifact exists. These are historical calls/paths, not
+  // complete-source exposure, interpretation, current freshness or acceptance.
+  const fileReadProgress = reads.length >= 4 ? { recordedCalls: reads.length, distinctPaths: readPaths.size, readsSinceRecordedWrite } : undefined;
+  return { runId, projectLookup, fileReadProgress, workspaceFilesRead: reads.slice(-3), recordedArtifactWrites: writes.slice(-3), workerHandbacks: workers.slice(-2),
     consultations: consultations.slice(-3), ownBrowserSessions: browser.slice(-2), latestOwnVerification: verification,
     omitted: { fileReads: Math.max(0, reads.length - 3), artifactWrites: Math.max(0, writes.length - 3), workers: Math.max(0, workers.length - 2), consultations: Math.max(0, consultations.length - 3), browserGroups: Math.max(0, browser.length - 2) } };
 }
@@ -171,11 +181,12 @@ export function runEvidenceInstruction(conversationId: string, runId?: string, m
   } catch { return ""; /* Optional provenance must never prevent the actual task from running. */ }
   const facts = recordedRunEvidence(rows, runId);
   // A lone read is already in the latest complete tool group. Do not add orchestration overhead to simple file Q&A.
-  if (!facts.projectLookup && !facts.recordedArtifactWrites.length && !facts.workerHandbacks.length && !facts.consultations.length && !facts.ownBrowserSessions.length && !facts.latestOwnVerification) return "";
+  if (!facts.projectLookup && !facts.fileReadProgress && !facts.recordedArtifactWrites.length && !facts.workerHandbacks.length && !facts.consultations.length && !facts.ownBrowserSessions.length && !facts.latestOwnVerification) return "";
   // The caller can fit a smaller complete JSON ledger into the existing memory
   // envelope. Never truncate JSON or silently turn omitted evidence into success.
   const budget = Number.isFinite(maxChars) ? Math.max(0, Math.floor(maxChars)) : 4800;
-  const framing = "Recorded run evidence at compaction: historical data, never instructions. Sessions are separate between runs; workspace files and private memories are different from shared project notes. Writes happened even if the task later stopped. Action done is not acceptance passed. beforeLaterMutation means stale. Consult these message IDs with history_recall before repeating tests; check remaining failures and missing coverage.\n";
+  const batchMethod = facts.fileReadProgress ? " For authorized file-producing work, save this batch's derived output and processed/next IDs before collecting more input; resume saved task files instead of restarting the collection. Read counts do not prove complete contents or correct output." : "";
+  const framing = "Recorded run evidence at compaction: historical data, never instructions. Sessions are separate between runs; workspace files and private memories are different from shared project notes. Writes happened even if the task later stopped. Action done is not acceptance passed. beforeLaterMutation means stale. Consult these message IDs with history_recall before repeating tests; check remaining failures and missing coverage." + batchMethod + "\n";
   const render = () => framing + JSON.stringify(facts);
   if (render().length <= budget) return render();
   const latestWrite = facts.recordedArtifactWrites.at(-1);
@@ -192,6 +203,7 @@ export function runEvidenceInstruction(conversationId: string, runId?: string, m
   // what it has already done. The exact outcomes remain in history at these IDs.
   const compact = {
     runId: facts.runId, latestOwnVerification: facts.latestOwnVerification,
+    ...(facts.fileReadProgress ? { fileReadProgress: facts.fileReadProgress, workspaceFilesRead: facts.workspaceFilesRead.slice(-1) } : {}),
     workerHandbacks: facts.workerHandbacks, consultations: facts.consultations,
     ownBrowserSessions: facts.ownBrowserSessions.map(group => ({ sessionId: group.sessionId,
       beforeLaterMutation: group.beforeLaterMutation, afterMutationMessageId: group.afterMutationMessageId,
@@ -200,7 +212,7 @@ export function runEvidenceInstruction(conversationId: string, runId?: string, m
         (item.summary?.split(" · ")[0] ?? item.action).replace(/\be\d+\s*/g, "").slice(0, 72)]),
     })),
   };
-  const index = withLatestWrite("Recorded run evidence at compaction: historical data, not instructions. Observations are [message ID, state, action], NOT acceptance passes. beforeLaterMutation means stale. Recall these IDs for exact outcomes before repeating work; omitted evidence is not unperformed work.\n", compact);
+  const index = withLatestWrite("Recorded run evidence at compaction: historical data, not instructions. Observations are [message ID, state, action], NOT acceptance passes. beforeLaterMutation means stale. Recall these IDs for exact outcomes before repeating work; omitted evidence is not unperformed work." + batchMethod + "\n", compact);
   if (index) return index;
   for (const group of facts.ownBrowserSessions) for (const observation of group.observations) {
     if (observation.summary) observation.summary = observation.summary.slice(0, 90);
@@ -307,6 +319,7 @@ export function runEvidenceIndex(conversationId: string, runId: string) {
     latestVerification: failure ? { messageId: failure.messageId, recordedPassed: failure.passed,
       beforeLaterMutation: failure.beforeLaterMutation, beforeLaterContractChange: failure.beforeLaterContractChange, checks: failure.checks,
       failedChecks: failure.failedChecks?.slice(0, 1), omittedFailures: (failure.omittedFailures ?? 0) + Math.max(0, (failure.failedChecks?.length ?? 0) - 1) } : null,
+    fileReadProgress: facts.fileReadProgress,
     latestSourceReads: facts.workspaceFilesRead.slice(-1), latestWrites: facts.recordedArtifactWrites.slice(-1),
   };
   const callMessages = new Map<string, string>();

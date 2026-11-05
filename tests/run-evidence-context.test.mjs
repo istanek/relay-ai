@@ -82,6 +82,40 @@ test('partial artifact writes survive compaction without claiming the task compl
   assert.doesNotMatch(text,/UNTRUSTED PRIVATE PROMPT|PRIVATE COMMAND|copy.png|other.txt/);
 });
 
+test('read-only input collection retains bounded historical progress before its first output', () => {
+  const { call, facts, conversation } = setup();
+  for (let i = 0; i < 12; i++) call('read_file', {}, { path: `inputs/record-${i}.txt`, sha256: 'a'.repeat(64), content: 'PRIVATE SOURCE CONTENT' });
+  call('read_file', {}, { path: 'inputs/record-0.txt', sha256: 'a'.repeat(64) });
+  call('read_file', {}, { path: 'inputs/failed.txt', sha256: 'b'.repeat(64), error: 'Unavailable' }, { state: 'error' });
+  call('history_recall', {}, { text: 'Previously read a million files' });
+  call('read_file', {}, { path: 'inputs/other-run.txt', sha256: 'c'.repeat(64) }, { runId: 'other' });
+  assert.deepEqual(facts().fileReadProgress, { recordedCalls: 13, distinctPaths: 12, readsSinceRecordedWrite: 13 });
+  const text = runEvidenceInstruction(conversation.id, 'current');
+  const data = JSON.parse(text.slice(text.indexOf('\n') + 1));
+  assert.equal(data.workspaceFilesRead.at(-1).path, 'inputs/record-0.txt');
+  assert.deepEqual(data.recordedArtifactWrites, []);
+  assert.equal(data.latestOwnVerification, undefined);
+  assert.match(text, /Read counts do not prove complete contents or correct output/);
+  assert.doesNotMatch(text, /PRIVATE SOURCE CONTENT|million files|failed\.txt|other-run/);
+  assert.ok(text.length < 3000, 'The normal compaction checkpoint can retain progress without source bodies.');
+  call('edit_file', {}, { path: 'result.csv', sha256: 'd'.repeat(64) });
+  call('read_file', {}, { path: 'inputs/record-12.txt', sha256: 'a'.repeat(64) });
+  assert.deepEqual(facts().fileReadProgress, { recordedCalls: 14, distinctPaths: 13, readsSinceRecordedWrite: 1 });
+  call('edit_file', {}, { path: 'result.csv', error: 'Not written' }, { state: 'error' });
+  assert.equal(facts().fileReadProgress.readsSinceRecordedWrite, 1, 'Failed writes do not imply saved derived work.');
+});
+
+test('source progress uses complete paths and distinguishes pages from independent files', () => {
+  const { call, facts } = setup();
+  const prefix = 'inputs/' + 'long-directory/'.repeat(12);
+  call('read_file', {}, { path: prefix + 'first.txt', sha256: 'a'.repeat(64), startLine: 1 });
+  call('read_file', {}, { path: prefix + 'first.txt', sha256: 'a'.repeat(64), startLine: 20 });
+  call('read_file', {}, { path: prefix + 'second.txt', sha256: 'b'.repeat(64) });
+  call('read_file', {}, { path: prefix + 'first.txt', sha256: 'c'.repeat(64) });
+  assert.deepEqual(facts().fileReadProgress, { recordedCalls: 4, distinctPaths: 2, readsSinceRecordedWrite: 4 });
+  assert.equal(facts().latestOwnVerification, undefined, 'Historical reads are not full-source acceptance.');
+});
+
 test('900-character evidence retains the latest real write with exact scoped hash and recall identity', async () => {
   const { call, conversation, temp } = setup();
   const context = { conversationId: conversation.id, workspace: temp.path, runId: 'current' };

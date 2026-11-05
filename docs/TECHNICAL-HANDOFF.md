@@ -20,16 +20,36 @@ both TypeScript checks and changed-file lint pass. Production build
 `vLgQZwJZwJp5qBQZ9rAjU` matched 536 compared runtime inputs at `22ce763`. The repeatable driver
 `tests/live-spectre-soak.mjs` supports `--source-proof` and `--listing-proof`;
 use its documented Node loader and a fully bundled production build. A new
-4,000-input interactive desktop run is underway; it must not be called passed
-until its independent final assertions finish. No installer was created.
+4,000-input interactive desktop run **failed** after 51m25s: all records read,
+but only a CSV header saved before a historical-recall loop ended `needs_review`.
+Initial and 45-minute reloads passed with a single continuing run, and the final
+composer remained usable. No installer was created.
 
 The growing live history exposed a separate UI issue: collapsed Run details
 still mounted every tool row. Receipt bodies now render only while open. Build
 `sz7mCzpTdr-pBjOVydz5N` matches all 536 current runtime inputs and passes actual
 Electron replay of the completed 3,229-tool record: zero hidden rows, all rows
 available on expansion, keyboard collapse/reopen and reload preserved. The old
-build reproduces the failure. Types and changed-file lint pass. The ongoing long
-test retains its original build; the new UI fix is validated separately.
+build reproduces the failure. Types and changed-file lint pass. The long
+test used its original build; the new UI fix is validated separately.
+
+Current unvalidated follow-up: revise existing output-budget guidance to process
+large file-producing tasks as read/derive/save batches, persisting partial output
+and next IDs before context is discarded. A shorter replacement passes 36 focused
+context/output-recovery tests; a real repeat is still required. Do not mark the
+failed 4,000-input task or the overall long-task repair complete. The shorter
+240-record guidance-only run reproduced reread loops before any artifact. The
+next isolated build (`gufpPx5yNTZdVosQTzpkh`) retains bounded successful-read
+metadata in the existing durable checkpoint and recall index even before the
+first output. All 72 focused tests and both type checks pass; runtime inputs
+match the checkout. Full suite: 3,224 passed, zero failed, seven skipped.
+The real repeated 240-input task **passed in 13m03s**, with all rows independently
+checked, no missing/duplicate data, 14 compactions and one attempt. It saved
+partial results before finishing collection and repaired its own omissions.
+A 4,000-input repeat began at 10:10 UTC on the same build with a two-hour maximum;
+that long-task result remains pending. Its test driver additionally checks a
+late desktop reload and the final composer. Do not conflate the short pass with
+completed hour-long validation or independent backend crash recovery.
 
 The latest native ARM64/macOS runs remain unverified because GitHub runners were
 blocked by account billing/spending approval. Focused checks of commit `22ce763`
