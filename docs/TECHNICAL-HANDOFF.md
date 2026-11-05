@@ -20,7 +20,13 @@ The Windows-tag baseline passed 3,102 tests on native macOS ARM64 (77 platform
 skips), types, lint and a clean production dependency audit. The new packaged
 identity assertion failed on the unmodified RC1 as expected. Final fixed-package
 and installed-Preview results belong in the Mac release's BUILD-REPORT.md; the
-baseline alone is not proof the correction passed.
+baseline alone is not proof the correction passed. Final public and Preview
+packages now pass native ARM64 smoke, process/menu identity, DMG integrity,
+deep strict signature and all 18,161 runtime file checks. The installed Preview
+upgrade also preserves conversation/message/run/task counts. See
+[Mac validation](MACOS-VALIDATION-2.5.0-rc.1.md) and
+[PR #5](https://github.com/istanek/relay-ai/pull/5). The Mac release tag records
+runtime commit `30c9662`; later test/docs commits do not rebuild or relabel it.
 
 ## Current checkpoint — 4 November 2026
 
