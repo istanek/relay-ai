@@ -2,6 +2,180 @@
 
 These are observations from an isolated Windows x64 production Electron build and the local Qwen3.8 27B Q4 model, not a general reliability guarantee. The disposable workspace and profile contained synthetic data. The run used a 32,768-token model context, a 1,000-request test allowance and a two-hour test deadline; these test limits are separate from the user's saved settings.
 
+## Current evidence
+
+The long-run runtime is `2224ecb`, production build `YvS1NpBNKCDTye3vBz2iw`.
+The later UI-only correction is `79e87ea`, build `EAJFmrHfsqENJRqyyY9D8`.
+The chronology below retains earlier failures and the corrections they motivated.
+Results from different builds or workloads must not be combined into a passing run.
+
+| Actual test | Result | Scope |
+| --- | --- | --- |
+| `2224ecb`, 12 sources | Passed, 32 seconds | All values checked independently; interactive Settings, active reload and final composer work. |
+| `2224ecb`, 1,500 sources | Passed, 30m23s | All 1,500 sources and output rows verified, 99 compactions, no manual continuation. Thinking disabled by output recovery during the run. |
+| `2224ecb`, 6,000 sources | Failed, 1h47m42s | All sources read, but all 5,881 output rows contain wrong values and the header is absent. Test-only 1,000-request allowance exhausted. Initial/late reload and final composer pass. |
+| `2224ecb`, 4,000-source calibration | Deliberately stopped, 19m49s | 306 correct rows, 3,694 missing. Actual UI Stop settled in 1,964 ms; not a completion pass. |
+| Earlier build, 3,000 sources | Passed, 60m53s, backend/model only | Correct output and source coverage; missing bundled UI assets invalidate interactive-desktop claims. |
+| Earlier build, 4,000 sources | Failed, 51m25s | All sources read but only an output header; recall loop. UI survived the 45-minute reload and terminal state. |
+| Earlier build, 4,000 sources after read-progress correction | Failed, 5m03s | Empty normal-stop response; led to the current bounded recovery correction. |
+
+The `2224ecb` automated suite has 3,228 passes, zero failures and seven skips.
+The live-step UI correction passes the updated full suite: 3,230 passes,
+zero failures and seven skips (3,237 total, 330.6 seconds).
+Latest native ARM64/macOS execution remains blocked by GitHub billing before
+test steps. Independent backend crash continuation is not implemented.
+
+### Model quality versus harness behavior
+
+These source-audit tasks are deliberately restrictive stress tests: every file
+must be opened separately and a generated analysis script is prohibited. They
+are not representative coding benchmarks or a ranking of Qwen against other
+models. This source-audit attempt has not delegated work, so it also does not
+measure the quality gain or memory cost of several specialized agents.
+A model can fail to follow the batching instructions, misuse replacement
+edits or invent values even while the application remains responsive. Equally,
+compaction can remove useful evidence, and a weak acceptance contract can fail
+to detect incorrect output. These are different failure classes.
+
+Spectre's available/progress signals describe observed operations and activity.
+They do not establish that generated values are correct. The separate read-only
+observer is not a second model or an independent domain-specific output grader.
+
+The 6,000-source attempt read every source once before writing its output. A
+preserved partial CSV at 12:29 UTC had no header and incorrect source values
+in all 397 rows. Its edits replaced the previous final row instead of retaining
+it when adding a batch. At termination it had 5,881 rows, all with incorrect
+values, no header, 99 noncanonical IDs and 218 missing canonical IDs. It later
+reread 294 sources without correcting the output. The run correctly remained
+`budget_exhausted`, not `completed`; it never reached `verify_task`. The two
+requested application checks (`source_read` and `file_exists`) would not certify
+those values anyway. Independent CSV validation remains mandatory regardless
+of the displayed run status.
+
+Do not add model-specific production rules merely to force this workload to
+pass. To separate model and harness effects, compare the same authored tasks on
+the same runtime, tools, inputs, acceptance checks and context/output settings,
+recording any provider-enforced differences. Use ordinary coding/repair tasks
+with independent executable checks as well as a smaller source-retention task.
+Repeat paired trials, retain failures and record correct completion, repair
+attempts, wall time, tokens and resource use. A larger context or different
+thinking mode is a separate experimental condition, not evidence for a model
+quality improvement by itself. No stronger-model comparison has been run yet.
+In particular, the passing 1,500-source run used thinking until output recovery
+disabled it; the 6,000-source run disabled thinking from launch. Those runs do
+not isolate workload size or compaction as the cause of a quality difference.
+
+### Additional live-transcript finding
+
+A read-only CDP inspection of the ongoing 6,000-source desktop at 11:45:31 UTC
+found **2,614 inline tool rows and 14,082 DOM elements**, even though the closed
+Run details correctly contained zero mounted rows. These were the separate live
+step lists. The observation did not click, reload, collect garbage or alter the
+task. It is recorded in `tests/.tmp/source-proof-6000-thinking-off-ui-observation.jsonl`.
+The same read-only inspection at 12:55:32 UTC found 6,085 inline rows and 32,718
+DOM elements; the collapsed receipt still had zero mounted tool rows.
+This demonstrates unbounded live rendering, not by itself a memory leak.
+
+A presentation correction keeps the latest 32 finished steps and all
+active/queued actions inline. Older results remain under an initially closed
+Earlier steps disclosure, with their original bot and round. Prose, handoff
+insertion points and stored receipts are preserved. Two new projection tests
+verify complete, non-duplicated coverage of 3,000 steps and visibility of pending
+actions; all 28 focused checks, both type checks and changed-file lint pass.
+The separate stage `.release/relay-spectre-live-steps-20261105` is built as
+`EAJFmrHfsqENJRqyyY9D8` (`.next-live-steps`); all 536 compared runtime inputs
+match the `79e87ea` runtime source. Actual Electron replay of the completed 1,500-source
+test preserves its 1,610 tool journal entries: closed 0 rows/243 DOM elements,
+expanded 1,610/8,555, collapsed 0/247. Keyboard reopening, persisted-chat reload,
+and the final composer pass without issuing a model request. Proof:
+`tests/.tmp/live-steps-completed-receipt-proof.json`.
+
+The long task used the unchanged `YvS1NpBNKCDTye3vBz2iw` build. The
+separate build ran at 12:40:54–12:41:41 UTC and the full regression suite at
+12:42:02–12:47:32 UTC on the same host; these are additional CPU/load conditions,
+not an isolated latency benchmark. Their timestamps are preserved in
+`tests/.tmp/source-proof-6000-thinking-off-external-load.jsonl`.
+
+The subsequent 150-source run `mw3ka5sidlnwyk`, with thinking off and
+`RELAY_SOAK_CHECK_LIVE_STEPS=1`, passed the **actual UI assertions**: 32 finished
+rows inline, 49 earlier rows accessible when expanded, no duplicate step IDs,
+and zero earlier rows mounted after pointer and keyboard collapse. A later
+read-only screenshot/DOM inspection found 32 live rows and 485 DOM elements.
+Settings, active-chat reload (2,200 ms) and final enabled composer also passed.
+Evidence: `tests/.tmp/source-proof-150-live-steps-live.jsonl`,
+`source-proof-150-live-steps-ui-observation.jsonl` and its screenshot.
+
+The **model task in that same run failed** after 3m49s: all 150 sources were
+read, but 31 history recalls produced no output. It ended `needs_review` under
+the existing repeated-inspection guard, with no CSV. There were 186 model
+requests, 13 compactions and one discarded read-batch recovery. The overall
+source-proof script exited with failure; passing UI assertions are not a
+passing artifact or model-quality test. No source or model-loop code changed
+between `2224ecb` and this UI correction.
+
+The matched second 150-source run `mw3kho8krg9hfz` used the same build, driver,
+synthetic inputs, limits and UI assertions, with thinking on from launch. It
+also **failed**, after 8m04s, with no CSV and `needs_review`: 142 model requests,
+283 tool calls, 11 compactions, all 150 sources read and 125 repeated source
+reads. It initially read in batches instead of individual model requests,
+but later consumed a 10,950-token response allowance on reasoning. Existing
+output recovery then disabled thinking in that run's configuration. One
+oversized source batch was also discarded before execution. This is therefore
+not an uninterrupted thinking-on trial, and it did not solve the output task.
+
+Its actual UI assertions passed again: 32 recent rows, 32 older rows accessible
+in the exercised disclosure, zero closed rows, pointer/keyboard reopening,
+initial active-chat reload (2,199 ms), and final enabled composer. There were
+33 samples with no sampling errors. Both source-proof scripts correctly exit
+with failure despite the UI checks passing. Evidence:
+`tests/.tmp/source-proof-150-live-steps-thinking-on-live.jsonl` and its archive,
+plus `source-proof-150-live-steps-thinking-on-final-evidence.json`.
+
+This is one paired observation, not a statistical model-quality benchmark or
+a stronger-model comparison. Turning thinking on initially changed how the
+model used tools but did not establish a successful fix. No additional model
+guard, context policy, request limit or orchestration layer was added in
+response to these two outcomes. The next quality comparison should hold the
+harness and independent acceptance checks fixed and include a stronger model
+on representative coding/repair tasks, recording context and reasoning differences.
+
+### Terminal result of the 6,000-source attempt
+
+Run `mw3geq7qu8xqrd` used build `YvS1NpBNKCDTye3vBz2iw`, Qwen3.8 27B Q4,
+32,768 context tokens and thinking off from launch in the disposable profile.
+It ran from 11:20:04 to 13:07:46 UTC: **1h47m42s** from the durable run timestamps
+(1h47m50s in the sampling driver). It exhausted the explicitly configured
+1,000-request test allowance before the two-hour deadline. This did not change
+the user's saved limits or reasoning preference. There was one attempt, no
+manual Continue and no intervening model input or repaired files from the tester.
+
+The journal records 1,000 model requests, 6,401 tool calls and 248 compactions;
+two output-cutoff recoveries discarded incomplete calls. There were no shell
+commands or generated analysis scripts. All 6,000 original sources were read,
+followed by 294 repeated source reads. The terminal CSV fails independent
+comparison against a captured copy of the **actual source values**, not just
+the input generator: 5,881 incorrect rows, no header, 99 noncanonical IDs,
+218 missing canonical IDs and zero duplicates. CSV SHA-256:
+`2454ddd1b01eba706d2dce6ba3f49a97b99090f3908e57ab3965c47a4545defa`.
+The initial source-reading obligation was met, but the overall task failed.
+
+The actual desktop passed Settings, active-chat reload at the beginning
+(1,210 ms), another reload at 45 minutes (2,211 ms), and final-chat reload with
+an enabled composer and no stale Stop control. Across 430 samples there were
+no sampling/page/HTTP errors or observer outages. Task HTTP probes ranged from
+4 to 1,544 ms. Main-process RSS was 199–546 MiB and renderer RSS 129–596 MiB.
+Whole-GPU usage was 24,614–25,132 MiB; this is not an isolated KV-cache metric.
+The separate build/regression overlap is timestamped above, so these are
+observed ranges under that host load, not controlled latency comparisons.
+
+Evidence: `tests/.tmp/source-proof-6000-thinking-off-live.jsonl` and its SQLite/CSV
+archives, `source-proof-6000-thinking-off-final-source-grade.json`,
+`source-proof-6000-thinking-off-final-evidence.json`, and the independent resource
+and UI-observation JSONL files in the same directory. The oracle was captured
+before temporary-source cleanup as `source-proof-6000-oracle.json`. The live
+driver correctly exited with failure. This is evidence of sustained execution
+and terminal UI usability, **not successful long-task completion**.
+
 ## Long run
 
 A task asked the agent to inspect 6,000 synthetic service records individually, apply stated thresholds and produce and verify a CSV, without substituting a script for the analysis. The uninterrupted attempt ran for 76 minutes 23 seconds and read all 6,000 records. The independent Spectre observer remained available across 305 samples, with no sampling errors. GPU memory ranged from approximately 24,802 to 24,829 MiB. These figures characterize this workload and machine, not other models or configurations.
@@ -434,6 +608,47 @@ active-chat reload with one attempt and a usable final composer after actual
 hydration. It does not claim to have naturally triggered the empty-response
 case. Evidence: `source-proof-12-empty-response-live.jsonl` and its archives.
 A same-request 4,000-input task (`mw3ej5wtbtz2bl`) started at 10:27 UTC with a
-two-hour maximum, independent file/GPU sampling and late/final UI checks. Its
-result is pending. The short passes are not hour-long or simultaneous
-multi-agent validation.
+two-hour maximum. It was **intentionally stopped after 19m49s**, because measured
+throughput projected beyond that window. All 306 saved rows were independently
+correct, with no invalid or duplicate rows, but 3,694 were still missing. The
+source-proof assertion correctly fails for this stopped task. It is not evidence
+that the 4,000-input task completes. Its actual Stop button settled the durable
+run to `stopped` in 1,964 ms; the final hydrated composer remained usable. Across
+80 samples there were no probe errors or unavailable observers, with task probes
+4–37 ms and main RSS 203–283 MiB. No task instruction or acceptance criterion was
+changed mid-run. Evidence: `source-proof-4000-empty-response-live.jsonl`, its
+archives, `source-proof-4000-empty-response-summary.json` and
+`source-proof-4000-empty-response-manual-stop.json`.
+
+The separately recorded 1,500-input task (`mw3f97ur4lhe6w`) started at 10:47 UTC
+on the same build. It uses the same prompt template, source-exposure proof,
+exact per-row independent comparison and actual UI checks; only the preselected
+dataset size is smaller to fit the requested one-to-two-hour test window. It
+also has a two-hour maximum. It **passed in 30m23s** (authoritative run timestamps;
+the polling driver observed completion after 30m35s). All 1,500 sources were
+individually read exactly once and all 1,500 CSV rows independently matched the
+source values and classifications, with no missing or duplicate rows. The model
+used literal file edits to produce the output; three final commands counted or
+checked the existing CSV, not generated its analysis. Recorded source verification
+passed. There were 110 model rounds, 1,608 actual tool calls, 99 compactions, one
+stream recovery and one output recovery. The output cutoff lowered thinking for
+the remainder of this run, after which throughput increased.
+
+Actual Settings, active-chat reload (2,188 ms; one attempt) and the final hydrated
+composer passed. Across 123 samples there were no probe errors or unavailable
+observers. Task probes were 4–232 ms; main RSS 202–287 MiB, renderer RSS 130–412
+MiB; whole-card GPU use 24,993–25,209 MiB from 10:48 UTC onward. CSV SHA-256:
+`ec68fab1083073c6049ac956519eda5c532fb2ddd0accfe65261af80e10a3605`.
+Evidence: `source-proof-1500-empty-response-live.jsonl`, its archives and
+`source-proof-1500-empty-response-summary.json`. This is not a one-hour result.
+
+For a continuous hour-plus check with more predictable reasoning cost, a
+**separate** 6,000-input task (`mw3geq7qu8xqrd`) started at 11:20 UTC. Thinking is
+explicitly off from launch, only in its isolated test profile. The production
+build and full source/output correctness checks are unchanged. The test driver
+records the selected mode, build ID and its own SHA-256; it also checks an actual
+desktop reload after 45 minutes and final usability. Its two-hour maximum and
+6,000-record workload were selected before launch. It later failed after
+1h47m42s; the complete terminal result is recorded above. Changing
+dataset size and mode does not establish an accuracy advantage or completion of
+the stopped 4,000-input run; no simultaneous multi-agent claim is made.

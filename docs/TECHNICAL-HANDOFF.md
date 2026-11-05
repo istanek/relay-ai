@@ -2,76 +2,101 @@
 
 ## Current feature checkpoint — 5 November 2026
 
-Work continues on `feat/spectre-supervision`; the published 2.5.0-rc.1 release
-below has not been replaced. Independent Spectre supervision is read-only.
-Earlier 76-minute and one-hour local Qwen tasks exposed output-budget, progress
-and source-provenance failures. A later **61-minute, 3,000-input task passed**:
-all source reads were verified and every independently checked CSV value was
-correct, with no missing or duplicate rows and no manual Continue. Its older
-test build lacked bundled UI assets, so that is backend/model evidence only.
-The current build fixes large-directory enumeration with asynchronous pages and
-retains cumulative listing progress through model-history compaction. The actual
-650-file desktop task and 12-record source/output proof pass with interactive UI
-reload and a single continuing run. See [measured results and limits](SPECTRE-LONG-RUN-2026-11-05.md)
-and [the separate-backend boundary](SPECTRE-RECOVERY-BOUNDARY.md).
+The current tested UI runtime is `79e87ea` on `feat/spectre-supervision`, build
+`EAJFmrHfsqENJRqyyY9D8` in `.release/relay-spectre-live-steps-20261105`, using
+`.next-live-steps`. All 536 compared runtime inputs match. The preceding runtime
+`2224ecb`, build `YvS1NpBNKCDTye3vBz2iw` in
+`.release/relay-spectre-empty-response-20261105`, was used for the long model
+tests below; the later correction only changes live-step presentation.
+The published 2.5.0-rc.1 release, main branches, installed profile and existing
+preview launchers have not been replaced.
 
-Final local validation: 3,222 automated passes, zero failures, seven skipped;
-both TypeScript checks and changed-file lint pass. Production build
-`vLgQZwJZwJp5qBQZ9rAjU` matched 536 compared runtime inputs at `22ce763`. The repeatable driver
-`tests/live-spectre-soak.mjs` supports `--source-proof` and `--listing-proof`;
-use its documented Node loader and a fully bundled production build. A new
-4,000-input interactive desktop run **failed** after 51m25s: all records read,
-but only a CSV header saved before a historical-recall loop ended `needs_review`.
-Initial and 45-minute reloads passed with a single continuing run, and the final
-composer remained usable. No installer was created.
+Changes address failures actually observed in long local-Qwen tasks:
 
-The growing live history exposed a separate UI issue: collapsed Run details
-still mounted every tool row. Receipt bodies now render only while open. Build
-`sz7mCzpTdr-pBjOVydz5N` matches all 536 current runtime inputs and passes actual
-Electron replay of the completed 3,229-tool record: zero hidden rows, all rows
-available on expansion, keyboard collapse/reopen and reload preserved. The old
-build reproduces the failure. Types and changed-file lint pass. The long
-test used its original build; the new UI fix is validated separately.
+- Paginated directory listing and successful-read progress survive compaction,
+  including collection before the first output artifact. Source bodies are not
+  pinned, and reading a source does not itself establish a correct answer.
+- `source_read` checks verify complete, current source exposure using matching
+  tool receipts from the same task/workspace, with cancellable asynchronous work.
+- Empty normal-stop responses use the existing bounded recovery allowance,
+  renewed only by measured progress. Reasoning-only empty replies can reduce
+  reasoning for that run; earlier actions are never replayed. Cancellation and
+  provider filtering remain terminal.
+- Collapsed Run details no longer mount thousands of invisible receipt rows.
+  Real Electron replay of a 3,229-tool archive verifies expansion, keyboard
+  collapse/reopen and reload without losing stored history.
 
-Current unvalidated follow-up: revise existing output-budget guidance to process
-large file-producing tasks as read/derive/save batches, persisting partial output
-and next IDs before context is discarded. A shorter replacement passes 36 focused
-context/output-recovery tests; a real repeat is still required. Do not mark the
-failed 4,000-input task or the overall long-task repair complete. The shorter
-240-record guidance-only run reproduced reread loops before any artifact. The
-next isolated build (`gufpPx5yNTZdVosQTzpkh`) retains bounded successful-read
-metadata in the existing durable checkpoint and recall index even before the
-first output. All 72 focused tests and both type checks pass; runtime inputs
-match the checkout. Full suite: 3,224 passed, zero failed, seven skipped.
-The real repeated 240-input task **passed in 13m03s**, with all rows independently
-checked, no missing/duplicate data, 14 compactions and one attempt. It saved
-partial results before finishing collection and repaired its own omissions.
-A 4,000-input repeat on the same build **failed after 5m03s**, before compaction:
-Qwen returned 7,845 reasoning tokens with a normal `stop` but no answer or tool
-call. The harness treated this as a terminal error. Its single saved CSV row is
-not a completion result. The test's final composer assertion also raced client
-hydration; the archived database preserves the underlying model failure.
+Current validation: **3,230 automated passes, zero failures, seven skipped**
+(3,237 total); both TypeScript checks and changed-file lint pass. On `2224ecb`,
+the actual 12-source task passed in 32 seconds, and the **1,500-source
+task passed in 30m23s**: every output value independently correct, every source
+read, 99 compactions, one attempt, no manual Continue, and a usable final desktop
+composer. Output-limit recovery disabled thinking within that latter run.
 
-The next correction routes empty normal-stop responses through the existing
-bounded stream recovery, retaining completed actions and lowering reasoning for
-that run when the empty response contains reasoning. Filtering, cancellation,
-closing turns and output cutoffs keep their existing semantics. All 91 focused
-tests, both type checks and changed-file lint pass. Full suite: 3,228 passed,
-zero failed, seven skipped (3,235 total). Build `YvS1NpBNKCDTye3vBz2iw` matches
-536 runtime inputs. A real 12-input task passed in 32 seconds with independently
-correct output, active-chat reload and the final usable composer after hydration.
-A same-request 4,000-input task (`mw3ej5wtbtz2bl`) is running from 10:27 UTC,
-with a two-hour maximum. Do not conflate the short pass with completed hour-long
-validation, or ordinary task recovery with independent backend crash recovery.
+The actual **6,000-source test failed after 1h47m42s**, run `mw3geq7qu8xqrd`,
+11:20:04–13:07:46 UTC. Thinking was disabled before launch in the isolated test
+profile only. All 6,000 sources were read, but every one of the 5,881 output
+rows has incorrect values; the header is missing. It reread 294 sources and
+exhausted the test-only 1,000-request allowance without repairing the output.
+The run correctly remained `budget_exhausted`, not completed; `verify_task`
+was never reached. There were 248 compactions, no manual Continue or generated
+analysis scripts. Actual Settings, initial/45-minute active reload, and final
+usable composer passed; 430 samples recorded no errors or observer outages.
+This proves sustained execution/UI behavior, not successful long-task completion.
 
-The latest native ARM64/macOS runs remain unverified because GitHub runners were
-blocked by account billing/spending approval. Focused checks of commit `22ce763`
-were retried on both platforms: [macOS 41996641052](https://github.com/istanek/relay-ai/actions/runs/41996641052)
+The long test exposed an additional live-UI cost: 2,614 inline tool rows and
+14,082 DOM elements while Run details was closed. The UI-only correction
+keeps recent/pending steps inline and folds older results, preserving prose,
+handoff insertion points and the complete journal. Its 28 focused checks, types
+and lint pass. The complete updated suite passes 3,230 tests with zero failures
+and seven skips (3,237 total). The separate production build
+`EAJFmrHfsqENJRqyyY9D8` in `.release/relay-spectre-live-steps-20261105` matches
+all 536 compared runtime inputs. Its actual Electron replay of the completed
+1,500-source run preserves all 1,610 journal tool rows: closed zero, expanded
+1,610, collapsed zero, keyboard reopening and reload pass. Its real 150-source
+trial also passes live expansion/collapse/keyboard assertions (32 recent rows,
+49 older rows; closed body zero), initial reload and final composer. However,
+the model task itself failed after 3m49s: 31 history recalls after reading all
+150 inputs, no output, `needs_review`. That source-proof script correctly exits
+with failure; the passing UI assertions do not establish task completion.
+The UI correction was not in the 6,000-source build.
+Separate build/regression activity during that long test is timestamped
+in `tests/.tmp/source-proof-6000-thinking-off-external-load.jsonl`.
+
+The final CSV was compared independently with captured actual source values;
+do not grade it as a success from file existence or source exposure. Model
+quality versus compaction needs a matched comparison: the passing 1,500-source
+run had thinking on until output recovery, unlike the 6,000-source run. No
+stronger-model comparison or new model-specific production rules have been
+introduced for this observation. The source-audit workload also did not
+delegate to other bots; it is not a multi-agent coding quality benchmark. A
+second 150-source task on the identical new build/driver/fixture, with thinking
+on from launch, also failed after 8m04s without a CSV (`needs_review`). It used
+142 requests and 11 compactions; output recovery disabled thinking after one
+response spent its 10,950-token allowance on reasoning. Its actual live/UI
+assertions and final composer passed again. This is one paired observation,
+not a pure uninterrupted thinking-on comparison or a stronger-model benchmark.
+No further model-loop rules or limits were changed to force these tasks to pass.
+
+Earlier evidence remains in [the full test record](SPECTRE-LONG-RUN-2026-11-05.md):
+the 61-minute 3,000-source pass lacked bundled UI assets and proves backend/model
+behavior only; the 51-minute 4,000-source run failed after losing useful collected
+results; a later 4,000-source run exposed the empty-response failure. Another
+4,000-source calibration was deliberately stopped after 19m49s (306 correct rows,
+3,694 missing); the actual Stop settled in 1,964 ms. These are distinct runs,
+not successful retries of the same full workload.
+
+Spectre is a separate **read-only observer**, not an independent task backend.
+Hard-kill/reopen testing proves an interrupted run is retained and an accepted
+Stop stays stopped. Automatic continuation after a backend crash is not
+implemented; see [the recovery boundary](SPECTRE-RECOVERY-BOUNDARY.md).
+
+Latest native verification remains blocked before test execution by GitHub
+account billing/spending limits: [macOS 41996641052](https://github.com/istanek/relay-ai/actions/runs/41996641052)
 and [Windows ARM64 41996651783](https://github.com/istanek/relay-ai/actions/runs/41996651783).
-Both ended before any test step, with the same payment/spending-limit message.
-Do not describe the current branch
-as a newly validated cross-platform release or as autonomous recovery after a
-backend crash. Installed profiles and the loaded user model are unchanged.
+No current native ARM64/macOS pass, new installer, release or general reliability
+guarantee is claimed. Test files and logs are isolated; user settings and the
+loaded model are unchanged.
 
 ## Current checkpoint — 4 November 2026
 
