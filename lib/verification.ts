@@ -155,7 +155,8 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
           // not infer a pass from prose or replace real executable checks.
           const count = /\b(?:count|rows?|lines?|unique)\b[^\r\n]{0,100}?(?:=|equals?)\s*([0-9][0-9,]*)\b/i.exec(check.description);
           const measured = /^\s*([0-9]+)\s*$/.exec(outcome.stdout);
-          if (passed && count && measured && !outcome.outputTruncated && BigInt(count[1].replaceAll(",", "")) !== BigInt(measured[1])) {
+          const canonicalCount = (value: string) => value.replaceAll(",", "").replace(/^0+(?=\d)/, "");
+          if (passed && count && measured && !outcome.outputTruncated && canonicalCount(count[1]) !== canonicalCount(measured[1])) {
             passed = false; detail += `; measured ${measured[1]}, but the check states ${count[1]}`;
           }
           unsettledCommand = Boolean(outcome.terminationError);
