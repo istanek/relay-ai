@@ -39,9 +39,61 @@ are not created.
 - Native ARM64 workflow `42406491924` could not start any job. GitHub reported
   failed recent account payments or a spending limit; there were no test steps
   or native results. This is an infrastructure block, not a platform pass.
-- Full checks and isolated production-build validation are in progress. Their
-  final status, actual-model trial results and platform limits will be recorded
-  here before this candidate is described as release-ready.
+- Clean full validation on `9d14784`: 3,324 passed, zero failed, seven skipped
+  (3,331 total; 344.071 seconds). Both type checks and lint passed. The production
+  dependency audit returned zero known vulnerabilities.
+- Frozen production build `TJ083qIZTegB3Rjpl-1xj` passed; all 542 runtime inputs
+  match source commit `9d14784`. No runtime changes during the trials below.
+
+## Actual-model gates on the final candidate
+
+| Gate | Actual task duration | Checks | Recorded rounds / compactions | Result |
+| --- | --- | --- | --- | --- |
+| Local Qwen3.8-27B-UD-Q4_K_M, High, 32k, two batches | 291.203s | 14/14; 3/3 protected inputs unchanged | 22 / 2 | Passed |
+| NVIDIA gpt-6.1-sol, High, 32k, same two-batch task | 447.711s | 14/14; 3/3 protected inputs unchanged | 46 / 16 | Passed |
+
+Both owners continued automatically after the first worker returned actual
+failed checks for the not-yet-written second batch. Neither test received a
+Continue, prompt edit, runtime change or manual workspace repair. Each worker
+made one explicit verification; final owner verification passed. Actual UI reload
+passed during each run, with zero page errors; local probes were 0–38ms and
+cloud probes 0–63ms. Both archives retain SQLite, workspace and Spectre events.
+All 11 local and 13 cloud owned processes exited, installed configuration hashes
+are unchanged and the pre-existing model remains healthy. The passive local GPU
+observer was explicitly stopped after completion, using its recorded process
+birth time and exact command ownership; no installed app/model was terminated.
+
+These short tests overlapped, so their durations are not a controlled model
+latency comparison. They establish two-batch handback, not hour-long endurance.
+The same-build actual read-only reviewer gate failed after 215.342s: the owner
+delivered a scoped answer, but the reviewer stopped after repeated inspections
+with two unfinished plan steps (25 rounds,15 compactions). All26 requested source
+paths were exposed completely and38/38 workspace inputs were preserved; those
+facts do not make its unfinished review a pass. Actual UI had no page errors.
+All13 owned processes exited. Installed configuration files changed concurrently
+at19:55:17 UTC, so this trial does **not** establish configuration preservation;
+the isolated host/driver record does not identify the author of that change.
+The failed archive/prefix remains untouched.
+
+The concrete recovery defect is reproduced: complete exact `history_recall`
+results did not qualify for the source working set, whereas equivalent
+`obs_recall` results did. The same retention test now exercises both public
+paths. The history path failed before the repair and both pass afterwards,
+including SQLite reopen and rejecting a historical revision after a newer read.
+The correction admits only an exact complete one-page transcript matching a
+successful read from this conversation; searches, partial pages and fabricated
+transcripts do not establish coverage. It changes neither reviewer limits nor
+the progress guard. Full revalidation, a fresh actual reviewer trial and the
+original coding workload remain pending on this corrected candidate.
+
+Native ARM64 retry `42408104454` on `9d14784`, requested after the user restored
+Actions, again had no test steps: GitHub returned the same payment/spending-limit
+annotation. This remains missing native-platform evidence, not a code failure
+or a passing native check. The user confirmed Actions credits are exhausted and
+explicitly accepted proceeding without CI, with native ARM execution deferred to
+their ARM machine. Do not dispatch further Actions runs. Cross-built ARM64
+payload/architecture checks must be labelled separately from that pending native
+execution. No version bump, release or main merge yet.
 
 Raw local evidence uses the `release-closure` prefix in `tests/.tmp/`. Previous
 trials, including failures, are retained under their original names. Installed

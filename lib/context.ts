@@ -214,6 +214,7 @@ function namedInput(request: string, path: string, workspace: string): boolean {
  * attachment's path is told. */
 function messageUnits(conversationId: string, current?: RunContextRef, mode: "stored" | "full" = "stored", echo?: ReasoningEcho, workspace?: string, snapshot?: CompactionRecord["evidence"] | null): Unit[] {
   const rows = listMessages(conversationId);
+  const rowsById = new Map(rows.map(row => [row.id.toLowerCase(), row]));
   const attachments = listAttachments(rows.filter(row => row.role === "user" || row.role === "tool").map(row => row.id));
   // A saved attachment is told relative to the workspace its run saved it in, so after the default workspace changes an
   // older message still points at its file there, as a full path; in the same workspace it reads exactly as before.
@@ -376,12 +377,12 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
       // known after packing; only an intact successful read can supply bytes.
       const sources = recorded.flatMap(call => {
         const result = results.get(call.id)!;
-        if (result.state !== "done" || !["read_file", "write_file", "edit_file", "obs_recall"].includes(result.name)) return [];
+        if (result.state !== "done" || !["read_file", "write_file", "edit_file", "obs_recall", "history_recall"].includes(result.name)) return [];
         try {
           const content = splitHandle(result.content).content;
           let value = JSON.parse(content);
-          const historical = result.name === "obs_recall";
-          if (historical) {
+          const historical = result.name === "obs_recall" || result.name === "history_recall";
+          if (result.name === "obs_recall") {
             // An intact recalled read is working source too. Recognize only an
             // exact complete archive from this conversation; partial pages and
             // arbitrary JSON-shaped output cannot invent source coverage.
@@ -390,6 +391,17 @@ function messageUnits(conversationId: string, current?: RunContextRef, mode: "st
             if (!archive || archive.conversation_id !== conversationId || archive.tool !== "read_file"
               || archive.content !== value.text || archive.bytes !== value.bytes) return [];
             value = JSON.parse(archive.content);
+          } else if (result.name === "history_recall") {
+            // Exact message recall is the other public recovery path. Keep its
+            // complete source under the same policy as obs_recall; otherwise
+            // a reviewer can retrieve a dependency on every turn and still
+            // lose it before inspecting the complementary module. Search
+            // excerpts, partial pages and invented transcripts cannot qualify.
+            if (value.page !== 1 || value.pages !== 1 || value.matches !== 1 || typeof value.query !== "string") return [];
+            const original = rowsById.get(value.query.toLowerCase());
+            if (!original || original.role !== "tool" || original.name !== "read_file" || original.state !== "done"
+              || value.text !== `[${original.id}] tool (read_file): ${original.content}`) return [];
+            value = JSON.parse(splitHandle(original.content).content);
           }
           if (value.error || typeof value.path !== "string" || !/^[a-f0-9]{64}$/i.test(value.sha256 ?? "")) return [];
           const absolute = resolve(workspace ?? ".", value.path.replaceAll("\\", "/"));

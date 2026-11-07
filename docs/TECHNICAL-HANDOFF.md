@@ -2,6 +2,74 @@
 
 ## Current feature checkpoint — 6 November 2026
 
+**7 November 20:01 UTC — newest checkpoint, NO ACTIVE MODEL TRIAL:**
+Reviewer `review-release-closure-reference-20261107-run1.jsonl` FAILED: owner
+completed215.342s,reviewer needs_review188.710s,25rounds15compactions,repeated
+inspections with2openplansteps.26/26sourcepaths shown,38/38inputs preserved,
+0UIerrors,all13ownedPIDs gone. Installedconfig changed concurrently19:55:17UTC,
+so do not claim profile hash preservation for this test. No full coding trial
+started. Root cause reproduced: exact history_recall source was not retained
+like obs_recall. Narrow context.ts repair and parameterized regression now pass
+both paths; old-source/new-revision and SQLite-reopen assertions remain intact.
+New validation/freeze helpers will use `history-closure` prefixes; do not reuse
+the failed reviewer prefix or silently substitute old same-build evidence.
+ARM CI remains deferred by explicit user choice; no further Actions dispatch.
+
+**7 November 19:53 UTC — CURRENT release closure:** frozen source `9d14784`,
+build `TJ083qIZTegB3Rjpl-1xj`,542/542 runtime inputs match. Full suite3324 passed,
+0 failed,7 skipped; both typechecks/lint/dependency audit/build passed. Actual
+local Qwen two-batch gate passed14/14 in291.203s (22 rounds,2 compactions), cloud
+gate passed14/14 in447.711s (46 rounds,16 compactions). Both preserved3/3 inputs,
+UI reloads passed,no page errors,no Continue; all owned processes are gone,
+archives/configuration preserved and loaded model healthy. Passive local GPU
+observer89516 was ownership-checked and stopped after terminal completion.
+Read-only reviewer gate ACTIVE: `review-release-closure-reference-20261107-run1.jsonl`,
+runner37340,host87036,driver64868, database under `spark-harness-test-RweVqO`;
+observer.json records ownership. Same-build full original coding gate is prepared,
+NOT started, under `coding-release-closure-reference-audit-v2-20261107-run1.jsonl`.
+Do not change or restart the live reviewer. See release-closure report for details.
+
+ARM64 CI42408104454 was blocked before any test by exhausted Actions credits.
+User explicitly approved proceeding without Actions and will run native checks
+on their ARM machine later. Do not retry CI. Build/check both Windows payloads,
+but do not call ARM64 natively tested. No version bump/main merge/installer yet.
+
+**7 November, release closure IN PROGRESS:** User requested finishing the remaining
+issues for release. Current source is `9d14784` on `feat/spectre-supervision`,
+pushed to both remotes. New report: [RELEASE-CLOSURE-2026-11-07.md](RELEASE-CLOSURE-2026-11-07.md).
+Implementation-source retention borrows unused soft reply reserve while keeping
+4k output; output recovery and other roles keep their old policy. The owner's
+existing reconciliation prompt also accounts for requested work-log delivery.
+First broad regression attempt exposed three allocation regressions, retained in
+`tests/.tmp/release-closure-tests-20261107-run1.log` (3321 pass,3 fail,7 skipped).
+After restricting the change, all33 affected tests passed; clean full validation
+run2 is active, wrapper PID60436, followed by isolated production build under
+`.release/relay-release-closure-20261107`. Status is
+`tests/.tmp/release-closure-validation-20261107-run2.json`, then
+`tests/.tmp/release-closure-build-20261107.json`. No model trial started yet.
+Fresh handback/review/full wrappers have `release-closure` in their names; they
+require the same passed build and earlier gates. A separate local Qwen handback
+wrapper is `.release/run-release-closure-local-20261107.ps1`. Never reuse prefixes.
+GitHub ARM64 workflow42406491924 never started any test step: billing/payment or
+spending-limit block. User was asked asynchronously to restore Actions. Do not
+call that a platform pass. Production npm audit returned zero vulnerabilities.
+No version bump, main merge, new installer or new release in this continuation yet.
+
+**19:42 UTC update:** run2 validation passed3324/3331,0fail,7skip in344.071s;
+both typechecks/lint passed. Build `TJ083qIZTegB3Rjpl-1xj` is frozen under
+`.release/relay-release-closure-20261107/.next-release-closure-20261107`,542/542
+runtime inputs match checkout. Two actual same-build focused tests are ACTIVE:
+`handback-release-closure-reference-20261107-run1.jsonl` (runner59704,host44080,
+driver26948, isolated Fik5io) and `handback-release-closure-local-20261107-run1.jsonl`
+(runner79040,driver90088,isolated9xBefR). Both under tests/.tmp; observer.json
+records owned PIDs/paths. Original two-batch task,three protected inputs,
+14-case checker,1200s deadline200shared requests,High32k. Cloud uses unchanged
+driver; local driver differs only by admitted transport/model. They overlap,
+so no clean latency comparison. Do not alter/continue/restart either trial.
+No native ARM test ran because GitHub billing prevented startup. Next cloud
+review/full gates remain prepared but NOT started. Monitor actual outcomes,
+inspect archives and verify owned-only cleanup before starting the next gates.
+
 **7 November — final-plan candidate completed and inspected; NO ACTIVE TRIAL:**
 Authoritative consolidated report: [FINAL-COMPLETION-VALIDATION-2026-11-07.md](FINAL-COMPLETION-VALIDATION-2026-11-07.md).
 Frozen build `gJ3MQmXjnLFkC3tZ6Vs97` passed the actual original task in3560.916s

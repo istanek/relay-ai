@@ -21,7 +21,7 @@ afterEach(() => {
 });
 const sized = (text, bytes) => text.repeat(Math.ceil(bytes / text.length)).slice(0, bytes);
 
-test('review retains restored complete source alongside complementary reads and its working notes', () => asWorker(async () => {
+for (const recallTool of ['obs_recall', 'history_recall']) test(`review retains ${recallTool} complete source alongside complementary reads and its working notes`, () => asWorker(async () => {
   const f = fixture(0, 'Audit brief.txt and the source modules; return findings with their evidence.');
   f.cfg.agentIdentity = 'Independent read-only reviewer.';
   f.cfg.agentMemory = '';
@@ -47,11 +47,12 @@ test('review retains restored complete source alongside complementary reads and 
     'The initial small sources really left the working context');
   const restored = [];
   for (const read of originals) {
-    const args = { handle: read.messageId };
-    const result = await executeTool('obs_recall', args, { conversationId: f.chat.id, runId: f.runId, workspace: f.temp.path });
-    assert.equal(result.result.tool, 'read_file');
+    const args = recallTool === 'obs_recall' ? { handle: read.messageId } : { query: read.messageId };
+    const result = await executeTool(recallTool, args, { conversationId: f.chat.id, runId: f.runId, workspace: f.temp.path });
+    if (recallTool === 'obs_recall') assert.equal(result.result.tool, 'read_file');
+    else assert.equal(result.result.matches, 1);
     assert.equal(result.result.pages, 1);
-    restored.push(f.record('obs_recall', args, result, 31 + restored.length));
+    restored.push(f.record(recallTool, args, result, 31 + restored.length));
     await f.prepare(32 + restored.length);
   }
   // Small planning/listing exchanges should not replace the source working set.
@@ -67,8 +68,8 @@ test('review retains restored complete source alongside complementary reads and 
   // cannot make historical bytes current again, even after another compaction.
   writeFileSync(join(f.temp.path, 'helper-0.mjs'), '// The externally changed current helper.\n');
   const current = await f.read({ path: 'helper-0.mjs' }, 44);
-  const args = { handle: originals[0].messageId };
-  const old = f.record('obs_recall', args, await executeTool('obs_recall', args,
+  const args = recallTool === 'obs_recall' ? { handle: originals[0].messageId } : { query: originals[0].messageId };
+  const old = f.record(recallTool, args, await executeTool(recallTool, args,
     { conversationId: f.chat.id, runId: f.runId, workspace: f.temp.path }), 45);
   await f.prepare(46);
   for (let i = 0; i < 5; i++) {
