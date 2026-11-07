@@ -1,6 +1,6 @@
 # Release closure, 7 November 2026
 
-## Latest measured result and remaining release work
+## Latest measured result and release validation
 
 The unchanged 21-module coding task **completed after 4,779.312 seconds
 (79m39.312s)** on frozen build `hR150S69nxs8oLCBPniXj` (`fb0c689` runtime).
@@ -8,7 +8,8 @@ It passed **267/267 supplied cases and 53/53 independent audit groups**; all
 seven protected inputs remained byte-for-byte unchanged. The owner closed all
 five plan steps and its final 36/36 pinned checks passed. Ten worker batches
 and the owner used **509 charged requests of 1,000** (498 chat, 11 closing
-summaries). No Continue, prompt change, test edit or restart was used.
+summaries), with **404 recorded compactions**. No Continue, prompt change,
+test edit or restart was used.
 
 Evidence prefix: `tests/.tmp/coding-plan-transition-reference-audit-v2-20261107-run1.jsonl`.
 The model was NVIDIA Inference `azure/openai/gpt-6.1-sol`, 32k High. This is
@@ -35,7 +36,7 @@ correctly, the owner inspected it and verified after the final edit, and the
 task closed automatically. The additional review/closure cost remains visible
 in the record; worker checkpoints are not counted as successful whole tasks.
 
-### Responsiveness correction under final validation
+### Responsiveness correction and final validation
 
 CPU profiling the actual archived journal identified repeated synchronous
 filesystem/source inspections while recalculating context budgets. One unsent
@@ -56,11 +57,85 @@ trial or a new 79-minute run**. The original archive was not modified. Proofs:
 `tests/.tmp/context-replay-before-20261107-1794089538411/result.json` and
 `tests/.tmp/context-replay-after-20261107-1794089588510/result.json`.
 
-Full regression validation and fresh packaged/live checks of this last
-optimization remain pending. The already-built 40b588e installers below are
-preserved preparation artifacts and must be superseded before publication.
-No main merge, v2.5.0 tag or release is claimed. Native ARM64 execution remains
-deferred to the user's machine by explicit agreement; do not retry paid Actions.
+The correction is committed as `2e3ab48b0582b378dc2273be0581dceb4d500d37`.
+Full regression validation passed: **3,332 passed, zero failed, seven skipped**
+(3,339 total, 382.670 seconds); both type checks and lint passed. Lint reports
+55 existing warnings and no errors. A preceding targeted invocation reached
+the command runner's 30-second timeout; its incomplete log is retained and is
+not counted as a completed test suite. The added regression changes actual
+source bytes after taking a projection: fresh verification rejects the stale
+evidence and the next request sees the changed file.
+
+A fresh real-model read-only review on build `CYUVTO81MTwDzNSzysJyL` completed
+in **165.071 seconds** (reviewer 136.923 seconds). The owner and reviewer closed
+their plans, all 26 requested source files were covered completely, and all
+38 input files remained unchanged. The owner used four rounds, the reviewer
+16 rounds and seven compactions. A real UI reload passed, probes took at most
+2ms, no page errors occurred, and independent Spectre recorded no unresponsive
+episode. All seven recorded owned processes exited; installed configuration
+stayed unchanged. Evidence prefix:
+`tests/.tmp/review-planning-evidence-reference-20261107-run1.jsonl`.
+
+That review used a prior archived generated project, not the 79-minute trial's
+output. It returned a concrete timestamp-validation finding: the implementation
+uses safe integers where the specification says nonnegative integers. This was
+a source-review finding, not an executed counterexample; the read-only task
+forbade commands. Passing the review workflow does not certify that generated
+project as semantically perfect. Likewise the short review and recorded-data
+performance comparison are not another hour-long endurance trial.
+
+### Final packaged x64 validation
+
+The final x64 package from clean `2e3ab48` passed actual desktop startup,
+authenticated APIs, About/version/release notes, native Sharp image processing,
+Chrome extension download, loaded images and static/animated WebGL assertions.
+An actual disposable-profile upgrade from 2.5.0-rc.1 preserved its chat and bot
+settings. No page errors occurred; the original executable was unchanged and
+the owned copy/profile was removed. This launches both real packages; it does
+not exercise the OS installation wizard. Proof:
+`tests/.tmp/packaged-actual-1794090957669/proof.json`; About screenshot inspected.
+
+The same final x64 package then passed a real local
+`Qwen3.8-27B-UD-Q4_K_M` coding task in **40.752 seconds** (84 seconds for the
+driver including copy/startup/cleanup). The original eight independent assertions
+passed, both protected fixture hashes stayed unchanged, actual acceptance
+passed and both mutating operations ended completed. Ten task usage records
+matched ten charged requests; the owner used nine rounds and zero compactions.
+Working/completed bot indicators and independent oversight were observed; there
+were no page errors. The test used 32k context, thinking off, an isolated profile
+and a copied bundle outside the checkout. It is a bounded package check, not a
+long Qwen endurance trial. Proof:
+`tests/.tmp/packaged-live-code-1794091030008/proof.json`. The recorded owned
+temporary copy is absent and no process uses it; the pre-existing model was
+not stopped.
+
+### Final installers and delivery
+
+Both installers and their architecture audit passed at **22:56:07 UTC**.
+Each architecture contains 14 audited native binaries and two checked helpers.
+Exact payload manifests cover 18,174 x64 and 18,173 ARM64 files; the NSIS decoder
+extracted and hash-verified 18,258 and 18,257 files respectively, including the
+portable export. This is static architecture/integrity evidence: native ARM64
+execution remains deferred to the user's machine by explicit agreement. No paid
+Actions retry was used.
+
+The seven final artifacts were copied and byte-verified into `dist/2.5.0`.
+Delivery proof: `.release/release-2.5.0-delivery-proof.json`. Both manifests name
+clean source `2e3ab48b0582b378dc2273be0581dceb4d500d37`, build
+`CYUVTO81MTwDzNSzysJyL`, source digest
+`0cba893634cae037c744243cefdbd68a8359abf8651e9a202139473199ef1109`.
+
+| Final installer | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 | 309240967 | `c8b83df5bd1e33fb202af6b15e1d0048f2caab3a3157747796a41438c9796a66` |
+| Windows ARM64 | 289587577 | `10ac6f00ec4fa8ff8208eb893c9ae950279be303a5e4d55802e6a37d1025e5b7` |
+
+The older 40b588e artifacts below were hash-checked and preserved at
+`dist/2.5.0-pre-planning-fix-40b588e`; they are not the final delivery. Publication
+uses the exact final source commit for tag `v2.5.0`; later evidence-only commits
+do not imply a different installer build. The publishing helpers verify remote
+asset sizes/digests and the tag against this delivery. Windows installers are
+unsigned. No new macOS installer is included.
 
 ## Earlier checkpoints (historical)
 
