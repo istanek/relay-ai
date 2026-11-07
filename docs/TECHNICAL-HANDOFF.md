@@ -1,6 +1,18 @@
 # Technical handoff: Relay AI
 
-## Current release checkpoint — 7 November 2026, 22:57 UTC
+## Current release checkpoint — 7 November 2026, 23:06 UTC
+
+**Relay AI 2.5.0 is published on both services.** GitHub publication and its
+ten assets passed verification at23:00:59 UTC; the release notes were also
+compared with the intended text. GitLab publication passed at23:05:27 UTC:
+both installers, both manifests and SHA256SUMS match, README is linked to the
+tag, and the release notes match exactly. Native ARM64 execution remains the
+explicitly agreed manual follow-up, not a completed check.
+
+- [GitLab release](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.5.0)
+- [GitHub release](https://github.com/istanek/relay-ai/releases/tag/v2.5.0)
+- Local proofs: `.release/release-2.5.0-gitlab-proof.json` and
+  `.release/release-2.5.0-github-proof.json`.
 
 Latest request: readiness for release. Full frozen coding task completed in
 79m39.312s,267/267 public,53/53 independent,7 protected unchanged,5 plan steps
@@ -12,7 +24,7 @@ of docs/RELEASE-CLOSURE-2026-11-07.md. Source/build fb0c689/hR150S69nxs8oLCBPniX
 A narrow correction committed as2e3ab48 shares one lazy historical evidence projection
 across the budget passes of one unsent request, removes it before inference,
 and leaves fresh source/verification/completion gates unchanged. Actual archived
-history preparation on Electron24:26.572s before,1.218s after; all3 message
+history preparation on Electron44/Node24:26.572s before,1.218s after; all3 message
 digests and token budgets identical. No native-realpath optimization was added.
 Regression additionally changes a real source after taking the projection and
 confirms the fresh gate rejects it and the next request sees the changed file.
@@ -43,13 +55,11 @@ andoversight observed,0pageerrors,cleanup.json passed. No furthermodel testactiv
 Both architecture audits passed:14 native binaries and2 helpers each;
 manifests18174x64/18173ARM64;NSIS decoder18258/18257 files.
 Final delivery verified in dist/2.5.0,7artifacts,source2e3ab48,buildCYUVTO81MTwDzNSzysJyL.
-Remaining:commit final evidence,ffmain,tag EXACT2e3ab48,then publishboth.
-User explicitly requests GitLab release with release notes; no additional
-permission needed. Generate notes with .release/create-publish-notes-2.5.0.mjs
-using --desktop=tests/.tmp/packaged-actual-1794090957669/proof.json
-and --local=tests/.tmp/packaged-live-code-1794091030008/proof.json after commit.
-Publication wrappers .release/publish-2.5.0-{github,gitlab}.ps1 check final source
-and passed gates; verify both remote proofs before claiming publication.
+Final evidence committed asbcca0fa;main fast-forwarded and pushed to both remotes.
+Annotated v2.5.0 on both remotes points EXACTLY to2e3ab48,matching the installers.
+Publication is complete; do not recreate or replace this version. Later
+handoff-only commits do not change the tagged binary source. Release notes link
+to the measured evidence pinned atbcca0fa. No active build/model/publisher remains.
 
 Previous complete package stage .release/relay-ai-2.5.0-final-run3-build,
 source40b588e/build6bUWXnMY85JNKj5CuGI3g,previously delivered dist/2.5.0,
@@ -58,8 +68,7 @@ artifacts but DO NOT publish/tag them: the new responsiveness fix is not in them
 All7 old delivery hashes checked;oldfolder moved within repo/dist to
 dist/2.5.0-pre-planning-fix-40b588e,proof preserved with40b588e suffix.
 Final main delivery proof NOW records2e3ab48; old proof preserved separately.
-No v2.5.0 tag/main merge/release exists yet. HEAD2e3ab48 on
-feat/spectre-supervision pushed both; mains15faf38 at last fetch.
+Both mains include all tested feature changes and the final evidence.
 NativeARM64 execution is explicitly deferred to user; no paidActions dispatch.
 Do not stop installed Relay or loaded Qwen8080. Do not restart the successful
 archived trial, call the offline diagnostic a live run, or claim the final
