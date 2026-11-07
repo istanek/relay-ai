@@ -8,12 +8,14 @@ See [the original measured result](FINAL-COMPLETION-VALIDATION-2026-11-07.md).
 
 ## Changes under validation
 
-The existing context planner now lets complementary current-source exchanges
+For implementation workers, the existing context planner lets complementary current-source exchanges
 borrow the unused part of the soft output reserve. At 32k this can keep a
 coherent source batch instead of repeatedly discarding it to reserve an 8k
 answer. It retains a 4k reply allowance (or the smaller configured allowance),
 the physical context ceiling, revision checks, explicit omission boundaries and
 the same journal. It introduces no new cache, model, recovery loop or task limit.
+Output-cutoff recovery keeps its full planned response reserve; owners and
+read-only reviewers retain their previous allocation policy.
 
 The existing owner reconciliation turn explicitly accounts for a user-requested
 work log or status report. An obsolete final summary remains a documentation
@@ -29,6 +31,14 @@ are not created.
   afterwards. The complete source batch survives three planning exchanges and a
   SQLite reopen while retaining at least 4,096 reply tokens. A smaller initial
   fixture already passed before the change; it is not claimed as a reproduction.
+- The first full-suite attempt exposed three regressions in broad application
+  of the retention change: reviewer fixture retention, output recovery reserve
+  and ordinary-owner compaction. The change was restricted to implementation
+  workers outside output recovery. All 33 tests in the two affected files then
+  passed, retaining the original assertions. The failed full log remains saved.
+- Native ARM64 workflow `42406491924` could not start any job. GitHub reported
+  failed recent account payments or a spending limit; there were no test steps
+  or native results. This is an infrastructure block, not a platform pass.
 - Full checks and isolated production-build validation are in progress. Their
   final status, actual-model trial results and platform limits will be recorded
   here before this candidate is described as release-ready.

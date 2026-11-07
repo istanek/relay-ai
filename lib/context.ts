@@ -9,7 +9,7 @@ import { systemPrompt, responseLanguageReminder } from "./prompts";
 import { hasSelectedSharedScreen } from "./sharedScreen";
 import { canStartChromeRead } from "./chromeAuto";
 import { browserTargetDescription } from "./browserTarget";
-import { isWorker } from "./workerPolicy";
+import { isCodingWorker, isWorker } from "./workerPolicy";
 import { availableTools } from "./tools";
 import type { Emit } from "./types";
 import { harnessSettings } from "./harnessSettings";
@@ -588,7 +588,11 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
     // that it never writes. The physical window and configured reply ceiling
     // still apply; this changes retention, not model capacity or token limits.
     const sourceReply = Math.max(128, Math.min(4096, cfg.outputReserve ?? cfg.maxTokens));
-    const sourceCeiling = Math.max(budget, Math.floor((limit - toolTokens - 1024 - sourceReply) * pressure));
+    // A truncated tool call needs its full planned output reserve back. Derive
+    // this from the existing recovery exchange; no extra retry state is needed.
+    const recoveringOutput = recent.some(unit => unit.messages.some(message => message.role === "tool" && message.name === "recover_output"));
+    const sourceCeiling = isCodingWorker() && !recoveringOutput
+      ? Math.max(budget, Math.floor((limit - toolTokens - 1024 - sourceReply) * pressure)) : budget;
     let sourceStart = 0;
     for (let index = all.length - 1; index >= 0; index--) if (all[index].user) { sourceStart = index; break; }
     const scoped = all.filter((unit, index) => index >= sourceStart && unit.runId === currentRun);
