@@ -76,7 +76,15 @@ try {
     const hide = window => { window.hide(); window.setSkipTaskbar(true); window.webContents.setBackgroundThrottling(false); };
     BrowserWindow.getAllWindows().forEach(hide); app.on("browser-window-created", (_event, window) => hide(window));
   });
-  page = await app.firstWindow(); page.setDefaultTimeout(30000); page.on("pageerror", error => errors.push(error.message));
+  // firstWindow can be the startup splash, which closes as the backend opens
+  // the real app. Follow the packaged app's HTTP window instead.
+  const windowDeadline = Date.now() + 60000;
+  while (!page && Date.now() < windowDeadline) {
+    page = app.windows().find(item => !item.isClosed() && item.url().startsWith("http"));
+    if (!page) await new Promise(done => setTimeout(done, 100));
+  }
+  assert.ok(page, "Packaged main window did not open");
+  page.setDefaultTimeout(30000); page.on("pageerror", error => errors.push(error.message));
   await page.getByRole("button", { name: "New chat", exact: true }).waitFor();
   proof.package = await app.evaluate(({ app }) => ({ isPackaged: app.isPackaged, version: app.getVersion(), arch: process.arch, executable: process.execPath }));
   assert.equal(proof.package.isPackaged, true); assert.equal(proof.package.version, JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version);

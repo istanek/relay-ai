@@ -1,8 +1,5 @@
 # Relay AI 2.5.0
 
-Release acceptance and platform evidence are recorded in the linked validation
-report. Preparing these notes does not itself mean the build has been published.
-
 This release focuses on completing longer coding tasks while keeping Spark in
 charge of the result. Implementation workers return their actual changes and
 check results, including unfinished work, so Spark can review and assign the
