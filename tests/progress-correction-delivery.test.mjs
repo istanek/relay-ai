@@ -123,6 +123,22 @@ test('a corrected no-tool answer cannot loop automatic verification of unchanged
   assert.match(result.reason, /Verification incomplete.*unfinished/);
 });
 
+test('closing the existing plan before the answer cannot bypass failing artifact verification', async () => {
+  const f = fixture();
+  const plan = status => ({ name: 'update_plan', args: { steps: [{ step: 'Repair page.txt', status }] } });
+  await serve((_body, response, count) => {
+    if (count === 1) return reply(response, { calls: [plan('in_progress'), ...reads()] });
+    if (count === 2) return reply(response, { calls: [...reads().slice(0, 2), plan('completed')] });
+    reply(response, { content: 'The plan is completed.' });
+  });
+  const result = await f.run();
+  assert.equal(result.status, 'needs_review');
+  assert.equal(f.content(), source);
+  assert.equal(getAgentState(f.chat.id).verification?.passed, false);
+  assert.equal(f.messages().filter(row => row.name === 'verify_task').length, 1);
+  assert.match(result.reason, /Verification incomplete/);
+});
+
 test('Stop during the correction response remains terminal and prevents its proposed edit', async () => {
   const f = fixture();
   await serve((body, response, count) => {

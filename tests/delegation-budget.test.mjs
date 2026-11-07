@@ -109,3 +109,26 @@ test("unlimited consultations still stop unchanged evidence loops rather than us
   assert.equal(worker.status, "needs_review"); assert.match(worker.error, /repeated inspections/);
   assert.ok(s.provider.requests.length < 12); assert.doesNotMatch(worker.error, /limit of 8/);
 });
+
+for (const ending of ['answer', 'repeat', 'erase', 'rename', 'inspect']) test(`consultation final-plan transition: ${ending}`, async () => {
+  let request = 0;
+  const plan = status => ({ name: 'update_plan', args: { steps: [{ step: 'Inspect the supplied source and report findings', status }] } });
+  const reads = count => Array.from({ length: count }, () => ({ name: 'read_file', args: { path: 'same.txt' } }));
+  const s = await setup((body, response) => {
+    request++;
+    if (!body.tools?.length) return reply(response, { content: 'Repeated inspection stopped; no additional work performed.' });
+    if (request === 1) return reply(response, { calls: [plan('in_progress'), ...reads(8)] });
+    if (request === 2) return reply(response, { calls: [...reads(2), ending === 'erase'
+      ? { name: 'update_plan', args: { steps: [] } } : ending === 'rename'
+      ? { name: 'update_plan', args: { steps: [{ step: 'A replacement claim of completion', status: 'completed' }] } } : plan('completed')] });
+    if (ending === 'repeat') return reply(response, { calls: [plan('completed')] });
+    if (ending === 'inspect') return reply(response, { calls: reads(1) });
+    reply(response, { content: 'The supplied source contains unchanged evidence; this is a read-only finding, no tests or edits.' });
+  });
+  writeFileSync(join(s.temp.path, 'same.txt'), 'Unchanged evidence.');
+  const [worker] = await delegateTasks([{ title: 'Close the review', prompt: 'Inspect same.txt and return read-only findings.' }], s.context);
+  assert.equal(worker.status, ending === 'answer' ? 'completed' : 'needs_review');
+  assert.equal(request, ['repeat', 'inspect'].includes(ending) ? 4 : 3, 'Closing gets one normal answer opportunity, not an unlimited reset');
+  assert.equal(listMessages(worker.conversationId).filter(row => row.name === 'read_file' && row.state === 'done').length, ending === 'inspect' ? 11 : 10);
+  if (ending !== 'answer') assert.match(worker.error, /repeated inspections/);
+});

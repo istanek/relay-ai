@@ -31,7 +31,7 @@ import { RunProgress, PROGRESS_CORRECTION } from "./runProgress";
 import { RunRecoveryEpisode } from "./runRecoveryEpisode";
 import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./steering";
 import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "./artifactVerification";
-import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "./taskCoordinator";
+import { isTaskBudgetError, recordedTaskPlan, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
 import { runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
@@ -747,6 +747,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       const stepCtx = { ...ctx, signal: step.signal,
         sourcePageBytes: reads ? Math.max(0, Math.floor((sourceBytes - callBytes) / reads)) : undefined };
       const toolsStarted = performance.now();
+      const planBefore = turn.toolCalls.some(call => call.function.name === "update_plan")
+        ? recordedTaskPlan(ctx.conversationId, ctx.runId) : undefined;
       let explicitVerification: RecordedToolOutcome | undefined;
       try {
         for (const call of turn.toolCalls) {
@@ -772,11 +774,21 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       }
       catch (error) { if (!step.signal?.aborted || options.signal?.aborted) throw error; }
       if (!verdict.finalReason && progress.shouldStop()) {
-        verdict.stagnating = true;
-        verdict.closingCause = "stagnation";
-        verdict.closingStatus = "needs_review";
-        verdict.finalReason = progress.reason();
-        log("warn", "run.guard", { runId: options.runId, guard: "stagnation", rounds: ledger.rounds, toolCalls: ledger.toolCount });
+        const planAfter = planBefore && recordedTaskPlan(ctx.conversationId, ctx.runId);
+        const closedExistingPlan = planBefore?.steps.some(item => item.status !== "completed")
+          && planAfter?.steps.length === planBefore.steps.length
+          && planAfter.steps.every((item, index) => item.step === planBefore.steps[index].step && item.status === "completed");
+        // Closing the same pending plan is bookkeeping before its final answer.
+        // Let the next response use normal completion gates. Do not reset the
+        // progress tracker: repeating, renaming or erasing a plan cannot renew
+        // this opportunity, and another unchanged inspection still stops.
+        if (!closedExistingPlan) {
+          verdict.stagnating = true;
+          verdict.closingCause = "stagnation";
+          verdict.closingStatus = "needs_review";
+          verdict.finalReason = progress.reason();
+          log("warn", "run.guard", { runId: options.runId, guard: "stagnation", rounds: ledger.rounds, toolCalls: ledger.toolCount });
+        }
       }
     }
     return { status: verdict.status, reason: verdict.finalReason, stats: stats() };

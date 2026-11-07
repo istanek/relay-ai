@@ -45,7 +45,7 @@ are not created.
 - Frozen production build `TJ083qIZTegB3Rjpl-1xj` passed; all 542 runtime inputs
   match source commit `9d14784`. No runtime changes during the trials below.
 
-## Actual-model gates on the final candidate
+## Actual-model gates on candidate 9d14784
 
 | Gate | Actual task duration | Checks | Recorded rounds / compactions | Result |
 | --- | --- | --- | --- | --- |
@@ -86,6 +86,14 @@ transcripts do not establish coverage. It changes neither reviewer limits nor
 the progress guard. Full revalidation, a fresh actual reviewer trial and the
 original coding workload remain pending on this corrected candidate.
 
+Candidate `df38714` passed clean full validation:3,325 passed,zero failed,seven
+skipped (3,332 total;366.024s for tests),both typechecks and lint. The only runtime
+file changed from9d14784 is lib/context.ts. The fresh reviewer uses the identical
+driver,workload,prompt and assertions; the prior short handback tests remain
+explicitly prior-build evidence. The upcoming full task exercises implementation
+handoffs again on the corrected runtime. No new limits or progress exemptions
+were added. Production build `history-closure` is being prepared.
+
 Native ARM64 retry `42408104454` on `9d14784`, requested after the user restored
 Actions, again had no test steps: GitHub returned the same payment/spending-limit
 annotation. This remains missing native-platform evidence, not a code failure
@@ -98,3 +106,23 @@ execution. No version bump, release or main merge yet.
 Raw local evidence uses the `release-closure` prefix in `tests/.tmp/`. Previous
 trials, including failures, are retained under their original names. Installed
 profiles and the loaded local model are outside the isolated test's ownership.
+
+## Final-plan transition correction
+
+Build `vzERMS6aipfYqRJRfA2Xf` matched all542 runtime files at `df38714`.
+The unchanged real reviewer trial `review-history-closure-reference-20261107-run1`
+also failed:183.101s overall,158.787s reviewer,18 reviewer rounds/10 compactions.
+All26 source paths were exposed completely,38/38 inputs preserved,all13 owned
+processes exited,installed configuration unchanged and the loaded model healthy.
+The reviewer closed all three plan steps and delivered a concrete source finding,
+but its last `update_plan` reached the stagnation threshold immediately before
+its ordinary final answer. This remains a failed trial, not a retroactive pass.
+
+The correction admits only the transition of the same existing nonempty pending
+plan to all completed steps. The next response still uses ordinary completion
+and verification gates; progress counters and shared limits are not reset.
+Repeated, erased or renamed plans and a further unchanged inspection do not
+renew the opportunity. A controlled regression failed before the fix; all44
+focused tests now pass, including a failed artifact-verification case that must
+remain `needs_review`. Typecheck passes. These are regression tests, not a real
+model result. Fresh full validation and actual model trials remain pending.

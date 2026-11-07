@@ -2,6 +2,38 @@
 
 ## Current feature checkpoint — 6 November 2026
 
+**7 November 20:23 UTC — CURRENT: no active model trial.**
+The second actual reviewer on frozen `vzERMS6aipfYqRJRfA2Xf` failed after
+183.101s overall (reviewer 158.787s,18 rounds,10 compactions). All26 requested
+source paths were exposed,38/38 files preserved,all13 owned PIDs exited,
+configuration unchanged and model healthy. Unlike the previous trial, all
+reviewer plan steps closed and a concrete finding was delivered. The stagnation
+guard counted the final plan-closing update as another nonproductive step and
+stopped before an ordinary final answer. Preserve this as a failure.
+A narrow lib/llm.ts correction lets the transition of the same nonempty pending
+plan to completed reach the next ordinary response; it does not reset progress,
+change verification or grant another request budget. Repeated/renamed/erased
+plans and further unchanged inspection still stop. Regression reproduces before
+and passes after; targeted44/44 and typecheck pass. Full validation/build and
+fresh actual reviewer/full workload will use `plan-transition` prefixes.
+Draft release/testing docs remain drafts. No version bump,installer,main merge
+or release yet. Native ARM execution remains deferred by user choice; no Actions.
+
+**7 November 20:09 UTC — CURRENT:** source `df38714` pushed to both remotes;
+clean3332-test suite passed3325,0failed,7skipped in366.024s,both typechecks/lint.
+Frozen build `vzERMS6aipfYqRJRfA2Xf` under `.release/relay-history-closure-20261107`,
+542/542 runtime files match. Actual reviewer ACTIVE, fresh prefix
+`tests/.tmp/review-history-closure-reference-20261107-run1.jsonl`, runner44108,
+wrapper `.release/run-review-history-closure-20261107.ps1`. Same unchanged driver,
+workload,prompt/assertions as failed prior reviewer. Capture ownership after start.
+Do not edit,continue,or restart. Full original coding wrapper prepared:
+`.release/run-history-closure-reference-v2-20261107.ps1`, requires reviewerpass.
+Prior short handback gates are explicitly earlier-build evidence; only new
+runtime delta is context.ts exact-history source retention. New full test will
+exercise implementation handbacks as well. Original failed reviewer retained.
+Draft docs/RELEASE-2.5.0.md and TESTING-2.5.0.md are untracked/pending; no version
+bump,main merge,installer yet. User accepts nativeARM testing later; no Actions.
+
 **7 November 20:01 UTC — newest checkpoint, NO ACTIVE MODEL TRIAL:**
 Reviewer `review-release-closure-reference-20261107-run1.jsonl` FAILED: owner
 completed215.342s,reviewer needs_review188.710s,25rounds15compactions,repeated
