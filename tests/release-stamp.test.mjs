@@ -107,6 +107,16 @@ test("a prepared stage names its commit, hard-links node_modules and refuses unc
   assert.ok(existsSync(join(preview.dest, "lib", "new.ts")), "a preview carries the uncommitted work");
 });
 
+test("staging preserves the already isolated production Next config without duplicate properties", t => {
+  const { root, git } = checkout(t);
+  const config = readFileSync(new URL("../next.config.ts", import.meta.url), "utf8");
+  write(join(root, "next.config.ts"), config);
+  git("commit", "-q", "-am", "production Next config");
+  const { dest } = prepareStage({ root, name: "isolated", log: () => {} });
+  assert.equal(readFileSync(join(dest, "next.config.ts"), "utf8"), config);
+  assert.equal(sourceIdentity(dest).dirty, false);
+});
+
 test("the scripts that package the installer are its source too: an uncommitted edit to one is a dirty build", t => {
   // prepare-portable-export.mjs copies the Fixer's PowerShell into every Windows installer, and an edited copy shipped
   // in a stage every manifest called a clean HEAD (review of item 27, 21 Oct 2026).

@@ -90,7 +90,17 @@ export function prepareStage({ root, name, allowDirty = false, log = console.log
   }
   const config = join(dest, "next.config.ts"), text = readFileSync(config, "utf8");
   if (!text.includes(TRACING_ANCHOR)) throw new Error(`next.config.ts no longer contains "${TRACING_ANCHOR}"; isolate the stage's tracing root by hand.`);
-  writeFileSync(config, text.replace(TRACING_ANCHOR, `${TRACING_ANCHOR}\n  turbopack: { root: process.cwd() },\n  outputFileTracingRoot: process.cwd(),`));
+  // Current source already scopes both roots to cwd. Older checkouts need the
+  // fields added, but adding them twice makes Next's TypeScript build fail.
+  const missing = [];
+  for (const [key, value] of [["turbopack", "{ root: process.cwd() }"], ["outputFileTracingRoot", "process.cwd()"]]) {
+    if (new RegExp(`\\b${key}\\s*:`).test(text)) {
+      if (!text.replace(/\s/g, "").includes(`${key}:${value}`.replace(/\s/g, ""))) {
+        throw new Error(`next.config.ts must scope ${key} to process.cwd() before preparing a release.`);
+      }
+    } else missing.push(`  ${key}: ${value},`);
+  }
+  if (missing.length) writeFileSync(config, text.replace(TRACING_ANCHOR, `${TRACING_ANCHOR}\n${missing.join("\n")}`));
 
   linkTree(realpathSync(join(root, "node_modules")), join(dest, "node_modules"));
   // The locked native packages release.mjs would otherwise download, when this checkout already verified them.
