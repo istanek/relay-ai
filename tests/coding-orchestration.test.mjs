@@ -27,7 +27,7 @@ import { queueMessage, removeQueuedMessage } from "../lib/steering.ts";
 import { registerRunResource } from "../lib/runResources.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { RunProgress } from "../lib/runProgress.ts";
-import { requiredRunEvidence } from "../lib/runEvidenceContext.ts";
+import { createPlanningEvidence, requiredRunEvidence } from "../lib/runEvidenceContext.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { GET as conversationSnapshot } from "../app/api/conversations/[id]/route.ts";
 import { GET as conversationList } from "../app/api/conversations/route.ts";
@@ -329,6 +329,17 @@ test("the owner verifies inspected work before a final answer, once for unchange
   assert.equal(result.run.status, 'completed', result.run.error);
   assert.equal(main, 5);
   assert.equal(JSON.stringify(getAgentState(p.conv.id).contract), frozen);
+  const historical = createPlanningEvidence(p.conv.id, p.entry.run.id);
+  const projection = historical.read();
+  assert.equal(projection.text, requiredRunEvidence(p.conv.id, p.entry.run.id));
+  assert.equal(projection.briefText, requiredRunEvidence(p.conv.id, p.entry.run.id, true));
+  // A request's historical budget projection cannot certify later disk bytes.
+  writeFileSync(join(s.root, 'sort.cjs'), source + '\n// External edit after the snapshot.\n');
+  assert.equal(historical.read(), projection);
+  assert.equal(codingReviewState(p.entry.run.id).phase, 'read');
+  const next = createPlanningEvidence(p.conv.id, p.entry.run.id).read();
+  assert.notEqual(next.briefText, projection.briefText);
+  assert.match(next.briefText, /"phase":"read"/);
 });
 
 test("automatic inspection checks retain failures and verify again only after a real repair", async () => {

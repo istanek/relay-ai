@@ -39,6 +39,9 @@ export type TurnConfig = { endpoint: Endpoint; model: string; enableThinking: bo
   responseLanguage?: { code: string; name: string } | null;
   /** The run whose context block the history renders, and marks as indispensable (lib/runContext.ts). */
   runContext?: RunContextRef;
+  /** Historical evidence shared only by one unsent request's budget passes.
+   * Discarded before inference; completion always checks current files afresh. */
+  planningEvidence?: { conversationId: string; runId?: string; read: () => { text: string; briefText: string } };
   /** Tokens the head spends stating the run's ceiling instead of this request's own limit (lib/llm.ts). Like the run
    * block's and notes' labels and limit lines, they may use the context margin (lib/context.ts). */
   limitOverhead?: number;

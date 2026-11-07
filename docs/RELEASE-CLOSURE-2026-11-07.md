@@ -1,5 +1,69 @@
 # Release closure, 7 November 2026
 
+## Latest measured result and remaining release work
+
+The unchanged 21-module coding task **completed after 4,779.312 seconds
+(79m39.312s)** on frozen build `hR150S69nxs8oLCBPniXj` (`fb0c689` runtime).
+It passed **267/267 supplied cases and 53/53 independent audit groups**; all
+seven protected inputs remained byte-for-byte unchanged. The owner closed all
+five plan steps and its final 36/36 pinned checks passed. Ten worker batches
+and the owner used **509 charged requests of 1,000** (498 chat, 11 closing
+summaries). No Continue, prompt change, test edit or restart was used.
+
+Evidence prefix: `tests/.tmp/coding-plan-transition-reference-audit-v2-20261107-run1.jsonl`.
+The model was NVIDIA Inference `azure/openai/gpt-6.1-sol`, 32k High. This is
+an actual 79-minute task, not an hour of waiting after a short success. The
+driver took 4,797.147 seconds including startup/cleanup. The archived SQLite,
+workspace, failed intermediate checks, receipts and logs are retained. All 14
+recorded owned processes exited; installed configuration stayed unchanged and
+the separately loaded local Qwen remained healthy.
+
+Correctness passed; uninterrupted responsiveness did **not**. Both real UI
+reloads passed, 301 completed probes took 5–460ms, no page/HTTP errors occurred,
+and the final composer was enabled. However independent Spectre recorded
+**seven main-process unresponsiveness episodes, all recovered, longest 24,154ms**.
+The completed probes do not include the gaps between samples. Several pauses
+occurred after concurrent packaging had finished, so packaging alone cannot
+explain them. Final observer availability took 541ms. GPU observation had 473
+samples, 25,571–27,045MiB, no errors and at most one local inference slot; the
+coding trial used a cloud model and a separate packaged local test ran during
+this observation, so these are not cloud-model KV-cache measurements.
+
+The owner needed three documentation batches to remove an obsolete pending
+review statement from progress.md. Its final record attributes completed checks
+correctly, the owner inspected it and verified after the final edit, and the
+task closed automatically. The additional review/closure cost remains visible
+in the record; worker checkpoints are not counted as successful whole tasks.
+
+### Responsiveness correction under final validation
+
+CPU profiling the actual archived journal identified repeated synchronous
+filesystem/source inspections while recalculating context budgets. One unsent
+request can calculate its reserve, prepare its messages, refit a draft and
+calculate source-read capacity. Each pass previously rebuilt full and brief
+closure evidence independently. The correction creates one lazy historical
+evidence projection for these passes and discards it before inference. The next
+request gets a fresh projection. Verification and completion never use this
+projection as a substitute for checking current source bytes.
+
+Reprocessing the same real archive and workspace in Electron 44.4.1/Node
+24.21.0 took **26,572.233ms before and 1,217.671ms after** for three consecutive
+preparation passes. All three prepared-message SHA-256 values match before and
+after (`b65a344ff4c56063e36d4b4d7a0f93ed1f78122f213740d615b0eebae60b8bf5`),
+as do the input reserve, source allowance and estimated token counts. This is
+an offline performance diagnostic using real recorded data, **not another LLM
+trial or a new 79-minute run**. The original archive was not modified. Proofs:
+`tests/.tmp/context-replay-before-20261107-1794089538411/result.json` and
+`tests/.tmp/context-replay-after-20261107-1794089588510/result.json`.
+
+Full regression validation and fresh packaged/live checks of this last
+optimization remain pending. The already-built 40b588e installers below are
+preserved preparation artifacts and must be superseded before publication.
+No main merge, v2.5.0 tag or release is claimed. Native ARM64 execution remains
+deferred to the user's machine by explicit agreement; do not retry paid Actions.
+
+## Earlier checkpoints (historical)
+
 The preceding candidate completed the original coding workload in 59m20.916s:
 267/267 supplied cases, 53/53 independent audit groups and all seven protected
 inputs unchanged. Its structured plan closed, but repeated source recovery was
@@ -198,3 +262,23 @@ There were zero page errors; the original executable was unchanged and the
 owned copy/profile was removed. The OS installation wizard was not exercised.
 The x64 NSIS decoder extracted and hash-verified18,255 files. ARM64 packaging
 and the long coding trial are still pending at this checkpoint.
+
+Both final installers and the architecture audit completed successfully at
+21:41:03 UTC. Each architecture contains14 audited native binaries and two
+checked helper executables. The packaged app manifests contain18,171 x64 and
+18,170 ARM64 files; NSIS decoder checks cover18,255 and18,254 extracted files
+respectively, including the portable-export payload. This is static ARM64
+integrity evidence; `arm64NativeExecution` remains explicitly false.
+
+Verified delivery: `dist/2.5.0`, source
+`40b588ea96bb7018e344a3965e254ddd98c75ee1`, build
+`6bUWXnMY85JNKj5CuGI3g`. Installers:
+
+| Architecture | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 | 309280776 | `5003714b2cfb851702bf9bec0ad981b7d9714e116f306a94cf186596160a7d2b` |
+| Windows ARM64 | 289626448 | `52d2e3ccc1f4a89965bcca5bd53f63f4b3e3a4fff63ea981c0641f77f254a328` |
+
+The delivery proof verifies all seven copied artifacts against the audited
+stage. No installer publication is claimed at this checkpoint; the unchanged
+long coding task is still active with267/267 supplied assertions passing.

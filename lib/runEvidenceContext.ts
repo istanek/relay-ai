@@ -475,7 +475,28 @@ export function recordedReviewNotes(rows: readonly Row[], runId: string, current
   return kept.length ? render() : "";
 }
 
+/** One historical projection for the repeated budget passes of one unsent
+ * request. It is lazy, not stored or reused by the next request, and never
+ * used by the fresh completion/verification gates. Full and brief views share
+ * the same filesystem inspection instead of scanning every artifact twice. */
+export function createPlanningEvidence(conversationId: string, runId?: string) {
+  let projection: { text: string; briefText: string } | undefined;
+  return { conversationId, runId, read: () => {
+    if (projection) return projection;
+    let closure: string | undefined;
+    const sharedClosure = (contract: TaskContract | null) => closure ??= runId ? closureEvidence(conversationId, runId, contract) : "";
+    return projection = {
+      text: renderRequiredRunEvidence(conversationId, runId, false, sharedClosure),
+      briefText: renderRequiredRunEvidence(conversationId, runId, true, sharedClosure),
+    };
+  } };
+}
+
 export function requiredRunEvidence(conversationId: string, runId?: string, brief = false): string {
+  return renderRequiredRunEvidence(conversationId, runId, brief);
+}
+
+function renderRequiredRunEvidence(conversationId: string, runId: string | undefined, brief: boolean, sharedClosure?: (contract: TaskContract | null) => string): string {
   if (!runId) return "";
   const run = getRun(runId);
   if (!run || run.conversation_id !== conversationId) return "";
@@ -519,7 +540,7 @@ export function requiredRunEvidence(conversationId: string, runId?: string, brie
     : latestCommand && keepCommandOutput ? "\nLast command (historical, not an acceptance verdict; exact receipt via history_recall): " + JSON.stringify(commandCheckpoint(latestCommand)) : "";
   const latest = db().prepare("SELECT id FROM messages WHERE conversation_id=? AND run_id=? AND role='tool' AND name IN ('verify_task','browser','dispatch_coding_worker','delegate_tasks','write_file','edit_file','generate_image','memory') ORDER BY created DESC,rowid DESC LIMIT 1")
     .get(conversationId, runId) as { id: string } | undefined;
-  const closure = closureEvidence(conversationId, runId, contract);
+  const closure = sharedClosure ? sharedClosure(contract) : closureEvidence(conversationId, runId, contract);
   const plan = recordedTaskPlan(conversationId, runId);
   if (!evidence && !contract && !context?.previousRunId && !(brief && latest) && !repair && !closure && !plan && !inspection) return "";
   // Completed step labels are recallable at the receipt, not indispensable input

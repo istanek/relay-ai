@@ -1,5 +1,46 @@
 # Technical handoff: Relay AI
 
+## Current release checkpoint — 7 November 2026, 22:15 UTC
+
+Latest request: readiness for release. Full frozen coding task completed in
+79m39.312s,267/267 public,53/53 independent,7 protected unchanged,5 plan steps
+closed,509 charged requests. No intervention. All14 owned processes gone.
+BUT independent Spectre recorded7 recovered main-thread stalls up24.154s;
+do not report clean uninterrupted health. Full measured evidence is at the top
+of docs/RELEASE-CLOSURE-2026-11-07.md. Source/build fb0c689/hR150S69nxs8oLCBPniXj.
+
+A narrow uncommitted correction shares one lazy historical evidence projection
+across the budget passes of one unsent request, removes it before inference,
+and leaves fresh source/verification/completion gates unchanged. Actual archived
+history preparation on Electron24:26.572s before,1.218s after; all3 message
+digests and token budgets identical. No native-realpath optimization was added.
+Regression additionally changes a real source after taking the projection and
+confirms the fresh gate rejects it and the next request sees the changed file.
+
+ACTIVE validation PID57048:
+.release/validate-planning-evidence-20261107-run1.ps1,
+tests/.tmp/planning-evidence-validation-20261107-run1.json.
+Types/checkjs/lint passed; full tests running. A first targeted invocation hit
+the tool's30s command timeout; retained log, not a completed test suite.
+No model test or package build is active yet. Need final tests, commit, fresh
+stage/build, actual desktop/upgrade and live model checks, architecture audit,
+verified delivery, then main/tag/publication on both remotes.
+
+Previous complete package stage .release/relay-ai-2.5.0-final-run3-build,
+source40b588e/build6bUWXnMY85JNKj5CuGI3g,delivered dist/2.5.0 with valid proof,
+both architecture audits and finalx64desktop/RC1upgrade passed. Preserve these
+artifacts but DO NOT publish/tag them: the new responsiveness fix is not in them.
+Create a fresh committed stage and preserve/rename the old delivery safely
+before using the delivery script again. Existing publication helpers assume
+40b source through delivery proof; regenerate proof/notes and verify actual
+new tag source. No v2.5.0 tag/main merge/release exists yet. HEAD00478a0 on
+feat/spectre-supervision pushed both; mains15faf38 at last fetch.
+NativeARM64 execution is explicitly deferred to user; no paidActions dispatch.
+Do not stop installed Relay or loaded Qwen8080. No new long test/restart of the
+successful archived trial is needed to call the offline diagnostic a live run.
+
+All lower checkpoints are historical, even where an older entry says CURRENT.
+
 ## Current feature checkpoint — 6 November 2026
 
 **7 November 21:16 UTC — CURRENT, do not stop the active coding trial:**

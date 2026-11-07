@@ -1,5 +1,6 @@
 import { addMessage, appendRuntimeNote, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "./db";
 import { responseLanguage } from "./responseLanguage";
+import { createPlanningEvidence } from "./runEvidenceContext";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens } from "./context";
 import { availableTools } from "./tools";
 import { toolExecutionPolicy } from "./toolExecutionPolicy";
@@ -311,6 +312,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
    * above all, so it never reads a larger limit than max_tokens), they are told again on a row it keeps and the request is
    * prepared again; the same selection then reuses the stored memory. */
   const prepareRound = async (requestIndex: number, first: boolean, steering: ReadonlySet<string>, pressure = 1) => {
+    cfg.planningEvidence = createPlanningEvidence(conversationId, options.runId);
+    try {
     let assumed = lastOmitted;
     // Only a run's first request may restore history compacted for a smaller window: a restore rewrites the prefix.
     cfg.restoreHistory = first;
@@ -331,6 +334,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       }
       assumed = omitted;
     }
+    } finally { delete cfg.planningEvidence; }
   };
   const started = Date.now();
   const summaryReserveMs = Math.min(60000, Math.max(1000, (options.remainingMs?.() ?? Infinity) * 0.2));

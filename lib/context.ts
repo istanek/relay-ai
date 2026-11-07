@@ -22,7 +22,7 @@ import { COMPACT_HIGH, COMPACT_LOW, compactionBudget, plannedOutputReserve } fro
 import { echoedTurns, reasoningEcho, stepHorizon, type ReasoningEcho } from "./reasoningEcho";
 import { log } from "./log";
 import { DEFERRED_HEAD_MEMORY, projectedMemoryLimit, saveMemoryProjection } from "./promptHead";
-import { requiredRunEvidence } from "./runEvidenceContext";
+import { createPlanningEvidence } from "./runEvidenceContext";
 import { taskContext } from "./taskCoordinator";
 
 /** Explicitly an estimate: tokenizers and vision encoders differ by provider. */
@@ -708,10 +708,12 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
   // the current run's newest (lib/reasoningEcho.ts).
   // Raw retained tool records are already evidence. Only materialize their required
   // projection when a compaction can remove them, and persist the selected version.
-  const text = requiredRunEvidence(conversationId, cfg.runContext?.runId);
+  const projection = cfg.planningEvidence?.conversationId === conversationId && cfg.planningEvidence.runId === cfg.runContext?.runId
+    ? cfg.planningEvidence : createPlanningEvidence(conversationId, cfg.runContext?.runId);
+  const { text, briefText } = projection.read();
   const checkpoint = text && cfg.runContext?.runId ? { runId: cfg.runContext.runId,
     after: [...units].reverse().find(unit => !unit.evidence)?.key ?? "", text,
-    briefText: requiredRunEvidence(conversationId, cfg.runContext.runId, true) } : null;
+    briefText } : null;
   ({ kept, selected, companions, omitted, margin, base } = layout(units = messageUnits(conversationId, cfg.runContext, "stored", echo, workspace, checkpoint)));
   const shown = new Map(units.map(unit => [unit.key, unit.reasoning]));
   const horizon = (sent: Unit[]) => stepHorizon(conversationId, echo!, new Set(sent.flatMap(unit => unit.ids)));
