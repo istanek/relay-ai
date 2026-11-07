@@ -260,7 +260,9 @@ async function pastedRun({ ctx, paste, read, steer = false, llama = true, path, 
   const provider = await scriptedProvider({ llama, ctx, afterReply: () => clock.advance(61000), runs: [[
     { label: "list_files", reply: call("list_files", {}) },
     { label: "read_file", reply: call("read_file", { path: "big.txt" }), before: steer ? () => queueMessage(conversationId, activeRun(conversationId).id, "Please also count the rows.") : undefined },
-    { label: "update_plan", reply: call("update_plan", { steps: [{ step: "Read big.txt", status: "completed" }, { step: "Answer", status: "in_progress" }] }) },
+    // This replay measures context/response budgets, so explicitly finish its plan.
+    // An unfinished final obligation is covered by the completion regressions.
+    { label: "update_plan", reply: call("update_plan", { steps: [{ step: "Read big.txt", status: "completed" }, { step: "Prepare answer", status: "completed" }] }) },
     { label: "final answer", reply: { content: "The file has many rows." } },
   ]] });
   cleanups.push(() => provider.close());

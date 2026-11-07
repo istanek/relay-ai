@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { db, getAgentState, getConversation, getRun, listMessages, listRuns, newId, saveContract } from "./db";
 import { appendTaskEvent, taskTransaction } from "./taskSchema";
 import { harnessSettings } from "./harnessSettings";
-import type { TaskContract } from "./types";
+import type { PlanStep, TaskContract } from "./types";
 import { assertRunMayAct } from "./runLifecycle";
 import { assertContractStrengthening } from "./contractCoverage";
 import { assertCorrectionEvidence, type CheckCorrection } from "./contractCorrection";
@@ -101,6 +101,24 @@ export function taskContext(runId?: string): TaskContext | null {
   if (!runId) return null;
   const linked = binding(runId);
   return linked ? contextOf(linked) : null;
+}
+
+/** The same task-bound plan feeds context recovery and the completion fence.
+ * A later task's conversation projection cannot supply this task's plan. */
+export const TASK_WORKING_NOTES_CHARS = 3000;
+export function recordedTaskPlan(conversationId: string, runId?: string): { messageId: string; steps: PlanStep[]; notes?: string } | null {
+  const context = taskContext(runId);
+  if (!context || !runId || getRun(runId)?.conversation_id !== conversationId) return null;
+  const row = db().prepare(`SELECT m.id,a.task_id,m.content FROM messages m LEFT JOIN task_attempts a ON a.run_id=m.run_id
+    WHERE m.conversation_id=? AND m.role='tool' AND m.name='update_plan' AND m.state='done' ORDER BY m.rowid DESC LIMIT 1`)
+    .get(conversationId) as { id: string; task_id: string | null; content: string } | undefined;
+  if (!row || row.task_id !== context.taskId) return null;
+  try {
+    const value = JSON.parse(row.content), steps: unknown = value.steps;
+    if (!Array.isArray(steps) || !steps.every(step => step && typeof step === "object" && typeof step.step === "string"
+      && ["pending", "in_progress", "completed"].includes(step.status))) return null;
+    return { messageId: row.id, steps, ...(typeof value.notes === "string" ? { notes: value.notes.slice(0, TASK_WORKING_NOTES_CHARS) } : {}) };
+  } catch { return null; }
 }
 
 /** The durable child allocation applies across server chunks and retries; older children keep their three-slot reserve. */

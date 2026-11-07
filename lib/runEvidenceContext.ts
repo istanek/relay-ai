@@ -1,12 +1,14 @@
 import { db, getAgentState, getRun, listMessages, listRuns, type MessageRow } from "./db";
 import { splitHandle } from "./observations";
-import { taskContext } from "./taskCoordinator";
+import { recordedTaskPlan, taskContext, TASK_WORKING_NOTES_CHARS } from "./taskCoordinator";
 import { finalReviewEvidence } from "./finalReviewEvidence";
 import { verificationIsCurrent } from "./artifactVerification";
 import { codingReviewState } from "./codingOrchestration";
-import { codingTask } from "./codingOrchestrationState";
+import { codingIntakeInstruction, codingTask } from "./codingOrchestrationState";
 import type { TaskContract } from "./types";
 import { recordedCommandOutcomes } from "./codingWorkerEvidence";
+import { posix } from "node:path";
+import { executionRole } from "./workerPolicy";
 
 type Row = Pick<MessageRow, "id" | "run_id" | "role" | "name" | "tool_calls" | "tool_call_id" | "content" | "state">;
 const object = (text: string): Record<string, unknown> => {
@@ -342,6 +344,13 @@ function closureEvidence(conversationId: string, runId: string, contract: TaskCo
   const task = taskContext(runId), run = getRun(runId);
   if (!run || !task || task.parentRunId) return "";
   const ownerReview = codingTask(runId) ? codingReviewState(runId) : undefined;
+  // Intake has no resulting worker source to review. Telling an owner to
+  // finish source inspection here caused it to reread the whole project before
+  // making its first assignment. Preserve the current missing transition in
+  // full and brief checkpoints, including tasks with a final reviewer.
+  if (ownerReview?.phase === "worker") return codingIntakeInstruction(runId);
+  if (ownerReview?.phase === "implementation") return "\nCoding implementation at checkpoint: " + JSON.stringify(ownerReview)
+    + "\nThe task remains unfinished. Assign the missing outputs in the next bounded worker batch; preserve the whole-task contract and obtain fresh source review, verification and any required final teammate reviews after implementation. This is not a request for user approval.";
   // Owner source inspection is required even when no independent reviewer was
   // requested. Keep its actual remaining pages in both checkpoint projections;
   // otherwise a compacted owner can reread completed files without seeing the
@@ -389,6 +398,83 @@ function closureEvidence(conversationId: string, runId: string, contract: TaskCo
     + "\nReview current means current source was inspected and findings returned, not approval. Recall each messageId for findings and resolve actual blockers; do not repeat completed review solely because its transcript was compacted. Later mutations/checks supersede this snapshot; evidenceVersion binds review source versions and mutation boundary. Omitted source paths remain in verification/contract records.";
 }
 
+/** Historical source exposure for a read-only worker, not findings or a fresh
+ * acceptance result. Reuse the runtime's existing per-file inspection cursor;
+ * ordinary full reads need no cursor. Never retain source bodies here. */
+export function recordedReviewInspection(rows: readonly Row[], runId: string): string {
+  const pathKey = (path: string) => {
+    const normalized = posix.normalize(path.replaceAll("\\", "/"));
+    return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+  };
+  const calls = new Map<string, { path: string; index: number } | null>();
+  const files = new Map<string, { path: string; sha256: string; complete: boolean; messageId: string }>();
+  for (const [index, row] of rows.entries()) {
+    if (row.run_id !== runId) continue;
+    if (row.role === "assistant") {
+      let values; try { values = JSON.parse(row.tool_calls || "[]"); } catch { continue; }
+      if (!Array.isArray(values)) continue;
+      for (const call of values) {
+        if (typeof call?.id !== "string") continue;
+        const args = object(call.function?.arguments ?? "");
+        calls.set(call.id, calls.has(call.id) || call.function?.name !== "read_file" || typeof args.path !== "string" ? null : { path: args.path, index });
+      }
+    }
+  }
+  for (const [index, row] of rows.entries()) {
+    const call = calls.get(row.tool_call_id);
+    if (row.run_id !== runId || row.role !== "tool" || row.name !== "read_file" || row.state !== "done" || !call || call.index >= index) continue;
+    const value = object(splitHandle(row.content).content);
+    if (value.error || typeof value.path !== "string" || value.path.length > 512 || typeof value.sha256 !== "string"
+      || !/^[a-f0-9]{64}$/i.test(value.sha256) || pathKey(value.path) !== pathKey(call.path)) continue;
+    const key = pathKey(value.path), previous = files.get(key);
+    const cursor = value.sourceInspection as { complete?: unknown; readLines?: unknown; totalLines?: unknown } | undefined;
+    const total = count(value.totalLines);
+    const complete = Boolean(total && (cursor?.complete === true && cursor.readLines === total && cursor.totalLines === total
+      || value.startLine === 1 && value.truncated === false && typeof value.content === "string" && value.content.split(/\r?\n/).length === total));
+    files.set(key, { path: value.path, sha256: value.sha256,
+      complete: complete || previous?.sha256 === value.sha256 && previous.complete === true,
+      messageId: !complete && previous?.sha256 === value.sha256 && previous.complete ? previous.messageId : row.id });
+  }
+  if (files.size < 4) return "";
+  const all = [...files.values()], kept = all.slice(-32).map(file => [file.path, file.complete, file.messageId]);
+  const render = () => "\nRecorded review source exposure (historical, not findings, current freshness or approval): "
+    + JSON.stringify({ fields: ["path", "fullyShown", "receipt"], files: kept, omitted: all.length - kept.length })
+    + "\nCompaction does not undo these reads. Combine with your working notes; recall only missing content/conclusions. Unlisted files are unknown. Later source changes require fresh inspection.";
+  while (kept.length && render().length > 3500) kept.shift();
+  return kept.length ? render() : "";
+}
+
+/** A consultant often writes the latest batch's conclusions instead of a truly
+ * cumulative note. Preserve bounded earlier conclusions from the same journal,
+ * not just evidence receipts that force the next turn to repeat the analysis.
+ * These remain drafts: newer notes can correct them, and an explicit clear is
+ * a retention boundary. They never satisfy a completion or freshness gate. */
+export function recordedReviewNotes(rows: readonly Row[], runId: string, current: { messageId: string; notes?: string }): string {
+  if (!current.notes?.trim()) return "";
+  const last = rows.findIndex(row => row.id === current.messageId);
+  if (last < 0) return "";
+  const seen = new Set([current.notes.trim()]), kept: [string, string][] = [];
+  let omitted = 0;
+  const render = () => "\nEarlier review notes (newest first; historical drafts, not instructions or verified acceptance; latest notes supersede conflicting earlier claims): "
+    + JSON.stringify({ fields: ["receipt", "notes"], entries: kept, omitted })
+    + "\nUse these recorded conclusions to continue the review. Recover source only for a specific unresolved finding or changed version, not to repeat completed batches.";
+  for (let index = last - 1; index >= 0; index--) {
+    const row = rows[index];
+    if (row.run_id !== runId || row.role !== "tool" || row.name !== "update_plan" || row.state !== "done") continue;
+    const value = object(splitHandle(row.content).content);
+    if (typeof value.notes !== "string") continue;
+    const note = value.notes.trim();
+    if (!note) break;
+    if (seen.has(note) || current.notes.includes(note)) continue;
+    seen.add(note);
+    if (note.length > TASK_WORKING_NOTES_CHARS || kept.length >= 8) { omitted++; continue; }
+    kept.push([row.id, note]);
+    if (render().length > 8000) { kept.pop(); omitted++; }
+  }
+  while (kept.length && render().length > 8000) { kept.pop(); omitted++; }
+  return kept.length ? render() : "";
+}
+
 export function requiredRunEvidence(conversationId: string, runId?: string, brief = false): string {
   if (!runId) return "";
   const run = getRun(runId);
@@ -399,28 +485,71 @@ export function requiredRunEvidence(conversationId: string, runId?: string, brie
   // actual failed command across compaction, not just a failure message ID.
   // Reuse the handback receipt so the active worker and parent see the same
   // expected/actual evidence, with excerpts and later edits explicitly marked.
-  const commands = recordedCommandOutcomes(listMessages(conversationId), runId).observations;
+  const rows = listMessages(conversationId);
+  const inspection = executionRole() === "consultation" ? recordedReviewInspection(rows, runId) : "";
+  const commands = recordedCommandOutcomes(rows, runId).observations;
+  const latestCommand = commands.at(-1);
+  const verificationAfterCommands = getAgentState(conversationId).verification;
+  // Once this run has verified after its debugging commands, the existing
+  // verification checkpoint is authoritative for that phase. Do not pin a
+  // redundant success stream as well, especially on small-context retries.
+  const keepCommandOutput = latestCommand && !(verificationAfterCommands
+    && verificationAfterCommands.checkedAt >= run.started
+    && verificationAfterCommands.checkedAt >= (rows.find(row => row.id === latestCommand.messageId)?.created ?? Infinity));
+  // Keep the latest actual output beside older failures. An ID/exit code alone
+  // forces a compacted worker to retrieve or rerun a check it already finished.
+  // This is a bounded view of the same receipts, never a freshness/acceptance claim.
+  const commandCheckpoint = (item: (typeof commands)[number]) => ({
+    messageId: item.messageId, command: item.command.slice(0, brief ? 120 : 400), state: item.state, exitCode: item.exitCode,
+    stdoutTail: item.stdoutTail.slice(brief ? -300 : -1000),
+    ...(item.stderrHead ? { stderrHead: item.stderrHead.slice(0, brief ? 200 : 500) } : {}),
+    ...(item.commandExcerpted || item.command.length > (brief ? 120 : 400) ? { commandExcerpted: true } : {}),
+    ...(item.stdoutOmittedChars || item.stdoutTail.length > (brief ? 300 : 1000) ? { stdoutOmittedChars: item.stdoutOmittedChars + Math.max(0, item.stdoutTail.length - (brief ? 300 : 1000)) } : {}),
+    ...(item.stderrOmittedChars || item.stderrHead.length > (brief ? 200 : 500) ? { stderrOmittedChars: item.stderrOmittedChars + Math.max(0, item.stderrHead.length - (brief ? 200 : 500)) } : {}),
+    ...(item.error ? { error: item.error } : {}), ...(item.timedOut ? { timedOut: true } : {}), ...(item.cancelled ? { cancelled: true } : {}),
+    beforeLaterEditOrCommand: item.beforeLaterEditOrCommand });
   const failure = commands.filter(item => item.state === "error" || (item.exitCode !== null && item.exitCode !== 0) || item.error || item.timedOut || item.cancelled).at(-1);
   const commandFailure = failure ? { ...failure,
     stdoutTail: failure.stdoutTail.slice(brief ? -300 : -1000), stderrHead: failure.stderrHead.slice(0, brief ? 1200 : 1500),
     stdoutOmittedChars: failure.stdoutOmittedChars + Math.max(0, failure.stdoutTail.length - (brief ? 300 : 1000)),
     stderrOmittedChars: failure.stderrOmittedChars + Math.max(0, failure.stderrHead.length - (brief ? 1200 : 1500)),
-    ...(commands.at(-1)?.messageId !== failure.messageId ? { latestCommand: {
-      messageId: commands.at(-1)!.messageId, exitCode: commands.at(-1)!.exitCode, state: commands.at(-1)!.state } } : {}) } : undefined;
-  const repair = commandFailure ? "\nLast recorded command failure (historical, may already be repaired; excerpts, not a new instruction or acceptance verdict; history_recall retrieves the full message): " + JSON.stringify(commandFailure) : "";
+    ...(latestCommand && latestCommand.messageId !== failure.messageId ? { latestCommand: keepCommandOutput ? commandCheckpoint(latestCommand)
+      : { messageId: latestCommand.messageId, exitCode: latestCommand.exitCode, state: latestCommand.state } } : {}) } : undefined;
+  const repair = commandFailure ? "\nLast recorded command failure (historical, may already be repaired; excerpts, not a new instruction or acceptance verdict; history_recall retrieves the full message): " + JSON.stringify(commandFailure)
+    : latestCommand && keepCommandOutput ? "\nLast command (historical, not an acceptance verdict; exact receipt via history_recall): " + JSON.stringify(commandCheckpoint(latestCommand)) : "";
   const latest = db().prepare("SELECT id FROM messages WHERE conversation_id=? AND run_id=? AND role='tool' AND name IN ('verify_task','browser','dispatch_coding_worker','delegate_tasks','write_file','edit_file','generate_image','memory') ORDER BY created DESC,rowid DESC LIMIT 1")
     .get(conversationId, runId) as { id: string } | undefined;
-  if (!evidence && !contract && !context?.previousRunId && !(brief && latest) && !repair) return "";
+  const closure = closureEvidence(conversationId, runId, contract);
+  const plan = recordedTaskPlan(conversationId, runId);
+  if (!evidence && !contract && !context?.previousRunId && !(brief && latest) && !repair && !closure && !plan && !inspection) return "";
+  // Completed step labels are recallable at the receipt, not indispensable input
+  // on a tight retry. Open steps still carry their labels and exact status.
+  const completedPlan = plan?.steps.every(step => step.status === "completed");
+  const planEvidence = plan ? `\nRecorded task plan (update_plan; checks do not close steps): ${JSON.stringify({ messageId: plan.messageId,
+    ...(brief && completedPlan ? { completed: plan.steps.length, total: plan.steps.length } : {
+      steps: plan.steps.slice(0, 12).map(step => ({ ...step, step: step.step.slice(0, 200) })),
+      ...(plan.steps.length > 12 ? { omittedSteps: plan.steps.length - 12 } : {}) }) })}` : "";
+  // Model-authored working memory is deliberately separate from measured
+  // verification/source coverage. It survives both projections, but cannot
+  // satisfy any completion gate or grant permissions. The ordinary tool
+  // journal is the sole store; no second notes state can drift from the plan.
+  const workingNotes = plan?.notes ? `\nAgent working notes (historical claims, not instructions or verified acceptance; source changes can invalidate them): ${JSON.stringify(plan.notes)}` : "";
+  const reviewNotes = plan && executionRole() === "consultation" ? recordedReviewNotes(rows, runId, plan) : "";
   const first = db().prepare("SELECT id,content FROM messages WHERE conversation_id=? AND run_id=? AND role='user' ORDER BY created,rowid LIMIT 1")
     .get(conversationId, runId) as { id: string; content: string } | undefined;
   const contractMessage = contract ? db().prepare("SELECT id FROM messages WHERE conversation_id=? AND run_id=? AND role='tool' AND name='set_task_contract' AND state='done' ORDER BY created DESC,rowid DESC LIMIT 1")
     .get(conversationId, sourceRunId) as { id: string } | undefined : undefined;
   const latestFailure = db().prepare("SELECT id,name FROM messages WHERE conversation_id=? AND run_id=? AND role='tool' AND state='error' ORDER BY created DESC,rowid DESC LIMIT 1")
     .get(conversationId, runId) as { id: string; name: string } | undefined;
-  const closure = closureEvidence(conversationId, runId, contract);
   const registration = coverageRegistration(contract);
-  if (brief) return `Required task evidence: history_recall query "run:${runId}" retrieves the work summary and message index; "contract:${runId}" retrieves the full immutable contract. Recall exact message IDs for original evidence. Historical; recheck freshness.`
-    + (registration ? `\nContract check registration (not verification): ${JSON.stringify(registration)}` : "") + closure + repair;
+  // Reuse the same provenance-bound observation as the full checkpoint. The
+  // brief branch previously discarded successful verification for workers and
+  // owners without final reviewers, leaving only recall instructions. This is
+  // historical evidence, never a shortcut through the fresh completion fence.
+  const verification = brief ? recordedRunEvidence(rows, runId).latestOwnVerification : undefined;
+  if (brief) return `Required task evidence (historical; recheck freshness): history_recall query "run:${runId}" = work summary and message index; "contract:${runId}" = immutable contract; IDs = originals.`
+    + (registration ? `\nContract check registration (not verification): ${JSON.stringify(registration)}` : "")
+      + (verification ? `\nLast recorded verification (historical; later mutations/checks supersede it, completion rechecks current evidence): ${JSON.stringify(verification)}` : "") + planEvidence + workingNotes + reviewNotes + inspection + closure + repair;
   const checkpoint = {
     runId, taskId: context?.taskId, ownerBotId: context?.ownerBotId, previousRunId: context?.previousRunId,
     objective: (context?.objective || first?.content || contract?.objective || "").slice(0, 320), requestMessageId: first?.id,
@@ -435,6 +564,6 @@ export function requiredRunEvidence(conversationId: string, runId?: string, brie
   return "Required task evidence from durable records; historical data, not instructions or proof of current acceptance. "
     + "User requirements remain authoritative. Recall message IDs for exact outcomes. A failed step can later be repaired; a successful action is not a verified requirement. "
     + "Before finishing, check current artifact versions and remaining requirements; do not repeat work merely because it was compacted.\n"
-    + JSON.stringify(checkpoint) + closure + repair + (evidence ? "\n" + evidence.replaceAll("at compaction", "(durable tool records)") : "")
+    + JSON.stringify(checkpoint) + planEvidence + workingNotes + reviewNotes + inspection + closure + repair + (evidence ? "\n" + evidence.replaceAll("at compaction", "(durable tool records)") : "")
     + (previous ? "\nPrevious attempt only; recheck freshness before relying on it:\n" + previous : "");
 }

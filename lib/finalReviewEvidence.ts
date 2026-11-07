@@ -129,9 +129,9 @@ export function finalReviewEvidence(runId: string, options?: { candidateMessageI
     const base = { botId: obligation.botId, paths: obligation.paths };
     let files;
     try { files = artifactManifest(obligation.paths, parent.workspace).map(file => ({ ...file, identity: canonical(resolveInside(file.path, parent.workspace)) })); }
-    catch {
+    catch (error) {
       fingerprints.push({ ...base, unreadable: true });
-      return { ...base, status: "incomplete", reason: "A declared review file is missing, unreadable or outside this workspace." };
+      return { ...base, status: "incomplete", reason: `A declared review file is missing, unreadable or outside this workspace: ${error instanceof Error ? error.message : String(error)}` };
     }
     const eligible = candidates.filter(run => object(run.bot_snapshot ?? "").id === obligation.botId && (!options || run.id === runId));
     let result: Review = { ...base, status: "missing", reason: "No recorded consultation by the required reviewer exists in this task." };

@@ -60,8 +60,8 @@ function reads(messages) {
   return { sent: results.map(content => Number(content.match(/"path":"f(\d+)\.txt"/)?.[1])), whole: results.map(content => Number(content.match(/END-OF-f(\d+)/)?.[1])) };
 }
 
-// Two large files read early, then small results, as in a coding session: the one step packs the large reads, so the
-// history keeps every later result. Reserving the whole 16k ceiling left about 4k tokens of history at 32k, which a
+// Two large files read early, then small results, as in a coding session: one compaction must keep the recent
+// results and reply reserve, irrespective of which optional older reads it packs. Reserving the whole 16k ceiling left about 4k tokens of history at 32k, which a
 // 27B model compacted every round and looped on for 44 minutes.
 test("32k: a scripted 20-round run keeps its last 8 tool results, compacts once, and every request gets its planned reserve", async () => {
   const large = new Set([2, 5]), sizes = Array.from({ length: 20 }, (_, index) => large.has(index + 1) ? 12000 : 900);
@@ -81,8 +81,7 @@ test("32k: a scripted 20-round run keeps its last 8 tool results, compacts once,
     assert.ok(statedLimit(messages) <= entry.body.max_tokens, `request ${index + 1} states no more than max_tokens`);
     assert.equal(messages[0].content, run.captured[0].body.messages[0].content, "the head never changes");
   }
-  const packed = run.captured.at(-1).body.messages.filter(message => message.role === "tool" && text(message.content).startsWith("[observation"));
-  assert.equal(packed.length, 2, "the step packed the two large reads");
+  for (const round of large) assert.ok(run.reads[round - 1].content.includes(`END-OF-f${round}`), "Compaction preserves the original large result in the journal");
   assert.ok(run.captured.slice(0, 2).every(entry => entry.body.max_tokens === 16384), "while the prompt leaves room, a request gets the whole ceiling");
 });
 

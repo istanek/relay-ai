@@ -78,6 +78,8 @@ export function contractCoverage(contract: TaskContract | null | undefined, resu
           errors.push("Each final review needs a distinct existing botId."); continue;
         }
         bots.add(review.botId);
+        if (Array.isArray(review.paths) && review.paths.some(path => typeof path === "string" && /[*?]/.test(path)))
+          errors.push(`Final reviewer ${review.botId}: paths must name exact files, not globs. Use list_files to enumerate the requested files before saving finalReviews. The contract was not saved.`);
         if (!Array.isArray(review.paths) || !review.paths.length || review.paths.length > 32
           || review.paths.some(path => typeof path !== "string" || !path.trim() || path.length > 512 || /[:\x00]/.test(path)
             || path.replaceAll("\\", "/").split("/").some(part => !part || part === "." || part === ".."))
@@ -146,7 +148,10 @@ export function contractCoverage(contract: TaskContract | null | undefined, resu
 
 export function assertContractCoverage(contract: TaskContract, projectNames?: readonly string[]) {
   const coverage = contractCoverage(contract);
-  if (coverage.errors.length) throw new Error(`The contract was not saved: ${coverage.errors.join(" ")}`);
+  if (coverage.errors.length) {
+    const hint = projectNames ? ` Available projectChecks: ${JSON.stringify(projectNames)}. Link relevant exact names in the requirement's projectChecks array. Keep behavior requirements as behavior; file presence or a written claim of success does not prove values. Discovery does not run checks or establish success.` : "";
+    throw new Error(`The contract was not saved: ${coverage.errors.join(" ")}${hint}`);
+  }
   if (projectNames) {
     const unknown = [...new Set((contract.coverage ?? []).flatMap(entry => entry.projectChecks ?? []))].filter(name => !projectNames.includes(name));
     if (unknown.length) throw new Error(`The contract was not saved: unknown or unavailable project checks: ${unknown.join(", ")}. Available projectChecks: ${JSON.stringify(projectNames)}. Use these exact names; syntax checks cannot prove behavior.`);

@@ -18,7 +18,10 @@ project code with the user's privileges. This is not an OS sandbox, a transitive
 dependency audit or proof that arbitrary test code cannot have side effects.
 
 Commands and MCP actions declare file deliverables through `outputs`; `[]`
-explicitly declares none. A missing declaration blocks automatic verification
+explicitly declares none. Temporary helpers are excluded; including one rejects
+the entire list before execution or registration, with correction guidance.
+Changing a helper into a deliverable requires an explicit `write_file` purpose
+change with the current hash. A missing declaration blocks automatic verification
 claims and can be reconciled once via `verify_task(outputs: [...])` or `[]`, without
 rerunning the action or changing acceptance criteria. The registry records only
 explicit paths and actual returned file evidence; it does not infer filenames
@@ -212,8 +215,12 @@ replace an existing task's worker. Recovery does not automatically replay a work
    is running or uncertain. The child acquires that writer before executing. On
    return the parent reacquires it before reviewing. An uncertain child operation
    retains its lock and blocks automatic repair.
-4. The parent must read every recorded write/edit path and explicit contract file
-   target after the worker ends. Path aliases normalize to workspace identities;
+4. After handback, the parent must have inspected the current version of every
+   existing recorded write/edit path and explicit contract file target. Its own
+   same-run source reads remain valid across handbacks when hashes and exact
+   content still match; unchanged inputs do not need another read merely because
+   a worker returned. Current parent image pixels are likewise version-bound;
+   metadata alone or another bot's view does not count. Path aliases normalize to workspace identities;
    partial reads count only when their combined line ranges cover the required
    lines and all hashes match. A hash returned with one line is insufficient.
    The required lines are the whole current file, except for a file over 300
@@ -231,7 +238,11 @@ replace an existing task's worker. Recovery does not automatically replay a work
    fresh structured and harness-owned checks plus unchanged artifact hashes are required for completion.
    Worker prose and the worker's own verification cannot satisfy this gate. A
    parent `verify_task` after a worker is refused before approval or command
-   execution if required reads are missing. Missing delegation and missing source
+   execution if required reads of existing files are missing. Absent required
+   outputs are unfinished implementation, not unread source: after inspecting
+   existing files, partial verification records the actual failed criteria and
+   the parent can assign the next bounded batch. Missing outputs still prevent
+   completion. Missing delegation and missing source
    review receive separate bounded reminders, under the existing run/request
    limits. An unresolved review ends `needs_review` with a specific coding-review
    reason and retains the final candidate text; it is not a Jev judgment. Failed
@@ -244,11 +255,22 @@ replace an existing task's worker. Recovery does not automatically replay a work
    retain their pinned maximum of one initial worker plus their saved repair count.
 
 Children share the root task's existing request ledger, including auxiliary calls
-and transport retries. The server preserves three requests for parent inspection
-and the final response. Dispatch requires at least five remaining requests. Each
-worker is capped at twelve tool rounds and 300 seconds, also bounded by the main
-run's time/cancellation. Shared exhaustion remains explicit; Continue does not
+and transport retries. Dispatch reserves three to twenty-four requests for parent
+inspection and the final response, according to the remaining shared allowance;
+legacy children retain their saved three-request reserve. Dispatch requires at
+least five remaining requests. Workers use the normal configured/Auto attempt
+limit and root deadline/cancellation; there is no separate twelve-round or
+300-second coding cap. Shared exhaustion remains explicit; Continue does not
 replenish it.
+
+The implementation worker's explicit `verify_task` ends its action phase once a
+non-cancelled result is recorded on unchanged inputs. Debugging checks and repairs
+use `run_command` beforehand. One non-action handback reports changed paths,
+actual check results and remaining work. Existing completion gates still retain
+failed checks, missing coverage, stale evidence and unfinished plans. The parent
+must review the returned evidence and choose the next batch or repair; no worker
+handback grants whole-task completion. Automatic/resume checks do not trigger
+this boundary, and Stop, steering and shared limits retain precedence.
 
 ## Approvals, Stop and persistence
 
@@ -381,3 +403,43 @@ workflow with local mock providers. That UI workflow includes preserved task/tea
 identity across Continue, its preflight Ask approval and no repeated routing judgment.
 The leading [technical handoff](TECHNICAL-HANDOFF.md) records counts, proof paths and
 the limits of these checks; they do not measure live Jev routing accuracy.
+
+
+### Large verification results and original requirements
+
+The model-facing view of an archived `verify_task` receipt is bounded to 8 KiB.
+It preserves the recorded verdict, coverage gaps, failure counts and failed-check
+diagnostics; long text is explicitly excerpted. Repeated error text and verbose
+project notes do not crowd out the actual failed command. If more failures fit
+only through recall, the omitted count is explicit. A passing subset never
+implies that the task's requirements are covered.
+
+This is a deterministic projection of existing evidence, not another reviewer or
+acceptance decision. The original complete receipt remains in SQLite; `obs_recall`
+pages reconstruct it exactly. The full-history view also retains original bytes.
+Original user-named requirements remain available through the normal context
+retention policy while subsequent repairs consume the bounded observation.
+
+Keeping an explicitly named input does not permanently keep every other result
+returned in its original parallel batch. Once the batch is historical, companion
+results may be excerpted while the input remains exact. Results below the normal
+10 KiB archive threshold get a stable archive on demand when they must yield;
+otherwise small paged reads could collectively pin tens of kilobytes. Original
+message records and call/result pairing stay intact, and exact recall is bound
+to the conversation. The newest exchange and current working-source policy keep
+their existing protections. No extra model, loop controller or acceptance rule is
+introduced by this projection.
+
+On-demand archives and evidence recovery share one conversation/message/content
+identity. Because packing does not rewrite the original journal row, a missing
+inline archive marker cannot establish that the body is still visible. File
+reads and recalls check the shared identity before deduplicating a result. A
+packed or omitted body is restored exactly; a newly visible copy returns to
+normal deduplication. Restoring context is not new work or a verification pass.
+
+Source-review indexing lasts only for one synchronous inspection. It removes
+repeated canonical-path resolution within that inspection without caching hashes,
+file identities or current source evidence across requests. Changed source still
+invalidates old evidence. See the 6 November intake report for measured validation
+and live-trial outcomes; neither regression tests nor offline timings establish a
+successful long model run.

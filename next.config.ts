@@ -4,6 +4,10 @@ import { createRequire } from "node:module";
 const { version } = createRequire(import.meta.url)("./package.json") as { version: string };
 
 const nextConfig: NextConfig = {
+  // Isolated checkouts can live below another package-lock.json. Do not let
+  // workspace inference nest server.js under the parent repository's path.
+  turbopack: { root: process.cwd() },
+  outputFileTracingRoot: process.cwd(),
   reactStrictMode: true,
   // The version is inlined at build time so the Diagnostics panel can show it without reading files at runtime.
   env: { SPARK_APP_VERSION: version },

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { createConversation, closeDb, finishRun, saveContract } from "../lib/db.ts";
+import { addMessage, createConversation, closeDb, finishRun, saveContract } from "../lib/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
 import { executeTool } from "../lib/tools.ts";
@@ -30,6 +30,36 @@ function setup(mode = "ask") {
 }
 async function pending(id) { for (let i = 0; i < 100; i++) { const result = pendingApprovals(id)[0]; if (result) return result; await new Promise(resolve => setTimeout(resolve, 5)); } throw new Error("No approval requested"); }
 const request = body => new Request("http://localhost/api/tool-approvals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+for (const restore of [true, false]) test(`last_read approval pins the recorded version before waiting (restore=${restore})`, async () => {
+  const { root, entry, conv, context } = setup();
+  const file = join(root, 'file.txt');
+  const read = async () => {
+    const outcome = await executeTool('read_file', { path: 'file.txt' }, context);
+    addMessage(conv.id, 'tool', JSON.stringify(outcome.result), { name: 'read_file', runId: entry.run.id, state: 'done' });
+    return outcome.result.sha256;
+  };
+  writeFileSync(file, 'original');
+  const originalHash = await read();
+  const action = executeTool('write_file', { path: 'file.txt', content: 'approved edit', expected_hash: 'last_read' }, context);
+  const rejection = restore ? null : assert.rejects(action);
+  const approval = await pending(conv.id);
+  assert.equal(approval.args.expected_hash, originalHash);
+  writeFileSync(file, 'external edit');
+  await read();
+  if (restore) writeFileSync(file, 'original');
+  // A later read never changes the action the user was asked to approve.
+  assert.equal(approval.args.expected_hash, originalHash);
+  if (restore) {
+    decideApproval(approval.id, entry.run.id, true); await action;
+    assert.equal(readFileSync(file, 'utf8'), 'approved edit');
+  } else {
+    assert.throws(() => decideApproval(approval.id, entry.run.id, true), /changed|expired/i);
+    await rejection;
+    assert.equal(readFileSync(file, 'utf8'), 'external edit');
+  }
+  assert.equal(pendingApprovals(conv.id).length, 0);
+});
 
 test("Ask blocks writes until the exact action is approved once; args cannot be swapped", async () => {
   const { root, entry, conv, context } = setup();

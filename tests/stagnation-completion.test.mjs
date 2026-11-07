@@ -71,7 +71,12 @@ async function scenario(mode = 'complete') {
       args: mode === 'required-jev' ? { path: 'result.js', content: source } : { title: 'Implement version', prompt: 'Write result.js exporting VERSION v2. Return actual results.' } }] });
     if (step === 2 && mode !== 'missing-review') return reply(response, { calls: [{ name: 'delegate_tasks', args: { tasks: [{ bot_id: 'reviewer', title: 'Current source review', prompt: 'Read result.js and report concrete current-source findings and limitations. Do not execute behavior.' }] } }] });
     if (step === 3 && mode !== 'missing-owner-read') return reply(response, { calls: [{ name: 'read_file', args: { path: 'result.js' } }] });
-    if (step === 4 && mode !== 'missing-verification') return reply(response, { calls: [{ name: 'verify_task', args: {} }] });
+    if (step === 4 && mode !== 'missing-verification') return reply(response, { calls: [
+      ...(mode === 'in-progress-plan' ? [{ name: 'update_plan', args: { steps: [{ step: 'Reconcile progress report with final verification', status: 'in_progress' }] } }] : []),
+      { name: 'verify_task', args: {} },
+    ] });
+    if (mode === 'in-progress-plan' && body.tools?.length === 1 && body.tools[0].function.name === 'update_plan')
+      return reply(response, { calls: [{ name: 'update_plan', args: { steps: [{ step: 'Reconcile progress report with final verification', status: 'in_progress' }], notes: 'Actual artifact checks passed; the closing report remains unfinished.' } }] });
     return reply(response, { calls: Array.from({ length: 9 }, () => ({ name: 'list_files', args: {} })) });
   }); cleanup.push(() => provider.close());
   useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, 'agent'), AGENT_AUTO_LEARN: 'false',
@@ -106,11 +111,16 @@ test('stagnation closing response passes ordinary current owner, verification an
   assert.equal(readFileSync(join(s.temp.path, 'result.js'), 'utf8'), s.source);
 });
 
-for (const mode of ['failed', 'missing-verification', 'stale', 'missing-review', 'partial-review', 'missing-owner-read', 'required-jev', 'steering', 'remote-unknown', 'empty', 'partial', 'tool-response', 'terminal-change']) {
+for (const mode of ['failed', 'missing-verification', 'stale', 'missing-review', 'partial-review', 'missing-owner-read', 'required-jev', 'steering', 'remote-unknown', 'empty', 'partial', 'tool-response', 'terminal-change', 'in-progress-plan']) {
   test(`stagnation closing retains incomplete outcome: ${mode}`, { timeout: 30000 }, async () => {
     const s = await scenario(mode);
     assert.equal(s.run.status, 'needs_review', s.run.error);
     if (mode === 'failed') assert.equal(getAgentState(s.conversation.id).verification.passed, false);
+    if (mode === 'in-progress-plan') {
+      assert.equal(s.current, true, 'Successful current artifact checks cannot close a remaining obligation');
+      assert.equal(getAgentState(s.conversation.id).plan[0].status, 'in_progress');
+      assert.match(s.run.error, /1 unfinished step/);
+    }
     if (mode === 'steering') assert.ok(queuedMessages(s.conversation.id).some(item => item.content.includes('v3')));
     if (mode === 'remote-unknown') assert.ok(operationsForRun(s.run.id).some(operation => operation.state === 'remote_outcome_unknown'));
     if (mode === 'required-jev') assert.equal(s.reviewRequests, 1, 'Only the original consultant review ran; no closing answer review is dispatched');

@@ -32,7 +32,7 @@ export function recordedCommandOutcomes(rows: readonly MessageRow[], runId: stri
   const failures = commands.filter(item => item.state === "error" || item.exitCode !== 0 || item.error || item.timedOut || item.cancelled).slice(-2);
   const selected = commands.filter(item => item === commands.at(-1) || failures.includes(item));
   return { total: commands.length, omitted: commands.length - selected.length, observations: selected,
-    note: "Recorded command outcomes only, not an acceptance verdict. Output is excerpted where indicated. Results before later edits/commands need fresh checks; the parent must still review files and verify the fixed contract." };
+    note: "Recorded command outcomes only, not an acceptance verdict. Output is excerpted where indicated. Later edits/commands may change inputs; do not automatically rerun every prior command. Use verify_task for current acceptance after the assigned repairs; the parent must still review files and verify the fixed contract." };
 }
 
 /** Bounded recorded observations, not a worker's claim that the UI passed. */

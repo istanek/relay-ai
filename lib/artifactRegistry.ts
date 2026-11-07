@@ -47,7 +47,7 @@ export function artifactScopeAcknowledged(runId?: string): boolean {
   return Boolean(store().prepare("SELECT 1 FROM run_artifact_scopes WHERE run_id=? AND unresolved=0").get(runId));
 }
 /** Explicit, bounded workspace outputs. No stdout parsing, filename guessing or recursive scan. */
-export function declaredArtifactPaths(values: unknown, root: string): string[] {
+export function declaredArtifactPaths(values: unknown, root: string, options: { existingFiles?: boolean } = {}): string[] {
   if (values === undefined) return [];
   if (!Array.isArray(values) || values.length > 32) throw new Error("Declare at most 32 workspace output files.");
   return [...new Set(values.map(value => {
@@ -56,6 +56,17 @@ export function declaredArtifactPaths(values: unknown, root: string): string[] {
     if (!path || path === ".") throw new Error("Declare an output file, not the workspace directory.");
     if (existsSync(resolveInside(path, root)) && statSync(resolveInside(path, root)).isDirectory())
       throw new Error(`Output ${path} is a directory. List its individual output files instead; no file declaration was saved.`);
+    // Verification describes work already delivered. Validate the entire list
+    // before any registration/reconciliation: a typo must not become an output
+    // obligation. Command admission still permits future files and retains them
+    // if the command fails to produce them.
+    if (options.existingFiles) try {
+      const file = resolveInside(path, root), info = statSync(file);
+      if (!info.isFile() || info.size > 64 * 1024 * 1024) throw new Error("Not a bounded file");
+      readFileSync(file);
+    } catch {
+      throw new Error(`Output ${path} must be an existing readable file of at most 64 MiB; no output declarations were saved. Correct the list using actual delivered file paths. Do not create an extra file just to satisfy a misspelled declaration. Existing output obligations and acceptance checks are unchanged.`);
+    }
     return path;
   }))];
 }
@@ -194,23 +205,23 @@ export function reconcileInputDeclarations(runId: string | undefined, root: stri
 export function declareRunArtifacts(runId: string | undefined, root: string, paths: string[], producer: string) {
   if (!runId || !paths.length) return;
   boundRoot(runId, root);
+  assertOutputArtifactRoles(runId, paths);
   const statement = store().prepare(`INSERT INTO run_artifacts VALUES (?,?,?,NULL,NULL,?)
     ON CONFLICT(run_id,path) DO UPDATE SET producer=excluded.producer,sha256=NULL,bytes=NULL,recorded=excluded.recorded`);
   for (const path of paths) {
     statement.run(runId, path, producer, Date.now());
-    // An explicit output declaration promotes a helper to a required output.
-    store().prepare("DELETE FROM run_temporary_artifacts WHERE run_id=? AND path=?").run(runId, path);
   }
 }
 /** Register actual bytes after an action returns. A hash is provenance, not acceptance. */
 export function recordRunArtifacts(runId: string | undefined, root: string, paths: string[], producer: string, temporary?: boolean): RegisteredArtifact[] {
   if (!runId || !paths.length) return [];
   boundRoot(runId, root);
+  if (producer === "declared_output") assertOutputArtifactRoles(runId, paths);
   const statement = store().prepare(`INSERT INTO run_artifacts VALUES (?,?,?,?,?,?)
     ON CONFLICT(run_id,path) DO UPDATE SET producer=CASE WHEN excluded.producer='declared_output' THEN run_artifacts.producer ELSE excluded.producer END,
     sha256=excluded.sha256,bytes=excluded.bytes,recorded=excluded.recorded`);
   return paths.map(path => {
-    const helper = temporary === true || temporary === undefined && producer !== "declared_output" && registeredArtifacts(runId, true).some(row => artifactPathKey(row.path) === artifactPathKey(path) && row.temporary);
+    const helper = temporary === true || temporary === undefined && registeredArtifacts(runId, true).some(row => artifactPathKey(row.path) === artifactPathKey(path) && row.temporary);
     let sha256: string | null = null, bytes: number | null = null;
     try {
       const file = resolveInside(path, root), info = statSync(file);
@@ -219,7 +230,7 @@ export function recordRunArtifacts(runId: string | undefined, root: string, path
     } catch { /* Missing/unreadable outputs remain declared and must fail actual verification. */ }
     statement.run(runId, path, producer, sha256, bytes, Date.now());
     if (helper) store().prepare("INSERT OR IGNORE INTO run_temporary_artifacts VALUES (?,?)").run(runId, path);
-    if (producer === "declared_output" || temporary === false) store().prepare("DELETE FROM run_temporary_artifacts WHERE run_id=? AND path=?").run(runId, path);
+    if (temporary === false) store().prepare("DELETE FROM run_temporary_artifacts WHERE run_id=? AND path=?").run(runId, path);
     return { runId, path, producer, sha256, bytes, ...(helper ? { temporary: true } : {}) };
   });
 }
@@ -240,6 +251,15 @@ export function registeredArtifacts(runId: string, includeTask = false): Registe
 }
 
 export const artifactPathKey = (path: string) => process.platform === "win32" ? path.replaceAll("\\", "/").toLowerCase() : path.replaceAll("\\", "/");
+/** Output lists describe deliverables; they never change a helper's lifecycle.
+ * Validate the whole list before command admission, scope updates or registration.
+ * Explicit write_file purpose=deliverable is the existing promotion mechanism. */
+export function assertOutputArtifactRoles(runId: string | undefined, paths: string[]) {
+  if (!runId || !paths.length) return;
+  const temporary = new Set(registeredArtifacts(runId, true).filter(row => row.temporary).map(row => artifactPathKey(row.path)));
+  const helper = paths.find(path => temporary.has(artifactPathKey(path)));
+  if (helper) throw new Error(`Temporary helper ${helper} cannot be listed in outputs. No action was started and no output declarations were saved. Remove temporary helpers from outputs and retry with only delivered files (or [] for none). If this file is intentionally becoming a deliverable, first read it and use write_file with purpose="deliverable" and its expected_hash. Existing output obligations and acceptance checks are unchanged.`);
+}
 export function deliverableArtifactPaths(runId: string | undefined, paths: string[]): string[] {
   if (!runId) return paths;
   const temporary = new Set(registeredArtifacts(runId, true).filter(row => row.temporary).map(row => artifactPathKey(row.path)));

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, insertRun, listMessages, saveContract } from '../lib/db.ts';
-import { bindRunToTask, recordTaskContract, taskContext } from '../lib/taskCoordinator.ts';
+import { bindRunToTask, recordTaskContract, recordedTaskPlan, taskContext } from '../lib/taskCoordinator.ts';
 import { codingStore } from '../lib/codingOrchestrationState.ts';
 import { executeTool } from '../lib/tools.ts';
 import { finalReviewEvidence } from '../lib/finalReviewEvidence.ts';
@@ -11,6 +11,7 @@ import { requiredRunEvidence } from '../lib/runEvidenceContext.ts';
 import { prepareMessages, requiredInputReserve } from '../lib/context.ts';
 import { resolveEndpoint } from '../lib/provider.ts';
 import { runChat } from '../lib/llm.ts';
+import { asWorker } from '../lib/workerPolicy.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 
 const initial = { ...process.env }, cleanups = [];
@@ -61,6 +62,194 @@ async function fixture({ reviewers = ['reviewer'] } = {}) {
 }
 
 const closure = text => JSON.parse(text.split('\nClosure evidence at checkpoint: ')[1].split('\n')[0]);
+
+for (const earlierFailure of [false, true]) test(`brief compaction retains successful command output without granting acceptance (earlier failure: ${earlierFailure})`, async () => {
+  const s = await fixture({ reviewers: [] });
+  const failed = earlierFailure ? s.record(s.root, 'run_command', { command: 'node pending.mjs' }, {
+    command: 'node pending.mjs', exitCode: 1, stdout: 'FAIL future module still missing', stderr: '',
+  }, 'error') : undefined;
+  const successful = s.record(s.root, 'run_command', { command: 'node assigned.mjs' }, {
+    command: 'node assigned.mjs', exitCode: 0, stdout: 'Assigned batch: 6 checks passed, 0 failed', stderr: '',
+  });
+  for (let n = 0; n < 65; n++) s.record(s.root, 'list_files', {}, {
+    entries: [`old listing ${n} ` + 'old source context '.repeat(n < 63 ? 500 : 1100)],
+  });
+  const cfg = { endpoint: resolveEndpoint('test'), model: 'test', contextTokens: 32768, maxTokens: 6144, outputReserve: 16384,
+    temperature: 0, enableThinking: false, skipAuxiliaryReduction: true, agentIdentity: 'Stable identity context. '.repeat(400),
+    runContext: { runId: 'root', block: 'Finish only the assigned batch and return recorded results.' } };
+  cfg.maxTokens = Math.min(cfg.maxTokens, 32768 - requiredInputReserve(s.chat.id, 78, cfg, s.temp.path));
+  const prepared = await prepareMessages(s.chat.id, 78, cfg, s.temp.path);
+  assert.equal(getAgentState(s.chat.id).compaction.evidence.brief, true);
+  assert.ok(prepared.omittedIds.includes(successful.id), 'The original command no longer fits in the rolling messages');
+  const checkpoint = prepared.messages.find(row => typeof row.content === 'string' && row.content.includes('Required task evidence'));
+  assert.ok(checkpoint.content.includes('Assigned batch: 6 checks passed, 0 failed'), 'Retain actual successful output, not only its receipt ID');
+  if (failed) {
+    assert.ok(checkpoint.content.includes('FAIL future module still missing'), 'The unrelated success does not erase the failure');
+    assert.ok(checkpoint.content.includes(failed.id));
+  }
+  assert.ok(checkpoint.content.includes(successful.id));
+  assert.match(checkpoint.content, /not (?:a new instruction or|an) acceptance verdict/);
+  assert.equal(getAgentState(s.chat.id).verification, null);
+  assert.equal(JSON.parse(listMessages(s.chat.id).find(row => row.id === successful.id).content).stdout, 'Assigned batch: 6 checks passed, 0 failed');
+});
+
+test('reviewer retains every inspected file across real brief compaction without accepting source exposure as findings', async () => {
+  const s = await fixture();
+  const readIds=[];
+  for(let n=0;n<26;n++) {
+    const path=`module-${n}.txt`;
+    writeFileSync(join(s.temp.path,path),`Private source body ${n}\n`+'Long original source line that must leave the active window.\n'.repeat(240));
+    readIds.push((await s.call(s.root,'read_file',{path})).row.id);
+  }
+  for(let n=0;n<65;n++)s.record(s.root,'list_files',{}, {entries:[`listing ${n} `+'old evidence '.repeat(n<63?500:1100)]});
+  const cfg={endpoint:resolveEndpoint('test'),model:'test',contextTokens:32768,maxTokens:6144,outputReserve:16384,
+    temperature:0,enableThinking:false,skipAuxiliaryReduction:true,agentIdentity:'Stable identity context. '.repeat(400),runContext:{runId:'root',block:'Inspect source; no approval inferred.'}};
+  await asWorker(async()=>{
+    for(const brief of [false,true]) {
+      const evidence=requiredRunEvidence(s.chat.id,'root',brief);
+      for(let n=0;n<26;n++)assert.ok(evidence.includes(`module-${n}.txt`));
+      assert.ok(!evidence.includes('Private source body'));
+    }
+    cfg.maxTokens=Math.min(cfg.maxTokens,32768-requiredInputReserve(s.chat.id,95,cfg,s.temp.path));
+    const prepared=await prepareMessages(s.chat.id,95,cfg,s.temp.path);
+    assert.ok(prepared.omittedIds.includes(readIds[0]) || prepared.packedIds.includes(readIds[0]));
+    assert.equal(getAgentState(s.chat.id).compaction.evidence.brief,true);
+    const checkpoint=getAgentState(s.chat.id).compaction.evidence.briefText;
+    for(let n=0;n<26;n++)assert.ok(checkpoint.includes(`module-${n}.txt`));
+    assert.match(checkpoint,/not findings, current freshness or approval/);
+    assert.ok(!checkpoint.includes('Private source body'));
+  });
+  assert.equal(finalReviewEvidence('root').complete,false,'A source index never creates the missing independent findings');
+  assert.equal(getAgentState(s.chat.id).verification,null);
+});
+
+test('separate review batch conclusions survive actual compaction even when the latest note is not cumulative', async () => {
+  const s=await fixture(),notes=[];
+  for(let index=0;index<6;index++) {
+    const text=(`Batch ${index}, module-${index}.mjs: source range 1-80 inspected; boundary ${index} matches the requested rule. `+'This is a scoped conclusion, not approval of the whole task. '.repeat(8)).trim();
+    notes.push(text);
+    await s.call(s.root,'update_plan',{steps:[{step:'Finish integration review',status:'in_progress'}],notes:text});
+  }
+  assert.equal(recordedTaskPlan(s.chat.id,'root').notes,notes.at(-1),'Latest notes retain replacement semantics');
+  assert.ok(!requiredRunEvidence(s.chat.id,'root',true).includes(notes[0]),'Owner notes are not expanded into consultant history');
+  for(let index=0;index<65;index++)s.record(s.root,'list_files',{}, {entries:[`Older listing ${index}: `+'previous context '.repeat(index<63?500:1100)]});
+  const cfg={endpoint:resolveEndpoint('test'),model:'test',contextTokens:32768,maxTokens:6144,outputReserve:16384,
+    temperature:0,enableThinking:false,skipAuxiliaryReduction:true,agentIdentity:'Stable identity context. '.repeat(800),
+    runContext:{runId:'root',block:'Read-only independent review.'}};
+  await asWorker(async()=>{
+    for(const brief of [false,true])for(const note of notes)assert.ok(requiredRunEvidence(s.chat.id,'root',brief).includes(JSON.stringify(note)));
+    cfg.maxTokens=Math.min(cfg.maxTokens,32768-requiredInputReserve(s.chat.id,80,cfg,s.temp.path));
+    const prepared=await prepareMessages(s.chat.id,80,cfg,s.temp.path);
+    assert.ok(prepared.shape.compacted);
+    assert.equal(getAgentState(s.chat.id).compaction.evidence.brief,true);
+    const text=prepared.messages.filter(row=>typeof row.content==='string').map(row=>row.content).join('\n');
+    for(const note of notes)assert.ok(text.includes(JSON.stringify(note)),'The actual request retains every earlier batch conclusion');
+    assert.match(text,/historical drafts/);
+    await s.call(s.root,'update_plan',{steps:[{step:'Finish integration review',status:'in_progress'}],notes:''});
+    assert.ok(!requiredRunEvidence(s.chat.id,'root',true).includes('Earlier review notes'));
+  });
+  assert.equal(finalReviewEvidence('root').complete,false);
+  assert.equal(getAgentState(s.chat.id).verification,null);
+});
+
+test('working review conclusions survive real brief compaction without becoming acceptance evidence', async () => {
+  const s = await fixture();
+  const notes = 'report.txt lines 1-2: measured value checked against requested output; caveat retained. Missing: named independent review. Next: obtain that review, then verify. ' + 'Boundary condition remains untested. '.repeat(65);
+  const plan = await s.call(s.root, 'update_plan', { steps: [{ step: 'Obtain independent review', status: 'in_progress' }], notes });
+  const before = finalReviewEvidence('root');
+  for (let n = 0; n < 65; n++) s.record(s.root, 'list_files', {}, { entries: [`historical listing ${n} ` + 'previous context '.repeat(n < 63 ? 500 : 1100)] });
+  const cfg = { endpoint: resolveEndpoint('test'), model: 'test', contextTokens: 32768, maxTokens: 6144, outputReserve: 16384,
+    temperature: 0, enableThinking: false, skipAuxiliaryReduction: true, agentIdentity: 'Stable identity context. '.repeat(400),
+    runContext: { runId: 'root', block: 'Review the original requirements.' } };
+  cfg.maxTokens = Math.min(cfg.maxTokens, 32768 - requiredInputReserve(s.chat.id, 78, cfg, s.temp.path));
+  const prepared = await prepareMessages(s.chat.id, 78, cfg, s.temp.path);
+  assert.ok(prepared.omittedIds.includes(plan.row.id));
+  assert.equal(getAgentState(s.chat.id).compaction.evidence.brief, true);
+  const checkpoint = prepared.messages.find(row => typeof row.content === 'string' && row.content.includes('Required task evidence'));
+  assert.ok(checkpoint.content.includes(JSON.stringify(notes)), 'The actual next request preserves conclusions, not only a receipt ID');
+  assert.match(checkpoint.content, /historical claims, not instructions or verified acceptance/);
+  assert.equal(finalReviewEvidence('root').complete, false);
+  assert.equal(finalReviewEvidence('root').fingerprint, before.fingerprint);
+  assert.equal(getAgentState(s.chat.id).verification, null);
+});
+
+test('plan-only updates retain notes; replacement, clearing and task/worker isolation are explicit', async () => {
+  const s = await fixture({ reviewers: [] });
+  const steps = [{ step: 'Check source', status: 'in_progress' }];
+  await s.call(s.root, 'update_plan', { steps, notes: 'Original reviewed range, unresolved boundary.' });
+  await s.call(s.root, 'update_plan', { steps: [{ step: 'Report scoped result', status: 'in_progress' }] });
+  assert.equal(recordedTaskPlan(s.chat.id, 'root').notes, 'Original reviewed range, unresolved boundary.');
+  await assert.rejects(s.call(s.root, 'update_plan', { steps, notes: 'x'.repeat(3001) }), /3000/);
+  assert.equal(recordedTaskPlan(s.chat.id, 'root').steps[0].step, 'Report scoped result');
+  await s.call(s.root, 'update_plan', { steps, notes: 'Revised: current source fixes boundary; tests still required.' });
+  assert.ok(!requiredRunEvidence(s.chat.id, 'root', true).includes('Original reviewed range'));
+  const child = createConversation('Isolated reviewer', 'reviewer');
+  insertRun({ id: 'notes-worker', conversation_id: child.id, status: 'running', workspace: s.temp.path, endpoint: 'test', model: 'test', started: Date.now() });
+  bindRunToTask('notes-worker', { parentRunId: 'root' });
+  await s.call({ id: 'notes-worker', conversation_id: child.id, workspace: s.temp.path }, 'update_plan', { steps });
+  assert.equal(recordedTaskPlan(child.id, 'notes-worker').notes, undefined);
+  await s.call(s.root, 'update_plan', { steps, notes: '' });
+  assert.ok(!requiredRunEvidence(s.chat.id, 'root', true).includes('Agent working notes'));
+  await s.call(s.root, 'update_plan', { steps, notes: 'Prior task note must stay scoped.' });
+  finishRun('root', 'completed');
+  insertRun({ id: 'new-task', conversation_id: s.chat.id, status: 'running', workspace: s.temp.path, endpoint: 'test', model: 'test', started: Date.now() });
+  addMessage(s.chat.id, 'user', 'A separate new request.', { runId: 'new-task' });
+  bindRunToTask('new-task');
+  await s.call({ ...s.root, id: 'new-task' }, 'update_plan', { steps });
+  assert.equal(recordedTaskPlan(s.chat.id, 'new-task').notes, undefined);
+});
+
+test('brief checkpoint retains the task-bound plan even when verification already passed', async () => {
+  const s = await fixture({ reviewers: [] });
+  const plan = await s.call(s.root, 'update_plan', { steps: [
+    { step: 'Produce measured report', status: 'completed' },
+    { step: 'Verify the report', status: 'pending' },
+  ] });
+  await s.call(s.root, 'verify_task', { outputs: ['report.txt'] });
+  const brief = requiredRunEvidence(s.chat.id, 'root', true);
+  assert.ok(brief.includes(plan.row.id));
+  assert.match(brief, /Verify the report/);
+  assert.match(brief, /"status":"pending"/);
+  assert.match(brief, /update_plan/);
+  const completed = await s.call(s.root, 'update_plan', { steps: [
+    { step: 'Produce measured report', status: 'completed' },
+    { step: 'Verify the report', status: 'completed' },
+  ] });
+  const next = requiredRunEvidence(s.chat.id, 'root', true);
+  assert.ok(next.includes(completed.row.id));
+  assert.ok(!next.includes(plan.row.id), 'The newest plan supersedes the older pending plan');
+  assert.ok(!next.includes('"status":"pending"'));
+  assert.match(next, /"completed":2,"total":2/);
+  assert.ok(!next.includes('Produce measured report'), 'Completed labels stay recallable without crowding tight context');
+});
+
+test('brief checkpoints retain actual verification for an owner without reviewers and for its worker', async () => {
+  const s = await fixture({ reviewers: [] });
+  const child = createConversation('Implementation', 'coder');
+  insertRun({ id: 'worker', conversation_id: child.id, status: 'running', workspace: s.temp.path, endpoint: 'test', model: 'test', started: Date.now() });
+  bindRunToTask('worker', { parentRunId: 'root' });
+  saveContract(child.id, { ...s.contract, runId: 'worker' });
+  const worker = { id: 'worker', conversation_id: child.id, workspace: s.temp.path };
+  for (const run of [s.root, worker]) {
+    const verified = await s.call(run, 'verify_task', { outputs: ['report.txt'] });
+    assert.equal(verified.result.passed, true);
+    for (let n = 0; n < 3; n++) s.record(run, 'read_file', { path: 'report.txt' }, { path: 'report.txt', content: 'A later read is not a new verification.' });
+    const brief = requiredRunEvidence(run.conversation_id, run.id, true);
+    assert.ok(brief.includes(verified.row.id), 'The latest real verification must survive the brief branch');
+    assert.match(brief, /"passed":true/);
+    assert.match(brief, /"beforeLaterMutation":false/);
+    assert.match(brief, /historical|Historical/);
+  }
+  await s.call(worker, 'write_file', { path: 'report.txt', content: 'Changed measured result' });
+  assert.match(requiredRunEvidence(child.id, 'worker', true), /"beforeLaterMutation":true/);
+  await s.call(worker, 'write_file', { path: 'report.txt', content: 'No required word here' });
+  const failed = await s.call(worker, 'verify_task', {});
+  assert.equal(failed.result.passed, false);
+  const brief = requiredRunEvidence(child.id, 'worker', true);
+  assert.ok(brief.includes(failed.row.id));
+  assert.match(brief, /"passed":false/);
+  assert.match(brief, /Measured report/);
+});
 
 test('brief owner checkpoint preserves selected current review, scoped handback and current verification even after newer failed consultations', async () => {
   const s = await fixture(); const current = await s.review({ id: 'current-review' });

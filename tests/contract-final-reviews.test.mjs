@@ -88,6 +88,24 @@ test('invalid, unknown, self, unauthorized and out-of-workspace reviewer declara
   assert.equal(taskContext(context.runId).contractVersion,0);
 });
 
+test('review globs are rejected before freezing a contract or adding obligations; concrete future paths remain valid',async()=>{
+  const {context,conversation}=setup();
+  for(const path of ['src/*.mjs','src/**/index.mjs','src/module?.mjs']) {
+    await assert.rejects(executeTool('set_task_contract',{...contract(),finalReviews:[review('reviewer',[path])]},context),/exact files, not globs.*list_files/);
+    assert.equal(getAgentState(conversation.id).contract,null);
+    assert.equal(taskContext(context.runId).contractVersion,0);
+  }
+  const paths=['src/money.mjs','app/[slug]/page.tsx'];
+  await executeTool('set_task_contract',{...contract(),finalReviews:[review('reviewer',paths)]},context);
+  markTaskAction(context.runId);
+  const before=taskContext(context.runId).contractVersion,saved=getAgentState(conversation.id).contract;
+  await assert.rejects(executeTool('set_task_contract',{operation:'extend_verification',requirements:[],
+    finalReviews:[review('reviewer',['src/*.mjs'])]},context),/exact files, not globs/);
+  assert.deepEqual(getAgentState(conversation.id).contract,saved);
+  assert.equal(taskContext(context.runId).contractVersion,before);
+  assert.deepEqual(saved.finalReviews,[review('reviewer',paths)],'No glob expansion, weakening or existence requirement for planned files');
+});
+
 test('final reviewer declarations retain source-account grants and reject a reviewer without access',async()=>{
   const {context,conversation}=setup();
   const account={id:'google_fixture',subject:'fixture',email:'fixture@example.test',grantedScopes:GOOGLE_SERVICE_SCOPES.gmail,

@@ -2,7 +2,8 @@ import { addMessage, appendRuntimeNote, getAgentState, listAttachments, listMess
 import { responseLanguage } from "./responseLanguage";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens } from "./context";
 import { availableTools } from "./tools";
-import { codingInstruction } from "./codingOrchestrationState";
+import { toolExecutionPolicy } from "./toolExecutionPolicy";
+import { codingInstruction, codingIntakeInstruction } from "./codingOrchestrationState";
 import { log } from "./log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./provider";
 import { modelContext, reportedContextLimit } from "./modelContext";
@@ -38,8 +39,8 @@ import { isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverO
 import { InterruptedModelStreamError } from "./interruptedStream";
 import { encodeAnswerDetail, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
-import { dispatchToolCall } from "./runLoopDispatch";
-import { evaluateFinalAnswer, runResumeVerification, runInspectedCodingVerification } from "./runLoopCompletion";
+import { dispatchToolCall, type RecordedToolOutcome } from "./runLoopDispatch";
+import { checkpointCodingWorker, closeVerifiedWorkerBatch, codingClosureCheckpoint, evaluateFinalAnswer, runResumeVerification, runInspectedCodingVerification } from "./runLoopCompletion";
 import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
 import { newTurnTelemetry } from "./turnTelemetry";
 import { modelReasoningSnapshot, runReasoning } from "./modelReasoning";
@@ -111,6 +112,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     ...runReasoning(initialEndpoint, initialModel, modelReasoning) };
   const researchLimits = researchBudgetInstruction();
   const progress = new RunProgress();
+  const progressInstruction = () => {
+    const instruction = progress.instruction();
+    return instruction ? instruction + codingIntakeInstruction(options.runId) : "";
+  };
   // The head states the run's output ceiling; a smaller limit for one request is a note. A head that stated the request's
   // own limit was a few tokens shorter at small limits; limitOverhead lets that difference use the margin.
   const budgetedConfig = (): TurnConfig => ({ ...cfg,
@@ -260,7 +265,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const tellInNote = (requestIndex: number, steering: ReadonlySet<string>, pressure: number, omitted: ReadonlySet<string>, extra: number, cap: number) => {
     const told = visibleTold(statements, omitted);
     const config = preparedConfig(requestIndex, pressure);
-    const now: NoteState = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progress.instruction().trim(), repair: verdict.repairNote,
+    const now: NoteState = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progressInstruction().trim(), repair: verdict.repairNote,
       handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim() };
     let facts = runtimeNote(told, now);
     // Facts that would leave the response less than 128 tokens wait for a later round; the note tells only the limit.
@@ -436,7 +441,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     // A limit an earlier run's note or block stated may still be in the prompt, after the head: the block states the current one.
     const earlierLimit = rowsAtStart.some(row => row.runtime_note?.includes(LIMIT_NOTE_PREFIX))
       || [...runContextBlocks(conversationId)].some(([runId, block]) => runId !== options.runId && block.includes(LIMIT_NOTE_PREFIX));
-    baseline = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progress.instruction().trim(), handoffReference: blockParts.handoffReference,
+    baseline = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progressInstruction().trim(), handoffReference: blockParts.handoffReference,
       limit: earlierLimit ? Infinity : undefined };
     firstNote = baseline.correction;
     setBlock(null);
@@ -446,13 +451,15 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const limitClosing = (reason: string) => {
       verdict.finalReason = reason; verdict.closingCause = "limit"; verdict.closingStatus = "budget_exhausted";
     };
+    const recordedClosing = () => verdict.closingCause === "stagnation" || verdict.closingCause === "worker_handback";
     for (let round = 0; round <= maxRounds; round += 1) {
       options.signal?.throwIfAborted();
-      if (summaryTimeReached() && (!verdict.finalReason || verdict.closingCause === "stagnation")) limitClosing(SUMMARY_TIME_REASON);
+      checkpointCodingWorker(ctx, verdict, round);
+      if (summaryTimeReached() && (!verdict.finalReason || recordedClosing())) limitClosing(SUMMARY_TIME_REASON);
       const shared = taskRequestAllowance(options.runId);
-      if (shared && shared.usableRequests !== null && shared.usableRequests <= 1 && (!verdict.finalReason || verdict.closingCause === "stagnation")) limitClosing(shared.parentReserve
+      if (shared && shared.usableRequests !== null && shared.usableRequests <= 1 && (!verdict.finalReason || recordedClosing())) limitClosing(shared.parentReserve
         ? `The worker is reserving its last available request for a closing handback and leaving ${shared.parentReserve} shared requests for the main bot's review.` : SHARED_RESERVE_REASON);
-      if (round === maxRounds && (!verdict.finalReason || verdict.closingCause === "stagnation")) limitClosing(attemptLimitReason(maxRounds));
+      if (round === maxRounds && (!verdict.finalReason || recordedClosing())) limitClosing(attemptLimitReason(maxRounds));
       let final = Boolean(verdict.finalReason);
       if (final) prepareClosing(cfg, budget);
       // Messages typed while the agent worked arrive here: after the previous round's tool results (provider order
@@ -467,6 +474,16 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       }
       // One interruptible step per round ("Send now" in the chat): it covers the model request and the round's tools, never the closing round.
       const step = beginStep(options.runId, options.signal, !final);
+      let closureCheckpoint: string | undefined;
+      try {
+        closureCheckpoint = !final && !clarifyOnly && !steered.size && !verdict.stagnating
+          ? await codingClosureCheckpoint(ctx, speaker, step.signal) : undefined;
+      } catch (error) {
+        // Send now may arrive during the asynchronous freshness check, before
+        // any model request exists. Deliver it on the next normal iteration.
+        if (!step.interrupted() || options.signal?.aborted) throw error;
+        continue;
+      }
       const requestIndex = nextRequestIndex(conversationId);
       const prepareStarted = performance.now();
       let prepared: Awaited<ReturnType<typeof prepareMessages>>;
@@ -480,7 +497,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // preparation. Change this request to the closing answer before dispatch,
       // prepared again with auxiliary reduction disabled for the closing answer.
       const afterPreparation = taskRequestAllowance(options.runId);
-      if ((!final || verdict.closingCause === "stagnation") && (afterPreparation?.usableRequests ?? Infinity) <= 1) {
+      if ((!final || recordedClosing()) && (afterPreparation?.usableRequests ?? Infinity) <= 1) {
         limitClosing(afterPreparation?.parentReserve
           ? `The worker is reserving its last available request for a closing handback and leaving ${afterPreparation.parentReserve} shared requests for the main bot's review.` : SHARED_RESERVE_REASON);
         final = true; prepareClosing(cfg, budget);
@@ -490,6 +507,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // The recovery hint reaches the model through the recover_output result (or the run block after a Continue), and a
       // retracted answer's review flags through a note, so only the worker policy and the closing instruction are added here.
       appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount, verdict.closingCause === "stagnation") : undefined });
+      if (closureCheckpoint && !final) prepared.messages.push({ role: "system", content: closureCheckpoint });
       ledger.contextTokens = prepared.estimatedTokens;
       ledger.contextWindow = prepared.limit;
       const stored = addMessage(conversationId, "assistant", "", { runId: options.runId, state: "active", botSnapshot: JSON.stringify(botIdentity(speaker.bot)) });
@@ -500,7 +518,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (force || Date.now() - lastSaved >= 250) { updateMessage(stored.id, content, reasoning, "", "active"); lastSaved = Date.now(); }
       };
       const roundTools = final || (clarifyOnly && !clarificationChromeRead) ? undefined
-        : availableTools(speaker.bot, conversationId, cfg.supportsImages).filter(tool => !clarifyOnly || tool.function.name === "read_chrome_tab");
+        : availableTools(speaker.bot, conversationId, cfg.supportsImages).filter(tool => (!clarifyOnly || tool.function.name === "read_chrome_tab")
+          && (!closureCheckpoint || tool.function.name === "update_plan"));
       const callbacks = {
         signal: step.signal, useTools: !final && (!clarifyOnly || clarificationChromeRead), tools: roundTools,
         onToolArguments: codeProgressReporter(options.runId, root, stored.id, emit),
@@ -522,6 +541,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       };
       const requestTurn = () => {
         if (draft) draft.sent = true;
+        if (closureCheckpoint && !final) log("info", "run.guard", { runId: options.runId, guard: "verified-work-checkpoint", round });
         return final ? withTaskUsagePhase("closing_summary", () => streamTurn(prepared.messages, cfg, callbacks)) : streamTurn(prepared.messages, cfg, callbacks);
       };
       let turn: TurnResult, cutOffTool = false, cutOff: { name: string; argumentChars: number }[] = [];
@@ -546,6 +566,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           prepared = await prepareRound(requestIndex, round === 0, steered, pressure);
           prepareMs = performance.now() - retryStarted;
           appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount, verdict.closingCause === "stagnation") : undefined });
+          if (closureCheckpoint && !final) prepared.messages.push({ role: "system", content: closureCheckpoint });
           ledger.contextTokens = prepared.estimatedTokens; ledger.contextWindow = prepared.limit;
           callbacks.telemetry = newTurnTelemetry();
           turn = await requestTurn();
@@ -660,24 +681,24 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       }
 
       if (final) {
-        // Only a repetition guard may hand a complete summary to the ordinary
+        // Repetition and explicit worker handback may submit a complete summary to the ordinary
         // completion authority. A deadline/shared limit supersedes that cause,
         // including while the closing request (or its transport retry) ran.
-        const expireStagnation = () => {
-          if (verdict.closingCause !== "stagnation") return;
+        const expireRecordedClosing = () => {
+          if (!recordedClosing()) return;
           if (summaryTimeReached()) limitClosing(SUMMARY_TIME_REASON);
           else if ((taskRequestAllowance(options.runId)?.usableRequests ?? Infinity) <= 0) limitClosing(SHARED_RESERVE_REASON);
         };
-        expireStagnation();
+        expireRecordedClosing();
         verdict.status = verdict.closingStatus;
         const partial = turn.finishReason === "length";
-        if (verdict.closingCause === "stagnation" && !partial && content.trim() && !turn.toolCalls.length) {
+        if (recordedClosing() && !partial && content.trim() && !turn.toolCalls.length) {
           const candidate: LoopVerdict = { ...verdict, status: "completed" };
           const decision = await evaluateFinalAnswer({ ctx, speaker, guard, counters, verdict: candidate, ledger, identity },
             { round, storedId: stored.id, content, retractCandidate, markCorrected, markRevision, recordedOnly: true });
           options.signal?.throwIfAborted();
-          expireStagnation();
-          if (verdict.closingCause === "stagnation" && decision === "break") {
+          expireRecordedClosing();
+          if (recordedClosing() && decision === "break") {
             verdict.status = candidate.status;
             verdict.finalReason = candidate.status === "completed" ? "" : candidate.finalReason;
           } else verdict.status = verdict.closingStatus;
@@ -726,10 +747,16 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       const stepCtx = { ...ctx, signal: step.signal,
         sourcePageBytes: reads ? Math.max(0, Math.floor((sourceBytes - callBytes) / reads)) : undefined };
       const toolsStarted = performance.now();
+      let explicitVerification: RecordedToolOutcome | undefined;
       try {
         for (const call of turn.toolCalls) {
-          await dispatchToolCall(call, { ctx: stepCtx, speaker, verdict, ledger, requestIndex,
+          // A later effect in this same tool group makes the earlier check an
+          // intermediate result. Only a subsequent explicit verification can
+          // request handback, even when the failed receipt has no full manifest.
+          if (toolExecutionPolicy(call.function.name).invalidatesVerification) explicitVerification = undefined;
+          const outcome = await dispatchToolCall(call, { ctx: stepCtx, speaker, verdict, ledger, requestIndex,
             handoff: createHandoffCallback(handoffDeps, { messages: prepared.messages, toolCallCount: turn.toolCalls.length, storedId: stored.id }) });
+          if (call.function.name === "verify_task") explicitVerification = outcome;
         }
       } finally { addTime(ledger.speed, "toolsMs", toolsStarted); }
       // Once per run, the first time a contract is recorded: somebody who did not write the plan reads it.
@@ -739,9 +766,12 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       }
       // Finish every recorded call with a result, including calls skipped after Stop.
       options.signal?.throwIfAborted();
-      try { await runInspectedCodingVerification({ ctx, speaker, verdict, ledger }, stored.id, step.signal); }
+      try {
+        await runInspectedCodingVerification({ ctx, speaker, verdict, ledger }, stored.id, step.signal);
+        await closeVerifiedWorkerBatch({ ctx, speaker, verdict, ledger }, explicitVerification, step.signal);
+      }
       catch (error) { if (!step.signal?.aborted || options.signal?.aborted) throw error; }
-      if (progress.shouldStop()) {
+      if (!verdict.finalReason && progress.shouldStop()) {
         verdict.stagnating = true;
         verdict.closingCause = "stagnation";
         verdict.closingStatus = "needs_review";

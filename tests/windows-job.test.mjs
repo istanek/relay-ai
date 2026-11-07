@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { runWorkspaceCommand, startWorkspaceCommand } from "../lib/workspace.ts";
+import { readWorkspaceFile, runWorkspaceCommand, startWorkspaceCommand } from "../lib/workspace.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const windows = process.platform === "win32";
@@ -60,6 +60,34 @@ test("Windows job preserves real output and exit status", { skip: !windows, time
     assert.equal(result.exitCode, 7);
     assert.equal(result.terminationError, "");
     assert.equal(result.terminationProof?.empty, true);
+  } finally { dir.cleanup(); }
+});
+
+test("Windows shell diagnostics stay readable through redirection and Out-File", { skip: !windows, timeout: 30000 }, async () => {
+  const dir = tempWorkspace();
+  try {
+    const text = 'FAIL Příliš žluťoučký — 日本語';
+    const result = await runWorkspaceCommand([
+      `${quote(text)} > redirected.txt`,
+      `${quote(text)} | Out-File -LiteralPath explicit.txt`,
+      `'second line' >> redirected.txt`,
+      `[Console]::Write(${quote(text)})`,
+      'exit 7',
+    ].join('; '), 5000, dir.path);
+    assert.equal(result.exitCode, 7);
+    assert.equal(result.stdout, text, 'Captured Unicode diagnostics are not decoded with the OEM code page');
+    assert.equal(result.terminationProof?.empty, true);
+    assert.equal(readWorkspaceFile('redirected.txt', dir.path).content.replace(/^\uFEFF/, ''), `${text}\r\nsecond line\r\n`);
+    assert.equal(readWorkspaceFile('explicit.txt', dir.path).content.replace(/^\uFEFF/, ''), `${text}\r\n`);
+  } finally { dir.cleanup(); }
+});
+
+test("Windows shell honors explicitly selected file encoding", { skip: !windows, timeout: 30000 }, async () => {
+  const dir = tempWorkspace();
+  try {
+    const result = await runWorkspaceCommand("'explicit Unicode' | Out-File -LiteralPath unicode.txt -Encoding Unicode", 5000, dir.path);
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.deepEqual(readFileSync(join(dir.path, 'unicode.txt')), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('explicit Unicode\r\n', 'utf16le')]));
   } finally { dir.cleanup(); }
 });
 

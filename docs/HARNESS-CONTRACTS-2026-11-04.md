@@ -80,8 +80,11 @@ The purpose is stored with the producing run, survives ordinary edits, and is
 resolved across attempts and worker handbacks in the same workspace/task. Both
 registry and historical tool-message paths are filtered before choosing final
 artifacts. Required contract/reviewer targets are added afterwards and always
-remain required. Explicit output declarations promote a helper to a deliverable;
-a later worker cannot downgrade it. Changes and failed command evidence remain
+remain required. Output lists never silently promote a helper: command, MCP and
+verification declarations naming a saved temporary helper are rejected as a whole
+before execution or registry changes. Retry with only the actual deliverables.
+An intentional promotion uses `write_file` with `purpose: "deliverable"` and
+the current expected hash; a later worker cannot downgrade it. Changes and failed command evidence remain
 in the audit trail, while helpers are omitted from the delivered artifact list.
 
 There is no filename heuristic, shell-output parsing, general missing-file
@@ -236,3 +239,159 @@ processes; the user's running Relay/model were not stopped.
 To use v44, close the old Relay window, then run the public CMD. It uses existing
 settings and history. No installer, release, version bump or remote push was
 performed. Native ARM64/macOS execution remains untested here.
+
+## 6 November: working notes and exact review inputs
+
+`update_plan` stores optional cumulative `notes` (up to 3000 characters) in the
+existing task/conversation-scoped tool journal. Omission preserves them, an
+empty string clears them, and a new value replaces them. Full and brief
+compaction checkpoints retain them as attributed historical claims. Notes are
+not source-read evidence, passing checks, permission, or independent approval;
+updating notes alone does not reset the repeated-inspection guard.
+
+Final-review paths name concrete workspace files. `*` and `?` are rejected
+before a contract is saved or extended. The owner must enumerate files first;
+there is no implicit glob expansion, silent removal of obligations, or
+requirement that a planned output already exist. Literal route filenames such
+as `app/[slug]/page.tsx` remain supported. An unavailable declared file reports
+its actual error; no-gap corrections do not request another null source read.
+
+Executable acceptance contracts apply to artifact work. Pure research/review
+uses plans, durable notes and scoped findings rather than invented executable
+criteria. This guidance does not remove already-saved obligations or credit
+review notes as proof. See CODING-INTAKE-2026-11-06 for measured trials and the
+remaining end-to-end release gate.
+
+## 7 November: review context across compaction
+
+Consultation checkpoints derive a bounded source-exposure index from matched,
+successful `read_file` calls in the same run. The index retains up to 32 concrete
+paths, a full-exposure flag and the original message ID within 3500 characters,
+in both full and brief projections. It contains no source bodies. A newly read
+hash replaces older coverage; a partial read of unchanged bytes preserves a
+previous complete read. Failed, mismatched or other-run receipts give no credit.
+
+This is historical exposure, not a review verdict or a current filesystem scan.
+It must be combined with the worker's findings/notes; mutations still require
+fresh inspection. Missing final reviews remain missing, and neither this index
+nor rewriting notes resets the progress guard. The tool journal remains the
+single source; there is no additional mutable review state.
+
+Exact named inputs share at most half of the current input budget, subject to
+physical context admission and a useful reply. There is no additional fixed 8k
+cap: a later guide/example must not crowd out a named specification when all
+three fit that share. The allowance scales with the configured model window;
+it does not increase the window, request budget or repeated-inspection allowance.
+
+Consultation checkpoints also retain bounded earlier batch conclusions from the
+same run's successful `update_plan` journal. At most eight distinct earlier notes
+fit within 8000 characters, newest first, with explicit omissions. The current
+note is retained separately. Identical notes are deduplicated, a note already
+included in the latest note is not repeated, and explicit empty notes form a
+history-clearing boundary. Newer notes supersede conflicting older claims.
+
+This projection prevents batch-local notes from erasing previous conclusions
+during compaction, without changing note replacement semantics or introducing
+a second store. All notes remain historical drafts, never acceptance, fresh
+source evidence or instructions. Source changes can invalidate them. The same
+projection is included in full and brief checkpoints; owner and implementation
+roles do not receive this consultation-history expansion.
+
+`obs_recall` accepts an exact completed/failed tool receipt ID from the current
+conversation as an alias for its archived observation. Existing archives are
+reused; otherwise the same deterministic on-demand message archive is created.
+Recall returns the original historical bytes through normal UTF-8 paging, never
+re-executes the tool or reads the current filesystem. Pending/rejected/non-tool
+and other-conversation messages do not resolve. Dispatch registers the returned
+canonical archive for progress accounting: another alias for the same source
+cannot reset stagnation or create fresh evidence.
+
+Historical companions in a pinned input's parallel tool batch can yield when
+their archived projection actually saves bytes, including results below 2 KiB.
+The complete original call/result group stays valid; named input keeps its full
+bytes. On-demand message archives use a 128-byte recognition excerpt and exact
+recall address, consistently after reload. New observations still reach the
+model before optional packing. An archive already created by receipt recall
+must have its packed state committed too; creation time does not change context
+retention. This changes prompt projection, not source freshness, permissions,
+the model's configured window, stagnation allowance or acceptance criteria.
+
+An implementation worker's explicit `verify_task` is a handback boundary when
+it records a non-cancelled receipt. Success still requires fresh complete input
+evidence; delivering a failed receipt does not require a complete artifact
+manifest, because later batches may not have created their outputs yet.
+Debugging commands and
+repairs happen before that boundary. The next request is one non-action summary,
+then the existing recorded-evidence gates classify the batch. Failed checks,
+missing coverage and unfinished plan steps remain failed or unfinished; the
+parent receives them and owns the next repair, independent review and whole-task
+acceptance. A passing worker handback does not verify its parent.
+
+Refused checks, a subsequent effect within the same tool group and pending
+steering do not close the worker on an old receipt. Stop, time and shared-request
+limits retain precedence. External changes during the summary prevent completion.
+Automatic/resume verification and verification by owners/consultants do not gain
+this boundary. No new deadline, retry budget, acceptance relaxation or second
+progress store is introduced.
+
+Before verification, full and brief checkpoints preserve a bounded excerpt of
+the latest actual command output, including a success following an older failure.
+The old failure is not erased by an unrelated successful command. Receipts retain
+their exact recall ID, exit state, excerpt counts and later-effect flag. This is
+recorded evidence, not current-file freshness or an acceptance pass. A newer
+verification checkpoint supersedes redundant debugging-success output so small
+context windows retain room for a response. Original tool records stay intact;
+no commands are rerun by compaction, and final acceptance rules are unchanged.
+
+Compacted history/observation recall results point directly to their original
+query or handle and source page. They do not advertise an archive of a paginated
+recall response as the next retrieval target. New pages are still delivered
+intact before packing; original journal/archive bytes, source pagination and
+conversation access checks remain unchanged. The pointer itself is not evidence.
+
+Saving a contract with unlinked requirements explicitly returns those exact
+requirements and discoverable project-check names. Discovery only reads project
+metadata; it does not run a script, guess a requirement mapping or grant acceptance.
+Execution restrictions belong in constraints, while requirements declare requested
+outcomes and their checks. Existing frozen requirements and validation rules remain
+unchanged, including rejection of file presence as a behavioral check.
+
+A coding owner with current successful verification, complete recorded source
+exposure, settled operations and required teammate reviews receives one planning
+turn when its saved plan still has open steps. Only update_plan is offered for
+that turn, to reconcile stale working notes with the actual results. Real remaining
+work may stay open; the normal catalog returns on the following turn. The
+checkpoint is remembered only for that verification version during this run.
+It does not close any plan step, accept a finding or complete a task. Ordinary
+final gates still recheck freshness, coverage, unresolved operations and plans.
+Queued user work bypasses this checkpoint; Stop and Send now retain their existing
+semantics. Implementation and consultation workers do not enter this owner phase.
+
+Implementation workers also have a cooperative scheduling boundary after64normal
+turns. It is checked between completed tool groups,never by killing an active
+operation. One non-action handback returns actual changes,results and remaining
+work to the same running parent. Existing recorded-evidence gates classify it;
+no check or plan is marked complete. The parent must review and verify before
+deciding the next batch. The shared task allowance/deadline is neither lowered nor
+renewed,and unlimited whole-task settings remain unlimited. This is not a request
+for user Continue. Owners and read-only consultants are unaffected. Existing Stop,
+queued messages,failed-check handbacks and final budget/deadline reserves retain
+precedence. Journal edits cannot postpone this scheduling boundary indefinitely.
+
+A complete single-page obs_recall of an exact read_file archive from the same
+conversation shares the ordinary budgeted source working set. It supplies only
+the source range actually present in that archive. Historical recall cannot
+advance the current recorded revision; a later direct read/write/edit retires
+old archived bytes. Partial pages and mismatching archives receive no source
+retention priority. This is prompt selection, not freshness or verification, and
+does not change progress accounting, context size or the reply reserve.
+
+Every non-completed step in this task's recorded plan remains unfinished,
+including a single final in_progress step with no pending siblings. A reply does
+not implicitly finish that step. Normal completion gets the existing bounded
+opportunity to finish the work and explicitly update the plan; a recorded-only
+closing summary retains needs_review and the precise unfinished-step count.
+Passing artifact checks cannot erase a real remaining report or file obligation.
+The existing verified-work checkpoint states that receipt success is already
+known; actual remaining edits go through the owner's normal coding dispatch.
+No plan or output is automatically marked complete.

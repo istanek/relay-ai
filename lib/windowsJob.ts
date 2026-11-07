@@ -140,6 +140,15 @@ public static class SparkCommandJob {
 
 const powershell = () => join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 const encoded = (script: string) => ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")];
+// The tool protocol reads UTF-8. Windows PowerShell otherwise uses an OEM code
+// page for captured output and UTF-16 for > / Out-File, so a model's saved test
+// diagnostics become unreadable to read_file. Explicit -Encoding still wins.
+// Apply only to shell commands, not directly launched programs or the job host.
+const shellTextPrelude = String.raw`
+[Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)
+$OutputEncoding=[Console]::OutputEncoding
+$PSDefaultParameterValues['Out-File:Encoding']='utf8'
+`;
 // A clean app profile has no PowerShell module analysis cache. Load the host's
 // own cmdlets by absolute manifest path rather than discovering installed modules.
 const hostModules = String.raw`
@@ -238,7 +247,7 @@ $json=ConvertTo-Json -InputObject $result -Compress
   // The user command is encoded as data, never evaluated by the launcher itself.
   const parsed = watch.program ? crossSpawn._parse(watch.program.executable, watch.program.args, { cwd: root, env }) : undefined;
   const executable = parsed ? (parsed.options.windowsVerbatimArguments ? parsed.command : parsed.file || parsed.command) : powershell();
-  const arguments_ = parsed ? `${quoteProgramArg(executable)} ${parsed.options.windowsVerbatimArguments ? parsed.args.join(" ") : parsed.args.map(quoteProgramArg).join(" ")}` : `"${powershell()}" ${encoded(command).join(" ")}`;
+  const arguments_ = parsed ? `${quoteProgramArg(executable)} ${parsed.options.windowsVerbatimArguments ? parsed.args.join(" ") : parsed.args.map(quoteProgramArg).join(" ")}` : `"${powershell()}" ${encoded(shellTextPrelude + command).join(" ")}`;
   return new Promise(done => {
     const child = spawn(powershell(), encoded(hostModules + bootstrap), {
       cwd: root, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],

@@ -223,6 +223,7 @@ test('unreadable obligations and a same-name file in another workspace cannot pa
   assert.equal(finalReviewEvidence('root').complete, false);
   recordTaskContract('root', { ...s.contract, finalReviews: [{ botId: 'reviewer', paths: ['missing.txt'] }] });
   assert.equal(finalReviewEvidence('root').reviews[0].status, 'incomplete');
+  assert.match(finalReviewEvidence('root').reviews[0].reason, /missing\.txt/, 'The owner receives the exact missing path rather than an unspecified reread instruction');
 });
 
 test('a completed run that changed the product cannot also satisfy the independent read-only review', async () => {

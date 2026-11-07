@@ -34,7 +34,10 @@ export function parseArguments(raw: string): Record<string, unknown> {
 /** Feed the measured-progress tracker; a recalled archive of this conversation is registered so paging it is not mistaken for new evidence. */
 export function observeProgress(ctx: RunContext, name: string, args: Record<string, unknown>, result: unknown, state: string, id: string): void {
   if (name === "obs_recall" && typeof args.handle === "string") {
-    const archived = getObservation(args.handle);
+    // A tool receipt alias resolves to the same archive; it must not create a
+    // second progress identity or a fresh recovery allowance.
+    const canonical = result && typeof result === "object" ? (result as { handle?: unknown }).handle : undefined;
+    const archived = getObservation(typeof canonical === "string" ? canonical : args.handle);
     if (archived?.conversation_id === ctx.conversationId) ctx.progress.registerArchive(archived.handle, archived.tool, archived.content);
   }
   let historySource: { tool: string; value: unknown } | undefined;

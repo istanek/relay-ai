@@ -1,8 +1,9 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addMessage, closeDb, createConversation, db, finishRun, getRun } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, finishRun, getRun, saveMemory } from '../lib/db.ts';
+import { archiveIfLarge, withHandle } from '../lib/observations.ts';
 import { beginRun } from '../lib/runs.ts';
 import { executeTool } from '../lib/tools.ts';
 import { readWorkspaceFile } from '../lib/workspace.ts';
@@ -30,6 +31,106 @@ function run(root, title = 'Isolated writer') {
   return { entry, ctx: { runId: entry.run.id, conversationId: conversation.id, workspace: root, signal: entry.controller.signal } };
 }
 function finish(entry, state = 'completed') { finishRun(entry.run.id, state); entry.dispose(); }
+
+async function recordedRead(owner, path, archived = false) {
+  const outcome = await executeTool('read_file', { path }, owner.ctx);
+  const content = JSON.stringify(outcome.result);
+  const handle = archived ? archiveIfLarge(owner.ctx.conversationId, 'read_file', content, 1).handle : undefined;
+  const row = addMessage(owner.ctx.conversationId, 'tool', handle ? withHandle(content, handle) : content,
+    { name: 'read_file', runId: owner.ctx.runId, state: 'done' });
+  return { row, hash: outcome.result.sha256 };
+}
+
+for (const kind of ['write', 'text', 'lines']) test(`last_read resolves a real recorded version for ${kind} without changing caller arguments`, async () => {
+  const root = setup(), owner = run(root);
+  writeFileSync(join(root, 'file.txt'), 'original\nsecond');
+  await recordedRead(owner, 'file.txt');
+  // An unrelated later read must not become the version of file.txt.
+  writeFileSync(join(root, 'spec.txt'), 'instructions');
+  await recordedRead(owner, 'spec.txt');
+  const args = { path: './file.txt', expected_hash: 'last_read', ...(kind === 'write' ? { content: 'changed\nsecond' }
+    : kind === 'text' ? { old_text: 'original', new_text: 'changed' } : { start_line: 1, end_line: 1, new_text: 'changed' }) };
+  const before = structuredClone(args);
+  await executeTool(kind === 'write' ? 'write_file' : 'edit_file', args, owner.ctx);
+  assert.equal(readFileSync(join(root, 'file.txt'), 'utf8'), 'changed\nsecond');
+  assert.deepEqual(args, before);
+  await recordedRead(owner, 'file.txt');
+  await executeTool('write_file', { path: 'file.txt', content: 'latest', expected_hash: 'last_read' }, owner.ctx);
+  assert.equal(readFileSync(join(root, 'file.txt'), 'utf8'), 'latest');
+});
+
+test('last_read survives archived/omitted history and SQLite reopen', async () => {
+  const root = setup(), owner = run(root);
+  writeFileSync(join(root, 'file.txt'), 'original');
+  const { row } = await recordedRead(owner, 'file.txt', true);
+  saveMemory(owner.ctx.conversationId, 'Earlier source omitted', [row.id]);
+  closeDb();
+  await executeTool('write_file', { path: 'file.txt', content: 'updated', expected_hash: 'last_read' }, owner.ctx);
+  assert.equal(readFileSync(join(root, 'file.txt'), 'utf8'), 'updated');
+});
+
+for (const tool of ['write_file', 'edit_file']) test(`${tool} last_read refuses a stale disk version and releases the writer`, async () => {
+  const root = setup(), owner = run(root);
+  writeFileSync(join(root, 'file.txt'), 'original');
+  await recordedRead(owner, 'file.txt');
+  writeFileSync(join(root, 'file.txt'), 'external edit');
+  const args = tool === 'write_file' ? { content: 'replacement' } : { old_text: 'original', new_text: 'replacement' };
+  await assert.rejects(executeTool(tool, { ...args, path: 'file.txt', expected_hash: 'last_read' }, owner.ctx), /changed since it was read/);
+  assert.equal(readFileSync(join(root, 'file.txt'), 'utf8'), 'external edit');
+  assert.equal(workspaceBlockers(root).length, 0);
+});
+
+test('last_read never borrows another file, chat, run or workspace version', async () => {
+  const root = setup(), owner = run(root);
+  writeFileSync(join(root, 'file.txt'), 'original');
+  await recordedRead(owner, 'file.txt');
+  const args = { path: 'file.txt', content: 'replacement', expected_hash: 'last_read' };
+  await assert.rejects(executeTool('write_file', { ...args, path: 'new.txt' }, owner.ctx), /No successful read_file/);
+  assert.equal(existsSync(join(root, 'new.txt')), false);
+  const other = run(root);
+  await assert.rejects(executeTool('write_file', args, other.ctx), /No successful read_file/);
+  await assert.rejects(executeTool('write_file', args, { ...owner.ctx, conversationId: other.ctx.conversationId }), /this run/);
+  finish(owner.entry);
+  const next = beginRun(owner.ctx.conversationId, root, 'test', 'unused');
+  cleanup.push(() => { finishRun(next.run.id, 'stopped'); releaseWorkspaceWriter(next.run.id); next.dispose(); });
+  const nextCtx = { ...owner.ctx, runId: next.run.id, signal: next.controller.signal };
+  await assert.rejects(executeTool('write_file', args, nextCtx), /No successful read_file/);
+  const elsewhere = tempWorkspace(); cleanup.push(() => elsewhere.cleanup());
+  await assert.rejects(executeTool('write_file', args, { ...nextCtx, workspace: elsewhere.path }), /working folder/);
+  assert.equal(readFileSync(join(root, 'file.txt'), 'utf8'), 'original');
+  assert.equal(existsSync(join(elsewhere.path, 'file.txt')), false);
+  await executeTool('write_file', { ...args, path: 'new.txt', expected_hash: '' }, nextCtx);
+  assert.equal(readFileSync(join(root, 'new.txt'), 'utf8'), 'replacement');
+});
+
+test('last_read preserves HTML conflict versioning and does not repair an explicit wrong hash', async () => {
+  const root = setup(), owner = run(root);
+  writeFileSync(join(root, 'index.html'), '<p>original</p>');
+  await recordedRead(owner, 'index.html');
+  writeFileSync(join(root, 'index.html'), '<p>external</p>');
+  const outcome = await executeTool('write_file', { path: 'index.html', content: '<p>replacement</p>', expected_hash: 'last_read' }, owner.ctx);
+  assert.equal(outcome.result.versionCreated, true);
+  assert.equal(readFileSync(join(root, 'index.html'), 'utf8'), '<p>external</p>');
+  assert.equal(readFileSync(join(root, outcome.result.path), 'utf8'), '<p>replacement</p>');
+  writeFileSync(join(root, 'file.txt'), 'original');
+  await recordedRead(owner, 'file.txt');
+  await assert.rejects(executeTool('write_file', { path: 'file.txt', content: 'replacement', expected_hash: '0'.repeat(64) }, owner.ctx), /changed since it was read/);
+  assert.equal(readFileSync(join(root, 'file.txt'), 'utf8'), 'original');
+});
+
+for (const tool of ['write_file', 'edit_file']) test(`${tool} rejects a malformed hash without inventing an HTML conflict or retaining a writer`, async () => {
+  const root = setup(), owner = run(root), initial = '<p>Original</p>';
+  writeFileSync(join(root, 'index.html'), initial);
+  const expected = readWorkspaceFile('index.html', root).sha256;
+  const before = readdirSync(root).filter(path => path.endsWith('.html'));
+  const args = tool === 'write_file' ? { content: '<p>Changed</p>' } : { old_text: 'Original', new_text: 'Changed' };
+  await assert.rejects(executeTool(tool, { ...args, path: 'index.html', expected_hash: expected.slice(0, -1) }, owner.ctx), /Invalid expected_hash.*64-character.*63 characters/);
+  assert.equal(readFileSync(join(root, 'index.html'), 'utf8'), initial);
+  assert.deepEqual(readdirSync(root).filter(path => path.endsWith('.html')), before, 'No sibling version was created for invalid input');
+  assert.equal(workspaceBlockers(root).length, 0);
+  await executeTool(tool, { ...args, path: 'index.html', expected_hash: expected }, owner.ctx);
+  assert.equal(readFileSync(join(root, 'index.html'), 'utf8'), '<p>Changed</p>');
+});
 async function legacyRefusal(root, { running = false, ambiguous = false, errorText = NO_ACCEPTANCE_CHECKS } = {}) {
   const owner = run(root, 'Earlier verification');
   await assert.rejects(executeTool('verify_task', {}, owner.ctx), error => error instanceof ActionNotStarted && error.message === NO_ACCEPTANCE_CHECKS);

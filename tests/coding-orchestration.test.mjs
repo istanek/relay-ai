@@ -9,7 +9,7 @@ import { getBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
-import { asWorker, asCodingWorker } from "../lib/workerPolicy.ts";
+import { asWorker, asCodingWorker, CODING_WORKER_BATCH_TURNS } from "../lib/workerPolicy.ts";
 import { codingArtifactPaths, codingChildren, codingStore, codingTask, codingOrchestrationConfig, prepareCodingConfig, pinCodingConfig, saveCodingOrchestrationConfig } from "../lib/codingOrchestrationState.ts";
 import { declareRunArtifacts, recordRunArtifacts, registeredArtifacts } from "../lib/artifactRegistry.ts";
 import { dispatchCodingWorker, codingReviewGap, codingReviewState } from "../lib/codingOrchestration.ts";
@@ -22,7 +22,7 @@ import { codingReviewApplicability } from "../lib/reviewApplicability.ts";
 import { codingAssignment } from "../lib/codingAssignment.ts";
 import { recall } from "../lib/observations.ts";
 import { receiptReviewSummary, runNotice } from "../lib/reviewPresentation.ts";
-import { evaluateFinalAnswer, runInspectedCodingVerification } from "../lib/runLoopCompletion.ts";
+import { checkpointCodingWorker, codingClosureCheckpoint, evaluateFinalAnswer, runInspectedCodingVerification } from "../lib/runLoopCompletion.ts";
 import { queueMessage, removeQueuedMessage } from "../lib/steering.ts";
 import { registerRunResource } from "../lib/runResources.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
@@ -73,6 +73,228 @@ const task = { title: "Repair sort", prompt: "Fix sort.cjs numeric sort. Preserv
 const waitFor = async fn => { const until = Date.now() + 10000; while (!fn()) { if (Date.now() > until) throw new Error("Timed out waiting for fixture condition"); await new Promise(resolve => setTimeout(resolve, 10)); } return fn(); };
 const enableJev = provider => Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "isolated-fixture-key", TYPESAFE_BASE_URL: provider.url });
 const codingNA = { applicability: "not_applicable", reason: "coding_orchestration" };
+
+test('a worker that keeps editing its journal yields; the owner verifies failure and continues to a real repair without Continue', async () => {
+  let main = 0, worker = 0, p;
+  const s = await setup((body, response) => {
+    if (body.model === 'worker-model') {
+      const step = worker++;
+      if (step < CODING_WORKER_BATCH_TURNS) return reply(response, { calls: [{ name: 'write_file', args: {
+        path: 'journal.md', content: `Reviewed the same unresolved numeric-sort requirement again: ${step}.\n`,
+      } }] });
+      if (step === CODING_WORKER_BATCH_TURNS) {
+        assert.equal(body.tools, undefined, 'The scheduling handback starts after the previous tool completed');
+        assert.match(JSON.stringify(body.messages), /Worker checkpoint:/);
+        assert.equal(readFileSync(join(s.root, 'journal.md'), 'utf8'), `Reviewed the same unresolved numeric-sort requirement again: ${step - 1}.\n`);
+        return reply(response, { content: 'Only the journal was updated. Numeric sorting remains broken; the parent should assign that repair.' });
+      }
+      if (step === CODING_WORKER_BATCH_TURNS + 1) return reply(response, { calls: [
+        { name: 'write_file', args: { path: 'sort.cjs', content: source } },
+        { name: 'verify_task', args: {} },
+      ] });
+      return reply(response, { content: 'Numeric sort repaired; the original check passed.' });
+    }
+    const step = main++;
+    assert.ok(step < 5, 'The same parent finishes without a manual continuation');
+    if (step === 1) {
+      const first = codingChildren(p.entry.run.id)[0];
+      assert.equal(first.status, 'needs_review');
+      assert.match(first.error, /Worker checkpoint:/);
+      assert.equal(getRun(p.entry.run.id).status, 'running');
+      assert.equal(listMessages(first.conversation_id).filter(row => row.name === 'verify_task').length, 0, 'No invented verification');
+    }
+    if (step === 2) assert.equal(getAgentState(p.conv.id).verification.passed, false, 'The original failure survives the handback');
+    reply(response, [
+      { calls: [{ name: 'dispatch_coding_worker', args: task }] },
+      { calls: [{ name: 'read_file', args: { path: 'sort.cjs' } }, { name: 'read_file', args: { path: 'journal.md' } }] },
+      { calls: [{ name: 'dispatch_coding_worker', args: task }] },
+      { calls: [{ name: 'read_file', args: { path: 'sort.cjs' } }] },
+      { content: 'I reviewed the actual repaired source and the original numeric-sort check now passes.' },
+    ][step]);
+  });
+  Object.assign(process.env, { SPARK_TASK_MAX_ROUNDS: '200', LLM_MAX_ROUNDS: '160' });
+  p = parent(s);
+  const originalContract = JSON.stringify(getAgentState(p.conv.id).contract);
+  const result = await executeRun(p.entry);
+  assert.equal(result.run.status, 'completed', result.run.error);
+  assert.equal(worker, CODING_WORKER_BATCH_TURNS + 3);
+  assert.equal(main, 5);
+  assert.equal(codingChildren(p.entry.run.id).length, 2);
+  assert.equal(taskContext(p.entry.run.id).roundLimit, 200, 'Scheduling does not lower or renew the shared task allowance');
+  assert.equal(JSON.stringify(getAgentState(p.conv.id).contract), originalContract);
+  assert.deepEqual(listMessages(p.conv.id).filter(row => row.name === 'verify_task').map(row => row.state), ['error', 'done']);
+  assert.equal(readFileSync(join(s.root, 'check.cjs'), 'utf8'), "require('node:assert/strict').deepEqual(require('./sort.cjs')([10,2,1]),[1,2,10]);\n");
+});
+
+test('worker scheduling leaves owners, reviewers, queued steering, Stop and existing closing reasons alone', async () => {
+  const s = await setup(), p = parent(s);
+  const ctx = { runId: p.entry.run.id, signal: p.entry.controller.signal };
+  const fresh = () => ({ finalReason: '', status: 'completed', closingStatus: 'budget_exhausted', stagnating: false });
+  const owner = fresh(); checkpointCodingWorker(ctx, owner, 1000); assert.equal(owner.finalReason, '');
+  const reviewer = fresh(); asWorker(() => checkpointCodingWorker(ctx, reviewer, 1000)); assert.equal(reviewer.finalReason, '');
+  const early = fresh(); asCodingWorker(() => checkpointCodingWorker(ctx, early, CODING_WORKER_BATCH_TURNS - 1)); assert.equal(early.finalReason, '');
+  const queued = queueMessage(p.conv.id, p.entry.run.id, 'New instruction to deliver first.');
+  const steering = fresh(); asCodingWorker(() => checkpointCodingWorker(ctx, steering, 1000)); assert.equal(steering.finalReason, '');
+  removeQueuedMessage(p.conv.id, queued.id);
+  const closing = { ...fresh(), finalReason: 'Existing failed-check handback' };
+  asCodingWorker(() => checkpointCodingWorker(ctx, closing, 1000)); assert.equal(closing.finalReason, 'Existing failed-check handback');
+  const before = getAgentState(p.conv.id), handback = fresh();
+  asCodingWorker(() => checkpointCodingWorker(ctx, handback, CODING_WORKER_BATCH_TURNS));
+  assert.equal(handback.closingCause, 'worker_handback'); assert.equal(handback.closingStatus, 'needs_review');
+  assert.deepEqual(getAgentState(p.conv.id), before, 'No plan, contract or check is marked complete');
+  p.entry.controller.abort(new Error('Stop'));
+  const stopped = fresh(); asCodingWorker(() => checkpointCodingWorker(ctx, stopped, 1000)); assert.equal(stopped.finalReason, '');
+});
+
+test('verified owner reconciles stale notes once, without completing the plan or hiding real remaining work', async () => {
+  let main = 0, worker = 0, p;
+  const s = await setup((body, response) => {
+    if (body.model === 'worker-model') return reply(response, worker++ === 0
+      ? { calls: [{ name: 'write_file', args: { path: 'sort.cjs', content: source } }] }
+      : { content: 'Numeric sorting implemented and tested.' });
+    const step = main++;
+    assert.ok(step < 6);
+    const tools = body.tools?.map(tool => tool.function.name) ?? [];
+    if (step === 2) {
+      assert.deepEqual(tools, ['update_plan']);
+      assert.match(JSON.stringify(body.messages), /RECONCILE VERIFIED WORK/);
+      assert.equal(getAgentState(p.conv.id).verification.passed, true);
+      assert.equal(getAgentState(p.conv.id).plan.at(-1).status, 'pending', 'No automatic plan completion');
+    }
+    if (step === 3) {
+      assert.ok(tools.includes('read_file'), 'Normal tools return when the owner retained an actual remaining obligation');
+      assert.equal(getRun(p.entry.run.id).status, 'running');
+    }
+    if (step > 2) assert.doesNotMatch(JSON.stringify(body.messages), /RECONCILE VERIFIED WORK/, 'The same verification cannot repeatedly force checkpoint turns');
+    reply(response, [
+      { calls: [{ name: 'update_plan', args: { steps: [{ step: 'Implement and review', status: 'in_progress' }, { step: 'Explain input preservation', status: 'pending' }], notes: 'Old diagnosis: numeric sorting fails.' } }, { name: 'dispatch_coding_worker', args: task }] },
+      { calls: [{ name: 'read_file', args: { path: 'sort.cjs' } }] },
+      { calls: [{ name: 'update_plan', args: { steps: [{ step: 'Implement and review', status: 'completed' }, { step: 'Explain input preservation', status: 'in_progress' }], notes: 'Latest verification passed. Still explain why the array spread preserves the input.' } }] },
+      { calls: [{ name: 'read_file', args: { path: 'sort.cjs' } }] },
+      { calls: [{ name: 'update_plan', args: { steps: [{ step: 'Implement and review', status: 'completed' }, { step: 'Explain input preservation', status: 'completed' }], notes: 'Array spread copies input before sorting; current recorded tests pass.' } }] },
+      { content: 'Numeric sort is fixed and verified. It copies the array before sorting, preserving the input.' },
+    ][step]);
+  });
+  p = parent(s);
+  const result = await executeRun(p.entry);
+  assert.equal(result.run.status, 'completed', result.run.error);
+  assert.deepEqual([main, worker], [6, 2]);
+  assert.equal(listMessages(p.conv.id).filter(row => row.name === 'verify_task').length, 1, 'No re-execution of unchanged checks');
+});
+
+test('reconciliation requires current owner verification and complete source; queued work and worker roles stay unaffected', async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  const ctx = { conversationId: p.conv.id, runId: p.entry.run.id, root: s.root, signal: p.entry.controller.signal };
+  const speaker = { bot: s.main };
+  const steps = [{ step: 'Review actual output and deliver', status: 'pending' }];
+  const planned = await executeTool('update_plan', { steps, notes: 'Unverified initial diagnosis.' }, p.context);
+  addMessage(p.conv.id, 'tool', JSON.stringify(planned.result), { name: 'update_plan', runId: p.entry.run.id, state: 'done' });
+  assert.equal(await codingClosureCheckpoint(ctx, speaker), undefined, 'No worker or verification yet');
+  await dispatchCodingWorker(task, p.context);
+  assert.equal(await codingClosureCheckpoint(ctx, speaker), undefined, 'Worker results alone do not qualify');
+  addMessage(p.conv.id, 'tool', JSON.stringify(readWorkspaceFile('sort.cjs', s.root)), { name: 'read_file', runId: p.entry.run.id, state: 'done' });
+  await executeTool('verify_task', {}, p.context);
+  const before = getAgentState(p.conv.id);
+  writeFileSync(join(s.root, 'sort.cjs'), source + '// changed since verification\n');
+  assert.equal(await codingClosureCheckpoint(ctx, speaker), undefined, 'Changed bytes require fresh review and checks');
+  writeFileSync(join(s.root, 'sort.cjs'), source);
+  const queued = queueMessage(p.conv.id, p.entry.run.id, 'Also change descending order.');
+  assert.equal(await codingClosureCheckpoint(ctx, speaker), undefined, 'Queued user work is not closed by old checks');
+  removeQueuedMessage(p.conv.id, queued.id);
+  assert.equal(await asCodingWorker(() => codingClosureCheckpoint(ctx, speaker)), undefined);
+  assert.match(await codingClosureCheckpoint(ctx, speaker), /RECONCILE VERIFIED WORK/);
+  assert.equal(await codingClosureCheckpoint(ctx, speaker), undefined, 'Same evidence gets one planning turn');
+  assert.deepEqual(getAgentState(p.conv.id).plan, before.plan);
+  assert.deepEqual(getAgentState(p.conv.id).verification, before.verification);
+  assert.equal(getRun(p.entry.run.id).status, 'running');
+});
+
+test('intake checkpoints identify contract then dispatch, without premature owner source review', async () => {
+  const s = await setup(), p = parent(s, { checks: false });
+  for (const brief of [false, true]) {
+    const checkpoint = requiredRunEvidence(p.conv.id, p.entry.run.id, brief);
+    assert.match(checkpoint, /Next action: set_task_contract/);
+    assert.doesNotMatch(checkpoint, /Finish missing current source reads/);
+  }
+  recordTaskContract(p.entry.run.id, contract(p.entry.run.id));
+  for (const brief of [false, true]) assert.match(requiredRunEvidence(p.conv.id, p.entry.run.id, brief), /Next action: dispatch_coding_worker/);
+  const plain = parent(s, { pin: false, checks: false });
+  assert.doesNotMatch(requiredRunEvidence(plain.conv.id, plain.entry.run.id, true), /Coding intake/);
+});
+
+for (const hasProject of [true, false]) test(`a rejected coding behavior contract exposes real project check names without executing or weakening checks (project ${hasProject})`, async () => {
+  const s = await setup(), p = parent(s, { checks: false });
+  if (!hasProject) writeFileSync(join(s.root, 'package.json'), '{}');
+  writeFileSync(join(s.root, 'check.cjs'), "require('node:fs').writeFileSync('check-ran.txt','ran');\n" + readFileSync(join(s.root, 'check.cjs'), 'utf8'));
+  const requirement = { requirement: 'Numeric ascending order', kind: 'behavior',
+    checks: [{ kind: 'file_exists', target: 'sort.cjs', description: 'Sorting output exists' }] };
+  const input = { objective: 'Repair numeric sorting', requirements: [requirement], finalReviews: [] };
+  await assert.rejects(executeTool('set_task_contract', input, p.context), error => {
+    assert.match(error.message, /lacks a matching check/);
+    assert.ok(error.message.includes(`Available projectChecks: ${JSON.stringify(hasProject ? ['Existing project test: .'] : [])}`));
+    assert.match(error.message, /Keep.*behavior/);
+    return true;
+  });
+  assert.equal(getAgentState(p.conv.id).contract, null, 'Rejected criteria are not silently rewritten or saved');
+  assert.equal(existsSync(join(s.root, 'check-ran.txt')), false, 'Discovery never executes project scripts');
+  if (!hasProject) {
+    await assert.rejects(executeTool('set_task_contract', { ...input, requirements: [{ ...requirement, projectChecks: ['Existing project test: .'] }] }, p.context), /unknown or unavailable project checks/);
+    assert.equal(getAgentState(p.conv.id).contract, null, 'Absent project checks are never invented');
+    return;
+  }
+  await executeTool('set_task_contract', { ...input, requirements: [{ ...requirement, projectChecks: ['Existing project test: .'] }] }, p.context);
+  assert.equal(getAgentState(p.conv.id).contract.coverage[0].kind, 'behavior');
+  assert.equal(getAgentState(p.conv.id).verification, null, 'Mapping a real check is not evidence of success');
+  assert.equal(existsSync(join(s.root, 'check-ran.txt')), false);
+});
+
+test('saving an incomplete coding contract exposes missing mappings and real available project checks without granting acceptance', async () => {
+  const s = await setup(), p = parent(s, { checks: false });
+  writeFileSync(join(s.root, 'check.cjs'), "require('node:fs').writeFileSync('check-ran.txt','ran');\n" + readFileSync(join(s.root, 'check.cjs'), 'utf8'));
+  const input = { objective:'Repair sorting', finalReviews:[], requirements:[
+    { requirement:'Result module exists',kind:'artifact',checks:[{kind:'file_exists',target:'sort.cjs',description:'Result module'}] },
+    { requirement:'Numeric ascending order',kind:'behavior',checks:[] },
+  ] };
+  const saved=(await executeTool('set_task_contract',input,p.context)).result;
+  assert.equal(saved.saved,true);
+  assert.deepEqual(saved.unlinkedRequirements,[{requirement:'Numeric ascending order',kind:'behavior'}]);
+  assert.deepEqual(saved.availableProjectChecks,['Existing project test: .']);
+  assert.match(saved.note,/incomplete/i);
+  assert.equal(getAgentState(p.conv.id).verification,null);
+  assert.equal(existsSync(join(s.root,'check-ran.txt')),false);
+  assert.deepEqual(getAgentState(p.conv.id).contract.coverage[1].checkIndexes,[],'No guessed mapping');
+  const extension={operation:'extend_verification',objective:input.objective,finalReviews:[],requirements:[
+    {...input.requirements[1],projectChecks:[saved.availableProjectChecks[0]]},
+  ]};
+  const complete=(await executeTool('set_task_contract',extension,p.context)).result;
+  assert.equal(complete.unlinkedRequirements,undefined);
+  assert.equal(getAgentState(p.conv.id).verification,null,'Registration still needs actual checks');
+  assert.equal(existsSync(join(s.root,'check-ran.txt')),false);
+});
+
+test('the bounded no-progress correction leads an intake owner to contract and real worker handback', async () => {
+  let main = 0, p;
+  const worker = goodWorker();
+  const s = await setup((body, response) => {
+    if (body.model === 'worker-model') return worker(body, response);
+    main++;
+    if (main === 1) return reply(response, { calls: Array.from({ length: 8 }, () => ({ name: 'read_file', args: { path: 'sort.cjs' } })) });
+    if (main === 2) {
+      assert.ok(body.messages.some(m => typeof m.content === 'string' && m.content.includes('Next action: set_task_contract')));
+      return reply(response, { calls: [{ name: 'set_task_contract', args: contract(undefined) }] });
+    }
+    if (main === 3) return reply(response, { calls: [{ name: 'dispatch_coding_worker', args: task }] });
+    if (main === 4) return reply(response, { calls: [{ name: 'read_file', args: { path: 'sort.cjs' } }] });
+    return reply(response, { content: 'The source is repaired and the original numeric test passed.' });
+  });
+  p = parent(s, { checks: false });
+  const result = await executeRun(p.entry);
+  assert.equal(result.run.status, 'completed', result.run.error);
+  assert.equal(codingChildren(p.entry.run.id).length, 1);
+  assert.equal(readFileSync(join(s.root, 'sort.cjs'), 'utf8'), source);
+  assert.equal(getAgentState(p.conv.id).verification.passed, true);
+  assert.doesNotMatch(requiredRunEvidence(p.conv.id, p.entry.run.id, true), /Coding intake/);
+});
 
 test("the owner verifies inspected work before a final answer, once for unchanged bytes", async () => {
   let main = 0;
@@ -592,7 +814,7 @@ test("a stopped owner cannot rewrite legacy output declarations", async () => {
   assert.deepEqual(registeredArtifacts(p.entry.run.id, true), before);
 });
 
-test("image artifact review uses fresh parent pixels and current hashes while source review remains strict", async () => {
+test("image artifact review requires parent pixels of the current version while source review remains strict", async () => {
   let workerRound = 0;
   const s = await setup((_body, response) => reply(response, ++workerRound === 1
     ? { calls: [{ name: "write_file", args: { path: "sort.cjs", content: source } }] }
@@ -609,7 +831,8 @@ test("image artifact review uses fresh parent pixels and current hashes while so
     if (pixels) for (const image of outcome.images) addAttachment(row.id, image);
     return { row, outcome };
   };
-  await saveView(); // Seeing parent-created art before dispatch is not the post-worker review.
+  await saveView();
+  await paint("#456789"); // Earlier parent pixels do not review this new version; worker pixels cannot replace them.
   await new Promise(resolve => setTimeout(resolve, 5));
   await dispatchCodingWorker(task, p.context);
   const child = codingChildren(p.entry.run.id)[0];
@@ -915,6 +1138,86 @@ test("partial implementation hands failed future criteria back without scope exp
   assert.equal(readFileSync(join(s.root, "sort.cjs"), "utf8"), completeSource);
 });
 
+test("missing future outputs permit partial verification and the next batch, but never owner completion", async () => {
+  let main = 0, worker = 0, p;
+  const readme = "Numeric sort usage and original test instructions.\n";
+  const s = await setup((body, response) => {
+    if (body.model === "worker-model") {
+      const step = worker++;
+      assert.ok(step < 4, "Two bounded workers hand back without inventing later-batch work");
+      return reply(response, step % 2 === 0
+        ? { calls: [{ name: "write_file", args: step === 0 ? { path: "sort.cjs", content: source } : { path: "docs/README.md", content: readme } }] }
+        : { content: step === 1 ? "Numeric sort implemented; documentation remains for the next batch." : "Documentation written; handing back for owner review." });
+    }
+    const step = main++;
+    assert.ok(step < 7, "The owner finishes after the missing output is implemented and reviewed");
+    if (step === 1) {
+      const state = codingReviewState(p.entry.run.id);
+      assert.equal(state.phase, "read", "Missing future README does not hide unread existing code");
+      assert.match(state.reason, /sort\.cjs/);
+    }
+    if (step === 2) assert.match(listMessages(p.conv.id).filter(row => row.name === "verify_task").at(-1).content, /Coding review incomplete/);
+    if (step === 3) {
+      assert.equal(codingReviewState(p.entry.run.id).phase, "implementation");
+      assert.equal(codingReviewState(p.entry.run.id, true).phase, "implementation", "Missing outputs still prevent completion");
+      const verification = getAgentState(p.conv.id).verification;
+      assert.equal(verification.passed, false, "Partial check results remain failed");
+      assert.ok(verification.results.some(row => row.check.target === "docs/README.md" && !row.passed));
+      assert.ok(verification.results.some(row => row.check.kind === "command" && row.passed), "The original project test really ran");
+      for (const brief of [false, true]) {
+        const checkpoint = requiredRunEvidence(p.conv.id, p.entry.run.id, brief);
+        assert.match(checkpoint, /"phase":"implementation"/);
+        assert.match(checkpoint, /dispatch_coding_worker/);
+        assert.doesNotMatch(checkpoint, /Finish missing current source reads|No coding worker has run/);
+      }
+    }
+    if (step === 4) {
+      assert.equal(getRun(p.entry.run.id).status, "running", "Premature completion was refused");
+      assert.match(JSON.stringify(body.messages), /CODING IMPLEMENTATION INCOMPLETE/);
+    }
+    if (step === 5) {
+      const gap = codingReviewState(p.entry.run.id);
+      assert.equal(gap.phase, "read");
+      assert.match(gap.reason, /README\.md/);
+      assert.doesNotMatch(gap.reason, /sort\.cjs/, "Unchanged reviewed source stays reviewed");
+    }
+    reply(response, [
+      { calls: [{ name: "dispatch_coding_worker", args: { title: "Numeric sort", prompt: "Implement sort.cjs only. Documentation is a later batch." } }] },
+      { calls: [{ name: "verify_task", args: {} }] },
+      { calls: [{ name: "read_file", args: { path: "sort.cjs" } }] },
+      { content: "The whole task is complete." },
+      { calls: [{ name: "dispatch_coding_worker", args: { title: "Documentation", prompt: "Create docs/README.md with usage and test instructions. Preserve existing implementation." } }] },
+      { calls: [{ name: "read_file", args: { path: "docs/README.md" } }] },
+      { content: "Implementation and documentation are delivered, inspected and verified against all original checks." },
+    ][step]);
+  });
+  p = parent(s, { checks: false });
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [...contract(p.entry.run.id).checks,
+    { kind: "file_exists", target: "docs/README.md", description: "Deliver usage and test instructions" }] });
+  const originalContract = getAgentState(p.conv.id).contract;
+  const result = await executeRun(p.entry);
+  assert.equal(result.run.status, "completed", result.run.error);
+  assert.deepEqual([main, worker], [7, 4]);
+  assert.deepEqual(codingChildren(p.entry.run.id).map(child => child.status), ["needs_review", "completed"]);
+  assert.deepEqual(getAgentState(p.conv.id).contract, originalContract);
+  assert.equal(getAgentState(p.conv.id).verification.passed, true);
+  assert.equal(codingReviewGap(p.entry.run.id, true), null);
+  assert.equal(readFileSync(join(s.root, "docs/README.md"), "utf8"), readme);
+  assert.deepEqual(listMessages(p.conv.id).filter(row => row.name === "verify_task").map(row => row.state), ["error", "error", "done"]);
+});
+
+test("an invalid existing output remains blocked rather than being assigned as missing work", async () => {
+  const s = await setup(goodWorker()), p = parent(s);
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [...contract(p.entry.run.id).checks,
+    { kind: "file_exists", target: "README.md", description: "Required document" }] });
+  await dispatchCodingWorker(task, p.context);
+  addMessage(p.conv.id, "tool", JSON.stringify(readWorkspaceFile("sort.cjs", s.root)), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  assert.equal(codingReviewState(p.entry.run.id).phase, "implementation");
+  mkdirSync(join(s.root, "README.md"));
+  assert.equal(codingReviewState(p.entry.run.id).phase, "blocked");
+  await assert.rejects(executeTool("verify_task", {}, p.context), /expected a file/);
+});
+
 test("worker prose or its own verification cannot satisfy current parent artifact review", async () => {
   const s = await setup(goodWorker()), p = parent(s);
   const out = await dispatchCodingWorker(task, p.context);
@@ -950,21 +1253,42 @@ test("parent review normalizes path spellings and requires complete line coverag
   assert.equal(codingReviewGap(p.entry.run.id), null);
 });
 
-test("unchanged pre-worker reads and shorter pages do not suppress the parent's fresh full read", async () => {
+test("complete owner source exposure survives a worker handback at the same hash, but checks must be fresh", async () => {
   const s = await setup(goodWorker()), p = parent(s);
   writeFileSync(join(s.root, "sort.cjs"), source);
   const record = value => addMessage(p.conv.id, "tool", JSON.stringify(value), { name: "read_file", runId: p.entry.run.id, state: "done" });
   record((await executeTool("read_file", { path: "sort.cjs" }, p.context)).result);
   await dispatchCodingWorker(task, p.context);
-  const page = (await executeTool("read_file", { path: "sort.cjs", max_lines: 1 }, p.context)).result;
-  assert.equal(page.unchanged, undefined); record(page);
-  assert.equal(page.sourceInspection.complete, false, "The same bytes seen before the worker are not a fresh parent inspection");
-  assert.equal(page.sourceInspection.readLines, 1);
-  assert.equal(page.sourceInspection.next.start_line, 2);
-  assert.match(codingReviewGap(p.entry.run.id), /main bot must read/);
-  const full = (await executeTool("read_file", { path: "sort.cjs" }, p.context)).result;
-  assert.equal(full.unchanged, undefined); record(full);
-  assert.equal(full.sourceInspection.complete, true);
+  assert.equal(codingReviewGap(p.entry.run.id), null);
+  assert.equal(codingReviewState(p.entry.run.id, true).phase, "verification", "Source exposure is not passing verification");
+  await executeTool("verify_task", {}, p.context);
+  assert.equal(codingReviewGap(p.entry.run.id, true), null);
+  writeFileSync(join(s.root, "sort.cjs"), source + "// Later mutation\n");
+  assert.equal(codingReviewState(p.entry.run.id).phase, "read", "A changed version must be inspected again");
+});
+
+test("owner source pages combine across handback only at the current hash and exact content", async () => {
+  const s = await setup(goodWorker(), { persistent: true }), p = parent(s);
+  writeFileSync(join(s.root, "SPEC.md"), "First requirement\nSecond requirement\nThird requirement");
+  recordTaskContract(p.entry.run.id, { ...contract(p.entry.run.id), checks: [...contract(p.entry.run.id).checks,
+    { kind: "file_exists", target: "SPEC.md", description: "Original specification retained" }] });
+  const record = value => addMessage(p.conv.id, "tool", JSON.stringify(value), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  const first = (await executeTool("read_file", { path: "SPEC.md", max_lines: 1 }, p.context)).result;
+  record(first);
+  await dispatchCodingWorker(task, p.context);
+  record((await executeTool("read_file", { path: "sort.cjs" }, p.context)).result);
+  assert.match(codingReviewGap(p.entry.run.id), /SPEC.md \(missing lines 2-3\)/);
+  const rest = (await executeTool("read_file", { path: "SPEC.md", start_line: 2 }, p.context)).result;
+  record(rest);
+  assert.equal(rest.sourceInspection.complete, true, "The cursor and completion gate share the same version-bound evidence");
+  assert.equal(codingReviewGap(p.entry.run.id), null);
+  closeDb();
+  assert.equal(codingReviewGap(p.entry.run.id), null, "SQLite reopen preserves recorded exposure");
+  writeFileSync(join(s.root, "SPEC.md"), "Changed requirement\nSecond requirement\nThird requirement");
+  const changed = readWorkspaceFile("SPEC.md", s.root);
+  record({ ...first, sha256: changed.sha256 });
+  assert.equal(codingReviewState(p.entry.run.id).phase, "read", "A current hash alone cannot certify stale source text");
+  record((await executeTool("read_file", { path: "SPEC.md" }, p.context)).result);
   assert.equal(codingReviewGap(p.entry.run.id), null);
 });
 

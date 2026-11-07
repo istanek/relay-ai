@@ -88,7 +88,18 @@ export class WorkspaceHashConflict extends Error {
   }
 }
 
+/** Invalid input is not evidence that the file changed. In particular it must
+ * not enter HTML version recovery or encourage another identical stale read. */
+export function validateExpectedHash(value: unknown): void {
+  if (value === undefined || value === "") return;
+  if (typeof value !== "string" || !/^[a-f0-9]{64}$/i.test(value)) {
+    const detail = typeof value === "string" ? ` Received ${value.length} characters.` : "";
+    throw new Error(`Invalid expected_hash: copy the complete 64-character hexadecimal sha256 from read_file.${detail} Correct the argument; this does not mean the file changed. No file was written. Use an empty hash only when creating a new file.`);
+  }
+}
+
 export function writeWorkspaceFile(path: string, content: string, root = workspaceRoot(), expectedHash?: string) {
+  validateExpectedHash(expectedHash);
   if (Buffer.byteLength(content) > MAX_READ_BYTES) throw new Error("A single file write is limited to 2 MiB.");
   const target = resolveInside(path, root);
   let replaced = false;
@@ -177,6 +188,7 @@ export function describeMissingEdit(oldText: string, content: string): string {
 }
 
 export function editWorkspaceFile(path: string, oldText: string, newText: string, root = workspaceRoot(), expectedHash?: string) {
+  validateExpectedHash(expectedHash);
   if (!oldText) throw new Error("old_text must not be empty. Use write_file to create a file.");
   const file = readWorkspaceFile(path, root);
   if (expectedHash !== undefined && file.sha256 !== expectedHash) throw new WorkspaceHashConflict(file.path, expectedHash, file.sha256);

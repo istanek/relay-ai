@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { addMessage, closeDb, createConversation, getAgentState, insertRun, listMessages, saveContract, finishRun, db } from '../lib/db.ts';
-import { recordedRunEvidence, runEvidenceInstruction, requiredRunEvidence } from '../lib/runEvidenceContext.ts';
+import { recordedRunEvidence, runEvidenceInstruction, requiredRunEvidence, recordedReviewInspection, recordedReviewNotes } from '../lib/runEvidenceContext.ts';
 import { prepareMessages, estimateTokens } from '../lib/context.ts';
 import { resolveEndpoint } from '../lib/provider.ts';
 import { executeTool } from '../lib/tools.ts';
@@ -29,6 +29,49 @@ function setup({ disk = false } = {}) {
   };
   return { temp, conversation, call, facts: () => recordedRunEvidence(listMessages(conversation.id), 'current') };
 }
+
+test('earlier review conclusions remain scoped drafts with explicit clearing, deduplication and a bounded journal projection',()=>{
+  const s=setup(),note=(text,options={})=>s.call('update_plan',{}, {steps:[],notes:text},options).tool;
+  const old=note('Arithmetic batch: exact boundary verified by source; no issue in that batch.');
+  note('Other worker finding must not leak.',{runId:'other'});
+  note('Failed note must not leak.',{state:'error'});
+  note('Arithmetic batch: exact boundary verified by source; no issue in that batch.');
+  let current=note('Latest: persistence batch done. Earlier arithmetic conclusion is still scoped, not project approval.');
+  const projection=()=>recordedReviewNotes(listMessages(s.conversation.id),'current',{messageId:current.id,notes:JSON.parse(current.content).notes});
+  let text=projection();
+  assert.match(text,/Arithmetic batch/);assert.match(text,/latest notes supersede conflicting earlier claims/);
+  assert.equal((text.match(/Arithmetic batch/g)||[]).length,1);
+  assert.ok(!text.includes('must not leak'));
+  assert.ok(!text.includes(old.id),'Deduplication retains the latest identical note receipt');
+  note('');
+  current=note('New review after explicitly cleared notes.');
+  assert.equal(projection(),'','Clearing is a boundary; old notes do not return through compaction');
+  for(let n=0;n<24;n++)note(`Batch ${n}: `+'Scoped historical finding. '.repeat(42));
+  current=note('Latest only: unresolved final integration.');
+  text=projection();const data=JSON.parse(text.slice(text.indexOf('{')).split('\n')[0]);
+  assert.ok(text.length<=8000);assert.ok(data.entries.length<=8);assert.ok(data.omitted>0);
+  current=note('');assert.equal(projection(),'');
+});
+
+test('historical review coverage is versioned, scoped and bounded; partial reads and missing provenance stay unverified',()=>{
+  const s=setup(),digest='a'.repeat(64),parse=text=>JSON.parse(text.split(': ')[1].split('\n')[0]);
+  const full=path=>({path,sha256:digest,startLine:1,totalLines:2,truncated:false,content:'private body\nsecond'});
+  for(const path of ['a.txt','b.txt','c.txt','d.txt'])s.call('read_file',{path},full(path));
+  s.call('read_file',{path:'a.txt'},{...full('a.txt'),sha256:'b'.repeat(64),content:'new partial',truncated:true,totalLines:3});
+  s.call('read_file',{path:'b.txt'},{...full('b.txt'),startLine:2,truncated:true,content:'second'});
+  s.call('read_file',{path:'other.txt'},full('other.txt'),{runId:'other'});
+  s.call('read_file',{path:'wrong.txt'},full('spoof.txt'));
+  s.call('read_file',{path:'failed.txt'},full('failed.txt'),{state:'error'});
+  let text=recordedReviewInspection(listMessages(s.conversation.id),'current'),data=parse(text);
+  assert.deepEqual(data.files.map(row=>row.slice(0,2)),[['a.txt',false],['b.txt',true],['c.txt',true],['d.txt',true]]);
+  assert.ok(!text.includes('private body'));assert.ok(!text.includes('other.txt'));assert.ok(!text.includes('spoof.txt'));assert.ok(!text.includes('failed.txt'));
+  s.call('read_file',{path:'a.txt'},{path:'a.txt',sha256:'b'.repeat(64),startLine:3,totalLines:3,truncated:true,content:'tail',
+    sourceInspection:{complete:true,readLines:3,totalLines:3}});
+  data=parse(recordedReviewInspection(listMessages(s.conversation.id),'current'));assert.equal(data.files[0][1],true);
+  for(let n=0;n<40;n++)s.call('read_file',{path:`long-${n}.txt`},full(`long-${n}.txt`));
+  text=recordedReviewInspection(listMessages(s.conversation.id),'current');data=parse(text);
+  assert.ok(text.length<=3500);assert.equal(data.files.length,32);assert.equal(data.omitted,12);
+});
 
 test('full and brief checkpoints keep actual command assertions with scope, excerpts and staleness', () => {
   const { conversation, call } = setup({ disk: true });

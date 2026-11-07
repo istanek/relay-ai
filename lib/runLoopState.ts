@@ -32,7 +32,7 @@ export type OutputBudget = { outputCeiling: number; recoveringOutput: boolean; r
 export type ProseState = { hadProse: boolean; visibleProse: string };
 /** How the run ends: the reason, the status a closing turn adopts, and the final status. */
 /** repairNote: an evidence-backed semantic recovery instruction, retained until a request actually sees it. */
-export type LoopVerdict = { finalReason: string; closingStatus: RunStatus; status: RunStatus; stagnating: boolean; closingCause?: "stagnation" | "limit"; repairNote?: string };
+export type LoopVerdict = { finalReason: string; closingStatus: RunStatus; status: RunStatus; stagnating: boolean; closingCause?: "stagnation" | "worker_handback" | "limit"; repairNote?: string };
 
 export function runStats(ledger: RunLedger, started: number, endpointLabel: string): RunStats {
   const ms = Math.max(1, Date.now() - started);

@@ -15,6 +15,9 @@ if (!existsSync(standalone)) {
   console.error("No standalone output. Run `next build` first.");
   process.exit(1);
 }
+if (!existsSync(join(standalone, "server.js"))) {
+  throw new Error("Standalone server.js is missing. Check the build's tracing root before bundling.");
+}
 
 console.log(`removed ${cleanStandalone(root, buildDir)} non-runtime entries from standalone output`);
 

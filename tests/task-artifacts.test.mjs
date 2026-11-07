@@ -6,7 +6,7 @@ import { createConversation, addMessage, closeDb, finishRun, getAgentState, db }
 import { beginRun } from "../lib/runs.ts";
 import { executeTool } from "../lib/tools.ts";
 import { artifactPaths, verificationIsCurrent } from "../lib/artifactVerification.ts";
-import { declaredArtifactPaths, declareRunArtifacts, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "../lib/artifactRegistry.ts";
+import { declaredArtifactPaths, declareRunArtifacts, noteArtifactScope, unresolvedArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "../lib/artifactRegistry.ts";
 import { taskContext } from "../lib/taskCoordinator.ts";
 import { acquireWorkspaceWriter, releaseWorkspaceWriter, runToolOperation, operationsForRun } from "../lib/toolOperations.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
@@ -32,6 +32,36 @@ test("directory output declarations are rejected before they can poison the file
   await assert.rejects(executeTool('verify_task',{outputs:['images']},ctx),/directory.*individual/);
   await assert.rejects(executeTool('run_command',{command:'echo should-not-run',outputs:['images']},ctx),/directory.*individual/);
   assert.deepEqual(registeredArtifacts(ctx.runId),[]);
+});
+
+test("a misspelled verification output is rejected atomically and the real deliverable can still complete", async () => {
+  const { root, ctx } = setup();
+  await executeTool('set_task_contract', contract('result.json'), ctx);
+  await executeTool('write_file', { path: 'result.json', content: '{"ok":true}' }, ctx);
+  const originalArtifacts = registeredArtifacts(ctx.runId);
+  const originalContract = structuredClone(getAgentState(ctx.conversationId).contract);
+  await assert.rejects(executeTool('verify_task', { outputs: ['result.json', 'misspelled.json'] }, ctx),
+    /misspelled\.json.*existing readable file.*no.*saved/i);
+  assert.deepEqual(registeredArtifacts(ctx.runId), originalArtifacts, 'No partial registration from the invalid list');
+  assert.deepEqual(getAgentState(ctx.conversationId).contract, originalContract);
+  assert.equal((await executeTool('verify_task', { outputs: ['result.json'] }, ctx)).result.passed, true);
+  assert.deepEqual(registeredArtifacts(ctx.runId).map(row => row.path), ['result.json']);
+  unlinkSync(join(root, 'result.json'));
+  assert.equal((await executeTool('verify_task', { outputs: [] }, ctx)).result.passed, false,
+    'Correcting a typo never excuses a real output that has disappeared');
+});
+
+test("an invalid verification list cannot acknowledge unknown output scope or promote a temporary file", async () => {
+  const { ctx } = setup();
+  await executeTool('set_task_contract', contract('result.json'), ctx);
+  await executeTool('write_file', { path: 'result.json', content: '{}' }, ctx);
+  await executeTool('write_file', { path: 'helper.txt', content: 'temporary', purpose: 'temporary', expected_hash: '' }, ctx);
+  noteArtifactScope(ctx.runId, false);
+  await assert.rejects(executeTool('verify_task', { outputs: ['helper.txt', 'missing.txt'] }, ctx), /no.*saved/i);
+  assert.equal(unresolvedArtifactScope(ctx.runId), true);
+  assert.equal(registeredArtifacts(ctx.runId).find(row => row.path === 'helper.txt').temporary, true);
+  assert.equal((await executeTool('verify_task', { outputs: ['result.json'] }, ctx)).result.passed, true);
+  assert.equal(unresolvedArtifactScope(ctx.runId), false);
 });
 
 test("explicit files repair a legacy directory declaration without discarding file evidence or criteria",async()=>{
@@ -94,7 +124,7 @@ test("temporary cannot hide an explicit contract target or reclassify an existin
   await assert.rejects(executeTool("write_file", { path: "output.txt", content: "scratch", purpose: "temporary" }, ctx), /cannot be reclassified/);
 });
 
-test("helper purpose survives edits, persistence and worker handback, explicit outputs promote it", async () => {
+test("helper purpose survives worker handback and only an explicit deliverable write promotes it", async () => {
   const { root, ctx } = setup();
   await executeTool("set_task_contract", contract("result.json"), ctx);
   await executeTool("write_file", { path: "result.json", content: "{}" }, ctx);
@@ -106,10 +136,56 @@ test("helper purpose survives edits, persistence and worker handback, explicit o
   assert.equal(registeredArtifacts(ctx.runId, true).find(row => row.path === "helper.txt").temporary, true);
   finishRun(child.run.id, "completed"); child.dispose();
   assert.equal(artifactPaths(ctx.conversationId, ctx.runId).includes("helper.txt"), false);
+  const before = registeredArtifacts(ctx.runId, true);
+  await assert.rejects(executeTool("verify_task", { outputs: ["helper.txt"] }, ctx), /temporary helper.*outputs/i);
+  assert.deepEqual(registeredArtifacts(ctx.runId, true), before);
+  const read = await executeTool("read_file", { path: "helper.txt" }, ctx);
+  await executeTool("write_file", { path: "helper.txt", content: "two", purpose: "deliverable", expected_hash: read.result.sha256 }, ctx);
   await executeTool("verify_task", { outputs: ["helper.txt"] }, ctx);
   assert.equal(artifactPaths(ctx.conversationId, ctx.runId).includes("helper.txt"), true);
   unlinkSync(join(root, "helper.txt"));
   assert.equal((await executeTool("verify_task", {}, ctx)).result.passed, false);
+});
+
+test("a temporary helper in command outputs is rejected before execution or partial registration", async () => {
+  const { root, ctx } = setup();
+  await executeTool("set_task_contract", contract("result.json"), ctx);
+  await executeTool("write_file", { path: "helper.cjs", content:
+    "const fs=require('node:fs');fs.writeFileSync('result.json','{\"ok\":true}');fs.unlinkSync('helper.cjs');", purpose: "temporary" }, ctx);
+  const before = registeredArtifacts(ctx.runId, true);
+  await assert.rejects(executeTool("run_command", { command: "node helper.cjs", outputs: ["result.json", "helper.cjs"] }, ctx), /temporary helper.*outputs/i);
+  assert.equal(readFileSync(join(root, "helper.cjs"), "utf8").includes("unlinkSync"), true);
+  assert.throws(() => readFileSync(join(root, "result.json")), /ENOENT/);
+  assert.deepEqual(registeredArtifacts(ctx.runId, true), before);
+  const result = await executeTool("run_command", { command: "node helper.cjs", outputs: ["result.json"] }, ctx);
+  assert.equal(result.result.exitCode, 0);
+  assert.equal((await executeTool("verify_task", { outputs: ["result.json"] }, ctx)).result.passed, true);
+  assert.equal(registeredArtifacts(ctx.runId, true).find(row => row.path === "helper.cjs").temporary, true);
+  unlinkSync(join(root, "result.json"));
+  assert.equal((await executeTool("verify_task", {}, ctx)).result.passed, false);
+});
+
+test("temporary output rejection is atomic across resumed attempts and cannot acknowledge unknown scope", async () => {
+  const { root, ctx, entry } = setup();
+  await executeTool("set_task_contract", contract("result.json"), ctx);
+  await executeTool("write_file", { path: "helper.txt", content: "disposable", purpose: "temporary" }, ctx);
+  writeFileSync(join(root, "result.json"), "{}");
+  noteArtifactScope(ctx.runId, false);
+  finishRun(ctx.runId, "needs_review"); releaseWorkspaceWriter(ctx.runId); entry.dispose();
+  const resumed = beginRun(ctx.conversationId, root, "test", "test", undefined, { resume: true });
+  cleanups.push(() => { finishRun(resumed.run.id, "stopped"); resumed.dispose(); });
+  const next = { ...ctx, runId: resumed.run.id }, before = registeredArtifacts(next.runId, true);
+  const helperPath = process.platform === "win32" ? "HELPER.txt" : "helper.txt";
+  await assert.rejects(executeTool("verify_task", { outputs: ["result.json", helperPath] }, next), /temporary helper.*outputs/i);
+  assert.deepEqual(registeredArtifacts(next.runId, true), before);
+  assert.equal(unresolvedArtifactScope(next.runId), true);
+  await assert.rejects(executeTool("mcp_call", { server: "not-connected", tool: "write", arguments: "{}", outputs: ["result.json", helperPath] }, next), /temporary helper.*outputs/i);
+  assert.throws(() => declareRunArtifacts(next.runId, root, ["result.json", helperPath], "run_command"), /temporary helper.*outputs/i);
+  assert.throws(() => recordRunArtifacts(next.runId, root, ["result.json", helperPath], "declared_output"), /temporary helper.*outputs/i);
+  assert.deepEqual(registeredArtifacts(next.runId, true), before);
+  unlinkSync(join(root, "helper.txt"));
+  assert.equal((await executeTool("verify_task", { outputs: ["result.json"] }, next)).result.passed, true);
+  assert.equal(unresolvedArtifactScope(next.runId), false);
 });
 
 test("real assertion failure gives correction guidance, retaining failure and original project tests", async () => {

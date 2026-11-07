@@ -120,14 +120,14 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
       workerEvidence: codingWorkerEvidence(listMessages(child.run.conversation_id), child.run.id,
         getAgentState(child.run.conversation_id).verification, await verificationWithSourcesIsCurrent(child.run.conversation_id, parent.workspace, context.signal)),
       ...(config.repairPolicy === "budget" ? { repairPolicy: "orchestrator_decides_within_shared_budget", remainingRequests: taskContext(parent.id)?.roundsRemaining } : { remainingRepairs: config.maxRepairs - children.length }),
-      requiredNext: "Read current files yourself, inspect recorded workerEvidence, then run verify_task. Use the browser to cover gaps and check risky behavior; do not blindly repeat every worker step. Missing, excerpted or stale evidence is not proof. Verify before your final answer; worker completion is only a handback for your review." }, detail: `Coding worker returned ${result.run.status}; parent review and verification are required.` };
+      requiredNext: "Read current existing output files yourself, inspect recorded workerEvidence, then run verify_task. Required outputs that do not exist yet belong to the next unfinished batch: dispatch_coding_worker rather than repeatedly reading missing files. Partial check failures do not expand a worker's assigned scope or complete the task. Use the browser to cover gaps and check risky behavior; do not blindly repeat every worker step. Missing, excerpted or stale evidence is not proof. Verify before your final answer; worker completion is only a handback for your review." }, detail: `Coding worker returned ${result.run.status}; parent review and verification are required.` };
   } catch (error) {
     if (getRun(child.run.id)?.status === "running") finishRun(child.run.id, context.signal.aborted ? "stopped" : "failed", String(error));
     throw error;
   } finally { context.signal.removeEventListener("abort", cancel); releaseWorkspaceWriter(child.run.id); child.dispose(); }
 }
 
-export type CodingReviewState = { phase: "worker" | "read" | "verification" | "blocked"; childRunId?: string; reason: string };
+export type CodingReviewState = { phase: "worker" | "implementation" | "read" | "verification" | "blocked"; childRunId?: string; reason: string };
 
 /** Lines read around each change, and the size under which an artifact is simply read whole. */
 const REVIEW_MARGIN = 30, SMALL_ARTIFACT_LINES = 300;
@@ -210,22 +210,45 @@ export function codingReviewState(runId: string, requireVerification = false, ve
   try { paths = uniqueArtifactPaths([...codingArtifactPaths(runId), ...(getAgentState(parent.conversation_id).contract?.checks ?? []).filter(check => ["file_exists", "file_contains", "browser"].includes(check.kind)).map(check => check.target)], parent.workspace); }
   catch { return gap("blocked", "A resulting artifact path is outside the workspace or unavailable. Inspect the actual files before review."); }
   if (!paths.length) return gap("blocked", "No resulting artifact paths are recorded. Inspect and record the actual resulting files; worker prose alone is insufficient.");
-  let current;
-  try { current = artifactManifest(paths, parent.workspace); } catch (error) { return gap("blocked", `A resulting artifact is missing or unreadable: ${error instanceof Error ? error.message : String(error)}. Inspect the actual files and report or repair the failure.`); }
+  // The whole-task contract includes future batches. Missing outputs are work
+  // still to assign, not unread source. Review every existing file first and
+  // allow partial verification to retain real failures; completion stays gated.
+  const current: ReturnType<typeof artifactManifest> = [], missingOutputs: string[] = [];
+  for (const path of paths) {
+    try { current.push(...artifactManifest([path], parent.workspace)); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") missingOutputs.push(path);
+      else return gap("blocked", `A resulting artifact is unreadable: ${error instanceof Error ? error.message : String(error)}. Inspect the actual files and report or repair the failure.`);
+    }
+  }
+  paths = current.map(file => file.path);
   // Review belongs to an artifact version, not to the latest worker timestamp.
   // A later worker changing one source file must not invalidate already-reviewed
-  // images/other source at the same hash. Pre-implementation reads still do not
-  // satisfy the first handback, and all evidence below is matched to current bytes.
-  const firstHandback = children[0].ended ?? child.ended;
-  const inspectedRows = listMessages(parent.conversation_id).filter(row => row.run_id === runId && row.state === "done" && row.created >= firstHandback!);
+  // images/other source at the same hash. That includes unchanged inputs read
+  // before the first worker: handback does not alter bytes or erase exposure.
+  // Only this owner's recorded tool results count, matched to current content.
+  const inspectedRows = listMessages(parent.conversation_id).filter(row => row.run_id === runId && row.role === "tool" && row.state === "done");
   const reads = inspectedRows.filter(row => row.name === "read_file");
-  const canonical = (path: string) => { const value = realpathSync(resolveInside(path, parent.workspace)); return process.platform === "win32" ? value.toLowerCase() : value; };
+  // Resolve each spelling once in this synchronous inspection. Comparing every
+  // journal page with every artifact used to repeat thousands of path checks
+  // on the main thread. Nothing is cached across calls: the next inspection
+  // must revalidate paths, current hashes and exact source bytes.
+  const canonicalPaths = new Map<string, string>();
+  const canonical = (path: string) => {
+    const cached = canonicalPaths.get(path);
+    if (cached !== undefined) return cached;
+    const resolved = realpathSync(resolveInside(path, parent.workspace));
+    const value = process.platform === "win32" ? resolved.toLowerCase() : resolved;
+    canonicalPaths.set(path, value);
+    return value;
+  };
+  const currentByIdentity = new Map(current.map(file => [canonical(file.path), file]));
   const imagePath = (path: string) => [".png", ".jpg", ".jpeg", ".gif", ".webp"].includes(extname(path).toLowerCase());
   const viewedImages = new Set<string>();
   for (const row of inspectedRows.filter(row => row.name === "view_image")) {
     try {
-      const value = JSON.parse(splitHandle(row.content).content), identity = canonical(value.path);
-      if (!imagePath(value.path) || !current.some(file => canonical(file.path) === identity && file.sha256 === value.sha256)) continue;
+      const value = JSON.parse(splitHandle(row.content).content), identity = canonical(value.path), artifact = currentByIdentity.get(identity);
+      if (!imagePath(value.path) || !artifact || artifact.sha256 !== value.sha256) continue;
       // Metadata alone, a worker's view or an earlier version is not visual review.
       // Query existence rather than loading every retained image blob into memory.
       if (!db().prepare("SELECT 1 FROM attachments WHERE message_id=? AND kind='image' AND mime='image/webp' AND data LIKE 'data:image/webp;base64,%' AND length(data)>32 LIMIT 1").get(row.id)) continue;
@@ -237,8 +260,8 @@ export function codingReviewState(runId: string, requireVerification = false, ve
   const sourcePages = new Map<string, Record<string, unknown>[]>();
   for (const row of reads) {
     try {
-      const value = JSON.parse(splitHandle(row.content).content), identity = canonical(value.path);
-      if (!current.some(file => canonical(file.path) === identity && file.sha256 === value.sha256)) continue;
+      const value = JSON.parse(splitHandle(row.content).content), identity = canonical(value.path), artifact = currentByIdentity.get(identity);
+      if (!artifact || artifact.sha256 !== value.sha256) continue;
       const pages = sourcePages.get(identity) ?? [];
       pages.push(value); sourcePages.set(identity, pages);
     } catch { /* Uninspectable evidence cannot count as reviewed. */ }
@@ -278,7 +301,9 @@ export function codingReviewState(runId: string, requireVerification = false, ve
   if (unread.length || unviewed.length) return gap("read", [
     ...(unread.length ? [`The main bot must read the current resulting files after the worker with read_file: ${unread.slice(0, 8).join(", ")}${unread.length > 8 ? " (and remaining artifacts)" : ""}. Read all missing lines before verify_task; a hash command or worker report does not show the source.`] : []),
     ...(unviewed.length ? [`The main bot must inspect the current resulting images after the worker with view_image: ${unviewed.slice(0, 8).join(", ")}${unviewed.length > 8 ? " (and remaining images)" : ""}. Actual attached pixels of the current file version are required before verify_task; binary images cannot be reviewed with read_file.`] : []),
+    ...(missingOutputs.length ? [`Other required outputs do not exist yet: ${missingOutputs.slice(0, 8).join(", ")}. Do not try to read them. After reviewing existing source, verify the partial work and dispatch the next unfinished batch.`] : []),
   ].join(" "));
+  if (missingOutputs.length) return gap("implementation", `Required outputs are still missing: ${missingOutputs.slice(0, 8).join(", ")}${missingOutputs.length > 8 ? " (and remaining contract outputs)" : ""}. Existing output source is inspected. Use verify_task to record partial results, then dispatch_coding_worker for the next unfinished batch within the shared budget. Do not reread unchanged files or claim completion; retain all original acceptance criteria.`);
   if (requireVerification) {
     const verification = getAgentState(parent.conversation_id).verification;
     if (!verification?.results.length || verification.checkedAt < child.ended || !(verificationCurrent ?? verificationIsCurrent(parent.conversation_id, parent.workspace))) return gap("verification", "The main bot has not passed fresh structured and harness-owned checks against the current artifacts after the worker finished.");

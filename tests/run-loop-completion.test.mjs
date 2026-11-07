@@ -99,11 +99,16 @@ test("a new task never inherits another task's unfinished plan", async () => {
   assert.equal(s.verdict.status, "completed");
 });
 
-test("an answer can finish the plan's only in-progress final step", async () => {
-  const s = setup(), steps = [{ step: "Inspect source", status: "completed" }, { step: "Answer", status: "in_progress" }];
+test("the last in-progress obligation needs an explicit plan update before completion", async () => {
+  const s = setup(), steps = [{ step: "Inspect source", status: "completed" }, { step: "Reconcile the delivered progress report", status: "in_progress" }];
   addMessage(s.conversation.id, "tool", JSON.stringify({ steps }), { runId: s.ctx.runId, name: "update_plan", state: "done" });
-  assert.equal(unfinishedTaskPlan(s.conversation.id, s.ctx.runId), 0);
-  assert.equal(await evaluateFinalAnswer(s.deps, s.round("Here is the answer.")), "break");
+  const candidate = addMessage(s.conversation.id, "assistant", "The source works; the progress report still says review is pending.", { runId: s.ctx.runId });
+  assert.equal(unfinishedTaskPlan(s.conversation.id, s.ctx.runId), 1);
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round(candidate.content, { storedId: candidate.id })), "continue");
+  assert.match(s.rows().find(row => row.id === candidate.id).runtime_note, /UNFINISHED TASK PLAN/);
+  assert.equal(unfinishedTaskPlan(s.conversation.id, s.ctx.runId), 1, "A reply cannot silently finish the recorded work");
+  addMessage(s.conversation.id, "tool", JSON.stringify({ steps: steps.map(step => ({ ...step, status: "completed" })) }), { runId: s.ctx.runId, name: "update_plan", state: "done" });
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("The result and progress report are complete.")), "break");
   assert.equal(s.verdict.status, "completed");
 });
 

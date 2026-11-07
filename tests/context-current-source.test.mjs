@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, getAgentState, getObservation, insertRun, listMessages, saveContract, saveMemory } from '../lib/db.ts';
 import { prepareMessages, requiredInputReserve, estimateTokens } from '../lib/context.ts';
 import { compactionBudget, plannedOutputReserve } from '../lib/contextPolicy.ts';
-import { archiveIfLarge, withHandle } from '../lib/observations.ts';
+import { archiveIfLarge, recall, withHandle } from '../lib/observations.ts';
 import { resolveEndpoint } from '../lib/provider.ts';
 import { executeTool, availableTools } from '../lib/tools.ts';
-import { asCodingWorker, workerInstruction } from '../lib/workerPolicy.ts';
+import { asCodingWorker, asWorker, workerInstruction } from '../lib/workerPolicy.ts';
 import { recordOutputRecovery } from '../lib/runLoopTurn.ts';
 import { bindRunToTask } from '../lib/taskCoordinator.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
@@ -20,6 +20,92 @@ afterEach(() => {
   Object.assign(process.env, original);
 });
 const sized = (text, bytes) => text.repeat(Math.ceil(bytes / text.length)).slice(0, bytes);
+
+test('review retains restored complete source alongside complementary reads and its working notes', () => asWorker(async () => {
+  const f = fixture(0, 'Audit brief.txt and the source modules; return findings with their evidence.');
+  f.cfg.agentIdentity = 'Independent read-only reviewer.';
+  f.cfg.agentMemory = '';
+  f.cfg.runContext.block = 'Review current source without editing or executing commands.';
+  writeFileSync(join(f.temp.path, 'brief.txt'), sized('Original requirements: exact boundaries and no caller mutation.\n', 13277));
+  await f.read({ path: 'brief.txt' }, 1);
+  const originals = [];
+  for (let i = 0; i < 3; i++) {
+    const path = `helper-${i}.mjs`;
+    writeFileSync(join(f.temp.path, path), sized(`// Helper ${i}: source details for cross-module review.\n`, 1900));
+    const read = await f.read({ path }, i + 2);
+    originals.push({ ...read, messageId: listMessages(f.chat.id).find(row => row.tool_call_id === read.id).id });
+    await f.prepare(i + 3);
+  }
+  for (let i = 0; i < 20; i++) {
+    const path = `later-${i}.mjs`;
+    writeFileSync(join(f.temp.path, path), sized(`// Later module ${i}: actual implementation.\n`, 8000));
+    await f.read({ path }, i + 6);
+    await f.prepare(i + 7);
+  }
+  const before = await f.prepare(30);
+  assert.ok(originals.every(read => before.messages.find(row => row.tool_call_id === read.id)?.content !== read.payload),
+    'The initial small sources really left the working context');
+  const restored = [];
+  for (const read of originals) {
+    const args = { handle: read.messageId };
+    const result = await executeTool('obs_recall', args, { conversationId: f.chat.id, runId: f.runId, workspace: f.temp.path });
+    assert.equal(result.result.tool, 'read_file');
+    assert.equal(result.result.pages, 1);
+    restored.push(f.record('obs_recall', args, result, 31 + restored.length));
+    await f.prepare(32 + restored.length);
+  }
+  // Small planning/listing exchanges should not replace the source working set.
+  f.record('update_plan', {}, { result: { steps: [], notes: 'Check the interaction between these three restored helpers.' } }, 40);
+  f.record('list_files', {}, { result: { entries: [] } }, 41);
+  const prepared = await f.prepare(42);
+  for (const read of restored) assert.equal(prepared.messages.find(row => row.tool_call_id === read.id)?.content, read.payload,
+    'Complete archived source receives the same budgeted retention as a direct read');
+  assert.ok(prepared.maxTokens >= 1024);
+  closeDb();
+  assert.deepEqual((await f.prepare(43)).messages, prepared.messages, 'Restored source retention survives SQLite reopen');
+  // A new direct read retires the old revision. Recalling its archive later
+  // cannot make historical bytes current again, even after another compaction.
+  writeFileSync(join(f.temp.path, 'helper-0.mjs'), '// The externally changed current helper.\n');
+  const current = await f.read({ path: 'helper-0.mjs' }, 44);
+  const args = { handle: originals[0].messageId };
+  const old = f.record('obs_recall', args, await executeTool('obs_recall', args,
+    { conversationId: f.chat.id, runId: f.runId, workspace: f.temp.path }), 45);
+  await f.prepare(46);
+  for (let i = 0; i < 5; i++) {
+    f.record('list_files', {}, { result: { entries: [{ path: `unrelated-${i}`, detail: sized('Directory metadata. ', 5000) }] } }, 47 + i);
+    await f.prepare(48 + i);
+  }
+  const changed = await f.prepare(53);
+  assert.equal(changed.messages.find(row => row.tool_call_id === current.id)?.content, current.payload);
+  assert.notEqual(changed.messages.find(row => row.tool_call_id === old.id)?.content, old.payload,
+    'An old archive must not supersede the latest recorded revision');
+}));
+
+test('review keeps its named specification, guide and example together when half the input budget fits them', () => asWorker(async () => {
+  const f = fixture(0, 'Audit brief.txt, the current modules, guide.txt and example.txt. Return scoped findings.');
+  f.cfg.agentIdentity = 'Independent read-only reviewer.';
+  f.cfg.agentMemory = '';
+  f.cfg.runContext.block = 'Review the requested current sources. Do not edit or execute commands.';
+  const inputs = [];
+  for (const [path, bytes] of [['brief.txt',13277],['guide.txt',9592],['example.txt',3673]]) {
+    writeFileSync(join(f.temp.path,path),sized(`${path}: exact source requirement and boundary condition.\n`,bytes));
+    inputs.push(await f.read({path},inputs.length+1));
+    await f.prepare(inputs.length+1);
+  }
+  let compacted = false;
+  for(let index=0;index<8;index++) {
+    const path=`review-module-${index}.txt`;
+    writeFileSync(join(f.temp.path,path),sized(`Source module ${index}: inspected implementation.\n`,5000));
+    const current=await f.read({path},index+4);
+    const next=await f.prepare(index+5);
+    compacted ||= next.shape.compacted;
+    assert.equal(next.messages.find(row=>row.tool_call_id===current.id)?.content,current.payload);
+    for(const input of inputs) assert.equal(next.messages.find(row=>row.tool_call_id===input.id)?.content,input.payload,
+      'The later guide/example must not evict the specification solely because of a fixed 8k input cap');
+    assert.ok(next.maxTokens>=1024,'Named input must still leave a useful reply');
+  }
+  assert.ok(compacted,'Exercise actual repeated compaction, not an unbounded prompt');
+}));
 
 function fixture(requestBytes = 8733, requestText) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
@@ -114,6 +200,95 @@ test('exact named input survives repeated 32k compaction and SQLite reopen as to
   assert.notEqual((await f.prepare(31)).messages.find(message => message.tool_call_id === read.id)?.content, read.payload);
 }));
 
+test('verification boundary keeps the complete original brief and real failed checks together through later compaction', () => asCodingWorker(async () => {
+  const f = fixture(0, 'Implement brief.txt, preserve package.json and acceptance.mjs. Complete the remaining batches and documentation.');
+  const brief = sized('Original and extended requirements: preserve exact arithmetic, validation and caller inputs.\n', 13277);
+  writeFileSync(join(f.temp.path, 'brief.txt'), brief);
+  const input = await f.read({ path: 'brief.txt' }, 1);
+  await f.prepare(2);
+  for (const path of ['package.json', 'acceptance.mjs']) {
+    writeFileSync(join(f.temp.path, path), path.endsWith('.json') ? '{}' : '// immutable runner\n');
+    await f.read({ path }, 3);
+  }
+  await f.prepare(4);
+  const full = { passed: false, checksPassed: false, acceptanceCoverage: { complete: false, requirements: [
+    { requirement: 'Implement the entire project', status: 'uncovered', detail: 'Extended modules and README are missing' } ] },
+    results: [
+      ...Array.from({ length: 30 }, (_, index) => ({ check: { kind: 'file_exists', target: `module-${index}.mjs`, description: 'Existing module' },
+        passed: true, detail: 'exists', evidence: { text: 'Passing evidence metadata '.repeat(12) } })),
+      { check: { kind: 'command', target: 'node acceptance.mjs', description: 'Existing project tests' }, passed: false, detail: '129/267 passed',
+        evidence: { exitCode: 1, stdout: 'FAIL exact allocation: expected 3, actual 2\n' + 'Not implemented: extended module\n'.repeat(350)
+          + 'FAIL delivery validation: expected exception\n' } },
+    ] };
+  const check = f.record('verify_task', {}, { result: full }, 5);
+  assert.ok(check.payload.length > 24000, 'Reproduce the measured 25KB verification boundary');
+  for (let i = 0; i < 5; i++) {
+    const next = await f.prepare(i + 6);
+    assert.equal(next.messages.find(message => message.tool_call_id === input.id)?.content, input.payload,
+      'A verification receipt must not evict the exact original requirements needed to assign the next batch');
+    assert.ok(next.maxTokens >= 1024);
+    assert.ok(next.messages.some(message => typeof message.content === 'string' && message.content.includes('FAIL exact allocation')));
+    f.record('list_files', {}, { result: { entries: [{ path: 'README.md', exists: false }] } }, i + 7);
+  }
+  assert.equal(getObservation(check.handle).content, check.payload);
+  const before = await f.prepare(15);
+  closeDb();
+  assert.deepEqual((await f.prepare(16)).messages, before.messages);
+}));
+
+test('small current sources stay together within the token budget across later test output', () => asCodingWorker(async () => {
+  const f = fixture(0, 'Implement the original requirements in brief.txt.\n' + sized('Repair the assigned batch and preserve the original checks. ', 6000));
+  writeFileSync(join(f.temp.path, 'brief.txt'), sized('Original rules: preserve exact arithmetic and validate inputs.\n', 13000));
+  const brief = await f.read({ path: 'brief.txt' }, 1);
+  await f.prepare(2);
+  const sources = [];
+  for (let i = 0; i < 6; i++) {
+    const path = `small-${i}.mjs`;
+    writeFileSync(join(f.temp.path, path), `export const key = ${i};\n` + sized(`// Current source ${i}; required by the implementation.\n`, 600));
+    sources.push(await f.read({ path }, i + 3));
+    await f.prepare(i + 4);
+  }
+  writeFileSync(join(f.temp.path, 'acceptance.mjs'), sized('// Existing acceptance checks for cross-module behavior.\n', 10000));
+  await f.read({ path: 'acceptance.mjs' }, 10);
+  await f.prepare(11);
+  f.record('run_command', { command: 'node checks.mjs' }, { result: { command: 'node checks.mjs', exitCode: 1,
+    stdout: 'PASS previously completed unrelated check\n'.repeat(30), stderr: 'FAIL combined order: expected 12, actual 11' } }, 12);
+  const next = await f.prepare(13);
+  assert.ok(next.maxTokens >= 4096, `Keeping small current sources must leave useful implementation output; received ${next.maxTokens}`);
+  assert.equal(next.messages.find(message => message.tool_call_id === brief.id)?.content, brief.payload);
+  for (const source of sources) assert.equal(next.messages.find(message => message.tool_call_id === source.id)?.content, source.payload,
+    'Small current files must not cycle out solely because they were read in more than two exchanges');
+  assert.ok(next.messages.some(message => typeof message.content === 'string' && message.content.includes('FAIL combined order')));
+  closeDb();
+  assert.deepEqual((await f.prepare(14)).messages, next.messages, 'Budget admission is stable after SQLite reopen');
+}));
+
+test('32k implementation retains a coherent source batch across bookkeeping without reserving an unused 8k answer', () => asCodingWorker(async () => {
+  const f = fixture(0, 'Implement the original requirements in brief.txt.\n' + sized('Repair the assigned batch and preserve the original checks. ', 6000));
+  f.cfg.outputReserve = 8192;
+  writeFileSync(join(f.temp.path, 'brief.txt'), sized('Original rules: preserve exact arithmetic and validate inputs.\n', 13000));
+  const brief = await f.read({ path: 'brief.txt' }, 1);
+  await f.prepare(2);
+  const sources = [];
+  for (let i = 0; i < 6; i++) {
+    const path = `module-${i}.mjs`;
+    writeFileSync(join(f.temp.path, path), sized(`// Module ${i}: current implementation of the assigned repair.\n`, 4000));
+    sources.push(await f.read({ path }, i + 3));
+    await f.prepare(i + 4);
+  }
+  for (let i = 0; i < 3; i++) {
+    f.record('update_plan', {}, { result: { steps: [{ step: 'Repair the reviewed modules', status: 'in_progress' }], notes: 'Review complete; implement the remaining change.' } }, 20 + i);
+    const next = await f.prepare(24 + i);
+    assert.ok(next.maxTokens >= 4096, 'Retained source must leave at least 4k tokens for implementation');
+    assert.equal(next.messages.find(message => message.tool_call_id === brief.id)?.content, brief.payload);
+    for (const source of sources) assert.equal(next.messages.find(message => message.tool_call_id === source.id)?.content, source.payload,
+      'A coherent source batch must not be evicted by bookkeeping when it fits with a useful answer');
+  }
+  const next = await f.prepare(30);
+  closeDb();
+  assert.deepEqual((await f.prepare(31)).messages, next.messages);
+}));
+
 test('parallel read companions do not consume the named-input share; complete groups still fit the physical window', () => asCodingWorker(async () => {
   const f = fixture(0, 'Read brief.txt to implement the project. Preserve config.json.');
   const brief = sized('Original rule: validate all stock entries and reject integer overflow.\n', 5500);
@@ -153,11 +328,140 @@ test('parallel read companions do not consume the named-input share; complete gr
   assert.deepEqual((await f.prepare(20)).messages, before.messages);
 }));
 
+for (const echo of [false, true]) test(`a requirements batch does not permanently pin unrelated tests at the expense of current code (reasoning echo ${echo})`, () => asCodingWorker(async () => {
+  const f = fixture(0, 'Implement the requirements in brief.txt.');
+  if (echo) {
+    process.env.SPARK_REASONING_ECHO = 'run';
+    Object.assign(f.cfg, { enableThinking: true, pastReasoning: 'all' });
+  }
+  writeFileSync(join(f.temp.path, 'brief.txt'), sized('Original requirement: round tax half up and reject invalid amounts.\n', 13000));
+  writeFileSync(join(f.temp.path, 'old-tests.txt'), sized('Unrelated acceptance cases discovered alongside the requirements.\n', 24000));
+  const paths = ['brief.txt', 'old-tests.txt'];
+  const calls = paths.map((path, i) => ({ id: `initial-${i}`, type: 'function', function: { name: 'read_file', arguments: JSON.stringify({ path }) } }));
+  addMessage(f.chat.id, 'assistant', '', { runId: f.runId, toolCalls: JSON.stringify(calls), reasoning: echo ? 'Inspect the requirements and baseline cases before implementing.' : '' });
+  const initial = [];
+  for (const [i, path] of paths.entries()) {
+    const outcome = await executeTool('read_file', { path }, { conversationId: f.chat.id, runId: f.runId, workspace: f.temp.path });
+    const payload = JSON.stringify(outcome.result), archived = archiveIfLarge(f.chat.id, 'read_file', payload, 1);
+    addMessage(f.chat.id, 'tool', withHandle(payload, archived.handle), { runId: f.runId, name: 'read_file', toolCallId: calls[i].id, state: 'done' });
+    initial.push({ id: calls[i].id, payload, handle: archived.handle });
+  }
+  const first = await f.prepare(2);
+  if (echo) assert.ok(first.messages.some(message => message.reasoning_content), 'Exercise the reasoning-echo projection');
+  for (const input of initial) assert.equal(first.messages.find(message => message.tool_call_id === input.id)?.content, input.payload,
+    'The entire newly read batch reaches the model before any optional packing');
+  // Once the worker moves to implementation, both the current source and the
+  // following failed command must survive, not just a repeated old test batch.
+  for (let i = 0; i < 4; i++) {
+    writeFileSync(join(f.temp.path, `module-${i}.txt`), sized(`Current implementation ${i}: exact bytes to repair.\n`, 18000));
+    const source = await f.read({ path: `module-${i}.txt` }, i * 2 + 3);
+    await f.prepare(i * 2 + 4);
+    f.record('run_command', { command: 'node check.mjs' }, { result: { exitCode: 1, stdout: '', stderr: 'FAIL tax: expected 21, got 20' } }, i * 2 + 4);
+    const next = await f.prepare(i * 2 + 5);
+    assert.ok(next.maxTokens >= 4096, 'Old test companions must leave room for a complete implementation response');
+    assert.equal(next.messages.find(message => message.tool_call_id === initial[0].id)?.content, initial[0].payload);
+    assert.equal(next.messages.find(message => message.tool_call_id === source.id)?.content, source.payload,
+      'Old companion tests must yield before the current implementation source');
+    const assistant = next.messages.find(message => message.tool_calls?.some(call => call.id === initial[0].id));
+    assert.deepEqual(assistant.tool_calls, calls);
+    for (const call of calls) assert.equal(next.messages.filter(message => message.tool_call_id === call.id).length, 1);
+  }
+  assert.notEqual(getObservation(initial[1].handle).packed_at, null, 'Only the unrelated companion becomes a recallable excerpt');
+  assert.equal(getObservation(initial[0].handle).packed_at, null, 'Original requirements stay exact');
+  const pages = recall(initial[1].handle, 1, f.chat.id).pages;
+  assert.equal(Array.from({ length: pages }, (_, i) => recall(initial[1].handle, i + 1, f.chat.id).text).join(''), initial[1].payload);
+  const before = await f.prepare(15);
+  closeDb();
+  assert.deepEqual((await f.prepare(16)).messages, before.messages, 'Selective packing survives SQLite reopen');
+}));
+
+for (const [companionSize, prearchived] of [[7000, false], [1200, false], [1200, true]]) test(`parallel companions (${companionSize} bytes, prearchived ${prearchived}) can yield while paged requirements and current work stay exact`, () => asCodingWorker(async () => {
+  const f = fixture(0, 'Implement the entire brief.txt, keeping its original requirements.');
+  const lines = Array.from({ length: 30 }, (_, i) => sized(`Rule ${i}: validate exact amounts and preserve caller inputs. `, 400));
+  writeFileSync(join(f.temp.path, 'brief.txt'), lines.join('\n'));
+  const groups = [];
+  for (let page = 0; page < 3; page++) {
+    const path = `initial-tests-${page}.txt`;
+    writeFileSync(join(f.temp.path, path), sized('Baseline test source carried alongside this requirements page.\n', companionSize));
+    const args = [{ path: 'brief.txt', start_line: page * 10 + 1, max_lines: 10 }, { path }];
+    const calls = args.map((args, index) => ({ id: `paged-${page}-${index}`, type: 'function', function: { name: 'read_file', arguments: JSON.stringify(args) } }));
+    addMessage(f.chat.id, 'assistant', '', { runId: f.runId, toolCalls: JSON.stringify(calls) });
+    const results = [];
+    for (const [index, input] of args.entries()) {
+      const outcome = await executeTool('read_file', input, { conversationId: f.chat.id, runId: f.runId, workspace: f.temp.path });
+      const payload = JSON.stringify(outcome.result), archived = archiveIfLarge(f.chat.id, 'read_file', payload, page + 1);
+      assert.equal(archived.handle, null, 'Each individual result is below the automatic archive threshold');
+      const row = addMessage(f.chat.id, 'tool', payload, { runId: f.runId, name: 'read_file', toolCallId: calls[index].id, state: 'done' });
+      if (prearchived && index === 1) assert.equal(recall(row.id, 1, f.chat.id).text, payload, 'A previously recalled receipt already has an unpacked archive');
+      results.push({ id: calls[index].id, payload });
+    }
+    groups.push({ calls, results });
+    const first = await f.prepare(page + 2);
+    for (const result of results) assert.equal(first.messages.find(message => message.tool_call_id === result.id)?.content, result.payload,
+      'The new exchange reaches the model intact');
+  }
+  writeFileSync(join(f.temp.path, 'current.mjs'), sized('// Current repair source; do not replace this with stale baseline.\n', companionSize < 2048 ? 26000 : 11000));
+  const current = await f.read({ path: 'current.mjs' }, 8);
+  await f.prepare(9);
+  f.record('run_command', { command: 'node regression.mjs' }, { result: { command: 'node regression.mjs', exitCode: 1, stdout: '', stderr: 'FAIL current repair: expected 23, got 22' } }, 10);
+  const next = await f.prepare(11);
+  assert.equal(next.messages.find(message => message.tool_call_id === current.id)?.content, current.payload);
+  let packedCompanions = 0;
+  for (const group of groups) {
+    assert.equal(next.messages.find(message => message.tool_call_id === group.results[0].id)?.content, group.results[0].payload);
+    const packed = next.messages.find(message => message.tool_call_id === group.results[1].id)?.content;
+    assert.ok(packed, 'Preserve every original call/result pair');
+    if (packed !== group.results[1].payload) {
+      packedCompanions++;
+      const handle = packed.match(/^\[observation (\S+) -/)?.[1];
+      assert.ok(handle, 'A packed historical result has a durable recall handle');
+      const pages = recall(handle, 1, f.chat.id).pages;
+      assert.equal(Array.from({ length: pages }, (_, i) => recall(handle, i + 1, f.chat.id).text).join(''), group.results[1].payload);
+      assert.equal(recall(handle, 1, 'another-conversation'), null);
+      const original = JSON.parse(group.results[1].payload);
+      const recovered = await executeTool('read_file', { path: original.path },
+        { conversationId: f.chat.id, runId: f.runId, workspace: f.temp.path });
+      assert.equal(recovered.result.unchanged, undefined,
+        'An on-demand packed companion is no longer a visible read: return its bytes, not a pointer to missing context');
+      assert.equal(recovered.result.content, original.content);
+      assert.equal(recovered.result.contextRecovery?.reason, 'packed');
+    }
+    assert.deepEqual(next.messages.find(message => message.tool_calls?.some(call => call.id === group.calls[0].id)).tool_calls, group.calls);
+    for (const call of group.calls) assert.equal(next.messages.filter(message => message.tool_call_id === call.id).length, 1);
+  }
+  assert.ok(packedCompanions >= 2, `Sub-threshold companions can yield under pressure rather than remain permanently pinned: ${packedCompanions} packed, ${next.maxTokens} reply tokens, ${JSON.stringify(next.shape)}`);
+  assert.ok(next.maxTokens >= 4096, 'History must leave a useful implementation reply');
+  const before = await f.prepare(12);
+  closeDb();
+  assert.deepEqual((await f.prepare(13)).messages, before.messages, 'On-demand archives survive SQLite reopen');
+}));
+
+for (const paged of [false, true]) test(`a larger explicit task input stays exact through compaction (${paged ? 'paged' : 'whole'})`, () => asCodingWorker(async () => {
+  const f = fixture(0, 'Implement the original and extended requirements in brief.txt.');
+  const brief = Array.from({ length: 160 }, (_, i) => `Rule ${i}: Preserve exact arithmetic, validation and caller input. Keep every requirement.`).join('\n');
+  writeFileSync(join(f.temp.path, 'brief.txt'), brief);
+  const inputs = paged
+    ? [await f.read({ path: 'brief.txt', start_line: 1, max_lines: 80 }, 1), await f.read({ path: 'brief.txt', start_line: 81, max_lines: 80 }, 2)]
+    : [await f.read({ path: 'brief.txt' }, 1)];
+  let compactions = 0;
+  for (let i = 0; i < 8; i++) {
+    writeFileSync(join(f.temp.path, `module-${i}.txt`), sized('Later source evidence.\n', 8500));
+    await f.read({ path: `module-${i}.txt` }, i + 3);
+    const next = await f.prepare(i + 4);
+    compactions += Number(next.shape.compacted);
+    for (const input of inputs) assert.ok(next.messages.find(message => message.tool_call_id === input.id)?.content === input.payload, 'The complete exact requirement pages stay available');
+  }
+  assert.ok(compactions > 0);
+  const before = await f.prepare(14);
+  closeDb();
+  assert.deepEqual((await f.prepare(15)).messages, before.messages);
+}));
+
 test('an unrelated basename or a large named file cannot monopolize the input budget', () => asCodingWorker(async () => {
   for (const request of ['Read docs/brief.txt and preserve it.', 'Read brief.txt.bak and preserve it.', 'Read brief.txt and preserve it.']) {
     const f = fixture(0, request);
     // The third case is an exact reference but exceeds the bounded input share.
-    writeFileSync(join(f.temp.path, 'brief.txt'), sized('Original input body.\n', request.includes('Read brief.txt and') ? 18000 : 5500));
+    writeFileSync(join(f.temp.path, 'brief.txt'), sized('Original input body.\n', request.includes('Read brief.txt and') ? 35000 : 5500));
     const read = await f.read({ path: 'brief.txt' }, 1);
     await f.prepare(2);
     for (let i = 0; i < 12; i++) {
@@ -202,7 +506,7 @@ test('a coding child prioritizes paged human input rather than the coordinator p
   const first = await f.read({ path: 'brief.txt', start_line: 1, max_lines: 20 }, 1);
   const second = await f.read({ path: 'brief.txt', start_line: 21, max_lines: 20 }, 2);
   await f.prepare(3);
-  writeFileSync(join(f.temp.path, 'invented.txt'), sized('A competing coordinator interpretation.\n', 5500));
+  writeFileSync(join(f.temp.path, 'invented.txt'), sized('A competing coordinator interpretation.\n', 21000));
   const invented = await f.read({ path: 'invented.txt' }, 3);
   for (let i = 0; i < 12; i++) {
     writeFileSync(join(f.temp.path, `module-${i}.txt`), sized('Work on the actual implementation.\n', 9000));

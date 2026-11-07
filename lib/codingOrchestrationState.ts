@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { db, getRun, getSetting, listMessages, listRuns, setSetting } from "./db";
+import { db, getAgentState, getRun, getSetting, listMessages, listRuns, setSetting } from "./db";
 import { getBot } from "./bots";
 import { resolveEndpoint } from "./provider";
 import { taskContext } from "./taskCoordinator";
 import { splitHandle } from "./observations";
 import { deliverableArtifactPaths, registeredArtifacts } from "./artifactRegistry";
 import type { BotProfile } from "./botTypes";
+import { codingContractRequirement } from "./codingContract";
 
 export type CodingOrchestrationConfig = { orchestratorBotId: string; workerBotId: string; maxRepairs: number; autoRouting: boolean };
 type Pinned = CodingOrchestrationConfig & { worker: BotProfile; endpoint: string; model: string; connectionHash: string; repairPolicy?: "budget" };
@@ -73,6 +74,17 @@ export function codingChildren(runId: string) {
 export function codingParentRun(childRunId: string): string | undefined {
   return (codingStore().prepare("SELECT parent_run_id FROM coding_workers WHERE run_id=?").get(childRunId) as { parent_run_id: string } | undefined)?.parent_run_id;
 }
+/** Current intake facts for the ordinary checkpoint and bounded progress
+ * correction. No new workflow state, implicit contract or automatic dispatch. */
+export function codingIntakeInstruction(runId?: string): string {
+  const config = codingTask(runId);
+  if (!config || !runId || codingChildren(runId).length) return "";
+  const requirement = codingContractRequirement(getAgentState(config.conversationId).contract);
+  const next = requirement
+    ? `Next action: set_task_contract from the original request and requirements. ${requirement} Preserve the full task scope; do not invent or weaken checks.`
+    : `Next action: dispatch_coding_worker with a bounded first implementation batch for ${config.worker.name}, the original requirement paths and the requested baseline command. The worker receives the original user request as well as your assignment.`;
+  return `\nCoding intake: no coding worker has run. ${next} The worker can run the baseline and inspect implementation details; you need not read every source/test file before dispatch. If a specific requirement is still missing, read that page once. Owner source review and verify_task follow the worker handback, not intake. This guidance does not change permissions, frozen criteria or approval requirements.`;
+}
 /** Product mutations; browser captures remain evidence, not automatic source-review obligations. */
 export function codingArtifactPaths(runId?: string): string[] {
   if (!runId) return [];
@@ -92,5 +104,5 @@ export function codingInstruction(runId?: string): string {
   const repairs = config.repairPolicy === "budget"
     ? "You decide whether another repair is needed from source inspection and test results. Continue repairs until the original checks pass, a real blocker prevents progress, or the shared request/time budget is exhausted; there is no separate fixed repair count."
     : `Use at most ${config.maxRepairs} repair attempts across this entire task including Continue.`;
-  return `\n\nCODING ORCHESTRATION: You plan and review; ${config.worker.name} implements. Briefly announce delegation, then use dispatch_coding_worker for implementation and code repairs. You cannot write files, run arbitrary shell, install runtimes/tools or call arbitrary MCP tools. Define the original contract with structured file_exists/file_contains output paths, browser assertions and source_url criteria BEFORE dispatch; do not supply command checks. verify_task runs harness-owned syntax/page-load checks and project tests pinned to the worker handoff. Project test runners are executable project code, not an OS sandbox. Use structured browser checks for visible/hidden elements, text/value, loaded images and WebGL. Declare click/fill/reload steps for interactive acceptance; each scenario starts empty and reload preserves its own storage. Remaining semantic requirements still need actual evidence. Send a self-contained assignment. After handback, read all current resulting source files yourself (every needed page/line), inspect recorded workerEvidence, and run verify_task BEFORE your final answer. Worker prose, hashes and its checks cannot replace your source inspection or verification. Use browser observations to target missing or risky behavior instead of blindly repeating every worker interaction; excerpts and stale evidence do not prove coverage. Send concrete defects back for repair, then review again. ${repairs} Retain frozen checks. Announce completion only after review and checks pass; otherwise state precisely what remains unverified. A worker handback is not task completion. Shared budgets and approvals still apply.`;
+  return `\n\nCODING ORCHESTRATION: You plan and review; ${config.worker.name} implements. Briefly announce delegation, then use dispatch_coding_worker for implementation and code repairs. You cannot write files, run arbitrary shell, install runtimes/tools or call arbitrary MCP tools. Define the original contract with structured file_exists/file_contains output paths, browser assertions and source_url criteria BEFORE dispatch; do not supply command checks. verify_task runs harness-owned syntax/page-load checks and project tests pinned to the worker handoff. Project test runners are executable project code, not an OS sandbox. Use structured browser checks for visible/hidden elements, text/value, loaded images and WebGL. Declare click/fill/reload steps for interactive acceptance; each scenario starts empty and reload preserves its own storage. Remaining semantic requirements still need actual evidence. Assign one coherent, verifiable batch: one behavior or a small set of directly related modules. Start with a foundation needed by later batches; do not assign every unfinished module at once. Include relevant paths and a check command, not a copy of the whole specification. The original request and frozen whole-task contract are inherited. After each handback, inspect changed source (every needed page/line), recorded workerEvidence and verify_task results, then assign the next unfinished batch or concrete repair. A partial batch may finish with inherited whole-task checks still failing; those failures remain yours to resolve. Review all resulting source and run verify_task BEFORE your final answer. Worker prose, hashes and its checks cannot replace your source inspection or verification. Use browser observations to target missing or risky behavior instead of blindly repeating every worker interaction; excerpts and stale evidence do not prove coverage. Send concrete defects back for repair, then review again. ${repairs} Retain frozen checks. Announce completion only after review and checks pass; otherwise state precisely what remains unverified. A worker handback is not task completion. Shared budgets and approvals still apply.`;
 }

@@ -1,8 +1,8 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { addMessage, closeDb, createConversation, getObservation, insertRun, markObservationsPacked, saveMemory } from "../lib/db.ts";
-import { archiveIfLarge, withHandle } from "../lib/observations.ts";
+import { addMessage, addObservation, closeDb, createConversation, getObservation, insertRun, markObservationsPacked, saveMemory } from "../lib/db.ts";
+import { archiveIfLarge, messageObservationHandle, withHandle } from "../lib/observations.ts";
 import { executeTool } from "../lib/tools.ts";
 import { writeWorkspaceFile } from "../lib/workspace.ts";
 import { prepareMessages } from "../lib/context.ts";
@@ -109,12 +109,14 @@ test("omitted and packed reads return exact bytes even when an archive still exi
   assert.equal((await executeTool("read_file", { path: "large.txt", start_line: 20, max_lines: 5 }, context)).result.unchanged, true, "a visible restored range is deduplicated normally");
 });
 
-test("a 32k prompt can omit a 13KB source, restore a targeted range and perform the actual repair", async () => {
+test("a 32k prompt can omit an unnamed 13KB source, restore a targeted range and perform the actual repair", async () => {
   const { root, context } = setup(); useProvider("http://127.0.0.1:1/v1");
   const lines = Array.from({ length: 234 }, (_, i) => `<!-- source line ${i + 1}: ${'preserved '.repeat(4)}-->`);
   lines[0] = '<!doctype html><html><body>'; lines[119] = '<button>BROKEN_CONTROL</button>'; lines[233] = '</body></html>';
   writeWorkspaceFile("index.html", lines.join('\n'), root);
-  addMessage(context.conversationId, 'user', 'Repair the broken control without changing the rest of index.html.', { runId: context.runId });
+  // Exact human-named inputs now retain priority at this size. Exercise actual
+  // omission/recall for ordinary discovered implementation source instead.
+  addMessage(context.conversationId, 'user', 'Repair the broken control without changing the rest of the page.', { runId: context.runId });
   let serial = 0;
   const saveCall = (name, args, result) => {
     const id = `context-${++serial}`;
@@ -126,11 +128,11 @@ test("a 32k prompt can omit a 13KB source, restore a targeted range and perform 
   const saved = saveCall('read_file', { path:'index.html' }, first.result);
   assert.ok(saved.handle); tracker.observe('read_file', {}, first.result, 'done');
   for (let n=0;n<12;n++) addMessage(context.conversationId, 'assistant', `Earlier task detail ${n}. ` + 'Historical detail does not contain the source bytes. '.repeat(800), { runId:context.runId });
-  // Two newer real sources exceed the bounded source horizon. Bookkeeping
-  // exchanges alone must not displace an otherwise useful source read.
-  for (const name of ['helper-a', 'helper-b']) {
+  // Newer implementation sources exceed the actual token budget. A fixed
+  // number of tiny reads must no longer evict an otherwise fitting source.
+  for (const name of Array.from({ length: 8 }, (_, index) => `helper-${index}`)) {
     const path = `${name}.js`;
-    writeWorkspaceFile(path, `export const name = ${JSON.stringify(name)};`, root);
+    writeWorkspaceFile(path, `export const name = ${JSON.stringify(name)};\n` + '// Implementation details retained for the pending repair.\n'.repeat(210), root);
     const read = await executeTool('read_file', { path }, context);
     assert.equal(read.result.error, undefined);
     saveCall('read_file', { path }, read.result);
@@ -170,6 +172,22 @@ test("only an evicted prior archive page receives recovery metadata", async () =
   const restored = await executeTool('obs_recall', {handle:archived.handle, page:1}, context);
   assert.equal(restored.result.contextRecovery.reason, 'omitted');
   assert.equal(restored.result.text, first.result.text);
+
+  // A recalled page can itself become an on-demand packed companion, without
+  // changing the original journal row or adding an @@obs marker to it.
+  saveMemory(context.conversationId, '', []);
+  const content = JSON.stringify(first.result);
+  const handle = messageObservationHandle(context.conversationId, row.id, content);
+  addObservation({handle, conversation_id:context.conversationId, tool:'obs_recall', content, bytes:Buffer.byteLength(content), first_request:3});
+  assert.equal((await executeTool('obs_recall', {handle:archived.handle, page:1}, context)).result.contextRecovery, undefined,
+    'An archive alone does not make a visible result unavailable');
+  markObservationsPacked([handle], 3);
+  const packed = await executeTool('obs_recall', {handle:archived.handle, page:1}, context);
+  assert.deepEqual(packed.result.contextRecovery, {reason:'packed', sourceMessageId:row.id});
+  assert.equal(packed.result.text, first.result.text);
+  store(context, packed, 'obs_recall');
+  assert.equal((await executeTool('obs_recall', {handle:archived.handle, page:1}, context)).result.contextRecovery, undefined,
+    'A newly visible page must not keep receiving neutral-recovery treatment');
 });
 
 test("another run's read does not suppress this run's", async () => {

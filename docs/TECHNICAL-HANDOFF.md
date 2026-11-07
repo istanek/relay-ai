@@ -1,6 +1,2287 @@
 # Technical handoff: Relay AI
 
-## Current feature checkpoint — 5 November 2026
+## Current feature checkpoint — 6 November 2026
+
+**7 November — final-plan candidate completed and inspected; NO ACTIVE TRIAL:**
+Authoritative consolidated report: [FINAL-COMPLETION-VALIDATION-2026-11-07.md](FINAL-COMPLETION-VALIDATION-2026-11-07.md).
+Frozen build `gJ3MQmXjnLFkC3tZ6Vs97` passed the actual original task in3560.916s
+(59m20.916s),267/267 supplied cases,53/53 independent audit-v2 groups,7/7 protected
+inputs,closed structured owner plan and truthful final results. Eight workers
+plus owner:421 recorded rounds,361 compactions. All14 owned processes exited;
+archives retained,installed config unchanged,Qwen healthy. Two actual UI reloads,
+238 probes5–79ms,no page errors; Spectre terminal observation6.178s.
+Both focused same-build live gates and full3330-test validation passed as detailed
+in the report (3323 passed,7 skipped). Runtime remains542/542 equivalent.
+
+Manual delivery review retains a documentation-consistency finding: progress.md
+ends with worker-era pending coordinator-review notes, without an owner recap.
+The later structured plan/receipts do establish completed review; do not hide the
+stale exported wording or claim every artifact polished. Significant repeated
+inspection overhead also remains. No separate final reviewer bot ran in the full
+trial; the standalone reviewer diagnostic is distinct evidence. This is not a
+two-hour/full-hour endurance pass,not local-Qwen KV validation,not native ARM64/mac
+execution,not a general release-readiness claim. No merge/push/installer/release.
+Previous partial/failing trial evidence remains unchanged. All active-monitor
+cells have finished; do not restart any recorded trial.
+
+**7 November 10:25 UTC — full trial still active,45minutes,265/267:**
+Same root `mw67pvviium91g`, build `gJ3MQmXjnLFkC3tZ6Vs97`, prefix
+`coding-final-plan-reference-audit-v2-20261107-run1.jsonl`. Third worker
+`mw68g03mhke7fa` returned at64-turn scheduling boundary (439s,65 rounds,
+61 compactions),255/267. Fourth `mw68q6md9cuz9n` returned explicit verification
+(445s,60 rounds,56 compactions),261/267. Fifth `mw690hns0h0yzq` returned explicit
+verification (434s,53 rounds,49 compactions),265/267. Parent handled all without
+Continue and started sixth `mw69atpci17wvh` to address remaining work. Preserve
+repeated-inspection inefficiency; not a completion claim. Second actual UI reload
+at10:00:12UTC succeeded, no recorded page errors; protected hashes7/7 at10:17UTC.
+Runtime/model/prompt/tests unchanged. Active monitoring exec cell g2:1977.
+
+**7 November 10:01 UTC — same final-plan full trial,20minutes,still running:**
+Root `mw67pvviium91g` started09:40:07UTC. First worker `mw67r4r8za6eie`
+returned an explicit verification handback after529s,49 rounds/37 compactions,
+23/267 cases. Second `mw683ik8tgic9w` reached136/267(125/125 base) then
+returned needs_review after529s,65 rounds/55 compactions; recorded cause is the
+repeated-inspection guard, not a successful worker. Parent reviewed/verified
+both partial outcomes and dispatched third `mw68g03mhke7fa` without user Continue.
+Do not call this efficient or complete yet. Seven protected hashes unchanged at
+09:57UTC. Original frozen runtime/input/model remain untouched. Full trial and
+owned PIDs/evidence locations are below; monitor through actual outcome.
+
+**7 November 09:40 UTC — final-plan live gates pass; full original trial ACTIVE:**
+Build `gJ3MQmXjnLFkC3tZ6Vs97` passes the real handback gate in395.384s,
+14/14 cases,3/3 protected files,42 recorded rounds/12 compactions. Owner closed
+all four plan steps and delivered accurate source/test results. UI80 probes0–11ms,
+one reload,no errors; all12 owned PIDs exited,installed config unchanged,Qwen healthy.
+Read-only review also passes in245.173s: owner/reviewer completed,25 rounds,
+11 compactions,26 requested files fully exposed,38/38 preserved. Reviewer delivered
+the literal timestamp safe-integer mismatch and clear static-review limitations.
+UI50 probes1–3ms,one reload,no errors,terminal composer enabled; all13 PIDs exited.
+Both archived plans pass the independent strict closure audit. Observer-only
+helpers were adapted to focused-driver sample/terminal event shapes; no runtime,
+workload or provider change. Prefixes: `handback-final-plan-reference-20261107-run1.jsonl`
+and `review-final-plan-reference-20261107-run1.jsonl` under tests/.tmp.
+
+Full original trial active: `coding-final-plan-reference-audit-v2-20261107-run1.jsonl`.
+Runner73932,host57868,driver19856,GPU observer12880. Isolated root
+`tests/.tmp/spark-harness-test-VYGGnW`; `.observer.json` records process births.
+Same original21 modules,prompt,seven protected inputs,audit-v2 baseline10/53,
+public baseline11/267,NVIDIA gpt-6.1-sol High32k,7200s/1000 shared requests.
+Started host09:39:57UTC. No Continue/steering/restart/runtime or input edits.
+Monitor to actual terminal evidence, inspect plan/final answer/artifacts as well
+as both suites, archive and confirm owned-only cleanup. Driver pass alone is
+insufficient; host also requires independent final-plan audit. No release claim.
+
+**7 November 09:26 UTC — final-plan candidate validated; actual handback gate active:**
+Run2 full suite: 3323 passed, zero failed, seven skipped (3330 total,346.361s).
+Types/checkJs/lint passed. Frozen build `gJ3MQmXjnLFkC3tZ6Vs97` has542/542
+runtime inputs matching checkout. First actual trial is
+`tests/.tmp/handback-final-plan-reference-20261107-run1.jsonl`, started09:26UTC.
+Runner89356,host89520,driver38024; `.observer.json` records process births and
+isolated database `tests/.tmp/spark-harness-test-KqmQnt/history.db`.
+Original handback driver/model/High32k/1200s/200 shared requests unchanged.
+Do not steer, restart or mutate the frozen runtime. Inspect terminal evidence
+and cleanup before launching the prepared same-build review and full trial.
+
+**7 November 09:18 UTC — final-plan validation rerun, no live trial yet:**
+Full run1 retained: 3315 passed, eight failed, seven skipped (3330 total,
+353.512s). Seven failures came from the scripted prefix-budget fixture leaving
+its final Answer step in_progress while expecting completed. It now explicitly
+records preparation complete; context/response-budget assertions are unchanged.
+The eighth exposed loss of the original stagnation reason: closure now retains
+that reason alongside the precise unfinished-plan reason. All 81 targeted tests
+across prefix stability, loop trace, completion and stagnation pass (42.384s).
+Full validation/build run2 is active under PID77444; status
+`tests/.tmp/final-plan-validation-20261107-run2.json`. Build wrapper now gates on
+run2. Runtime/source frozen again at09:17UTC; the same prepared live trials below
+have not been launched. Keep run1 failures; no acceptance gates weakened.
+
+**7 November 09:10 UTC — final-plan candidate validating (no live trial active):**
+Two new failure reproductions fail on prior code and pass after the fix. Four
+targeted completion/checkpoint regressions pass. A wider focused test command hit
+its60s shell timeout before completion; retained as interrupted,not a test pass.
+No orphaned focused-test processes remained. Full types/checkJs/lint/tests/build
+now run under PID70140: `.release/validate-build-final-plan-20261107-run1.ps1`.
+Status `tests/.tmp/final-plan-validation-20261107-run1.json` and build status
+`tests/.tmp/final-plan-build-20261107.json`. Stage prepared name
+`.release/relay-final-plan-20261107`; runtime frozen for this validation at09:09UTC.
+
+Prepared sequential actual-model gates, not yet launched: wrappers
+`.release/run-final-plan-handback-20261107.ps1`,
+`.release/run-review-final-plan-20261107.ps1`,
+`.release/run-final-plan-reference-v2-20261107.ps1`.
+They retain original drivers, workload, prompt, protected tests, model and limits.
+The new full host additionally runs a read-only post-archive completion audit;
+an unfinished final plan prevents the host calling the trial passed, even if the
+original driver passes its functional checks. The independent observer
+`.release/audit-trial-completion-20261107.mjs` reproduced false completion in the
+archived previous run and saved its `.completion-audit.json` (passed:false).
+No original evidence modified, no new live trial started during validation.
+
+**7 November 09:08 UTC — functional trial passed; manual closure audit found false completion:**
+The frozen `9zRNrFGLqC_U47YtR_ZVO` full trial ended naturally in3117.070s
+(51m57.070s), with267/267 public cases and53/53 audit-v2 groups,7/7 protected
+inputs unchanged. Driver recorded passed. Across owner+six workers:365 recorded
+model rounds,319 compactions. UI208 probes5–51ms,two live reloads,no page errors,
+terminal composer enabled; Spectre saw completion after7.181s. All14 recorded
+owned PIDs (including passive observer) exited,archives present,installed config
+unchanged,loaded Qwen healthy. This is NOT an hour-long success or local KV trial.
+
+Manual inspection OVERRIDES an unqualified completion claim: owner left its last
+plan step in_progress and explicitly said progress.md still had stale pending
+parent-review/final-verification notes. The recorded-only closing answer was
+promoted to completed because unfinishedTaskPlan counted in_progress only when
+another pending step existed. Preserve the original driver pass and artifacts;
+record this as a functional/check pass with a FAILED strict completion audit.
+No separate reviewer bot participated in this full trial: Spark performed source
+review; the independent53-group audit is executable checking. The separate earlier
+same-build review gate remains a distinct passing actual-model review trial.
+
+Small candidate fix in lib/runLoopCompletion.ts: count every non-completed step,
+retain a precise unfinished-plan reason in recorded-only closure, and clarify the
+existing one-turn verified-work checkpoint (do not recall a successful receipt
+just to reconfirm it; dispatch actual remaining file work). No automatic plan/file
+edit, new loop, allowance or acceptance relaxation. Two regressions reproduced
+the bug before this fix (final-plan-before-20261107.log); focused run active in
+tests/.tmp/final-plan-focused-20261107.log. New full validation/build/live gates
+are still required. No live trial running now. No release/merge/publication.
+
+**7 November 08:47 UTC — same full trial still active,39minutes:**
+Root `mw64fan3qpcalw` has automatically received five implementation batches.
+First returned at64-turn scheduling boundary; second and fifth returned explicit
+verification receipts. Third/fourth stopped on repeated-inspection guards after
+184s/216s, retaining partial edits. Parent checked those outputs and continued
+without user intervention. These are retained efficiency/failure observations,
+not relabeled successful child runs. Latest recorded public suite230/267;
+original125/125 remains green. Seven protected inputs unchanged at08:31UTC.
+No frozen runtime/input changes, Continue or manual trial steering. Monitor
+`coding-recall-working-set-reference-audit-v2-20261107-run1.jsonl` to actual end.
+
+**7 November 08:22 UTC — full trial confirms actual scheduling handback:**
+Root `mw64fan3qpcalw` remains running. First implementation worker
+`mw64h7x388nh96` returned needs_review after64normal turns plus its handback
+(65 recorded rounds,55 compactions,626s), with actual partial outcomes20/267.
+The parent inspected source, ran verify_task (failed,34/39 checks and2/12 declared
+requirements covered), and dispatched second worker `mw64wryqzfmh2k` for the
+original order workflow. No user Continue, fresh allowance, or manual intervention.
+This confirms the live64-turn scheduling path; it does not establish whole-task
+completion. Seven protected inputs unchanged at08:13UTC; UI probes remain6–8ms.
+Continue monitoring the same frozen full trial listed below.
+
+**7 November 08:11 UTC — both focused live gates pass; full original trial ACTIVE:**
+Frozen build `9zRNrFGLqC_U47YtR_ZVO` passed the independent read-only review
+in 313.684 seconds. Owner and reviewer both completed; 28 recorded model rounds,
+14 compactions, all 26 requested files fully exposed and all 38 files preserved.
+The reviewer returned a literal createdAt integer-vs-safe-integer contract finding;
+passing this workflow gate does NOT certify the reviewed fixture defect-free.
+UI: 64 probes (1–7 ms), one reload, zero errors, terminal composer enabled.
+All 12 owned processes exited; archives present, installed config unchanged,
+loaded Qwen healthy. Evidence: `review-recall-working-set-reference-20261107-run1.jsonl`.
+
+Full unchanged 21-module trial started 08:07:54 UTC, root `mw64fan3qpcalw`:
+`tests/.tmp/coding-recall-working-set-reference-audit-v2-20261107-run1.jsonl`.
+Runner `.release/run-recall-working-set-reference-v2-20261107.ps1`, PID63224;
+host42724, driver70376, passive GPU observer3532. Isolated root
+`tests/.tmp/spark-harness-test-jcla5H`; observer JSON records owned process births.
+Same NVIDIA `azure/openai/gpt-6.1-sol`, High, 32k, 7200s, 1000 shared requests;
+original workload/prompt, seven protected inputs, audit-v2 baseline10/53 and
+public baseline11/267. This is a cloud reference trial, not a local KV measurement.
+Runtime has 542/542 matching inputs. Monitor through actual terminal evidence,
+then archive/check cleanup. No steering/Continue/restart/runtime or workload edits,
+overlapping trials, merge, installer, publication, or release-readiness claim.
+
+**7 November 08:01 UTC — recalled-source build passes handback; review ACTIVE:**
+Build `9zRNrFGLqC_U47YtR_ZVO` naturally completed the two-batch fixture in
+506.036 seconds: 14/14 checks, 3/3 protected inputs, 49 recorded model rounds,
+18 compactions. UI 102 probes (0–6 ms), one reload, no page errors; terminal
+composer enabled. All 12 recorded owned processes exited, all archives present,
+installed configuration unchanged, Qwen healthy. This is not an endurance result.
+Evidence: `tests/.tmp/handback-recall-working-set-reference-20261107-run1.jsonl`.
+
+Now monitoring `tests/.tmp/review-recall-working-set-reference-20261107-run1.jsonl`:
+runner65076, host12388, driver86188; isolated root
+`tests/.tmp/spark-harness-test-W9zphH`. Runtime remains frozen. After actual pass
+and cleanup, start `.release/run-recall-working-set-reference-v2-20261107.ps1`
+for the unchanged original full trial; ownership/GPU observers are read-only.
+Do not launch it if review fails, steer or restart a trial, merge, or publish.
+
+**7 November 07:51 UTC — recalled-source build frozen; actual handback gate ACTIVE:**
+Run2 full validation PASSED: 3322 passed, 0 failed, 7 skipped, total3329,
+368.188s. Types/checkJs/lint passed. Build `9zRNrFGLqC_U47YtR_ZVO`,
+542/542 matching runtime inputs, zero mismatches; stage
+`.release/relay-recall-working-set-20261107`. The first EPERM failure is retained,
+not relabeled; unchanged HTML rechecks passed both alone and during full-suite
+load, but the intermittent lock holder has not been identified.
+
+Single actual-model trial launched: runner53328,
+`tests/.tmp/handback-recall-working-set-reference-20261107-run1.jsonl`.
+Monitor/archive/verify cleanup before the prepared same-build review and original
+full 21-module trial. Frozen drivers/workloads/model/limits unchanged. No Continue,
+restart, runtime edits, overlapping trials, merge, installer, or release claim.
+
+**7 November 07:42 UTC — unchanged recalled-source candidate in second validation:**
+Run1: 3321 passed, one failed, seven skipped (3329 total, 369.534s).
+The new source-retention regression passed. The single failure was the existing
+HTML sibling-edit scenario: Windows EPERM on atomic rename after the existing
+300ms retry window. It occurred BEFORE verification, not in a browser check.
+No app-owned open stream is used on that path (synchronous read/write calls).
+The external lock holder is not established. The unchanged seven-scenario HTML
+file passed its isolated recheck with observational real-fs tracing; no rename
+failure occurred during that recheck. No retry policy or test was weakened.
+Retain run1 as failed and the unresolved intermittent filesystem limitation.
+
+Run2 full validation/build active, PID88632, same runtime as 07:32UTC:
+`.release/validate-build-recall-working-set-20261107-run2.ps1` and
+`tests/.tmp/recall-working-set-validation-20261107-run2.json`.
+No live model trial active. The frozen stage has not been created yet.
+
+**7 November 07:32 UTC — review failure retained; recalled-source retention candidate validating:**
+The scheduling-build review gate FAILED after 330.790 seconds. Owner completed,
+but reviewer ended needs_review after 290.607 seconds, 28 rounds/19 compactions.
+It inspected all 26 named files and preserved all 38 fixture files; it returned
+a static timestamp-validation finding and a separate interpretation uncertainty.
+The no-progress guard stopped repeated retrieval. Parent delivered that limitation;
+this is not a passing review gate. UI 67 probes (1–5 ms), one reload, zero errors;
+terminal UI assertions were not reached. All 13 owned processes exited, archives
+are present, installed config unchanged, local Qwen healthy. Evidence prefix
+`tests/.tmp/review-worker-scheduling-reference-20261107-run1.jsonl`.
+
+Diagnostic: the existing budgeted source working set recognizes direct reads but
+not intact archived reads. The saved recall results repeatedly identify their
+recent predecessors as omitted. A deterministic regression reproduced losing
+restored helper sources after small plan/list exchanges. `lib/context.ts` now
+admits an exact one-page read archive from this conversation into the SAME source
+selection. It cannot establish a newer revision, promote partial/forged pages,
+override a later direct read/write/edit, or enlarge the context/response budget.
+No progress guard or acceptance check was relaxed. The new test failed before the
+fix and passes after; all 29 source-context tests passed, including SQLite reopen
+and stale-revision behavior. Request indices were made monotonic afterward.
+
+Full validation/build active, PID80568:
+`.release/validate-build-recall-working-set-20261107-run1.ps1`.
+States `tests/.tmp/recall-working-set-validation-20261107-run1.json` and
+`tests/.tmp/recall-working-set-build-20261107.json`. Runtime frozen at 07:32UTC.
+Prepared stage `.release/relay-recall-working-set-20261107`; sequential unchanged
+live gates have prefixes handback-recall-working-set-reference,
+review-recall-working-set-reference,coding-recall-working-set-reference-audit-v2,
+all 20261107-run1.jsonl. None started yet. Do not overlap or restart trials, send
+Continue, modify frozen inputs/runtime, merge, publish, or claim release readiness.
+
+**7 November 07:20 UTC — scheduling build passed actual two-batch handback; review ACTIVE:**
+The focused run completed naturally in 541.124 seconds (9m01s), with 14/14
+acceptance checks and 3/3 protected inputs unchanged. The first worker returned
+its failed verification; the parent preserved that result, checked it, assigned
+the remaining work, and completed without Continue. Total 49 recorded model
+rounds and 17 compactions. UI: 109 probes (0–12 ms), one live reload, no page
+errors; terminal composer enabled. All 13 owned processes exited, archives are
+present, installed configuration unchanged, and the loaded Qwen remains healthy.
+This is a short workflow result, not an endurance or local-model memory result.
+
+Same frozen build `mAhuXhczMKg_5gTUO3QJ9` now runs the read-only review gate:
+`tests/.tmp/review-worker-scheduling-reference-20261107-run1.jsonl`;
+runner 27668, host 27556, driver 3896. Preserve the frozen inputs/runtime and
+inspect the actual terminal evidence and cleanup before starting the prepared
+full 21-module trial. No merge, installer, publication, or readiness claim.
+
+**7 November 07:07 UTC — scheduling build frozen; first actual-model gate ACTIVE:**
+Full run2 validation PASSED:3321passed,0failed,7skipped,total3328,in375.621s.
+Types/checkJs/lint passed. Frozen build`mAhuXhczMKg_5gTUO3QJ9`,542/542runtime
+inputs match,no mismatches. The run1 failures remain recorded below.
+Single live prefix`tests/.tmp/handback-worker-scheduling-reference-20261107-run1.jsonl`;
+runner44588,host52432,driver88548,isolated`tests/.tmp/spark-harness-test-kL7051`.
+Unchanged original focused driverSHA`cacd793baec24a10f4ab0704fdc1a4cb3c9eeee4b5741d7ec4e38ddf173b2f8c`,
+same model/High/32k,1200s/200sharedrequests,14checks/3protected files.
+Monitor actual terminal/checks/UI/Spectre/cleanup,then same-build read-only review,
+then original full21-module trial. Prepared runners are named below;do not overlap
+trials,change frozen input/runtime/model,send Continue or restart failed runs.
+No merge,installer,publication or release-readiness claim.
+
+**7 November 06:57 UTC — scheduling full validation rerun, live gates still UNSTARTED:**
+First full suite:3319passed,2failed,7skipped,total3328,in372.409s. One fixture
+asserted the original exact worker scope sentence,which the shortened prompt had
+paraphrased;restored that original sentence without changing the test. The other
+was a Windows EPERM rename in an isolated HTML edit;no runtime change made for it.
+Both original failing scenarios passed their focused recheck. Retain the failed
+full run;do not report it as a pass. Types/checkJs/lint had passed.
+Runtime frozen again after the sentence restoration at06:56UTC. New full
+validation/build PID70908: `.release/validate-build-worker-scheduling-20261107-run2.ps1`.
+State `tests/.tmp/worker-scheduling-validation-20261107-run2.json`;fresh build
+state/stage remain as below. No live test active. Both new scheduling regressions
+passed in the first full run;the next full run must verify all remaining checks.
+
+**7 November 06:48 UTC — full closure-reconcile trial interrupted; scheduling candidate validating:**
+Root`mw609aft1of8ec` was intentionally stopped through its owned UI/API after
+1828.676s (30m29s),not a natural timeout or completed endurance trial. Final
+public136/267,audit-v2 38/53,7/7protected unchanged. First worker explicitly
+handed back in462.305s,38rounds/18compactions. Second worker used1172.515s,
+140rounds/130compactions,zero explicit verification. At06:40:20 it had gone790s
+without changing anything except progress.md:102tools,24identical125/125 base
+passes,seven journal rewrites. This kept the existing progress guard satisfied
+while the parent waited. Saved `.worker-repetition.json` and `.intervention.json`
+state the intervention and limitation; failure and all archives remain intact.
+Total199recorded requests/161compactions,owner21/13. UI122probes9–88ms,two reloads,
+zero errors;Stop freed the composer and independent Spectre observed terminal.
+GPU183samples25942–26259MiB,zero local processing (cloud-reference trial).
+All13owned processes gone06:43:29;installed config unchanged,Qwen healthy.
+
+Candidate now schedules a coding-worker handback after64ordinary turns,between
+completed tool groups. This returns actual partial work to the SAME running
+parent,which reviews/verifies and can dispatch the next batch automatically.
+It neither lowers/renews the shared task allowance nor marks results complete.
+It uses existing worker_handback classification and ordinary completion gates;
+Stop,queued steering,time and shared-request limits retain precedence. No hidden
+whole-task Continue requirement or new acceptance authority. Owners/read-only
+reviewers are unchanged. A controlled-provider integration test exercised64real
+journal writes,handback,owner's actual failed check,next repair and actual passing
+check without Continue;both new targeted tests passed. This is protocol proof,
+not live-model proof. The coding-worker instruction was shortened before the
+full rerun; no runtime edits after06:47 UTC.
+
+Validation/build PID67248: `.release/validate-build-worker-scheduling-20261107-run1.ps1`.
+Read `worker-scheduling-validation-20261107-run1.json` and
+`worker-scheduling-build-20261107.json` under tests/.tmp. Fresh stage/builddir
+`.release/relay-worker-scheduling-20261107` / `.next-worker-scheduling-20261107`.
+Prepared sequential live gates: handback-worker-scheduling-reference,review-worker-scheduling-reference,
+coding-worker-scheduling-reference-audit-v2 (all20261107-run1.jsonl). Do not start
+until validation/freeze succeeds. Same original drivers,prompt,workloads,checks,
+model;no overlap/restarts. No merge,installer,publication or release-readiness claim.
+
+**7 November 06:12 UTC — both focused gates passed; original full trial ACTIVE:**
+Read-only review on `44WZONdRxYNdTZHulXVTe` completed naturally in215.300s;
+reviewer194.581s,23rounds/12compactions,owner4/0. All26assigned files completely
+exposed;38/38unchanged;8substantive saved notes. No commands, verification or writes.
+Final review reported no concrete defect, explicitly limited to static inspection.
+This differs from earlier reviewers' timestamp finding; it is not proof of exhaustive
+correctness. UI44probes1–8ms,one reload,zero errors,terminal assertions passed.
+Spectre22activity records,maxgap20081ms. All13owned PIDs gone06:08:04;archives
+present,installed configuration unchanged,Qwen healthy. Evidence prefix
+`tests/.tmp/review-closure-reconcile-reference-20261107-run1.jsonl`.
+
+Original21-module full trial now active,root`mw609aft1of8ec`,started06:11:15.353:
+`tests/.tmp/coding-closure-reconcile-reference-audit-v2-20261107-run1.jsonl`.
+Runner67216,host17032,driver12156;isolated`tests/.tmp/spark-harness-test-1Pp7oh`.
+Observer records owned PIDs/births and exact database/workspace/profile;GPU observer
+has its own `.gpu-owner.json`. Same frozen build,unchanged original prompt/driver,
+real NVIDIA `azure/openai/gpt-6.1-sol`,High,32k,7200s/1000requests. Public baseline
+11/267,independent audit-v2 baseline10/53. No artificial delays or intervention.
+Monitor to actual terminal result,archive checks/UI/Spectre/preservation/cleanup;
+do not modify runtime,workload,protected inputs or model,send Continue,or restart.
+No merge,installer,publication or release-readiness claim. Local model is not used
+by this cloud-reference trial; GPU readings cannot demonstrate its KV efficiency.
+
+**7 November 06:03 UTC — closure-reconcile focused gate PASSED; review starting:**
+Frozen `44WZONdRxYNdTZHulXVTe`,root`mw5zoy9igzyeqg`:430.547s,completed naturally,
+14/14 checks,3/3 protected inputs. First worker88.362s,9rounds/0compactions,
+one explicit failed verify;second157.743s,14/2,one explicit passing verify.
+Owner19/8,total42/10. Actual `verified-work-checkpoint` at06:01:26.803,round13;
+owner reconciled all four plan steps and produced final checked answer. No steering.
+UI87 probes1–9ms,one reload,zero page errors,terminal assertions passed.
+Spectre46records,maxgap20094ms. All13 owned PIDs gone06:03:12,archives present,
+installed config unchanged,Qwen healthy. Short focused pass,not endurance/local KV.
+New single review trial `review-closure-reconcile-reference-20261107-run1.jsonl`
+uses unchanged read-only driver/source on this build. Inspect/clean it before
+launching prepared original full coding runner; runtime remains frozen.
+
+**7 November 05:56 UTC — closure-reconcile frozen; first live gate active:**
+Build `44WZONdRxYNdTZHulXVTe`,542/542 runtime inputs identical,no mismatches.
+Single live prefix `tests/.tmp/handback-closure-reference-20261107-run1.jsonl`,
+root `mw5zoy9igzyeqg`,runner66756,host80852,driver19036. Observer records13 owned
+PIDs and isolated `tests/.tmp/spark-harness-test-W31pju` database/workspace/profile.
+Unchanged driverSHA `cacd793baec24a10f4ab0704fdc1a4cb3c9eeee4b5741d7ec4e38ddf173b2f8c`,
+same real NVIDIA model High/32k,1200s/200requests,14checks/3protected inputs.
+Monitor exec cell `g2:1762` reads compact status every49s. No runtime/workload/model
+edits,Continue/restart or simultaneous trial. Inspect explicit handbacks,actual
+owner `verified-work-checkpoint` events,terminal UI,preservation,cleanup. Then
+same-build review and original full trial,only after actual prerequisite success.
+
+**7 November 05:53 UTC — closure-reconcile validation PASSED; build active:**
+Full run2 suite **3319 passed,0 failed,7 skipped,total3326**,360.866s; types,
+checkJs and lint passed. New owner reconciliation tests cover remaining work,
+restored tools,current source,queued work and worker isolation without granting
+completion. Runtime frozen after the Send-now catch correction at~05:45 UTC.
+Earlier validation was interrupted DURING tests after static checks passed;
+its incomplete log remains,not counted as a pass. Current runner PID19716:
+`.release/validate-build-closure-reconcile-20261107-run2.ps1`.
+Read `closure-reconcile-validation-20261107-run2.json` and
+`closure-reconcile-build-20261107.json` under tests/.tmp. New isolated stage
+`.release/relay-closure-reconcile-20261107`,builddir`.next-closure-reconcile-20261107`.
+Prepared but UNSTARTED: same-prompt handback,read-only review,original21-module
+full trial under closure-reconcile prefixes. Live gate success and cleanup are
+required sequentially; do not overlap tests or change the frozen candidate.
+
+**7 November 05:43 UTC — full recall-interface trial FAILED; closure checkpoint candidate:**
+Frozen `QEBqaUCiyKgHkhLDia1CX`, root `mw5wz48bisdrm8`, ended naturally
+`needs_review` after **3322.773s (55m23s)**. Original public **267/267**,
+independent audit-v2 **53/53**, seven protected inputs unchanged. No manual
+Continue/Stop/restart. Total **388 recorded requests / 337 compactions**;
+owner63/55. Three early workers stalled without explicit verify; two subsequent
+workers handed back real partial failures and the final worker completed.
+Owner then passed33 checks but repeatedly recalled source/receipts, retaining
+old226/267 notes and two unfinished plan steps. The repetition guard stopped it.
+This is correct output evidence with failed autonomous closure, NOT a successful
+endurance trial or release approval. Preserve this failure and its entire archive.
+
+Evidence prefix `tests/.tmp/coding-recall-interface-reference-audit-v2-20261107-run1.jsonl`
+has `.sqlite`, `.workspace`, `.summary.txt`, `.health.json`, `.final-decisions.json`,
+`.closure-observer.json`, `.cleanup-verified.json`. UI219 probes10–135ms,two active
+reloads,no page/HTTP errors,terminal composer enabled. Spectre terminal needs_review
+observed,zero unresponsive episodes,max sample gap20126ms. GPU329 samples25918–26248MiB,
+zero active local slots (NVIDIA cloud inference, not Qwen/KV validation).
+All14 owned PIDs gone05:37:49; installed configuration unchanged; local Qwen healthy.
+
+Candidate now gives a verified coding owner ONE planning turn with update_plan
+to reconcile stale notes/open steps against current successful evidence. It
+requires owner source coverage,current verification,settled operations and named
+reviews; queued work and worker roles bypass it. Normal tools return immediately
+afterward for real remaining work. It does not mark plans/checks/tasks complete,
+change acceptance or relax the final fence. Two focused protocol regressions pass
+using isolated databases and actual local project checks; these use a controlled
+model response and are NOT live-model validation. Full validation/build and real
+same-prompt gates remain required. No merge, installer, publication or readiness.
+
+**7 November 05:12 UTC — full trial still active (~33min):**
+Root `mw5wz48bisdrm8` automatically recovered three stagnating workers and verified
+their partial changes. Worker2 `mw5xcodshn94dj`:309s,45 rounds/37 compactions,zero
+explicit verifies;worker3 `mw5xkmz16t7jhn`:328s,44/39,zero verifies. Worker4
+`mw5xsqhfxocir4` did explicitly verify once and used the handback boundary:496s,
+64/59,needs_review because whole-task outputs remain unfinished. Actual latest
+public result226/267. Fifth worker `mw5y4qaajc7ce5` now active;owner31 rounds/4verifies.
+No manual Continue/Stop/restart or frozen runtime/workload changes. Compact monitor
+is now cell `g2:1710`; former `g2:1701` was stopped ONLY as an observation loop,
+not the actual trial. Continue through terminal evidence and cleanup.
+
+**7 November 04:55 UTC — full trial ongoing, preserve partial failure:**
+Root `mw5wz48bisdrm8` still active (~15min), same frozen run/build below. First worker
+`mw5x0fmw1sxx6o` stopped on repeated inspection after506s,57 rounds/47 compactions,
+zero explicit verify calls; original125/125 and combined136/267 actual checks.
+Do not present it as clean explicit handback. Parent automatically verified and
+dispatched `mw5xcodshn94dj` for four Extended modules. Latest actual whole-suite
+result215/267. No manual Continue/Stop/restart/runtime edit. Continue monitoring to
+natural completion unless a concrete actionable regression warrants retaining a
+deliberate-stop diagnostic. Monitoring cell `g2:1701` emits compact snapshots about
+every49s; it does not control the run. Seven protected inputs unchanged at04:46:40.
+
+**7 November 04:40 UTC — both focused gates passed; original full coding active:**
+Read-only review on `QEBqaUCiyKgHkhLDia1CX` passed: owner266.347s,4 rounds/0
+compactions;reviewer241.055s,28/16,nine substantive notes. Actual complete source
+exposure26/26,38/38 files preserved,zero command/verify/mutation calls. Both completed.
+Static finding again concerns safe-integer timestamp validation beyond SPEC; not
+an executed reproducer and not a Relay runtime defect. UI55 probes1–12ms,one reload,
+zero errors,terminal assertions passed. Spectre25 activity records,max raw gap30126ms;
+no terminal Spectre record before app closure. Installed config unchanged;all13
+owned PIDs gone04:38:59,Qwen healthy. See review prefix `.summary.json`,`.health.json`,
+`.cleanup-verified.json`; failures from earlier builds remain archived.
+
+Single full coding trial started04:39:12, prefix
+`tests/.tmp/coding-recall-interface-reference-audit-v2-20261107-run1.jsonl`.
+Runner48820,host62512,driver80292,GPU observer27372. Owned paths/PIDs in`.observer.json`;
+database `tests/.tmp/spark-harness-test-M2NJ8i/history.db`. Same frozen build,
+original21-module prompt/workload/seven protected inputs, baseline11/267 public
+and10/53 independent audit-v2. NVIDIA reference model High/32k,7200s/1000 shared
+requests,7800s watchdog. No artificial waiting. Runtime/driver/prompt/model frozen;
+no Continue/restart/new parallel trial. Monitor actual work, UI/Spectre/GPU and
+protected files, then archive and inspect real completion/cleanup. Cloud reference
+trial is not local Qwen/KV measurement. No installer, merge, publication or readiness.
+
+**7 November 04:33 UTC — focused recall-interface workflow PASSED; review active:**
+Same frozen build `QEBqaUCiyKgHkhLDia1CX`. Focused root `mw5wewih2bxlf4`
+completed naturally in520.203s (8m40s),14/14 actual checks,3/3 protected inputs.
+Both workers explicitly verified once; first handed back expected missing README
+failure via runtime boundary, second passed via the same boundary. Owner then
+verified and completed. Total51 rounds/18 compactions (owner26/14,workers9/1,16/3).
+UI105 probes1–21ms,one live reload,zero page errors; terminal composer/Stop assertions
+passed. Spectre56 records,max gap20092ms. `.summary.json` and `.cleanup-verified.json`
+under `handback-recall-reference-20261107-run1.jsonl` retain evidence. All12 owned
+PIDs gone04:33:02;archives present;installed config unchanged;Qwen healthOK.
+This is a focused cloud-model workflow pass, not endurance or local KV validation.
+
+Next single trial started04:33:15: `review-recall-interface-reference-20261107-run1.jsonl`,
+runner37204,host69040,driver80988. Same-build read-only review of the unchanged38-file
+archived synthetic project;26 named source files. Preserve all inputs and inspect
+actual review/cleanup before the gated original21-module full coding trial.
+
+**7 November 04:23 UTC — recall-interface frozen; focused real test active:**
+Build `QEBqaUCiyKgHkhLDia1CX` completed at04:19:58;542/542 runtime inputs
+match checkout. Validation remains the retained3316/1/7 full-suite result plus
+the38 passing targeted headroom checks and passing types/checkJs/lint, as explained
+below. No runtime edits after04:17:54. One actual trial is active:
+`tests/.tmp/handback-recall-reference-20261107-run1.jsonl`, runner16460,
+host84956,driver44948. `.observer.json` records isolated paths and owned processes.
+Same driver/prompt/model/14checks/3immutable inputs as the previous failed trial.
+Do not change the frozen runtime or send Continue/restart. Inspect the actual
+second-worker explicit verification as well as driver assertions before proceeding
+to the gated same-build review and full coding runners. No installer/merge/release.
+
+**7 November 04:18 UTC — recall-interface validation correction and build:**
+First full suite: **3316 passed,1 failed,7 skipped**,357.124s. Sole failure was
+`head-memory-budget`: enlarged tool description left371 response tokens versus
+the original384 minimum. Shortened that description without changing assertions
+or context limits; all38 head-memory/output-reserve/prefix checks passed afterward.
+Run2 validates types/checkJs/lint and records that targeted resolution against the
+retained full-suite failure; it is NOT another full-suite execution. Runner PID640:
+`.release/validate-build-recall-interface-20261107-run2.ps1`. Read
+`recall-interface-validation-20261107-run2.json`, then `recall-interface-build-20261107.json`.
+No runtime edits after04:17:54. Focused real test still unstarted; launch the prepared
+recall-interface runner only after build/equivalence pass. Same-build review/full
+runners are now prepared but also unstarted and require focused success.
+
+**7 November 04:09 UTC — focused handback trial FAILED; recall-interface candidate validating:**
+The `handback-checkpoint-reference-20261107-run1.jsonl` trial ended naturally
+`needs_review` after **679.933s (11m20s)**, not a completed endurance run. Frozen
+build `JK_xTDgEkzumEaAcOHVBy` is unchanged. Actual project checks **14/14** and
+**3/3 protected inputs unchanged**. First worker used the actual explicit
+verification boundary after one failed receipt (missing future README), 90.158s,
+8 rounds/1 compaction. Second worker repaired its files but stalled on repeated
+recall before explicit verification: 230.864s,20 rounds/12 compactions,zero verifies.
+Owner ran actual final checks, but its contract still had four unlinked requirements;
+one attempted extension used file_contains for a behavior requirement and was
+correctly rejected. Owner then repeated history retrieval and ended unverified.
+Total **66 recorded rounds/40 compactions**; no false completion, no Continue.
+
+Retained SQLite/workspace/app/Spectre logs, `.closure-observer.json`, `.health.json`
+and `.cleanup-verified.json` under that prefix. UI137 probes0–7ms,one active reload,
+zero page errors. Final UI assertions were NOT reached because completion failed.
+Spectre70 records,max raw gap20079ms. All12 recorded owned PIDs gone04:03:00;
+Qwen health OK; installed config unchanged. No GPU samples for this short cloud test.
+
+Next narrow repair reuses existing journals/tools: a compacted recall page points
+directly to its original query/handle and page, avoiding recursive page archives;
+history results carry their query. Saving a contract with missing check links now
+returns exact unlinked requirements and real discoverable project check names,
+without guessing links, executing checks or granting acceptance. Tool schema keeps
+execution restrictions in constraints. Three regressions failed before repair and
+pass after. Related-suite command hit its60s launcher timeout; partial output is
+retained and is not a pass. Full validation/build PID40592 started04:08:45:
+`.release/validate-build-recall-interface-20261107.ps1`, statuses
+`tests/.tmp/recall-interface-validation-20261107.json` and
+`recall-interface-build-20261107.json`. No runtime edits during validation.
+
+Prepared UNSTARTED focused runner `.release/run-recall-interface-handback-20261107.ps1`,
+prefix `tests/.tmp/handback-recall-reference-20261107-run1.jsonl`, same unmodified
+driver/prompt/14 checks/model/settings. Do not launch until validation/build pass.
+Older JK review/full runners must NOT run after this failed prerequisite. Inspect
+new focused result and cleanup first; only then prepare same-build review/full.
+No installer, main merge, publication, or release-readiness claim.
+
+**7 November 03:50 UTC — checkpoint candidate frozen; focused REAL handback trial active:**
+Build **`JK_xTDgEkzumEaAcOHVBy`**, `.release/relay-command-checkpoint-20261107`,
+542/542 runtime inputs match. Full run2 validation **3314 passed / 0 failed /
+7 skipped**; types/checkJs/lint and diff whitespace checks passed. No runtime
+edits after validation. Earlier small-context failures/logs remain retained.
+
+Active single trial: `tests/.tmp/handback-checkpoint-reference-20261107-run1.jsonl`.
+Runner `.release/run-command-checkpoint-handback-20261107.ps1` PID **90836**;
+host **44112**, driver **63076**. Actual production Electron + NVIDIA reference
+model, High/32k, 1200s/200 shared requests. Synthetic two-module project, original
+baseline **1/14**, three immutable inputs. This is focused diagnostic, not endurance.
+Database/workspace/profile are in `tests/.tmp/spark-harness-test-hTh5eK`;
+`.observer.json` records owned PIDs and process creation times. Do not modify the
+frozen app/driver/prompt/model/workload, send Continue, restart, or overlap trials.
+On completion inspect actual first failed README receipt, runtime handback guard,
+second batch and 14 final checks, immutable inputs, UI/Spectre/logs and cleanup.
+If passed, run the prepared same-build review and then original full coding
+trial, inspecting evidence/cleanup between them. No installer/merge/release claim.
+
+**7 November 03:42 UTC — old full trial archived after deliberate Stop; new validation run2:**
+No model trial is active. `coding-worker-handback-reference-audit-v2-20261107-run1.jsonl`
+was intentionally stopped at 03:35:02 UTC after **3880.422s (64m40s)** because
+repeated partial-batch inspections were already diagnosed. This is not natural
+timeout or successful endurance. Its separate `.intervention.json` records the
+owned test Stop; frozen runtime/prompt/workload/model/protected files were unchanged.
+Unchanged driver retained SQLite/workspace/logs and executed terminal assertions:
+**220/267 public, 44/53 independent audit-v2, 7/7 protected inputs unchanged**.
+Fifteen original modules changed, helper added, progress saved, README missing;
+remaining audit failures are unimplemented modules/documentation. Final recorded
+stats: owner 61 rounds/57 compactions; workers 128/113, 112/106, 65/59, 79/72 =
+**445 recorded rounds / 407 compactions**. Two workers stopped stagnant inspection;
+last worker/root explicitly stopped. All five verification receipts remained failed.
+Seven handback command receipts matched their originals, including six failures.
+
+UI: 258 probes, 9–115ms, active reloads 2285/2262ms, no page/HTTP errors;
+terminal composer enabled, Stop hidden. Independent Spectre reached stopped,
+zero recorded unresponsive episodes, max raw sample gap 20468ms. GPU: 388 samples,
+25918–26531MiB, zero active local slots/errors (cloud inference, not local KV test).
+At 03:35:58 all 14 recorded owned PIDs were gone, archives existed and Qwen health
+was OK. Concurrent validation/build work limits timing comparisons. Summaries:
+`.summary.txt`, `.health.json`, `.cleanup-verified.json`; do not parse the text
+summary as JSON. The first summarizer invocation preceded its health file and
+failed read-only; rerun after health generation succeeded, not a model trial failure.
+
+The command-checkpoint full validation found four 16k response-reserve regressions
+(latest debug result redundantly pinned after a newer verifier receipt). First
+logs/status retained. Compact command fields now omit empty metadata, and the
+existing newer verification checkpoint supersedes redundant debug success output.
+All **101 related tests** pass, with original context-window/assertion limits intact.
+Full validation/build **run2 PID 59652**, status
+`tests/.tmp/command-checkpoint-validation-20261107-run2.json`; build status remains
+`command-checkpoint-build-20261107.json`. Runtime is frozen from validation start.
+Prepared command-checkpoint live runners below remain **UNSTARTED**. When full
+validation/build pass, start the focused handback trial, inspect real evidence and
+cleanup, then same-build review and original full trial. No merge/release/installer.
+
+**7 November 03:27 UTC — preserve latest command output across compaction; validation running:**
+The same full trial continues on its original frozen build (57 minutes, 215/267
+public cases; fourth worker active). Two partial workers ended via stagnation
+guard before `verify_task`; the owner automatically continued. Explicit handback
+alone cannot fix that pre-verification repetition. Checkpoint inspection shows
+it preserves detailed prior failure but only ID/exit/state for a newer successful
+command, or no command output when there is no failure. Actual short successful
+output must remain available without requesting/repeating the command.
+
+Checkout now projects the latest bounded recorded command output alongside the
+earlier failure, reusing the existing receipt helper. Both retain provenance,
+excerpt counts and later-effect flags; no acceptance/source-freshness gate changes.
+The handback note no longer tells the model to blindly rerun every result before
+a later command; final verification remains required. A real 32k compaction
+regression failed before repair (successful output omitted), then related tests
+passed (70/70). An initial related-test failure was its exact-label parser after
+a needless label rewrite; the original label was restored. Logs retained.
+The second no-prior-failure case is now also in the full validation.
+
+Validation/build runner **53328**, `.release/validate-build-command-checkpoint-20261107.ps1`;
+status `tests/.tmp/command-checkpoint-validation-20261107.json` then
+`command-checkpoint-build-20261107.json`. Do not edit runtime during this check.
+Prepared, **UNSTARTED** sequence: `.release/run-command-checkpoint-handback-20261107.ps1`
+(same real missing-output driver), `run-review-command-checkpoint-20261107.ps1`,
+then `run-command-checkpoint-reference-v2-20261107.ps1`. New diagnostic prefix is
+`handback-checkpoint-reference-20261107-run1.jsonl`. Gate each step on actual
+same-build success/cleanup; never overlap model trials. The earlier untested
+`VEvh4BkaSIY8VO8mfOnlt` candidate is retained, not overwritten or represented as
+live-tested. This checkpoint repair is a demonstrated information-loss fix;
+its effect on model repetition still needs measurement. No release readiness.
+
+**7 November 03:14 UTC — missing-output handback candidate built, live diagnostic pending:**
+Full validation passed: **3312 passed / 0 failed / 7 skipped**, types, checkJs and
+lint passed. Frozen build **`VEvh4BkaSIY8VO8mfOnlt`** in
+`.release/relay-failed-handback-20261107`; 542/542 runtime inputs match checkout.
+No runtime edits since validation began. Two new cases cover a genuinely absent
+future README and a later command in the same tool group invalidating the earlier
+handback trigger. Focused regression tests are not live-model proof.
+
+Prepared, **UNSTARTED** `.release/run-failed-handback-live-20261107.ps1` uses a
+synthetic two-module project, three immutable inputs, actual production UI and
+the NVIDIA reference model. It must prove the first failed explicit verification
+returns once with the missing README preserved, the parent continues the second
+batch, and all final checks pass. Prefix `handback-missing-reference-20261107-run1.jsonl`.
+Then same-build read-only review and original full coding runners are prepared;
+both refuse to start without that diagnostic's actual passing result.
+
+One older full trial remains active on unchanged `sKXnSow68BvszxHZVTkn1`
+(resources below). At 42 minutes, first worker naturally handed back after
+two failed verifications; second reached 125/125 base checks but ended
+`needs_review` after repeated inspections, without an explicit verification.
+Parent is dispatching the next batch. Current combined result 136/267 is partial.
+No overlapping model trials, no Continue, no workload/runtime changes. Inspect
+this trial's terminal archives/cleanup before starting the new diagnostic.
+
+**7 November 02:58 UTC — live trial found missing-manifest handback gap; checkout fix under validation:**
+Full trial `coding-worker-handback-reference-audit-v2-20261107-run1.jsonl`
+continues on its **unchanged frozen build** `sKXnSow68BvszxHZVTkn1`; do not confuse
+it with the newer checkout. First worker `mw5se5cdnfgwum` naturally handed back
+after 1252s/128 rounds/113 compactions, but **no worker-verification-boundary
+guard fired**. Actual SQLite proves two failed verification receipts and
+`verification.artifacts=[]`: future README did not exist, so the strict manifest
+could not be built. The new boundary wrongly required a complete manifest even
+to deliver failures. Its live behavior is therefore **not validated** by that
+natural handback. `.handback-input-diagnostic.json` retains the actual evidence.
+The worker also spent excessive steps on repeated checks before verification.
+Offline `.progress-classification.json` shows varying shell wrappers and history
+queries reset measured progress; it is a recorded-evidence projection, not wire
+telemetry. That inefficiency remains a separate finding.
+
+Checkout now distinguishes returning a failed receipt from granting acceptance:
+the former needs the matching explicit recorded verification; successful results
+still need fresh complete source evidence. A subsequent effect in the same tool
+group clears the earlier handback trigger using existing tool execution policy.
+No verifier result, criterion, missing file or acceptance status is changed.
+Two new regression cases reproduce the missing output before repair (both RED),
+then all 15 role-feedback cases pass (GREEN), including post-check commands,
+stale passing results, cancellation and parent isolation. Related checks running;
+first related runner hit its observer's 30s command timeout (not a model trial),
+log retained; rerun uses a sufficient timeout. Full validation/new build pending.
+This diagnostic/test work changes checkout only, not the active frozen app or
+its workload. Record concurrent CPU testing as a timing-comparison limitation.
+
+**7 November 02:30 UTC — handback candidate passed real review; fresh full coding trial RUNNING:**
+Same frozen build `sKXnSow68BvszxHZVTkn1`. Focused review owner completed in
+325.310s (4 rounds), reviewer 291.659s (28 rounds/19 compactions). Eight substantive
+reviewer notes survived compaction. Complete 26-file exposure, 38/38 files
+unchanged, zero commands/verification/mutations. The actual report identified
+the archived fixture's `createdAt` safe-integer restriction versus SPEC's wider
+integer wording; explicitly static-only, no fabricated executed result. This is
+successful review delivery, not a claim that the audited program is defect-free.
+UI 66 probes, 1–11ms, one active reload, no page errors, terminal controls passed.
+Spectre 31 records, max raw gap 20078ms; all 13 recorded owned PIDs exited and
+installed configuration/Qwen health unchanged. Cleanup recorded at 02:29:51 UTC.
+
+Now running **one** full trial:
+`tests/.tmp/coding-worker-handback-reference-audit-v2-20261107-run1.jsonl`.
+Runner `.release/run-worker-handback-reference-v2-20261107.ps1`, PID 64840;
+credential host 85516, driver 6316, GPU observer 89728 (02:30:15 UTC).
+Original broken 21-module workload/prompt, original seven protected inputs,
+unchanged v2 driver and independent audit, High 32k NVIDIA reference model,
+7200s/1000 shared requests. No artificial waits, steering, Continue or restart.
+Read runner/observer files for owned resources; inspect actual terminal SQLite,
+workspace, both check sets, preservation, UI/Spectre/GPU and cleanup. Never stop
+installed Relay or loaded Qwen. No further runtime changes during this trial.
+No release/installer/main merge until the unresolved validation is assessed.
+
+**7 November 02:23 UTC — source-window trial deliberately stopped; next candidate review started:**
+The previous source-window trial is no longer active. Root `mw5pd6rew14342`
+ran **4552.950s (75m53s)** before an explicit Stop of the isolated test, after
+two workers reproduced repeated verification without handback. This is an
+**intentionally interrupted unsuccessful diagnostic**, not natural timeout or
+successful endurance. The separate `.intervention.json` records the reason.
+The unchanged driver retained SQLite/workspace/logs and measured **136/267 public
+cases, 38/53 independent audit-v2 groups**, all **7/7 protected inputs unchanged**.
+Three recorded runs used **443 completed rounds / 409 compactions** (provider
+measurement includes one additional interrupted request in the second worker).
+Forty explicit verification receipts stayed failed; no result was changed to pass.
+UI: 304 probes, 9–95ms, two active reloads (2265/2253ms), no page errors;
+terminal composer enabled and Stop gone. Spectre settled to stopped, no recorded
+unresponsive episode, maximum raw sample gap 17285ms. GPU observer: 440 samples,
+26207–26543MiB, zero active local slots/errors; it started two minutes late.
+This was cloud reference inference, **not a local Qwen memory benchmark**.
+All eight owned PIDs exited normally; Qwen health remained OK and installed
+configuration unchanged. Cleanup evidence: `.cleanup-verified.json` at 02:23 UTC.
+
+Build `sKXnSow68BvszxHZVTkn1` now runs its first real focused read-only review:
+`tests/.tmp/review-worker-handback-reference-20261107-run1.jsonl`, runner PID
+89812, host 18540, driver 6792. Do not modify this frozen trial. If its actual
+review/cleanup pass, run the prepared fresh original full coding trial on this
+same candidate. Full coding runner has **not started**. No merge, installers or
+release-readiness claim.
+
+**7 November 02:14 UTC — same handback failure reproduced in second live batch:**
+Source-window trial still running, no steering/restart. Second worker
+`mw5qeb554qdsmx` has 234 model tool rounds and **17 explicit verifications**
+(first 01:51:16 UTC, latest 02:13:16). Base 125/125, combined 136/267,
+own regressions 16/16. Its latest checkpoint still says "Next: verify_task once",
+despite those persisted receipts; later batches/docs remain outside its scope.
+This independently repeats the first worker's delayed handback within the same
+trial. The frozen worker-handback candidate is ready but unstarted; regression
+success does not prove its effect with the model. Current run remains active;
+inspect terminal checks and cleanup rather than reclassifying partial success.
+
+**7 November 01:45 UTC — worker-handback candidate frozen, not yet live-tested:**
+Build **`sKXnSow68BvszxHZVTkn1`**, stage
+`.release/relay-worker-handback-20261107`, **542/542 runtime inputs match**.
+Validation/build PID 85364 finished. Source remains unchanged after validation.
+Prepared (UNSTARTED) runners: `.release/run-review-worker-handback-20261107.ps1`
+and `.release/run-worker-handback-reference-v2-20261107.ps1`. The focused review
+driver is byte-identical to source-window's (SHA256
+`e6fde5f164e717271b4b5f937c5146f6d128c935cca140d57bbaa1c4514e4a9f`);
+the long trial still uses the original v2 driver/prompt/workload/audit. It requires
+this exact build's successful focused review first. Neither runner has started.
+Wait for the single active source-window trial to finish and archive/inspect its
+evidence and owned cleanup before another model trial. Current trial at ~39m:
+base 125/125, extended 11/142, combined 136/267; **not terminal or passed**.
+
+**7 November 01:43 UTC — worker-handback full validation PASSED:**
+Types/checkJs/lint passed; **3310 passed / 0 failed / 7 skipped** (3317 total),
+**364.160s** test execution. Validation runner PID **85364** now freezes/builds
+`.release/relay-worker-handback-20261107`. Build status is
+`tests/.tmp/worker-handback-build-20261107.json`. Do not edit source during this
+build. The original source-window full trial remains active, now in its second
+implementation batch; no second model trial started.
+
+**7 November 01:36 UTC — worker handback repair in checkout; original live trial continues:**
+The source-window trial's first Mia batch returned after **1575s / 144 requests /
+131 compactions**. It reached 123/267 public cases and its ten regressions passed,
+but explicitly ran the same whole-task verification **11 times** before handing
+back. Missing later-batch outputs stayed failed. The parent is still active;
+this is not a terminal trial outcome. GPU observer PID **85628** joined at ~01:08,
+so GPU measurements do not cover the first two minutes. Isolated UI stayed
+responsive. `.handoff-observer.jsonl` retains read-only measurements.
+
+Checkout now makes an implementation worker's **explicit verify_task** an actual
+batch boundary: one non-action handback, then the existing recorded-evidence
+completion gates. No checks/plan entries are changed to passed. The parent still
+owns review, next batches and final acceptance. A refused/cancelled check, new
+steering or mutation after the check cannot close on an old receipt; Stop and
+deadline/shared limits prevail. Debugging uses run_command before this boundary.
+Automatic/resume verification and owner/research roles are unchanged.
+
+13 targeted role-feedback cases pass, including failed checks/coverage/source
+inspection, passing handback, mutation within a tool group, external mutation,
+new message, deadline, cutoff and Stop. Related closing/completion/budget and
+stagnation tests also pass. These are regression checks, **not live model proof**.
+Full validation and a separate frozen build run through
+`.release/validate-build-worker-handback-20261107.ps1`; status files use the
+`worker-handback` prefix. No further live model trial has started. Do not alter
+or restart the active source-window trial; inspect and archive it at terminal.
+
+**7 November 01:08 UTC — full fresh source-window coding trial RUNNING:**
+Same frozen build `Hc2OgUzxD5HCBUFePf_zj`, stage
+`.release/relay-source-window-20261107`; original broken 21-module benchmark,
+unchanged prompt/driver/audit-v2, reference model `azure/openai/gpt-6.1-sol`
+at NVIDIA Inference, High/32k, **7200 seconds / 1000 shared requests**.
+Owner **`mw5pd6rew14342`** started **01:06:21.434 UTC**. Baseline 11/267 public,
+10/53 independent audit-v2. No artificial waits; no Continue/restart/edits.
+
+Prefix **`coding-source-window-reference-audit-v2-20261107-run1.jsonl`**;
+runner `.release/run-source-window-reference-v2-20261107.ps1` PID **18848**,
+host 80752, driver 78468; app 67756/38020/39184/68692. `.observer.json` records
+owned processes and paths: live DB `tests/.tmp/spark-harness-test-k4fLja/history.db`,
+workspace sibling `workspace`, profile sibling `profile`.
+Monitor with `.release/coding-compact-status.mjs PREFIX LIVE_DB` and
+`.release/coding-health.mjs PREFIX`; archive DB/workspace at terminal. Driver
+records UI reloads, resource probes and independent Spectre. Inspect actual
+checks, preservation and final decisions before classifying pass/failure, and
+verify owned cleanup. The watchdog is 130 minutes; never stop installed Relay
+or Qwen. No other trial running. Do not merge/publish/claim release readiness.
+
+**7 November 01:05 UTC — source-window focused LIVE review PASSED:**
+Build `Hc2OgUzxD5HCBUFePf_zj`, prefix
+`review-source-window-reference-20261107-run1.jsonl`. Owner completed
+**161.576s / 4 rounds**, reviewer completed **137.950s / 16 rounds / 9 compactions**.
+Seven substantive reviewer notes, six earlier notes retained in full/brief
+projections; no obs_recall/history_recall loop. All 26 requested files fully
+exposed (23 modules plus SPEC/README/example), 38/38 preserved, zero effects.
+Final findings explicitly say static-only, no concrete SPEC defect, with an
+order-consistency specification caveat. Manual inspection found no fabricated
+test/command claim or skipped final-review scope. This is one short diagnostic,
+not a long-loop pass or proof of complete semantic correctness.
+
+UI 34 probes 1–7ms, one active reload, no errors; terminal composer enabled,
+Stop gone. Spectre 18 events, raw max gap 20081ms, no unresponsive event. All
+seven owned processes gone at 01:05:20 UTC; Qwen healthy; installed configuration
+unchanged. Summary, note-history, health, SQLite/workspace and cleanup retained.
+Next authorized step: same frozen build's full fresh coding trial via
+`run-source-window-reference-v2-20261107.ps1`, unchanged benchmark and audit-v2,
+7200s/1000 requests, no artificial waits. No release readiness claim.
+
+**7 November 01:02 UTC — source-window focused LIVE review running:**
+Frozen build **`Hc2OgUzxD5HCBUFePf_zj`**, stage
+`.release/relay-source-window-20261107`, **542/542 runtime inputs match**.
+Prefix `review-source-window-reference-20261107-run1.jsonl`; runner PID 88652,
+host 88952, driver 90196, app PIDs 35580/74404/21488/86524 recorded in
+`.observer.json`. Owner `mw5p7hiu2z5foi`, reviewer `mw5p7pp2s6cnt4`.
+Same unchanged 38-file review driver/prompt/model, High/32k, 1200s/200 requests;
+scope and transmission approved. Read compact status with
+`.release/review-notes-status-20261106.mjs PREFIX`. Monitor to terminal and
+cleanup; do not modify frozen runtime, inputs, prompt, send Continue or restart.
+Long trial still gated/unstarted. No release readiness claim.
+
+**7 November 00:59 UTC — source-window full validation PASSED:**
+**3301 passed / 0 failed / 7 skipped** (3308 total), **361.100s**;
+types/checkJs/lint passed. Isolated build now freezing under PID 77620.
+Status `source-window-build-20261107.json`; no live test started yet.
+The prepared long runner is `run-source-window-reference-v2-20261107.ps1`,
+gated on this exact build's successful focused review. Never use earlier
+candidates to satisfy that gate. Next: finish build/equivalence, run unchanged
+focused live diagnostic, inspect actual findings and owned-process cleanup.
+
+**7 November 00:53 UTC — final source-window candidate validating:**
+Targeted source/receipt/head-budget suite **36/36 passed**. Both regressions
+were confirmed failing before their respective fixes: sub-2-KiB companions
+could not yield; pre-existing receipt archives were never marked packed.
+`effectiveHandle` now commits the same canonical archive regardless of when
+it was created. The reconstructed last failed window can release an estimated
+3138 additional tokens while retaining every named input and protocol pair;
+this is a projection diagnostic, not captured provider input or a live pass.
+
+Earlier `source-batch` validation was deliberately cancelled before any live
+test when the second edge case was found. Owned validation PIDs 38804/58436/79148
+only; cancellation evidence retained. Fresh final validation/build PID **77620**:
+`.release/validate-build-source-window-20261107.ps1`, status
+`source-window-validation-20261107.json` / `source-window-build-20261107.json`.
+Next isolated stage `.release/relay-source-window-20261107`; focused runner
+`run-review-source-window-20261107.ps1` prepared but not yet started. Its driver
+is byte-identical to the previous focused diagnostic. No long trial started.
+
+**7 November 00:50 UTC — receipt-alias live review FAILED; source-batch packing repair:**
+Latest frozen build `L9Tsl0eYJ0CVn4gqkVCmg`: owner completed in 218.236s
+with an explicitly incomplete audit; reviewer `mw5oa2kuhabe71` needs_review
+after 187.988s. Combined 31 requests / 20 compactions. All 43 obs_recall calls
+succeeded (40 valid receipt aliases), but repeated inspection prevented final
+synthesis. All 26 sources were exposed and 38 files preserved; no workspace
+effects. This is NOT an end-to-end pass. Long runner stays gated and unstarted.
+
+UI 45 probes (1–6ms), one active reload, no page errors; terminal UI assertions
+not reached. Spectre 22 events, raw maximum gap 30095ms, no unresponsive event.
+Seven owned processes gone at 00:43:56 UTC, Qwen healthy, installed settings
+unchanged. Evidence prefix `review-receipt-alias-reference-20261107-run1.jsonl`.
+
+Recorded-window diagnostic (`review-window-before-20261107-run2.json`) exposes
+old small source companions still pinned in the same batches as SPEC/example.
+The 2 KiB packing threshold meant individually small results never yielded,
+even though their aggregate occupied substantial working space. Repair in
+context/observations compares actual packing savings and gives on-demand
+journal archives a 128-byte recognition excerpt. Exact original bytes and
+protocol pairs stay recoverable; named input remains whole, no limits/guards
+or completion criteria change. Regression with real SQLite/context planner
+fails under the old threshold and passes after repair. First small fixture
+had insufficient pressure and was corrected to exercise a real large current
+source; that fixture failure is not a model trial. Full validation/live test
+still pending. No release readiness claim.
+
+**7 November 00:35 UTC — receipt-alias focused LIVE review started:**
+Frozen build **`L9Tsl0eYJ0CVn4gqkVCmg`**, stage
+`.release/relay-receipt-alias-20261107`, **542/542 runtime inputs match**.
+Prefix `review-receipt-alias-reference-20261107-run1.jsonl`, runner
+`.release/run-review-receipt-alias-20261107.ps1`. Same unchanged focused driver,
+prompt, 38 synthetic files, reference model High/32k, 1200s/200 requests. Monitor
+to terminal and owned cleanup; do not change runtime, prompt, inputs, send
+Continue, or restart. The corresponding long runner remains gated and unstarted.
+
+**7 November 00:33 UTC — receipt-alias full validation PASSED:**
+Full suite **3299 passed / 0 failed / 7 skipped** (3306 total), **348.242s**;
+types/checkJs/lint passed. Build freezing under **PID 72528**, status
+`receipt-alias-build-20261107.json`. No model trial started yet. Keep the previous
+failed validation and all prior live failures. Next: unchanged focused review,
+then inspect its evidence and cleanup before deciding on the gated long trial.
+
+**7 November 00:26 UTC — receipt-alias final validation/build started:**
+The previous validation (`receipt-recall-*`) retained one genuine 16k-context
+regression: the longer tool argument description reduced reply room to 376
+tokens, below the existing 384 floor. Totals **3298 passed / 1 failed / 7 skipped**,
+358.397s; types/checkJs/lint passed. No model trial/build was launched from that
+candidate. Shortened only the argument description; targeted head-budget and
+receipt tests now **8/8 passed**, without changing the assertion or behavior.
+
+Full validation/build now runs via
+`.release/validate-build-receipt-alias-20261107.ps1`; status
+`receipt-alias-validation-20261107.json` / `receipt-alias-build-20261107.json`.
+Next frozen stage `.release/relay-receipt-alias-20261107`; focused runner
+`run-review-receipt-alias-20261107.ps1` and long runner
+`run-receipt-alias-reference-v2-20261107.ps1` are prepared but NOT started.
+No live model test now. Do not start any earlier candidate or bypass its gates.
+
+**7 November 00:18 UTC — history diagnostic FAILED; exact receipt recall repair validating:**
+`review-review-history-reference-20261107-run1.jsonl`, build
+`jf0HzWGHrmYuTuoY2SuGN`: owner completed **229.978s**, reviewer
+`mw5nan4jquvsei` needs_review **200.875s**, **27 total rounds / 13 compactions**.
+All 26 requested files fully exposed, 38/38 unchanged, no commands/verification/
+mutations. Six earlier notes remained in full and brief checkpoints (4724 chars).
+Reviewer delivered substantive no-concrete-finding conclusions and an explicit
+scope caveat, but the repetition guard interrupted its last plan step. This
+remains a FAILED diagnostic, not semantic approval or an end-to-end pass.
+
+Actual trace: three `obs_recall` calls supplied valid current-chat tool message
+IDs from source receipts, not obs handles. All failed with "Unknown handle".
+The model then reread current/evicted sources until repeated confirmation hit
+the existing guard. `.guard-timeline.json` replays saved facts; its correction
+delivery is inferred, not captured provider wire. No completion gate or guard
+was relaxed. The new candidate lets exact same-chat done/error tool receipt IDs
+resolve to the same canonical observation and normal UTF-8 paging. Dispatch
+registers that canonical archive so changing aliases cannot manufacture new
+source progress. Cross-chat, pending/rejected and non-tool rows remain denied.
+
+Targeted **33/33 passed**. Replay of all three real failed calls against a copied
+SQLite database recovered exact original bytes; original archive unchanged.
+`receipt-recall-real-evidence-20261107.json` is a tool diagnostic, not a model
+trial. Full validation/build started under **PID 31636** at 00:17:50 UTC with
+`.release/validate-build-receipt-recall-20261107.ps1`; statuses
+`receipt-recall-validation-20261107.json` / `receipt-recall-build-20261107.json`.
+Next focused `run-review-receipt-recall-20261107.ps1` is prepared, NOT started.
+Do not launch any prior long runner. Current long runner is also gated on this
+exact build's focused pass and has NOT started. No release readiness claim.
+
+History-trial UI: 47 probes, 1–7ms, one reload, no page errors; terminal UI
+assertions not reached. Spectre 22 activity events, raw max gap 30102ms, no
+unresponsive event. Seven owned PIDs gone by 00:14:42 UTC, local Qwen healthy,
+installed settings unchanged. Summary, note-history, recall-analysis, health,
+SQLite/workspace and cleanup evidence retained.
+
+**7 November 00:08 UTC — review-history live diagnostic STARTED:**
+Full validation **3296 passed / 0 failed / 7 skipped** (3303 total), **353.820s**;
+types/checkJs/lint passed. Frozen build **`jf0HzWGHrmYuTuoY2SuGN`**, stage
+`.release/relay-review-history-20261107`, **542/542 runtime inputs match**.
+Runner **65128**, `.release/run-review-review-history-20261107.ps1`, started
+00:07:30 UTC; prefix `review-review-history-reference-20261107-run1.jsonl`.
+Driver SHA matches the previous diagnostic byte-for-byte; prompt/workload/model
+unchanged. Same generated synthetic payload scope/provenance, no personal data.
+Monitor to terminal/archive/owned-process cleanup; do not modify, Continue or
+restart this trial. `.note-history.json` observer records actual full/brief note
+retention. The long runner `run-review-history-reference-v2-20261107.ps1` is
+prepared but NOT started; its gate requires this exact build's review to pass.
+Historical projection on the last failed run retains 8 earlier notes / 6735
+characters plus the latest note, with 2 omissions; projection is not a live pass.
+
+**23:59 UTC — named-input diagnostic FAILED; review-note history validating:**
+`review-review-inputs-reference-20261107-run1.jsonl`, build
+`jm8Q4Jbj3M687ACJ2OJQe`: owner completed a scoped incomplete report in
+**354.932s**, reviewer `mw5mejq9sr434m` needs_review in **317.330s** after
+repeated inspection. Combined **40 rounds / 24 compactions**. Every current
+line of all 26 requested files was exposed; 38/38 workspace files unchanged;
+zero commands, verification or mutations. `.input-visibility.json` confirms
+SPEC, README and example receipts stayed unomitted and unpacked. The named-input
+fix held, but it did NOT establish review closure.
+
+The reviewer saved batch-local notes, replacing earlier conclusions despite
+cumulative-note guidance. The current candidate derives bounded earlier notes
+from the same run's successful update_plan journal entries, in consultation
+checkpoints only. It keeps at most eight distinct earlier notes / 8000 characters,
+latest first, with explicit omissions and clearing boundaries. These are drafts,
+not acceptance/freshness evidence; later notes supersede earlier claims. No new
+store, progress-guard reset, request increase or benchmark prompt change.
+
+Targeted context/closure tests **62/62 passed**, including actual brief compaction,
+clear/dedup/isolation/bounds, and no invented completion. Full validation/build
+started under **PID 7208** at 23:58:51 UTC:
+`.release/validate-build-review-history-20261107.ps1`; statuses
+`review-history-validation-20261107.json` / `review-history-build-20261107.json`.
+Next focused runner `run-review-review-history-20261107.ps1` is prepared, NOT
+started. Do not start any old long runner: all their review gates failed.
+
+Prior diagnostic UI: 72 probes, 1–6ms, one active reload, no page errors;
+terminal UI assertions were not reached. Spectre logged 34 activity events, no
+unresponsive event, raw max event gap 40146ms (not a claim of continuous perfect
+heartbeats). All seven owned PIDs exited by 23:51:49 UTC, installed configuration
+unchanged and Qwen healthy. Evidence: `.summary.json`, `.health.json`,
+`.input-visibility.json`, SQLite/workspace/log archives, `.cleanup-verified.json`.
+No live model test currently. No release readiness, merge or installer.
+
+**23:43 UTC — named-input candidate built and live review STARTED:**
+Full suite **3294 passed / 0 failed / 7 skipped** (3301 total), **362.047s**;
+types/checkJs/lint passed. Build **`jm8Q4Jbj3M687ACJ2OJQe`**, stage
+`.release/relay-review-inputs-20261107`, **542/542 runtime inputs match**.
+Runner **15156**, `.release/run-review-review-inputs-20261107.ps1`, started
+23:42:33 UTC. Prefix `review-review-inputs-reference-20261107-run1.jsonl`.
+Same real reference provider/model, prompt, workload and focused assertions.
+Monitor to terminal and cleanup; no runtime/prompt/workload changes or Continue.
+The newly prepared long runner `run-review-inputs-reference-v2-20261107.ps1`
+requires this exact build's focused review to pass; it has NOT been started.
+
+**23:33 UTC — source-index diagnostic FAILED; named-input budget repair validating:**
+Owner completed in **280.672s**, reviewer `mw5llz2ahpu1je` needs_review in
+**236.175s**, on repeated inspection. Combined **31 rounds / 16 compactions**.
+All 26 files fully exposed; all 38 unchanged; zero command/verification/mutation
+calls. The source index survived in both checkpoint projections, so its presence
+alone did NOT solve review closure. All seven owned PIDs exited by 23:26:08 UTC,
+installed configuration unchanged and local Qwen /health ok. Retain summary,
+context observer, recall analysis, health, SQLite/workspace and cleanup proof.
+
+The trace shows **SPEC was packed at request 15**, after the named README/example
+were read. Their combined named-input size exceeded a fixed 8192-token cap even
+though the existing half-input-budget allowance could hold them. The reviewer
+cycled through the four SPEC pages and earlier source receipts. No forced packing
+or provider retry occurred; this was not evidence of hiding the immediate tool
+result before its first use. A regression with the three measured input lengths
+reproduced SPEC eviction before the fix. Removed only the redundant fixed cap;
+named input is still bounded by half of the current input budget and physical
+admission with reply room. No context/request-limit or progress-guard change.
+Targeted **67/67 passed**, including context, closure and recovery guards.
+Before-fix failure retained in `review-named-input-before-20261107.log`.
+
+Full validation/build running under **PID 90756** since 23:32:25 UTC:
+`.release/validate-build-review-inputs-20261107.ps1`, status
+`review-inputs-validation-20261107.json` / `review-inputs-build-20261107.json`.
+Source frozen during validation. Next focused runner is prepared, NOT started:
+`run-review-review-inputs-20261107.ps1`. No live model test now. Do not start any
+older long runner: their review gates failed. No release readiness/merge/installer.
+
+**23:21 UTC — source-index live review RUNNING:**
+Build **`dM7J9kdXR1zb8ZnpskSUk`**, **542/542 runtime inputs matched**.
+`review-review-index-reference-20261107-run1.jsonl` started 23:20:16 UTC;
+owner `mw5llh047nmznm`. Runner **83508**, credential host **46500**, driver
+**80792**; recorded owned app PIDs **68112/24348/64584/63012** in `.observer.json`.
+Same immutable synthetic workload and exact prompt as the previous failed review,
+reference model High/32k, 1200s/200 requests. Driver records probe duration and
+now archives Spectre from the actual profile log path. Driver SHA
+`e6fde5f164e717271b4b5f937c5146f6d128c935cca140d57bbaa1c4514e4a9f`.
+Monitor through terminal/archive/cleanup. Do not modify runtime/prompt/workload,
+restart, send Continue, or begin the gated long trial before actual pass.
+
+**23:19 UTC — source-index full validation PASSED; freezing build:**
+Types, checkJs and lint passed. Full suite **3293 passed / 0 failed / 7 skipped**
+(3300 total), **358.621s**; `review-index-validation-20261107.json` completed
+23:18:02 UTC. Build is freezing under PID 10440; no model trial started yet.
+Historical projection on the previous failed reviewer retains all **26/26**
+fully exposed paths in **1444 characters**; evidence in
+`review-index-real-receipts-20261107.json`. This projection is not a live trial
+or a semantic review pass. A new long-run runner is prepared but gated on the
+pending focused live review: `run-review-index-reference-v2-20261107.ps1`.
+It keeps the original workload/prompt, audit-v2, 7200s/1000 shared requests and
+reference serving configuration. Do not start it before the review gate passes.
+
+**23:12 UTC (7 November local) — second review diagnostic FAILED; source index validating:**
+`review-review-paths-reference-20261106-run1.jsonl`, build
+`kX8ysCs5xBogbA_BY12-8`: owner **completed after 397.639s** but explicitly
+reported an unfinished audit; reviewer **needs_review after 356.898s** on the
+bounded inspection guard. Combined **42 rounds/28 compactions**. The diagnostic
+correctly failed: both participants must complete the requested review.
+
+Actual recorded source exposure covers **every line in all 26 requested files**;
+all **38/38 files unchanged**, zero command/verification/mutation tool calls.
+One history_recall error was retained. The reviewer nevertheless said six files
+could not be substantiated in its retained context. It had 9 cumulative notes
+but the brief checkpoint omitted its per-file exposure; generic full evidence
+kept only the last three read paths. Thus it repeatedly recovered sources until
+the guard stopped it. No final-review glob was registered in this run, and no
+artifact verifier ran. Full/brief working notes remained intact. Active reload
+and no-page-error observations passed; terminal UI assertions not reached.
+All seven owned PIDs exited and Qwen /health stayed ok at **23:05:14 UTC**.
+Preserve `.summary.json`, SQLite/workspace/logs and `.cleanup-verified.json`.
+
+New candidate adds a **bounded historical source-exposure index** only to
+consultation checkpoints, both full and brief. It derives concrete file/complete
+flag/receipt from same-run matched read_file records and their existing runtime
+sourceInspection cursor; no new store, completion approval, guard reset or
+limit increase. New hashes invalidate old full-read coverage. Unknown/omitted
+files stay unknown; later filesystem changes still require current verification.
+At most 32 entries/3500 characters, no source bodies. The index is distinct from
+model notes and findings. Actual compaction tests retain 26 entries while source
+bodies leave context and prove missing final review remains missing. Provenance,
+partial reads/new hashes/run isolation and bounds covered. Targeted **39/39**
+combined after adjusting a fixture to force actual source eviction; types pass.
+
+Full validation/build **PID 10440**,
+`.release/validate-build-review-index-20261107.ps1`; states
+`review-index-validation-20261107.json` / `review-index-build-20261107.json`.
+Prepared, NOT started: `.release/run-review-review-index-20261107.ps1`, same
+immutable source/prompt and assertions as prior diagnostic. Source frozen since
+validation started; do not edit during it or a live trial. No live test currently
+active. The prepared older long runner remains gated on its failed diagnostic;
+do not start it. No long-loop success/release readiness, installer or merge.
+
+**22:54 UTC — exact-path diagnostic RUNNING:**
+Frozen build **`kX8ysCs5xBogbA_BY12-8`**, stage
+`.release/relay-review-paths-20261106`, **542/542 runtime inputs match**.
+Prefix **`tests/.tmp/review-review-paths-reference-20261106-run1.jsonl`**,
+runner **89248**, credential host **36724**, driver **79172**.
+Host started **22:54:23.866 UTC**; live DB
+`tests/.tmp/spark-harness-test-z2bSNY/history.db`. Same reference model, High,
+32k, 1200s/200 requests, same 38 immutable files and same user/reviewer prompt.
+Driver SHA **`c1543ceca2bab1eacd74ca37c8628b022315427bee41ba2842f1f829e88f9ad9`**.
+`.observer.json` records known owned PIDs; refresh with app metrics once sampled.
+No manual Continue, restart, source/prompt/runtime mutation or model changes.
+
+Automatic approval initially rejected the external review as possible private
+source transmission. Read-only inspection established an isolated synthetic
+order-engine fixture, 7/7 protected inputs matching its original generator,
+fresh profile/history and default bots; no Relay source or personal chat/memory
+copied. Evidence is `review-payload-provenance-20261106.json`. The same action
+was then approved with that evidence and started; no bypass or secret logging.
+No outstanding user approval request. Await actual diagnostic and cleanup.
+
+**22:51 UTC — exact-path candidate full validation PASS; building:**
+Types/checkJs/lint pass; full suite **3291 pass, zero fail, seven skipped
+(3298 total), 338.594s**. Build pipeline PID **60236** continues, status
+`tests/.tmp/review-paths-build-20261106.json`. Source frozen since validation
+started. No live test currently active. Prepared review diagnostic must pass
+before `.release/run-review-closure-reference-v2-20261106.ps1` can start the
+next long trial; the credential host explicitly enforces that gate.
+The new review diagnostic also checks exact source-line exposure for the
+reviewer (matching recorded file hashes), not just filenames. No change to
+its user prompt, reviewer assignment or immutable workspace.
+
+**22:44 UTC — review diagnostic CLOSED/FAILED; exact-path repair validating:**
+`review-working-notes-reference-20261106-run1.jsonl` ended **needs_review**,
+owner **727.429s**, reviewer **625.869s**, **65 model rounds /45 compactions**.
+The reviewer saved 12 cumulative notes, completed its plan and returned substantive
+findings; exact notes survived actual full and brief context checkpoints. All
+**38/38 files unchanged**, all **26 requested paths read**. This establishes
+notes retention, not successful end-to-end closure or semantic approval.
+
+Concrete new defect: the owner saved `src/*.mjs` as one literal finalReviews
+file. Validation accepted it, then the mandatory review gate tried to stat the
+literal wildcard. The source correction said zero unread files/next=null and
+encouraged further inspection. Sage returned no confirmed SPEC mismatch with
+specific ambiguity caveats; the owner relayed those but could not remove the
+frozen invalid obligation. Automatic artifact verification also attempted the
+literal glob despite the read-only request. Preserve the failed trial and its
+`.summary.json`, archived SQLite/workspace/logs and cleanup evidence. An active
+UI reload passed with no page errors; terminal UI assertions were not reached.
+No dedicated Spectre log was archived by this narrow diagnostic. All seven
+owned PIDs exited; Qwen /health remained ok at **22:40:05 UTC**. No forced kill.
+
+New changes reject `*`/`?` in final-review paths before saving/extending a
+contract, with list_files guidance; concrete future paths and `[slug]` filenames
+stay valid. Missing-path errors include the exact failure. Zero source gaps
+now request a precise blocker, never a null next read. General instructions
+scope executable contracts/checks to artifact tasks; read-only research/review
+uses plan/notes and findings. Existing contracts and acceptance gates are not
+removed or relaxed. New atomic rejection and missing-path checks pass; targeted
+suite was 47/48 with a headroom failure, then prompt condensation made all five
+head-memory checks pass. Prior wording assertion failure also retained/fixed.
+
+Full validation/build pipeline **PID 60236**, scripts
+`.release/validate-build-review-paths-20261106.ps1`; states
+`review-paths-validation-20261106.json` / `review-paths-build-20261106.json`.
+Do not edit runtime during validation/build or the subsequent frozen diagnostic.
+Prepared (not started): `.release/run-review-review-paths-20261106.ps1`, same
+immutable source and user/worker prompt, new runtime. Driver
+`.release/live-review-paths-20261106.mjs` additionally rejects any commands,
+automatic artifact verification or mutations during this read-only task.
+No new long trial, installer, merge or release authorization inferred from a
+short diagnostic. First finish the diagnostic, then decide from actual evidence.
+
+**22:27 UTC — working-notes candidate validated; real review diagnostic RUNNING:**
+Full checks **3290 pass, zero fail, seven skipped (3297 total), 345.494s**;
+types/checkJs/lint pass. Frozen production **`Rwh74JV9JsMl3NaabQ27i`**,
+`.release/relay-working-notes-20261106`, `.next-working-notes-20261106`,
+**542/542 runtime inputs match checkout**. Validation/build runner 79216 ended.
+Source notes implementation is frozen; do not edit it during this diagnostic.
+
+Live prefix **`tests/.tmp/review-working-notes-reference-20261106-run1.jsonl`**,
+runner **51220**, credential host **35200**, driver **13552**, root
+**`mw5joj9iyzgx4r`**. DB `tests/.tmp/spark-harness-test-L5FLPj/history.db`;
+workspace beside it. Host started **22:26:43 UTC**. Real NVIDIA reference model
+`azure/openai/gpt-6.1-sol`, High/32k,1200s/200 shared requests. The same Sage
+assignment is submitted through ordinary delegation over the previous output;
+all 38 workspace files are immutable. No instruction about notes in the user
+prompt. Driver SHA256
+`e563d941a3bffe9d08f95a2d5afb62ced96a0fce7269ec2c4aa12cefae69c42f`.
+Read status with `.release/review-notes-status-20261106.mjs PREFIX`; inspect
+actual notes/compaction, terminal findings, saved plan, source preservation,
+UI state and owned-process cleanup. Do not Continue, modify or restart this
+trial. Its 25-minute runner watchdog is not permission to kill installed Relay
+or local Qwen. A diagnostic pass is not a long implementation/release pass.
+
+**22:19 UTC — 95-minute trial CLOSED, output PASS / completion FAIL; review notes validating:**
+`coding-temporary-output-reference-audit-v2-20261106-run1.jsonl`, frozen
+`0QRJgrzznvBvm_YN49MRE`, owner `mw5fmcwzk41iwq`, ended **needs_review** after
+**5711.448s (95m11.448s)**. Public **267/267**, independent audit-v2 **53/53**,
+protected inputs **7/7 unchanged**. Nine runs (owner, seven implementation
+workers, one consultant): **721 model rounds /639 compactions**. No manual
+Continue/restart, human code repair or trial mutation. The temporary-output
+defect did not recur. This is NOT successful end-to-end completion.
+
+Owner had fresh passing **32/32 verification checks** and recorded complete
+source exposure. It requested an additional whole-project Sage review. Sage
+read all 26 requested paths (23 source modules plus SPEC/README/example), but
+after compaction could not recover substantive conclusions for the whole
+review. It returned scoped findings without identifying a concrete defect,
+then the owner repeatedly recalled the same review/verification receipts.
+Both ended on the bounded repeated-inspection guard. The saved owner plan
+also retained two unfinished steps. Keep these limitations; do not relabel
+the run completed because its output independently passes.
+
+Health: **381 UI probes, 6–83ms**, both active reloads passed (2197/1203ms),
+composer enabled at terminal, no recorded UI page/HTTP errors, independent
+Spectre **zero unresponsive episodes**, max sample gap **16253ms**. Remote GPU
+and wire context were not measured. All seven owned PIDs were gone and local
+Qwen remained healthy at **22:10:06 UTC**; no process was forcibly terminated.
+Artifacts: `.summary.json`, `.health.json`, `.liveness-diagnostic.json`,
+`.final-decisions.json`, `.final-recall-diagnostic.json`, SQLite, workspace,
+`.cleanup-verified.json`. The diagnostic backup that recomputes source review
+after cleanup points at the deleted live workspace: its new missing-output
+projection is NOT a trial defect; use saved checkpoint evidence for that time.
+
+Narrow new change: `update_plan` accepts bounded cumulative `notes` (3000
+characters). The existing task/conversation-scoped tool journal stores them;
+both full and brief compaction checkpoints retain the exact notes as attributed
+historical claims, never verification/permissions. Omission keeps existing
+notes, explicit empty text clears, replacement supersedes. No new table,
+completion state, automatic approval or relaxed guard. Cosmetic notes rewrites
+do not count as new measured progress. Worker guidance now calls for saving
+conclusions and next coverage after each coherent review/implementation batch.
+
+**16/16 targeted context/head-memory checks pass**. The actual brief compaction
+test retains notes after the original tool message is omitted and proves that
+notes cannot satisfy missing independent review. Scoping/replacement/clear and
+16k response headroom covered. Two earlier test runs exposed schema-empty and
+fixture-lifecycle errors, plus prompt growth; logs retained and corrected,
+expectations unchanged. Full validation/build runs under **79216**, states
+`working-notes-validation-20261106.json` and `working-notes-build-20261106.json`.
+Planned frozen stage `.release/relay-working-notes-20261106`.
+
+Prepared, NOT started: real reference-model read-only review of the immutable
+archived output, `.release/run-review-working-notes-20261106.ps1`, driver
+`.release/live-review-notes-20261106.mjs`. It uses the same Sage assignment,
+model/High/32k; 20-minute/200 shared request diagnostic. Its user prompt does
+not instruct saving notes; that must come from the runtime. It must actually
+delegate, compact, retain incremental notes, finish, preserve all source bytes
+and close its own app. This is not another implementation or long-loop trial.
+Follow that diagnostic through completion before deciding the next long test.
+No merge/main, installer, publication or readiness claim.
+
+**20:34 UTC — validated repair, real local PASS, one new long trial RUNNING:**
+Production build **`0QRJgrzznvBvm_YN49MRE`**, **542/542 runtime inputs match
+checkout**, frozen `.release/relay-temporary-output-20261106`, build directory
+`.next-temporary-output-20261106`. Consolidated validation: **3288 pass, zero
+fail, seven skipped (3295 total), 333.941s**; types/checkJs/lint pass. The
+previous full validation failure is retained; the shorter schema fixed its
+16k response-headroom regression without changing input/test expectations.
+
+Real local **Qwen3.8-27B-UD-Q4_K_M High /32k** diagnostic
+`temporary-output-local-20261106-run1.jsonl` **completed in 91.391s**, driver
+exit 0, **12 rounds /14 calls /0 compactions**. It exercised actual invalid
+verification and command output lists, both rejected before effects. Corrected
+command ran **once**, created the two required outputs and removed its helper.
+Registry retained the helper's temporary role; actual acceptance **3/3**, all
+three supplied files preserved, saved plan completed, UI reload/navigation and
+composer/Stop state passed. Two earlier model contract-schema errors were
+corrected autonomously and remain in the archive. This was a **directed short
+regression**, not a long-loop or compaction result. All six owned processes
+exited, loaded Qwen health OK at 20:33:23 UTC. SQLite/workspace/wire logs retained.
+
+Current long trial: **`coding-temporary-output-reference-audit-v2-20261106-run1.jsonl`**,
+owner **`mw5fmcwzk41iwq`**, runner **77640**, host **90848**, driver **55936**.
+Live DB `tests/.tmp/spark-harness-test-cDLSDU/history.db`, workspace beside it;
+isolated app **18736**, GPU **29140**, Utility **85168**, Tab **26492**. These
+owned PIDs and paths are also in the trial's `.observer.json`.
+Started host **20:33:24 UTC**, actual owner starts in archived DB. Same original
+21-module prompt/fixture, seven protected files, driver and audit-v2; baseline
+**11/267 public, 10/53 independent**. Reference model
+`azure/openai/gpt-6.1-sol` via NVIDIA; High,32k,7200s,1000 shared requests.
+No artificial waits or remote GPU/wire measurement. **Do not modify runtime,
+prompt, tests or model, Continue/restart this run, or start a competing test.**
+Monitor runner/monitor JSON and events, follow through archived checks and
+owned-process cleanup. Record real elapsed time and terminal coordinator
+status, not just passing output checks. No merge, installer, publication or
+release-readiness claim while this gate remains open.
+
+**20:16 UTC current checkpoint — long trial CLOSED; narrow repair validating:**
+`coding-closure-reference-audit-v2-20261106-run1.jsonl`, owner
+`mw5adm9cjxc8a6`, ended **budget_exhausted**, not completed. Actual owner
+duration **7166.801s (119m26.801s)**; host including startup/cleanup **7204.439s**.
+Both output suites passed: **267/267 public and 53/53 independent audit-v2**;
+**7/7 protected files unchanged**. Owner plus eleven workers: **835 model
+rounds / 731 compactions**. No manual Continue, restart, runtime change or
+human repair of the trial. One worker ended on provider HTTP 500; the parent
+continued with its saved files. Several workers ended on repeated inspection
+or partial verification: this is not an efficient or successful end-to-end run.
+
+Confirmed artifact defect: worker 6 wrote `batch5-refresh.tmp.mjs` with
+`purpose=temporary`, then included it in `run_command.outputs` while executing
+and deleting it. Admission silently promoted it to a required deliverable.
+Later verification repeatedly demanded the deleted helper. Exact calls and
+registry evidence: `tests/.tmp/coding-closure-helper-provenance-20261106.json`.
+The last worker restored it as a substantive runner and returned completed,
+but the owner reached closing time before its own source review and fresh
+verification. Its final answer accurately reported that limitation. All output
+checks passing therefore does NOT prove coordinator completion.
+
+Process health: **477 UI probes, 5–79ms**, two active reloads passed (including
+20-minute reload, 2196ms), final composer enabled, **zero independent Spectre
+unresponsive episodes**, max sampling gap 17228ms, no recorded page/HTTP UI
+errors. Remote GPU and wire context were not measured. SQLite/workspace,
+`.summary.json`, `.health.json`, `.liveness-diagnostic.json` and
+`.final-decisions.json` are archived beside the trial. At **20:09:54 UTC**, all
+seven owned processes were gone; loaded local Qwen remained healthy. Installed
+configuration hashes were unchanged. Do not restart or rewrite this trial.
+
+New checkout change: output declarations cannot silently change a temporary
+helper's role. The complete list is checked before execution, registration,
+scope acknowledgement or reconciliation; a rejected list can be corrected and
+retried. Intentional promotion remains explicit `write_file purpose=deliverable`
+with the current hash. Real outputs, missing declared outputs and contract
+checks retain their obligations. No migration deletes historical obligations.
+**22/22 targeted tests pass** (including actual command execution, worker
+handback, resumed attempts, case-insensitive Windows identity and MCP
+preflight). First full validation retained one failure: desktop 16k context
+left 383 response tokens against its 384 minimum (3287 passed, one failed,
+seven skipped). The output schema description is now shorter, with the same
+role rule; no input or test was weakened. All **27 combined artifact/head-memory
+tests pass**. Second full validation/build is running under **82488**, state
+`tests/.tmp/temporary-output-final2-validation-20261106.json`; types/checkJs/lint
+already pass. Build state will be `temporary-output-build2-20261106.json`.
+Frozen stage will be `.release/relay-temporary-output-20261106`. The prepared
+real local diagnostic is `.release/run-temporary-output-live-20261106.ps1`;
+it has NOT started yet and must use the validated production candidate.
+
+No merge, installer, publication or release-readiness claim. Earlier entries
+below are historical checkpoints superseded by the result above.
+
+**18:06 UTC focused PASS; one long trial now running:**
+`closure-repairs-local-20261106-run1.jsonl` finished with driver exit 0:
+Qwen3.8-27B-UD-Q4_K_M, **209.239s**, **completed**, **14 model rounds,
+31 tool calls, six compactions**, no manual Continue/restart. The intentional
+invalid declaration was rejected once, the corrected declaration passed both
+real checks, all ten input files stayed byte-identical, and no substitute output
+was created. All eight historical files were read and their actual timestamp
+range appeared in the final answer. The model explicitly completed its plan.
+Five captured model requests retained verification after its original tool
+receipt was omitted; compacted wire context also retained the plan. One output
+cutoff was recovered; no context retries. UI reload/navigation and enabled
+composer/absent Stop passed (DOM/runtime checks, no screenshot). SQLite,
+workspace, wire requests and logs are archived; all six owned PIDs were gone,
+local model health OK. This is a **3m29s directed diagnostic**, not a long test.
+
+The **new** long trial is `coding-closure-reference-audit-v2-20261106-run1.jsonl`.
+It uses frozen **Uk-GCu4b7QpKQRfo9IdMw**, the same original 21-module fixture,
+prompt, seven protected inputs, driver and audit-v2 as the failed reference.
+Baseline **11/267 public, 10/53 independent**. Reference model
+`azure/openai/gpt-6.1-sol` through the configured NVIDIA endpoint; 32k, High,
+7200s and 1000 shared requests. No artificial wait or remote GPU/wire claim.
+Runner **59680**, host **70356**, driver **59708**. Monitor `.monitor.json`,
+runner `.runner.json`, and actual JSONL/isolated DB. Do not edit the runtime,
+workload, prompt, protected tests or model, send Continue, or restart a failed
+trial. Follow it through final artifacts/health checks/cleanup. No merge,
+installer, publication or readiness claim before its measured result.
+
+**18:02 UTC real diagnostic running:** Final consolidated validation passes:
+**3286 passed, zero failed, seven skipped (3293 total)**, 327.809s; types,
+checkJs and lint pass. Production build **`Uk-GCu4b7QpKQRfo9IdMw`** passes;
+**542/542 runtime inputs match checkout**. Source frozen in
+`.release/relay-closure-plan-20261106`, build `.next-closure-plan-20261106`.
+The one live focused local Qwen diagnostic has started, prefix
+`closure-repairs-local-20261106-run1.jsonl`, run **mw5a7ay9cntnzb**.
+Runner **83044**, driver **69476**, isolated app **82884** (GPU 83116,
+Utility 56036, Tab 72040). Model Qwen3.8-27B-UD-Q4_K_M, high thinking,
+32k context, 600s/100 requests. Do not change/restart/continue this trial.
+Driver SHA256 `8714efd0957937746c9b3b6074e4bf909c67d293d855f3ee905bf0581784d848`.
+Its intentionally invalid output declaration, real acceptance checks, historical
+telemetry reads, actual wire-compaction evidence and explicit plan closure must
+all pass. This short diagnostic is not hour-long completion evidence. Long
+comparison remains gated and has not started. Installed app/model remain intact.
+
+**17:54 UTC validation continuation:** The compact-plan change passes the 16k
+boundary cases. Full validation then exposed three tests coupled to the exact
+recall framing (`history_recall query` and `work summary and message index`);
+one selected its recall branch using that phrase. Restored those explicit tool
+instructions, keeping the shorter completed-plan representation. All **69/69**
+context/prefix/recall regressions pass, with their existing assertions unchanged.
+`closure-plan-compact2-targeted-20261106.log` records this. Full validation and
+build now run sequentially under **85580**, using `closure-plan-final3-*` and
+`closure-plan-build3-*`. Earlier failed validation/build status files remain.
+No live diagnostic has started. Long-trial launcher is prepared with a gate on
+the focused diagnostic; it uses the exact prior driver/prompt/workload/audit-v2,
+the new frozen runtime, and a new `coding-closure-reference-audit-v2-20261106-run1`
+evidence prefix. It must not run until the local focused diagnostic passes.
+
+**Consolidated validation follow-up (supersedes the pending builder below):**
+The first plan-inclusive full suite retained four failures in the unchanged 16k
+prefix-stability boundary tests: retries left 274–354 response tokens, below
+their 400-token minimum. No model trial was launched from this candidate.
+Completed plans now retain their receipt ID and completed/total counts in brief
+context; open plans retain their step labels and exact statuses. Recall framing
+is shorter. No assertion, context window or completion rule was weakened.
+All **39/39 prefix-stability and closure-context checks pass** after this compact
+representation. Logs: `closure-plan-final-tests-20261106.log` (failure retained),
+`closure-plan-compact-targeted-20261106.log` (pass).
+Full revalidation/build runs sequentially under PID **73536**:
+`closure-plan-final2-validation-20261106.json`, then
+`closure-plan-build2-20261106.json`. The earlier builder failed before building
+on a status-file sharing race; its diagnostic remains. Neither is a model trial.
+
+**17:36 UTC terminal result and consolidated repair (supersedes live instructions):**
+The reference trial is closed and archived. Owner `mw561qeojafffy` ran from
+16:05:34.320 to 17:29:30.798 UTC: **5036.478 seconds / 83m56.478s** of actual
+work, **needs_review**. Both **267/267 public cases** and **53/53 audit-v2 groups**
+pass; all **7/7 protected files** match. All 21 original modules changed, with
+README, progress and runnable example produced. There was no Continue/restart.
+Owner plus nine workers used **550 rounds and 455 compactions**, below the
+1000-request allowance. The terminal blocker was **three unfinished saved plan
+steps**, not the request limit or failed code tests. Earlier inspection loops
+and the bogus `_core.mjs` output declaration remain recorded failures.
+
+UI: 329 probes, 6–186ms; active reload at 20 minutes 309ms; terminal composer
+enabled. Spectre: zero recorded unresponsive episodes, terminal reconciliation
+7197ms. There were **40 request preparations over 5 seconds** and eight sample
+gaps over 20s (max 21474ms); do not claim uniformly low latency. Late measurements
+overlap checkout validation/build activity. No GPU or model wire capture for
+this remote trial. Installed configuration hashes unchanged. All seven owned
+runner/app PIDs were gone at 17:31:24 UTC; loaded local model health remained OK.
+Evidence is under `coding-read-version-reference-audit-v2-20261106-run1.jsonl`
+with `.summary.json`, `.health.json`, `.liveness-diagnostic.json`,
+`.final-decisions.json`, `.cleanup-verified.json`, database/workspace/log archives.
+This is a failed end-to-end run with passing artifact correctness, not a release gate pass.
+
+The exact saved final brief checkpoint omitted both verification and the task
+plan. `reference-v2-final-plan-checkpoint-20261106.json` records the real pending
+steps and before/after projection. In addition to the two fixes below, the
+checkout now shares **`recordedTaskPlan` in existing taskCoordinator.ts** between
+context recovery and the unchanged completion rule. Both full/brief required
+evidence retain the bounded plan and its receipt ID. Plans are not auto-completed;
+new tasks cannot inherit another task's plan. Reproduction failed before repair
+(`closure-plan-before-20261106.log`); **77/77 targeted checks pass** afterward.
+
+The two-fix candidate `yhA0_FVH-tbCSpYLhj0uT` passed 3285/0/7 full validation and
+build, but is superseded before live testing by this consolidated plan fix.
+Full validation PID **87652**, builder **18804**, states
+`closure-plan-final-validation-20261106.json` / `closure-plan-build-20261106.json`.
+New stage `.release/relay-closure-plan-20261106`, build `.next-closure-plan-20261106`.
+Types/checkJs passed; lint/full tests/build were pending at this checkpoint.
+
+Next: once validation/build pass, run the prepared
+`.release/run-closure-live-20261106.ps1` **once**. It checks the previous trial's
+finished monitor and uses the new stage. Prefix
+`tests/.tmp/closure-repairs-local-20261106-run1.jsonl`; driver now also requires
+the real model to update/finish its plan and checks the actual compacted request
+for both verification and plan. Not launched yet. Continue in this task through
+the actual outcome; no automation, publication, merge or installed-profile edit.
+
+**17:23 UTC follow-up (supersedes the older live checkpoints below):** the same
+frozen reference trial is still running after 77 minutes. Public project checks
+have reached **267/267** and `verify_task` has passed **35/35**, but the owner has
+not closed yet. Eight workers have returned; the last two completed normally.
+Do not start another model trial, send Continue, change its frozen stage, or
+claim end-to-end completion. Live DB/PIDs/prefix below remain current.
+
+Two concrete checkout fixes were reproduced while that frozen app continued:
+
+- The owner invented `src/_core.mjs` in a `verify_task.outputs` list. Verification
+  registered that absent path permanently, then the model created an unnecessary
+  compatibility facade to satisfy it. `declaredArtifactPaths` now accepts an
+  `existingFiles` option used only by verification, validating the entire list
+  before registry reconciliation/acknowledgement. Command admission still allows
+  future files; missing promised command outputs and deleted actual artifacts
+  still fail. No acceptance criteria are removed.
+- Actual SQLite checkpoint replay proved that the brief context omitted the
+  latest own verification for workers and owners without final reviewers, even
+  when it recorded 35/35 passed. The brief projection now retains the existing
+  `recordedRunEvidence.latestOwnVerification`, including failures and later
+  mutation/contract-change flags. This reuses the existing evidence model and
+  does not bypass the fresh completion fence. On the same retained snapshot,
+  all five runs with a verification now retain its exact message ID; previously
+  none did. A passing record adds 201 characters, not its full tool output.
+
+Evidence: `tests/.tmp/verification-output-before-20261106.log` (2 reproduced
+failures), `verification-checkpoint-before-20261106.log` (1 reproduced failure),
+`closure-repairs-targeted-20261106.log` (**63/63 passed**), and
+`reference-v2-closure-checkpoint{,-after}-20261106.json` (actual-run snapshots).
+Full validation PID **88888** is running under
+`closure-repairs-final-validation-20261106.json`; types/checkJs/lint passed.
+These checkout changes are **not included in the ongoing T7lsoy... trial**.
+
+Builder PID 84084 failed before building because it raced the initial validation
+status-file write. Retain `closure-repairs-build-20261106.json`; this is only a
+launcher diagnostic. Start a fresh builder after full validation passes, with
+a new status/log prefix. Candidate target `.release/relay-closure-repairs-20261106`,
+build directory `.next-closure-repairs-20261106`, freeze helper
+`.release/freeze-closure-repairs-20261106.mjs`.
+
+Prepared but **not launched**: `.release/live-closure-repairs-20261106.mjs`.
+It uses real local Qwen in an isolated production app, deliberately rejects one
+misspelled output, corrects the list without creating a workaround file, then
+reads historical telemetry to exercise compaction. It checks actual wire input
+for retained verification after the original receipt is omitted. All supplied
+files remain hash-protected. DOM/navigation checks run; no screenshot or
+hour-long completion claim. Wait for the current reference trial's terminal
+archive/cleanup and the new build before starting it. Concurrent checkout
+validation began 17:17 UTC; late reference latency observations are not an
+isolated performance benchmark.
+
+**16:08 UTC current checkpoint (supersedes pending instructions below):** full
+validation passed: types, checkJs, lint and **3282 passed / 0 failed / 7 skipped**
+in 348.161 seconds. Build/bundle passed; candidate
+`.release/relay-read-version-20261106`, build **`T7lsoyBEZN3SuMpwASOSK`**, has
+**542 matching runtime inputs, zero mismatches**. Evidence:
+`tests/.tmp/read-version-final2-validation-20261106.json`,
+`read-version-build2-20261106.json`, `read-version-runtime-equivalence-20261106.json`.
+
+Two directed real local-Qwen diagnostics completed their actual model tasks in
+**26.364s / 42.033s**, each with seven rounds, one `last_read` edit, real
+PowerShell UTF-8 output, exact Czech/Japanese bytes, a subsequent successful
+file read, passing `verify_task`, and unchanged acceptance input. No compaction,
+retry or output cutoff occurred. The **complete diagnostic runners failed**
+after those checks: run1 hit a bot-picker hydration race; run2 passed navigation
+and composer/stop-state checks but timed out taking an optional screenshot.
+Preserve both failures; do not describe these as fully passing UI tests. Their
+archives and independently read `.summary.json` reports use prefixes
+`tests/.tmp/tool-ergonomics-local-20261106-run{1,2}.jsonl`. Drivers are preserved
+as `.release/live-read-version-20261106-run{1,2}.mjs`.
+
+**One broader reference trial is now running; do not launch a duplicate.**
+Runner `.release/run-read-version-reference-v2-20261106.ps1`, PID **79908**;
+credential host **88940**, driver **71372**, isolated app **62576**. Evidence
+prefix `tests/.tmp/coding-read-version-reference-audit-v2-20261106-run1.jsonl`;
+read `.runner.json`, `.monitor.json` and recent JSONL samples. Owner
+**`mw561qeojafffy`** started **16:05:34.320 UTC**. Uses the above frozen candidate,
+configured NVIDIA `azure/openai/gpt-6.1-sol`, 32k context, High requested,
+7200-second task deadline / 1000 shared requests. Original prompt, 21-module
+fixture, public suite and seven protected files are unchanged. The separately
+versioned external audit is **v2, baseline 10/53**, public baseline 11/267.
+This is an integrated repair candidate and evaluator-version change, not a
+single-variable model comparison. No wire capture or GPU measurement is made
+for this remote trial. Do not infer internal reasoning equality from High.
+
+The broad trial was gated on the actual archived tool/file assertions above,
+not by relabelling the failed screenshot automation as a pass. Monitor to its
+own outcome; preserve the archive and all failures. Do not change its runtime,
+prompt, workload or model, send Continue, restart a failed run, merge main or
+publish installers. Never terminate installed Relay or the loaded model.
+
+Live DB: `tests/.tmp/spark-harness-test-7lyEOy/history.db`. At **16:26 UTC** the
+owner had automatically assigned a third batch after two worker handbacks
+stopped on repeated inspections (70 rounds/49 compactions and 28/19). Latest
+actual public result was **136/267**; this is progress, not completion. Active
+UI reload at 20 minutes passed in **309ms**. Do not change the ongoing trial.
+
+Read-only context diagnostic `.release/coding-context-cost-20261106.mjs`
+compares `run.round.estTokens` with the provider's recorded `promptTokens`.
+The first reference worker's median estimate/provider ratio is **1.433**;
+its median actual input is **16202/32768 tokens**, yet 49/70 rounds compacted.
+The older local-Qwen trial also had higher estimates (worker medians roughly
+1.27–1.32 times provider counts). These are concrete pressure measurements,
+not proof of a single cause or a safe universal tokenizer multiplier. Reports:
+current `.live-context-cost.json` and older trial `.context-cost.json`.
+Do not simply lower every provider's estimate or alter this frozen trial.
+
+**15:52 UTC validation follow-up:** the first full pass found one real budget
+regression: the expanded tool descriptions left only 327 answer tokens in the
+existing 16k-context regression (minimum 384). Descriptions were shortened;
+the original unchanged context tests now pass 5/5. The failed full-suite log
+is retained (3281 passed, 1 failed, 7 skipped). Full checks are rerunning under
+`read-version-final2-validation-20261106.json`, PID **82684**; builder PID
+**70736** waits for success, state `read-version-build2-20261106.json`. No
+candidate stage was built from the failed validation.
+
+The external audit has a separately labelled v2 runner:
+`.release/overnight-order-audit-v2-20261106.mjs`. It retains v1 results and hashes
+in its output, replaces only the two explained boundary assertions, and checks
+that unsafe public refunds are still rejected. On the unchanged older reference
+archive v2 is **53/53**; on the original broken fixture it is **10/53** (v1
+11/53). This baseline difference is intentional: a not-implemented stub can no
+longer pass the changed group solely by throwing. V1 files and all seven task
+inputs are untouched. This is post-run re-evaluation, never a new completed run.
+
+Next focused live driver: `.release/live-read-version-20261106.mjs`; use the
+successful frozen `relay-read-version-20261106` stage and its matching
+`.next-read-version-20261106` build. It explicitly requests the new read-version
+alias and default PowerShell UTF-8 output, checks real file bytes/tool receipts,
+opens the chat after completion, retains screenshot/DB/workspace, and cleans
+only its own isolated app. It is a directed short tool test, not general coding
+quality, multi-agent accuracy or an hour-long completion result.
+
+**Audit correction, 15:47 UTC:** two original held-out failures of the older
+remote reference cannot be used as established code defects. The refund input
+omitted lifecycle `id`/`createdAt`; the same exact refund passes for valid orders
+in all three allowed states. The returns audit required rejection of
+`netCents=MAX_SAFE_INTEGER, taxCents=1, qty=3, requested=1`, although SPEC limits
+public values to safe integers and explicitly permits exact wide intermediates.
+The recorded implementation computes the safe proportional result exactly;
+duplicate SKUs, combined over-returns and unsafe public refunds are rejected.
+Eight focused real-code assertions pass. Original audit, workload, code and
+51/53 report are unchanged; diagnostic is
+`coding-small-companions-reference-extended-high-20261106-run1.jsonl.audit-boundary-diagnostic.json`.
+Correct/version the external audit before using those two conditions as a future
+release gate. This does not fix the reference run's `needs_review` closure, or
+the current Qwen trial's 138 public failures. Do not reinterpret either run as
+completed. The original failure descriptions below are historical.
+
+**15:43 UTC: companion-recovery Qwen trial CLOSED, incomplete.** Owner
+`mw52ymhuimc3rp` ran from 14:39:10.434 to 15:40:25.373 UTC: **3674.939s
+(61m14.939s)** of actual work. It ended `needs_review` after repeated inspection.
+**129/267 public cases, 34/53 independent groups, 7/7 protected inputs unchanged.**
+Only 9/21 original modules changed; README/progress were not created. Five
+workers and the owner made **356 completed model rounds / 302 compactions**.
+This is a measured hour-long trial, not an hour-long successful completion.
+
+UI: **245 probes, 5–79ms**; reloads 2238ms initially and 2258ms at 20 minutes;
+composer enabled after termination. Independent Spectre: **zero unresponsive
+episodes**, zero request preparations over 5s, terminal state matched in
+3105ms. One `/api/workspace` 400 is retained: the generated UTF-16 diagnostic
+file was rejected as binary. GPU: **367 samples, 26269–26840 MiB, maximum one
+active slot**. All seven recorded owned PIDs exited; loaded model health is
+`ok`. This trial used an isolated profile; no installed-profile hash snapshot
+was taken, so do not claim a measured installed-config comparison.
+
+Companion recovery: 388 restorations (382 omitted, 6 packed/on-demand), and
+the conservative archive diagnostic finds **zero** instances of the previous
+false-visible-body bug (23 in the older reference). Full SPEC, once completely
+read, stayed exact in owner 39/39 and four workers 37/37, 180/180, 34/34 and
+25/25 requests. The fourth worker never received a complete SPEC body; do not
+count it as a full-retention success. High was requested, but actual wire
+requests were **124 thinking-on / 232 thinking-off** after adaptive cutoffs;
+do not describe the entire trial as uninterrupted High thinking.
+
+Evidence prefix remains `tests/.tmp/coding-companion-recovery-extended-high-20261106-run1.jsonl`:
+archive SQLite/workspace, `.summary.json`, `.health.json`, `.spec-audit.json`,
+`.context-diagnostic.json`, `.recovery-metrics.json`, `.companion-recovery.json`,
+`.command-repeat.json`, `.write-hashes.json`, `.cleanup-verified.json`. No
+Continue, restart, workload repair or protected-input edits occurred. Do not
+restart this failed trial. Next candidate is the two follow-ups below, with
+full validation running as PID **42448**, status in
+`tests/.tmp/read-version-final-validation-20261106.json`. Verify those precise
+tool repairs live before another broad trial; do not infer they solve all loops.
+
+**Follow-up checkout repairs, 15:38 UTC (NOT in the running frozen trial):**
+
+- Windows PowerShell shell commands now default captured output and
+  `Out-File`/redirection to UTF-8. The ongoing trial saved `base-fails.txt`
+  with the Windows PowerShell UTF-16LE BOM; two real `read_file` calls refused
+  it as binary. Explicit encoding choices and directly launched programs are
+  preserved. The new Unicode/redirection reproducer failed before the fix;
+  the complete real Windows job suite passed 10/10 after it.
+- `write_file` and `edit_file` accept `expected_hash="last_read"`. The host
+  resolves the latest successful read of that exact path in the same run,
+  conversation and working folder, before any approval wait. The resulting
+  full SHA still guards the mutation. No disk-current hash substitution,
+  silent correction of explicit bad hashes, or new version database was added.
+  This addresses recorded 59/65-character copies and a SPEC hash used for a
+  source file. The old full-SHA interface and HTML conflict versioning remain.
+- Real filesystem/SQLite/approval tests cover compaction, reopening, path/run
+  isolation, stale edits, and reads occurring during approval. Related suites
+  passed **96/96, zero skipped**, 12.979s; TypeScript passed. Evidence:
+  `tests/.tmp/read-version-regression-20261106.log`,
+  `read-version-types-20261106.log`, `windows-text-before-20261106.log`,
+  `windows-text-after-20261106.log`. Full validation/build and a new live-model
+  trial of these two follow-ups are still pending. No ARM64 device test occurred.
+
+Historical live checkpoint: at 15:36 UTC the frozen Qwen trial had worked for
+57 minutes with four returned workers and a fifth active; the latest recorded
+checks were 118/125 base and 11/142 extended, not task completion. Live recovery
+metrics confirm six packed-body restorations, all six from on-demand archives.
+This exercises the identity repair in production but does not establish model
+correctness. Do not change/restart this trial or count checkout fixes as tested
+by its frozen build. No release, installer, merge or model change.
+
+**Historical launch, 14:38 UTC:** companion-recovery candidate, frozen
+build **`B5MFDSl1WvBiWVg_5dkdA`** in `.release/relay-companion-recovery-20261106`.
+All 541 runtime inputs matched checkout at freeze. Full validation passed: types/checkJs/
+lint and **3270 passed, 0 failed, 7 skipped / 3277**, 336.567s. Build/bundle
+passed. Evidence: `companion-recovery-final-validation-20261106.json`,
+`companion-recovery-build-20261106.json`, runtime-equivalence report.
+
+Trial prefix `tests/.tmp/coding-companion-recovery-extended-high-20261106-run1.jsonl`.
+Runner `.release/run-companion-recovery-high-20261106.ps1`, PID **55100**;
+driver **31168**, GPU observer **87308**. Live profile/DB under
+`tests/.tmp/spark-harness-test-OAuGEh`. Same real local
+`Qwen3.8-27B-UD-Q4_K_M`, 32k context, High requested, original prompt/21-module
+fixture/267 tests/53-group audit/protected hashes, 7200s and 1000 shared
+requests. Wire capture enabled; unchanged driver SHA
+`9d7ed4fb1d279d994d909b082df032011fe1a24b889e2598e9797fc179a4780c`.
+No artificial waits. Monitor in this task; do not change the frozen candidate,
+prompt, workload or model, send Continue, restart it or start another trial.
+On termination inspect archived actual evidence, verify owned-PID cleanup,
+and update this handoff and the intake report. Installed Relay/model remain
+untouched; no merge, installer or publication.
+
+**Current checkpoint, 14:31 UTC: reference trial CLOSED, incomplete.** The
+small-companions run below ended at 14:25:35.347 UTC after **4837.943s
+(80m37.943s)** of actual agent work. **267/267 public cases, 51/53 independent
+groups, 7/7 protected inputs unchanged**. All 21 original modules changed;
+README, progress and an offline example exist. The two independent failures
+are exact-amount refunds and duplicate/combined over-return validation. Root
+status is `needs_review`: repeated inspection, not a completed task. Retain
+both correctness failures and the failed closure; this is not release readiness.
+
+Seven workers ran without manual Continue/restart. Two upstream Azure/LiteLLM
+HTTP 500 failures were recovered by the parent dispatching further batches;
+three children stopped repeated inspection, two returned partial verification,
+and the last child retained two pending plan steps despite passing verification.
+Total **523 completed model rounds / 437 compactions** (provider failures may
+add attempted requests). UI: 322 probes, 6–159ms; reloads 1179ms and 2250ms,
+the latter during active work at 20 minutes. Independent Spectre: **zero
+unresponsive episodes**, terminal status matched after 1051ms; three request
+preparations exceeded 5s. GPU unmeasured for this remote control. Wrapper
+4870.361s. All seven recorded owned PIDs exited; installed configuration hashes
+unchanged and local 8080 model healthy. Evidence under the original prefix:
+`.summary.json`, `.health.json`, `.spec-audit.json`, `.liveness-diagnostic.json`,
+`.final-decisions.json`, `.cleanup-verified.json`; archive and workspace retained.
+
+**Checkout now differs from the frozen trial: companion recovery identity fix.**
+On-demand packing leaves the original journal row untouched. `earlierRead`
+and `recalledEvidenceRecovery` only recognized inline archive handles, so they
+could falsely report an earlier body as still visible. The archived run proves
+23 conservative instances (`.companion-recovery.json`); this does not explain
+every repeated inspection. `messageObservationHandle` now supplies the same
+conversation/message/content identity to packing and recovery. Packed source
+is returned exactly; a fresh visible page is deduplicated normally. No progress
+threshold, prompt, criteria or test workload changed.
+
+Integrated reproducer failed before the fix; targeted current-source 25 tests,
+repeat-read and packed-recall checks pass after it. Full validation subsequently
+passed: `tests/.tmp/companion-recovery-final-validation-20261106.json`.
+Do not treat the completed reference trial as a test of this follow-up change.
+The distinct validated local trial above is now testing this change. No merge,
+installer, publication or loaded-model changes.
+
+The following live notes are retained as historical observations of that trial.
+
+**Active real trial, started 13:04:57 UTC:** small-companions reference control,
+prefix `tests/.tmp/coding-small-companions-reference-extended-high-20261106-run1.jsonl`,
+owner `mw4zlgl8r7ka9o`, frozen build **`bYdpflVaoCAtxd1RJV63X`** in
+`.release/relay-small-companions-20261106` (541 runtime inputs match). Same
+GPT-6.1-sol provider, unchanged driver/prompt/protected tests/audit and 32k,
+7200s/1000-request settings as the failed reference control. Runner PID 23464,
+host 26304, driver 87404, app-main 35184. Live DB
+`tests/.tmp/spark-harness-test-NPwQAT/history.db`; compact status helper
+`.release/small-companions-reference-status-20261106.ps1` switches to the archive
+after cleanup. Monitor in this task; do not alter the run, send Continue or
+launch another trial concurrently. No installed model/app changes or publication.
+
+**Live update, 13:17 UTC:** the first worker `mw4zn1qu5ve520` failed after
+594s with an upstream Azure/LiteLLM HTTP 500. Its edits and ten passing added
+regressions remain recorded; the last public suite was 126/267, not complete.
+The owner continued without intervention, inspected source, ran `verify_task`
+(10/16 contract checks, 1/4 declared requirements covered) and dispatched the
+next worker `mw5016lnfp9tse`. This demonstrates recovery to further work in this
+trial, not end-to-end success. Keep the provider failure in the final report.
+
+**Live update, 13:51 UTC:** owner continues without manual Continue/restart.
+Public checks progressed 126 -> 136 -> 215 -> 255 -> **261/267**. The fifth
+worker `mw510lnxrub1ba` is still running; final independent audit is pending.
+The third worker `mw50g0xozy7xxm` also failed on upstream HTTP 500 (incomplete
+Azure response payload); parent retained its edits and assigned the next batch.
+Second worker `mw5016lnfp9tse` stopped repeated inspections; fourth worker
+`mw50mj7l0zqcug` handed back measured partial verification, with remaining
+whole-task checks correctly incomplete. The parent reviewed and continued in
+both cases. The active UI reload at 20 minutes took 2250ms. Protected hashes
+remain 7/7 in recorded worker checks; final independent preservation check is
+still pending. These observations do not establish final completion or a
+one-hour/Qwen success. Do not alter the frozen candidate during this trial.
+
+**Current repair: small historical companion packing.** Both preceding real trials
+below failed and are closed. Do not blame
+Qwen alone: the same frozen workload also stalled with GPT-6.1-sol. The current
+repair addresses a measured compaction defect, not the stagnation threshold.
+Requirements pages pinned entire parallel tool batches. Companion results below
+the 10 KiB ingestion threshold had no archive handle, so selective packing could
+never release them. Six such old test pages consumed the reference owner's
+context while current handback/history kept being recalled.
+
+`lib/context.ts` now creates durable, conversation-bound archives on demand for
+these historical companions. Current exchanges and retained requirement bytes
+stay exact; original message/call/result records are unchanged. A reproducing
+regression failed before the fix; all 25 current-source tests pass afterwards,
+including exact recall, call/result integrity and SQLite reopen. Offline replay
+of the actual reference archive on disposable copies improves the owner's reply
+room from **2,056 to 7,444 tokens**, with identical requirement pages; worker room
+from 7,141 to 8,882. This is measured context behavior, not proof that a model now
+finishes. Evidence: `.companion-replay-before.json` / `-after.json`, including the
+reconstruction limitation, and `context-small-companions-*-20261106.log`.
+Full validation passed: **3270 pass, 0 fail, 7 skipped / 3277 total**,
+356.282s, plus types/checkJs/lint. Targeted 25 tests, production build/bundle and
+541-input equivalence passed (`small-companions-build-retry-20261106.json`).
+The active real trial above is still required before any completion claim.
+
+**Reference control complete, failed:** same frozen hash-input runtime and
+original synthetic 21-module workload, `azure/openai/gpt-6.1-sol` via configured
+NVIDIA Inference. Prefix `tests/.tmp/coding-reference-extended-high-20261106-run1.jsonl`.
+Owner `mw4yiemuq95nv7` ran **492.336s (8m12.336s)**; one worker ran 294.120s.
+Both stopped for repeated inspection. **20/267 public, 26/53 independent**;
+**7/7 protected files unchanged**. Five foundation modules and a validation
+helper were written, plus partial progress.md and a regression; README absent.
+The parent repeatedly recalled contract/run/handback instead of reading current
+source or assigning the next batch. **59 requests, 46 compactions**. No output
+cutoffs in the reference worker; recorded reasoning-token usage is zero despite
+High requested (do not infer identical internal reasoning to Qwen).
+
+34 UI probes 9–69ms, initial reload 2297ms, final composer enabled and terminal
+Spectre status matched. **0 unresponsive episodes**, one preparation above 5s,
+largest sample gap 17375ms. GPU was not measured for this remote control.
+Wrapper 537.090s. Recorded launcher/host/driver/app-main PIDs exited; 8080 remains
+healthy; installed configuration hashes unchanged. No personal chats/memory
+were loaded and the selected credential remained in memory.
+
+Same 32k application limit, 7200s/1000 requests, prompt/protected files/audit.
+Provider capabilities differ; no raw request capture, so no exact wire claim.
+Driver SHA256 `3c0e989e2fe5dc159e68823f0f49a47f1945a2b6918cb85cff74579a0f02cacb`;
+four substitutions/inverse proof in `coding-reference-driver-diff-20261106.json`.
+Keep the failed archive/workspace. No Continue, restart, production model change,
+merge, installer or release-readiness claim.
+
+**Latest completed trial: hash-input, incomplete.** Prefix
+`tests/.tmp/coding-hash-input-extended-high-20261106-run1.jsonl`, frozen build
+`x8_NwwXYhtsq4T5uurfGT` in `.release/relay-hash-input-20261106`; 541 runtime inputs
+match. Owner `mw4xslwxqcnop1` ran 12:14:31.665–12:26:48.843 UTC,
+**737.178s (12m17.178s)**. One worker, both `needs_review` after stagnation.
+**20/267 public, 24/53 independent**, all **7/7 protected inputs unchanged**.
+Five assigned foundation modules were edited and their nine public checks pass;
+the worker then surveyed unrelated modules repeatedly instead of writing
+progress.md and returning its batch. The parent inspected/verified partial work
+but repeatedly recalled history instead of dispatching the next batch.
+
+**66 requests, 47 compactions**; actual thinking 14 enabled / 52 disabled after
+cutoff recovery. Exact SPEC retained in owner **25/25**, worker **38/38** requests
+after first complete read. Parent entered implementation phase with dispatch
+still available for ten action-capable requests. Current source was visible
+before repeated worker reads; neither this failure nor every prior failure can
+be attributed simply to missing SPEC or an exhausted request allowance.
+
+The new hash validation was exercised: a 56-character shipping hash was rejected
+explicitly, then a later write succeeded. Seven successful mutations, one rejected
+write; the fix improved error truthfulness, not whole-task success. README.md and
+progress.md absent. Independent Spectre: **0 unresponsive episodes**, 50 UI probes
+9–61ms, initial reload 2351ms, final composer enabled; no 20-minute reload because
+the run ended earlier. Largest sample gap 17921ms, no preparation above 5s.
+GPU: 77 observations, 26819–27579MiB device-wide, max one active slot, no probe
+errors. Wrapper 773.340s. All recorded test PIDs exited; local model healthy.
+Evidence: `.summary.json`, `.input-analysis.json`, `.review-phases.json`,
+`.context-diagnostic.json`, `.final-decisions.json`, `.tail-context.json`,
+`.liveness-diagnostic.json`, `.write-hashes.json`, `.cleanup-verified.json`.
+Original trial/database/workspace remain untouched. No Continue or restart.
+
+The separately labelled reference run above reproduced the early batch stall.
+It rules out blaming Qwen alone; it does not establish a single cause for every
+prior failure or prove comparative model-family reliability.
+
+Pre-trial full validation: **3269 pass, 0 fail, 7 skipped / 3276 total**,
+355.482s; types/checkJs/lint passed. One extra targeted HTML-version check then
+failed with Windows EPERM on an atomic rename after its existing retry window;
+the original failure remains in `hash-input-build-final-20261106.log/json`.
+Repeating the targeted 20 tests passed, then build/bundle/equivalence passed.
+Successful proof: `hash-input-build-retry-20261106.json`; do not erase or conceal
+the preceding file-access failure. This is a new candidate trial, not continuation
+of the failed verification-context run below.
+
+
+**Latest completed trial: verification-context, incomplete.**
+Build `yNw6cjz8d9ZD88aR_rkl0`, prefix
+`tests/.tmp/coding-verification-context-extended-high-20261106-run1.jsonl`, owner
+`mw4w8nujnihjh9`, ran 11:31:01.435–11:55:23.570 UTC, **1462.135s (24m22.135s)**.
+Three coding workers ran automatically; all ended `needs_review` after repeated
+inspections, and the parent also stopped for stagnation. Actual final checks:
+**132/267 public and 37/53 independent**, all **7/7 protected inputs unchanged**.
+Nine original modules changed; CSV/CLI and all ten extended modules remain
+unfinished; README/progress absent. **121 requests, 91 compactions**. Actual
+thinking: 59 enabled / 62 disabled after three output-cutoff recoveries. No
+request/time budget was exhausted. This is not a successful hour-long trial.
+
+The repaired boundaries have positive real evidence: exact original SPEC was
+retained after first complete read in owner **36/36**, workers **45/45, 13/13,
+20/20** requests. Two real verifier receipts remained bounded in the wire;
+original full receipts stay archived. Parent reached the implementation phase
+and initiated three batches instead of stopping after the first. Independent
+Spectre recorded **zero unresponsive episodes** (previous trial: seven).
+98 UI probes were 6–61ms, first/20-minute reloads 2346/2247ms; final composer
+was enabled, terminal Spectre status matched. Largest sample gap 19438ms;
+two request preparations exceeded five seconds, so do not claim zero latency.
+GPU: 150 samples, 26172–26976MiB device-wide, maximum one active slot, no probe
+errors. Wrapper 1506.816s, failed truthfully. Recorded owned processes exited;
+8080/model remained healthy. See `.summary.json`, `.context-diagnostic.json`,
+`.review-phases.json`, `.liveness-diagnostic.json` and `.cleanup-verified.json`.
+
+Pre-trial validation: **3267 passed, 0 failed, 7 skipped / 3274 total**,
+354.988s; types/checkJs/lint and final context regressions passed. Frozen stage
+`.release/relay-verification-context-20261106` matches 541 runtime inputs.
+The failed trial, database and workspace are retained unchanged.
+
+**Current repair after that trial:** four of six rejected writes had malformed
+63-character hashes. They were incorrectly reported as changed files; repeated
+CSV attempts copied the same malformed value. `validateExpectedHash` now rejects
+malformed input explicitly before tracked write/HTML fallback, retains exact-hash
+conflict checks, and never substitutes a current hash. Two real-filesystem
+regressions prove no overwrite, no sibling creation, no held workspace blocker,
+and successful correction using the full original hash. This repair is not in the
+frozen failed build above. Full validation/build are underway under
+`hash-input-final-*` / `hash-input-build-final-20261106.json`; candidate stage will
+be `.release/relay-hash-input-20261106`. The new candidate trial is recorded at the top of this handoff.
+
+Do not change the stagnation guard just to keep the timer running, weaken original
+checks, restart/Continue the failed trial, modify the model, merge or publish.
+The latest user requests completion rather than another patch report; continue
+through meaningful live validation, preserving failures and separating model
+correctness from harness health. No release readiness is established.
+
+### Previous completed trial and diagnosis
+
+**Previous trial: finished incomplete; not release-ready.**
+That failed test must not be continued or restarted. Frozen build
+`05gFN1Z0j9KLD1RhhHwlR`, prefix
+`tests/.tmp/coding-current-review-extended-high-20261106-run1.jsonl`, owner
+`mw4ttuacsud2bk`: **1467.610s (24m27.610s)**, 10:23:30.708–10:47:58.318 UTC.
+Owner and worker stopped `needs_review` on repeated inspections. Final external
+checks: **129/267 public, 36/53 independent**, all **7/7 protected inputs
+unchanged**. Eleven original modules changed; all ten extended modules remain
+unchanged, README.md and progress.md absent. 119 requests / 95 compactions;
+20 actual requests with thinking, 99 without after two output-cutoff recoveries.
+No request/time allowance was exhausted and no second worker was dispatched.
+
+The two review fixes below now have real execution evidence: the owner passed
+current-source inspection and automatic `verify_task` recorded **30/38 checks,
+2/5 declared requirements covered, failed**. Request 101 entered
+`implementation` and 20 action-capable owner requests retained that guidance.
+The task nevertheless did not progress. Do not call partial verification success
+completion, or infer that a model-quality issue is the only remaining cause.
+
+**Two further concrete findings:** (1) At request 101 the 24,701-character
+verification result coincided with loss of the complete SPEC from the wire.
+The owner retained exact SPEC in only 12/33 requests after first complete
+exposure; it was absent in the last 21. Worker retained it in 83/83. The
+checkpoint's phase was correct, but source-retention behavior still failed at
+the verification boundary. See `.wire-transition.json`, `.input-analysis.json`,
+`.context-diagnostic.json`, `.verification-projection.json` and
+`.review-phases.json`. Do not fix this by weakening checks or enlarging budgets.
+(2) Short UI probes hid main-process stalls. The separate Spectre log recorded
+**seven unresponsive/recovered episodes, 21,093–39,859ms**. Owner preparation
+totaled 392,304ms, individual preparation up to 36,100ms. Successful probes
+(83, 8–198ms) exclude sample gaps (up to 47,461ms), so this is **not healthy
+process evidence**. Reloads 2357/2303ms and enabled final composer did pass;
+Spectre correctly observed the failures and final status. GPU: 150 samples,
+26981–27286MiB device-wide, max one active slot, no GPU-observer error.
+
+**Post-trial repair, not included in that frozen live build:** source review
+now resolves each path spelling once per synchronous inspection and indexes
+current artifact identities instead of doing a nested filesystem lookup for
+every recorded page. No identity/hash/source cache survives the invocation.
+On separate copies of the actual archived database and workspace, the same
+gate/verdict took 963–1003ms before and 129–145ms after; realpath calls fell
+4307→533, source reads remained 69. Evidence: `.source-review-profile.json`
+and `.source-review-profile-after.json`; originals retained. This is measured
+actual-evidence processing, not another model trial or proof all UI stalls are
+fixed. Post-repair types/lint and full regression passed: **3263 pass, 0 fail,
+7 skipped / 3270 total**, 356.236s. Validation:
+`tests/.tmp/source-review-cost-validation-20261106.json`, ended 11:01:53 UTC.
+The earlier 540-file equivalence applies at freeze time; this later code
+change is not in the frozen app. `.release/coding-health.mjs` now includes
+independent liveness episodes and sample gaps; the current trial's original
+summary is retained alongside `.health-reviewed.json`.
+
+**Next repair/diagnostic:** preserve original working requirements across a
+large verification result while retaining explicit failed checks, coverage
+gaps and exact recall of the full receipt. Inspect atomic-batch admission:
+newer package/acceptance inputs carry unrelated old source companions while
+SPEC is evicted. Add a regression using the captured verification boundary,
+then profile full request preparation and repeat the original live workload
+only on a newly validated, frozen candidate. Do not add another orchestration
+controller or suppress stagnation merely to keep the timer running. Also retain
+the independently measured malformed write hashes/no-op edits as model/tool
+interface failures; no silent hash substitution is authorized by this repair.
+
+Wrapper lasted 1507.967s and failed truthfully. Recorded runner 84596, driver
+31352, observer 18460 and app 75320/85188/12488/39416 exited; model 8080 remained
+healthy. No installed app/model was terminated. No Continue, new model trial,
+merge, publication, installer, ARM64 runtime claim or successful hour-long run.
+
+**Implemented and live-exercised: version-bound owner source exposure.**
+The batch-transition live trial below stopped before it reached the new
+`implementation` phase. Its final missing reads were SPEC.md and
+tests/acceptance.mjs, which the owner had already read whole before dispatch,
+at exactly their final hashes. All 30 owner requests after its first SPEC read
+still contained the exact SPEC. A handback timestamp invalidated actual current
+evidence, not stale content. `codingReviewState`, `earlierRead` and the source
+inspection cursor now use the owner's same-run exact pages at the current hash
+across handbacks. Current owner pixels also remain valid at their image hash;
+worker pixels and metadata alone still do not count. Changed bytes invalidate
+evidence; failed tests, missing outputs and final reviewer obligations still
+block completion. Five focused regressions passed, including partial pages,
+SQLite reopen, false current-hash/stale-content evidence and image changes.
+Replaying the actual last trial's recorded reads against its archived bytes on
+a separate SQLite copy now returns `implementation`, not missing source reads;
+the task still cannot complete. Evidence: the batch-transition prefix's
+`.current-review-replay.json`. This is archived-evidence validation, not a new
+model trial; originals were retained.
+Pre-trial full validation passed: **3263 pass, 0 fail, 7 skipped / 3270 total**, 359.074s,
+plus types/checkJs/lint. Build `05gFN1Z0j9KLD1RhhHwlR` passed and matches 540
+runtime inputs. Validation/build: `tests/.tmp/current-review-final-validation-20261106.json`
+and `tests/.tmp/current-review-build-final-20261106.json`. Frozen stage
+`.release/relay-current-review-20261106`; the final `.sqlite` and `.workspace`
+archives are beside the evidence prefix above. The temporary live database was
+cleaned up. Same Qwen, High profile, 32k context, two-hour deadline and 1000
+shared requests. Detailed measured results are in CODING-INTAKE-2026-11-06.md.
+
+**Earlier live trial: missing-output batch transition, incomplete.**
+`codingReviewState` now reviews existing artifact bytes independently of absent
+whole-task outputs. Missing paths become `implementation` only after current
+existing source/images have been inspected. Partial `verify_task` (including
+the automatic inspection boundary) can then record real failed criteria and
+project checks; the owner is directed to assign the next bounded worker batch.
+Missing outputs still prevent completion. Invalid/unreadable files, unsafe paths
+and unsettled operations remain blockers. Checkpoints and closing reminders
+distinguish this unfinished implementation from source inspection or user approval.
+Five focused regressions passed, including a real two-batch tool/check flow with
+scripted model replies; this is regression evidence, not a live model result.
+Static validation passed. First full pass retained one Windows rename EPERM
+(3261 pass, 1 fail, 7 skipped); unchanged isolated file-verification tests passed
+7/7. Full recheck passed **3262/3269, 0 failed, 7 skipped**, 337.914 seconds.
+Logs: `tests/.tmp/batch-transition-final-validation-20261106.json`,
+`tests/.tmp/batch-transition-recheck-validation-20261106.json`, and build
+`tests/.tmp/batch-transition-build-recheck-20261106.json`. Intermittent EPERM
+is not claimed fixed. Frozen build `ksoLphRMOzkmt1UHMIhQ6` matches 540 inputs.
+Frozen stage `.release/relay-batch-transition-20261106`; archived
+prefix `tests/.tmp/coding-batch-transition-extended-high-20261106-run1.jsonl`.
+Owner `mw4sq1xuzfvtmy`: 09:52:34.386–10:08:03.663 UTC, **929.277s (15m29s)**,
+`needs_review`; worker `mw4suoa2dge0ab` also stopped on repeated inspections.
+**128/267 public, 33/53 independent**, all 7 protected files unchanged.
+11 original modules changed; all 10 extended modules unchanged; no README or
+progress file. 85 requests / 62 compactions; 115 reads / 44 recovery reads;
+12 writes, six rejected no-op edits, two rejected writes, no verify_task.
+Owner phases after handback stayed `read`, never `implementation`: this does
+not live-validate the missing-output transition. Owner source checks were
+blocked by current but pre-handback SPEC/acceptance reads; exact provenance is
+in `.review-inputs.json` and `.review-phases.json`. SPEC complete 30/30 owner,
+51/51 worker requests after the first complete exposure. Actual thinking
+19 on / 66 off after two output recoveries; not a pure High trial.
+58 UI probes 9–182ms, initial reload 2369ms; no 20-minute reload because the
+run ended early. Composer enabled; independent Spectre matched terminal status.
+Liveness re-audit found **one 31,013ms main-process unresponsive episode** in
+the retained Spectre log; short probe latency did not capture it. See this
+prefix's `.liveness-diagnostic.json`. Do not call this a healthy-runtime pass.
+GPU 96 samples, 26852–27290MiB device-wide, at most one active slot, no probe
+errors. Wrapper 967.407s. Recorded runner 86692, driver 35700, observer 81708,
+app 12264/87196/55200/86020 exited; only isolated app closed. No task completion,
+hour-long success, ARM64 runtime result or release readiness is claimed.
+
+**Earlier live trial: source-budget High finished incomplete.**
+Build `Iaod7rJoYn-W_09rb18qq` built/bundled successfully, 540 runtime inputs
+matched checkout. Run `mw4qageri0ad47` lasted **2,087.056 seconds (34m47s)**,
+08:44:27.411–09:19:14.467 UTC, 6 November. Wrapper duration was 2,127.652
+seconds. Terminal status `needs_review`: both workers and owner stopped on
+repeated inspections. **218/267 public checks, 44/53 independent groups**;
+baseline 11/267 and 11/53. Core public tests passed 125/125; independent
+delivery validation still failed, so this does not prove all core behavior.
+17/21 modules changed; reconcile, analytics, snapshot and pipeline remain
+stubs. Neither progress.md nor README.md exists. All 7 protected files match.
+273 shared requests, 237 compactions, 369 successful reads (246 recovery reads),
+22 successful writes and 10 edits. No request/time cap was reached.
+Exact complete SPEC remained in 26/26 owner, 172/172 first-worker and 71/71
+second-worker requests after their first complete read. Two output-cutoff
+recoveries switched workers out of thinking: actual requests were 40 thinking
+on / 233 off, not a pure High-only run.
+
+Health: 140 UI probes (6–87ms), reloads 2,349/2,186ms, final composer enabled,
+independent Spectre available and terminal state matched. GPU 26,955–27,472MiB
+device-wide over 211 samples, max one active slot, no observer errors. Recorded
+owned runner/driver/observer/app PIDs exited; loaded model 8080 still healthy.
+Evidence prefix: `tests/.tmp/coding-source-budget-extended-high-20261106-run1.jsonl`
+with archived `.sqlite`, `.workspace`, `.summary.json`, `.input-analysis.json`,
+`.context-diagnostic.json`, `.commands.json`, `.write-hashes.json`, checks and
+health. Keep the failure; do not Continue/restart it, merge or publish.
+
+**Decision at that earlier checkpoint (implemented above):** fix the existing post-handback review guidance
+before another long trial. The actual final owner prompt says source review is
+`blocked` because README.md is missing. Distinguish not-yet-produced contract
+outputs (unfinished work to delegate) from unread existing artifacts, while
+keeping final verification strict. This is misleading guidance, not proof that
+dispatch itself was mechanically forbidden or the sole cause of the stall.
+Also retain two separate findings: 32 commands/26 spellings followed the first
+worker's last code change with the same 174/267 result; four nonempty mutation
+hashes were malformed, plus one existing file was sent as a new-file write.
+Do not conflate malformed arguments with a concurrent-file conflict or silently
+disable hash checks. The token-budget retention change is regression-validated
+and this one live run improved check coverage, but request/compaction costs rose
+and completion still failed. It is not hour-long success or release readiness.
+The two-exchange eviction is now reproduced using a 6KB assignment, 13KB
+explicit brief, six small current modules, a 10KB test read and a short failing
+command result. On the previous implementation small-0.mjs disappeared; after
+removing the arbitrary exchange count it stays exact, together with all six
+modules/brief and at least 4,096 output tokens, including SQLite reopen.
+The existing token budget/revision/range checks remain; no new cache or retry
+state. The earlier oversized-output fixture failure and low-pressure passing
+fixture were preparation diagnostics, retained separately.
+First full validation: 3,255 passed, five failed, seven skipped (3,267 total).
+Build correctly refused the failed candidate. Three failures assumed fixed-count
+eviction/packing: output reserve itself passed. The priority/recall fixtures now
+apply actual token pressure (21KB competing coordinator input and eight 12KB
+implementation sources); the 20-round test checks recent results, original
+journal bytes, one compaction and every request's reply reserve, without
+requiring exactly two packed reads. All 34 context/reserve/recall tests pass.
+Two Windows file/timestamp failures did not reproduce in the isolated 16-test
+run; retain the original failures and require the full suite to pass again.
+Final validation: types/checkJs/lint passed; 3,260 tests passed, zero failed,
+seven skipped (3,267 total; 343.811 seconds). Both unreproduced Windows failures
+also passed in this full run. Record: `tests/.tmp/source-budget-final-validation-20261106.json`.
+Isolated build: `tests/.tmp/source-budget-build-final3-20261106.json`.
+The completed trial used `.release/run-source-budget-high-20261106.ps1` with the same
+original fixture/prompt/model/protected checks; no earlier failure was resumed.
+Candidate stage `.release/relay-source-budget-20261106`; proof is
+`tests/.tmp/source-budget-runtime-equivalence-20261106.json`.
+
+**Previous: contract-intake High trial finished incomplete after 32m 57s.**
+Run `mw4o64q2fmuzur` ended `needs_review` after 1,977.030 seconds, with
+156 shared model requests, 117 compactions and three worker handbacks. Core
+tests passed 125/125, whole-project tests 136/267 and independent audit 39/53.
+All seven protected files match original hashes; all eleven core modules changed,
+ten extended modules remain original, progress.md exists, README.md is missing.
+The owner/first/third worker stopped on repeated inspection; the second worker
+returned an honestly incomplete whole-task verification after finishing core.
+No request/time cap was reached. Both UI reloads, final UI and independent
+Spectre passed. All recorded owned processes exited; the loaded model is idle.
+Evidence is archived at `tests/.tmp/coding-contract-intake-extended-high-20261106-run1.jsonl`
+with `.sqlite`, `.workspace`, `.summary.json`, `.input-analysis.json` and
+`.context-diagnostic.json`. Do not Continue/restart it or claim release readiness.
+
+Diagnosis behind the current candidate: the tested source working-set admission
+used a fixed two-exchange cap, even for small current files.
+There were 177 recovery reads out of 277 successful reads. Owner exact SPEC
+was retained in 28/36 requests after first complete read, first worker 35/35,
+second worker 36/36; the third read lines 50–166 (the entire extended section)
+and retained those exact lines in 37/37 subsequent requests. Its `truncated`
+flag refers to not reading the first 49 lines, not a cut-off extended section.
+These are distinct observations, not proof of a single cause. The small-source
+eviction now has a before/after regression; the pending live trial must determine
+whether token-budget admission improves actual completion. Useful output room,
+exact revision/line tracking, immutable criteria and complete tool protocol remain
+required.
+
+**Validated candidate and completed trial provenance:**
+Final regression suite: 3,259 passed, zero failed, seven skipped (3,266 total,
+333.286 seconds); types, checkJs and lint passed. Frozen build
+`IC2pMibLWCKWB1byQgYZT` built/bundled successfully, with all 540 runtime inputs
+matching the checkout. Proof: `tests/.tmp/contract-intake-runtime-equivalence-20261106.json`.
+The unchanged original fixture, prompt, audit and High protocol ran
+through `.release/run-contract-intake-high-20261106.ps1`, runner PID 24912,
+driver 82284, GPU observer 51960. Runner started 2026-11-06 07:44:42 UTC.
+Evidence prefix: `tests/.tmp/coding-contract-intake-extended-high-20261106-run1.jsonl`.
+Do not edit its archived runtime/workload, send Continue, restart it, merge or
+publish. A passing regression suite is not model completion or release readiness.
+Both active UI reloads passed (initial 2,337 ms; twenty-minute reload 2,247 ms). Context
+diagnostic `.release/coding-context-diagnostic.mjs` reads existing evidence only;
+it records repeated recovery reads and source visibility changes. The live
+runtime, original workload, prompt and model have not been changed.
+
+**Previous companion candidate live trial failed at contract intake.**
+Run `mw4naom1o2akbc`, build `6dvntSSOe1MbNQvB0W4Pg`, ended `needs_review`
+after 203.115 seconds, 15 requests, nine compactions and seven rejected
+contracts. No worker/writes; unchanged 11/267 public and 11/53 independent
+checks, all seven protected files and all 21 modules preserved. UI/reload,
+terminal Spectre and cleanup passed. Evidence prefix:
+`tests/.tmp/coding-companions-extended-high-20261106-run2.jsonl` (archived).
+This does not evaluate the repair's effect during implementation.
+
+Next code change: coding behavior-contract rejection now offers actual
+discovered project check names, without executing tests, guessing mappings or
+weakening criteria. Tests cover a real available project and an absent one;
+The first full suite caught a 16k output-headroom regression; descriptions were shortened and the complete suite now passes. Validation/build records:
+`tests/.tmp/contract-intake-final-validation-20261106.json`,
+`tests/.tmp/contract-intake-build-final2-20261106.json`.
+Use current `pwsh.exe` for launchers; legacy Windows
+PowerShell inherited an incompatible module path and mishandled stderr.
+
+**Completed candidate: selective companion packing and bounded assignments.**
+The continuation has identified large unrelated test results pinned with SPEC
+inside one atomic read group. The candidate permits those older companions to
+be archived independently while preserving exact named inputs, complete tool
+protocol and stable SQLite reopen. Owner/dispatch instructions now agree on
+one coherent batch and subsequent review/checks. No new retry loop or relaxed
+criteria. Full validation passed (3,257 passed, zero failed, seven skipped;
+types/checkJs/lint passed). Separate frozen build `6dvntSSOe1MbNQvB0W4Pg`
+passed build/bundle; all 540 runtime inputs matched that candidate. Its High trial:
+`tests/.tmp/coding-companions-extended-high-20261106-run2.jsonl`, runner
+`.release/run-companions-high-20261106-run2.ps1`, PID 61220; driver 42804, GPU observer 84548. Runner started at 07:20:13 UTC. The first launcher failed before inference on legacy PowerShell command loading; its diagnostic is retained. Original fixture, prompt,
+public tests, independent audit, model and High setting were unchanged. It is
+now finished and archived as described above. Build-wrapper diagnostics are
+retained separately. Details and live evidence:
+[coding intake report](CODING-INTAKE-2026-11-06.md#follow-up-candidate-companion-packing-and-bounded-assignments).
+Do not treat the passing targeted regression as model completion or readiness.
+The earlier Low/High failures below are also retained for comparison.
+
+**Intake candidate: regression-green; extended Low and High trials failed.**
+[Changes and live comparison](CODING-INTAKE-2026-11-06.md).
+Build `XsiwNMfYDiabnsvbL8HbF` retains larger explicitly named input and gives
+the owner phase-correct contract/dispatch guidance. All 3,255 regression cases
+passed (seven skipped); 540 frozen build inputs match the checkout. Production
+packaging also now pins the project root and rejects a missing server entry point.
+The unchanged extended Qwen Low trial ran for 1,121.219 seconds: four incomplete
+worker handbacks, five successful file writes, 132 requests and 101 compactions.
+Results improved from 11/267 to 19/267 public cases and from 11/53 to 24/53
+independent groups, but the task was not completed. All seven protected inputs
+remain unchanged. Exact SPEC was retained after its first read in 33/33 owner
+and 94/94 worker requests. UI/terminal Spectre checks passed. This is an unresolved
+execution/model-guidance failure, not an hour-long success or release readiness.
+Evidence: `tests/.tmp/coding-intake-extended-low-20261106-run2.jsonl`;
+runner `.release/run-intake-coding-20261106.ps1`. The failed run is archived.
+A separately labelled High-thinking comparison used the same frozen build,
+prompt, checks and original broken fixture, without Continue or changes to user
+settings. Evidence: `tests/.tmp/coding-intake-extended-high-20261106-run2.jsonl`;
+runner `.release/run-intake-high-20261106-run2.ps1`. Run `mw46q8v1fz7xxf` started
+at 2026-11-05 23:36:51.805 UTC and ended `needs_review` at 23:46:51.062 UTC:
+599.257 seconds, 75 requests, 62 compactions, one incomplete worker handback.
+Results: 14/267 public cases and 18/53 independent groups; all seven protected
+inputs unchanged, only money/cart and a new common helper written, required
+progress.md/README.md missing. Exact SPEC remained in 32/32 owner and 39/39
+worker requests after its first complete read. Both runs stopped on repeated
+inspections, not their time/request budgets; High also had two output cutoffs.
+UI/Spectre terminal checks and owned-process cleanup passed. The loaded model
+still responds and is idle. The first High launcher rejected its mode before
+inference; its diagnostic is retained. Completion monitoring has been removed.
+
+Next diagnostic/repair target is bounded worker execution: the High assignment
+called eleven modules one batch and required both test suites to be read first.
+Inspect how those implementation/test pages leave the working context, then
+use the existing assignment/handback loop for one concrete repair at a time,
+without narrowing whole-task checks or treating a child handback as completion.
+This is a proposed next step, not an implemented/validated fix. High alone did
+not solve this trial, and one comparison does not establish a general model
+ranking. No successful continuous hour-long coding run is established. No new
+run, Continue, runtime edit, merge or installer publication occurred at this
+monitoring checkpoint; both failed trials remain archived.
+
+**Overnight extended trial failed before implementation:**
+[actual run and preserved evidence](OVERNIGHT-CODING-2026-11-05.md).
+The frozen `BZS-OUftfZwDZFSo7u-wp` build stopped after 131.203 seconds of
+repeated inspections: 22 requests, 18 compactions, no worker dispatch or edits.
+Results remained at the baseline 11/267 public cases and 11/53 independent
+audit groups. All seven protected inputs were preserved. UI and independent
+Spectre reported the terminal state; the isolated app closed normally.
+This is an unresolved intake/context/delegation failure, not a successful
+hour-long run. The failed run was retained without Continue or restart.
 
 **Current input retention and completion transition:**
 [implementation and actual trials](CODING-INPUT-RETENTION-2026-11-05.md).

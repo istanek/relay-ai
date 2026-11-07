@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { addMessage, appendRuntimeNote, db, getAgentState, getRun, listMessages, nextRequestIndex, saveJevSkip } from "./db";
+import { addMessage, appendRuntimeNote, getAgentState, getRun, listMessages, nextRequestIndex, saveJevSkip } from "./db";
 import { codingReviewState, type CodingReviewState } from "./codingOrchestration";
 import { codingTask } from "./codingOrchestrationState";
 import { artifactManifest, hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "./artifactVerification";
-import { prepareVerificationPlan } from "./verification";
+import { prepareVerificationPlan, verificationForModel } from "./verification";
 import { projectCheckInputsCurrent } from "./projectChecks";
 import { sourceReadEvidence } from "./sourceReadEvidence";
 import { acceptanceCommandSyntax } from "./acceptanceCommandSyntax";
@@ -17,16 +17,16 @@ import { reviewAnswer } from "./typesafe";
 import { reviewAnswers, reviewReason, reviewRoute } from "./reviewPresentation";
 import { codingReviewApplicability, screenReviewApplicability } from "./reviewApplicability";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
-import { dispatchToolCall } from "./runLoopDispatch";
+import { dispatchToolCall, type RecordedToolOutcome } from "./runLoopDispatch";
 import { log } from "./log";
 import { addTime } from "./runTelemetry";
 import { activateReviewRecovery, currentReviewRecovery, decideReviewRecovery, reviewRecoveryInstruction, reviewRecoveryIntent } from "./reviewRecovery";
 import { hasQueuedMessages } from "./steering";
-import { executionPolicy, executionRole, requiresArtifactVerification } from "./workerPolicy";
+import { CODING_WORKER_BATCH_TURNS, executionPolicy, executionRole, requiresArtifactVerification } from "./workerPolicy";
 import { quiesceRunResources } from "./runResources";
 import { finalReviewEvidence } from "./finalReviewEvidence";
 import { operationsForRun } from "./toolOperations";
-import { taskContext, taskRequestAllowance } from "./taskCoordinator";
+import { recordedTaskPlan, taskRequestAllowance } from "./taskCoordinator";
 import { type HandoffGuard, type LoopVerdict, type RecoveryCounters, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
 /**
@@ -44,12 +44,50 @@ import { type HandoffGuard, type LoopVerdict, type RecoveryCounters, type RunCon
 export type CompletionDeps = { ctx: RunContext; speaker: Speaker; guard: HandoffGuard; counters: RecoveryCounters; verdict: LoopVerdict; ledger: RunLedger; identity: () => void };
 export type FinalAnswerRound = { round: number; storedId: string; content: string; retractCandidate: (reason?: string) => void;
   markCorrected: (reason: string, reviewCorrection?: ReviewCorrection) => void; markRevision?: (revision: ReviewRevision) => void;
-  /** Re-evaluate a complete stagnation summary using current evidence only; no new checks, review calls or recovery rounds. */
+  /** Evaluate a complete bounded summary/worker handback using current evidence only; no new checks, review calls or recovery rounds. */
   recordedOnly?: boolean };
 const codingReminders = new WeakMap<RunContext, Set<string>>();
 const verificationReminders = new WeakMap<RunContext, Map<string, { reason: string; checkedAt?: number }>>();
 const planReminders = new WeakSet<RunContext>();
 const inspectedVerifications = new WeakMap<RunContext, Set<string>>();
+const reconciledVerifications = new WeakMap<RunContext, Set<string>>();
+
+/** Cooperatively return control after a bounded implementation slice. This does
+ * not stop the parent or spend a fresh task allowance, and never grants success.
+ * The normal recorded-evidence gates decide the handback status; the parent then
+ * reviews actual files/results before continuing. Check only between complete
+ * rounds, so no tool is interrupted to enforce the scheduling boundary. */
+export function checkpointCodingWorker(ctx: RunContext, verdict: LoopVerdict, turns: number): void {
+  if (executionRole() !== "implementation" || !ctx.runId || turns < CODING_WORKER_BATCH_TURNS
+    || verdict.finalReason || ctx.signal?.aborted || hasQueuedMessages(ctx.runId)) return;
+  verdict.closingCause = "worker_handback";
+  verdict.closingStatus = "needs_review";
+  verdict.finalReason = `Worker checkpoint: this implementation batch is returning control to the parent after ${turns} turns. Give a concise handback of changed paths, actual check results, remaining work and the next concrete repair. Do not claim unperformed verification or whole-task completion. The parent will inspect this partial result and schedule continuation within the same task; no user Continue is required.`;
+  log("info", "run.guard", { runId: ctx.runId, guard: "worker-scheduling-checkpoint", turns });
+}
+
+/** Reconcile the owner's journal once after a successful verification. This is
+ * a planning turn, not completion: the model may retain a concrete unfinished
+ * obligation and the normal tool catalog returns on the following turn. No
+ * plan, verdict, acceptance criterion or saved evidence is changed here. */
+export async function codingClosureCheckpoint(ctx: RunContext, speaker: Speaker, signal = ctx.signal): Promise<string | undefined> {
+  if (!ctx.runId || !executionPolicy().mayDelegate || !requiresArtifactVerification(speaker.bot)
+    || codingTask(ctx.runId)?.orchestratorBotId !== speaker.bot.id || hasQueuedMessages(ctx.runId)) return;
+  const plan = recordedTaskPlan(ctx.conversationId, ctx.runId);
+  const verification = getAgentState(ctx.conversationId).verification;
+  if (!plan?.steps.some(step => step.status !== "completed") || !verification?.passed || verification.cancelled
+    || !verification.results.length || verification.checkedAt < (getRun(ctx.runId)?.started ?? Infinity)) return;
+  const version = verificationForModel(verification).evidenceVersion;
+  const seen = reconciledVerifications.get(ctx) ?? new Set<string>();
+  if (!version || seen.has(version)) return;
+  if (operationsForRun(ctx.runId).some(operation => ["executing", "outcome_unknown", "remote_outcome_unknown"].includes(operation.state))
+    || codingReviewState(ctx.runId) || !finalReviewEvidence(ctx.runId).complete
+    || !(await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, signal))) return;
+  signal?.throwIfAborted();
+  if (hasQueuedMessages(ctx.runId) || codingReviewState(ctx.runId, true, true)) return;
+  seen.add(version); reconciledVerifications.set(ctx, seen);
+  return `RECONCILE VERIFIED WORK: The owner's current verification passed ${verification.results.length} checks; required source exposure and any named teammate reviews are recorded. The saved plan still has unfinished steps and may contain older failure notes. This turn offers update_plan to reconcile those notes with the latest recorded results. Mark only work actually finished, retain genuine unresolved findings as open steps, and state the next concrete action in notes. If the user requested a delivered work log or status report, its latest summary must also agree with these actual results. Older batch entries remain history; an obsolete pending-review summary is still a documentation obligation. Retain that obligation in the plan and dispatch a documentation-only update with the recorded review/check facts. Do not invent a work-log file when none was requested. The update should identify the reviewed implementation and measured checks, preserve failures/history and describe only real remaining work; it must not claim future verification of its own edit or add a perpetual pending-review note. Inspect the updated report and verify normally before finishing. The successful receipt is already established: do not add a step or recall its pages merely to reconfirm that it passed. If a real remaining obligation requires a file change, dispatch that bounded repair on the next normal turn, then inspect and verify it. Otherwise mark the finished steps completed and deliver the supported result; a final answer does not silently complete an in_progress step. Passing checks do not prove untested behavior. Do not reconstruct already reviewed source merely because it was compacted. Normal tools return next turn for any remaining work. This checkpoint does not complete the task; the ordinary completion gates still apply.`;
+}
 
 type VerificationDeps = Pick<CompletionDeps, "ctx" | "speaker" | "ledger" | "verdict">;
 async function dispatchVerification(deps: VerificationDeps, id: string, options: { label?: string; verificationIntent?: "resume" } = {}) {
@@ -75,7 +113,8 @@ export async function runInspectedCodingVerification(deps: VerificationDeps, bat
   const deferred = () => signal?.aborted || hasQueuedMessages(ctx.runId) || verdict.stagnating || ctx.summaryTimeReached()
     || (taskRequestAllowance(ctx.runId)?.usableRequests ?? Infinity) < 1;
   ctx.signal?.throwIfAborted();
-  if (deferred() || codingReviewState(ctx.runId)) return;
+  const awaitingSource = () => { const review = codingReviewState(ctx.runId!); return review && review.phase !== "implementation"; };
+  if (deferred() || awaitingSource()) return;
   const task = getAgentState(ctx.conversationId);
   if (!task.contract || invalidCheckerReason(task.verification)) return;
   const attempts = inspectedVerifications.get(ctx) ?? new Set<string>();
@@ -85,7 +124,7 @@ export async function runInspectedCodingVerification(deps: VerificationDeps, bat
   const cleanup = await quiesceRunResources(ctx.runId, new Error("Settle owned resources before inspecting coding results."),
     Math.min(20_000, Math.max(1, (ctx.remainingMs?.() ?? Infinity) - ctx.summaryReserveMs)));
   ctx.signal?.throwIfAborted();
-  if (!cleanup.settled || deferred() || codingReviewState(ctx.runId)) return;
+  if (!cleanup.settled || deferred() || awaitingSource()) return;
   // Shutdown may change bytes: recheck both source coverage and input identity.
   inputs = await verificationInputs(ctx, signal);
   if (inputs.currentFailure || attempts.has(inputs.fingerprint)) return;
@@ -95,20 +134,42 @@ export async function runInspectedCodingVerification(deps: VerificationDeps, bat
   ctx.signal?.throwIfAborted();
 }
 
+/** Explicit worker verification is the batch's handback boundary. Debugging
+ * checks belong before it; the owner receives failures as well as successes.
+ * This only requests one non-action summary. The ordinary recorded-evidence
+ * completion gates still decide its status; no plan/check is marked complete.
+ * Refused/cancelled checks and a later effect in the same tool group cannot
+ * close a worker on an old receipt. The caller clears that intermediate receipt.
+ * Failed evidence can be returned without a complete artifact manifest (future
+ * batch files may not exist); it cannot grant acceptance. Automatic/resume
+ * verification never calls this boundary. */
+export async function closeVerifiedWorkerBatch(deps: VerificationDeps, outcome: RecordedToolOutcome | undefined, signal = deps.ctx.signal): Promise<void> {
+  const { ctx, verdict } = deps;
+  if (executionRole() !== "implementation" || !ctx.runId || !outcome || outcome.state === "stopped"
+    || verdict.finalReason || signal?.aborted || hasQueuedMessages(ctx.runId)) return;
+  const saved = getAgentState(ctx.conversationId).verification;
+  const version = saved && verificationForModel(saved).evidenceVersion;
+  if (!saved || saved.cancelled || !version || outcome.result.evidenceVersion !== version
+    || outcome.result.passed !== saved.passed || !Array.isArray(outcome.result.results)
+    || !outcome.result.results.length || saved.checkedAt < (getRun(ctx.runId)?.started ?? Infinity)) return;
+  // Failure delivery and successful acceptance have different obligations.
+  // Requiring a complete manifest to return a failure traps partial workers
+  // whenever a later batch's output is missing. Retain the actual failed receipt;
+  // the normal closing gates and parent review cannot turn it into completion.
+  const current = !saved.passed || await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, signal);
+  ctx.signal?.throwIfAborted();
+  if (!current || signal?.aborted || hasQueuedMessages(ctx.runId)) return;
+  verdict.closingCause = "worker_handback";
+  verdict.closingStatus = "needs_review";
+  verdict.finalReason = "Worker handback: explicit verify_task recorded this batch's actual results. Return changed paths, findings and remaining failed or uncovered criteria to the parent now. The parent owns the next batch or repair and whole-task completion.";
+  log("info", "run.guard", { runId: ctx.runId, guard: "worker-verification-boundary", receipt: outcome.messageId, passed: saved.passed });
+}
+
 /** A conversation-wide plan may belong to another task. Only the newest
  * recorded plan from this durable task can inform this task's completion. */
 export function unfinishedTaskPlan(conversationId: string, runId?: string): number {
-  const task = taskContext(runId);
-  if (!task) return 0;
-  const row = db().prepare(`SELECT a.task_id,m.content FROM messages m LEFT JOIN task_attempts a ON a.run_id=m.run_id
-    WHERE m.conversation_id=? AND m.role='tool' AND m.name='update_plan' AND m.state='done' ORDER BY m.rowid DESC LIMIT 1`)
-    .get(conversationId) as { task_id: string | null; content: string } | undefined;
-  if (!row || row.task_id !== task.taskId) return 0;
-  try {
-    const steps: unknown = JSON.parse(row.content).steps;
-    if (!Array.isArray(steps) || !steps.some(step => step && typeof step === "object" && step.status === "pending")) return 0;
-    return steps.filter(step => step && typeof step === "object" && (step.status === "pending" || step.status === "in_progress")).length;
-  } catch { return 0; }
+  const plan = recordedTaskPlan(conversationId, runId);
+  return plan?.steps.filter(step => step.status !== "completed").length ?? 0;
 }
 
 
@@ -132,10 +193,13 @@ async function verificationInputs(ctx: RunContext, signal = ctx.signal) {
       projectChecks: plan.projectChecks.checks, projectInputs: plan.projectChecks.inputs, sources })).digest("hex");
     const verification = getAgentState(ctx.conversationId).verification;
     const started = ctx.runId ? getRun(ctx.runId)?.started : undefined;
-    const currentFailure = Boolean(verification && !verification.passed && started !== undefined && verification.checkedAt >= started
-      && verification.contractHash === plan.contractHash && verification.artifacts && !sourceChecks
+    const recordedInputsCurrent = Boolean(verification && started !== undefined && verification.checkedAt >= started
+      && verification.contractHash === plan.contractHash && verification.artifacts
       && JSON.stringify(files) === JSON.stringify(verification.artifacts)
       && (!verification.projectChecks || projectCheckInputsCurrent(verification.projectChecks.configFiles, ctx.root)));
+    // File identity can suppress a duplicate failed check, never grant
+    // acceptance. Newly read source evidence may still justify owner rechecks.
+    const currentFailure = recordedInputsCurrent && !verification!.passed && !sourceChecks;
     return { fingerprint, currentFailure };
   } catch { signal?.throwIfAborted(); return { fingerprint: "unreadable-inputs", currentFailure: false }; }
 }
@@ -207,7 +271,9 @@ function requireCodingReview(deps: CompletionDeps, round: FinalAnswerRound, revi
   round.markCorrected(reason);
   if (!round.recordedOnly && !reminders.has(phase) && round.round + 1 < deps.ctx.maxRounds && !deps.ctx.summaryTimeReached()) {
     reminders.add(phase); codingReminders.set(deps.ctx, reminders);
-    appendRuntimeNote(round.storedId, `CODING REVIEW REQUIRED: ${review.reason} Do not claim completion. Inspect the real files and verify, or state the remaining blocker.`);
+    appendRuntimeNote(round.storedId, review.phase === "implementation"
+      ? `CODING IMPLEMENTATION INCOMPLETE: ${review.reason} Continue with the next bounded coding assignment; missing outputs do not require user approval.`
+      : `CODING REVIEW REQUIRED: ${review.reason} Do not claim completion. Inspect the real files and verify, or state the remaining blocker.`);
     return "continue";
   }
   deps.verdict.status = "needs_review"; deps.verdict.finalReason = reason;
@@ -229,7 +295,7 @@ function requireFinalReviews(deps: CompletionDeps, round: FinalAnswerRound, evid
     reminders.add(key); codingReminders.set(ctx, reminders);
     const gaps = ownSource ? missing.flatMap(review => review.sourceGaps ?? []) : [];
     appendRuntimeNote(round.storedId, ownSource
-      ? `FINAL REVIEW SOURCE INCOMPLETE: ${reason}\nThe canonical task names you as a final reviewer of these entire current files. Finish the missing source inspection in this same consultation, then return your findings and limitations. ${gaps.length} file(s) still need source inspection; next source read: ${JSON.stringify(gaps[0] ?? null)}. Use only read_file or view_image as indicated; do not delegate, edit, run browser actions or execute verification. Source exposure is not correctness or approval. Preserve genuine findings; if inspection is blocked, explain the exact unread scope. Repeating unchanged partial findings ends this attempt as needs_review.`
+      ? `FINAL REVIEW SOURCE INCOMPLETE: ${reason}\n${gaps.length ? `The canonical task names you as a final reviewer of these entire current files. Finish the missing inspection in this consultation. ${gaps.length} file(s) still need source inspection; next source read: ${JSON.stringify(gaps[0])}. Use only read_file or view_image as indicated.` : "No additional source read is identified. Return the specific evidence/declared-path blocker to the owner with your existing findings; rereading inspected files cannot fix it."} Do not delegate, edit, run browser actions or execute verification. Source exposure is not correctness or approval. Preserve genuine findings and limitations. Repeating unchanged findings ends this attempt as needs_review.`
       : `${reason}\nThe task is not complete. Use delegate_tasks with the declared reviewer bot_id and finalReviews paths to obtain findings on current files after the last repair. Read their actual result, address remaining findings, and verify. Do not replace this with your own review or a passing test, invent a review round, or remove the obligation. If the reviewer cannot run, explain the precise remaining blocker.`);
     ctx.emit({ type: "stage", id: `final_review_${round.storedId}`, label: ownSource ? "Final review source incomplete" : "Final teammate review required", taskPhase: "review", icon: "chart", state: "warning", detail: reason });
     return "continue";
@@ -266,8 +332,12 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   }
   const unfinished = unfinishedTaskPlan(ctx.conversationId, ctx.runId);
   if (unfinished) {
-    if (round.recordedOnly) { verdict.status = "needs_review"; return "break"; }
     const reason = `The task's recorded plan still has ${unfinished} unfinished ${unfinished === 1 ? "step" : "steps"}. A final answer alone does not establish that the work is complete.`;
+    if (round.recordedOnly) {
+      verdict.status = "needs_review"; verdict.closingStatus = "needs_review";
+      verdict.finalReason = [verdict.finalReason, reason].filter(Boolean).join(" ");
+      return "break";
+    }
     const remaining = taskRequestAllowance(ctx.runId)?.usableRequests ?? Infinity;
     if (!round.recordedOnly && !verdict.stagnating && !planReminders.has(ctx) && round.round + 1 < ctx.maxRounds && !ctx.summaryTimeReached() && remaining > 1) {
       planReminders.add(ctx);
