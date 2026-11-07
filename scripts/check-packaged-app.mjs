@@ -124,6 +124,10 @@ try {
   assert.equal(await about.getByText(expectedVersion, { exact: true }).isVisible(), true);
   assert.equal(await about.getByText('@Igor Stanek™', { exact: true }).isVisible(), true);
   proof.checks.aboutVersionAndCredit = true;
+  const notes = about.locator('details').filter({ has: page.locator('summary', { hasText: `What is new in ${expectedVersion}` }) });
+  await notes.locator('summary').click();
+  await notes.getByRole('heading', { name: `Relay AI ${expectedVersion}`, exact: true }).waitFor();
+  proof.checks.aboutReleaseNotesVersion = true;
   await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith('http')).webContents.capturePage(); });
   await page.waitForTimeout(200);
   const screenshot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith('http')).webContents.capturePage()).toPNG().toString('base64'));

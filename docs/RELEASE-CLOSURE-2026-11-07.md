@@ -143,3 +143,58 @@ unchanged prompt/protected inputs/audit,32k High NVIDIA model,7200s/1000 request
 No result is claimed yet. Installers may be prepared in parallel with version-only
 metadata changes; publication requires inspecting this gate and packaged checks.
 Concurrent packaging means this is not an isolated latency benchmark.
+
+## Packaging checks and retained preparation failures
+
+Preparing the first2.5.0 stage exposed a packaging-script defect: it injected
+Next tracing roots already present in current configuration. A regression using
+the actual Next config failed before and passed after the correction;11 release
+stamp/staging tests,checkjs and lint pass. No agent runtime change was required.
+Source07e1423's x64NSIS decoder verified18255 extracted files. The actual x64 app
+passed startup/authenticated APIs/About2.5.0/nativeimages/Chromeextension/static
+and animatedWebGL,plus an actual disposable-profile upgrade from2.5.0-rc.1:
+chat and botsettings preserved,no pageerrors,owned profile/copyremoved. This
+launches both real packages; it is not a test of the OS installation wizard.
+Proof:tests/.tmp/packaged-actual-1794085180517/proof.json.
+
+That metadata candidate still embedded RC release notes in About. ARM packaging
+was ownership-checked and stopped; no installed application/model was stopped.
+Source40b588e updates the About release text and the packaged live-test launcher
+(which had selected the closing splash window). The initial local attempt
+failed before inference,runIdnull,36s; its record is retained as a launcher
+diagnostic,not a failed or successful model trial. Six feature-guide tests pass,
+as do lint/checkjs. A fresh local test and clean final package stage are active.
+The lineage proof compares542 runtime inputs: only package version metadata and
+RELEASE_NOTES text differ from frozen hR150S69nxs8oLCBPniXj; FEATURE_GUIDE and
+agent logic are identical. Final package audit and coding-gate results pending.
+
+The next packaged local launch reached the real main window but its driver used
+the previous always-visible bot navigation. It stopped before sending a prompt
+(70 seconds, no run ID or inference). That diagnostic is retained as
+`packaged-live-code-1794085554939`; it is not a model failure. The driver now
+opens/closes the actual bot menu when selecting a bot or inspecting its status.
+No response, fixture, task assertion or runtime behavior was changed.
+
+The fresh actual packaged local trial passed: `packaged-live-code-1794085872977`,
+run `mw6wfm64bbdh7z`, Qwen3.8-27B-UD-Q4_K_M, thinking off. The model task took
+24.413 seconds; the driver including copy/startup/cleanup took75 seconds. All
+eight independent assertions passed, both original fixture hashes were
+preserved, recorded acceptance passed, both mutating operations completed, and
+eight task-usage records matched eight charged requests (seven owner rounds).
+Actual working/completed bot indicators and independent oversight were observed;
+there were no UI page errors. The package ran outside the checkout using an
+isolated profile, with no installed profile or model credentials reused. This
+is the07e1423 package with identical agent logic, not a long local-model stress
+test. Final40b588e desktop/upgrade checks separately verify the corrected About
+text. Driver syntax, lint and checkjs passed after the menu correction.
+
+Final source40b588e/build6bUWXnMY85JNKj5CuGI3g passed the actual x64 desktop
+and upgrade test: `packaged-actual-1794086363288/proof.json`. This additionally
+opens the About notes and asserts the real2.5.0 heading. Actual startup,
+authenticated APIs, packaged native Sharp, downloadable Chrome extension0.3.8,
+loaded image, static WebGL and changing animated WebGL all passed. Upgrading the
+same disposable profile from2.5.0-rc.1 preserved its chat and bot settings.
+There were zero page errors; the original executable was unchanged and the
+owned copy/profile was removed. The OS installation wizard was not exercised.
+The x64 NSIS decoder extracted and hash-verified18,255 files. ARM64 packaging
+and the long coding trial are still pending at this checkpoint.

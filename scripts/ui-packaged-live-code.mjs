@@ -100,7 +100,12 @@ try {
   assert.equal(savedBot.status, 200, savedBot.text);
   const created = await appFetch("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Packaged actual local coding", bot_id: coder.id }) });
   assert.equal(created.status, 200); conversationId = created.data.conversation.id; proof.conversationId = conversationId;
-  await page.reload(); await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: coder.name, exact: true }).click();
+  const showBotMenu = async () => {
+    const trigger = page.getByRole("button", { name: /^Choose bot:/ });
+    if (await trigger.getAttribute("aria-expanded") !== "true") await trigger.click();
+    return page.getByRole("navigation", { name: "Bots", exact: true });
+  };
+  await page.reload(); await (await showBotMenu()).getByRole("button", { name: coder.name, exact: true }).click();
   await page.locator(`[data-conversation-id="${conversationId}"] > button`).click();
   // The immutable fixtures are identical to live-small-code.mjs. Unlike that
   // direct harness probe, the packaged test asks the real model to record the
@@ -128,7 +133,11 @@ try {
         observedLiveOversight = true; proof.liveOversightText = await panel.innerText();
         await panel.scrollIntoViewIfNeeded(); await capture("oversight-running.png");
       }
-      if (latest.status === "running" && await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: coder.name, exact: true }).getByRole("img", { name: "Bot is working", exact: true }).isVisible()) observedWorkingBot = true;
+      if (latest.status === "running" && !observedWorkingBot) {
+        const menu = await showBotMenu();
+        observedWorkingBot = await menu.getByRole("button", { name: coder.name, exact: true }).getByRole("img", { name: "Bot is working", exact: true }).isVisible();
+        await page.getByRole("button", { name: "Close team menu", exact: true }).click();
+      }
       if (latest.status !== "running") break;
     }
     await page.waitForTimeout(1000);
@@ -149,8 +158,9 @@ try {
   if (proof.fixturesUnchanged && existsSync(join(workspace, "summarize.mjs"))) proof.independent = await independentCheck(env);
   else proof.independent = { skipped: true, reason: "Original fixtures changed or implementation missing; do not execute a rewritten checker." };
   if (latest.status === "completed") {
-    await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: coder.name, exact: true }).getByRole("img", { name: "Bot completed its latest task", exact: true }).waitFor({ timeout: 15000 });
+    await (await showBotMenu()).getByRole("button", { name: coder.name, exact: true }).getByRole("img", { name: "Bot completed its latest task", exact: true }).waitFor({ timeout: 15000 });
     proof.completedBotObserved = true;
+    await page.getByRole("button", { name: "Close team menu", exact: true }).click();
   }
   const finalPanel = page.locator('[aria-label="Live task oversight"]');
   if (await finalPanel.isVisible()) { proof.finalOversightText = await finalPanel.innerText(); await finalPanel.scrollIntoViewIfNeeded(); }

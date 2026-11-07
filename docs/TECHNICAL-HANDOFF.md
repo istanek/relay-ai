@@ -2,6 +2,48 @@
 
 ## Current feature checkpoint — 6 November 2026
 
+**7 November 21:16 UTC — CURRENT, do not stop the active coding trial:**
+The full unchanged coding trial below is at257/267 public cases,38 minutes,
+fifth worker still running; owner continues automatically. Final build runner76276
+is still packaging x64,then ARM64. No native ARM test/Actions retry authorized.
+Packaged local run2 stopped before inference on an obsolete bot-menu selector
+(70s,no run ID): packaged-live-code-1794085554939,retained diagnostic.
+Test-only UI fix opens/closes the actual menu. Fresh run3 PASSED:
+packaged-live-code-1794085872977,run mw6wfm64bbdh7z,24.413s model task/75s driver,
+8/8 assertions,fixtures unchanged,8 charged usage records,working/completed
+indicators and oversight observed,zero page errors. This is07x64package with
+identical agent logic; final40bpackage metadata/upgrade check remains pending.
+scripts/check-packaged-app.mjs additionally checks the actual expanded About
+release-notes heading. Syntax/lint/checkjs pass for both test-helper changes.
+Prepared .release/test-packaged-2.5.0-final-upgrade.ps1; launch only after final
+x64 portable payload is finalized. No package rebuild needed for test-only edits.
+
+**7 November 21:07 UTC — previous packaging checkpoint:**
+Agent runtime remains fb0c689/frozen hR150S69nxs8oLCBPniXj; original coding gate
+`coding-plan-transition-reference-audit-v2-20261107-run1.jsonl` remains ACTIVE,
+root mw6v7bihcntoqz,runner82224,host79060,driver77596,GPU51840; DB awkBr4.
+It has reached136/267 public cases and fourth implementation batch at28min.
+No runtime/workload/prompt/protected-file/model changes or steering permitted.
+Source40b588e pushedbothremotes,version2.5.0; main/tag/release not published.
+Buildstagef47 failed duplicate Next roots.07e1423 fixes only staging;11 regressions,
+checkjs/lintpass. Its x64NSIS decoded18255files,actualdesktop+upgradeRC1->2.5pass,
+chat/botsettings preserved,noerrors,isolatedcopyremoved: packaged-actual-1794085180517.
+ARM packaging of that metadata candidate was ownership-checked/stopped because
+About still embedded RCnotes.40b588e regenerates only About text (6guidechecks
+pass,lint/checkjs) and fixes test launcher selecting splash instead of HTTP window.
+Initial packaged local test failed BEFORE inference,runIdnull,36s; preserve
+packaged-live-code-1794085359600 as launcher diagnostic. Fresh local test ACTIVE
+runner16672,tests/.tmp/packaged-2.5.0-local-qwen-run2.json,old07x64bundle(sameagentlogic).
+Final clean package build ACTIVE runner76276,script .release/package-2.5.0-final-run3.ps1,
+stage .release/relay-ai-2.5.0-final-run3-build; status tests/.tmp/package-2.5.0-final-run3.json.
+Runtime lineage proof tests/.tmp/package-2.5.0-runtime-lineage-final.json permits
+only package version and RELEASE_NOTES text; FEATURE_GUIDE and allagentcode unchanged.
+Queued duplicate desktop helper78924 safely stopped/superseded after actualupgradepass.
+Need finalpackage architectureaudit,actualAbout/upgrade finalbuild,localQwenresult,
+fullcoding267/53/protected/plan/progress.md/health/cleanup before release.
+ARMnative execution deferred byuser; noActions. Tag exact finalpackagecommit40b588e
+unless build source changes; later evidence docs may be separate commits.
+
 **7 November 20:40 UTC — CURRENT: final coding gate ACTIVE.**
 `fb0c689` passed3331 tests,0failed,7skipped plus types/lint. Frozen build
 `hR150S69nxs8oLCBPniXj` at `.release/relay-plan-transition-20261107`,542/542 match.
