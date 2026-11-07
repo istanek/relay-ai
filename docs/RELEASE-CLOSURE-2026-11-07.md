@@ -126,3 +126,20 @@ renew the opportunity. A controlled regression failed before the fix; all44
 focused tests now pass, including a failed artifact-verification case that must
 remain `needs_review`. Typecheck passes. These are regression tests, not a real
 model result. Fresh full validation and actual model trials remain pending.
+
+## Candidate fb0c689: real reviewer passed; coding gate in progress
+
+Full validation:3,331 passed,zero failed,seven skipped (3,338 total;377.041s),
+both typechecks and lint passed. Frozen build `hR150S69nxs8oLCBPniXj` matched
+542/542 runtime inputs. The unchanged actual reviewer gate completed in247.014s:
+reviewer221.139s,24 rounds/17 compactions; owner4 rounds/zero compactions.
+Both plans closed,26/26 source paths exposed,38/38 files preserved,actual reload
+passed,zero page errors. All12 owned processes exited,configuration unchanged,
+local model healthy and SQLite/workspace/Spectre archives retained.
+
+The original21-module coding workload is now active under
+`coding-plan-transition-reference-audit-v2-20261107-run1.jsonl`,same frozen build,
+unchanged prompt/protected inputs/audit,32k High NVIDIA model,7200s/1000 requests.
+No result is claimed yet. Installers may be prepared in parallel with version-only
+metadata changes; publication requires inspecting this gate and packaged checks.
+Concurrent packaging means this is not an isolated latency benchmark.

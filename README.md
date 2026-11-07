@@ -15,14 +15,14 @@ be produced on a Mac or a macOS CI runner.
 What the app can do, for someone who is going to use it:
 [the feature guide](docs/FEATURES.md).
 
-Test candidate **2.5.0-rc.1**: [release notes](docs/RELEASE-2.5.0-rc.1.md),
-[focused tester guide](docs/TESTING-2.5.0-rc.1.md), and
-[validation record](docs/RELEASE-VALIDATION-2.5.0-rc.1.md).
+Windows **2.5.0**: [release notes](docs/RELEASE-2.5.0.md),
+[focused tester guide](docs/TESTING-2.5.0.md), and
+[measured validation](docs/RELEASE-CLOSURE-2026-11-07.md).
 Download Windows **ARM64** or **x64 (Intel/AMD)** installers, checksums and payload
 manifests from the
-[GitLab candidate](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.5.0-rc.1)
-or [GitHub candidate](https://github.com/istanek/relay-ai/releases/tag/v2.5.0-rc.1).
-This candidate targets Windows. ARM64 packages are cross-built and checked for
+[GitLab release](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.5.0)
+or [GitHub release](https://github.com/istanek/relay-ai/releases/tag/v2.5.0).
+This release targets Windows. ARM64 packages are cross-built and checked for
 their target architecture; native Windows ARM64 desktop validation remains outstanding.
 The previous macOS **2.4.0** packages remain available in the separate
 [macOS release](https://github.com/istanek/relay-ai/releases/tag/v2.4.0-macos);
@@ -64,10 +64,10 @@ mock reliability checks cover process cleanup, dispatch and tool policy; these
 reports do not measure live-model quality. Existing Chrome sharing, Jev recovery,
 revised-answer history, verified previews and macOS packaging fixes remain included.
 
-### Development architecture — 5 November 2026
+### Architecture in 2.5.0
 
-This diagram describes source on **`feat/spectre-supervision`**, including changes
-after the published **2.5.0-rc.1** candidate. It is not a release-readiness claim.
+This diagram shows the coordinator, specialists, local inference queue and
+independent Spectre observer. See the measured validation above for tested scope.
 
 ![Relay AI development architecture: coordinator and specialists, local inference queue, implementation and verification loop, persisted context, advisory Jev and a separate Spectre observer](docs/images/relay-ai-architecture-spectre-en.png)
 

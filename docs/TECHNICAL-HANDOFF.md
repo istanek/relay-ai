@@ -2,6 +2,19 @@
 
 ## Current feature checkpoint — 6 November 2026
 
+**7 November 20:40 UTC — CURRENT: final coding gate ACTIVE.**
+`fb0c689` passed3331 tests,0failed,7skipped plus types/lint. Frozen build
+`hR150S69nxs8oLCBPniXj` at `.release/relay-plan-transition-20261107`,542/542 match.
+Real reviewer passed247.014s; reviewer221.139s/24rounds/17compactions,bothplans
+closed,26/26sources,38/38files preserved,noUIerrors,all12ownedPIDsgone,configsame.
+Full unchanged coding task ACTIVE:`coding-plan-transition-reference-audit-v2-20261107-run1.jsonl`,
+runner82224,host79060,driver77596,passiveGPU51840; observer.json records identities
+and DB in spark-harness-test-awkBr4. Do not change runtime,workload,prompt,tests,
+model or send Continue. Final strict plan/check audit plus progress.md inspection
+required. Build2.5.0 installers may run concurrently from a clean committed stage;
+version metadata only,then actualpackagedx64checks. No publication before livegate
+and packagechecks pass. NativeARMexecution deferred by explicit user choice,noCI.
+
 **7 November 20:23 UTC — CURRENT: no active model trial.**
 The second actual reviewer on frozen `vzERMS6aipfYqRJRfA2Xf` failed after
 183.101s overall (reviewer 158.787s,18 rounds,10 compactions). All26 requested
