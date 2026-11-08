@@ -172,8 +172,14 @@ bash /home/istanek/relay-linux-preview-20261108/.release/run-vllm-preview.sh
 
 The desktop app launcher uses `.release/interactive-profile` and
 `.release/interactive-workspace` under the clean build directory. It starts
-with the local vLLM connection; cloud accounts and the Windows chat history
-are not imported. The server uses `--disable-flashinfer-autotune`: the initial
+with the connections saved in that profile; cloud accounts and the Windows
+chat history are not imported. Its site-specific wrapper invokes
+`scripts/start-linux-preview.sh APPIMAGE PROFILE DEFAULT_WORKSPACE`. The helper
+sets profile paths only, with a workspace fallback when no saved workspace
+exists. Never put `LLM_ENDPOINTS`, model, discovery or TypeSafe settings in the
+wrapper's exports: launch environment wins over `config.env` and hides later
+saved changes. Initial defaults belong in the profile, not in every launch.
+The server uses `--disable-flashinfer-autotune`: the initial
 default autotuning exceeded ten minutes before any inference request. Its
 startup was stopped and the logs retained; this is not a failed coding trial.
 The final setup pins CUDA nvcc/crt/nvvm to 13.2.78 alongside Torch's cu132

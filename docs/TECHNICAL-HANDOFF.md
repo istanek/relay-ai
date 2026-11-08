@@ -1,5 +1,37 @@
 # Technical handoff: Relay AI
 
+## Linux launcher persistence / new x64 continuation failure — 8 November late evening
+
+Linux connections were saved correctly but the site launcher exported
+`LLM_ENDPOINTS=vllm` on every start, masking the saved five-entry list. Other
+feature defaults were similarly forced. The deployed wrapper now calls
+`scripts/start-linux-preview.sh`, which selects profile paths without overriding
+connection/model/discovery/TypeSafe settings. Config and encrypted-key files
+were not rewritten; backup is
+`/home/istanek/relay-linux-build-20261108/.release/before-connections-launcher-20261108`.
+The user reopened the app and explicitly confirmed all five connections returned.
+Do not stop their now-running Linux app merely to repeat that confirmation.
+
+Actual native ARM64 test `scripts/check-linux-connection-persistence.mjs`
+reproduced the old override, recovered both test connections, verified the real
+OS-encrypted dummy key, saved an actual Connections UI edit, closed via the
+title-bar button, and verified the edited connection/key after relaunch.
+No mocked services or personal-profile edits; zero renderer errors. Proof on
+the Linux build host: `tests/.tmp/connections-persistence-20261108-run2/proof.json`.
+The first driver attempt referenced a locator from a closed window and is
+retained as a test-driver failure. A separate read-only personal-profile launch
+attempt exited because the user opened Relay concurrently; it made no settings
+changes and is not a passing personal-profile restart test.
+
+New x64 run `mw8d0ajlz8zrm0` (same chat/task, attempt 3) **did use** the corrected
+`relay-owner-context-20261108` preview (PID 40044). It still needs review:
+419.968s, 28 rounds, 48 tools, 20 compactions, one reasoning-only cutoff and
+five open plan steps. It wrote three more source files before repeated reads.
+The earlier fresh four-defect test was insufficient coverage for this actual
+continued conversation. Investigation and isolated continuation reproduction
+remain in progress; do not claim the user's task or this defect is resolved.
+Private SQLite snapshot: `tests/.tmp/stavspis-continuation-20261108.sqlite`.
+
 ## New Linux library/window and direct-owner preview — 8 November evening
 
 Branch `fix/linux-model-library-window-controls`, runtime commit `bf1a463`.
