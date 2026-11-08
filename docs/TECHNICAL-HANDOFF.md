@@ -1,5 +1,63 @@
 # Technical handoff: Relay AI
 
+## Final 2.5.0 replacement packages — 8 November 2026
+
+This checkpoint supersedes the unpublished/preview status in the historical
+entries below. The fixes and release documentation are merged to `main` on
+GitLab and GitHub. The user explicitly requested keeping version **2.5.0** and
+replacing its Windows x64/ARM64 installers, with the updated Linux ARM64 preview.
+
+All packaged runtimes come from clean commit
+`156e08235df6135ab01a727551ea04dfa6ff0f92`; the annotated `v2.5.0` tag points
+there on both remotes. Later commits on `main` update documentation only.
+Source digest: `6e92ea18a8ffc838e2b71524ac96fbe652934a01770070dba27397eabf1934ea`.
+Windows build: `MKpkdCh3EFyDQm_Ev5RFr`; Linux: `l0YfLzzFfqBIwtimWDWQ5`.
+
+Publication is complete on both remotes, including updated release notes.
+All 15 replaced/added GitHub files match their recorded sizes and SHA256 digests.
+All 13 GitLab files passed full download/hash verification before its release
+links were switched to the refreshed packages (GitHub additionally has blockmaps).
+Release locations:
+
+- [GitLab 2.5.0](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.5.0)
+- [GitHub 2.5.0](https://github.com/istanek/relay-ai/releases/tag/v2.5.0)
+
+Final delivery: `dist/2.5.0`; evidence:
+`.release/release-2.5.0-refresh-proof.json`,
+`.release/refresh-github-proof-20261108.json` and
+`.release/refresh-gitlab-proof-20261108.json`.
+Previous installers remain in `dist/2.5.0-before-20261108-2e3ab48`;
+the previous tag is retained locally at `refs/archive/v2.5.0-before-20261108`.
+GitLab's previous `sparkai/2.5.0` package namespace remains intact; refreshed
+assets use `relay-ai/2.5.0`.
+
+Validation passed: 3,340 regressions (seven skipped), types/checkJs, actual
+295.265-second GLM/Electron contextual team/Stop/typed-resume workflow and the
+user's unchanged StavSpis project/checklist interaction. Final packaged Windows
+x64 desktop checks and real local Qwen coding passed; the latter had eight
+independent assertions, two unchanged fixtures, 10 rounds and zero renderer
+errors. Final Linux ARM64 AppImage restart/keyring/persistence and real local
+Qwen/vLLM coding also passed (eight assertions, two unchanged fixtures, seven
+rounds, zero renderer errors, one recovered provider retry retained). These
+are bounded smoke tests, not new endurance or model-quality claims. Both
+Windows NSIS payloads were extracted and byte/architecture verified.
+See [repair validation](REPAIR-VALIDATION-2026-11-08.md) for proof paths and limits.
+
+Linux deployment is complete on `istanek@192.168.1.114`. The existing launcher
+`/home/istanek/relay-linux-build-20261108/Start-Relay-Preview.sh` now starts
+`/home/istanek/relay-refresh-build-20261108/dist/Relay-AI-2.5.0-linux-arm64.AppImage`,
+preserving the interactive profile/workspace and desktop icon. Its real managed
+Qwen3.8-27B-NVFP4 restored at 32k context in 232.406 seconds; the app/model were
+left running. Deployment proof:
+`.release/refresh-linux-artifacts-20261108/deployment-proof.json`.
+Do not launch the old external vLLM script alongside this managed server.
+
+Windows installation on the user's normal profile was not changed: install the
+new setup to use the fixes. Native Windows ARM64 execution remains the user's
+agreed manual follow-up; Linux ARM64 testing does not replace it. No Linux x64
+or new macOS installer, public first-time checkpoint download, or native portal
+screen-sharing test is claimed. No paid GitHub Actions run was requested.
+
 ## Contextual coding and continuation — 8 November 2026
 
 The reported `mw7ztgw45b9o8v` browser failure and earlier planning-to-coding
