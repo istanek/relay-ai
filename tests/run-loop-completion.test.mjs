@@ -71,6 +71,65 @@ test("a plain answer without a contract or artifacts ends the run; an empty answ
   await assert.rejects(evaluateFinalAnswer(deps, round("   ")), /The model returned no answer\./);
 });
 
+test("a completed implementation plan and passing build cannot finish without acceptance criteria", async () => {
+  const s = setup();
+  await executeTool('write_file', { path: 'report.json', content: '{"value":"required"}' }, { conversationId: s.conversation.id, runId: s.ctx.runId, workspace: s.temp.path });
+  recordRunArtifacts(s.ctx.runId, s.temp.path, ['report.json'], 'write_file');
+  assert.equal(hasVerifiableArtifacts(s.conversation.id, s.ctx.runId), true);
+  const steps = ['Implement the report', 'Verify its behavior'].map(step => ({ step, status: 'completed' }));
+  addMessage(s.conversation.id, 'tool', JSON.stringify({ steps }), { runId: s.ctx.runId, name: 'update_plan', state: 'done' });
+  saveVerification(s.conversation.id, { passed: true, checkedAt: Date.now(), results: [{ check: { kind: 'command', target: 'npm run build', description: 'Build' }, passed: true, detail: 'Build passed', evidence: {} }] });
+  const candidate = addMessage(s.conversation.id, 'assistant', 'Done. The build passed; live behavior was not tested.', { runId: s.ctx.runId });
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round(candidate.content, { storedId: candidate.id })), 'continue');
+  assert.match(s.rows().find(row => row.id === candidate.id).runtime_note, /set_task_contract.*original requested outcomes/s);
+  assert.equal(s.ledger.toolCount, 0, 'No build rerun can replace missing requirements');
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round(candidate.content, { storedId: candidate.id })), 'break');
+  assert.equal(s.verdict.status, 'needs_review');
+  assert.match(s.verdict.finalReason, /Verification requirements are missing/);
+});
+
+test("first-registration recovery returns to actual verification within the same active attempt", async () => {
+  const s = setup();
+  await executeTool('write_file', { path: 'report.json', content: '{"value":"required"}' }, { conversationId: s.conversation.id, runId: s.ctx.runId, workspace: s.temp.path });
+  recordRunArtifacts(s.ctx.runId, s.temp.path, ['report.json'], 'write_file');
+  addMessage(s.conversation.id, 'tool', JSON.stringify({ steps: ['Produce report', 'Check contents'].map(step => ({ step, status: 'completed' })) }), { runId: s.ctx.runId, name: 'update_plan', state: 'done' });
+  const candidate = addMessage(s.conversation.id, 'assistant', 'The report is done.', { runId: s.ctx.runId });
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round(candidate.content, { storedId: candidate.id })), 'continue');
+  // Recovery uses the same contract and real verification, not a bypass flag.
+  await executeTool('set_task_contract', { objective: 'Produce the report', finalReviews: [], requirements: [{ requirement: 'Report contains required text', kind: 'artifact', checks: [{ kind: 'file_contains', target: 'report.json', expected: 'required', description: 'Content check' }] }] }, { conversationId: s.conversation.id, runId: s.ctx.runId, workspace: s.temp.path });
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round('The report now passes its actual acceptance check.', { storedId: candidate.id })), 'break');
+  assert.equal(s.verdict.status, 'completed');
+  assert.equal(getAgentState(s.conversation.id).verification.passed, true);
+  assert.ok(s.rows().some(row => row.name === 'verify_task'));
+});
+
+test("missing criteria never initiate more work during recorded-only stagnation closure", async () => {
+  const s = setup();
+  writeFileSync(join(s.temp.path, 'report.json'), '{"value":"partial"}');
+  recordRunArtifacts(s.ctx.runId, s.temp.path, ['report.json'], 'write_file');
+  addMessage(s.conversation.id, 'tool', JSON.stringify({ steps: [{ step: 'Build', status: 'completed' }, { step: 'Test', status: 'completed' }] }), { runId: s.ctx.runId, name: 'update_plan', state: 'done' });
+  s.verdict.stagnating = true;
+  s.verdict.finalReason = 'Stopped repeated inspections without new evidence.';
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round('Partial report.', { recordedOnly: true })), 'break');
+  assert.equal(s.verdict.status, 'needs_review');
+  assert.match(s.verdict.finalReason, /Stopped repeated inspections without new evidence\./);
+  assert.match(s.verdict.finalReason, /Verification requirements are missing/);
+  assert.equal(s.ledger.toolCount, 0);
+  assert.equal(s.events.length, 0);
+});
+
+test("missing criteria respect the closing budget rather than scheduling an impossible recovery", async () => {
+  const s = setup();
+  writeFileSync(join(s.temp.path, 'report.json'), '{}');
+  recordRunArtifacts(s.ctx.runId, s.temp.path, ['report.json'], 'write_file');
+  addMessage(s.conversation.id, 'tool', JSON.stringify({ steps: [{ step: 'Build', status: 'completed' }, { step: 'Test', status: 'completed' }] }), { runId: s.ctx.runId, name: 'update_plan', state: 'done' });
+  s.ctx.maxRounds = 1;
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round('Done.')), 'break');
+  assert.equal(s.verdict.status, 'needs_review');
+  assert.match(s.verdict.finalReason, /Verification requirements are missing/);
+  assert.equal(s.events.length, 0);
+});
+
 test("a continued task with unfinished recorded plan gets one opportunity to continue and never reports false completion", async () => {
   const s = setup(), steps = [{ step: "Inspect records", status: "completed" }, { step: "Write all CSV rows", status: "in_progress" }, { step: "Verify counts", status: "pending" }];
   addMessage(s.conversation.id, "tool", JSON.stringify({ steps }), { runId: s.ctx.runId, name: "update_plan", state: "done" });
@@ -142,12 +201,13 @@ test("a read-only consultation returns findings despite shared parent artifacts;
   const childDeps = { ...s.deps, ctx: { ...s.ctx, conversationId: childConversation.id, runId: child.run.id }, ledger: { ...s.ledger }, verdict: { ...s.verdict } };
   assert.equal(getAgentState(childConversation.id).contract, null);
   assert.equal(hasVerifiableArtifacts(childConversation.id, child.run.id), true, "The task registry exposes parent outputs to the consultation, as in the reported failure");
+  addMessage(childConversation.id, 'tool', JSON.stringify({ steps: [{ step: 'Inspect source', status: 'completed' }, { step: 'Report findings', status: 'completed' }] }), { runId: child.run.id, name: 'update_plan', state: 'done' });
   await asWorker(async () => {
     assert.equal(await evaluateFinalAnswer(childDeps, s.round("The recorded JSON is malformed. This is a static review; runtime behavior remains unverified.")), "break");
     await runResumeVerification(childDeps);
   });
   assert.equal(childDeps.ledger.toolCount, 0); assert.equal(childDeps.verdict.status, "completed");
-  assert.deepEqual(listMessages(childConversation.id), []); assert.deepEqual(s.events, []); assert.deepEqual(s.calls.corrected, []);
+  assert.deepEqual(listMessages(childConversation.id).map(row => row.name), ['update_plan']); assert.deepEqual(s.events, []); assert.deepEqual(s.calls.corrected, []);
   assert.equal(getAgentState(childConversation.id).verification, null, "Completing the consultation is not a passing acceptance result");
   assert.equal(getAgentState(s.conversation.id).verification, null);
   assert.equal(await evaluateFinalAnswer(s.deps, s.round("The parent must verify the deliverable.")), "continue");

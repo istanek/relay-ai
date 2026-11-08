@@ -567,10 +567,23 @@ function renderRequiredRunEvidence(conversationId: string, runId: string | undef
   // brief branch previously discarded successful verification for workers and
   // owners without final reviewers, leaving only recall instructions. This is
   // historical evidence, never a shortcut through the fresh completion fence.
-  const verification = brief ? recordedRunEvidence(rows, runId).latestOwnVerification : undefined;
+  const briefEvidence = brief ? recordedRunEvidence(rows, runId) : undefined;
+  const verification = briefEvidence?.latestOwnVerification;
+  // The brief projection used to retain old model-authored "still missing"
+  // notes while dropping the later recorded writes. On Continue this can send
+  // an implementation owner back through already-created pages indefinitely.
+  // Use the same journal projection as the full checkpoint, including only its
+  // explicit predecessor. Neither writes nor read counts establish acceptance.
+  const previousWrites = brief && context?.previousRunId
+    ? recordedRunEvidence(rows, context.previousRunId).recordedArtifactWrites : [];
+  const work = briefEvidence && (briefEvidence.recordedArtifactWrites.length || previousWrites.length)
+    ? "\nRecorded file changes (historical, not current freshness or verified completion; later writes may supersede older working notes about missing files): "
+      + JSON.stringify({ current: briefEvidence.recordedArtifactWrites,
+        ...(previousWrites.length ? { previousAttempt: { runId: context?.previousRunId, writes: previousWrites } } : {}),
+        omittedCurrentWrites: briefEvidence.omitted.artifactWrites }) : "";
   if (brief) return `Required task evidence (historical; recheck freshness): history_recall query "run:${runId}" = work summary and message index; "contract:${runId}" = immutable contract; IDs = originals.`
     + (registration ? `\nContract check registration (not verification): ${JSON.stringify(registration)}` : "")
-      + (verification ? `\nLast recorded verification (historical; later mutations/checks supersede it, completion rechecks current evidence): ${JSON.stringify(verification)}` : "") + planEvidence + workingNotes + reviewNotes + inspection + closure + repair;
+      + (verification ? `\nLast recorded verification (historical; later mutations/checks supersede it, completion rechecks current evidence): ${JSON.stringify(verification)}` : "") + planEvidence + workingNotes + work + reviewNotes + inspection + closure + repair;
   const checkpoint = {
     runId, taskId: context?.taskId, ownerBotId: context?.ownerBotId, previousRunId: context?.previousRunId,
     objective: (context?.objective || first?.content || contract?.objective || "").slice(0, 320), requestMessageId: first?.id,

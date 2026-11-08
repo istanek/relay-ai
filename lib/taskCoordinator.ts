@@ -166,7 +166,7 @@ export function taskRecoveryInstruction(runId?: string, options: { atRunStart?: 
   const remaining = options.atRunStart ? { remainingModelRequestsAtRunStart: context.roundsRemaining } : { remainingModelRequests: context.roundsRemaining };
   const allowance = taskRequestAllowance(runId);
   return `\n\nServer-owned task state: ${JSON.stringify({ taskId: context.taskId, attempt: context.attempt, previousRunId: context.previousRunId, parentRunId: context.parentRunId,
-    ...remaining, ...(allowance?.parentReserve ? { parentReviewReserve: allowance.parentReserve, [options.atRunStart ? "usableModelRequestsAtRunStart" : "usableModelRequests"]: allowance.usableRequests } : {}), totalModelRequestLimit: context.roundLimit, contractVersion: context.contractVersion, criteriaFrozen: context.actionsStarted })}. A zero request limit and null remaining count mean there is no fixed request cap. Continue and consultation share this task's request allowance. Stop, permissions, repetition guards and verification still apply. A completed attempt is not independent evidence that the user's goal is satisfied. Preserve the original criteria; use actual tools to verify current artifacts.`;
+    ...remaining, ...(allowance?.parentReserve ? { parentReviewReserve: allowance.parentReserve, [options.atRunStart ? "usableModelRequestsAtRunStart" : "usableModelRequests"]: allowance.usableRequests } : {}), totalModelRequestLimit: context.roundLimit, contractVersion: context.contractVersion, criteriaFrozen: context.actionsStarted && context.contractVersion > 0 })}. A zero request limit and null remaining count mean there is no fixed request cap. Continue and consultation share this task's request allowance. Stop, permissions, repetition guards and verification still apply. A completed attempt is not independent evidence that the user's goal is satisfied. Preserve the original criteria; use actual tools to verify current artifacts.${context.actionsStarted && context.contractVersion === 0 && !context.parentRunId ? " No versioned acceptance criteria were recorded. Before continuing multi-step implementation, recover the original requested outcomes and register them with set_task_contract if no saved contract exists. Do not reduce the goal to checks that already pass." : ""}`;
 }
 
 /** Reserve before dispatch; parallel children cannot spend the same allowance. */
@@ -241,6 +241,12 @@ export function assertTaskContractMutable(runId?: string, next?: TaskContract, c
   if (context.parentRunId || run.conversation_id !== owner.conversation_id || getConversation(run.conversation_id)?.bot_id !== owner.owner_bot_id)
     throw new Error("The task's acceptance criteria are frozen. Only its active owner may strengthen verification; workers must return findings to the owner.");
   const stored = db().prepare("SELECT payload FROM task_contracts WHERE task_id=? AND version=?").get(context.taskId, context.contractVersion) as { payload: string } | undefined;
+  // Older direct-owner tasks could execute before recording any criteria. An
+  // absent contract cannot be frozen: permit its first owner registration, but
+  // never replace a missing versioned record or an existing legacy contract.
+  // After registration the ordinary strengthening-only rule applies, including
+  // across Continue. This grants no verification or completion credit.
+  if (!stored && context.contractVersion === 0 && !correction && !getAgentState(run.conversation_id).contract) return;
   if (!stored) throw new Error("The task's acceptance criteria are frozen and the original contract is unavailable; no replacement was saved.");
   const previous: TaskContract = JSON.parse(stored.payload);
   if (correction) assertCorrectionEvidence(previous, next, correction, getAgentState(run.conversation_id).verification, run.workspace);
@@ -269,7 +275,7 @@ export function recordTaskContract(runId: string | undefined, contract: TaskCont
       throw new Error("Only its active owner may record or strengthen the task's acceptance criteria; workers must return findings to the owner.");
     assertTaskContractMutable(runId, contract, correction);
     const prior = correction ? getAgentState(run.conversation_id) : null;
-    const strengthened = !correction && Boolean(taskContext(runId)?.actionsStarted);
+    const strengthened = !correction && context.contractVersion > 0 && context.actionsStarted;
     const stored = storeContract(context.taskId, runId, contract, strengthened);
     if (correction) appendTaskEvent(db(), context.taskId, runId, "contract_check_corrected", {
       version: stored.version, previousVersion: context.contractVersion, ...correction,

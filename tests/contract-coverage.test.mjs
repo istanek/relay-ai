@@ -2,11 +2,11 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { closeDb, createConversation, db, finishRun, getAgentState, getRun, saveVerification, setSetting } from '../lib/db.ts';
+import { closeDb, createConversation, db, finishRun, getAgentState, getRun, saveContract, saveVerification, setSetting } from '../lib/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { executeTool, tools, availableTools } from '../lib/tools.ts';
 import { contractCoverage, assertContractStrengthening } from '../lib/contractCoverage.ts';
-import { recordTaskContract, markTaskAction, taskContext, taskEvents } from '../lib/taskCoordinator.ts';
+import { recordTaskContract, markTaskAction, taskContext, taskEvents, taskRecoveryInstruction } from '../lib/taskCoordinator.ts';
 import { contractDigest } from '../lib/artifactVerification.ts';
 import { RunProgress } from '../lib/runProgress.ts';
 import { contractInputDefinition } from '../lib/contractInput.ts';
@@ -36,6 +36,41 @@ const original = runId => ({ objective: 'Produce the report', scope: ['report.tx
   checks: [{ kind: 'file_contains', target: 'report.txt', expected: 'required', description: 'Required text' }], decisions: [], risks: [], proposedBy: 'agent', runId });
 const mapped = value => ({ ...value, coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0] }] });
 const toolContract = ({ runId, proposedBy, ...value }) => value;
+
+test('a direct owner can recover missing criteria after real writes and Continue, then cannot weaken them', async () => {
+  const { root, conversation, context, entry } = setup();
+  await executeTool('write_file', { path: 'report.txt', content: 'required' }, context);
+  assert.equal(taskContext(entry.run.id).actionsStarted, true);
+  assert.equal(taskContext(entry.run.id).contractVersion, 0);
+  assert.match(taskRecoveryInstruction(entry.run.id), /"criteriaFrozen":false/);
+  finishRun(entry.run.id, 'needs_review'); entry.dispose(); closeDb();
+  const continued = start(conversation, root, { resume: true });
+  const resumed = { ...context, runId: continued.run.id };
+  const requirement = { requirement: 'Report contains the required text', kind: 'artifact', checks: original('').checks };
+  const result = await executeTool('set_task_contract', { objective: 'Produce the report', finalReviews: [], requirements: [requirement] }, resumed);
+  assert.equal(result.result.contractVersion, 1);
+  assert.equal(taskContext(continued.run.id).actionsStarted, true);
+  assert.match(taskRecoveryInstruction(continued.run.id), /"criteriaFrozen":true/);
+  assert.equal(getAgentState(conversation.id).verification, null, 'Registration is not proof of correctness');
+  assert.ok(taskEvents(continued.run.id).some(event => event.type === 'contract_recorded'));
+  assert.equal(taskEvents(continued.run.id).some(event => event.type === 'contract_strengthened'), false);
+  await assert.rejects(executeTool('set_task_contract', { objective: 'Only compilation', finalReviews: [], requirements: [requirement] }, resumed), /frozen/);
+  assert.equal((await executeTool('verify_task', {}, resumed)).result.passed, true);
+});
+
+test('first-registration recovery cannot replace missing versioned criteria, a legacy contract, or the owner', () => {
+  const { root, conversation, entry } = setup(), payload = mapped(original(entry.run.id));
+  markTaskAction(entry.run.id);
+  const child = start(createConversation('Worker'), root, { parentRunId: entry.run.id });
+  assert.throws(() => recordTaskContract(child.run.id, { ...payload, runId: child.run.id }), /Only its active owner/);
+  finishRun(child.run.id, 'needs_review'); child.dispose();
+  saveContract(conversation.id, payload);
+  assert.throws(() => recordTaskContract(entry.run.id, { ...payload, objective: 'Replacement' }), /original contract is unavailable/);
+  db().prepare('UPDATE agent_tasks SET contract_version=1 WHERE id=?').run(taskContext(entry.run.id).taskId);
+  assert.throws(() => recordTaskContract(entry.run.id, payload), /original contract is unavailable/);
+  stopRun(entry.run.id);
+  assert.throws(() => recordTaskContract(entry.run.id, payload), /stop|running|ended|cancel/i);
+});
 
 test('new declarations require an explicit review decision; frozen review additions preserve requirements and cannot clear reviewers', async () => {
   const { context, conversation } = setup();

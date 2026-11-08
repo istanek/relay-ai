@@ -158,6 +158,32 @@ test('partial artifact writes survive compaction without claiming the task compl
   assert.doesNotMatch(text,/UNTRUSTED PRIVATE PROMPT|PRIVATE COMMAND|copy.png|other.txt/);
 });
 
+test('brief continuation checkpoint retains real writes beside stale working notes without inheriting another task', () => {
+  const { call, conversation, temp } = setup({ disk: true });
+  addMessage(conversation.id, 'user', 'Continue the project.', { runId: 'current' });
+  bindRunToTask('current');
+  call('update_plan', {}, { steps: [{ step: 'Implement detail and upload pages', status: 'in_progress' }], notes: 'Detail page is still missing.' });
+  const written = call('write_file', { path: 'detail.tsx', content: 'PRIVATE IMPLEMENTATION' }, { path: 'detail.tsx', sha256: 'a'.repeat(64) });
+  call('write_file', {}, { path: 'failed.tsx', error: 'Write failed' }, { state: 'error' });
+  call('write_file', {}, { path: 'unrelated.tsx', sha256: 'b'.repeat(64) }, { runId: 'other' });
+  let text = requiredRunEvidence(conversation.id, 'current', true);
+  assert.ok(text.includes(written.tool.id) && text.includes('detail.tsx'), 'Brief context must not keep only the older missing-file note');
+  assert.match(text, /in_progress/);
+  assert.doesNotMatch(text, /PRIVATE IMPLEMENTATION|failed\.tsx|unrelated\.tsx/);
+  finishRun('current', 'needs_review');
+  insertRun({ id: 'continued-write', conversation_id: conversation.id, status: 'running', workspace: temp.path, endpoint: 'test', model: 'test', started: Date.now() + 10 });
+  bindRunToTask('continued-write', { resume: true });
+  text = requiredRunEvidence(conversation.id, 'continued-write', true);
+  assert.ok(text.includes(written.tool.id) && text.includes('detail.tsx'), 'Continue must retain its explicit predecessor work even before its first write');
+  assert.match(text, /historical/); assert.match(text, /not.*completion/);
+  closeDb();
+  assert.equal(requiredRunEvidence(conversation.id, 'continued-write', true), text, 'Evidence must survive SQLite reopen');
+  finishRun('continued-write', 'needs_review');
+  insertRun({ id: 'unrelated-task', conversation_id: conversation.id, status: 'running', workspace: temp.path, endpoint: 'test', model: 'test', started: Date.now() + 20 });
+  bindRunToTask('unrelated-task');
+  assert.ok(!requiredRunEvidence(conversation.id, 'unrelated-task', true).includes(written.tool.id));
+});
+
 test('read-only input collection retains bounded historical progress before its first output', () => {
   const { call, facts, conversation } = setup();
   for (let i = 0; i < 12; i++) call('read_file', {}, { path: `inputs/record-${i}.txt`, sha256: 'a'.repeat(64), content: 'PRIVATE SOURCE CONTENT' });

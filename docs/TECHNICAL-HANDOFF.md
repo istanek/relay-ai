@@ -1,5 +1,42 @@
 # Technical handoff: Relay AI
 
+## Direct-owner continuation / acceptance coverage investigation — 8 November night
+
+See [continuation evidence](CONTINUATION-COVERAGE-2026-11-08.md). The reported
+failure is a real continuation gap, not evidence that the user ran an old app.
+An isolated reproduction on `bf1a463` ended `completed` after 580.310 seconds
+and a build check, while its own plan notes explicitly admitted the browser
+smoke test was not run. This is a false whole-task completion, not a passing
+acceptance result. Do not repeat the earlier narrower test as proof of recovery.
+
+Current branch changes retain recorded file writes beside historical working
+notes in brief context, allow first owner registration only when acceptance
+criteria never existed, and prevent multi-step artifact owners from completing
+without those criteria. Existing frozen contracts, permissions, Stop and worker
+boundaries remain enforced. 157 relevant regressions and TypeScript pass;
+production build `TwhBGx_zmxfl4oU-_frAA` is staged in
+`.release/relay-continuation-criteria-20261108`. Current code is unpublished.
+
+Actual Qwen continuation comparisons retain the user's original project and
+use independent private profile/workspace copies, no provider mocks.
+Checkpoint-only run `mw8e7qgt1gygzr` was stopped after 1040.792s when the operator
+rejected stale process termination; it is not an unattended success. Complete
+candidate `mw8ey0s1h98kcl` ended `needs_review` after 447.448s, 29 requests,
+64 tools and 21 compactions: 46 reads of 13 paths, no mutation or criteria
+registration. The new context reached Qwen, but continued-task recovery still
+failed. **Do not claim the user's regression is resolved or publish these
+changes as that fix.** Both trials preserved the original files; isolated apps
+are closed and no diagnostic run remains active.
+
+A subsequent diagnostic-only change preserves the original stagnation reason
+instead of replacing it with the missing-criteria warning. Its 27 completion
+regressions pass; it is not in the frozen live build. Next implementation should
+reuse the existing journal for a bounded direct-owner work unit, preserving the
+original goal and current deliverable instead of repeating whole-project
+inspection. See the report for evidence and test limitations. No original
+Supabase environment file was found; diagnostic copies omit credentials by
+design. Do not stop the installed Windows app, loaded model or user's Linux app.
+
 ## Linux launcher persistence / new x64 continuation failure — 8 November late evening
 
 Linux connections were saved correctly but the site launcher exported

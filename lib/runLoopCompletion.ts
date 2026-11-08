@@ -49,6 +49,7 @@ export type FinalAnswerRound = { round: number; storedId: string; content: strin
 const codingReminders = new WeakMap<RunContext, Set<string>>();
 const verificationReminders = new WeakMap<RunContext, Map<string, { reason: string; checkedAt?: number }>>();
 const planReminders = new WeakSet<RunContext>();
+const criteriaReminders = new WeakSet<RunContext>();
 const inspectedVerifications = new WeakMap<RunContext, Set<string>>();
 const reconciledVerifications = new WeakMap<RunContext, Set<string>>();
 
@@ -328,6 +329,29 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     verdict.status = "needs_review";
     verdict.finalReason = `The transfer to ${speaker.bot.name} was approved, but the recipient did not continue the task and repeated an outdated transfer acknowledgement. The task is unfinished; no further transfer approval is pending.`;
     ctx.emit({ type: "error", message: verdict.finalReason });
+    return "break";
+  }
+  // A direct owner can have a multi-step implementation plan without entering
+  // orchestrated coding mode. A discovered build then proves only compilation,
+  // not every planned outcome. Do not let marking the plan green bypass the
+  // explicit requirements/coverage used by the ordinary completion gates.
+  const planned = recordedTaskPlan(ctx.conversationId, ctx.runId);
+  if (executionPolicy().mayDelegate && requiresArtifactVerification(speaker.bot)
+    && (planned?.steps.length ?? 0) > 1 && !getAgentState(ctx.conversationId).contract
+    && hasVerifiableArtifacts(ctx.conversationId, ctx.runId)) {
+    const reason = "Verification requirements are missing for this multi-step artifact task. A passing build and completed plan labels do not establish that the requested behavior was tested.";
+    round.markCorrected(reason);
+    if (!round.recordedOnly && !verdict.stagnating && !criteriaReminders.has(ctx)
+      && round.round + 1 < ctx.maxRounds && !ctx.summaryTimeReached()
+      && (taskRequestAllowance(ctx.runId)?.usableRequests ?? Infinity) > 1) {
+      criteriaReminders.add(ctx);
+      appendRuntimeNote(storedId, `${reason} Use set_task_contract to register the original requested outcomes and concrete checks, recovering the original brief when necessary. This first registration is allowed when no contract was ever recorded; existing criteria cannot be replaced. Verify the actual requirements and keep unavailable checks and missing credentials explicitly unfinished. Do not reduce the task to the build that already passed or substitute completed plan labels for evidence.`);
+      ctx.emit({ type: "stage", id: `criteria_recovery_${storedId}`, label: "Recording missing verification requirements", icon: "list", state: "warning", detail: reason });
+      return "continue";
+    }
+    verdict.status = "needs_review"; verdict.closingStatus = "needs_review";
+    verdict.finalReason = round.recordedOnly || verdict.stagnating
+      ? [verdict.finalReason, reason].filter(Boolean).join(" ") : reason;
     return "break";
   }
   const unfinished = unfinishedTaskPlan(ctx.conversationId, ctx.runId);
