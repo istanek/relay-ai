@@ -264,14 +264,17 @@ test('small current sources stay together within the token budget across later t
   assert.deepEqual((await f.prepare(14)).messages, next.messages, 'Budget admission is stable after SQLite reopen');
 }));
 
-test('32k implementation retains a coherent source batch across bookkeeping without reserving an unused 8k answer', () => asCodingWorker(async () => {
+for (const [role, run] of [['delegated implementation', asCodingWorker], ['direct owner', work => work()]])
+test(`32k ${role} retains a coherent source batch across bookkeeping without reserving an unused 8k answer`, () => run(async () => {
   const f = fixture(0, 'Implement the original requirements in brief.txt.\n' + sized('Repair the assigned batch and preserve the original checks. ', 6000));
   f.cfg.outputReserve = 8192;
   writeFileSync(join(f.temp.path, 'brief.txt'), sized('Original rules: preserve exact arithmetic and validate inputs.\n', 13000));
   const brief = await f.read({ path: 'brief.txt' }, 1);
   await f.prepare(2);
   const sources = [];
-  for (let i = 0; i < 6; i++) {
+  // Owners carry a larger tool catalog; their smaller batch reaches the same
+  // soft output reservation boundary within the same physical 32k window.
+  for (let i = 0; i < (role === 'direct owner' ? 4 : 6); i++) {
     const path = `module-${i}.mjs`;
     writeFileSync(join(f.temp.path, path), sized(`// Module ${i}: current implementation of the assigned repair.\n`, 4000));
     sources.push(await f.read({ path }, i + 3));

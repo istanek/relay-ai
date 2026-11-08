@@ -42,7 +42,13 @@ try {
   await page.getByRole('button', { name: 'New chat', exact: true }).waitFor();
   const windowState = () => app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith('http')); return { visible: w?.isVisible(), fullscreen: w?.isFullScreen(), bounds: w?.getBounds() }; });
   const unauthorized = await fetch(new URL('/api/desktop-window', page.url()), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'close' }) });
-  assert.equal(unauthorized.status, 403); record('unauthenticated window action rejected');
+  assert.equal(unauthorized.status, 401); record('unauthenticated window action rejected');
+  proof.initialWindow = await windowState();
+  proof.windowBridge = (await api('/api/desktop-window')).data;
+  if (proof.initialWindow.fullscreen) {
+    await page.getByRole('button', { name: 'Exit full screen', exact: true }).click();
+    await until(async () => !(await windowState()).fullscreen);
+  }
   await page.getByRole('button', { name: 'Full screen', exact: true }).click();
   await until(async () => (await windowState()).fullscreen);
   await page.getByRole('button', { name: 'Exit full screen', exact: true }).click();
@@ -88,7 +94,11 @@ try {
   await page.getByRole('button', { name: 'Load', exact: true }).click();
   const server = await until(async () => {
     const s = (await api('/api/local-models?status=1')).data.server;
-    if (s.error) throw Error(s.error);
+    if (s.error) {
+      const runtime = (await api('/api/local-models/vllm')).data;
+      writeFileSync(join(output, 'vllm-startup.log'), runtime.log || '');
+      throw Error(s.error);
+    }
     return s.running && s.ours && !s.loading && s;
   }, 600000);
   proof.model = server.model; proof.serverPid = server.pid;
@@ -106,5 +116,8 @@ try {
   await until(async () => { try { await fetch('http://127.0.0.1:8001/health', { signal: AbortSignal.timeout(500) }); return false; } catch { return true; } });
   record('close button exits actual app and releases only its owned vLLM server');
   assert.deepEqual(errors, []); proof.passed = true;
-} catch (error) { proof.error = String(error.stack || error); process.exitCode = 1; }
+} catch (error) {
+  proof.error = String(error.stack || error); process.exitCode = 1;
+  if (page) await page.screenshot({ path: join(output, 'failure.png') }).catch(() => {});
+}
 finally { if (app) await app.close().catch(() => {}); proof.rendererErrors = errors; proof.finishedAt = new Date().toISOString(); writeFileSync(join(output, 'proof.json'), JSON.stringify(proof, null, 2)); }

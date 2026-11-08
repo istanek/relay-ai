@@ -596,14 +596,16 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
     // were read separately, causing repeated recovery instead of implementation.
     // Keep a useful implementation reply, while allowing a coherent source
     // batch to borrow the unused part of the soft output reservation. Otherwise
-    // a 32k worker can repeatedly evict small modules to reserve an 8k answer
+    // a 32k owner or worker can repeatedly evict small modules to reserve an 8k answer
     // that it never writes. The physical window and configured reply ceiling
     // still apply; this changes retention, not model capacity or token limits.
     const sourceReply = Math.max(128, Math.min(4096, cfg.outputReserve ?? cfg.maxTokens));
     // A truncated tool call needs its full planned output reserve back. Derive
     // this from the existing recovery exchange; no extra retry state is needed.
     const recoveringOutput = recent.some(unit => unit.messages.some(message => message.role === "tool" && message.name === "recover_output"));
-    const sourceCeiling = isCodingWorker() && !recoveringOutput
+    // The evidence budget must not depend on whether this bot was delegated.
+    // Direct owners need the same current bytes before writing or reviewing.
+    const sourceCeiling = (!isWorker() || isCodingWorker()) && !recoveringOutput
       ? Math.max(budget, Math.floor((limit - toolTokens - 1024 - sourceReply) * pressure)) : budget;
     let sourceStart = 0;
     for (let index = all.length - 1; index >= 0; index--) if (all[index].user) { sourceStart = index; break; }
