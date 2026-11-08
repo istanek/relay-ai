@@ -1,8 +1,24 @@
 # Linux desktop preview
 
-This is an unreleased Linux extension of Relay AI 2.5.0. The published Windows
-2.5.0 installers have not been replaced. Linux packaging supports glibc x64 and
-ARM64 targets; each architecture still requires its own native execution checks.
+Linux ARM64 is included in the updated Relay AI 2.5.0 packages dated
+8 November 2026, together with replacement Windows installers. Linux packaging
+supports glibc x64 and ARM64 targets; only ARM64 has been built and tested here.
+Each architecture still requires its own native execution checks.
+
+The final package uses commit `156e08235df6135ab01a727551ea04dfa6ff0f92`, build
+`l0YfLzzFfqBIwtimWDWQ5`. Its 18,177 runtime files and nine native ELF binaries
+passed the payload/architecture audit. Real AppImage launch/restart preserved
+the encrypted credential probe, bot settings and conversation. Real local Qwen
+coding run `mw81s63dl7ktey` passed eight independent assertions and preserved
+both fixtures; the driver took 145 seconds. The following earlier preview
+records remain historical evidence, not results of another final-build test.
+
+Final package SHA-256:
+
+```text
+80e6ef810cfd8b4abde4cf9aafc1fe719083383cf1293c8962bf9461acade6d7  Relay-AI-2.5.0-linux-arm64.AppImage
+9e85838169039b7796739abb0698c53028f230152d2c5bb1b5c5879539a71aac  Relay-AI-2.5.0-linux-arm64.tar.gz
+```
 
 ## Build
 

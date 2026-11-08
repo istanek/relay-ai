@@ -2,7 +2,7 @@
 
 ## Updated packages — 8 November 2026
 
-The 2.5.0 downloads are being replaced without changing the version number.
+The 2.5.0 downloads are replaced without changing the version number.
 This update adds managed Linux ARM64 vLLM and fixes three related workflow issues:
 
 - Spark can add a coding team after an initial planning discussion, keeping the

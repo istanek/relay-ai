@@ -15,15 +15,19 @@ be produced on a Mac or a macOS CI runner.
 What the app can do, for someone who is going to use it:
 [the feature guide](docs/FEATURES.md).
 
-Windows **2.5.0**: [release notes](docs/RELEASE-2.5.0.md),
+Relay **2.5.0**, updated packages dated **8 November 2026**:
+[release notes](docs/RELEASE-2.5.0.md),
 [focused tester guide](docs/TESTING-2.5.0.md), and
-[measured validation](docs/RELEASE-CLOSURE-2026-11-07.md).
+[repair validation](docs/REPAIR-VALIDATION-2026-11-08.md).
 Download Windows **ARM64** or **x64 (Intel/AMD)** installers, checksums and payload
-manifests from the
+manifests, or the **Linux ARM64 AppImage/tar.gz**, from the
 [GitLab release](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.5.0)
 or [GitHub release](https://github.com/istanek/relay-ai/releases/tag/v2.5.0).
-This release targets Windows. ARM64 packages are cross-built and checked for
-their target architecture; native Windows ARM64 desktop validation remains outstanding.
+Windows ARM64 packages are cross-built and checked for their target architecture;
+native Windows ARM64 desktop validation remains outstanding. Linux ARM64 runs
+were checked natively on Omarchy/Hyprland on RTX Spark, including real Qwen/vLLM
+inference. See [Linux setup](docs/LINUX-PREVIEW.md): the Python/CUDA/vLLM runtime
+and checkpoint are configured separately, not bundled. Linux x64 remains untested.
 The previous macOS **2.4.0** packages remain available in the separate
 [macOS release](https://github.com/istanek/relay-ai/releases/tag/v2.4.0-macos);
 they do not contain these new changes. The current source retains macOS support

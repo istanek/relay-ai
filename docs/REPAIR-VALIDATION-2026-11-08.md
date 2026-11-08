@@ -77,10 +77,69 @@ Jev was disabled for this trial: routing used the actual selected model fallback
 This trial does not establish Jev's routing accuracy or native Windows ARM64
 execution. Unit/integration fixtures and real-model results are separate evidence.
 
+## Final packaged runtime checks
+
+All final runtimes use clean commit
+`156e08235df6135ab01a727551ea04dfa6ff0f92`, source digest
+`6e92ea18a8ffc838e2b71524ac96fbe652934a01770070dba27397eabf1934ea`.
+Windows build: `MKpkdCh3EFyDQm_Ev5RFr`.
+Linux ARM64 build: `l0YfLzzFfqBIwtimWDWQ5`.
+
+- Windows x64 actual packaged desktop checks passed at
+  `tests/.tmp/packaged-2.5.0-actual-1794155783797/proof.json`: real window,
+  authenticated APIs, native modules, settings, browser acceptance checks,
+  Chrome extension download and owned-window cleanup. No model was mocked;
+  this desktop check made no model calls.
+- Windows x64 real local Qwen3.8-27B-UD-Q4_K_M coding run
+  `mw822s8ws2jfpx` completed: eight independent assertions, two fixtures
+  unchanged, 10 chat rounds, zero compactions, zero renderer errors.
+  Reported agent time 33.320 seconds; whole driver 77 seconds. Proof:
+  `tests/.tmp/packaged-live-code-1794155826200/proof.json`.
+- Linux AppImage restart passed with a real `gnome_libsecret` key store:
+  encrypted probe decrypts after restart, bot settings and chat persist.
+- Linux ARM64 real local Qwen3.8-27B-NVFP4/vLLM run `mw81s63dl7ktey`
+  completed: eight independent assertions, two fixtures unchanged, seven chat
+  rounds, zero compactions, zero renderer errors. Reported agent time
+  139.945 seconds; whole driver 145 seconds. One provider retry is retained.
+  Archive: `.release/refresh-linux-artifacts-20261108/relay-refresh-evidence-20261108.tar.gz`.
+- Linux package integrity passed for 18,177 runtime files and nine native ELF
+  binaries. Both platform coding tests used isolated profiles; they are bounded
+  smoke tests, not repeats of the earlier endurance trial or model benchmarks.
+
+The Linux interactive launcher now uses the final AppImage, preserving its
+profile and workspace. A database and launcher backup preceded deployment.
+The compositor rejected its legacy close syntax before closing anything;
+the idle application's executable and open profile database were then verified
+before SIGTERM. Its owned model processes exited. The new app restored the
+real Qwen at 32k context in 232.406 seconds and remains running for the user.
+Proof: `.release/refresh-linux-artifacts-20261108/deployment-proof.json`.
+
 ## Distribution status
 
-Version remains **2.5.0** at the user's request. Clean final Windows and Linux
-packages, their actual packaged checks, deployment and replacement publication
-are recorded below once completed. Previous published artifacts and evidence
-must remain locally archived. Native Windows ARM64 execution is deferred to the
-user's ARM machine by agreement; Linux ARM64 validation does not replace it.
+Version remains **2.5.0** at the user's request. Previous installers and delivery
+proof are preserved in `dist/2.5.0-before-20261108-2e3ab48` and
+`.release/release-2.5.0-delivery-before-20261108.json`.
+The final architecture audit **passed for both Windows targets**: 14 native
+libraries, two helper executables and 18,189/18,188 runtime files respectively.
+The production NSIS decoder extracted and byte-verified 18,273 files for x64
+and 18,272 for ARM64. The final architecture audit additionally checks native
+PE types, locked native package bytes, installer integrity and checksums.
+Its proof is `.release/relay-ai-2.5.0-refresh-20261108/tests/.tmp/release-arch-proof.json`.
+
+Delivery/publication proof locations:
+
+- `.release/release-2.5.0-refresh-proof.json`
+- `.release/refresh-gitlab-proof-20261108.json`
+- `.release/refresh-github-proof-20261108.json`
+
+Native Windows ARM64 execution is deferred to the user's ARM machine by
+agreement; Linux ARM64 validation does not replace it. No Linux x64 or new
+macOS package is claimed. GitLab's previous package namespace remains available
+as rollback evidence; the release's named download links select the new files.
+
+```text
+1a356711f8a7df910e9d3f5c8d6fcb51f3e519d16c7267ae5e03ed95c2cb7bd0  Relay-AI-2.5.0-windows-x64-setup.exe
+0303c73c5049fb048be7d385a37daef2a3e9c75456cf345d5e8a7488b2ba281d  Relay-AI-2.5.0-windows-arm64-setup.exe
+80e6ef810cfd8b4abde4cf9aafc1fe719083383cf1293c8962bf9461acade6d7  Relay-AI-2.5.0-linux-arm64.AppImage
+9e85838169039b7796739abb0698c53028f230152d2c5bb1b5c5879539a71aac  Relay-AI-2.5.0-linux-arm64.tar.gz
+```
