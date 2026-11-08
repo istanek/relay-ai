@@ -31,7 +31,7 @@ const fixtureHashes = Object.fromEntries(["orders.json", "verify.mjs"].map(name 
 const isolated = mkdtempSync(join(tmpdir(), "spark-packaged-live-code-")), copiedBundle = join(isolated, basename(bundle));
 const proof = { passed: false, realModel: true, mockedResponses: false, model, endpoint, output, profile, workspace,
   installedProfileUsed: false, bundleCopiedOutsideCheckout: true, fixtures: fixtureHashes, originalAssertions: 8,
-  configuration: { contextTokens: 32768, maxOutputTokens: 4096, maxRounds: 12, maxRunSeconds: 360, thinking: false, gpuDisabled: true },
+  configuration: { contextTokens: 32768, maxOutputTokens: 4096, maxRounds: 12, maxRunSeconds: 360, thinking: false, gpuDisabled: process.platform !== "linux" },
   limitation: "This is a bounded coding task; it does not turn the previous large stress/Continue failure into a pass." };
 let app, page, conversationId, runId, diagnostics = "";
 const errors = [], started = Date.now();
@@ -41,6 +41,11 @@ const appFetch = async (path, options = {}) => page.evaluate(async ({ path, opti
   return { status: response.status, text, data: text ? JSON.parse(text) : null };
 }, { path, options });
 const capture = async filename => {
+  if (process.platform === "linux") {
+    // Native Wayland windows must stay mapped to produce compositor frames.
+    writeFileSync(join(output, filename), await page.screenshot({ timeout: 15000 }));
+    return;
+  }
   // Hidden Chromium can return its previous compositor frame immediately after
   // toggling details. Force a paint, then capture the settled visible content.
   await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(); });
@@ -68,10 +73,15 @@ try {
     OLLAMA_LAN_DISCOVERY: "false", SPARK_MCP_SERVERS: "", TYPESAFE_ENABLED: "false", IMAGE_GENERATOR_ENDPOINT: "", X_SEARCH_ENDPOINT: "", REDUCER_ENDPOINT: "", REDUCER_MODEL: "", LLAMA_MODEL_DIRS: join(output, "no-managed-models") });
   // The test app must never take ownership of the coordinator's model server.
   const probe = createServer(); await new Promise(resolveReady => probe.listen(0, "127.0.0.1", resolveReady)); env.LLAMA_PORT = String(probe.address().port); await new Promise(resolveClosed => probe.close(resolveClosed));
-  app = await _electron.launch({ executablePath: join(copiedBundle, relative(bundle, executable)), args: ["--disable-gpu"], cwd: isolated, env, timeout: 60000 });
+  app = await _electron.launch({ executablePath: join(copiedBundle, relative(bundle, executable)), args: process.platform === "linux" ? [] : ["--disable-gpu"], cwd: isolated, env, timeout: 60000 });
   app.process().stdout?.on("data", value => { diagnostics = (diagnostics + value).slice(-24000); });
   app.process().stderr?.on("data", value => { diagnostics = (diagnostics + value).slice(-24000); });
   await app.evaluate(({ app, BrowserWindow }) => {
+    if (process.platform === "linux") {
+      const show = window => { window.showInactive(); window.webContents.setBackgroundThrottling(false); };
+      BrowserWindow.getAllWindows().forEach(show); app.on("browser-window-created", (_event, window) => show(window));
+      return;
+    }
     BrowserWindow.prototype.show = function () {}; BrowserWindow.prototype.showInactive = function () {};
     const hide = window => { window.hide(); window.setSkipTaskbar(true); window.webContents.setBackgroundThrottling(false); };
     BrowserWindow.getAllWindows().forEach(hide); app.on("browser-window-created", (_event, window) => hide(window));

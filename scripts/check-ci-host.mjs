@@ -20,12 +20,12 @@ export function hostIssues(host, expected = { platform: "win32", arch: "arm64" }
   const issues = [];
   const [major, minor] = host.nodeVersion.replace(/^v/, "").split(".").map(Number);
   if (!Number.isInteger(major) || major < 22 || (major === 22 && minor < 13)) issues.push("Node.js 22.13.0 or newer is required.");
-  if (!["arm64", "x64"].includes(expected.arch) || !["win32", "darwin"].includes(expected.platform)) issues.push("Expected host must be Windows or macOS, arm64 or x64.");
+  if (!["arm64", "x64"].includes(expected.arch) || !["win32", "darwin", "linux"].includes(expected.platform)) issues.push("Expected host must be Windows, macOS or Linux, arm64 or x64.");
   if (host.platform !== expected.platform) issues.push(`Expected ${expected.platform}, found ${host.platform}.`);
   if (host.nodeArch !== expected.arch) issues.push(`Expected native ${expected.arch} Node.js, found ${host.nodeArch}. Fix the runner account's PATH.`);
   if (host.hardwareArch !== expected.arch) issues.push(`Expected ${expected.arch} hardware, found ${host.hardwareArch}; emulated execution does not satisfy native verification.`);
   if (host.platform === "win32" && host.nodeBinaryArch !== expected.arch) issues.push(`Node executable PE architecture is ${host.nodeBinaryArch}, expected ${expected.arch}.`);
-  if (host.runnerExecutableArch && host.runnerExecutableArch !== `${expected.platform === "win32" ? "windows" : "darwin"}/${expected.arch === "x64" ? "amd64" : expected.arch}`) {
+  if (host.runnerExecutableArch && host.runnerExecutableArch !== `${expected.platform === "win32" ? "windows" : expected.platform}/${expected.arch === "x64" ? "amd64" : expected.arch}`) {
     issues.push(`Runner executable architecture ${host.runnerExecutableArch} does not match the native host requirement.`);
   }
   if (!host.git) issues.push("Git is unavailable to the runner account.");

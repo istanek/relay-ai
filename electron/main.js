@@ -40,6 +40,12 @@ const projectRoot = join(here, "..");
 const portable = preparePortableMode(process.env, projectRoot);
 const displayName = portable ? "Fixer" : "Relay AI";
 const appIcon = extension => join(projectRoot, "build", `${portable ? "fixer-icon" : "icon"}.${extension}`);
+// Chromium does not recognize Hyprland and otherwise selects basic_text even
+// when Omarchy's GNOME Keyring is running. Select Secret Service before ready;
+// keep explicit user overrides and the vault's rejection of insecure fallback.
+if (process.platform === "linux" && /(?:^|:)hyprland(?:$|:)/i.test(process.env.XDG_CURRENT_DESKTOP || "") && !app.commandLine.hasSwitch("password-store")) {
+  app.commandLine.appendSwitch("password-store", "gnome-libsecret");
+}
 globalThis.__sparkChatLaunchEnvironment = Object.freeze({ ...process.env });
 
 const standalone = join(projectRoot, process.env.SPARK_BUILD_DIR || ".next", "standalone");
@@ -333,7 +339,7 @@ function createWindow(url) {
     minHeight: 520,
     backgroundColor: "#eceef0",
     title: displayName,
-    icon: appIcon(process.platform === "darwin" ? "png" : "ico"),
+    icon: appIcon(process.platform === "win32" ? "ico" : "png"),
     show: false,
     webPreferences: {
       // The page talks to its own server over HTTP and needs nothing from
@@ -456,7 +462,7 @@ function createSplash() {
       width: 460, height: 260, frame: false, transparent: false, resizable: false, movable: true,
       alwaysOnTop: true, skipTaskbar: false, show: false, title: displayName,
       backgroundColor: "#5a86f8",
-      icon: appIcon(process.platform === "darwin" ? "png" : "ico"),
+      icon: appIcon(process.platform === "win32" ? "ico" : "png"),
       webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false },
     });
     const painted = new Promise(resolve => splash.once("ready-to-show", resolve));
@@ -496,7 +502,7 @@ function closeSplash(splash) {
 }
 
 function showFailure(error) {
-  const window = new BrowserWindow({ width: 640, height: 320, title: displayName, icon: appIcon(process.platform === "darwin" ? "png" : "ico") });
+  const window = new BrowserWindow({ width: 640, height: 320, title: displayName, icon: appIcon(process.platform === "win32" ? "ico" : "png") });
   mainWindow = window;
   window.once("closed", () => { if (mainWindow === window) mainWindow = null; });
   Menu.setApplicationMenu(null);

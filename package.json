@@ -20,6 +20,7 @@
     "dist": "node scripts/release.mjs --win",
     "icon": "node scripts/make-icon.mjs",
     "dist:mac": "node scripts/release.mjs --mac",
+    "dist:linux": "node scripts/release.mjs --linux",
     "release:audit": "node scripts/release-audit.mjs",
     "clean:builds": "node scripts/clean-local-builds.mjs",
     "lint": "eslint ."

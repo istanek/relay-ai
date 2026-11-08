@@ -11,10 +11,9 @@ import JSZip from 'jszip';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const arg = name => { const at = process.argv.indexOf(name); return at < 0 ? undefined : process.argv[at + 1]; };
-assert.ok(arg('--exe'), 'Pass --exe with the exact packaged Windows x64 executable');
+assert.ok(arg('--exe'), 'Pass --exe with the exact unpacked release executable');
 const executable = realpathSync(resolve(arg('--exe'))), sourceBundle = dirname(executable);
-assert.equal(process.platform, 'win32');
-assert.equal(process.arch, 'x64', 'This smoke is native Windows x64 only');
+assert.ok((process.platform === 'win32' && process.arch === 'x64') || (process.platform === 'linux' && ['arm64', 'x64'].includes(process.arch)), 'This smoke supports Windows x64 and native Linux x64/ARM64');
 assert.ok(existsSync(join(sourceBundle, 'resources/app/package.json')), 'Expected unpacked audited release bundle');
 const expectedVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 assert.equal(JSON.parse(readFileSync(join(sourceBundle, 'resources/app/package.json'), 'utf8')).version, expectedVersion);
@@ -29,7 +28,7 @@ const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const sourceExeHash = sha256(readFileSync(executable));
 const proof = {
   version: expectedVersion, startedAt: new Date().toISOString(), passed: false,
-  scope: 'Actual packaged Windows x64 Electron, real APIs/native modules/settings/Chrome archive/browser acceptance; no model inference, OS dialogs, capture or input control',
+  scope: `Actual packaged ${process.platform} ${process.arch} Electron, real APIs/native modules/settings/Chrome archive/browser acceptance; no model inference, OS dialogs, capture or input control`,
   mockedProviders: false, mockedRoutes: false, mockedNativeDialogs: false, personalProfileUsed: false,
   sourceExecutable: executable, sourceExecutableSha256: sourceExeHash, output,
   checks: {}, browserAssertions: {},
@@ -54,7 +53,7 @@ try {
   cpSync(sourceBundle, copiedBundle, { recursive: true, dereference: true });
   console.log(`Isolated packaged bundle copied: ${copiedBundle}`);
   assert.ok(!realpathSync(copiedBundle).toLowerCase().startsWith(realpathSync(root).toLowerCase() + sep));
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(?:PATH|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP)$/i.test(key)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(?:PATH|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|HOME|USER|LOGNAME|LANG|DISPLAY|WAYLAND_DISPLAY|XDG_RUNTIME_DIR|XDG_CURRENT_DESKTOP|XDG_SESSION_TYPE|DBUS_SESSION_BUS_ADDRESS)$/i.test(key)));
   Object.assign(env, {
     NODE_ENV: 'production', SPARK_CHAT_PROFILE: profile, SPARK_CHAT_DB: join(profile, 'spark-chat.db'),
     SPARK_CHAT_CONFIG_FILE: join(profile, 'config.env'), SPARK_AGENT_HOME: join(profile, 'agent'),
@@ -70,8 +69,14 @@ try {
   app = await _electron.launch({ executablePath: join(copiedBundle, relative(sourceBundle, executable)), cwd: isolated, env, timeout: 60000 });
   app.process().stdout?.on('data', chunk => diagnostics = (diagnostics + chunk).slice(-30000));
   app.process().stderr?.on('data', chunk => diagnostics = (diagnostics + chunk).slice(-30000));
-  // Only this owned app is hidden; no global hooks or native input are used.
+  // Keep the native Wayland surface mapped: capturePage on a hidden Wayland
+  // window can wait indefinitely for a compositor frame. No native input is used.
   await app.evaluate(({ app, BrowserWindow }) => {
+    if (process.platform === 'linux') {
+      const show = window => { window.showInactive(); window.webContents.setBackgroundThrottling(false); };
+      BrowserWindow.getAllWindows().forEach(show); app.on('browser-window-created', (_event, window) => show(window));
+      return;
+    }
     BrowserWindow.prototype.show = function () {};
     BrowserWindow.prototype.showInactive = function () {};
     const hide = window => { window.hide(); window.setSkipTaskbar(true); window.webContents.setBackgroundThrottling(false); };
@@ -94,7 +99,7 @@ try {
   proof.checks.mainWindowAndComposer = true;
   proof.runtime = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, version: app.getVersion(), arch: process.arch,
     electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, profile: app.getPath('userData') }));
-  assert.equal(proof.runtime.packaged, true); assert.equal(proof.runtime.version, expectedVersion); assert.equal(proof.runtime.arch, 'x64');
+  assert.equal(proof.runtime.packaged, true); assert.equal(proof.runtime.version, expectedVersion); assert.equal(proof.runtime.arch, process.arch);
   assert.equal(realpathSync(proof.runtime.profile), realpathSync(profile));
   const appGet = async path => page.evaluate(async path => { const response = await fetch(path, { redirect: 'error' }); return { status: response.status, data: await response.json() }; }, path);
   const fresh = await appGet('/api/conversations'); assert.equal(fresh.status, 200); assert.equal(fresh.data.conversations.length, 0);
@@ -106,8 +111,19 @@ try {
   assert.equal(capabilities.data.capabilities.find(item => item.id === 'files')?.ready, true);
   proof.capabilities = capabilities.data.capabilities;
   const report = await appGet('/api/diagnostics'); assert.equal(report.status, 200);
-  assert.equal(report.data.app.version, expectedVersion); assert.equal(report.data.app.arch, 'x64'); assert.equal(report.data.app.development, false);
+  assert.equal(report.data.app.version, expectedVersion); assert.equal(report.data.app.arch, process.arch); assert.equal(report.data.app.development, false);
   proof.appDiagnostics = report.data.app;
+  if (process.platform === 'linux') {
+    proof.secureStorage = await app.evaluate(({ safeStorage }) => {
+      const vault = globalThis.__sparkChatSecureStorage;
+      const sample = 'Relay isolated secure-storage probe';
+      const available = vault?.isAvailable() === true;
+      return { available, backend: safeStorage.getSelectedStorageBackend(), roundTrip: available && vault.decrypt(vault.encrypt(sample)) === sample };
+    });
+    assert.equal(proof.secureStorage.available, true, 'Linux desktop must provide OS secure storage');
+    assert.equal(proof.secureStorage.roundTrip, true);
+    console.log(`OS secure storage passed: ${proof.secureStorage.backend}`);
+  }
   proof.nativeImage = await app.evaluate(({ app }) => {
     const { createRequire } = process.getBuiltinModule('node:module'), { join } = process.getBuiltinModule('node:path');
     const require = createRequire(join(app.getAppPath(), '.next/standalone/package.json'));
@@ -128,9 +144,17 @@ try {
   await notes.locator('summary').click();
   await notes.getByRole('heading', { name: `Relay AI ${expectedVersion}`, exact: true }).waitFor();
   proof.checks.aboutReleaseNotesVersion = true;
-  await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith('http')).webContents.capturePage(); });
+  const screenshotOfApp = () => app.evaluate(async ({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith('http'));
+    let timer;
+    try {
+      const shot = await Promise.race([window.webContents.capturePage(), new Promise((_done, reject) => { timer = setTimeout(() => reject(new Error('Native screenshot did not produce a frame')), 15000); })]);
+      return shot.toPNG().toString('base64');
+    } finally { clearTimeout(timer); }
+  });
+  await screenshotOfApp();
   await page.waitForTimeout(200);
-  const screenshot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find(window => window.webContents.getURL().startsWith('http')).webContents.capturePage()).toPNG().toString('base64'));
+  const screenshot = await screenshotOfApp();
   writeFileSync(join(output, 'about.png'), Buffer.from(screenshot, 'base64'));
   const archiveResponse = await page.evaluate(async () => {
     const response = await fetch('/api/chrome-extension', { redirect: 'error' });

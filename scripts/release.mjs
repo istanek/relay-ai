@@ -14,11 +14,14 @@ const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
 // SPARK_RELEASE_OUT picks a fresh output folder when a scanner still holds a file in dist\win-unpacked from a previous build.
 const work = join(root, ".release"), output = resolve(process.env.SPARK_RELEASE_OUT || join(root, "dist"));
-const platform = process.argv.includes("--mac") ? "darwin" : "win32";
+const platformFlags = process.argv.filter(arg => ["--win", "--mac", "--linux"].includes(arg));
+if (new Set(platformFlags).size > 1) throw new Error("Choose one release platform: --win, --mac or --linux.");
+const platform = process.argv.includes("--linux") ? "linux" : process.argv.includes("--mac") ? "darwin" : "win32";
 const requested = process.argv.find(arg => arg.startsWith("--arch="))?.slice(7) || process.env.BUILD_ARCH;
-const arches = requested ? requested.split(",") : platform === "darwin" ? [process.arch] : ["x64", "arm64"];
+const arches = requested ? requested.split(",") : platform === "win32" ? ["x64", "arm64"] : [process.arch];
 if (arches.some(arch => !["x64", "arm64"].includes(arch))) throw new Error("Architectures must be x64 and/or arm64.");
 if (platform === "darwin" && process.platform !== "darwin") throw new Error("Build macOS installers on a Mac or macOS GitLab runner: npm ci && npm run dist:mac. Windows installers can be built on this host.");
+if (platform === "linux" && process.platform !== "linux") throw new Error("Build Linux packages on Linux: npm ci && npm run dist:linux. This preserves native dependency and executable permissions.");
 mkdirSync(work, { recursive: true }); mkdirSync(output, { recursive: true });
 // Downloaded builder helpers use CommonJS; do not inherit this app's ESM scope.
 const builderCache = join(work, "builder-cache");
@@ -112,7 +115,8 @@ for (const arch of arches) {
   cpSync(join(root, "extensions", "relay-tab"), join(stage, "extensions", "relay-tab"), { recursive: true });
   mkdirSync(join(stage, "build"));
   for (const name of ["icon.ico", "icon.png", "fixer-icon.ico", "fixer-icon.png"]) cpSync(join(root, "build", name), join(stage, "build", name));
-  writeFileSync(join(stage, "package.json"), JSON.stringify({ name: manifest.name, version: manifest.version, private: true, type: "module", main: "electron/main.js", description: manifest.description, author: manifest.author, license: manifest.license }, null, 2) + "\n");
+  writeFileSync(join(stage, "package.json"), JSON.stringify({ name: manifest.name, version: manifest.version, private: true, type: "module", main: "electron/main.js", description: manifest.description, author: manifest.author, license: manifest.license,
+    ...(platform === "linux" ? { desktopName: "relay-ai.desktop" } : {}) }, null, 2) + "\n");
   const modules = join(server, "node_modules");
   const serverManifest = JSON.parse(readFileSync(join(server, "package.json"), "utf8"));
   serverManifest.version = manifest.version;
@@ -147,7 +151,9 @@ for (const arch of arches) {
   }
   const packages = platform === "win32"
     ? [`@napi-rs/canvas-win32-${arch}-msvc`, `@img/sharp-win32-${arch}`]
-    : [`@napi-rs/canvas-darwin-${arch}`, `@img/sharp-darwin-${arch}`, `@img/sharp-libvips-darwin-${arch}`];
+    : platform === "darwin"
+      ? [`@napi-rs/canvas-darwin-${arch}`, `@img/sharp-darwin-${arch}`, `@img/sharp-libvips-darwin-${arch}`]
+      : [`@napi-rs/canvas-linux-${arch}-gnu`, `@img/sharp-linux-${arch}`, `@img/sharp-libvips-linux-${arch}`];
   for (const name of packages) await nativePackage(name, join(modules, name));
   for (const alias of dependencyAliases) cpSync(join(modules, alias.dependency), join(server, alias.path), { recursive: true, dereference: true });
   }
@@ -169,9 +175,10 @@ for (const arch of arches) {
     win: { icon: join(root, "build/icon.ico"), signExecutable: false, artifactName: "Relay-AI-${version}-windows-${arch}-setup.${ext}" },
     nsis: { oneClick: false, perMachine: false, allowElevation: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, deleteAppDataOnUninstall: false, runAfterFinish: false },
     mac: { icon: join(root, "build/icon.png"), category: "public.app-category.productivity", identity: "-", hardenedRuntime: false, notarize: false, extendInfo: { NSMicrophoneUsageDescription: "Relay AI uses the microphone only when you start dictation." }, artifactName: "Relay-AI-${version}-macos-${arch}.${ext}" },
+    linux: { icon: join(root, "build/icon.png"), category: "Office", executableName: "relay-ai", syncDesktopName: true, artifactName: "Relay-AI-${version}-linux-${arch}.${ext}" },
     publish: null,
     afterPack: async context => {
-      const appFolder = platform === "win32" ? join(context.appOutDir, "resources/app") : join(context.appOutDir, "Relay AI.app/Contents/Resources/app");
+      const appFolder = platform === "darwin" ? join(context.appOutDir, "Relay AI.app/Contents/Resources/app") : join(context.appOutDir, "resources/app");
       // Electron-builder's file filters strip nested node_modules. Preserve
       // the exact audited Next runtime before the installer/signing steps.
       cpSync(server, join(appFolder, ".next/standalone"), { recursive: true, dereference: true });
@@ -197,8 +204,9 @@ for (const arch of arches) {
       }
     },
   };
-  const target = platform === "win32" ? Platform.WINDOWS : Platform.MAC;
-  await build({ projectDir: root, config, targets: target.createTarget(process.argv.includes("--dir") ? ["dir"] : platform === "win32" ? ["nsis"] : ["dmg", "zip"], arch === "arm64" ? Arch.arm64 : Arch.x64), publish: "never",
+  const target = platform === "win32" ? Platform.WINDOWS : platform === "darwin" ? Platform.MAC : Platform.LINUX;
+  const formats = process.argv.includes("--dir") ? ["dir"] : platform === "win32" ? ["nsis"] : platform === "darwin" ? ["dmg", "zip"] : ["AppImage", "tar.gz"];
+  await build({ projectDir: root, config, targets: target.createTarget(formats, arch === "arm64" ? Arch.arm64 : Arch.x64), publish: "never",
     effectiveOptionComputed: async options => {
       if (platform !== "win32" || !Array.isArray(options)) return false;
       const [defines] = options;
@@ -218,6 +226,6 @@ for (const arch of arches) {
   writeFileSync(join(output, `manifest-${platform}-${arch}.json`), JSON.stringify({ version: manifest.version, platform, arch, ...origin, files: packagedFiles,
     ...(portableExportFiles ? { portableExport: { root: "resources/portable-export", files: portableExportFiles } } : {}) }, null, 2));
 }
-const artifacts = readdirSync(output).filter(name => name.startsWith(`Relay-AI-${manifest.version}-`) && /\.(?:exe|dmg|zip)$/.test(name));
+const artifacts = readdirSync(output).filter(name => name.startsWith(`Relay-AI-${manifest.version}-`) && /\.(?:exe|dmg|zip|AppImage|tar\.gz)$/.test(name));
 writeFileSync(join(output, "SHA256SUMS.txt"), artifacts.map(name => `${createHash("sha256").update(readFileSync(join(output, name))).digest("hex")}  ${name}`).join("\n") + "\n");
 console.log(`Release artifacts and SHA256SUMS.txt are in ${output}`);

@@ -107,7 +107,7 @@ export function prepareStage({ root, name, allowDirty = false, log = console.log
   const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
   mkdirSync(join(dest, ".release"), { recursive: true });
   for (const [key, info] of Object.entries(lock.packages)) {
-    if (!/^node_modules\/@(?:napi-rs\/canvas|img\/sharp)-(?:win32|darwin)-/.test(key) || !info.integrity) continue;
+    if (!/^node_modules\/@(?:napi-rs\/canvas|img\/sharp(?:-libvips)?)-(?:win32|darwin|linux)-/.test(key) || !info.integrity) continue;
     const name = key.slice("node_modules/".length);
     const file = `${name.replaceAll("/", "-").replaceAll("@", "")}-${info.version}.tgz`, cached = join(root, ".release", file);
     if (!existsSync(cached)) continue;

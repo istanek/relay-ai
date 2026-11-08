@@ -6,6 +6,14 @@ import { hostIssues, peArchitecture } from "../scripts/check-ci-host.mjs";
 
 const nativeArm = { nodeVersion: "v22.13.0", platform: "win32", nodeArch: "arm64", hardwareArch: "arm64", nodeBinaryArch: "arm64", runnerExecutableArch: "windows/arm64", git: "git version 2", powershell: "5.1" };
 
+test("Linux native host accepts ARM64 and x64 while rejecting an emulated runner", () => {
+  const linux = { ...nativeArm, platform: "linux", nodeBinaryArch: null, powershell: null, runnerExecutableArch: "linux/arm64" };
+  assert.deepEqual(hostIssues(linux, { platform: "linux", arch: "arm64" }), []);
+  assert.match(hostIssues({ ...linux, runnerExecutableArch: "linux/amd64" }, { platform: "linux", arch: "arm64" }).join(" "), /Runner executable/);
+  assert.match(hostIssues({ ...linux, nodeArch: "x64" }, { platform: "linux", arch: "arm64" }).join(" "), /native arm64/);
+  assert.deepEqual(hostIssues({ ...linux, nodeArch: "x64", hardwareArch: "x64", runnerExecutableArch: "linux/amd64" }, { platform: "linux", arch: "x64" }), []);
+});
+
 test("CI host rejects emulated Node, runner and hardware rather than mislabelling a cross-build", () => {
   assert.deepEqual(hostIssues(nativeArm), []);
   assert.match(hostIssues({ ...nativeArm, nodeArch: "x64", nodeBinaryArch: "x64" }).join(" "), /native arm64 Node/);

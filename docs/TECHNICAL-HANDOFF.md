@@ -1,5 +1,59 @@
 # Technical handoff: Relay AI
 
+## Linux preview checkpoint — 8 November 2026
+
+User authorized a native Omarchy trial on `istanek@192.168.1.114`; SSH key
+authentication now works. Work is on `feat/linux-arm64-preview`, based on
+published-main commit `2832235`. No existing release has been replaced.
+See [Linux preview](LINUX-PREVIEW.md) for scope, build commands and measured
+desktop checks. Native host: ARM64 RTX Spark N1X, Hyprland/Omarchy 4.5.0,
+approximately 57 GiB RAM, GPU compute capability 12.1.
+
+Build `1uBs3OWFvisy3TNP11jv0` passed the 18,162-file/nine-ELF audit, actual
+packaged desktop APIs/WebGL/keyring checks and actual AppImage restart
+persistence. Both packages and proofs are copied to
+`.release/linux-arm64-preview-20261108/`. Linux x64 and portal screen sharing
+remain untested. Targeted regressions: 25 passed; changed-file lint and desktop
+checkJs and main TypeScript checks passed. The Windows 2.5.0 delivery is untouched.
+
+Remote source/runtime: `/home/istanek/relay-linux-preview-20261108`.
+Clean package/test source: `/home/istanek/relay-linux-build-20261108`.
+vLLM 0.33.0 / Torch 2.14.0+cu132 / Python 3.12.16 uses the public NVIDIA
+`Qwen3.8-27B-NVFP4` checkpoint at revision
+`482ca0f3832238542f8f5295dde86b5f22711d80`. It binds loopback port 8000,
+32k context, one sequence, 55% GPU memory allocation, 2048 batch tokens;
+tool parser `qwen3_coder`, reasoning parser `qwen3`, vision disabled.
+The first start failed on missing nvcc; the next small kernel probe exposed
+mixed CUDA headers/compiler. Installed official precompiled FlashInfer kernels,
+pinned nvcc/crt/nvvm to 13.2.78, set CUDA_HOME inside the isolated venv;
+actual FlashInfer GPU sampling then passed. Original failure logs are retained.
+No Docker service, sudo changes, cloud credentials or personal profile used.
+
+Default FlashInfer autotuning then ran for over ten minutes before serving.
+The first coding launch timed out waiting for health, before any inference.
+That startup was stopped (only the owned vLLM parent/engine), and the final
+launcher uses `--disable-flashinfer-autotune`. No coding workload was restarted.
+
+PASSED native real coding: run `mw7lu9sna1qe8w`, 113.573 seconds (120-second
+driver), eight independent assertions, two fixtures unchanged, eight charged
+requests, six chat rounds, zero compactions, 1,346 output tokens. One recovered
+HTTP 400 (Qwen system-message placement) and one corrected contract-tool call
+are retained. Normal desktop GPU acceleration, working/completed indicators
+and live oversight were exercised; zero renderer errors. The bundled `coder`
+ID is named Picaso, so do not call this a Mia routing/delegation test.
+PASSED native AppImage Stop: active provider request observed, stopped in
+117 ms, provider returned to idle, then a new task completed with LINUX_READY.
+Proofs: `coding-proof.json`, `stop-proof.json`, resource summary and complete
+evidence archives in `.release/linux-arm64-preview-20261108/`.
+
+Final vLLM parent PID44951 / engine45099 is deliberately left running for the
+user on loopback8000. It became ready at09:03:06 UTC. Test drivers finished;
+the normal interactive AppImage launcher was started with PID47389, using its
+own `.release/interactive-profile` and `.release/interactive-workspace` in the
+clean build directory. Launch again there with `./Start-Relay-Preview.sh`;
+after a reboot start the model using the runtime directory's
+`.release/run-vllm-preview.sh` first. No public Linux release or main merge.
+
 ## Current release checkpoint — 7 November 2026, 23:06 UTC
 
 **Relay AI 2.5.0 is published on both services.** GitHub publication and its
