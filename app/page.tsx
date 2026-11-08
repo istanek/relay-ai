@@ -104,6 +104,7 @@ function cx(...classes: Array<string | false | null | undefined>) {
 /** One thing the assistant can actually reach, with its current state. */
 
 type LocalServer = {
+  runtime?: "llama" | "vllm";
   supportsImages?: boolean;
   running: boolean;
   occupied?: boolean;
@@ -527,7 +528,7 @@ export default function Home() {
     localServerRef.current = data.server;
     setLocalServer(current => keepIfEqual(current, data.server));
     setLocalModels(current => keepIfEqual(current, (data.models ?? current).map(model => ({ ...model,
-      loaded: model.loaded && model.format !== "safetensors" && data.server.ours && data.server.running && !data.server.loading && data.server.model === model.name,
+      loaded: model.loaded && (model.format !== "safetensors" || data.server.runtime === "vllm") && data.server.ours && data.server.running && !data.server.loading && data.server.model === model.name,
     }))));
   }, []);
 

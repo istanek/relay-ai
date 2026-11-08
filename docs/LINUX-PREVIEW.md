@@ -43,11 +43,31 @@ actual D-Bus and Wayland environment; an SSH shell alone is not that session.
 
 ## Local inference through vLLM
 
-Settings → Connections → vLLM already supports an independently managed local
-server at `http://127.0.0.1:8000/v1`. Check `/v1/models`, select the actual served
-model and configure bots to use that connection. The desktop package does not
-install vLLM, download a model, or take ownership of an external model server.
-The Windows GGUF/llama.cpp model loader is not a vLLM model loader.
+On Linux, Settings → Local models manages vLLM. Installed lists saved checkpoint
+entries with Load/Reload and Remove entry; the status card offers Stop or Cancel
+loading. Add model accepts a complete local checkpoint directory or a public
+Hugging Face owner/repository, its served name, tool parser and reasoning parser.
+Saving an entry does not download weights; the first Load of a remote repository
+downloads them through vLLM into the configured cache. Removing an entry keeps
+the downloaded files. GGUF files are not accepted by this model manager.
+
+Advanced saves the existing vLLM Python executable, optional CUDA directory,
+cache directory, loopback port, context window, GPU memory fraction, concurrent
+sequences, batch tokens, autotuning and startup restoration. Relay does not
+install or replace Python/CUDA/vLLM. A saved configuration is validated before
+launch; model and runtime compatibility still depend on the installed vLLM.
+The Windows and macOS GGUF/llama.cpp controls are unchanged.
+
+Load registers the actual ready model in Connections and selects it for the
+current bot. Startup restoration preserves the user's model selection. Stop
+also cancels an in-flight Load and clears the last-model startup selection.
+Changing models/settings is refused while agents are running. App exit stops
+its managed process group; a Python supervisor also detects abrupt parent exit.
+Relay never adopts or terminates a server started outside this instance.
+
+Settings → Connections → vLLM continues to support an independently managed
+server at `http://127.0.0.1:8000/v1`. Local models identifies it as external;
+use it in chat, or stop its original launcher before loading a managed model.
 
 Use a separate Python environment and a vLLM/PyTorch/CUDA combination supported
 by the GPU. Configure the model's actual tool-call and reasoning parsers;
@@ -123,8 +143,8 @@ AppImage SHA256:
 Local copies and proofs are in `.release/linux-arm64-preview-20261108/`.
 Remote build is `/home/istanek/relay-linux-build-20261108`.
 
-On the prepared Omarchy host, launch the model in one terminal and the app in
-another once `/v1/models` responds:
+The original external-server launcher is retained for diagnostics. Do not run
+it at the same time as Relay's managed model on port 8000:
 
 ```bash
 bash /home/istanek/relay-linux-preview-20261108/.release/run-vllm-preview.sh
@@ -134,7 +154,7 @@ bash /home/istanek/relay-linux-preview-20261108/.release/run-vllm-preview.sh
 /home/istanek/relay-linux-build-20261108/Start-Relay-Preview.sh
 ```
 
-The app launcher uses `.release/interactive-profile` and
+The desktop app launcher uses `.release/interactive-profile` and
 `.release/interactive-workspace` under the clean build directory. It starts
 with the local vLLM connection; cloud accounts and the Windows chat history
 are not imported. The server uses `--disable-flashinfer-autotune`: the initial
@@ -142,6 +162,17 @@ default autotuning exceeded ten minutes before any inference request. Its
 startup was stopped and the logs retained; this is not a failed coding trial.
 The final setup pins CUDA nvcc/crt/nvvm to 13.2.78 alongside Torch's cu132
 runtime and installs official FlashInfer precompiled kernels.
+
+On this host, the preview is also registered as **Relay AI** in the application
+launcher using `~/.local/share/applications/relay-ai.desktop`. Its `Exec` and
+`TryExec` point to `Start-Relay-Preview.sh`; `StartupWMClass=relay-ai` matches
+the running native Wayland window. The icon is copied from `build/icon.png`
+to `~/.local/share/icons/relay-ai.png`, with that persistent absolute path in
+the desktop entry (not an ephemeral AppImage mount path). Desktop entry
+validation passed, and a real Quickshell/Qt check found the entry and decoded
+the 1024 x 1024 icon. Relay and vLLM remained running throughout registration.
+This is per-user integration of the current preview, not automatic AppImage
+installation. Update the launcher path if the preview directory is moved.
 
 Real inference and lifecycle checks passed on the final setup:
 
@@ -179,6 +210,62 @@ image decode and WebGL checks passed despite these warnings.
 
 The Windows publisher/delivery scripts remain Windows-specific. Do not publish
 a Linux package using those scripts or label this preview a validated release.
+
+## Managed vLLM update — 8 November 2026
+
+The Local models/Advanced controls described above are included in native build
+`8vaSRS9-cfbQiR5MYVq4P`, based on `9307712` with uncommitted changes. All 563
+runtime inputs were compared byte-for-byte with the Windows checkout before
+the clean native build. Source digest:
+`615e3a65429c3d75dadc095bf610852c3924d8f40a67d94774432fa91fea2e90`.
+The package audit covers 18,177 files. AppImage SHA256:
+`edbb14a7843be4c15c6f692faea6f557a7a69ad9a5055be3141f1b76bcec3f79`.
+
+Native evidence, using the real local Qwen checkpoint and no mocked provider:
+
+- An already-running external vLLM survived a refused Load and a Stop request;
+  the UI identified its external ownership and disabled Load.
+- Settings and model registration through the actual UI persisted; an invalid
+  GPU fraction was rejected without changing the saved settings.
+- Cancel during actual process startup released the owned process and port.
+- Load reached `/v1/models`, registered/selected the model and completed chat
+  run `mw80fy6mlqgwqb` with `VLLM_READY`. Loading took 259.043 seconds.
+- Closing the AppImage stopped its server; restarting restored the same model
+  with the deliberately changed 24,576-token window and one sequence.
+- Reload replaced the owned server; Cancel stopped the replacement. Restart
+  after Stop did not load the model again.
+- This complete lifecycle trial lasted 530.469 seconds, not a long-run soak.
+  It had zero renderer errors. Its build was `DzTnfGOKSsUlaMxB0Zas_`.
+- The final build adds themed form borders/backgrounds and makes Cancel visible
+  during preflight. Its separate native check passed in both saved light/dark
+  themes; immediate Cancel completed in 407 ms with no server left running.
+  Backend lifecycle code is unchanged from the complete trial.
+- Forty-seven targeted Windows regressions passed (local-model connection and
+  lifecycle, vLLM configuration/argv validation, authenticated HTTP perimeter).
+  Main TypeScript, native production build and changed-file lint passed.
+
+The initial native test exposed a missing authenticated API inventory entry;
+it returned HTTP 404 before model inference. That was fixed and rerun. A final
+build attempted beside a running Electron test profile failed when Turbopack
+followed its transient SingletonCookie symlink. The final build uses the clean
+source-only directory `/home/istanek/relay-vllm-build-20261108-final`; subsequent
+test profiles live under `/tmp`, outside the source tree. Both diagnostics and
+their original logs are retained.
+
+The existing desktop icon still runs
+`/home/istanek/relay-linux-build-20261108/Start-Relay-Preview.sh`, now targeting
+the clean final build's `dist/Relay-AI-2.5.0-linux-arm64.AppImage`. It opens even
+when the model is stopped. The existing interactive profile/workspace remain
+in their original locations. Its new vLLM configuration uses the existing
+Python/CUDA/cache/checkpoint, 32,768 tokens, one sequence, GPU fraction 0.55 and
+startup restoration. The database and original launcher were backed up first.
+The old external server was idle before its verified owned PID was stopped.
+
+Proofs, screenshots and the evidence archive are copied to
+`.release/linux-vllm-managed-20261108/`. The native trial verifies an already
+cached local checkpoint. First-time Hugging Face downloads, other model
+architectures, Linux x64, abrupt OS termination and long agent workloads are
+not established by this lifecycle check. No public release was published.
 
 References: [Electron Linux secret stores](https://www.electronjs.org/docs/latest/api/safe-storage),
 [electron-builder Linux targets](https://www.electron.build/v26/docs/linux/),

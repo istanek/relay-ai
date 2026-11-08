@@ -47,7 +47,7 @@ export function localWindowSetting(): { setting: number | null; legacy: number |
 }
 
 /** A successfully loaded model must also be reachable through the model picker. */
-export function ensureLocalModelConnection(baseUrl: string): Endpoint {
+export function ensureLocalModelConnection(baseUrl: string, runtime: "llama" | "vllm" = "llama"): Endpoint {
   const endpoints = readConfig().endpoints;
   const existing = endpoints.find(endpoint => endpoint.type === "openai" && normalizedUrl(endpoint.baseUrl) === normalizedUrl(baseUrl));
   if (existing) return existing;
@@ -56,9 +56,9 @@ export function ensureLocalModelConnection(baseUrl: string): Endpoint {
   const configuredIds = (process.env.LLM_ENDPOINTS ?? "").split(",").map(id => id.trim()).filter(Boolean);
   const ids = configuredIds.length ? configuredIds : endpoints.map(endpoint => endpoint.id);
   const usedKeys = new Set(ids.map(id => envKey(id, "URL")));
-  let id = "local_llama";
-  for (let suffix = 2; usedKeys.has(envKey(id, "URL")); suffix++) id = `local_llama_${suffix}`;
-  const endpoint: Endpoint = { id, label: "Local · llama.cpp", baseUrl, type: "openai", apiKey: "not-needed", model: "" };
+  let id = `local_${runtime}`;
+  for (let suffix = 2; usedKeys.has(envKey(id, "URL")); suffix++) id = `local_${runtime}_${suffix}`;
+  const endpoint: Endpoint = { id, label: runtime === "vllm" ? "Local · vLLM" : "Local · llama.cpp", baseUrl, type: "openai", apiKey: "not-needed", model: "" };
   const values: Record<string, string> = { LLM_ENDPOINTS: [...ids, id].join(",") };
   // Switching from the single-endpoint defaults must preserve that connection,
   // including its credentials, rather than silently replacing Ollama or a cloud API.

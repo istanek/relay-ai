@@ -1,5 +1,39 @@
 # Technical handoff: Relay AI
 
+## Managed Linux vLLM — 8 November 2026
+
+Local models now switches to vLLM on Linux, with actual Load/Reload/Stop/Cancel,
+checkpoint registration, persisted memory/runtime settings and optional startup
+restoration. Windows/macOS llama.cpp remains unchanged. New implementation:
+`lib/vllmSettings.ts`, `lib/vllmRuntime.ts`, `app/VllmLocalModels.tsx` and the
+authenticated `/api/local-models/vllm` route. Existing local-model lifecycle
+gates, chat model selection and app shutdown dispatch to the Linux backend.
+
+Native real Qwen lifecycle trial passed: settings save, invalid-setting rejection,
+Load, chat `mw80fy6mlqgwqb`, process cancellation, app-exit cleanup, actual restart
+restoration at 24,576 tokens, Reload cancellation and no autoload after Stop.
+530.469 seconds overall; first Load 259.043 seconds; zero renderer errors.
+Actual foreign-server protection also passed. Final UI-only native test checked
+light/dark themes and preflight Cancel (407 ms). These are lifecycle checks,
+not a claim of long coding quality. 47 targeted Windows regressions passed.
+
+Final native build `8vaSRS9-cfbQiR5MYVq4P`, base `9307712` plus uncommitted
+changes, has 563 byte-matched runtime source inputs and an 18,177-file package
+audit. Build/source directory: `/home/istanek/relay-vllm-build-20261108-final`.
+Existing desktop launcher `/home/istanek/relay-linux-build-20261108/Start-Relay-Preview.sh`
+targets its AppImage and keeps the original interactive profile/workspace.
+Original launcher/database backed up before deployment. The previous external
+vLLM PID44951/45099 is stopped; the new app owns its own supervisor/process group.
+Production preview configuration remains 32k context, one sequence, 55% memory,
+2048 batch tokens, qwen3_coder/qwen3 parsers, text only, and now auto-restores.
+
+See [Linux preview](LINUX-PREVIEW.md#managed-vllm-update--8-november-2026) for
+hashes, measured evidence and limits. Local proofs/archive are under
+`.release/linux-vllm-managed-20261108/`. Initial missing API policy and live
+profile symlink build failure remain archived. Future build directories must
+stay separate from live test profiles and Python environments. Nothing merged
+or published in this task.
+
 ## Linux preview checkpoint — 8 November 2026
 
 User authorized a native Omarchy trial on `istanek@192.168.1.114`; SSH key

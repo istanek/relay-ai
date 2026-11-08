@@ -5,6 +5,8 @@ import { sameOriginJson } from "@/lib/http";
 import { ensureLocalModelConnection } from "@/lib/localModelConnection";
 import { connectionSettings } from "@/lib/connections";
 import { localWindowFacts } from "@/lib/localWindowFacts";
+import { usesVllm, vllmSettings } from "@/lib/vllmSettings";
+import { loadVllm, vllmOfflineModels, updateVllmSettings } from "@/lib/vllmRuntime";
 
 function busy() { return db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get(); }
 
@@ -14,6 +16,11 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 900;
 
 export async function GET(request?: Request) {
+  if (usesVllm()) {
+    const server = await localServerState();
+    const connection = connectionSettings().endpoints.find(item => item.type === "openai" && item.baseUrl.replace(/\/+$/, "") === server.baseUrl);
+    return Response.json({ server, connection, models: vllmOfflineModels(), autoRestore: vllmSettings().autoRestore }, { headers: { "cache-control": "no-store" } });
+  }
   // This preference does not need model enumeration or a potentially slow local server probe.
   if (request && new URL(request.url).searchParams.get("preferences") === "1") return Response.json({ autoRestore: localModelAutoRestore() }, { headers: { "cache-control": "no-store" } });
   // Settings > Connections: what sets and limits the local server window. Reads no server.
@@ -36,13 +43,21 @@ export async function POST(request: Request) {
   }
   if (input.action === "startup") {
     if (Object.keys(input).some(key => !["action", "autoRestore"].includes(key))) return Response.json({ error: "Unknown startup preference." }, { status: 400 });
-    try { return Response.json({ autoRestore: saveLocalModelAutoRestore(input.autoRestore) }); }
+    try { return Response.json({ autoRestore: usesVllm() ? updateVllmSettings({ ...vllmSettings(), autoRestore: input.autoRestore }).autoRestore : saveLocalModelAutoRestore(input.autoRestore) }); }
     catch (error) { return Response.json({ error: (error as Error).message }, { status: 400 }); }
   }
   if (input.action !== undefined) return Response.json({ error: "Unknown local model action." }, { status: 400 });
   if (busy()) return Response.json({ error: "Wait for background agents to finish before reloading a local model." }, { status: 409 });
   const file = String(input.file ?? "").trim();
   if (!file) return Response.json({ error: "A model file is required." }, { status: 400 });
+
+  if (usesVllm()) {
+    try {
+      const server = await loadVllm(file);
+      const connection = connectionSettings().endpoints.find(item => item.type === "openai" && item.baseUrl.replace(/\/+$/, "") === server.baseUrl);
+      return Response.json({ server, connection, models: vllmOfflineModels(), ...(server.error ? { error: server.error } : {}) }, { status: server.error ? 409 : 200 });
+    } catch (error) { return Response.json({ error: (error as Error).message }, { status: 409 }); }
+  }
 
   try {
     const snapshot = listOfflineModels().find(model => model.file === file && model.format === "safetensors");
@@ -70,6 +85,6 @@ export async function DELETE() {
   try {
     // Stop must also cancel an in-flight Load or startup restore.
     const result = await stopLocalServer();
-    return Response.json({ ...result, models: listOfflineModels(), server: await localServerState() });
+    return Response.json({ ...result, models: usesVllm() ? vllmOfflineModels() : listOfflineModels(), server: await localServerState() });
   } catch (error) { return Response.json({ error: (error as Error).message }, { status: 409 }); }
 }

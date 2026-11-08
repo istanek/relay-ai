@@ -7,12 +7,14 @@ import RunningModelCard from "./RunningModelCard";
 import InstalledModels from "./InstalledModels";
 import type { WindowSaved } from "./ServerContextWindow";
 import type { ModelSpeed } from "@/lib/diagnostics";
+import VllmLocalModels from "./VllmLocalModels";
 
 export type LocalView = "installed" | "get" | "advanced";
 /** Where focus goes when a view opens: its tab (arrow keys), or the view itself when the control that opened it is hidden with the old view. */
 export type ViewFocus = "tab" | "panel";
 /** The local server status as Home polls it (app/api/local-models). */
 export type LocalServerView = {
+  runtime?: "llama" | "vllm";
   running: boolean; occupied?: boolean; ours: boolean; pid: number | null; port: number; model: string | null; baseUrl: string;
   loading: string | null; error: string | null; restoring?: boolean; supportsImages?: boolean; contextTokens?: number; slots?: number; launchedContext?: number;
 };
@@ -26,7 +28,12 @@ const VIEWS: [LocalView, string][] = [["installed", "Installed"], ["get", "Get m
  * (the default once something is installed) answers what runs now and switches models; Get models
  * downloads; Advanced holds the rare settings. Every view stays mounted, so switching is instant.
  */
-export default function LocalModelsPage({ view, onView, models, scanned, server, busy, failure, scanError, refreshing, running, botName, selected, onLoad, onStop, onRefresh, onDelete, onWindowSaved }: {
+export type LocalModelsPageProps = Parameters<typeof LlamaLocalModelsPage>[0];
+export default function LocalModelsPage(props: LocalModelsPageProps) {
+  if (!props.server) return <p role="status">Checking the local model runtime…</p>;
+  return props.server.runtime === "vllm" ? <VllmLocalModels {...props} /> : <LlamaLocalModelsPage {...props} />;
+}
+function LlamaLocalModelsPage({ view, onView, models, scanned, server, busy, failure, scanError, refreshing, running, botName, selected, onLoad, onStop, onRefresh, onDelete, onWindowSaved }: {
   /** null until the user picks a view: Installed when anything is installed or running, else Get models. */
   view: LocalView | null; onView: (view: LocalView) => void;
   models: OfflineModel[]; scanned: boolean; server: LocalServerView | null; busy: string | null; failure: string | null; scanError: string | null; refreshing: boolean;

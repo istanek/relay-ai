@@ -1,0 +1,117 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import type { LocalModelsPageProps, LocalView } from "./LocalModelsPage";
+import type { VllmModel, VllmSettings } from "@/lib/vllmTypes";
+import styles from "./VllmLocalModels.module.css";
+
+const tabs: [LocalView, string][] = [["installed", "Installed"], ["get", "Add model"], ["advanced", "Advanced"]];
+export default function VllmLocalModels({ view, onView, models, server, busy, failure, running, botName, selected, onLoad, onStop, onRefresh }: LocalModelsPageProps) {
+  const [config, setConfig] = useState<VllmSettings | null>(null), [saved, setSaved] = useState("");
+  const [error, setError] = useState(""), [notice, setNotice] = useState(""), [saving, setSaving] = useState(false), [logs, setLogs] = useState("");
+  const initialized = useRef(false);
+  const [entry, setEntry] = useState<Omit<VllmModel, "id">>({ name: "", source: "", toolParser: "", reasoningParser: "", textOnly: true });
+  const current = view ?? "installed", changing = Boolean(busy || server?.loading), dirty = Boolean(config && JSON.stringify(config) !== saved);
+  const loading = Boolean(server?.loading || (busy && busy !== "stop"));
+  const locked = Boolean(running || changing || server?.ours || saving);
+  useEffect(() => {
+    const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const response = await fetch("/api/local-models/vllm", { cache: "no-store", signal: controller.signal }); const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not read vLLM settings.");
+        if (controller.signal.aborted) return;
+        if (!initialized.current) { initialized.current = true; setConfig(data.settings); setSaved(JSON.stringify(data.settings)); }
+        setLogs(data.log || "");
+      } catch (caught) { if (!controller.signal.aborted) setError((caught as Error).message); }
+      finally { if (!controller.signal.aborted) timer = setTimeout(refresh, server?.loading ? 2500 : 10000); }
+    };
+    void refresh(); return () => { controller.abort(); clearTimeout(timer); };
+  }, [server?.loading]);
+  const save = async (value: VllmSettings) => {
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const response = await fetch("/api/local-models/vllm", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(value) });
+      const data = await response.json(); if (!response.ok) throw new Error(data.error || "Could not save settings.");
+      setConfig(data.settings); setSaved(JSON.stringify(data.settings)); setNotice("Saved. These settings apply to the next Load."); onRefresh(); return true;
+    } catch (caught) { setError((caught as Error).message); return false; } finally { setSaving(false); }
+  };
+  const change = <K extends keyof VllmSettings>(key: K, value: VllmSettings[K]) => { if (config) setConfig({ ...config, [key]: value }); setNotice(""); };
+  const add = async () => {
+    if (!config) return;
+    if (await save({ ...config, models: [...config.models, { ...entry, id: crypto.randomUUID() }] })) {
+      setEntry({ name: "", source: "", toolParser: "", reasoningParser: "", textOnly: true }); onView("installed");
+    }
+  };
+  const status = server?.loading ? `Loading ${server.loading}…` : server?.running ? `Serving ${server.model}` : "No model running";
+  return <div className={`sp-lm ${styles.root}`}>
+    <div className="sp-lm-nav"><div className="sp-lm-tabs" role="tablist" aria-label="Local models views">{tabs.map(([id, title], index) =>
+      <button key={id} role="tab" aria-selected={current === id} aria-controls={`vllm-${id}`} id={`vllm-tab-${id}`} tabIndex={current === id ? 0 : -1}
+        onClick={() => onView(id)} onKeyDown={event => {
+          const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+          if (offset) { event.preventDefault(); const next = tabs[(index + offset + tabs.length) % tabs.length][0]; onView(next); document.getElementById(`vllm-tab-${next}`)?.focus(); }
+        }}>{title}</button>)}</div><span className={styles.badge}>Linux · vLLM</span></div>
+    <div className={styles.card} aria-label="vLLM server status">
+      <div className={styles.row}><strong role="status">{status}</strong>
+        {(server?.ours || loading) && <button onClick={onStop} disabled={running || busy === "stop"}>{loading ? "Cancel loading" : "Stop"}</button>}
+      </div>
+      <p>{server?.baseUrl}{server?.contextTokens ? ` · ${server.contextTokens.toLocaleString()} tokens` : ""}{server?.slots ? ` · ${server.slots} concurrent sequence${server.slots === 1 ? "" : "s"}` : ""}</p>
+      {server?.running && <p>{selected ? `Selected for ${botName}.` : `Choose this connection in the model menu to use it for ${botName}.`}</p>}
+      {server?.occupied && !server.ours && <p role="note">This server was started outside Relay. You can use it in chat; stop it in its original launcher before using Load here.</p>}
+      {server?.loading && <p>Model initialization can take several minutes. You can cancel loading at any time.</p>}
+      {running && <p>Finish or stop the running agent task before changing its model.</p>}
+      {(failure || error) && <p className="sp-modal-warn" role="alert">{error || failure}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {logs && <details><summary>Server log</summary><pre className={styles.log}>{logs}</pre></details>}
+    </div>
+    <section role="tabpanel" id="vllm-installed" aria-labelledby="vllm-tab-installed" hidden={current !== "installed"}>
+      <div className={styles.row}><h3>Models</h3><button onClick={onRefresh} disabled={changing}>Refresh</button></div>
+      {!config && <p>Reading vLLM settings…</p>}
+      {config && !config.models.length && <p>Add a local checkpoint or a public Hugging Face model to get started.</p>}
+      {config?.models.map(model => <div className={styles.card} key={model.id}>
+        <div className={styles.row}><strong>{model.name}</strong><div className={styles.actions}>
+          <button disabled={changing || running || dirty || !config.python || Boolean(server?.occupied && !server.ours)} onClick={() => {
+            const found = models.find(m => m.file === model.id); if (found) onLoad(found); else { setError("Refresh models before loading."); onRefresh(); }
+          }}>{server?.ours && server.model === model.name ? "Reload" : model.source.startsWith("/") ? "Load" : "Download / Load"}</button>
+          <button disabled={locked || dirty} onClick={() => void save({ ...config, models: config.models.filter(m => m.id !== model.id) })}>Remove entry</button>
+        </div></div>
+        <p className={styles.path}>{model.source}</p>
+        <p>{model.toolParser ? `Tools: ${model.toolParser}` : "No tool parser configured"}{model.reasoningParser ? ` · Reasoning: ${model.reasoningParser}` : ""}{model.textOnly ? " · Text only" : ""}</p>
+      </div>)}
+      <p>Remove entry keeps downloaded files. Public Hugging Face models download into the cache on their first Load.</p>
+      {!config?.python && <p>Choose the installed vLLM Python environment in Advanced before loading.</p>}
+      {dirty && <p>Save your Advanced changes before loading a model.</p>}
+    </section>
+    <section role="tabpanel" id="vllm-get" aria-labelledby="vllm-tab-get" hidden={current !== "get"}>
+      <h3>Add a vLLM model</h3><p>Use a complete checkpoint folder containing config.json and model weights, or a public Hugging Face repository. The installed vLLM version must support its architecture and quantization.</p>
+      <fieldset disabled={locked || !config} className={styles.fields}>
+        <label>Model name<input value={entry.name} onChange={e => setEntry({ ...entry, name: e.target.value })} placeholder="Qwen3.8-27B-NVFP4" /></label>
+        <label>Checkpoint folder or Hugging Face repository<input value={entry.source} onChange={e => setEntry({ ...entry, source: e.target.value })} placeholder="/home/user/models/model or owner/repository" /></label>
+        <label>Tool parser<input value={entry.toolParser} onChange={e => setEntry({ ...entry, toolParser: e.target.value })} placeholder="For example qwen3_coder" /></label>
+        <label>Reasoning parser<input value={entry.reasoningParser} onChange={e => setEntry({ ...entry, reasoningParser: e.target.value })} placeholder="For example qwen3" /></label>
+        <label className={styles.check}><input type="checkbox" checked={entry.textOnly} onChange={e => setEntry({ ...entry, textOnly: e.target.checked })} />Text only (do not allocate image/video memory)</label>
+        <p>Use the parsers documented for this model by vLLM. Leave a parser empty only if the model does not need that feature. Remote model code is not enabled.</p>
+        <button disabled={!entry.name || !entry.source || dirty} onClick={() => void add()}>Save model</button>
+      </fieldset>
+    </section>
+    <section role="tabpanel" id="vllm-advanced" aria-labelledby="vllm-tab-advanced" hidden={current !== "advanced"}>
+      <h3>vLLM runtime and memory</h3><p>Settings are saved on this device and apply on the next Load. Stop the managed model before editing them.</p>
+      {config && <fieldset disabled={locked} className={styles.fields}>
+        <label>Python executable<input value={config.python} onChange={e => change("python", e.target.value)} placeholder="/home/user/vllm-env/bin/python" /></label>
+        <p>Use an existing Python environment with vLLM installed for this GPU. Relay starts and stops it; it does not replace your CUDA or Python installation.</p>
+        <label>CUDA directory (optional)<input value={config.cudaHome} onChange={e => change("cudaHome", e.target.value)} /></label>
+        <label>Model cache directory<input value={config.cacheDirectory} onChange={e => change("cacheDirectory", e.target.value)} /></label>
+        <div className={styles.grid}>
+          <label>Port<input type="number" min={1024} max={65535} value={config.port} onChange={e => change("port", Number(e.target.value))} /></label>
+          <label>Context window<input type="number" min={8192} max={1000000} step={1024} value={config.contextTokens} onChange={e => change("contextTokens", Number(e.target.value))} /></label>
+          <label>GPU memory fraction<input type="number" min={.1} max={.95} step={.05} value={config.gpuMemoryUtilization} onChange={e => change("gpuMemoryUtilization", Number(e.target.value))} /></label>
+          <label>Concurrent sequences<input type="number" min={1} max={16} value={config.maxSequences} onChange={e => change("maxSequences", Number(e.target.value))} /></label>
+          <label>Batch tokens<input type="number" min={256} max={65536} step={256} value={config.batchTokens} onChange={e => change("batchTokens", Number(e.target.value))} /></label>
+        </div>
+        <p>A larger context and more concurrent sequences need more memory. On unified-memory devices, leave room for the desktop and other applications. These settings do not guarantee that a model will fit.</p>
+        <label className={styles.check}><input type="checkbox" checked={config.disableAutotune} onChange={e => change("disableAutotune", e.target.checked)} />Disable FlashInfer autotuning for faster startup</label>
+        <label className={styles.check}><input type="checkbox" checked={config.autoRestore} onChange={e => change("autoRestore", e.target.checked)} />Load the last model when Relay starts</label>
+        <button disabled={!dirty} onClick={() => void save(config)}>{saving ? "Saving…" : "Save vLLM settings"}</button>
+      </fieldset>}
+    </section>
+  </div>;
+}

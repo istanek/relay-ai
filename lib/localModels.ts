@@ -15,15 +15,18 @@ import { modelImageSupport, modelPathInside, preparedProjector, type ImageSuppor
 import { hiddenExternalModels, isExternalModel, modelPathKey } from "./localModelVisibility";
 import { forgetBuild, rememberBuild } from "./reasoning";
 import { log } from "./log";
+import { usesVllm } from "./vllmSettings";
+import { vllmChanging, vllmServerState, stopVllm, restoreVllm } from "./vllmRuntime";
 export { llamaBaseUrl, llamaPort } from "./localModelConnection";
 
 const changes = globalThis as typeof globalThis & { sparkLocalModelChanging?: boolean };
 export function localModelChanging(baseUrl: string) {
+  if (usesVllm() && vllmChanging(baseUrl)) return true;
   const url = new URL(baseUrl);
   return Boolean((changes.sparkLocalModelChanging || state().stopping) && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && Number(url.port) === llamaPort());
 }
 export async function changeLocalModel<T>(operation: () => Promise<T> | T): Promise<T> {
-  if (changes.sparkLocalModelChanging || state().stopping) throw new Error("A local model change is already in progress.");
+  if (changes.sparkLocalModelChanging || state().stopping || vllmChanging()) throw new Error("A local model change is already in progress.");
   if (db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get()) throw new Error("Wait for background agents to finish before changing a local model.");
   changes.sparkLocalModelChanging = true;
   try { return await operation(); } finally { changes.sparkLocalModelChanging = false; }
@@ -60,6 +63,7 @@ export type LocalModel = {
 };
 
 export type LocalServerState = {
+  runtime?: "llama" | "vllm";
   running: boolean;
   occupied: boolean;
   /** True when this app started it, which is the only case it may stop it. */
@@ -256,6 +260,7 @@ async function portAnswers(signal?: AbortSignal): Promise<{ up: boolean; model: 
 }
 
 export async function localServerState(): Promise<LocalServerState> {
+  if (usesVllm()) return vllmServerState();
   const current = state();
   const ours = isAlive(current.pid);
   if (!ours) {
@@ -413,6 +418,7 @@ function baseArgs(model: LocalModel, ctx: number, flags: string[], projector?: s
 }
 
 export function stopLocalServer({ preserveSelection = false }: { preserveSelection?: boolean } = {}): Promise<{ stopped: boolean; reason?: string }> {
+  if (usesVllm()) return stopVllm({ preserveSelection });
   const current = state();
   if (!preserveSelection) {
     setSetting("models.lastLoadedFile", ""); setSetting("models.lastError", "");
@@ -602,6 +608,7 @@ export function saveLocalModelAutoRestore(value: unknown): boolean {
 
 /** Restore once on startup when enabled; no downloads, foreign-process takeover or retry loop. */
 export function restoreLocalModel(): Promise<void> {
+  if (usesVllm()) return restoreVllm();
   const current = state();
   if (current.restoreStarted) return current.restorePromise || Promise.resolve();
   current.restoreStarted = true;
