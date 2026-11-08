@@ -31,6 +31,14 @@ the previous tag is retained locally at `refs/archive/v2.5.0-before-20261108`.
 GitLab's previous `sparkai/2.5.0` package namespace remains intact; refreshed
 assets use `relay-ai/2.5.0`.
 
+Final metadata verification caught GitLab's release record retaining the old
+commit despite the moved tag. The [release update API](https://docs.gitlab.com/api/releases/#update-a-release)
+does not expose that stored commit, so the record and its evidence were backed
+up, then the release record was recreated with the same notes, release date
+and all 13 asset links. The tag and package files stayed intact. The resulting
+release commit and repository tag both verify as `156e082`; proof records
+`releaseRecordRebound: true`. Backup: `.release/refresh-gitlab-before-rebind-20261108.json`.
+
 Validation passed: 3,340 regressions (seven skipped), types/checkJs, actual
 295.265-second GLM/Electron contextual team/Stop/typed-resume workflow and the
 user's unchanged StavSpis project/checklist interaction. Final packaged Windows
