@@ -1,5 +1,43 @@
 # Technical handoff: Relay AI
 
+## New Linux library/window and direct-owner preview — 8 November evening
+
+Branch `fix/linux-model-library-window-controls`, runtime commit `bf1a463`.
+These new fixes are **not in the published 2.5.0 packages described below**.
+The Linux user launcher now points to the newer final native AppImage under
+`/home/istanek/relay-library-window-build-20261108/dist-final/`, build
+`6t0hWvOU6wwtSBQQ8qsRY`. The original profile/workspace/icon are retained.
+The real 27B model restored on 8000, returned an actual answer, and remains
+running with the app. Do not launch the old external vLLM server beside it.
+
+Linux now has HF search/review/download/cancel/verified installation and Load
+for vLLM Safetensors, plus close/fullscreen/minimize controls. The final native
+ARM64 Hyprland package passed an actual public Qwen3-0.6B download, independent
+weight-hash verification, managed vLLM inference, window operations and close.
+No mocks, 154.567 seconds, zero renderer errors. See
+[Linux validation](LINUX-LIBRARY-WINDOWS-2026-11-08.md).
+
+The user's new `run1.json` (`mw8956slc50iyw`) exposes a direct-Mia context gap:
+current source could be omitted more aggressively than for delegated coding
+workers, triggering repeated restoration/inspection. Direct owners now receive
+the same bounded source retention; physical context/output recovery and loop
+guards remain intact. A regression reproduces the old failure; 92 relevant
+tests and the production build pass. Actual local Qwen run `mw8ap51cuwi6v6`
+completed four seeded repairs in 326.726s, 25 requests, 17 compactions, with
+267/267 public tests and seven unchanged protected inputs. The broader audit
+is **51/53**, retaining two pre-existing out-of-scope fixture defects; the
+whole-project driver's exit 1 is retained, not presented as a full pass.
+See [direct-owner evidence and limits](DIRECT-OWNER-CONTEXT-2026-11-08.md).
+
+Windows clean preview: `.release/relay-owner-context-20261108`, build
+`pUEu5sMBcCZUMDctehh5Y`; local launcher:
+`.release/Spustit-Relay-Oprava-20261108.cmd`. Actual visible-window startup
+passed in an isolated profile. Close the regular installed app before using
+the preview on the normal profile. The installed Windows binary, user's
+Supabase project and failed chat were not replaced or marked completed. This
+was a fresh targeted task, not recovery proof for its five unfinished steps.
+No new installer publication or native Windows ARM64 test is claimed here.
+
 ## Final 2.5.0 replacement packages — 8 November 2026
 
 This checkpoint supersedes the unpublished/preview status in the historical
