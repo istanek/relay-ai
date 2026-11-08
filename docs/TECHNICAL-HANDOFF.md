@@ -1,5 +1,25 @@
 # Technical handoff: Relay AI
 
+## Contextual coding and continuation — 8 November 2026
+
+The reported `mw7ztgw45b9o8v` browser failure and earlier planning-to-coding
+transition are repaired. Browser discovery now includes JavaScript custom
+pointer controls; an existing unassigned coordinator can add its coding team
+without replacing the chat; standalone typed continuation retains the task and
+contract. See [repair validation](REPAIR-VALIDATION-2026-11-08.md).
+
+3,340 regressions passed, 0 failed, 7 skipped; types/checkJs passed and changed
+lint has no errors (ten existing page hook warnings). A real GLM/Electron trial
+passed planning, contextual Mia assignment, UI Stop, typed continuation, actual
+implementation and independent Chrome checks. It also opened the actual user's
+unchanged StavSpis project/checklist in an isolated copy. Duration 295.265s,
+zero renderer errors, no model/API mocks; this is not an endurance result.
+
+The user authorizes replacing 2.5.0 Windows x64/ARM64 downloads and adding Linux
+ARM64, synchronizing both remotes. Native Windows ARM64 execution remains their
+manual follow-up. Clean package/release validation is still pending at this
+checkpoint; do not equate the preview trial with published installer validation.
+
 ## Managed Linux vLLM — 8 November 2026
 
 Local models now switches to vLLM on Linux, with actual Load/Reload/Stop/Cancel,

@@ -46,6 +46,26 @@ task stops, close/reopen Relay, then explicitly ask it to continue. Existing
 files and requirements should survive; the agent should inspect and finish the
 remaining work. No automatic restart should happen while the task is stopped.
 
+## Planning, team selection and typed continuation
+
+First discuss a small website with Spark and explicitly ask it to wait before
+implementing. In the same chat, ask it to choose a team and build the prototype.
+Confirm the proposed coding team. The existing chat and requirements should
+remain, and the implementation worker should appear. Stop during implementation,
+then type `ok, muzes pokracovat`. The original task and acceptance checks should
+remain and the coding worker should finish the remaining work.
+
+For the StavSpis prototype, ask the browser to create a project and open its
+detail by clicking its title. Its checklist controls should be discoverable.
+
+## Linux ARM64
+
+Use the AppImage or extracted tar.gz on the supported test platform described
+in [Linux preview](LINUX-PREVIEW.md). Local models should show **Linux · vLLM**.
+Register a compatible checkpoint and runtime, then check Load, a real local
+chat, Stop, settings persistence and optional model restoration after restart.
+Do not run a separate server on the same port while testing managed loading.
+
 ## Reporting a failure
 
 Send the prompt, approximate duration, OS/architecture, About version, bot

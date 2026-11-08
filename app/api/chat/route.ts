@@ -13,7 +13,7 @@ import { discardPendingUploads, isUploadId, ORIGINAL_NOT_KEPT, saveUploads, type
 import { harnessSettings } from "@/lib/harnessSettings";
 import { log } from "@/lib/log";
 import { codingTask, pinCodingConfig, prepareCodingConfig } from "@/lib/codingOrchestrationState";
-import { assertCodingConversation } from "@/lib/codingRouting";
+import { assertCodingConversation, automaticCodingConfig, bindCodingRoute } from "@/lib/codingRouting";
 import { codingRoute } from "@/lib/codingRouteContext";
 import { bindRoutingUsageToRun } from "@/lib/jevRoutingUsage";
 import { isPortableFixer, portableBot } from "@/lib/portableFixer";
@@ -22,6 +22,7 @@ import { taskTransaction } from "@/lib/taskSchema";
 import { normalizeImageAttachments } from "@/lib/attachmentNormalization";
 import { assertQueuedContinuation } from "@/lib/queuedContinuations";
 import { codingFollowUpAction } from "@/lib/codingRequest";
+import { isTaskContinuationRequest } from "@/lib/taskContinuationRequest";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,6 +53,12 @@ export async function POST(request: Request) {
   if (body.queueSourceRunId !== undefined && (!queueSourceRunId || body.resume !== true)) return Response.json({ error: "A queued continuation must identify its source run and continue its task." }, { status: 400 });
   const rawAttachments = body?.message?.attachments ?? [];
   if (!Array.isArray(rawAttachments) || rawAttachments.length > 20) return Response.json({ error: "At most 20 attachments are allowed." }, { status: 400 });
+  const resume = body.resume === true || (!rawAttachments.length && isTaskContinuationRequest(content) && listRuns(conversationId).length > 0);
+  const selectedWorker = body.codingWorkerBotId;
+  if (selectedWorker !== undefined && (typeof selectedWorker !== "string" || !selectedWorker || selectedWorker.length > 100
+    || body.codingTask !== true || body.codingMode !== "automatic" || resume || body.keepCurrentBot === true)) {
+    return Response.json({ error: "Choose a coding worker only when starting an approved coding task." }, { status: 400 });
+  }
   let attachments: Attachment[] = rawAttachments.filter(entry => entry && typeof entry === "object").map(entry => ({
     id: String(entry.id ?? ""), name: String(entry.name ?? "file"), mime: String(entry.mime ?? ""),
     kind: entry.kind === "image" ? "image" : "document", text: String(entry.text ?? ""), data: String(entry.data ?? ""), note: "",
@@ -64,7 +71,8 @@ export async function POST(request: Request) {
   let intentId: string, intentHash: string, queuedIds: string[];
   try {
     intentId = commandId(body.commandId); queuedIds = queuedCommandIds(body.queuedMessageIds);
-    intentHash = commandDigest({ conversationId, content, attachments, queuedIds, ...(queueSourceRunId ? { queueSourceRunId } : {}), resume: body.resume === true,
+    intentHash = commandDigest({ conversationId, content, attachments, queuedIds, ...(queueSourceRunId ? { queueSourceRunId } : {}), resume,
+      ...(selectedWorker ? { codingWorkerBotId: selectedWorker } : {}),
       model: body.model ?? null, endpoint: body.endpoint ?? null, keepCurrentBot: body.keepCurrentBot === true, codingTask: body.codingTask === true, codingMode: body.codingMode ?? null });
     const saved = existingCommand(intentId, conversationId, "chat", intentHash);
     if (saved) return Response.json({ ...commandProjection(saved), duplicate: true });
@@ -84,14 +92,16 @@ export async function POST(request: Request) {
   let entry!: ReturnType<typeof beginRun>;
   const reservation: { entry?: ReturnType<typeof beginRun> } = {};
   try {
-    const previous = body.resume === true ? listRuns(conversationId).at(-1) : undefined;
+    const previous = resume ? listRuns(conversationId).at(-1) : undefined;
     const continuingCoding = previous ? codingTask(previous.id) : null;
-    if (body.resume === true && body.codingTask === true && !continuingCoding) throw new Error("Start a new task to enable coding orchestration; Continue preserves the original mode.");
+    if (resume && body.codingTask === true && !continuingCoding) throw new Error("Start a new task to enable coding orchestration; Continue preserves the original mode.");
     const savedRoute = body.keepCurrentBot !== true ? codingRoute(conversationId) : undefined;
     const firstRequest = !db().prepare("SELECT 1 FROM messages WHERE conversation_id=? AND role='user' LIMIT 1").get(conversationId);
     const selectedCoding = body.codingTask === true || (body.codingTask === undefined && savedRoute && (firstRequest || codingFollowUpAction(content)));
-    const coding = body.resume === true ? continuingCoding : selectedCoding ? assertCodingConversation(conversationId, body.codingMode) : null;
-    const approvedOwner = body.resume === true ? resumeTaskOwner(conversationId)
+    const addedTeam = selectedWorker ? automaticCodingConfig({ botId: conversation.bot_id, conversationId }, selectedWorker) : null;
+    if (addedTeam && (addedTeam.orchestratorBotId !== conversation.bot_id || savedRoute)) throw new Error("Only the existing coordinator can add a coding team to its own unassigned chat.");
+    const coding = resume ? continuingCoding : addedTeam ?? (selectedCoding ? assertCodingConversation(conversationId, body.codingMode) : null);
+    const approvedOwner = resume ? resumeTaskOwner(conversationId)
       : coding?.orchestratorBotId || (savedRoute ? assertCodingConversation(conversationId).orchestratorBotId : undefined);
     if (approvedOwner) assertGoogleConversationAccess(conversationId, approvedOwner);
     else assertBotRoutingConversation(conversationId);
@@ -109,19 +119,20 @@ export async function POST(request: Request) {
     entry = taskTransaction(db(), () => {
       if (existingCommand(intentId, conversationId, "chat", intentHash)) throw new CommandConflict("This command was already accepted.");
       if (queueSourceRunId) assertQueuedContinuation(conversationId, queueSourceRunId, queuedIds, content);
-      const accepted = beginRun(conversationId, workspace, endpoint.id, model, undefined, { resume: body.resume === true, botId: bot.id });
+      if (addedTeam) bindCodingRoute(conversationId, { botId: conversation.bot_id, conversationId }, true, selectedWorker);
+      const accepted = beginRun(conversationId, workspace, endpoint.id, model, undefined, { resume, botId: bot.id });
       reservation.entry = accepted;
       if (pinned) pinCodingConfig(accepted.run.id, pinned);
       if (body.keepCurrentBot === true && !coding) keepRunWithCurrentBot(accepted.run);
       priorCount = listMessages(conversationId).length;
-      if (body.resume !== true) { saveContract(conversationId, null); savePlan(conversationId, []); }
+      if (!resume) { saveContract(conversationId, null); savePlan(conversationId, []); }
       saveVerification(conversationId, null);
       const message = addMessage(conversationId, "user", content, { runId: accepted.run.id });
       for (const file of attachments) attachmentRows.push({ file, id: addAttachment(message.id, { ...file,
         save_error: saving ? file.upload ? "Original file copy is pending." : ORIGINAL_NOT_KEPT : "" }) });
       recordChatCommand(intentId, conversationId, intentHash, accepted.run.id, message.id);
       consumeRetainedCommands(conversationId, queuedIds, accepted.run.id, message.id);
-      if (body.resume !== true) bindRoutingUsageToRun(body.jevUsageBatch, accepted.run.id, conversationId, content);
+      if (!resume) bindRoutingUsageToRun(body.jevUsageBatch, accepted.run.id, conversationId, content);
       return accepted;
     });
   } catch (error) {
@@ -172,7 +183,7 @@ export async function POST(request: Request) {
       // First, so the chips of the new turn show where the files are (or why they are not) while the agent works.
       if (savedFiles.length) emit({ type: "attachment_files", files: savedFiles });
       try {
-        await executeRun(entry, emit, { resume: body.resume === true, beforeFinish: async () => {
+        await executeRun(entry, emit, { resume, beforeFinish: async () => {
           if (priorCount === 0 && getConversation(conversationId)?.title === "New chat") {
             try {
               const answer = listMessages(conversationId).filter(row => row.role === "assistant").map(row => row.content).join("\n");

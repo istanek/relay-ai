@@ -38,7 +38,7 @@ export function pageAgent(command, args) {
     const explicit = clean(el.getAttribute("role"), 40).split(" ")[0];
     if (explicit) return explicit;
     const tag = tagOf(el), type = el.type;
-    if (tag === "a" || tag === "area") return el.hasAttribute("href") ? "link" : "generic";
+    if (tag === "a" || tag === "area") return el.hasAttribute("href") ? "link" : "clickable";
     if (tag === "button" || tag === "summary") return "button";
     if (tag === "select") return el.multiple || el.size > 1 ? "listbox" : "combobox";
     if (tag === "textarea") return "textbox";
@@ -116,6 +116,17 @@ export function pageAgent(command, args) {
   };
   const styles = new WeakMap();
   const styleOf = el => { let style = styles.get(el); if (!style) { style = getComputedStyle(el); styles.set(el, style); } return style; };
+  // JavaScript property/listener handlers are invisible to attribute selectors
+  // (and may live in the page world). Include visual pointer controls without
+  // evaluating page code. Only the pointer boundary is a candidate, not every
+  // nested label/icon inheriting its cursor. These are hints, never permission
+  // to bypass the normal visibility, hit-test or external-action policy.
+  const pointerControl = el => {
+    if (["html", "body", "script", "style", "link", "meta", "title"].includes(tagOf(el))) return false;
+    if (styleOf(el).cursor !== "pointer") return false;
+    const parent = flatParent(el);
+    return (!parent || styleOf(parent).cursor !== "pointer") && !enclosing(el, STRONG);
+  };
   // A translated fixed drawer cannot be revealed by scrolling the document. A fixed
   // child of a transformed/contained ancestor can, so do not classify that as closed.
   const outsideFixedPanel = el => {
@@ -261,7 +272,7 @@ export function pageAgent(command, args) {
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
         for (let node = walker.nextNode(); node && walked < 50000 && candidates.length < 5000; node = walker.nextNode()) {
           walked++;
-          if (node.matches(STRONG) || (node.hasAttribute("tabindex") && node.tabIndex >= 0)) candidates.push(node);
+          if (node.matches(STRONG) || (node.hasAttribute("tabindex") && node.tabIndex >= 0) || pointerControl(node)) candidates.push(node);
           if (node.shadowRoot) walk(node.shadowRoot);
         }
       };

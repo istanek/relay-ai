@@ -8,6 +8,7 @@ import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns
 import { keepIfEqual } from "@/lib/deepEqual";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
 import { needsRoutingConfirmation, routingDecisionGate, type RoutingDecision } from "@/lib/routingConfirmation";
+import { isTaskContinuationRequest } from "@/lib/taskContinuationRequest";
 import RoutingConfirmation, { type RoutingProposal } from "./RoutingConfirmation";
 import RoutingProgress from "./RoutingProgress";
 import { createRunStopIntents, requestRunStop } from "@/lib/runStop";
@@ -916,9 +917,10 @@ export default function Home() {
   const send = useCallback(async (override?: string, regeneratedText?: string) => {
     const question = (override ?? regeneratedText ?? draft).trim();
     const attachments = override || regeneratedText !== undefined ? [] : pending;
+    const resuming = Boolean(override) || Boolean(activeId && turns.length && !attachments.length && isTaskContinuationRequest(question));
     if (regeneratedText !== undefined) setDraft(regeneratedText);
     const queuedMessageIds = override ? [] : composers[composerKey]?.queuedMessageIds ?? [];
-    let codingPair: CodingPair | null = !override && activeId ? conversationCoding ?? null : null;
+    let codingPair: CodingPair | null = !resuming && activeId ? conversationCoding ?? null : null;
     let targetBot = activeBot;
     let automaticallySelected = false;
     // Local to this exact send, never reused by Continue, a draft edit, or another chat.
@@ -928,7 +930,7 @@ export default function Home() {
     if (activeId) stopIntents.userSend(activeId);
     setCodingRoutingNotice("");
 
-    if (!override && !queuedMessageIds.length && !(activeId && (conversationCoding || turns.length))) {
+    if (!resuming && !queuedMessageIds.length && !(activeId && conversationCoding)) {
       const controller = new AbortController(), navigation = navigationRef.current;
       const routingModel = activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice;
       routingRequest.current = controller; dispatch({ type: "routingStarted" });
@@ -970,7 +972,8 @@ export default function Home() {
         const reviewer = codingPair ? bots.find(bot => bot.id === codingPair!.orchestratorBotId) : undefined;
         const decision = routingDecisionGate(controller.signal);
         routingDecision.current = decision;
-        setRoutingProposal({ current: participant(activeBot), target: participant(targetBot), ...(reviewer ? { reviewer: participant(reviewer) } : {}) });
+        setRoutingProposal({ current: participant(activeBot), target: participant(targetBot), ...(reviewer ? { reviewer: participant(reviewer) } : {}),
+          existingContext: Boolean(activeId && turns.length && reviewer?.id === activeBotId) });
         const answer = await decision.result;
         if (routingDecision.current === decision) { routingDecision.current = null; setRoutingProposal(null); }
         if (navigation !== navigationRef.current || routingRequest.current !== controller) { return; }
@@ -989,7 +992,7 @@ export default function Home() {
 
     const codingOrchestrator = codingPair ? bots.find(bot => bot.id === codingPair!.orchestratorBotId) : undefined;
     const orchestrated = Boolean(codingPair) && (!activeId || !turns.length || automaticallySelected || codingFollowUpAction(question));
-    const resumeMain = override && hostedCoding ? bots.find(bot => bot.id === hostedCoding.orchestratorBotId) : undefined;
+    const resumeMain = resuming && hostedCoding ? bots.find(bot => bot.id === hostedCoding.orchestratorBotId) : undefined;
     const executionBot = codingOrchestrator ?? resumeMain ?? targetBot;
     const selectedModel = executionBot?.endpoint && executionBot.model ? { endpoint: executionBot.endpoint, model: executionBot.model } : choice;
     if (!selectedModel) { setUploadError("Choose a model for the bot before sending this task."); return; }
@@ -999,13 +1002,14 @@ export default function Home() {
     const chatOwner = codingPair ? activeBot : targetBot;
     const switchingBot = chatOwner.id !== activeBotId;
     const sameCodingTeam = conversationCoding?.workerBotId === codingPair?.workerBotId && conversationCoding?.orchestratorBotId === codingPair?.orchestratorBotId;
-    const newCodingChat = orchestrated && !sameCodingTeam;
+    const addingTeam = Boolean(orchestrated && !sameCodingTeam && activeId && turns.length && codingOrchestrator?.id === activeBotId);
+    const newCodingChat = orchestrated && !sameCodingTeam && !addingTeam;
     if (switchingBot || newCodingChat) await screenShare.current?.stop({ reason: "chat_changed" });
     if (!canLeaveEditor()) { return; }
     navigationRef.current += 1;
     stopSpeaking();
     submittedCommand.current = null;
-    dispatch({ type: "runStarted", resume: Boolean(override) });
+    dispatch({ type: "runStarted", resume: resuming });
     streamingRef.current = true;
     const controller = new AbortController();
     abortRef.current = controller;
@@ -1044,7 +1048,7 @@ export default function Home() {
 
     setSubmittedCoding({ conversationId, pair: orchestrated && codingPair
       ? codingPair
-      : override ? hostedCoding ?? null : null });
+      : resuming ? hostedCoding ?? null : null });
     if (!override) {
       setComposers(current => ({ ...current, [composerKey]: consumeSentDraft({ text: draft, attachments, queuedMessageIds }, current[composerKey]) }));
     }
@@ -1102,9 +1106,10 @@ export default function Home() {
     };
 
     let rejectedBeforeRun = false;
-    const command = chatCommand({ conversationId, resume: Boolean(override),
+    const command = chatCommand({ conversationId, resume: resuming,
       ...(jevUsageBatch ? { jevUsageBatch } : {}),
       ...(orchestrated ? { codingTask: true, codingMode: "automatic" } : {}),
+      ...(addingTeam ? { codingWorkerBotId: codingPair!.workerBotId } : {}),
       ...(automaticallySelected && !orchestrated ? { keepCurrentBot: true } : {}),
       message: { content: question, attachments }, endpoint: selectedModel.endpoint, model: selectedModel.model, ...(queuedMessageIds.length ? { queuedMessageIds } : {}) });
     commandInbox.remember(command);

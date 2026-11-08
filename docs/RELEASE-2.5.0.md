@@ -1,5 +1,27 @@
 # Relay AI 2.5.0
 
+## Updated packages — 8 November 2026
+
+The 2.5.0 downloads are being replaced without changing the version number.
+This update adds managed Linux ARM64 vLLM and fixes three related workflow issues:
+
+- Spark can add a coding team after an initial planning discussion, keeping the
+  same chat and requirements instead of implementing the prototype alone.
+- Typing a standalone request to continue preserves the original task, plan,
+  checks and coding team, just like the Continue control.
+- Browser inspection discovers JavaScript-controlled links and custom pointer
+  controls that previously disappeared from the agent's page snapshot.
+
+Linux Local models provides vLLM Load/Reload/Stop/Cancel, checkpoint registration,
+runtime settings and optional restoration after restarting Relay. The Linux
+ARM64 packages were developed and tested on Omarchy/Hyprland on RTX Spark.
+vLLM, its compatible Python/CUDA runtime and model weights are configured
+separately; they are not bundled in the desktop download. Windows and macOS
+continue to use llama.cpp for managed local models.
+
+See the [repair validation](REPAIR-VALIDATION-2026-11-08.md) and
+[Linux setup and limits](LINUX-PREVIEW.md) for measured evidence.
+
 This release focuses on completing longer coding tasks while keeping Spark in
 charge of the result. Implementation workers return their actual changes and
 check results, including unfinished work, so Spark can review and assign the

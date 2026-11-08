@@ -7,7 +7,7 @@ import BotAvatar from "./BotAvatar";
 import styles from "./routingConfirmation.module.css";
 
 type Participant = { bot: BotIdentity; model: string; connection: string };
-export type RoutingProposal = { current: Participant; target: Participant; reviewer?: Participant };
+export type RoutingProposal = { current: Participant; target: Participant; reviewer?: Participant; existingContext?: boolean };
 
 export default function RoutingConfirmation({ proposal, onDecide }: {
   proposal: RoutingProposal; onDecide: (decision: RoutingDecision) => void;
@@ -31,6 +31,7 @@ export default function RoutingConfirmation({ proposal, onDecide }: {
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
       </button></header>
     <p id="routing-confirmation-description">{proposal.reviewer ? `${proposal.target.bot.name} writes the code. ${proposal.reviewer.bot.name} reviews it. The chat stays with ${proposal.current.bot.name}.` : "Jev recommends this teammate for your request."}</p>
+    {proposal.existingContext && <p>The coordinator keeps this conversation and uses its context to brief the coding teammate.</p>}
     <div className={styles.options}>{participant(proposal.current, "Current bot")}{participant(proposal.target, proposal.reviewer ? "Suggested coder" : "Suggested bot")}</div>
     {proposal.reviewer && <div className={styles.reviewer}>{participant(proposal.reviewer, "Code review")}</div>}
     <footer><button type="button" onClick={() => onDecide("stay")}>{proposal.reviewer ? `Continue with ${proposal.current.bot.name} only` : `Stay with ${proposal.current.bot.name}`}</button>

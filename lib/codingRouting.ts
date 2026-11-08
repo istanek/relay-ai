@@ -44,7 +44,7 @@ export function eligibleCodingRoute(input: RoutingInput): CodingOrchestrationCon
 export function bindCodingRoute(targetId: string, input: RoutingInput, automatic = false, selectedWorker?: string) {
   const config = selectedWorker ? automaticCodingConfig(input, selectedWorker) : assertCodingRoute(input, automatic), target = getConversation(targetId);
   if (!target || target.bot_id !== input.botId) throw new Error("Keep this coding chat with its source bot; the worker is a task participant.");
-  if (input.conversationId) {
+  if (input.conversationId && input.conversationId !== targetId) {
     inheritGoogleSources(input.conversationId, targetId, config.workerBotId);
     assertGoogleConversationAccess(targetId, config.orchestratorBotId);
   }

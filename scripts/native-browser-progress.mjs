@@ -40,12 +40,14 @@ try{
   for(let n=0;n<7;n++){
     result=await act(args);assert.equal(result.error,undefined);assert.match(result.page.text,/Quantity: 4/);
     measured=tracker.observe('browser',args,observation(result),'done');assert.equal(measured.fresh,false);proof.clicks.push({count:4,measured});
+    if(measured.warning)tracker.correctionDelivered();
   }
   assert.equal(measured.stop,true);assert.equal(proof.clicks.filter(item=>item.measured.warning).length,1);
   const scrolling=new RunProgress();let atBoundary=false,moves=0;
   for(let n=0;n<20;n++){
     result=await act({action:'scroll',amount:800});assert.equal(result.error,undefined);
     measured=scrolling.observe('browser',{action:'scroll',amount:800},observation(result),'done');
+    if(measured.warning)scrolling.correctionDelivered();
     proof.scrolls.push({position:result.page.scroll,measured});
     if(measured.fresh)moves++;else atBoundary=true;
     if(measured.stop)break;
