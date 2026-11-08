@@ -12,6 +12,7 @@ import { modelHardware } from "./modelHardware";
 import { assessModelFit } from "./modelFit";
 import { ggufMemoryMetadata } from "./modelMemoryMetadata";
 import { localWindowSetting } from "./localModelConnection";
+import { usesVllm, vllmSettings } from "./vllmSettings";
 import { requestedWindow } from "./localWindow";
 import type { HardwareSnapshot, ModelFit, ModelMemoryMetadata } from "./modelFitTypes";
 import { isModelWeightFile } from "./modelFiles";
@@ -94,6 +95,7 @@ export function selectModelFiles(manifest: HubManifest, format: ModelFormat, fil
   if (format === "safetensors") {
     const selected = manifest.files.filter(f => !/\.gguf$/i.test(f.path));
     if (!selected.some(f => /\.safetensors$/i.test(f.path))) throw new Error("This repository has no Safetensors weights.");
+    if (!selected.some(f => f.path === 'config.json')) throw new Error('This repository has no root config.json. Choose a complete checkpoint repository.');
     return selected;
   }
   const selected = manifest.files.find(f => f.path === file && isModelWeightFile(f.path));
@@ -132,7 +134,7 @@ async function downloadAssessment(manifest: HubManifest, format: ModelFormat, fi
   }
   signal?.throwIfAborted();
   // The window a load would start this model with (lib/localModels.ts launchContext); the fit clamps it to the trained context.
-  const context = requestedWindow(localWindowSetting()).tokens;
+  const context = format === 'safetensors' && usesVllm() ? vllmSettings().contextTokens : requestedWindow(localWindowSetting()).tokens;
   const fit = assessModelFit({ hardware: hardware || await modelHardware(modelHome(), refresh), weightBytes: selected.filter(f => /\.(gguf|safetensors)$/i.test(f.path)).reduce((sum, f) => sum + f.bytes, 0), downloadBytes: selected.reduce((sum, f) => sum + f.bytes, 0), metadata,
     contextTokens: context, customRuntime: !!process.env.LLAMA_EXTRA_ARGS?.trim(), cpuOnly: process.env.LLAMA_NGL === "0" });
   const projector = format === "gguf" ? selectImageProjector(manifest.files, file) : undefined;

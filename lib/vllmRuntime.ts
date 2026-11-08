@@ -12,6 +12,7 @@ import { minimumLocalWindow } from "./localWindowMinimum";
 import { usesVllm, vllmSettings, saveVllmSettings, vllmBaseUrl } from "./vllmSettings";
 import type { VllmModel, VllmSettings } from "./vllmTypes";
 import type { LocalServerState } from "./localModels";
+import { vllmLibraryEntry, vllmLibraryModels } from "./vllmLibrary";
 
 type Runtime = { child?: ChildProcess; pid: number | null; generation: number; loading: string | null; error: string | null; logs: string;
   operation?: Promise<LocalServerState>; stopping?: Promise<{ stopped: boolean; reason?: string }>; controller?: AbortController;
@@ -131,9 +132,14 @@ export function stopVllm({ preserveSelection = false }: { preserveSelection?: bo
 export function loadVllm(id: string): Promise<LocalServerState> {
   if (!usesVllm()) throw new Error("Managed vLLM is available on Linux.");
   assertVllmIdle();
-  const current = state(), config = vllmSettings(), model = config.models.find(m => m.id === id);
+  const current = state(), config = vllmSettings();
   if (vllmChanging()) throw new Error("A vLLM model change is already in progress.");
-  if (!model) throw new Error("Select a saved vLLM model.");
+  let model = config.models.find(m => m.id === id || m.source === id);
+  if (!model) {
+    model = vllmLibraryEntry(id);
+    if (config.models.some(m => m.name === model!.name)) model.name += '-' + model.id.slice(-6);
+    config.models.push(model); saveVllmSettings(config);
+  }
   if (!config.python) throw new Error("Set the Python executable for an installed vLLM environment in Advanced.");
   const minimum = minimumLocalWindow();
   if (config.contextTokens < minimum) throw new Error(`This agent's tools need a context window of at least ${minimum} tokens. Increase it in Advanced.`);
@@ -198,7 +204,9 @@ export async function restoreVllm() {
 }
 export function vllmOfflineModels() {
   const current = state();
-  return vllmSettings().models.map(model => ({ file: model.id, name: model.name, bytes: 0, format: "safetensors" as const,
+  const registered = vllmSettings().models;
+  return [...registered.map(model => ({ file: model.id, name: model.name, bytes: 0, format: "safetensors" as const,
     availability: "loadable" as const, architecture: "", trainedContext: 0, loaded: Boolean(current.pid && !current.loading && current.launch?.model.id === model.id),
-    server: "vllm", reason: basename(model.source), source: model.source }));
+    server: "vllm", reason: basename(model.source), source: model.source })),
+    ...vllmLibraryModels().filter(model => !registered.some(entry => entry.source === model.file))];
 }

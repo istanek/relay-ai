@@ -3,14 +3,16 @@ import { useEffect, useRef, useState } from "react";
 import type { LocalModelsPageProps, LocalView } from "./LocalModelsPage";
 import type { VllmModel, VllmSettings } from "@/lib/vllmTypes";
 import styles from "./VllmLocalModels.module.css";
+import ModelLibrary from "./ModelLibrary";
 
-const tabs: [LocalView, string][] = [["installed", "Installed"], ["get", "Add model"], ["advanced", "Advanced"]];
+const tabs: [LocalView, string][] = [["installed", "Installed"], ["get", "Get models"], ["advanced", "Advanced"]];
 export default function VllmLocalModels({ view, onView, models, server, busy, failure, running, botName, selected, onLoad, onStop, onRefresh }: LocalModelsPageProps) {
   const [config, setConfig] = useState<VllmSettings | null>(null), [saved, setSaved] = useState("");
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [saving, setSaving] = useState(false), [logs, setLogs] = useState("");
   const initialized = useRef(false);
   const [entry, setEntry] = useState<Omit<VllmModel, "id">>({ name: "", source: "", toolParser: "", reasoningParser: "", textOnly: true });
   const current = view ?? "installed", changing = Boolean(busy || server?.loading), dirty = Boolean(config && JSON.stringify(config) !== saved);
+  const dirtyRef = useRef(dirty); dirtyRef.current = dirty;
   const loading = Boolean(server?.loading || (busy && busy !== "stop"));
   const locked = Boolean(running || changing || server?.ours || saving);
   useEffect(() => {
@@ -20,7 +22,7 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
         const response = await fetch("/api/local-models/vllm", { cache: "no-store", signal: controller.signal }); const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Could not read vLLM settings.");
         if (controller.signal.aborted) return;
-        if (!initialized.current) { initialized.current = true; setConfig(data.settings); setSaved(JSON.stringify(data.settings)); }
+        if (!initialized.current || !dirtyRef.current) { initialized.current = true; setConfig(data.settings); setSaved(JSON.stringify(data.settings)); }
         setLogs(data.log || "");
       } catch (caught) { if (!controller.signal.aborted) setError((caught as Error).message); }
       finally { if (!controller.signal.aborted) timer = setTimeout(refresh, server?.loading ? 2500 : 10000); }
@@ -77,11 +79,17 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
         <p className={styles.path}>{model.source}</p>
         <p>{model.toolParser ? `Tools: ${model.toolParser}` : "No tool parser configured"}{model.reasoningParser ? ` · Reasoning: ${model.reasoningParser}` : ""}{model.textOnly ? " · Text only" : ""}</p>
       </div>)}
+      {models.filter(model => !config?.models.some(entry => entry.id === model.file)).map(model => <div className={styles.card} key={model.file}>
+        <div className={styles.row}><strong>{model.name}</strong><button disabled={changing || running || dirty || !config?.python || Boolean(server?.occupied && !server.ours)} onClick={() => onLoad(model)}>Load</button></div>
+        <p>{(model.bytes / 1024 ** 3).toFixed(2)} GiB · Downloaded · Safetensors</p><p className={styles.path}>{model.file}</p>
+        <button disabled={locked || dirty} onClick={() => { setEntry({ name: model.repo || model.name, source: model.file, toolParser: '', reasoningParser: '', textOnly: true }); onView('get'); requestAnimationFrame(() => document.getElementById('vllm-manual')?.setAttribute('open', '')); }}>Configure parsers</button>
+      </div>)}
       <p>Remove entry keeps downloaded files. Public Hugging Face models download into the cache on their first Load.</p>
       {!config?.python && <p>Choose the installed vLLM Python environment in Advanced before loading.</p>}
       {dirty && <p>Save your Advanced changes before loading a model.</p>}
     </section>
     <section role="tabpanel" id="vllm-get" aria-labelledby="vllm-tab-get" hidden={current !== "get"}>
+      <details id="vllm-manual"><summary>Add a checkpoint manually or configure parsers</summary>
       <h3>Add a vLLM model</h3><p>Use a complete checkpoint folder containing config.json and model weights, or a public Hugging Face repository. The installed vLLM version must support its architecture and quantization.</p>
       <fieldset disabled={locked || !config} className={styles.fields}>
         <label>Model name<input value={entry.name} onChange={e => setEntry({ ...entry, name: e.target.value })} placeholder="Qwen3.8-27B-NVFP4" /></label>
@@ -92,6 +100,7 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
         <p>Use the parsers documented for this model by vLLM. Leave a parser empty only if the model does not need that feature. Remote model code is not enabled.</p>
         <button disabled={!entry.name || !entry.source || dirty} onClick={() => void add()}>Save model</button>
       </fieldset>
+      </details>
     </section>
     <section role="tabpanel" id="vllm-advanced" aria-labelledby="vllm-tab-advanced" hidden={current !== "advanced"}>
       <h3>vLLM runtime and memory</h3><p>Settings are saved on this device and apply on the next Load. Stop the managed model before editing them.</p>
@@ -113,5 +122,6 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
         <button disabled={!dirty} onClick={() => void save(config)}>{saving ? "Saving…" : "Save vLLM settings"}</button>
       </fieldset>}
     </section>
+    <ModelLibrary managedVllm view={current} onView={onView} installed={models} onDownloaded={onRefresh} windowTokens={config?.contextTokens} />
   </div>;
 }

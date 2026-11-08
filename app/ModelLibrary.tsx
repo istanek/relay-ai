@@ -84,7 +84,7 @@ function EngineBuild({ busy, phase, onUpdate }: { busy: boolean; phase?: string;
       : " · newest build unknown offline"}</p>;
 }
 
-export default function ModelLibrary({ onDownloaded, disabled = false, view = "get", onView, installed = [], onLoad, loadBlocked = "", onSummary, windowTokens = null }: {
+export default function ModelLibrary({ onDownloaded, disabled = false, view = "get", onView, installed = [], onLoad, loadBlocked = "", onSummary, windowTokens = null, managedVllm = false }: {
   onDownloaded: () => void; disabled?: boolean;
   /** The Local models view shown; standalone the library shows Get models. "panel" moves focus into a view the clicked control leaves. */
   view?: View; onView?: (view: View, focus?: "panel") => void;
@@ -93,9 +93,10 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
   loadBlocked?: string; onSummary?: (summary: LibrarySummary) => void;
   /** The window a load would ask for: checks made at another window are made again when it changes. */
   windowTokens?: number | null;
+  managedVllm?: boolean;
 }) {
   const [settings, setSettings] = useState<Settings | null>(null), [jobs, setJobs] = useState<DownloadJob[]>([]), [external, setExternal] = useState<{ file: string; name: string; bytes: number; hidden?: boolean }[]>([]);
-  const [query, setQuery] = useState(""), [runtime, setRuntime] = useState("llama"), [results, setResults] = useState<HubModel[]>([]), [file, setFile] = useState("");
+  const [query, setQuery] = useState(""), [runtime, setRuntime] = useState(managedVllm ? "vllm" : "llama"), [results, setResults] = useState<HubModel[]>([]), [file, setFile] = useState("");
   const [review, setReview] = useState<Review | null>(null), [filesOnly, setFilesOnly] = useState(false), [allHistory, setAllHistory] = useState(false);
   const [fit, setFit] = useState<{ key: string; assessment: ModelFit } | null>(null), [riskAccepted, setRiskAccepted] = useState("");
   const [fitError, setFitError] = useState<{ key: string; message: string } | null>(null);
@@ -224,7 +225,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
   };
   const download = async () => {
     if (!manifest) return;
-    const data = await post({ action: "download", repo: manifest.repo, revision: manifest.revision, format: selected.format as ModelFormat, file, runtime, autoSetup: !filesOnly, acknowledgeRisk: riskAccepted === fitKey }, "review");
+    const data = await post({ action: "download", repo: manifest.repo, revision: manifest.revision, format: selected.format as ModelFormat, file, runtime, autoSetup: !managedVllm && !filesOnly, acknowledgeRisk: riskAccepted === fitKey }, "review");
     if (data?.job) closeReview(true);
   };
   const activeJobs = jobs.filter(job => job.status === "downloading"), history = jobs.filter(job => job.status !== "downloading");
@@ -249,9 +250,9 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
   const errorAt = (place: Place) => error && (error.at === place || (error.at === "all" && place !== "review")) && <p className="sp-modal-warn" role="alert">{error.text}</p>;
   const reason = !manifest ? "" : gguf && !file ? "Choose a GGUF file." : !assessment ? (fitError?.key === fitKey && fitError.message ? "Compatibility check failed. See the details above and refresh the check." : "Checking memory and disk space…") : assessment.diskEnough === false ? "Not enough disk space for this download."
     : assessment.status === "not-recommended" && riskAccepted !== fitKey ? "Confirm the memory warning to download anyway." : active ? "Another download is in progress." : installing ? "Runtime setup is in progress."
-    : !filesOnly && !canPrepare ? (managedRuntime ? "Choose a llama-server under Advanced, or download the files only." : "This server runs separately: choose Download files only.")
+    : !managedVllm && !filesOnly && !canPrepare ? (managedRuntime ? "Choose a llama-server under Advanced, or download the files only." : "This server runs separately: choose Download files only.")
     : disabled ? "Available when the running chat or model change finishes." : "";
-  const tabPanel = (id: View) => onView ? { role: "tabpanel", id: `sp-lm-panel-${id}`, "aria-labelledby": `sp-lm-tab-${id}`, tabIndex: -1 } : {};
+  const tabPanel = (id: View) => onView && !managedVllm ? { role: "tabpanel", id: `sp-lm-panel-${id}`, "aria-labelledby": `sp-lm-tab-${id}`, tabIndex: -1 } : {};
   const historyRows = allHistory ? history : history.slice(0, 6);
 
   const strip = (installing || install?.phase === "failed" || active || outcomes.length > 0) && <div className="sp-lm-strip">
@@ -286,18 +287,18 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
       {errorAt("get")}
       <div className="sp-lm-browse" hidden={Boolean(review)}>
         {/* Reviewing reads only; the review's Download stays gated while another transfer or runtime setup runs. */}
-        {getOpened && <ModelRecommendations disabled={mutating} onChoose={chooseRecommendation} installedFiles={installedFiles} downloading={downloading} onShowInstalled={onView && (() => onView("installed", "panel"))} windowEpoch={windowEpoch} />}
+        {getOpened && !managedVllm && <ModelRecommendations disabled={mutating} onChoose={chooseRecommendation} installedFiles={installedFiles} downloading={downloading} onShowInstalled={onView && (() => onView("installed", "panel"))} windowEpoch={windowEpoch} />}
         <section className="sp-lm-search">
           <div className="sp-lm-section-head"><h3>Search Hugging Face</h3><p>Any public model repository. Nothing downloads until you review it.</p></div>
           <div className="sp-lm-search-panel">
-            <div className="sp-lm-search-top">
+            <div className="sp-lm-search-top" hidden={managedVllm}>
               <div className="sp-hub-format-filter" role="group" aria-label="Hugging Face format filter">
                 <button type="button" aria-pressed={gguf} onClick={() => { if (!gguf) selectRuntime("llama"); }}>For llama.cpp · GGUF</button>
                 <button type="button" aria-pressed={!gguf} onClick={() => { if (gguf) selectRuntime("vllm"); }}>Other servers · Safetensors</button>
               </div>
               <label className="sp-lm-inline-field"><span>Run with</span><select aria-label="Model runtime" value={runtime} onChange={event => selectRuntime(event.target.value)}>{runtimes.filter(item => item.format === selected.format).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
             </div>
-            {runtime !== "llama" && <p className="sp-modal-note">{selected.note}{gguf ? "" : " The app's llama.cpp cannot load Safetensors."}</p>}
+            {managedVllm ? <p className="sp-modal-note">Safetensors checkpoints for vLLM. Review the download size, then load from Installed. Your vLLM version and GPU must support the model architecture and quantization.</p> : runtime !== "llama" && <p className="sp-modal-note">{selected.note}{gguf ? "" : " The app's llama.cpp cannot load Safetensors."}</p>}
             <div className="sp-library-search"><input ref={queryInput} aria-label="Search Hugging Face" placeholder="Model name or owner/repository" value={query} onChange={event => changeQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void search(); } }} />
               <button type="button" disabled={busy || !query.trim()} onClick={() => void search()}>{searching ? "Searching…" : "Search"}</button>
               {query.includes("/") && <button type="button" disabled={busy} onClick={() => void openRepo(query.trim())}>Open repo</button>}
@@ -312,7 +313,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
             </div>}
           </div>
         </section>
-        {!!external.length && <section className="sp-lm-found" aria-labelledby="sp-lm-found-title">
+        {!managedVllm && !!external.length && <section className="sp-lm-found" aria-labelledby="sp-lm-found-title">
           <div className="sp-lm-section-head"><h3 id="sp-lm-found-title" tabIndex={-1}>Already on this computer <span className="sp-lm-count">{external.length}</span></h3><p>GGUF files found in other apps&apos; folders. Copying keeps the original.</p></div>
           <ul className="sp-lm-found-list">{external.map(model => <li key={model.file}><div><strong>{model.name}</strong><small>{sizes(model.bytes)} · {model.hidden ? "hidden from Installed" : "listed under Installed as an external file"}</small></div>
             {model.hidden ? <button type="button" disabled={disabled || active || busy} onClick={() => void post({ action: "show-model", file: model.file }, "get")}>Show in list</button>
@@ -337,24 +338,24 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
                 {assessment.imageComponent ? <><p>{assessment.imageComponent.file} · {sizes(assessment.imageComponent.bytes)}</p><p>Total download: {sizes(assessment.downloadBytes)} including model weights and the image component.</p><small>After loading, the running server confirms whether images are supported.</small></>
                   : <p>Image input has not been verified for this download.</p>}
               </div>}
-              <label className="sp-files-only"><input type="checkbox" checked={filesOnly} onChange={event => { setFit(null); setRiskAccepted(""); setFilesOnly(event.target.checked); }} />Download files only — I will manage the server separately</label>
+              {!managedVllm && <label className="sp-files-only"><input type="checkbox" checked={filesOnly} onChange={event => { setFit(null); setRiskAccepted(""); setFilesOnly(event.target.checked); }} />Download files only — I will manage the server separately</label>}
               {assessment?.status === "not-recommended" && assessment.diskEnough !== false && <label className="sp-files-only"><input type="checkbox" checked={riskAccepted === fitKey} onChange={event => setRiskAccepted(event.target.checked ? fitKey : "")} />I understand this model is not recommended here. Download anyway (for another computer or manual configuration).</label>}
               {errorAt("review")}
               <div className="sp-lm-review-actions">
-                <button type="button" className="sp-lm-primary" disabled={Boolean(reason) || busy} onClick={() => void download()}>{filesOnly ? "Download model files" : "Download & prepare"}</button>
+                <button type="button" className="sp-lm-primary" disabled={Boolean(reason) || busy} onClick={() => void download()}>{managedVllm || filesOnly ? "Download model files" : "Download & prepare"}</button>
                 <button type="button" className="sp-lm-quiet" onClick={() => closeReview()}>Cancel</button>
                 {reason && <small>{reason}</small>}
               </div>
             </>}
           </div>
           <aside className="sp-lm-next" aria-label="What happens next"><h4>What happens next</h4><ol>
-            {filesOnly ? <li><div>No server is prepared<small>Start a compatible server for these files yourself.</small></div></li>
+            {managedVllm ? <li><div>Download without changing the running model<small>Files are verified and kept at this exact repository revision.</small></div></li> : filesOnly ? <li><div>No server is prepared<small>Start a compatible server for these files yourself.</small></div></li>
               : managedRuntime ? <li className={settings?.runtimeInstalled ? "is-done" : undefined}><div>{settings?.runtimeInstalled ? "llama.cpp runtime is ready" : canPrepare ? "llama.cpp installs first" : "Choose a llama-server first"}
                 <small>{settings?.runtimeInstalled ? `${host} · already installed` : canPrepare ? `The official build for ${host}, before the model files. NVIDIA GPUs use a CUDA build; other devices use CPU.` : "Set its path under Advanced."}</small>
                 {!canPrepare && onView && <button type="button" className="sp-lm-link" onClick={() => onView("advanced", "panel")}>Open Advanced</button>}</div></li>
               : <li><div>{selected.label.split(" · ")[0]} runs separately<small>{selected.note}</small><button type="button" className="sp-lm-link" onClick={() => selectRuntime("llama")}>Use native llama.cpp</button></div></li>}
             <li><div>Files download to the model library<small>{assessment ? `${sizes(assessment.downloadBytes)} · ` : ""}progress shows at the top of Get models</small></div></li>
-            <li><div>{managedRuntime && gguf && !filesOnly ? "Load it from Installed" : "Add its server in Connections"}<small>{managedRuntime && gguf && !filesOnly ? assessment ? `Starts with your ${assessment.contextTokens.toLocaleString("en-US")}-token window` : "Starts with your server context window" : "Then choose its model in the model menu."}</small></div></li>
+            <li><div>{managedVllm || managedRuntime && gguf && !filesOnly ? "Load it from Installed" : "Add its server in Connections"}<small>{managedVllm ? "Relay starts your configured vLLM runtime. You can adjust parsers before loading." : managedRuntime && gguf && !filesOnly ? assessment ? `Starts with your ${assessment.contextTokens.toLocaleString("en-US")}-token window` : "Starts with your server context window" : "Then choose its model in the model menu."}</small></div></li>
           </ol></aside>
         </div>
       </div>}
@@ -362,7 +363,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
     <section className="sp-lm-panel" hidden={view !== "advanced"} {...tabPanel("advanced")}>
       {errorAt("advanced")}
       <div className="sp-lm-cards">
-        <section className="sp-lm-card" aria-labelledby="sp-lm-runtime-title">
+        {!managedVllm && <section className="sp-lm-card" aria-labelledby="sp-lm-runtime-title">
           <h3 id="sp-lm-runtime-title">Runtime</h3>
           <p>{host} · {settings?.runtimeInstalled ? "llama.cpp executable found" : "Native llama.cpp installs when needed"}</p>
           <EngineBuild busy={disabled || busy || active} phase={install?.phase} onUpdate={() => void post({ action: "update-runtime" }, "advanced")} />
@@ -371,7 +372,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
           <label className="sp-agent-field"><span>llama-server executable</span><input aria-label="llama-server executable" value={exe} onChange={event => setExe(event.target.value)} /></label>
           {settings && !settings.runtimeInstalled && <p className="sp-modal-note">Leave the default path for automatic native setup, or choose your own installed build.</p>}
           <button type="button" disabled={disabled || busy || !exe} onClick={() => void post({ action: "settings", llamaExecutable: exe }, "advanced")}>Save runtime path</button>
-        </section>
+        </section>}
         <section className="sp-lm-card" aria-labelledby="sp-lm-token-title">
           <h3 id="sp-lm-token-title">Hugging Face access</h3>
           <p>Optional read token for private or gated models.</p>

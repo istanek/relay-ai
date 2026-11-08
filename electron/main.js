@@ -1,4 +1,5 @@
-import { app, BrowserWindow, Menu, Notification, dialog, session, shell, safeStorage, powerMonitor, desktopCapturer, systemPreferences } from "electron";
+import { app, BrowserWindow, Menu, Tray, Notification, dialog, session, shell, safeStorage, powerMonitor, desktopCapturer, systemPreferences } from "electron";
+import { windowControls } from "./window-controls.js";
 import { desktopMenu, screenSources } from "./desktop-platform.js";
 import { createWindowCatalog } from "./window-catalog.js";
 import { createMonitorCaptureGuard } from "./monitor-capture.js";
@@ -341,6 +342,7 @@ function createWindow(url) {
     title: displayName,
     icon: appIcon(process.platform === "win32" ? "ico" : "png"),
     show: false,
+    ...(process.platform === 'linux' ? { frame: false } : {}),
     webPreferences: {
       // The page talks to its own server over HTTP and needs nothing from
       // Electron, so it gets nothing from Electron.
@@ -352,6 +354,19 @@ function createWindow(url) {
     },
   });
   mainWindow = window;
+  if (process.platform === 'linux') {
+    const controls = windowControls(window, { name: displayName, hyprland: /(?:^|:)hyprland(?:$|:)/i.test(process.env.XDG_CURRENT_DESKTOP || '') });
+    globalThis.__relayWindowControls = controls;
+    let tray;
+    const restore = () => { if (!window.isDestroyed()) { window.restore(); window.show(); window.focus(); } };
+    try {
+      tray = new Tray(appIcon('png'));
+      tray.setToolTip(displayName);
+      tray.setContextMenu(Menu.buildFromTemplate([{ label: `Show ${displayName}`, click: restore }, { label: 'Quit', click: () => window.close() }]));
+      tray.on('click', restore);
+    } catch (error) { desktopLog('warn', 'window.tray_unavailable', { error: String(error).slice(0, 300) }); }
+    window.once('closed', () => { tray?.destroy(); if (globalThis.__relayWindowControls === controls) globalThis.__relayWindowControls = undefined; });
+  }
   if (trusted) {
     const captureGuard = createMonitorCaptureGuard(window);
     const picker = createScreenPicker({ windowCatalog: process.platform === 'win32' ? createWindowCatalog() : undefined, getSources: options => screenSources({ platform: process.platform, getStatus: kind => systemPreferences.getMediaAccessStatus(kind), getSources: opts => desktopCapturer.getSources(opts) }, options), contents: window.webContents,

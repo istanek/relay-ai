@@ -10,6 +10,15 @@
 
 /* --- the shell ------------------------------------------------------------ */
 
+.relay-titlebar { position: fixed; inset: 0 0 auto; height: 36px; display: flex; align-items: center; background: var(--sp-surface); color: var(--sp-ink); border-bottom: 1px solid var(--sp-line); z-index: 10000; -webkit-app-region: drag; user-select: none; }
+.relay-titlebar-name { flex: 1; padding: 0 12px; font-size: 13px; }
+.relay-titlebar button { -webkit-app-region: no-drag; border: 0; border-radius: 0; width: 46px; height: 36px; padding: 0; font-size: 20px; color: inherit; background: transparent; cursor: pointer; }
+.relay-titlebar button:hover { background: var(--sp-line); }
+.relay-titlebar button.relay-window-close:hover { background: #c42b36; color: white; }
+html[data-window-controls="true"] .sp-shell { top: 36px; }
+html[data-window-controls="true"] .sp-modal-backdrop { top: 36px; }
+html[data-window-controls="true"] .pf-shell { margin-top: 36px; height: calc(100dvh - 36px); }
+
 .sp-shell {
   position: fixed;
   inset: 0;

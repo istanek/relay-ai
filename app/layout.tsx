@@ -12,6 +12,7 @@ import "./focusedChat.css";
 import "./screenShare.css";
 import { uiPreferences } from "@/lib/uiPreferences";
 import UiPreferencesProvider from "./UiPreferences";
+import DesktopTitleBar from "./DesktopTitleBar";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,7 @@ export default function RootLayout({
   const preferences = uiPreferences();
   return (
     <html lang="en" data-theme={preferences.theme}>
-      <body><UiPreferencesProvider initial={preferences}>{children}</UiPreferencesProvider></body>
+      <body><UiPreferencesProvider initial={preferences}><DesktopTitleBar />{children}</UiPreferencesProvider></body>
     </html>
   );
 }
