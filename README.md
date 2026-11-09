@@ -2,7 +2,7 @@
 
 A personal agent desktop workspace for programming, research, documents and local files.
 The app combines chat, tool execution, saved history and memory, skills/MCP connections,
-scheduled tasks, and parallel read-only research/review workers. Jev review is optional;
+scheduled tasks, coding specialists, and parallel read-only research/review workers. Jev review is optional;
 its judgments are evidence, not authorization or a guarantee of correctness.
 
 ## Test the desktop app
@@ -15,19 +15,21 @@ be produced on a Mac or a macOS CI runner.
 What the app can do, for someone who is going to use it:
 [the feature guide](docs/FEATURES.md).
 
-Relay **2.5.0**, updated packages dated **8 November 2026**:
-[release notes](docs/RELEASE-2.5.0.md),
+Relay **2.5.0**, updated packages dated **9 November 2026**:
+[repair release notes](docs/RELEASE-2.5.0-REPAIR-2026-11-09.md),
+[original 2.5.0 notes](docs/RELEASE-2.5.0.md),
 [focused tester guide](docs/TESTING-2.5.0.md), and
-[repair validation](docs/REPAIR-VALIDATION-2026-11-08.md).
+[repair validation](docs/REPAIR-VALIDATION-2026-11-09.md).
 Download Windows **ARM64** or **x64 (Intel/AMD)** installers, checksums and payload
 manifests, or the **Linux ARM64 AppImage/tar.gz**, from the
 [GitLab release](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.5.0)
 or [GitHub release](https://github.com/istanek/relay-ai/releases/tag/v2.5.0).
 Windows ARM64 packages are cross-built and checked for their target architecture;
-native Windows ARM64 desktop validation remains outstanding. Linux ARM64 runs
-were checked natively on Omarchy/Hyprland on RTX Spark, including real Qwen/vLLM
-inference. See [Linux setup](docs/LINUX-PREVIEW.md): the Python/CUDA/vLLM runtime
-and checkpoint are configured separately, not bundled. Linux x64 remains untested.
+native Windows ARM64 desktop validation remains outstanding. Linux ARM64 was
+checked natively on Omarchy/Hyprland on RTX Spark, including real Nemotron 3.5
+Lightning/vLLM text and tool calls, UI Stop and saved-setting restart checks.
+See [Linux setup](docs/LINUX-PREVIEW.md): the Python/CUDA/vLLM runtime and
+checkpoint are configured separately, not bundled. Linux x64 remains untested.
 The previous macOS **2.4.0** packages remain available in the separate
 [macOS release](https://github.com/istanek/relay-ai/releases/tag/v2.4.0-macos);
 they do not contain these new changes. The current source retains macOS support
@@ -35,6 +37,25 @@ but a new macOS package requires its own native build and validation.
 Close Relay AI before upgrading, then use the installer for your computer's
 architecture and keep the existing installation folder. Your profile, bots,
 settings, chats and workspace files are retained. The installers are unsigned.
+
+### Updated 2.5.0 packages — 9 November
+
+- Coding continuations retain the user's original requirements and later
+  corrections through delegation and context compaction. Completion checks
+  distinguish working behavior from a successful build alone.
+- Development servers use managed background commands with recorded shutdown.
+  The final actual Windows coding test verified repair, HTTP checks and cleanup
+  through Spark → Mia → Spark without clicking Continue.
+- Linux Local models includes Hugging Face search/download and vLLM controls.
+  Startup displays loading progress and retains bounded failure diagnostics;
+  Advanced accepts a compatible compiler pair and CUDA location. Model weights,
+  Python, CUDA and vLLM are configured separately from the app.
+- Linux's persistent profile keeps encrypted connections across app restarts.
+  Native window controls and the Relay desktop icon are included.
+
+Read the [measured repair validation](docs/REPAIR-VALIDATION-2026-11-09.md)
+for the exact builds, live tests and remaining platform limits. These packages
+still report **2.5.0**: install the dated replacement to receive the repairs.
 
 ### New in 2.4.0: Team workspace and Spectre
 
@@ -59,8 +80,8 @@ Advanced connection options now preserve focus and stay open while you type or
 paste a URL. Settings conflict recovery and routing cancellation have readable
 buttons in dark/black themes. Connections identify their service and mark local
 addresses: **Ollama** on port 11434 and **llama.cpp** on port 8080 are separate
-services. **Local models** manages downloaded models and the app's llama.cpp
-runtime; it is not a duplicate connection.
+services. **Local models** manages downloaded models and the local runtime:
+llama.cpp on Windows and vLLM on supported Linux systems.
 
 Bounded, interruptible web-read retries honor Retry-After. Windows model publication
 handles transient sharing conflicts without overwriting unrelated files. Expanded
@@ -157,8 +178,9 @@ connection with a saved key fails and, after three failures in a row, stays
 paused until you resume it. Settings → Diagnostics says how keys are kept.
 
 Model providers and optional integrations require their own access. Local model
-setup is available for Windows x64/ARM64; other systems can use an existing local
-or remote inference server. Managed Node/Python development runtimes currently
+setup supports llama.cpp on Windows x64/ARM64 and vLLM on compatible Linux
+systems; the Linux ARM64 flow is validated on RTX Spark. Other systems can use
+an existing local or remote inference server. Managed Node/Python development runtimes currently
 target Windows; on macOS install the needed development tools separately.
 
 ### Ollama web search
@@ -222,6 +244,14 @@ checks, Archive/Restore and validation are described in
 [persistent bot memory](docs/PERSISTENT-MEMORY-2026-11-01.md).
 
 ### Local models
+
+On **Linux**, Local models manages a Hugging Face/Safetensors library and a
+configured **vLLM** server. Get models supports search and downloads; Installed
+shows startup progress and server controls. Advanced holds the runtime,
+compiler/CUDA settings and diagnostics. Follow [the Linux setup guide](docs/LINUX-PREVIEW.md)
+for the separate Python/CUDA/vLLM prerequisites and the tested RTX Spark setup.
+
+#### Windows: llama.cpp and GGUF
 
 **Settings > Local models** has three views under one row that stays in place
 while the page scrolls (in a very short window it scrolls with the page). The

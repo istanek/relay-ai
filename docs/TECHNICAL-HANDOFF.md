@@ -1,5 +1,90 @@
 # Technical handoff: Relay AI
 
+## macOS candidate and remaining interactive gate — 9 November, 16:15 UTC
+
+The user authorized the Apple Silicon installer on both release hosts and an
+updated README for the same 2.5.0 release. Mac runtime source remains `25d0930`;
+build `y-RsKMCdXV9ydp7Soc2nk` uses the exact canonical Linux source archive.
+Native build, host modules, 16 ARM64-capable Mach-O files, strict ad-hoc signature
+verification and exact DMG/ZIP inventories passed. There are 18,190 application
+payload files and 18,468 bundle entries including framework links and executable
+modes. This is not notarization or a successful GUI/model test.
+
+Local verified artifacts are in `dist/macos-final-20261109-25d0930/`:
+
+- DMG: `81399f19a27585d44c394894fceb5a09aa7445b776e8f5dd14f0c7c5c4427bab`
+- ZIP: `379792acbc3f728868a3c2d3fc6200d935439c1e57cb24d79e5ff259acacc5ff`
+- Manifest: `1d9806fe33b7892ddcf04591cbf904ff2a5ecb03488da64a6e38028b9db0ceb4`
+
+`tests/.tmp/macos-final-20261109-25d0930/download-proof.json` binds these to
+the source export, build status, host proof and archive audit. The first static
+diagnostic assumed an unshipped build stamp and failed; its corrected run uses
+the actual manifest and packaged BUILD_ID. Both records are retained.
+
+SSH direct launch ran in macOS's Background audit session and Keychain denied
+interaction. A legitimate LaunchServices launch reaches the user's GUI session.
+The user approved its first Keychain prompt, but startup had already timed out.
+Fresh temporary app copies requested permission again. Tests now share one
+verified bundle at `/Users/igorstanek/relay-macos-test-candidate-20261109-25d0930/Relay AI.app`
+with separate empty profiles. The current request for personal Keychain approval
+is still pending; no credentials, model or Stop test may be declared passed.
+One older isolated test required exact-PID force cleanup after SIGTERM could
+not interrupt a Keychain modal call; no shared SecurityAgent process was killed.
+
+Remaining order: actual native GUI/Keychain test, genuine credential restart,
+bounded real coding and Stop/follow-up, final shared-bundle integrity/cleanup,
+then Mac/docs publication. Qwen runs on the Windows host; the test-only reverse
+SSH forward binds Mac `127.0.0.1:18080` to Windows `127.0.0.1:8080`. It does not
+expose a public listener or establish native Mac GPU inference. Close only the
+recorded owned tunnel after testing.
+
+Existing Mac 2.4.0 installation and personal profile are unchanged. The app is
+idle and user-owned, so a reversible application replacement is possible after
+the native gates pass. No Mac release mutation has occurred. Prepared ignored
+publishers require real proofs plus final README/validation notes, preserve the
+completed Windows/Linux assets and original tag, and fully download/hash staged
+files before replacing or adding canonical links.
+
+## Final Windows/Linux repair delivery and Mac validation — 9 November, 16:00 UTC
+
+Runtime source is frozen at `25d0930d6c21ce094a07be136755770dba132c3e`
+and is on both remote main branches. The original v2.5.0 tag is unchanged.
+The earlier failed candidates below are retained history, not delivery blockers
+for the new candidate. See [the measured repair report](REPAIR-VALIDATION-2026-11-09.md).
+
+- Complete source regression: 3,397 pass, zero fail, seven conditional/platform
+  skips; TypeScript/checkJs/whitespace checks passed.
+- Windows build `vViY7qi-qstsX_oVaIbqJ`: actual x64 UI/native/credential/browser
+  tests passed. Both installers were extracted and checked against their payload
+  manifests. ARM64 native execution is still deferred to the user's machine.
+- Actual final x64 Qwen coding run `mw9ekaxjvrr8q1` completed in 319.190 s:
+  27 model calls with the complete brief retained, four public plus five
+  independent HTTP checks, three protected inputs unchanged, managed server
+  stopped, and no owned process/listener/task left over. This is a bounded
+  repair test, not an endurance result or a real Supabase integration test.
+- Linux ARM64 build `PQ8nhlDTmgG5oOL-A1ZaE`: actual desktop, encrypted settings,
+  restart, browser, window controls and Nemotron text/tool/Stop checks passed.
+  Final Nemotron readiness took 360.065 s. The user's original Omarchy profile
+  and all five connections were preserved across actual deployment/restart.
+- GitLab's existing Windows and Linux 2.5.0 download links now point to these
+  packages. Every staged upload was fully downloaded and SHA-256 checked before
+  switching links; prior package bytes remain retained. The GitHub mirror
+  completed at 15:59:55 UTC: 12 staged assets fully downloaded and verified,
+  old bytes retained under backup names, unrelated assets and tag unchanged.
+- Apple Silicon macOS build `y-RsKMCdXV9ydp7Soc2nk` has been produced from the
+  exact canonical source archive. Its first native check exposed macOS Keychain
+  access denial when launched in an SSH Background session. Normal GUI-session
+  launch is being investigated; Mac publication is gated on actual native
+  checks and credential persistence. Existing `/Applications/Relay AI.app`
+  version 2.4.0 and its personal profile are untouched at this point.
+
+Local evidence: `tests/.tmp/repair-final2-checks-20261109.json`,
+`tests/.tmp/repair-final2-architecture-20261109-r2.json`,
+`tests/.tmp/repair-final2-qwen-20261109/proof.json`,
+`tests/.tmp/linux-final-20261109-25d0930d6c21/`, and
+`tests/.tmp/{gitlab-windows,gitlab-linux,github}-refresh-final2-20261109/`.
+Current documentation edits do not alter the frozen runtime or rebuild packages.
+
 ## Complete regression gate and inventory isolation — 9 November, 14:50 UTC
 
 The first complete Electron suite finished with 3,383 passes, 13 failures and

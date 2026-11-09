@@ -1,23 +1,45 @@
 # Linux desktop preview
 
-Linux ARM64 is included in the updated Relay AI 2.5.0 packages dated
-8 November 2026, together with replacement Windows installers. Linux packaging
-supports glibc x64 and ARM64 targets; only ARM64 has been built and tested here.
-Each architecture still requires its own native execution checks.
+## Current 2.5.0 replacement — 9 November 2026
 
-The final package uses commit `156e08235df6135ab01a727551ea04dfa6ff0f92`, build
-`l0YfLzzFfqBIwtimWDWQ5`. Its 18,177 runtime files and nine native ELF binaries
-passed the payload/architecture audit. Real AppImage launch/restart preserved
-the encrypted credential probe, bot settings and conversation. Real local Qwen
-coding run `mw81s63dl7ktey` passed eight independent assertions and preserved
-both fixtures; the driver took 145 seconds. The following earlier preview
-records remain historical evidence, not results of another final-build test.
+This Linux ARM64 package uses runtime commit `25d0930d6c21ce094a07be136755770dba132c3e`,
+build `PQ8nhlDTmgG5oOL-A1ZaE`. Its 18,190 runtime files and nine native ELF
+binaries passed the integrity/ARM64 architecture audit. Linux x64 was not built
+or tested. The original 2.5.0 tag remains unchanged; use the exact commit above
+or updated main for the repaired source.
 
-Final package SHA-256:
+Actual final-package checks on Omarchy/Hyprland and RTX Spark passed: native
+modules, desktop/browser UI, encrypted credential restart, saved connections,
+and two window-control cycles with settled native/API/UI state. Saved compiler
+and parser settings and failure logs also persisted across a real restart.
+
+The final AppImage loaded NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4 through
+vLLM in **360.065 seconds**, showed actual shard/compilation progress, answered
+a real text request and produced an automatic structured tool call. UI Stop
+released the model and port. The focused trial took **444.27 seconds** including
+preservation/cleanup checks; original checkpoint bytes were unchanged and no
+owned process remained. It was not a multi-hour coding test.
+
+The tested host required complete GCC 14.3 C/C++ tools with matching headers and
+a user-local CUDA SDK layout/overlay exposing the existing CUDA 13.2 runtime
+and driver libraries. GCC 16 was rejected by CUDA;
+installing Clang 20 alone still picked incompatible GCC 16 C++ headers. Select
+the compatible compiler pair and CUDA location in Advanced. This app package
+does not install CUDA, Python, vLLM or a compiler, and does not bypass CUDA's
+compiler compatibility checks. Cold startup can spend several minutes on the
+first shard before the counter advances.
+
+Earlier diagnostic failures are retained: an observer queried a closed app,
+a screenshot timed out after readiness, and an immediate Hyprland fullscreen
+retry timed out during the transition. Separate settled window cycles and the
+focused final inference test passed; this does not rule out every compositor
+race or establish correctness for arbitrary agent tasks.
+
+SHA-256:
 
 ```text
-80e6ef810cfd8b4abde4cf9aafc1fe719083383cf1293c8962bf9461acade6d7  Relay-AI-2.5.0-linux-arm64.AppImage
-9e85838169039b7796739abb0698c53028f230152d2c5bb1b5c5879539a71aac  Relay-AI-2.5.0-linux-arm64.tar.gz
+b91f7f24e732e2511292179f6735d04eac4b3b7036e324c418251d20e7322345  Relay-AI-2.5.0-linux-arm64.AppImage
+350bca99a792b5eddb2d0a3fca35328fff5caca0bceffdb5f328a63ee37a8582  Relay-AI-2.5.0-linux-arm64.tar.gz
 ```
 
 ## Build
@@ -146,6 +168,11 @@ The coding check preserves its two original fixture files and independently
 runs eight assertions. The Stop check waits for a real running provider request,
 presses the UI Stop button, verifies provider idleness and completes a new task.
 Both Linux checks keep normal desktop GPU acceleration enabled.
+
+## Historical validation — 8 November 2026
+
+The following builds, paths and measured results are historical. They do not
+identify the replacement package described above.
 
 ## Initial target and evidence
 
@@ -316,3 +343,25 @@ References: [Electron Linux secret stores](https://www.electronjs.org/docs/lates
 [electron-builder Linux targets](https://www.electron.build/v26/docs/linux/),
 [vLLM GPU installation](https://docs.vllm.ai/en/latest/getting_started/installation/gpu/),
 [NVIDIA Qwen3.8-27B NVFP4 model card](https://huggingface.co/nvidia/Qwen3.8-27B-NVFP4).
+
+### Previously published package identity
+
+Linux ARM64 is included in the updated Relay AI 2.5.0 packages dated
+8 November 2026, together with replacement Windows installers. Linux packaging
+supports glibc x64 and ARM64 targets; only ARM64 has been built and tested here.
+Each architecture still requires its own native execution checks.
+
+The final package uses commit `156e08235df6135ab01a727551ea04dfa6ff0f92`, build
+`l0YfLzzFfqBIwtimWDWQ5`. Its 18,177 runtime files and nine native ELF binaries
+passed the payload/architecture audit. Real AppImage launch/restart preserved
+the encrypted credential probe, bot settings and conversation. Real local Qwen
+coding run `mw81s63dl7ktey` passed eight independent assertions and preserved
+both fixtures; the driver took 145 seconds. The following earlier preview
+records remain historical evidence, not results of another final-build test.
+
+Final package SHA-256:
+
+```text
+80e6ef810cfd8b4abde4cf9aafc1fe719083383cf1293c8962bf9461acade6d7  Relay-AI-2.5.0-linux-arm64.AppImage
+9e85838169039b7796739abb0698c53028f230152d2c5bb1b5c5879539a71aac  Relay-AI-2.5.0-linux-arm64.tar.gz
+```

@@ -45,6 +45,16 @@ artifacts. Unit/regression checks, actual desktop checks and actual model runs
 are separate evidence. A successful bounded model run does not establish an
 hour-long reliability result or guarantee success on every project.
 
+The final runtime commit is `25d0930d6c21ce094a07be136755770dba132c3e`.
+Windows build `vViY7qi-qstsX_oVaIbqJ` and Linux ARM64 build
+`PQ8nhlDTmgG5oOL-A1ZaE` passed their documented package gates. The complete
+regression suite passed 3,397 tests with zero failures and seven skips. The
+actual final Windows x64 Qwen coding test completed in 319.190 seconds with
+four public and five independent HTTP checks; the Linux AppImage loaded
+Nemotron in 360.065 seconds and passed real text, tool, UI Stop and restart
+checks. See [the complete measured report](REPAIR-VALIDATION-2026-11-09.md)
+for preserved failures, exact scope and evidence.
+
 Windows ARM64 native execution is deferred to the user's ARM machine. Existing
 macOS binaries are not rebuilt by this update. StavSpis has no configured
 Supabase project, so real backend upload, download and archive behavior remains
