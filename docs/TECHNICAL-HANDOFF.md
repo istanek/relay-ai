@@ -1,6 +1,6 @@
 # Technical handoff: Relay AI
 
-## macOS validated and installed; release assets next — 9 November, 16:32 UTC
+## All repaired 2.5.0 packages published; Mac installed — 9 November, 16:48 UTC
 
 All native Mac gates passed for runtime `25d0930` / build
 `y-RsKMCdXV9ydp7Soc2nk`. The user selected Always Allow in macOS's legitimate
@@ -20,12 +20,29 @@ retained under `~/.relay-app-backups/`. Personal config, encrypted secrets and
 chat/bot database hashes were identical before/after replacement. The app was
 left closed. See `tests/.tmp/macos-final-20261109-25d0930/personal-delivery.json`.
 
-Mac DMG/ZIP and final README/report/notes are ready for the scoped GitLab then
-GitHub asset refresh. Publication still requires its read-only plans, reviewed
-exact proof hashes and full download verification. Windows/Linux publication
-is already complete on both hosts; their assets and the original tag must stay
-unchanged during this Mac/docs addition. The earlier entries below retain the
-diagnostic and OS-permission failures; they do not describe current blockers.
+Mac DMG/ZIP, the ARM64 manifest, final README, measured validation report and
+checksums are now published in the existing v2.5.0 release on both hosts.
+GitLab completed at 16:44:49 UTC; GitHub completed at 16:48:04 UTC. All six
+uploaded files on each host passed full download/size/SHA-256 verification
+before their canonical links were switched. Windows/Linux assets stayed
+unchanged. Existing GitLab link IDs were retained; superseded GitHub README
+and checksum assets remain under dated backup names. Both release descriptions
+contain the same reviewed final notes. The tag remains `acf9b784` pointing to
+`156e0823`; repaired runtime source remains `25d0930`, with later docs-only
+commits on both main branches.
+
+Publication receipts, exact reviewed plans, events and recovery metadata are in
+`tests/.tmp/gitlab-macos-refresh-final2-20261109/` and
+`tests/.tmp/github-macos-refresh-final2-20261109/`. The local publication gate
+initially rejected macOS's `/var` versus `/private/var` spelling of the same
+temporary profile. Actual host symlink/same-file evidence now permits only that
+exact alias; the original failed attestation is retained. No runtime, successful
+test evidence or package bytes were changed to resolve it.
+
+The Mac is ready to open from Applications without reinstalling. No model was
+installed on it. Mac packages remain ad-hoc signed, not Apple-notarized; Windows
+ARM64 native testing remains deferred to the user's machine. The earlier entries
+below retain diagnostic and OS-permission failures, not current blockers.
 
 ## macOS candidate and remaining interactive gate — 9 November, 16:15 UTC
 
