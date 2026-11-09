@@ -1,0 +1,51 @@
+# Relay AI 2.5.0 — repair update, 9 November 2026
+
+This updates the 2.5.0 packages without changing the version number. The existing
+release tag and macOS packages remain unchanged. Package manifests identify the
+source commit, build and SHA-256 hashes of each replacement.
+
+## Task continuation and local coding
+
+- Follow-up work retains the user's original instructions and later corrections
+  across compaction and delegation. Earlier assistant proposals are not promoted
+  to user instructions. Large source attachments remain available through exact
+  history recall without being duplicated in the instruction reminder.
+- The retained context stays stable between ordinary tool steps. Its actual
+  size and the tool catalog are included in the model's output budget.
+- A coding worker can recover a stalled implementation and return its evidence
+  to the orchestrator. Passing a build or finding a file does not by itself
+  establish that the requested behavior works.
+- Local development servers use managed background commands. The owning worker
+  verifies and stops them; Relay records command cleanup. Recognizable attempts
+  to create OS scheduled tasks or services require individual approval, including
+  in Auto mode. This check is not a sandbox for arbitrary executable code.
+- Preview launch verifies the expected build and a visible application window.
+
+## Linux local models
+
+- Advanced accepts a compatible C/C++ compiler pair for vLLM without changing
+  the system compiler. CUDA's compatibility checks remain enabled.
+- Model startup shows actual loading and compilation progress. Bounded server
+  logs and the last failure remain available after restarting Relay.
+- The Nemotron 3.5 Lightning 30B A3B NVFP4 library entry supplies its tool and
+  reasoning parsers. Existing entries with empty parser settings offer a repair
+  action that preserves explicit values.
+- The Linux app continues to use the persistent encrypted profile, including
+  saved connections, and its desktop window controls.
+
+The Omarchy investigation found an installed-toolchain incompatibility: CUDA
+13.2 rejected GCC 16, and Clang 20 alone still selected incompatible GCC 16 C++
+headers. The complete compiler and CUDA library setup is specific to that host;
+an app update does not install or replace CUDA, Python, vLLM or a system compiler.
+
+## Verification and limits
+
+Final package identities and native validation are recorded with the release
+artifacts. Unit/regression checks, actual desktop checks and actual model runs
+are separate evidence. A successful bounded model run does not establish an
+hour-long reliability result or guarantee success on every project.
+
+Windows ARM64 native execution is deferred to the user's ARM machine. Existing
+macOS binaries are not rebuilt by this update. StavSpis has no configured
+Supabase project, so real backend upload, download and archive behavior remains
+unverified; source/build checks are not presented as that verification.

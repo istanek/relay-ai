@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { closeDb } from '../lib/db.ts';
 import { modelHome, selectModelFiles } from '../lib/modelLibrary.ts';
-import { vllmLibraryModels, vllmLibraryEntry } from '../lib/vllmLibrary.ts';
+import { vllmLibraryModels, vllmLibraryEntry, vllmParserSuggestions } from '../lib/vllmLibrary.ts';
 import { tempWorkspace } from './helpers.mjs';
 let temporary; const original = { ...process.env };
 afterEach(() => { closeDb(); temporary?.cleanup(); for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key]; Object.assign(process.env, original); });
@@ -24,4 +24,25 @@ test('only complete published snapshots become vLLM models; no partial or extern
 });
 test('a Safetensors download must include checkpoint configuration', () => {
   assert.throws(() => selectModelFiles({ repo: 'test/model', revision: 'a'.repeat(40), files: [{ path: 'model.safetensors', bytes: 100 }] }, 'safetensors'), /config.json/);
+});
+test('Nemotron Lightning defaults match its exact model card, without generalizing other Nemotron checkpoints or overriding saved parsers', () => {
+  temporary = tempWorkspace(); process.env.SPARK_CHAT_DB = ':memory:'; process.env.SPARK_AGENT_HOME = temporary.path;
+  const folder = join(modelHome(), 'nvidia', 'lightning', 'revision', 'safetensors'); mkdirSync(folder, { recursive: true });
+  const repo = 'nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4';
+  writeFileSync(join(folder, 'model.safetensors'), 'weight fixture');
+  writeFileSync(join(folder, 'config.json'), JSON.stringify({ model_type: 'nemotron_h' }));
+  const manifest = { repo, revision: 'b'.repeat(40), format: 'safetensors', files: ['config.json', 'model.safetensors'] };
+  writeFileSync(join(folder, 'spark-model.json'), JSON.stringify(manifest));
+  const entry = vllmLibraryEntry(folder);
+  assert.equal(entry.toolParser, 'qwen3_coder'); assert.equal(entry.reasoningParser, 'nemotron_v3');
+  const saved = { ...entry, toolParser: '', reasoningParser: '' }, before = JSON.stringify(saved);
+  assert.deepEqual(vllmParserSuggestions([saved])[saved.id], { toolParser: 'qwen3_coder', reasoningParser: 'nemotron_v3' });
+  assert.equal(JSON.stringify(saved), before, 'suggestions never mutate saved settings');
+  assert.deepEqual(vllmParserSuggestions([{ ...saved, toolParser: 'custom' }])[saved.id], { toolParser: 'custom', reasoningParser: 'nemotron_v3' });
+  assert.deepEqual(vllmParserSuggestions([{ ...saved, toolParser: 'custom', reasoningParser: 'custom_reasoning' }]), {});
+  writeFileSync(join(folder, 'spark-model.json'), JSON.stringify({ ...manifest, repo: 'someone/Nemotron-Other' }));
+  assert.equal(vllmLibraryEntry(folder).toolParser, ''); assert.equal(vllmLibraryEntry(folder).reasoningParser, '');
+  writeFileSync(join(folder, 'spark-model.json'), JSON.stringify(manifest));
+  writeFileSync(join(folder, 'config.json'), JSON.stringify({ model_type: 'another_architecture' }));
+  assert.equal(vllmLibraryEntry(folder).toolParser, '');
 });

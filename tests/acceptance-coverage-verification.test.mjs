@@ -122,7 +122,8 @@ test('declared coverage needs actual matching successful checks and becomes stal
 
 test('a parent can cover behavior with an actually executed pinned project test, never a syntax pass or fabricated description', async () => {
   const f = setup({ coding: true });
-  setSetting('development.node', process.execPath);
+  assert.ok(!process.versions.electron || process.env.SPARK_TEST_NODE, 'Electron tests require the actual Node distribution for project npm checks');
+  setSetting('development.node', process.env.SPARK_TEST_NODE || process.execPath);
   writeFileSync(join(f.temp.path, 'sort.cjs'), 'module.exports = values => [...values].sort((a,b) => a-b);');
   writeFileSync(join(f.temp.path, 'check.cjs'), "require('node:assert/strict').deepEqual(require('./sort.cjs')([10,2,1]),[1,2,10]);");
   writeFileSync(join(f.temp.path, 'package.json'), JSON.stringify({ scripts: { test: 'node check.cjs' } }));
@@ -179,7 +180,9 @@ test('completion repairs missing coverage through the existing contract tool wit
 });
 
 test('greenfield implementation creates real tests before strengthening planned behavior coverage in the same loop', async () => {
-  const f = setup(); setSetting('development.node', process.execPath);
+  const f = setup();
+  assert.ok(!process.versions.electron || process.env.SPARK_TEST_NODE, 'Electron tests require the actual Node distribution for project npm checks');
+  setSetting('development.node', process.env.SPARK_TEST_NODE || process.execPath);
   const initial = { objective: 'Implement numeric sorting', scope: ['sort.cjs', 'check.cjs', 'package.json'], constraints: [],
     acceptance: ['Sort [10,2,1] numerically as [1,2,10] without changing the input'], decisions: [], risks: [],
     checks: [{ kind: 'file_exists', target: 'sort.cjs', description: 'Sorting module exists' }],

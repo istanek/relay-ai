@@ -22,7 +22,7 @@ export default function DesktopTitleBar() {
   return <header className="relay-titlebar" aria-label="Window controls">
     <span className="relay-titlebar-name">✦ {state.name}</span>
     {error && <span role="alert">{error}</span>}
-    <button aria-label="Minimize window" title={state.minimizeHides ? 'Hide window · reopen Relay from its launcher or tray' : 'Minimize'} onClick={() => void action('minimize')}>―</button>
+    <button aria-label="Minimize window" aria-description={state.minimizeHides ? 'Hide window; reopen Relay from its launcher or tray' : undefined} onClick={() => void action('minimize')}>―</button>
     <button aria-label={state.minimizeHides ? state.maximized ? 'Exit full screen' : 'Full screen' : state.maximized ? 'Restore window' : 'Maximize window'} onClick={() => void action('maximize')}>{state.maximized ? '❐' : '□'}</button>
     <button className="relay-window-close" aria-label="Close window" onClick={() => void action('close')}>×</button>
   </header>;

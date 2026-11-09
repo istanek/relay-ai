@@ -60,7 +60,7 @@ async function scripted({ ctx, llama = true, pressureHead = false }) {
   }
   const lines = logLines(logs);
   return { captured: provider.captured, reducerCalls: provider.requests.filter(body => body.model === REDUCER.REDUCER_MODEL).length, conversationId, workspace,
-    statuses: listRuns(conversationId).map(run => run.status), steps: lines.filter(line => line.event === "context.compacted") };
+    statuses: listRuns(conversationId).map(run => run.status), errors: listRuns(conversationId).map(run => run.error), steps: lines.filter(line => line.event === "context.compacted") };
 }
 
 /** The first read_file result sent whole (the 20 KB notes.txt) and the request it first appears in. */
@@ -86,7 +86,7 @@ function assertAppendOnly(captured, steps) {
 
 test("at 256k the 20 KB read_file stays whole for both runs: no compaction step, no packed view, no reducer request", async () => {
   const run = await scripted({ ctx: 262144 });
-  assert.deepEqual(run.statuses, ["completed", "completed"]);
+  assert.deepEqual(run.statuses, ["completed", "completed"], JSON.stringify(run.errors));
   const { at, message } = largeRead(run.captured);
   assert.ok(at >= 0 && at < 3, "the file is read in the first rounds");
   for (const entry of run.captured.slice(at)) assert.equal(resultOf(entry, message.tool_call_id), message.content, `${entry.run}.${entry.round} (${entry.step}) sends the file whole`);
@@ -99,7 +99,7 @@ test("at 256k the 20 KB read_file stays whole for both runs: no compaction step,
 
 test("at 32k one compaction step packs the read_file with its one summary; the view stays the same bytes and obs_recall pages recover it", async () => {
   const run = await scripted({ ctx: 32768 });
-  assert.deepEqual(run.statuses, ["completed", "completed"]);
+  assert.deepEqual(run.statuses, ["completed", "completed"], JSON.stringify(run.errors));
   for (const entry of run.captured) assert.ok(statedLimit(entry.body.messages) <= entry.body.max_tokens, `${entry.run}.${entry.round}: the stated limit fits max_tokens`);
   assert.equal(run.steps.length, 1, "one step for both runs");
   const [step] = run.steps;
@@ -131,7 +131,7 @@ test("at 32k one compaction step packs the read_file with its one summary; the v
 
 for (const llama of [true, false]) test(`16k ${llama ? "llama.cpp" : "cloud"}: the scripted runs complete; steps never change the head, keep the latest request and pair every call with its result`, async () => {
   const run = await scripted({ ctx: 16384, llama, pressureHead: true });
-  assert.deepEqual(run.statuses, ["completed", "completed"]);
+  assert.deepEqual(run.statuses, ["completed", "completed"], JSON.stringify(run.errors));
   assert.ok(run.steps.length >= 2, "a 16k window compacts");
   for (const step of run.steps) for (const [key, value] of Object.entries(step)) {
     if (!["ts", "level", "event", "runId"].includes(key)) assert.equal(typeof value, "number", `context.compacted ${key} is a number`);

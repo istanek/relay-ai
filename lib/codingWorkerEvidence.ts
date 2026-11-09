@@ -17,6 +17,9 @@ export function recordedCommandOutcomes(rows: readonly MessageRow[], runId: stri
       const parsed = JSON.parse(splitHandle(row.content).content);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) value = parsed;
     } catch { /* Missing results remain unknown, never a successful exit. */ }
+    // Stopping an owned resource does not execute its original command. Its
+    // management success must never become evidence of a passing build/check.
+    if (value.action === "stop") return [];
     const stdout = typeof value.stdout === "string" ? value.stdout : "";
     const stderr = typeof value.stderr === "string" ? value.stderr : "";
     const command = typeof value.command === "string" ? value.command : "";

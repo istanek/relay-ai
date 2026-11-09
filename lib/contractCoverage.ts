@@ -131,6 +131,10 @@ export function contractCoverage(contract: TaskContract | null | undefined, resu
     for (const name of projectChecks) matched.push(projectResults.filter(result => result.check.description === name));
     if (!matched.length || matched.some(items => !items.length)) return { ...base, status: "unverified", detail: "At least one declared check has no recorded result." };
     if (matched.some(items => items.some(result => !result.passed))) return { ...base, status: "failed", detail: "At least one declared check did not pass." };
+    if (entry.kind === "behavior" && !checkIndexes.some(index => supports("behavior", checks[index]))
+      && !projectResults.some(result => projectChecks.includes(result.check.description)
+        && (result.evidence as { projectCheckPurpose?: string } | null)?.projectCheckPurpose === "test"))
+      return { ...base, status: "unverified", detail: "Build/typecheck results establish compilation, not runtime behavior. Preserve this requirement and extend its verification with an actual project test or a supported behavioral check. Do not relabel it as artifact. If required credentials or services are unavailable, report the exact blocker and leave this requirement unfinished." };
     // A model-authored mapping from an output check to an explicit per-file
     // read requirement cannot prove the requested tool calls took place. In
     // particular, a row count or a unique-key count says nothing about which
@@ -150,7 +154,9 @@ export function assertContractCoverage(contract: TaskContract, projectNames?: re
   const coverage = contractCoverage(contract);
   if (coverage.errors.length) {
     const hint = projectNames ? ` Available projectChecks: ${JSON.stringify(projectNames)}. Link relevant exact names in the requirement's projectChecks array. Keep behavior requirements as behavior; file presence or a written claim of success does not prove values. Discovery does not run checks or establish success.` : "";
-    throw new Error(`The contract was not saved: ${coverage.errors.join(" ")}${hint}`);
+    const pending = coverage.errors.some(error => error.includes("lacks a matching check"))
+      ? " If the required runtime test does not exist yet, declare this same requirement with checks: [] and projectChecks: []; it will stay unverified while implementation proceeds. Extend verification after the worker adds a real test. Do not substitute file presence or source_read for runtime correctness." : "";
+    throw new Error(`The contract was not saved: ${coverage.errors.join(" ")}${pending}${hint}`);
   }
   if (projectNames) {
     const unknown = [...new Set((contract.coverage ?? []).flatMap(entry => entry.projectChecks ?? []))].filter(name => !projectNames.includes(name));

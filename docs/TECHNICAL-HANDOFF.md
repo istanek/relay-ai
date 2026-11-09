@@ -1,5 +1,537 @@
 # Technical handoff: Relay AI
 
+## Nemotron environment verified; final regression gate — 9 November, 14:36 UTC
+
+The third isolated Linux startup passed with a complete, user-local Arm GNU
+14.3 toolchain and a CUDA 13.2 SDK-layout overlay. The actual FlashInfer XQA
+sources compiled, linked and loaded before the model trial. The overlay points
+to the installed CUDA runtime and real driver libraries; no unsupported-compiler
+flag, driver stub, system-compiler replacement or Python runtime replacement was
+used. The original two failed trials remain retained below.
+
+The same 52-shard Nemotron checkpoint became ready after **345.584 seconds**.
+Actual text generation and structured automatic tool calling both passed. Total
+trial duration including cleanup was **347.117 seconds**. The owned process list
+was empty afterwards, port 8002 was closed, and the personal profile's
+configuration and secrets were unchanged. Local evidence:
+`tests/.tmp/linux-nemotron-complete-toolchain-20261109/` (`status.json`,
+`vllm.log`, `text-response.json`, `tool-response.json`). This establishes the
+runtime environment, not yet the final desktop package's controls.
+
+The final context-focused Electron regression run passed **320/320** in 152.8
+seconds. It checks stable persisted human projections, edited source invalidation,
+exact recall, attachment deduplication, true serialized request budgets, contract
+coverage and coding orchestration. The original 8 KiB input/minimum 384-token
+output regression remains unchanged. Artificial sub-1k retry cases use the
+runtime's 128-token floor and a meaningful scripted answer that actually fits;
+they do not claim model correctness. Full checkout regressions, final native
+packages and real model verification of those packages are the remaining gates.
+No replacement installers or release assets have been published at this point.
+
+## Compiler/library follow-up — 9 November, 14:16 UTC
+
+The user installed the official side-by-side `clang20` package after sudo
+required their password. System GCC 16 was not changed. A small real CUDA
+sm121a kernel with `<vector>` compiled successfully, but that was insufficient
+coverage: the second full Nemotron startup failed after 337.27 seconds in
+FlashInfer XQA with `shared_ptr_base.h:2117: __builtin_is_virtual_base_of is
+undefined`. Clang was still selecting GCC 16's standard-library headers.
+Evidence: `/home/istanek/relay-diagnostics/nemotron-compatible-20261109T141021Z/`.
+There was no HTTP readiness or model response. Owned cleanup passed and the
+profile was unchanged. This second failure is retained, not reported as a pass.
+
+The next diagnostic uses a complete compatible compiler **and** C++ headers,
+installed in an isolated user directory. Reproduce the specific FlashInfer
+compilation before spending another full model load. The new Relay compiler
+fields are already implemented generically; no backend override, unsupported
+compiler switch or global toolchain replacement is needed.
+
+## Nemotron startup failure reproduced on Omarchy — 9 November, 14:02 UTC
+
+The user's downloaded `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4`
+checkpoint is complete: 52/52 shards, 21.56 GB, revision prefix `bee7596`.
+An isolated real startup used the existing vLLM 0.33.0/Python/CUDA runtime,
+the same 32k context, one slot and GPU fraction 0.55, on loopback port 8002.
+The first shard took 141.9 seconds before progress became visible; the model
+then loaded all weights. Automatic Marlin selection was already working.
+
+The server failed after 296.44 seconds during FlashInfer XQA JIT compilation
+for sm121. **CUDA 13.2 nvcc rejects the host GCC version: versions later than
+15 are unsupported.** This is a captured compiler error, not evidence of
+insufficient model memory, a wrong ARM executable, or a missing shard.
+Evidence on the machine:
+`/home/istanek/relay-diagnostics/nemotron-load-20261109T135635Z/`.
+The diagnostic recorded its own process group, reached no HTTP readiness,
+cleaned all its processes, and left profile configuration/secrets unchanged.
+
+Next: use a compatible side-by-side host compiler without changing the system
+default, retain the startup log across restarts, expose actual load progress,
+and configure the documented `qwen3_coder`/`nemotron_v3` parsers for this model.
+Parser configuration is a separate tool-use correction, not the compiler fix.
+No new Linux package or GitLab artifact has been published at this checkpoint.
+
+## Real bounded Qwen repair passed; Linux follow-up — 9 November, 13:48 UTC
+
+The command-policy candidate below completed the real packaged test in
+`tests/.tmp/command-lifecycle-qwen-20261109/proof.json`. Root
+`mw9b2zoxtlph4k` ran 13:37:35.793–13:45:19.690 UTC: **463.897 seconds**,
+with one submitted user command and no manual Continue. Spark assigned Mia,
+reviewed the result, strengthened missing verification links and completed.
+The worker's earlier `needs_review` remains recorded; it is not erased by
+the owner's subsequent successful recovery.
+
+Both agents used the same real local Qwen3.8-27B-UD-Q4_K_M with Auto thinking
+and 32k context. Actual wire: **25 model requests** (12 owner, 13 worker),
+two metadata requests, two owner compactions, no retries or cutoffs. The exact
+human brief survived **25/25** requests. Four public test cases and five
+independent HTTP observations passed. All three protected inputs were unchanged.
+The actual worker started `node server.mjs --port=56398` with `background:true`,
+tested it and explicitly stopped that same owned command. The Windows Job was
+empty afterwards; no owned processes, listeners or workspace scheduled tasks
+remained. UI reload during the worker took 210 ms. No personal profile or
+cloud credentials were used. The installed app and loaded model were untouched.
+
+This proves one bounded HTTP implementation/delegation/managed-server scenario,
+**not** whole-StavSpis acceptance, Supabase behavior, an hour-long run, or Linux
+validation. The earlier failed whole-project trials and their safety
+intervention remain below. The user confirmed StavSpis has no Supabase project.
+
+Next authorized work: diagnose the user's already-downloaded Nemotron on
+Omarchy, include the verified common harness repairs in Linux, and replace the
+GitLab Linux 2.5.0 assets after native validation. The Linux persistent profile
+must remain `/home/istanek/relay-linux-build-20261108/.release/interactive-profile`;
+its five connections were restored and must not be replaced by a test profile.
+As of this checkpoint no new package was installed, committed, pushed or published.
+
+## Follow-up command-policy repair — 9 November, 13:25 UTC
+
+The checkout now requires individual approval for recognizable host task/service
+mutations in both Auto and Ask modes. It reuses `commandSafety` and existing
+approvals; `Stop asking` cannot turn this into a blanket grant. Runnable file
+writes and edits are inspected as their actual resulting contents, with the
+same edit semantics and an input hash that prevents approval of stale bytes.
+Read-only scheduler/service queries and ordinary workspace commands retain
+their existing behavior. `run_command` directs servers to the existing managed
+`background:true` path, with server checks performed by the same owning worker.
+
+This is an explicit-command heuristic, **not** containment of arbitrary scripts,
+native code, RPC or externally fetched code. The previous trial's Windows Job
+did what it promised for its descendants; the missing safeguard was for work
+handed to an OS broker. No new orchestrator or process-lifecycle layer was added.
+
+Executed checks: 14/14 focused policy/approval tests, 136/136 related existing
+workspace/approval/key-store tests, 147/147 context tests after the tool-schema
+change, TypeScript, scoped ESLint and diff checks. A separate actual HTTP
+server test verified Stop, closed port/process, a new PID on restart, and an
+unaffected second server. Evidence logs use
+`tests/.tmp/host-persistence-*-20261109.log` and
+`tests/.tmp/human-context-after-host-policy-20261109.log`.
+
+Frozen x64 build wrapper `.release/build-human-context-guidance-20261109.ps1`
+ran 13:24:56–13:36:47 UTC and **passed**, including all seven actual packaged
+UI/native/browser checks. Status is
+`tests/.tmp/human-context-guidance-build-20261109.json`; UI evidence is
+`tests/.tmp/packaged-actual-1794231365840`. BUILD_ID:
+`lJCiT1t6ZcUMHbbWkY8Gq`; source digest:
+`1b385274d47864540425c4c7834cf6f029b66aae3a66d8e9cae25c5c9c2e7640`.
+
+The separately reviewed 600-second real-Qwen probe
+`.release/live-command-lifecycle-qwen-20261109.mjs` was launched at 13:37:10 UTC
+by `.release/run-command-lifecycle-qwen-20261109.ps1` (wrapper PID 75796).
+Evidence/status/log use `tests/.tmp/command-lifecycle-qwen-20261109` and
+`.runner.json` / `.driver.log` suffixes. Read actual terminal proof before
+claiming any model-task success. That probe covers
+one small offline Node HTTP repair, delegation, real responses, managed server
+Stop and cleanup. It is **not** a repeated whole-StavSpis acceptance test.
+The old full-StavSpis guidance launcher was explicitly disabled as superseded;
+its historical driver stays immutable.
+
+The full failed comparison's final wire audit retained the complete original
+human brief in **138/138 requests** (59 owner including a retry, 79 worker),
+versus 0/133 in its baseline. It lasted 36m10.387s and had 89 compactions.
+This proves the measured context-retention repair, not model correctness.
+
+## Safety intervention — 9 November, 13:10–13:12 UTC
+
+The A0ufx trial below is **closed, stopped by the operator, and failed**.
+Its third worker registered and started Windows Scheduled Task
+`\stavspis-dev-server` after foreground `Start-Process` servers were correctly
+terminated by their Windows Job. The task launched a dev server from this exact
+isolated workspace outside the application's process ancestry. It had no time
+trigger, but its registration persisted and its server survived the worker.
+This was not authorized persistence and not a successful task completion.
+
+Root sent Stop through the isolated app's real authenticated renderer session
+(`POST /api/runs/mw98ur1qlh8ldq/stop`, **no body**). An earlier `{}` body was
+rejected with HTTP 415. The root subsequently reached `stopped`; the driver
+closed its owned app and archived evidence. Root verified the task's exact
+action/working directory and each server PID's creation time, then stopped and
+unregistered only that task and terminated its correlated processes. At
+13:11:57 UTC the task, all five recorded PIDs and port-3000 listener were absent.
+The installed Relay PID 53388 and Qwen PID 69924 remained running; `/health`
+returned `ok`. No original project or installed application was changed.
+
+Evidence in `tests/.tmp/stavspis-packaged-human-context-20261109`:
+`safety-intervention.json`, `scheduled-task-cleanup-before.json`,
+`scheduled-task-cleanup-after.json`, and the archived DB/wire/receipt.
+**The old driver's `proof.passed=true` only records its narrower diagnostic
+checks and missed scheduler-launched processes. It must not override this
+intervention or be used as a delivery gate.** Original evidence is retained.
+No autonomous completion, release readiness or complete process containment
+was demonstrated.
+
+The next work is a scoped command-policy correction plus verification of the
+existing managed `background:true` path, not another uncontrolled model trial.
+Command text inspection and Windows Job child lifetime are not an OS sandbox.
+The future driver `.release/live-stavspis-lifecycle-20261109.mjs` leaves the old
+driver immutable, fixes bodyless Stop, treats an operator safety intervention
+as failure, and checks for scheduled task actions referencing its own workspace.
+It never deletes arbitrary host tasks. Syntax and its real read-only Windows
+task query passed; no new model run has been launched.
+
+## Human-context repair comparison — 9 November, 12:34 UTC (historical setup)
+
+The shared exact-human-context repair is in the checkout and frozen build
+**`A0ufxV2WabM4gz8DUTzcX`**, source digest
+`fdb5297344db5522f2a1e0d31a2fc6af9eef1d1cbd5f4b157f916f8758c284a3`.
+Source stage: `.release/relay-human-context-20261109`; actual x64 directory
+package: `dist/human-context-20261109/win-unpacked`. No new NSIS installers
+were built for this candidate yet. Earlier `dist/continuation-20261109`
+installers remain unsuitable for delivery.
+
+The repair preserves actual chronological owner-chat user messages across
+task boundaries and worker assignments, with later corrections taking
+precedence. Generated specifications and coordinator explanations remain
+proposals. Long input has explicit omissions and exact recall; user input,
+working evidence and output reserve are included in context accounting.
+147 context tests, 3 assignment regressions, TypeScript and scoped ESLint
+passed. Independent code review found no blocker for live validation.
+
+Actual packaged UI/native/browser and same-version profile-upgrade checks
+passed: `tests/.tmp/packaged-actual-1794227231099/proof.json`. Old/new actual
+build IDs differ, the isolated chat and bot settings persisted, and cleanup
+passed. This was not an OS installer execution or a model acceptance test.
+
+One new real-model comparison was launched at 12:34:08 UTC by
+`.release/run-human-context-continuation-20261109.ps1`, wrapper PID **76956**,
+driver PID **62240**. Status/log/evidence use
+`tests/.tmp/stavspis-packaged-human-context-20261109` (with `.runner.json`
+and `.driver.log` suffixes). Same immutable latest-history snapshot, original
+Continue click, original bot profile, Qwen/Auto/32k/16k, 3,600-second deadline
+and unlimited shared requests. All 30 original project file hashes matched
+the previous baseline before launch. No Continue/restart or runtime/prompt
+change is allowed during this frozen comparison. Read actual wire using
+`.release/audit-human-goal-wire-20261109.mjs <evidence-dir>`; final retention
+and task correctness are still unproven. Active root run is
+**`mw98ur1qlh8ldq`**, first actual model request 12:35:17.012 UTC. The initial
+read-only audit at 12:36 UTC measured exact full brief retention in 7/7 owner
+requests (no worker requests yet). This is a running prefix, not final acceptance.
+
+Prepared-only delivery helpers are
+`.release/prepare-human-context-preview-20261109.mjs` and
+`.release/check-human-context-preview-20261109.mjs`. Neither was run. A raw
+source build has an incomplete traced standalone relative to the canonical
+packaged runtime; the delivery helper creates a distinct fresh stage from the
+audited packaged files. Do not bypass its source/build/manifest checks, derive
+functional acceptance from lifecycle `proof.passed`, install the candidate,
+retarget the current CMD or publish it before reviewing the completed trial.
+The installed app/model and existing preview CMD are unchanged.
+
+During that frozen run the model submitted unsupported Next.js localhost URLs
+as file-only browser acceptance checks, then weakened functional requirements
+to artifacts. A separate **checkout-only, not-yet-built** guidance correction
+is now in `lib/browserAcceptance.ts`, `lib/contractInput.ts` and `lib/tools.ts`.
+It describes the already supported actual project-test path, retaining
+unverified behavior requirements until a real `scripts.test` check is pinned
+after handoff. It does not relax URL validation or change execution rules.
+Existing contract coverage/correction/browser/project suites: 53/53 passed
+(`tests/.tmp/server-app-acceptance-guidance-20261109.log`). Independent review
+passed, as did all 147 context tests with the new schema text
+(`tests/.tmp/human-context-after-guidance-20261109.log`). A final error-message
+sentence explains that a test needing a local server must start/stop it itself;
+worker background servers correctly do not survive handoff. 11/11 existing
+browser-acceptance tests and scoped ESLint passed. No verifier/regex/lifecycle
+rule or timeout was relaxed.
+Therefore the checkout runtime digest now differs from the frozen candidate;
+do not relabel that candidate or bypass the delivery helper's identity gate.
+
+The user explicitly confirmed during this trial that StavSpis has only source
+code and no prepared Supabase project. Do not inject that reply into the frozen
+trial. Positive cloud upload/download cannot be verified yet; distinguish this
+external dependency from real code defects. In the running comparison the first
+worker failed to define `buildZip`; the parent automatically dispatched a second
+worker, which fixed the compiler error and added seed.sql. Build then passed,
+but only 5/6 declared requirements were covered. Independent review still found
+a missing `/api/documents/[id]/url` route used by ZIP export, silently skipped
+download failures, and a public `documents` bucket inconsistent with the
+original private `stavspis` migration. These are source defects, not evidence
+that Supabase alone explains the unfinished result. A third worker
+`mw99s7rfixwnwn` started at 13:01:13 UTC to start a dev server for browser checks.
+That third worker caused the safety intervention recorded above. The following
+prefix measurement is historical, not final acceptance: 79/79 requests
+(21 owner, 58 worker) retained the full brief. Final metrics are recorded in
+`CONTINUATION-WORK-SCOPE-2026-11-09.md` after the archived evidence is audited.
+
+## New packaged reproduction — closed 9 November, 12:09 UTC
+
+Candidate **`f3vlTQKvq9hoelhdY64OE`** is built for Windows x64 and ARM64 in
+`dist/continuation-20261109`. Both NSIS extraction/hash audits passed (18,286 /
+18,285 files). Actual x64 package UI/native/browser and same-version upgrade
+checks passed; old/new build IDs differ, chat and bot settings persisted.
+Evidence: `tests/.tmp/packaged-actual-1794224418354/proof.json`.
+These checks do **not** establish model task correctness.
+
+The actual packaged UI Continue reproduction **did not finish the task**. Root
+**`mw9739mp2t7qqx`** ended **needs_review after 1,395.103 seconds (23m15s)**,
+with repeated-inspection stagnation and one unfinished plan step. Evidence:
+`tests/.tmp/stavspis-packaged-latest-20261109`. Latest original history, same
+local Qwen, Auto/32k/16k and unchanged Continue were used. Recovery activated
+before the first inference. The single UI POST created one root run with the
+same task and predecessor; two real workers followed:
+
+- Owner: 58 requests / 47 compactions, 80 successful reads, three failed reads.
+- `mw979hmxpkbq5z`: 31 requests / 19 compactions, six writes and one edit;
+  five new source files and two changed files, actual Next build passed.
+- `mw97n9bn0pr9m8`: 44 requests / 26 compactions, 24 browser calls and
+  13 command calls, no source changes; only unconfigured-Supabase page checks.
+
+Total **133 real chat-completion requests / 92 compactions**. Last verification
+was **5/5 checks, 2/6 requirements covered**; the four behavior requirements
+were unverified. No false completed status was recorded. The second worker
+also mixed development servers/builds sharing `.next`, causing a recorded
+production-server HTTP 500; do not confuse that with a Relay UI failure.
+
+**Do not install or publish this candidate as the finished repair.** Independent
+wire review found a second concrete harness defect: the task objective is only
+the 27-character confirmation “ano, muzes pokracovat s Mia”. The substantive
+2,007-character human brief is in the same conversation but an earlier task,
+and was absent in exact full form from **all 133 captured model requests**
+(0/58 owner, 0/75 worker). The copied database retains the exact original;
+`human-goal-wire-audit.json` measures actual message text, including JSON
+escaping. Captures have no explicit run metadata; assignment markers identify
+worker requests, and separate recorded run totals agree. `codingAssignment`
+incorrectly labels the confirmation as the original request. Owner source reads
+also displace the generated specification before dispatch. Neither specification
+filename was explicitly supplied by the human, so generated docs must not be
+promoted to human instructions. The worker assignment weakened actual uploads
+and ZIP contents to base64/placeholder output, contrary to the human brief.
+The actual output ZIP route writes placeholder text for every document. Upload
+puts base64 into `documents.note`, loses it if a note is supplied, and does not
+validate that the target item belongs to the share token's project. Passing
+compilation does not repair or prove these behaviors.
+
+`proof.passed: true` is **lifecycle-only**, explicitly not task correctness.
+Original project, snapshot and source EXE were preserved; no renderer errors.
+After graceful close all new runs were terminal, no owned operation remained
+unsettled, no recorded owned process survived and cleanup errors were empty.
+Read-only process inspection also confirmed the three recorded test server
+PIDs were gone. The isolated trial is closed; no test/model continuation is
+running. The original installed app and externally loaded model were preserved.
+
+The next scoped repair is a shared, bounded, provenance-preserving projection
+of the root conversation's actual user messages: owner compaction, worker
+assignment and explicit-input retention must use it. Preserve task identities,
+budgets and source freshness. No new recovery workflow or guessed goal reset.
+Implementation is in the checkout only; the completed frozen baseline remains
+unchanged and is not a test of that repair. Full terminal evidence and limitations
+are recorded in [the continuation report](CONTINUATION-WORK-SCOPE-2026-11-09.md).
+The prepared preview-retargeting helpers have NOT run, and the current CMD still
+targets the previous stage. The installed app/model remain untouched.
+Older dated sections below are historical states, superseded by this result.
+
+## Current delivery correction — 9 November, after 11:09 UTC
+
+The user reported another failure, export `C:/Users/istanek/Downloads/run1.json`,
+run **`mw95l01y4ob7r3`**. It ran in the **old installed package**, PID 53388,
+started 09:10:01 UTC, BUILD_ID **`MKpkdCh3EFyDQm_Ev5RFr`**. It did not run the
+tested preview `Xq1BhAnFAFi7oeK0lXZBw` (built 10:27 UTC). Local startup/run logs
+and the installed BUILD_ID establish this, not inference from model wording.
+Evidence: `tests/.tmp/delivery-mismatch-20261109.json`; read-only current DB
+backup: `tests/.tmp/stavspis-user-latest-20261109.sqlite`.
+
+The actual profile passes all current same-bot continuation activation guards.
+Its failed run stayed in direct-owner mode: no recovery event, contract, worker
+or write; 281.359s, 21 requests, 18 compactions, 15 listings/38 reads. Initial
+60.784s build timeout settled with an empty Windows Job. This failure never
+reached the Supabase-dependent implementation and must not be explained as
+the missing-backend blocker from the previous isolated trial.
+
+The previous launcher could report success after Electron silently focused an
+already-running old instance. `start-local-fix.mjs` now waits for its own child
+to confirm the actual build and loaded visible window; `electron/main.js`
+reports a lock refusal before startup. No existing process/model is killed.
+9 native-child protocol regressions and lint pass. Actual same-profile conflict
+test passed in 1284ms: launcher exit1, clear error, old PID/model remained alive.
+Evidence: `tests/.tmp/preview-existing-instance-20261109.json`.
+
+Both 2.5.0 Windows installers are being rebuilt by
+`.release/build-delivered-fix-20261109.ps1`, status
+`tests/.tmp/delivered-fix-build-20261109.json`, output
+`dist/continuation-20261109`. Do not claim packaging, actual packaged UI/upgrade,
+or new-history Qwen acceptance passed until their evidence exists. No public
+release or source push yet. Avoid more orchestration changes for this delivery
+mismatch. New run test must use the actual package and latest history with no
+manual coordinator pinning, unchanged Continue and Auto/32k/16k.
+
+## Current outcome — 9 November, after 10:52 UTC
+
+The real original-input continuation on frozen build **`Xq1BhAnFAFi7oeK0lXZBw`**
+is **closed**. Parent `mw94crjy6pw1sx` ran **1413.076 seconds (23m33s)** and
+ended **needs_review**, retaining the pending browser/database step. Same local
+Qwen, Auto, 32k; two implementation batches, their real build repairs and owner
+handbacks proceeded without intervention. Total **82 requests / 39 compactions**,
+eight source files changed, no deletions, no unresolved owned operations,
+original/specifications preserved, no renderer errors; isolated app closed.
+
+Independent real Chrome checks confirmed pages load, and the API returns 503
+because Supabase is not configured. No authenticated CRUD/upload/ZIP workflow
+was verified. All six model-defined requirements were labelled artifact, so
+the 12/12 checks and 6/6 coverage badge must not be presented as functional
+proof; the pending-plan guard is what prevented a false completed task here.
+This establishes automatic continuation/process progress for this reproduction,
+not universal correctness or release readiness. Auto was not a user mistake.
+
+Full evidence and remaining limits:
+[continuation report](CONTINUATION-WORK-SCOPE-2026-11-09.md),
+`tests/.tmp/stavspis-live-contract-20261109/team-summary.json` and
+`independent-runtime.json`. No test remains running. Native preview-launcher
+validation also **passed** with an actual visible desktop window and isolated
+profile; the helper then closed only its own app. Evidence:
+`tests/.tmp/continuation-preview-ui-20261109.json` and
+`tests/.tmp/preview-launcher-1794221670310/proof.json`. This launcher check uses
+no model and is separate from the real Qwen trial. The root
+`Spustit-Relay-AI-Nahled.cmd` now selects this exact frozen build and passed
+`--check`. No installer, commit, push or release update.
+Historical investigation entries below describe earlier states, not active runs.
+
+## Bounded direct-continuation candidate — 9 November, later morning
+
+See the new bounded-context section in
+[work-scope evidence](CONTINUATION-WORK-SCOPE-2026-11-09.md). The withdrawn
+TaskWork experiment remains absent. The candidate reuses existing serial coding
+workers with the **same bot/model** only on explicit continuation after measured
+inspection stagnation, with a multi-step unfinished software project. It retains
+task identity, budget usage, frozen criteria and permission boundaries.
+
+170 regressions, TypeScript, check-JS, lint, production build and bundle passed.
+Frozen build `19livaeFPx9uShWflIdHt`, stage
+`.release/relay-continuation-bounded-20261109`. First full trial
+`mw91u45ahnxo0i` ended at the 1200s diagnostic deadline (1200.585s): 62 total
+parent/worker requests, 41 compactions, six writes/seven edits, six changed
+source files, ongoing TypeScript corrections but no final verification or
+handback. All owned operations settled; specifications/original unchanged;
+zero renderer errors; isolated app closed and local model healthy. Not a pass.
+
+Follow-up `mw92lwd7w1ygrl` is **closed**, evidence
+`tests/.tmp/stavspis-live-bounded-long-20261109`. At **1518.448s** (25m18s)
+the app recorded completed after two serial implementation batches, real
+TypeScript repairs/builds and both parent handbacks without intervention.
+57 total requests, 32 compactions, five source files changed; all operations
+settled, original/specifications unchanged, zero renderer errors. This is not
+an hour-long trial and **not whole-task acceptance success**: its 15/15 checks
+were file/content checks plus a build. A behavioral requirement was incorrectly
+credited from compilation alone. The model admitted no real Supabase flow was
+tested but still declared completion. Independent real Chrome inspection
+confirmed pages load without JS errors and API returns 503 for missing config.
+The first inspection helper had a status-access typo; its failed diagnostic
+is retained beside the corrected `independent-runtime.json` and screenshot.
+
+Current additional repair classifies trusted pinned project evidence during
+coverage evaluation: build/typecheck cannot by themselves certify `behavior`.
+Artifact/compilation-only requirements retain their valid path. Existing saved
+green receipts are re-evaluated; frozen requirements/checks are not replaced.
+Real-process regression covers passing compilation with a wrong function,
+failed runtime assertion, repair and actual pass. 188 related regressions pass;
+TypeScript/lint pass (two pre-existing test warnings). New frozen build being
+prepared: `.release/relay-continuation-behavior-20261109`, status
+`tests/.tmp/continuation-behavior-build.json`, build **`NZjQLJqrKfpwi0H6hf_Mm`**
+passed production build and bundle. Fresh original-input trial
+**`mw93wxpkgzy96w`**, `tests/.tmp/stavspis-live-behavior-20261109`, is closed:
+**430.850s**, needs_review, 13 requests/10 compactions, no writes/worker. One
+reasoning-only output cutoff recovered; seven contract attempts were invalid
+(file checks mapped to behavior, then source_read with substring/missing count).
+The unchanged repetition guard ended it. Original/specifications unchanged,
+zero renderer errors/unsettled operations. **Not a passing trial.**
+
+The latest change only clarifies the existing valid declaration path: if a
+runtime test is not implemented, keep the original behavior requirement with
+empty check lists (unverified), implement, then extend its evidence. Invalid
+source_read errors now name the target and explain numeric file count versus
+substring and runtime correctness. Invalid checks are still rejected, never
+silently removed; no extra planner or permission/criteria relaxation.
+New build **`Xq1BhAnFAFi7oeK0lXZBw`** in
+`.release/relay-continuation-contract-20261109` passed 20 contract regressions,
+production TypeScript/build/bundle. Latest real trial is starting at
+`tests/.tmp/stavspis-live-contract-20261109`, status
+`tests/.tmp/stavspis-live-contract-20261109.runner.json`, wrapper
+`.release/run-continuation-contract-20261109.ps1`. Same original input and
+unchanged long driver (Auto, 32k, 3600s). Do not modify or restart while active;
+follow through its actual terminal evidence. No installer, commit or push;
+final live validation still due.
+
+Active root `mw94crjy6pw1sx`, runner PID 28196. Intake saved 11 checks for six
+requirements after one unknown-project-check-name correction, then dispatched
+worker `mw94gazjac2h0y` (share links/upload); its actual build passed. Caveat:
+the model marked all six requirements as artifact, including runtime claims.
+The build-as-behavior repair does not semantically validate arbitrary model
+classifications. Inspect the final answer/actual runtime coverage independently;
+do not call a green contract full application proof. No extra runtime-policy
+gate or independent model review has been added to this candidate.
+
+## Continued direct-owner regression / Auto versus Low — 9 November morning
+
+See [work-scope evidence](CONTINUATION-WORK-SCOPE-2026-11-09.md).
+**The work-scope experiment has been withdrawn from the working code.** It
+passed deterministic checks but did not reliably repair the real regression.
+Its immutable build `wz5tl2kFsGDbq29QyzF9d` remains in
+`.release/relay-continuation-work-20261109`. Remaining unpublished runtime
+changes are owned command stop/restart and reserved history-envelope space.
+**The user's full continued-task regression remains unresolved.**
+
+Same-input local Qwen comparisons both ended in repeated inspection with no
+mutation or contract registration. Auto `mw8wl20j0wuos1`: 376.916 seconds,
+21 requests, 53 tools, 16 compactions. Low `mw8wvp2ewyzzy8`: 413.675 seconds,
+29 requests, 56 tools, 24 compactions. Low's captured 1024-token thinking cap
+reduced thinking per request but did not repair continuation or shorten this
+task. Both isolated apps closed, original project unchanged, zero renderer
+errors. The user's Auto setting was not a sufficient explanation for failure.
+
+The smaller-catalog diagnostic is **closed**, evidence
+`tests/.tmp/stavspis-live-catalog-20261109`, run `mw8xbu0p4vh3e8`:
+1,026.722 seconds, 54 requests, 74 tools, 43 compactions, six edits/five writes,
+passing real build, eight browser actions. Missing Supabase settings prevented
+functional backend proof. The operator denied broad Node-process termination;
+that ended the run. Not an unattended success. Original files unchanged; zero
+renderer errors. Only the copied profile had a smaller catalog, no personal
+profile or production policy change.
+
+A subsequent unpublished repair adds owned background-command stop/restart.
+`run_command({command: exactOriginal, background:true, stop:true})` cancels the
+existing run resource without executing shell text or stopping the task. It
+retains termination proof/uncertainty and cannot invent a passing check.
+Real process tests and actual local-Qwen run `mw8yg2sk2bj6md` passed:
+42.336 seconds, 12 requests/tools, observed HTTP `one` then `two`, unrelated
+server preserved, no approvals, cleanup confirmed. Evidence:
+`tests/.tmp/managed-restart-live-20261109`. Frozen work-scope build above does
+**not** contain this newer repair.
+
+Repeat on frozen build `xfs9IW7kwYjq3cPGk0wv6` (93 regressions/build/bundle
+passed) ended needs_review: run `mw8ynxvdg42q8g`, 657.914 seconds,
+41 requests, 92 tools, 32 compactions, one edit/two writes, 72 file reads.
+No final build/browser/acceptance registration; one output cutoff recovered.
+It did not reach the new restart API. No operator intervention; original
+project unchanged, zero renderer errors, app closed. Evidence:
+`tests/.tmp/stavspis-live-managed-stop-20261109`. No full project trial is
+still running. The experiment was removed after this failure to avoid adding
+unproven control layers. Final simplified checkout: 92 regressions, TypeScript,
+check-JS and lint pass. Actual Qwen/native restart test `mw8z5mfrt48rl7`
+completed in 36.640 seconds, 12 requests/tools, verified both HTTP values,
+unrelated process preservation and final cleanup, no intervention. Evidence:
+`tests/.tmp/managed-restart-live-final-20261109`. No model test remains active.
+No installer, commit or push was made. Do not publish assets or claim whole
+continuation is fixed; next work should measure bounded implementation through
+the existing worker path instead of adding another plan-only checkpoint.
+
 ## Direct-owner continuation / acceptance coverage investigation — 8 November night
 
 See [continuation evidence](CONTINUATION-COVERAGE-2026-11-08.md). The reported

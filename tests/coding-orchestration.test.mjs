@@ -20,6 +20,7 @@ import { readWorkspaceFile } from "../lib/workspace.ts";
 import { buildReceipt } from "../lib/receipts.ts";
 import { codingReviewApplicability } from "../lib/reviewApplicability.ts";
 import { codingAssignment } from "../lib/codingAssignment.ts";
+import { humanConversationContext, renderHumanConversation } from "../lib/humanConversationContext.ts";
 import { recall } from "../lib/observations.ts";
 import { receiptReviewSummary, runNotice } from "../lib/reviewPresentation.ts";
 import { checkpointCodingWorker, codingClosureCheckpoint, evaluateFinalAnswer, runInspectedCodingVerification } from "../lib/runLoopCompletion.ts";
@@ -54,7 +55,8 @@ async function setup(handler, { persistent = false } = {}) {
   writeFileSync(join(tmp.path, "sort.cjs"), "module.exports = values => [...values].sort();\n");
   writeFileSync(join(tmp.path, "check.cjs"), "require('node:assert/strict').deepEqual(require('./sort.cjs')([10,2,1]),[1,2,10]);\n");
   writeFileSync(join(tmp.path, "package.json"), JSON.stringify({ scripts: { test: "node check.cjs" } }));
-  setSetting("development.node", process.execPath);
+  assert.ok(!process.versions.electron || process.env.SPARK_TEST_NODE, "Electron tests require the actual Node distribution for project npm checks");
+  setSetting("development.node", process.env.SPARK_TEST_NODE || process.execPath);
   const main = { ...getBot(), endpoint: "test", model: "main-model" }, worker = { ...getBot("coder"), endpoint: "test", model: "worker-model" };
   setSetting("bot_profiles", JSON.stringify([main, worker]));
   saveCodingOrchestrationConfig({ orchestratorBotId: "spark", workerBotId: "coder", maxRepairs: 1 });
@@ -444,7 +446,7 @@ test("inspection transition respects missing source, queued input, deadlines, St
 test("coding assignment delivers original and steering separately from an incorrect coordinator diagnosis", async () => {
   const s = await setup((body, res) => {
     const text = body.messages.map(row => row.content).filter(value => typeof value === 'string').join('\n');
-    assert.match(text, /Original user request \(verbatim/);
+    assert.match(text, /Human conversation instructions and context \(verbatim/);
     assert.match(text, /Repair the numeric sort and verify it/);
     assert.match(text, /Latest user instruction/);
     assert.match(text, /Keep equal values in their original order/);
@@ -464,14 +466,15 @@ test("coding assignment delivers original and steering separately from an incorr
 test("long coding originals remain exactly recallable only inside the assigned conversation", async () => {
   const s = await setup(), p = parent(s), recipient = createConversation('Recipient', 'coder');
   const original = 'Preserve all requirements: ' + 'žluťoučký '.repeat(900) + 'FINAL REQUIREMENT: retain empty inputs';
-  db().prepare('UPDATE agent_tasks SET objective=? WHERE id=?').run(original, taskContext(p.entry.run.id).taskId);
+  addMessage(p.conv.id, 'user', original, { runId: p.entry.run.id });
   const text = codingAssignment(p.entry.run.id, recipient.id, 'Do the assigned repair.');
-  const carried = JSON.parse(text.split('Original user request (verbatim unless explicitly excerpted):\n')[1].split('\n\n')[0]);
+  const carried = JSON.parse(text.split('Human conversation instructions and context (verbatim unless explicitly excerpted):\n')[1].split('\n\n')[0]);
   assert.equal(carried.excerpted, true);
-  assert.ok(carried.text.length <= 4000);
+  assert.ok(carried.text.length <= 6000);
   let restored = '', page = 1, record;
   do { record = recall(carried.recall.handle, page++, recipient.id); restored += record.text; } while (page <= record.pages);
-  assert.equal(restored, original);
+  assert.equal(restored, renderHumanConversation(humanConversationContext(p.conv.id, p.entry.run.id)));
+  assert.ok(restored.includes(original));
   assert.equal(recall(carried.recall.handle, 1, p.conv.id), null);
   assert.equal(s.provider.requests.length, 0);
 });

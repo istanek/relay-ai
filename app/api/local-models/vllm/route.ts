@@ -1,11 +1,15 @@
 import { sameOriginJson } from "@/lib/http";
 import { usesVllm, vllmSettings } from "@/lib/vllmSettings";
 import { updateVllmSettings, vllmLog, vllmServerState } from "@/lib/vllmRuntime";
+import { vllmParserSuggestions } from "@/lib/vllmLibrary";
+import { vllmDiagnosticFiles } from "@/lib/vllmDiagnostics";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET() {
   if (!usesVllm()) return Response.json({ error: "Managed vLLM is available on Linux." }, { status: 404 });
-  return Response.json({ settings: vllmSettings(), server: await vllmServerState(), log: vllmLog() }, { headers: { "cache-control": "no-store" } });
+  const settings = vllmSettings();
+  return Response.json({ settings, server: await vllmServerState(), log: vllmLog(),
+    logFile: vllmDiagnosticFiles()?.log, parserSuggestions: vllmParserSuggestions(settings.models) }, { headers: { "cache-control": "no-store" } });
 }
 export async function POST(request: Request) {
   if (!sameOriginJson(request)) return Response.json({ error: "Expected same-origin JSON." }, { status: 403 });

@@ -74,6 +74,29 @@ install or replace Python/CUDA/vLLM. A saved configuration is validated before
 launch; model and runtime compatibility still depend on the installed vLLM.
 The Windows and macOS GGUF/llama.cpp controls are unchanged.
 
+If CUDA rejects a newer system compiler while building a GPU kernel, Advanced
+also accepts an installed C/C++ compiler pair. These paths set `CC`, `CXX` and
+`NVCC_CCBIN` only for Relay's vLLM subprocess; they do not change the system
+compiler or disable CUDA's compatibility checks. On the tested Omarchy host,
+CUDA 13.2 rejected GCC 16 during Nemotron's FlashInfer XQA compilation.
+The standard-library headers must also be compatible: installing an older
+Clang alone did not fix this host because it still selected GCC 16's headers.
+Use a complete compiler and C++ library toolchain supported by the installed
+CUDA toolkit, and verify the actual model's kernel compilation.
+
+For the complete NVIDIA Nemotron 3.5 Lightning 30B A3B NVFP4 library checkpoint,
+Relay supplies the documented `qwen3_coder` tool parser and `nemotron_v3`
+reasoning parser. Previously registered entries with missing parsers offer
+**Use recommended parsers**. Existing explicit values are preserved; stop and
+reload the model to apply saved settings.
+
+The status card displays actual weight-loading and compilation progress from
+vLLM. The first shard can take minutes before its counter advances; 100% of
+weights does not mean the HTTP server is ready. **Server log** shows its local
+file path. Logs rotate across three files of up to 256 KiB each; the last
+failure survives restarting Relay. Request logging is disabled, known secrets
+are masked, and diagnostic state never establishes ownership of a previous PID.
+
 Load registers the actual ready model in Connections and selects it for the
 current bot. Startup restoration preserves the user's model selection. Stop
 also cancels an in-flight Load and clears the last-model startup selection.

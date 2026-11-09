@@ -2,11 +2,14 @@ import { createHash } from "node:crypto";
 import { db, getAgentState, getRun, getSetting, listMessages, listRuns, setSetting } from "./db";
 import { getBot } from "./bots";
 import { resolveEndpoint } from "./provider";
-import { taskContext } from "./taskCoordinator";
+import { recordedTaskPlan, taskContext } from "./taskCoordinator";
 import { splitHandle } from "./observations";
 import { deliverableArtifactPaths, registeredArtifacts } from "./artifactRegistry";
 import type { BotProfile } from "./botTypes";
 import { codingContractRequirement } from "./codingContract";
+import { INSPECTION_STALL_REASON } from "./runProgress";
+import { planProjectChecks } from "./projectChecks";
+import { appendTaskEvent, taskTransaction } from "./taskSchema";
 
 export type CodingOrchestrationConfig = { orchestratorBotId: string; workerBotId: string; maxRepairs: number; autoRouting: boolean };
 type Pinned = CodingOrchestrationConfig & { worker: BotProfile; endpoint: string; model: string; connectionHash: string; repairPolicy?: "budget" };
@@ -63,6 +66,43 @@ export function codingTask(runId?: string): (Pinned & { taskId: string; conversa
   const task = taskContext(runId); if (!task || task.parentRunId) return null;
   const row = codingStore().prepare("SELECT * FROM coding_tasks WHERE task_id=?").get(task.taskId) as { config: string; conversation_id: string } | undefined;
   return row ? { ...JSON.parse(row.config), taskId: task.taskId, conversationId: row.conversation_id } : null;
+}
+/** Continue a stalled, multi-step software implementation through the existing
+ * serial worker path. This is a fresh implementation context for the SAME bot,
+ * not team selection, a new task, a budget reset or independent peer review.
+ * Only an explicit Continue after measured inspection stagnation qualifies. */
+export function recoverStalledCodingContinuation(runId: string): boolean {
+  const run = getRun(runId), task = taskContext(runId);
+  if (!run || run.status !== "running" || !task?.previousRunId || task.parentRunId || codingTask(runId)) return false;
+  const previous = getRun(task.previousRunId);
+  if (previous?.status !== "needs_review" || !previous.error?.startsWith(INSPECTION_STALL_REASON)) return false;
+  const plan = recordedTaskPlan(run.conversation_id, runId);
+  if (!plan || plan.steps.length < 2 || !plan.steps.some(step => step.status !== "completed")) return false;
+  const contract = getAgentState(run.conversation_id).contract;
+  // A frozen command-based or non-file contract cannot be converted to the
+  // coordinator's structured criteria. Preserve it and the direct mode.
+  if (contract && codingContractRequirement(contract)) return false;
+  let worker: BotProfile, config: CodingOrchestrationConfig;
+  try {
+    worker = getBot(task.ownerBotId);
+    if (JSON.stringify(worker) !== run.bot_snapshot) return false;
+    config = validateCodingConfig({ orchestratorBotId: worker.id, workerBotId: worker.id, maxRepairs: 1, autoRouting: false });
+  } catch { return false; } // Deleted/restricted bots never gain new permissions.
+  const paths = registeredArtifacts(runId, true).filter(item => !item.temporary && ["write_file", "edit_file"].includes(item.producer)).map(item => item.path);
+  // Recorded source mutations AND an actual software project are required;
+  // a research plan, PDF helper or arbitrary workspace files are insufficient.
+  if (!planProjectChecks(paths, run.workspace).checks.some(check => check.kind === "project")) return false;
+  const endpoint = resolveEndpoint(run.endpoint);
+  return taskTransaction(db(), () => {
+    if (getRun(runId)?.status !== "running" || codingTask(runId)) return false;
+    pinCodingConfig(runId, { ...config, worker, endpoint: endpoint.id, model: run.model,
+      connectionHash: codingConnectionHash(endpoint), repairPolicy: "budget" });
+    appendTaskEvent(db(), task.taskId, runId, "coding_continuation_recovered", {
+      previousRunId: previous.id, botId: worker.id, endpoint: endpoint.id, model: run.model,
+      reason: "inspection_stagnation", strategy: "same_bot_serial_implementation_batches",
+    });
+    return true;
+  });
 }
 export function codingConversation(conversationId?: string) {
   return conversationId ? codingTask(listRuns(conversationId).find(run => run.status === "running")?.id) : null;

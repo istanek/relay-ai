@@ -1,5 +1,27 @@
 # Relay AI 2.5.0
 
+## Repair update — 9 November 2026
+
+- Continuing a task retains the original human brief and later corrections
+  across delegation and compaction. Older attached documents remain exactly
+  recallable without duplicating their bodies in the instruction reminder.
+- Context projections stay stable between tool steps and are included in the
+  response budget. Coding review distinguishes verified behavior from build-only
+  checks, and managed background servers retain their owned cleanup path.
+- Recognizable OS scheduled-task and service mutations require individual
+  approval, including in Auto mode. This is not an arbitrary-code sandbox.
+- Linux vLLM displays actual startup progress, retains bounded diagnostic logs
+  and its last failure, and accepts an optional compatible compiler pair.
+  Nemotron library entries include the appropriate tool/reasoning parsers;
+  existing entries can apply missing recommended parsers.
+- Preview startup verifies the expected build and visible window. Linux keeps
+  its persistent encrypted profile and desktop window controls.
+
+The same-version package repair is described in the
+[9 November update](RELEASE-2.5.0-REPAIR-2026-11-09.md). Runtime/toolchain
+dependencies remain separate from the app. Existing macOS packages are unchanged;
+Windows ARM64 native testing remains deferred to the user's ARM machine.
+
 ## Updated packages — 8 November 2026
 
 The 2.5.0 downloads are replaced without changing the version number.

@@ -10,7 +10,7 @@ export type HtmlVerifier = (options: { file: string; root: string; selectors?: s
 /** Structured, application-owned browser checks only. Never accept executable page expressions. */
 export function browserAssertion(check: AcceptanceCheck): BrowserAssertion {
   if (check.kind !== "browser") throw new Error("Browser assertions require kind: browser.");
-  if (!/\.html?$/i.test(check.target)) throw new Error("browser checks require a workspace .html or .htm file as target.");
+  if (!/\.html?$/i.test(check.target)) throw new Error('browser checks require a workspace .html or .htm file as target; localhost/dev-server URLs are not supported by this verifier. Keep runtime requirements as kind: "behavior". If no suitable test exists yet, use checks: [] and projectChecks: []; the requirement remains unverified. Have the coding worker add a real runtime test that exits; for Node apps, expose it through package.json scripts.test. If a local server is needed, the test must start and stop it itself before exiting; do not rely on a worker\'s background server surviving handoff. After handoff, the owner links the exact available project check name using extend_verification, then runs verify_task. Project tests must finish within 45 seconds; automatic checks share 120 seconds, and dependencies must already be installed. File presence, build/typecheck or placeholders do not prove behavior; unavailable services/credentials remain blockers.');
   normalizeBrowserSteps(check.steps);
   return normalizeBrowserAssertion(check) as BrowserAssertion;
 }

@@ -192,20 +192,26 @@ export function editWorkspaceFile(path: string, oldText: string, newText: string
   if (!oldText) throw new Error("old_text must not be empty. Use write_file to create a file.");
   const file = readWorkspaceFile(path, root);
   if (expectedHash !== undefined && file.sha256 !== expectedHash) throw new WorkspaceHashConflict(file.path, expectedHash, file.sha256);
-  let needle = oldText, first = file.content.indexOf(needle);
+  return writeWorkspaceFile(path, previewTextEdit(file.content, oldText, newText), root, expectedHash ?? file.sha256);
+}
+
+/** Shared with script approval: inspect exactly the replacement that would be written, without changing a file. */
+export function previewTextEdit(content: string, oldText: string, newText: string): string {
+  if (!oldText) throw new Error("old_text must not be empty. Use write_file to create a file.");
+  let needle = oldText, first = content.indexOf(needle);
   if (first === -1) {
-    const adjusted = withFileLineEndings(oldText, file.content);
-    if (adjusted !== needle) { needle = adjusted; first = file.content.indexOf(needle); }
+    const adjusted = withFileLineEndings(oldText, content);
+    if (adjusted !== needle) { needle = adjusted; first = content.indexOf(needle); }
   }
-  if (first === -1) throw new Error(describeMissingEdit(oldText, file.content));
-  const second = file.content.indexOf(needle, first + 1);
+  if (first === -1) throw new Error(describeMissingEdit(oldText, content));
+  const second = content.indexOf(needle, first + 1);
   if (second !== -1) {
-    const lineOf = (index: number) => file.content.slice(0, index).split(LINES).length;
+    const lineOf = (index: number) => content.slice(0, index).split(LINES).length;
     throw new Error(`old_text matches more than once, at line ${lineOf(first)} and line ${lineOf(second)}. Include more surrounding text so only one place matches.`);
   }
   // The replacement takes the file's endings too, so an edit does not leave one block in the other convention.
-  const replacement = withFileLineEndings(newText, file.content);
-  return writeWorkspaceFile(path, file.content.slice(0, first) + replacement + file.content.slice(first + needle.length), root, expectedHash ?? file.sha256);
+  const replacement = withFileLineEndings(newText, content);
+  return content.slice(0, first) + replacement + content.slice(first + needle.length);
 }
 
 /** Large blocks can be replaced without echoing their old bytes into a tool call.
@@ -214,13 +220,18 @@ export function editWorkspaceLines(path: string, startLine: number, endLine: num
   if (!expectedHash || !/^[a-f0-9]{64}$/i.test(expectedHash)) throw new Error("Line-range edits require the full SHA-256 from read_file in expected_hash.");
   const file = readWorkspaceFile(path, root);
   if (file.sha256 !== expectedHash) throw new WorkspaceHashConflict(file.path, expectedHash, file.sha256);
-  const lines = file.content.split(/(?<=\n)/);
-  if (file.content.endsWith("\n")) lines.push("");
+  return writeWorkspaceFile(path, previewLineEdit(file.content, startLine, endLine, newText), root, expectedHash);
+}
+
+/** Pure counterpart to editWorkspaceLines; validation and write freshness remain in the caller. */
+export function previewLineEdit(content: string, startLine: number, endLine: number, newText: string): string {
+  const lines = content.split(/(?<=\n)/);
+  if (content.endsWith("\n")) lines.push("");
   if (!Number.isInteger(startLine) || !Number.isInteger(endLine) || startLine < 1 || endLine < startLine || endLine > lines.length) throw new Error(`Choose an inclusive line range within 1–${lines.length}.`);
   const removed = lines.slice(startLine - 1, endLine).join("");
   const ending = removed.endsWith("\r\n") ? "\r\n" : removed.endsWith("\n") ? "\n" : "";
   const replacement = newText && ending && !newText.endsWith("\n") ? newText + ending : newText;
-  return writeWorkspaceFile(path, lines.slice(0, startLine - 1).join("") + replacement + lines.slice(endLine).join(""), root, expectedHash);
+  return lines.slice(0, startLine - 1).join("") + replacement + lines.slice(endLine).join("");
 }
 
 export type WorkspaceEntry = { path: string; kind: "file" | "folder"; bytes: number };

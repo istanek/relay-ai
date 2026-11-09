@@ -7,7 +7,7 @@ import type { VllmSettings } from "./vllmTypes";
 export const usesVllm = () => process.platform === "linux";
 const key = "models.vllm.settings";
 export function vllmSettings(): VllmSettings {
-  const defaults: VllmSettings = { python: "", cudaHome: "", cacheDirectory: join(homedir(), ".cache", "huggingface"), port: 8000,
+  const defaults: VllmSettings = { python: "", cudaHome: "", cCompiler: "", cxxCompiler: "", cacheDirectory: join(homedir(), ".cache", "huggingface"), port: 8000,
     contextTokens: 32768, gpuMemoryUtilization: .55, maxSequences: 1, batchTokens: 2048, disableAutotune: true, autoRestore: false, models: [] };
   const saved = getSetting(key);
   if (!saved) return defaults;
@@ -35,7 +35,7 @@ function parser(value: unknown, label: string) {
 export function validateVllmSettings(input: unknown): VllmSettings {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Provide vLLM settings.");
   const v = input as Record<string, unknown>;
-  const allowed = ["python", "cudaHome", "cacheDirectory", "port", "contextTokens", "gpuMemoryUtilization", "maxSequences", "batchTokens", "disableAutotune", "autoRestore", "models"];
+  const allowed = ["python", "cudaHome", "cCompiler", "cxxCompiler", "cacheDirectory", "port", "contextTokens", "gpuMemoryUtilization", "maxSequences", "batchTokens", "disableAutotune", "autoRestore", "models"];
   if (Object.keys(v).some(k => !allowed.includes(k))) throw new Error("Unknown vLLM setting.");
   if (typeof v.gpuMemoryUtilization !== "number" || !Number.isFinite(v.gpuMemoryUtilization) || v.gpuMemoryUtilization < .1 || v.gpuMemoryUtilization > .95) throw new Error("GPU memory fraction must be between 0.10 and 0.95.");
   if (!Array.isArray(v.models) || v.models.length > 30) throw new Error("Keep at most 30 model entries.");
@@ -49,7 +49,10 @@ export function validateVllmSettings(input: unknown): VllmSettings {
     ids.add(id); names.add(name);
     return { id, name, source, toolParser: parser(item.toolParser, "tool parser"), reasoningParser: parser(item.reasoningParser, "reasoning parser"), textOnly: bool(item.textOnly, "text-only setting") };
   });
-  return { python: path(v.python, "Python executable"), cudaHome: path(v.cudaHome, "CUDA directory"), cacheDirectory: path(v.cacheDirectory, "Model cache directory", false),
+  // Absent fields keep profiles saved before compiler selection compatible.
+  const cCompiler = path(v.cCompiler ?? '', 'C compiler'), cxxCompiler = path(v.cxxCompiler ?? '', 'C++ compiler');
+  if (Boolean(cCompiler) !== Boolean(cxxCompiler)) throw new Error('Choose both C and C++ compilers, or leave both empty for the system defaults.');
+  return { python: path(v.python, "Python executable"), cudaHome: path(v.cudaHome, "CUDA directory"), cCompiler, cxxCompiler, cacheDirectory: path(v.cacheDirectory, "Model cache directory", false),
     port: integer(v.port, 1024, 65535, "Port"), contextTokens: integer(v.contextTokens, 8192, 1000000, "Context window"),
     gpuMemoryUtilization: v.gpuMemoryUtilization, maxSequences: integer(v.maxSequences, 1, 16, "Concurrent sequences"), batchTokens: integer(v.batchTokens, 256, 65536, "Batch tokens"),
     disableAutotune: bool(v.disableAutotune, "autotune setting"), autoRestore: bool(v.autoRestore, "startup setting"), models };
@@ -57,6 +60,9 @@ export function validateVllmSettings(input: unknown): VllmSettings {
 export function saveVllmSettings(input: unknown) {
   const value = validateVllmSettings(input);
   if (value.python) { if (!statSync(value.python).isFile()) throw new Error("Python executable is not a file."); accessSync(value.python, constants.X_OK); }
+  for (const [label, executable] of [['C compiler', value.cCompiler], ['C++ compiler', value.cxxCompiler]]) if (executable) {
+    if (!statSync(executable).isFile()) throw new Error(`${label} is not a file.`); accessSync(executable, constants.X_OK);
+  }
   if (value.cudaHome && !statSync(value.cudaHome).isDirectory()) throw new Error("CUDA directory does not exist.");
   for (const model of value.models) if (isAbsolute(model.source)) {
     const config = join(model.source, "config.json");

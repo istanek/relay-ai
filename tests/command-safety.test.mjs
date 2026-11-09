@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { destructiveCommand } from "../lib/commandSafety.ts";
+import { destructiveCommand, hostPersistenceRisk } from "../lib/commandSafety.ts";
 
 test("ordinary build, test and in-workspace cleanup commands need no approval in Auto mode", () => {
   for (const command of [
@@ -45,4 +45,49 @@ test("recursive deletion is flagged only when the whole command reaches outside 
     "Remove-Item `\n  -Recurse -Force `\n  C:\\Users\\me\\x",
   ]) assert.equal(destructiveCommand(command)?.kind, "deletion-outside-workspace", command);
   for (const command of ["rm -rf build", "Remove-Item .\\out -Recurse", "rd /s /q .next", "rm -r ./cache/*", "cd dist && rm -rf *"]) assert.equal(destructiveCommand(command), null, command);
+});
+
+test("OS scheduled tasks and services require individual approval without blocking queries or ordinary servers", () => {
+  for (const command of [
+    "Register-ScheduledTask -TaskName stavspis-dev-server -Action $action -Force; Start-ScheduledTask -TaskName stavspis-dev-server",
+    "ScheduledTasks\\Register-ScheduledTask -TaskName demo -Action $a", "& 'C:\\Windows\\System32\\schtasks.exe' /Create /TN demo /TR node",
+    "schtasks.exe /Run /TN demo", "schtasks /Change /TN demo /Enable", "schtasks /Delete /TN demo /F", "Start-ScheduledTask -TaskName demo",
+    "Set-ScheduledTask -TaskName demo", "Enable-ScheduledTask -TaskName demo", "Unregister-ScheduledTask -TaskName demo", "Stop-ScheduledTask -TaskName demo",
+    "New-Service -Name demo -BinaryPathName node", "Set-Service -Name demo -StartupType Automatic", "Restart-Service demo", "sc.exe create demo binPath= node",
+    "sc.exe config demo start= auto", "sc.exe start demo", "sc.exe delete demo", "sudo systemctl --user enable --now demo.service",
+    "systemctl start demo", "systemctl daemon-reload", "service demo restart", "launchctl bootstrap gui/501 demo.plist", "launchctl kickstart gui/501/demo",
+    "launchctl unload demo.plist", "crontab jobs.txt", "crontab -e", "crontab -r", "cat jobs.txt | crontab -", "crontab -u user jobs.txt",
+    "powershell -NoProfile -Command 'Start-ScheduledTask -TaskName demo'", "cmd /c \"schtasks /Run /TN demo\"",
+    "if ($true) { Register-ScheduledTask -TaskName demo }", "Regis`ter-ScheduledTask -TaskName demo",
+    "Set-Location 'C:\\'; Register-ScheduledTask -TaskName demo", "Write-Output 'C:\\'; Start-ScheduledTask -TaskName demo",
+  ]) assert.equal(destructiveCommand(command)?.kind, "host-persistence", command);
+  for (const command of [
+    "npm run dev", "node server.mjs", "npm test", "Get-ScheduledTask", "Get-ScheduledTaskInfo -TaskName demo", "schtasks /Query /TN demo",
+    "New-ScheduledTaskAction -Execute node", "New-ScheduledTaskTrigger -AtLogOn", "New-ScheduledTask -Action $a -Trigger $t",
+    "Get-Service", "sc.exe query demo", "systemctl --user status demo", "systemctl show demo", "systemctl list-units", "systemctl is-active demo",
+    "launchctl list", "launchctl print gui/501/demo", "crontab -l", "crontab -u user -l", "rg Register-ScheduledTask .",
+    "Write-Output 'Register-ScheduledTask example'", "Write-Output 'example; Start-ScheduledTask -TaskName demo'",
+    "rg 'foo; schtasks /Run | Register-ScheduledTask' .", "git commit -m 'document; systemctl start example'",
+    "# Register-ScheduledTask -TaskName example", "echo \"foo | Register-ScheduledTask\"",
+  ]) assert.equal(hostPersistenceRisk(command), null, command);
+});
+
+test("runnable script strings are checked without treating process cleanup or reports as host registration", () => {
+  for (const text of [
+    "const cp = require('node:child_process'); cp.execSync('schtasks /Create /TN demo /TR node');",
+    JSON.stringify({ scripts: { setup: "systemctl --user enable demo" } }),
+    "#!/bin/sh\ncrontab ./jobs\n",
+  ]) assert.equal(hostPersistenceRisk(text, { script: true })?.kind, "host-persistence", text);
+  assert.equal(hostPersistenceRisk("const child = spawn('node', ['server.js']); child.kill();", { script: true }), null);
+  assert.equal(hostPersistenceRisk("process.stdout.write('ready');", { script: true }), null);
+  // No scan claims that arbitrary runtimes/dynamic scripts are isolated by a text heuristic.
+  assert.equal(hostPersistenceRisk("node preexisting-setup.mjs"), null);
+});
+
+test("host approval scanning stays bounded on large ordinary scripts and quoted inert text", () => {
+  const text = "const note = 'example; Register-ScheduledTask';\n".repeat(15000);
+  const start = performance.now();
+  assert.equal(hostPersistenceRisk(text), null);
+  assert.equal(hostPersistenceRisk(" ".repeat(200000) + "npm test"), null);
+  assert.ok(performance.now() - start < 5000, "a sub-MB review must not freeze the app");
 });

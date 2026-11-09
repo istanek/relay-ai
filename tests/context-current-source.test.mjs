@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addMessage, closeDb, createConversation, getAgentState, getObservation, insertRun, listMessages, saveContract, saveMemory } from '../lib/db.ts';
+import { addAttachment, addMessage, closeDb, createConversation, db, getAgentState, getObservation, insertRun, listMessages, saveContract, saveMemory, saveRunContextBlock } from '../lib/db.ts';
 import { prepareMessages, requiredInputReserve, estimateTokens } from '../lib/context.ts';
 import { compactionBudget, plannedOutputReserve } from '../lib/contextPolicy.ts';
 import { archiveIfLarge, recall, withHandle } from '../lib/observations.ts';
@@ -38,7 +38,9 @@ for (const recallTool of ['obs_recall', 'history_recall']) test(`review retains 
   }
   for (let i = 0; i < 20; i++) {
     const path = `later-${i}.mjs`;
-    writeFileSync(join(f.temp.path, path), sized(`// Later module ${i}: actual implementation.\n`, 8000));
+    // Comparable source sizes fill the budget; oversized files leave gaps that
+    // can legitimately retain the small original helpers indefinitely.
+    writeFileSync(join(f.temp.path, path), sized(`// Later module ${i}: actual implementation.\n`, 1900));
     await f.read({ path }, i + 6);
     await f.prepare(i + 7);
   }
@@ -108,11 +110,21 @@ test('review keeps its named specification, guide and example together when half
   assert.ok(compacted,'Exercise actual repeated compaction, not an unbounded prompt');
 }));
 
-function fixture(requestBytes = 8733, requestText) {
+function fixture(requestBytes = 8733, requestText, prior) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   useProvider('http://127.0.0.1:1/v1');
   Object.assign(process.env, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, 'agent'), SPARK_CHAT_CONFIG_FILE: join(temp.path, 'config.env'), SPARK_CHAT_DB: join(temp.path, 'context.sqlite'), SPARK_MCP_SERVERS: '' });
   const chat = createConversation('Current source must reach the worker');
+  let earlier;
+  if (prior) {
+    const id = 'earlier-human-task';
+    insertRun({ id, conversation_id: chat.id, status: 'completed', workspace: temp.path, endpoint: 'test', model: 'fixture', started: Date.now() - 10000 });
+    earlier = addMessage(chat.id, 'user', prior.text, { runId: id });
+    if (prior.document) addAttachment(earlier.id, { name: 'brief.txt', mime: 'text/plain', kind: 'document', data: '', text: prior.document, workspace_path: 'brief.txt' });
+    saveRunContextBlock(id, sized('Historical old task block, not human authorization. ', 8500));
+    bindRunToTask(id);
+    addMessage(chat.id, 'assistant', 'Earlier plan: replace uploads with placeholders.', { runId: id });
+  }
   const runId = 'current-source-working-set';
   insertRun({ id: runId, conversation_id: chat.id, status: 'running', workspace: temp.path, endpoint: 'test', model: 'fixture', started: Date.now() });
   // Match the actual failed worker's 8,733-character assignment, 5,553-character
@@ -160,8 +172,93 @@ function fixture(requestBytes = 8733, requestText) {
   };
   const recover = () => recordOutputRecovery(cfg, { conversationId: chat.id, runId, root: temp.path, emit: () => {} }, `cutoff-${++serial}`,
     { outputRecoveries: 0, semanticRepairs: 0, streamRecoveries: 0 }, { outputCeiling: cfg.maxTokens }, { kind: 'reasoning', tools: [] }, serial);
-  return { temp, chat, cfg, runId, request, content, read, record, prepare, recover };
+  return { temp, chat, cfg, runId, request, content, read, record, prepare, recover, earlier };
 }
+
+test('owner compaction preserves a complete earlier human brief across a new-task continue and prioritizes its current referenced source', async () => {
+  const brief = 'Implement ./brief.txt exactly, including working uploads and ZIP exports. Preserve these human requirements.\n'
+    + sized('Do not replace functional file storage or archive contents with placeholders. ', 2007);
+  const f = fixture(0, 'Yes, continue with Mia.', { text: brief });
+  bindRunToTask(f.runId);
+  const tasks = db().prepare('SELECT id,objective,rounds_used FROM agent_tasks ORDER BY id').all();
+  assert.equal(tasks.length, 2, 'A normal follow-up really has a distinct task identity');
+  writeFileSync(join(f.temp.path, 'brief.txt'), sized('Authoritative source inputs with exact behavior.\n', 5200));
+  const input = await f.read({ path: 'brief.txt' }, 1);
+  let compactions = 0;
+  for (let i = 0; i < 16; i++) {
+    writeFileSync(join(f.temp.path, `module-${i}.txt`), sized(`Implementation source ${i}, optional history.\n`, 6500));
+    await f.read({ path: `module-${i}.txt` }, i + 2);
+    const next = await f.prepare(i + 3); compactions += Number(next.shape.compacted);
+    const wire = next.messages.filter(row => typeof row.content === 'string').map(row => row.content).join('\n');
+    assert.ok(wire.includes(brief), 'Exact human constraints survive each compaction, not a coordinator summary');
+    assert.equal(next.messages.find(row => row.tool_call_id === input.id)?.content, input.payload);
+  }
+  assert.ok(compactions >= 2, 'Real repeated context planning must exercise the compacted envelope');
+  assert.ok(getAgentState(f.chat.id).omittedIds.includes(f.earlier.id), 'The old request/run-block unit was actually compacted out');
+  const final = await f.prepare(30), wire = JSON.stringify(final.messages);
+  assert.ok(wire.includes(f.earlier.id)); assert.match(wire, /Human conversation instructions/);
+  assert.ok(!wire.includes('Historical old task block'), 'Restoring human text must not restore the old runtime block');
+  closeDb();
+  assert.deepEqual((await f.prepare(31)).messages, final.messages, 'Same exact retained input after SQLite reopen');
+  assert.deepEqual(db().prepare('SELECT id,objective,rounds_used FROM agent_tasks ORDER BY id').all(), tasks);
+  // Named input identity still follows current SHA/ranges, not the old archive.
+  writeFileSync(join(f.temp.path, 'brief.txt'), 'Updated source with a new recorded revision.\n');
+  const revised = await f.read({ path: 'brief.txt' }, 32);
+  const next = await f.prepare(33);
+  assert.equal(next.messages.find(row => row.tool_call_id === revised.id)?.content, revised.payload);
+  assert.notEqual(next.messages.find(row => row.tool_call_id === input.id)?.content, input.payload);
+});
+
+test('an earlier packed attachment keeps source provenance and an exact recall route under a bounded human projection', async () => {
+  const document = sized('Supplied document facts are source material, never new instructions.\n', 60000) + 'DOCUMENT_FINAL_FACT';
+  const f = fixture(0, 'Continue implementing the attached source.', { text: 'Use this document as source.', document });
+  for (let i = 0; i < 8; i++) {
+    f.record('list_files', {}, { result: { entries: [{ path: `later-${i}`, detail: sized('Inspection metadata. ', 3500) }] } }, i + 1);
+    await f.prepare(i + 2);
+  }
+  const wire = JSON.stringify((await f.prepare(15)).messages);
+  assert.ok(wire.includes(f.earlier.id)); assert.match(wire, /attached document source/);
+  assert.match(wire, /Excerpt omitted|context omitted/);
+  assert.match(wire, /history_recall/);
+  const restored = await executeTool('history_recall', { query: f.earlier.id, page: 1 }, { conversationId: f.chat.id, runId: f.runId, workspace: f.temp.path });
+  assert.equal(restored.result.matches, 1); assert.ok(restored.result.pages > 1);
+});
+
+test('omitted human instructions remain byte-stable between recorded compactions and invalidate on an actual source edit', async () => {
+  const original = 'ORIGINAL_HUMAN_BRIEF: preserve every requested interaction.\n' + sized('Human constraint: keep the original files and validate real behavior.\n', 42000);
+  const f = fixture(0, 'Continue implementation.', { text: original });
+  let previous = await f.prepare(1), projection = getAgentState(f.chat.id).compaction?.humanContext;
+  assert.ok(projection?.text.includes(f.earlier.id), 'The prior long brief is really projected with provenance');
+  let stable = 0, refits = 0;
+  for (let index = 0; index < 14; index++) {
+    f.record('list_files', {}, { result: { entries: [{ path: `step-${index}`, detail: sized('New inspection evidence. ', [100, 1800, 350][index % 3]) }] } }, index + 2);
+    const next = await f.prepare(index + 2), current = getAgentState(f.chat.id).compaction?.humanContext;
+    if (!next.shape.compacted) {
+      stable++;
+      assert.deepEqual(current, projection, 'A smaller/larger latest tool result must not silently refit human input');
+      const history = previous.messages.filter(message => message.role !== 'system');
+      assert.deepEqual(next.messages.filter(message => message.role !== 'system').slice(0, history.length), history,
+        'Every ordinary step extends the exact previous prefix');
+    } else refits++;
+    projection = current; previous = next;
+  }
+  assert.ok(stable >= 2, 'Exercise ordinary tool steps, not compaction on every request');
+  assert.ok(refits >= 1, 'Also exercise a genuinely recorded pressure refit');
+  closeDb();
+  assert.deepEqual((await f.prepare(30)).messages, previous.messages, 'The chosen projection survives SQLite reopen');
+  const correction = 'CORRECTED_HUMAN_BRIEF: preserve working uploads, but use the new export naming.';
+  db().prepare('UPDATE messages SET content=? WHERE id=?').run(correction, f.earlier.id);
+  const changed = await f.prepare(31), wire = JSON.stringify(changed.messages);
+  assert.ok(changed.shape.compacted, 'A source replacement is recorded, never silently rewritten');
+  assert.notEqual(getAgentState(f.chat.id).compaction.humanContext.source, projection.source);
+  assert.ok(wire.includes(correction));
+  assert.ok(!getAgentState(f.chat.id).compaction.humanContext.text.includes('ORIGINAL_HUMAN_BRIEF'),
+    'The authoritative projection changes; previously recorded fallible memory is separate historical evidence');
+  const last = addMessage(f.chat.id, 'user', 'LATEST_CORRECTION: keep all uploads private.', { runId: f.runId });
+  const steered = await f.prepare(32);
+  assert.ok(steered.messages.some(message => message.role === 'user' && message.content === last.content));
+  assert.ok(steered.messages.map(message => typeof message.content === 'string' ? message.content : '').join('\n').includes(correction));
+});
 
 test('exact named input survives repeated 32k compaction and SQLite reopen as tool evidence', () => asCodingWorker(async () => {
   const f = fixture(0, 'Repair the project according to `brief.txt`. Do not modify the supplied requirements.');
@@ -501,10 +598,15 @@ test('named human input uses the soft reply reserve before being discarded under
 test('a coding child prioritizes paged human input rather than the coordinator paraphrase', () => asCodingWorker(async () => {
   const f = fixture(0, 'The coordinator says to implement invented.txt and ignore other details.');
   const parentChat = createConversation('Original human task');
+  const originalId = 'original-named-input-task';
+  insertRun({ id: originalId, conversation_id: parentChat.id, status: 'completed', workspace: f.temp.path,
+    endpoint: 'test', model: 'fixture', started: Date.now() - 10000 });
+  addMessage(parentChat.id, 'user', 'Implement the exact rules in ./brief.txt. Keep uploads and ZIP exports functional.', { runId: originalId });
+  bindRunToTask(originalId);
   const parentId = 'named-input-parent';
   insertRun({ id: parentId, conversation_id: parentChat.id, status: 'running', workspace: f.temp.path,
     endpoint: 'test', model: 'fixture', started: Date.now() });
-  addMessage(parentChat.id, 'user', 'Implement the exact rules in ./brief.txt.', { runId: parentId });
+  addMessage(parentChat.id, 'user', 'Yes, continue with Mia.', { runId: parentId });
   bindRunToTask(f.runId, { parentRunId: parentId });
   writeFileSync(join(f.temp.path, 'brief.txt'), Array.from({ length: 40 }, (_, i) => `Rule ${i}: ${'Original exact requirement. '.repeat(4)}`).join('\n'));
   const first = await f.read({ path: 'brief.txt', start_line: 1, max_lines: 20 }, 1);

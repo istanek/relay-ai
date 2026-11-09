@@ -6,21 +6,22 @@ import type { AcceptanceCheck, TaskContract } from "./types";
 export function contractInputDefinition(legacy: ToolDefinition, allowCommands = true): ToolDefinition {
   const properties = legacy.function.parameters.properties!;
   const checks = structuredClone(properties.checks);
+  checks.description = "No test yet: behavior with checks:[], projectChecks:[] stays unverified. source_read proves exposure only.";
   if (!allowCommands) checks.items!.properties!.kind.enum = checks.items!.properties!.kind.enum!.filter(kind => kind !== "command");
   const requirement: Schema = { type: "object", properties: {
     requirement: { type: "string", minLength: 1, maxLength: 300 },
-    kind: { type: "string", enum: ["artifact", "behavior", "source"], description: "artifact: files; source: cited URLs." },
+    kind: { type: "string", enum: ["artifact", "behavior", "source"], description: "artifact: files/build; behavior: runtime, never presence/build; source: cited URLs." },
     checks,
-    projectChecks: { type: "array", maxItems: 64, items: { type: "string", minLength: 1, maxLength: 300 }, description: "Exact names from validation/verify_task; not syntax." },
+    projectChecks: { type: "array", maxItems: 64, items: { type: "string", minLength: 1, maxLength: 300 }, description: "Exact validation/verify_task names. Node runtime tests: scripts.test; after handoff owner links via extend_verification, then verify_task." },
   }, required: ["requirement", "kind", "checks"] };
   return { ...legacy, function: { ...legacy.function,
-    description: "Owner checks. finalReviews: requested [{botId,paths}], [] if none; correct_check needs []. Browser: fresh page, setup then assertion; text_equals needs selector/expected.",
+    description: "Owner checks. finalReviews: requested [{botId,paths}], else []. Browser: setup then assertion; text_equals needs selector/expected.",
     parameters: { type: "object", properties: {
-      operation: { type: "string", enum: ["define", "extend_verification", "correct_check"], description: "Extend evidence. Correct one failed browser check: keep requirement/description; change exact expected/selector OR one setup selector OR append setup. Needs correctionReason, finalReviews:[] and independent review." },
+      operation: { type: "string", enum: ["define", "extend_verification", "correct_check"], description: "Correct one failed browser check: keep requirement/description; change expected/selector or one setup. Needs reason, finalReviews:[], independent review." },
       correctionReason: { type: "string", minLength: 20, maxLength: 1500 },
       objective: { ...properties.objective, description: "Goal; repeat unchanged for extensions." }, scope: properties.scope, constraints: properties.constraints,
       decisions: properties.decisions, risks: properties.risks, finalReviews: properties.finalReviews,
-      requirements: { type: "array", maxItems: 64, items: requirement, description: "Outcomes/checks; limits in constraints. Presence isn't behavior." },
+      requirements: { type: "array", maxItems: 64, items: requirement },
     }, required: ["objective", "requirements", "finalReviews"] },
   } };
 }

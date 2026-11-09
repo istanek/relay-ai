@@ -435,6 +435,10 @@ dependencies, runs checks, builds both Mac variants and opens the output folder.
   rewrites Git history still pauses for a one-time approval, with the matched text
   shown. This is a heuristic over the command text, not a sandbox; ordinary build,
   test and in-workspace cleanup commands keep running unattended.
+- Recognizable OS scheduled-task and service mutations require individual approval
+  in both approval modes, including commands in runnable workspace files. Managed
+  background commands are the supported way to run a server during a task; this
+  command inspection does not contain arbitrary programs or broker calls.
 - Provider usage, including workers, can incur charges. No paid service access,
   downloaded models, external browser CLI or third-party skill is bundled.
 

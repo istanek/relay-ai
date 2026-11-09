@@ -53,6 +53,15 @@ test("an older attachment is excerpted to make room instead of taking its turn w
   const lines = marker => wire.split(`${marker} detailed page content`).length - 1;
   assert.equal(lines("SECOND"), 900, "the newest page is carried whole");
   assert.ok(lines("FIRST") > 0 && lines("FIRST") < 120, `the earlier page is an excerpt, not all 900 lines: ${lines("FIRST")}`);
+  const reminders = prepared.messages.filter(message => typeof message.content === "string" && message.content.startsWith("Human conversation instructions"));
+  assert.ok(reminders.length > 0, "The compacted-out human question survives independently of its old document");
+  for (const reminder of reminders) {
+    assert.match(reminder.content, /Check this first page\./);
+    assert.match(reminder.content, /attached document source: page.html/);
+    assert.match(reminder.content, /history_recall query/);
+    assert.doesNotMatch(reminder.content, /FIRST detailed page content|SECOND detailed page content/,
+      "Instruction preservation must not duplicate packed old document evidence or the current document");
+  }
 });
 
 test("the request being answered is never shortened, even when the window is impossible", async () => {

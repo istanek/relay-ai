@@ -22,7 +22,7 @@ try {
   const started = Date.now();
   const launcher = spawn(process.execPath, [join(source, 'scripts/start-local-fix.mjs')], { cwd: source, env, stdio: 'ignore', windowsHide: true });
   const code = await new Promise((resolve, reject) => { launcher.once('error', reject); launcher.once('exit', resolve); });
-  assert.equal(code, 0); assert.ok(Date.now() - started < 15000, 'Launcher must exit independently of the app.');
+  assert.equal(code, 0); assert.ok(Date.now() - started < 100000, 'Launcher must confirm startup, then exit independently of the app.');
   const path = join(logs, 'spark-chat.log'), deadline = Date.now() + 60000;
   while (Date.now() < deadline) {
     const entries = existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];

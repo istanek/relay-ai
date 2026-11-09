@@ -98,6 +98,20 @@ new output. A process that ended since its last report is reported once, with
 its exit code and last output; the same call after that starts it again, as a
 new action with its own approval.
 
+To restart a server during the same task, the agent can call `run_command`
+with the exact original `command`, `background: true`, and `stop: true`.
+This never executes that command again: it cancels only an existing registered
+resource owned by the active run, through its original Windows job / Unix
+process group. It does not find targets by process name, supplied PID, or port.
+Another run's resources cannot be stopped this way. Tool permissions and
+computer-access policy still apply. The call cannot declare file outputs.
+It waits at most 20 seconds for termination; unconfirmed termination remains
+an error with the original operation unresolved. Confirmed stop leaves the
+task running. Repeated stop is idempotent; the original call without `stop`
+explicitly starts a fresh approved command. The result's `action: "stop"`
+distinguishes management success from command execution, and receipt/check
+extraction excludes it from evidence of a passing command.
+
 Its tool operation stays `executing` while it runs, so the run keeps the writer
 and an identical action is not replayed. Stopping it with an empty-job proof
 settles the operation as completed; without proof it becomes `outcome_unknown`

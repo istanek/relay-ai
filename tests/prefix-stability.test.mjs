@@ -20,7 +20,7 @@ const { closeDb, createConversation, addMessage, appendRuntimeNote, getRun, list
 const { activeRun, beginRun, stopRun } = await import("../lib/runs.ts");
 const { interruptStep, queueMessage } = await import("../lib/steering.ts");
 const { sseData } = await import("../lib/sse.ts");
-const { prepareMessages } = await import("../lib/context.ts");
+const { prepareMessages, estimateTokens } = await import("../lib/context.ts");
 const { resolveEndpoint } = await import("../lib/provider.ts");
 const { OUTPUT_RECOVERY_HINT, limitToTell, statedOutputTokens } = await import("../lib/outputBudget.ts");
 const { NOTE_LABEL, RUN_CONTEXT_LABEL, limitNote, noteTarget, runContextBlock } = await import("../lib/runContext.ts");
@@ -29,7 +29,7 @@ const { getBot, saveBot } = await import("../lib/bots.ts");
 const { delegateTasks } = await import("../lib/delegation.ts");
 const { WORKER_INSTRUCTION } = await import("../lib/workerPolicy.ts");
 const { saveUiPreferences } = await import("../lib/uiPreferences.ts");
-const { availableTools } = await import("../lib/tools.ts");
+const { availableTools, executeTool } = await import("../lib/tools.ts");
 const { POST: chat } = await import("../app/api/chat/route.ts");
 
 const original = { ...process.env }, cleanups = [];
@@ -66,8 +66,11 @@ async function scriptedConversation({ llama, env = {}, runs, between, ctx = 2621
   mkdirSync(workspace, { recursive: true }); writeFileSync(join(workspace, "notes.txt"), NOTES);
   let conversationId = "";
   clock.reset();
+  const first = firstRunSteps({ notes: NOTES, steer: steer ? () => queueMessage(conversationId, activeRun(conversationId).id, STEER_MESSAGE) : undefined });
+  if (pressureHead === 'sub-1k') first[first.length - 1] = { label: 'final answer', reply: { content:
+    `Created script.mjs. Both checks passed: the file exists and node script.mjs prints ${NOTES.split(/\r?\n/).filter(Boolean).length} lines and ${NOTES.split(/\s+/).filter(Boolean).length} words. The input file was preserved.` } };
   const provider = await scriptedProvider({ llama, ctx, reject, afterReply: () => clock.advance(61000),
-    runs: runs ?? [firstRunSteps({ steer: steer ? () => queueMessage(conversationId, activeRun(conversationId).id, STEER_MESSAGE) : undefined }), FOLLOWUP_STEPS] });
+    runs: runs ?? [first, FOLLOWUP_STEPS] });
   cleanups.push(() => provider.close());
   useProvider(provider.url, { X_SEARCH_ENDPOINT: "test", LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
     AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: "", SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "", ...env });
@@ -80,8 +83,11 @@ async function scriptedConversation({ llama, env = {}, runs, between, ctx = 2621
     // The exact-limit case needs a controlled catalog+padding load, not a fixed number of sentences:
     // the larger real catalog and source-scope reminders consumed the old fixture's response room even
     // with HEAD's unchanged context planner. Keep the 16k window and all response-limit assertions unchanged.
+    // Explicit requirement coverage makes the genuine verify_task result larger
+    // than the old unmapped fixture. Recalibrate ONLY synthetic head pressure;
+    // the same real 16k window, 65% retry pressure and exact sub-1k assertion remain.
     const repetitions = pressureHead === "sub-1k"
-      ? Math.floor((21000 - Buffer.byteLength(JSON.stringify(availableTools(bot)))) / Buffer.byteLength(padding))
+      ? Math.floor((20400 - Buffer.byteLength(JSON.stringify(availableTools(bot)))) / Buffer.byteLength(padding))
       : typeof pressureHead === "number" ? pressureHead : 24;
     assert.ok(repetitions > 0, "the fixture catalog must leave room for explicit context pressure");
     saveBot({ ...bot, instructions: bot.instructions + padding.repeat(repetitions) });
@@ -91,7 +97,7 @@ async function scriptedConversation({ llama, env = {}, runs, between, ctx = 2621
   await between?.({ conversationId, workspace });
   provider.nextRun();
   await send(conversationId, FOLLOWUP_REQUEST);
-  return { captured: provider.captured, conversationId, workspace, statuses: listRuns(conversationId).map(run => run.status) };
+  return { captured: provider.captured, conversationId, workspace, statuses: listRuns(conversationId).map(run => run.status), errors: listRuns(conversationId).map(run => run.error) };
 }
 
 /** The history as sent; on cloud the trailing runtime system messages are not history and may change. */
@@ -125,8 +131,8 @@ function assertAppendOnly(captured, llama) {
   return requests;
 }
 
-function assertScriptedRuns({ captured, statuses }, llama) {
-  assert.deepEqual(statuses, ["completed", "completed"]);
+function assertScriptedRuns({ captured, statuses, errors }, llama) {
+  assert.deepEqual(statuses, ["completed", "completed"], JSON.stringify(errors));
   const requests = assertAppendOnly(captured, llama);
   const run1 = requests.filter(entry => entry.run === 1), run2 = requests.filter(entry => entry.run === 2);
   assert.ok(run1.length >= 10 && run2.length >= 2, "both runs have their scripted rounds");
@@ -225,19 +231,28 @@ for (const [llama, steer, path] of [[true, true], [false, true], [true, false], 
 // 14 the final answer after two. In the second, the final answer's retry is left less than 1 KiB: there the labels and
 // limit lines of the block and notes use the context margin. Explicit fixture instructions keep that case below
 // 1 KiB, with padding calibrated to the actual catalog; the precondition below guards the intended boundary.
-for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_command", "final answer 4 KB"], false], [[12], ["final answer 4 KB"], true]])
+for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_command", "final answer 4 KB"], false], [[12], ["final answer"], true]])
   for (const [llama, path] of [[true], [false], [true, LONG_PATH], [false, LONG_PATH]]) test(`16k ${llama ? "llama.cpp" : "cloud"}, context rejections at ${reject.join(", ")}${deep(path)}: every retry states a limit no larger than max_tokens, and the run completes`, async () => {
-    const { captured, statuses } = await scriptedConversation({ llama, ctx: 16384, reject, path, pressureHead: small ? "sub-1k" : false });
-    assert.deepEqual(statuses, ["completed", "completed"]);
+    const { captured, statuses, errors } = await scriptedConversation({ llama, ctx: 16384, reject, path, pressureHead: small ? "sub-1k" : false });
+    assert.deepEqual(statuses, ["completed", "completed"], JSON.stringify(errors));
     assertStatedLimits(captured);
     const rejected = captured.flatMap((entry, index) => entry.step === "rejected (context)" ? [[entry, captured[index + 1]]] : []);
     assert.deepEqual(rejected.map(([, retry]) => retry.step), retried);
     for (const [entry, retry] of rejected) assert.ok(retry.body.max_tokens < entry.body.max_tokens, "the retry leaves the response less room");
     if (small) {
       const retry = rejected.at(-1)[1].body;
-      assert.ok(retry.max_tokens >= 400, `the retry leaves ${retry.max_tokens} tokens`);
+      // Full mapped verification and retained human provenance now consume real
+      // input bytes. At deliberate 65% retry pressure use the runtime's 128-token
+      // floor, not the old fixture's arbitrary400; never discard evidence to
+      // recreate it. The separate8KiB current-input test still requires384.
+      assert.ok(retry.max_tokens >= 128, `the retry leaves ${retry.max_tokens} tokens`);
       assert.ok(retry.max_tokens < 1024, `the fixture must exercise an exact sub-1k limit, got ${retry.max_tokens}`);
       assert.equal(statedLimit(retry.messages), retry.max_tokens, "below 1 KiB the limit is stated exactly");
+      assert.ok(estimateTokens(retry.messages) + Math.ceil(Buffer.byteLength(JSON.stringify(retry.tools)) / 3) + retry.max_tokens <= 16384);
+      const answer = rejected.at(-1)[1].reply.content;
+      assert.match(answer, /Both checks passed.*lines.*words/);
+      assert.ok(estimateTokens([{ role: 'assistant', content: answer }]) <= retry.max_tokens,
+        'The meaningful scripted final response really fits its advertised output allowance');
       // The retry shortens the stored memory to give its response room, down to nothing, but older units stay omitted, so
       // the envelope that points to history_recall stays (it used to vanish with an empty memory and task).
       assert.ok(isCompactedMemory(retry.messages[1]), "the retry keeps the compacted envelope");
@@ -276,14 +291,15 @@ async function pastedRun({ ctx, paste, read, steer = false, llama = true, path, 
     request = request.slice(0, request.length - cut);
   }
   await send(conversationId, request);
-  return { captured: provider.captured, request, statuses: listRuns(conversationId).map(run => run.status), errors: listRuns(conversationId).map(run => run.error) };
+  return { captured: provider.captured, request, conversationId, workspace, statuses: listRuns(conversationId).map(run => run.status), errors: listRuns(conversationId).map(run => run.error) };
 }
 
-// The run's first message is compacted like any earlier message once a steering message is the latest request; only
-// the run block before it stays indispensable. Before blocks the numbers were the same: 16,384 at 32k, and at 16k
-// 2,125 and 1,973 after the steering message (while the first message stayed: 1,024 at 4-7 KiB, 229 and 2 at 10 KiB).
-for (const [ctx, paste, least, path] of [[32768, 40, 16384], [16384, 10, 1900], [32768, 40, 16384, LONG_PATH], [16384, 10, 1900, LONG_PATH]]) test(`${ctx / 1024}k: a ${paste} KiB first message compacts after a steering message${deep(path)}, and the response gets its room back`, async () => {
-  const { captured, request, statuses, errors } = await pastedRun({ ctx, paste, read: 4, steer: true, path });
+// Steering allows the large earlier body to compact, but does not revoke its
+// original instructions. A bounded, exact-source projection costs real tokens:
+// keep the planned 8k output reserve at 32k, not the obsolete full 16k ceiling
+// that depended on dropping the original brief entirely.
+for (const [ctx, paste, least, path] of [[32768, 40, 8192], [16384, 10, 1900], [32768, 40, 8192, LONG_PATH], [16384, 10, 1900, LONG_PATH]]) test(`${ctx / 1024}k: a ${paste} KiB first message compacts after a steering message${deep(path)}, and the response gets its room back`, async t => {
+  const { captured, request, conversationId, workspace, statuses, errors } = await pastedRun({ ctx, paste, read: 4, steer: true, path });
   assert.deepEqual(statuses, ["completed"], JSON.stringify(errors));
   assertStatedLimits(captured);
   const steered = captured.filter(entry => entry.body.messages.some(message => message.role === "user" && message.content === "Please also count the rows."));
@@ -292,7 +308,21 @@ for (const [ctx, paste, least, path] of [[32768, 40, 16384], [16384, 10, 1900], 
     assert.ok(!entry.body.messages.some(message => message.content === request), `${entry.step}: the first message is compacted`);
     assert.ok(entry.body.messages.some(isBlock), `${entry.step}: the run block stays`);
     assert.ok(entry.body.max_tokens >= least, `${entry.step}: max_tokens ${entry.body.max_tokens}`);
+    assert.ok(estimateTokens(entry.body.messages) + Math.ceil(Buffer.byteLength(JSON.stringify(entry.body.tools)) / 3) + entry.body.max_tokens <= ctx,
+      'Retained human context and the advertised output fit the actual serialized request');
+    if (ctx === 32768) {
+      const reminder = entry.body.messages.find(message => message.role === 'user' && text(message.content).startsWith('Human conversation instructions'));
+      assert.ok(text(reminder?.content).includes('Read big.txt and tell me what it holds.'), 'Retain the actual original instruction, not only the new steering');
+      assert.match(text(reminder.content), /Excerpt omitted; history_recall query/);
+    }
   }
+  if (ctx === 32768) {
+    const original = listMessages(conversationId).find(row => row.role === 'user' && row.content === request);
+    let recalled = '', page = 1, result;
+    do { result = (await executeTool('history_recall', { query: original.id, page: page++ }, { conversationId, workspace })).result; recalled += result.text; } while (page <= result.pages);
+    assert.equal(recalled, `[${original.id}] user: ${request}`, 'Every omitted original byte remains recoverable through the advertised tool');
+  }
+  t.diagnostic(`Observed output budgets after steering: ${steered.map(entry => entry.body.max_tokens).join(', ')}`);
   assert.ok(captured.slice(0, 2).every(entry => entry.body.messages.some(message => message.content === request)), "before the steering message the first message is the latest request");
 });
 

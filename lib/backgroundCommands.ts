@@ -20,7 +20,7 @@ type Entry = {
   /** out: the newest output, at most 2 × KEEP characters a stream; total: every character; reported: those a result showed. */
   out: Record<Stream, string>; total: Record<Stream, number>; reported: Record<Stream, number>; lastOutput: number; readyAt: number;
   controller: AbortController; done?: Promise<CommandResult>; result?: CommandResult; endReported: boolean;
-  stopping: boolean; operationId?: string; killNow?: () => void; wake?: () => void;
+  stopping: boolean; stopRequested?: boolean; operationId?: string; killNow?: () => void; wake?: () => void;
 };
 
 export const BACKGROUND_PER_RUN = 4;
@@ -90,7 +90,8 @@ async function waitWhile(entry: Entry, until: () => number, signal?: AbortSignal
 function settle(entry: Entry) {
   const result = entry.result!;
   const detail = result.terminationError ? "Background process termination was not confirmed; writer ownership retained."
-    : entry.stopping ? "Background process stopped when its run ended." : `Background process ended by itself with exit code ${result.exitCode ?? "unknown"}.`;
+    : entry.stopping ? "Background process stopped when its run ended."
+      : entry.stopRequested ? "Background process stopped explicitly by its owning run." : `Background process ended by itself with exit code ${result.exitCode ?? "unknown"}.`;
   settleOperation(entry.operationId!, Boolean(result.terminationError), detail);
 }
 
@@ -106,7 +107,7 @@ export const isBackgroundPoll = (runId: string, command: string) => Boolean(repo
 /** Over the run's limit a background command is refused before its approval, and before an operation is recorded. */
 export function backgroundLimitError(runId: string): string | undefined {
   return ofRun(runId).filter(entry => !entry.result).length >= BACKGROUND_PER_RUN
-    ? `At most ${BACKGROUND_PER_RUN} background commands can run at once in one run; this one was not started. Repeat a running one's exact call to read its output, or run this command without background.`
+    ? `At most ${BACKGROUND_PER_RUN} background commands can run at once in one run; this one was not started. Repeat a running one's exact call to read its output, or add stop:true to stop that owned command before starting another.`
     : undefined;
 }
 
@@ -128,11 +129,36 @@ export async function pollBackgroundCommand(runId: string, command: string, sign
     const result = report(entry, { poll: true, note: "It has ended: this is its last output since the previous report. The same call again starts it anew." });
     return { result, detail: entry.result.terminationError || `${short} - ended in the background (${entry.result.cancelled ? "stopped" : `exit ${entry.result.exitCode}`})${pid}` };
   }
-  const result = report(entry, { poll: true, note: "Still running in the background, not started again: stdout and stderr hold its output since the previous report. It stops when the run ends." });
+  const result = report(entry, { poll: true, note: "Still running in the background, not started again. To stop this run's server before restarting, repeat this command with background:true, stop:true. Do not terminate processes by name or port. It also stops when the run ends." });
   return { result, detail: `${short} - still running in the background${pid}` };
 }
 
 export type BackgroundStart = { result: ReturnType<typeof report>; detail: string; holdOperation?: (id: string) => void };
+
+/** Stop only an existing process resource owned by this run. Never execute the
+ * command again or discover targets through a process name, PID or port. Keep
+ * the ended entry for idempotent stop; an ordinary launch can then restart it. */
+export async function stopBackgroundCommand(runId: string, command: string, signal?: AbortSignal): Promise<BackgroundStart> {
+  signal?.throwIfAborted();
+  const entry = ofRun(runId).filter(item => item.command === command).at(-1);
+  if (!entry) throw new ActionNotStarted("No background command with this exact command line belongs to this run. Nothing was started or stopped. Do not terminate processes by name or port.");
+  if (!entry.result) {
+    entry.stopRequested = true;
+    entry.controller.abort(new DOMException("The owning run requested this background command to stop.", "AbortError"));
+    entry.wake?.();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { await Promise.race([entry.done, new Promise(resolve => { timer = setTimeout(resolve, STOP_WAIT_MS); })]); }
+    finally { clearTimeout(timer); }
+  }
+  signal?.throwIfAborted();
+  const error = entry.result?.terminationError || (!entry.result ? "Background command termination is not confirmed; its operation remains unresolved." : "");
+  // exitCode describes this management action. The stopped child's original
+  // exit status is separate; stopping a server is not cancelling the task.
+  return { result: report(entry, { action: "stop", stopped: !error, cancelled: false, exitCode: error ? 1 : 0,
+    processExitCode: entry.result?.exitCode ?? null, ...(error ? { error } : {}),
+    note: error ? "Do not restart until termination is confirmed." : "This owned command has ended. Call the original command with background:true (without stop) to start it again." }),
+    detail: error || `${command.slice(0, 60)} - owned background command stopped` };
+}
 
 /** Start the command and return once its first output is in. Stop or Send now during that wait stops it again. */
 export async function startBackgroundCommand(command: string, root: string, runId: string, signal?: AbortSignal): Promise<BackgroundStart> {
@@ -181,7 +207,7 @@ export async function startBackgroundCommand(command: string, root: string, runI
   }
   const identity = await entry.identity;
   return {
-    result: report(entry, { note: "Keeps running in the background until this run ends; it is then stopped. Repeat this exact call to read its newer output." }),
+    result: report(entry, { note: "Keeps running until this run ends. To stop it before restarting, repeat with background:true, stop:true; never terminate processes by name or port. Repeat this exact call to read its newer output." }),
     detail: `${short} - running in the background${entry.pid ? ` (pid ${entry.pid})` : ""}`,
     holdOperation: id => {
       entry.operationId = id;

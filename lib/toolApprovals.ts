@@ -14,8 +14,8 @@ import { appendTaskEvent, taskTransaction } from "./taskSchema";
 import { getBot } from "./bots";
 import { resolveEndpoint } from "./provider";
 import { assertGoogleConversationAccess, googleAccountsForBot } from "./googleWorkspacePolicy";
-import { resolveInside, MAX_READ_BYTES } from "./workspace";
-import { destructiveCommand, keyStoreReach, mcpServerReach } from "./commandSafety";
+import { resolveInside, MAX_READ_BYTES, readWorkspaceFile, previewTextEdit, previewLineEdit } from "./workspace";
+import { destructiveCommand, hostPersistenceRisk, keyStoreReach, mcpServerReach } from "./commandSafety";
 import type { CommandRisk } from "./types";
 import { log } from "./log";
 import { codingParentRun } from "./codingOrchestrationState";
@@ -161,10 +161,28 @@ const SCRIPT = /\.(?:[cm]?[jt]sx?|pyw?|ipynb|ps[dm]?1|bat|cmd|sh|bash|zsh|fish|v
  * can write a script and then run it with an innocuous-looking command (`node x.js`). A file without an extension counts
  * when the new file starts with `#!` (a hook, a bin entry).
  */
-function writtenText(tool: string, args: Record<string, unknown>): string | null {
+function writtenText(tool: string, args: Record<string, unknown>, workspace: string): string | null {
   const path = typeof args.path === "string" ? args.path : "", text = tool === "write_file" ? args.content : tool === "edit_file" ? args.new_text : undefined;
   if (typeof text !== "string") return null;
-  return SCRIPT.test(path) || (tool === "write_file" && !/\.[^\\/]*$/.test(path) && text.startsWith("#!")) ? text : null;
+  const extensionless = !/\.[^\\/]*$/.test(path);
+  if (!SCRIPT.test(path) && !extensionless) return null;
+  if (tool === "edit_file") {
+    // A fragment can turn Get-ScheduledTask into Register-ScheduledTask. Judge the resulting script using the same
+    // pure replacement as the writer; approvalBinding binds its current hash, and the writer checks freshness again.
+    try {
+      const file = readWorkspaceFile(path, workspace), existing = file.content;
+      if (!SCRIPT.test(path) && !existing.startsWith("#!")) return null;
+      if (args.start_line !== undefined || args.end_line !== undefined)
+        return previewLineEdit(existing, Number(args.start_line), Number(args.end_line), text);
+      if (typeof args.old_text === "string") {
+        const result = previewTextEdit(existing, args.old_text, text);
+        // Auto mode may return immediately. Bind that inspected post-image to the same file version too.
+        if (args.expected_hash === undefined) args.expected_hash = file.sha256;
+        return result;
+      }
+    } catch { /* Invalid edits still fail in the writer; inspect any independently risky new text before that. */ }
+  }
+  return SCRIPT.test(path) || text.startsWith("#!") ? text : null;
 }
 
 /** Responsibility changes always require consent, regardless of coding approval mode. */
@@ -227,15 +245,19 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   const checks = tool === "verify_task" ? Array.isArray(args.checks) ? args.checks as { target: string; script?: string }[]
     : getAgentState(context.conversationId).contract?.checks.filter(check => check.kind === "command") ?? [] : [];
   // Auto mode still pauses for a command that reaches beyond the task: ending other processes, deleting outside the
-  // workspace, power, disks or registry, the app's saved keys, or an encoded command; and for a script that reaches
-  // for the keys, before it is written.
-  const written = writtenText(tool, args), commands = actionCommands(tool, args, checks);
+  // workspace, power, disks or registry, host tasks/services, the app's saved keys, or an encoded command; and for
+  // runnable script writes that reach for keys or change host tasks/services.
+  const written = writtenText(tool, args, workspace), commands = actionCommands(tool, args, checks);
   // After Gmail, Drive or Calendar content, or outside content in a scheduled run, some actions pause in Ask and Auto
   // mode alike, including fetch_page and the browser's open, which otherwise never ask (lib/untrustedContent.ts).
   const untrusted = untrustedContentRisk(tool, args, context, commands);
-  const risk: CommandRisk | null = (ask ? null
+  const server = serverRisk(tool, args, workspace);
+  // Host mutations require individual consent in either mode; an Ask card must not offer "Stop asking" for them.
+  const host = commands.map(command => hostPersistenceRisk(command)).find((item): item is CommandRisk => Boolean(item))
+    ?? (written ? hostPersistenceRisk(written, { script: true }) : null) ?? (server?.kind === "host-persistence" ? server : null);
+  const risk: CommandRisk | null = host ?? (ask ? null
     : commands.map(command => destructiveCommand(command, workspace)).find((item): item is CommandRisk => Boolean(item))
-      ?? serverRisk(tool, args, workspace) ?? (written ? keyStoreReach(written, { command: false, workspace }) : null)) ?? untrusted;
+      ?? server ?? (written ? keyStoreReach(written, { command: false, workspace }) : null)) ?? untrusted;
   if (!ask && !risk) return;
   const asked = ["control_shared_window", "write_file", "edit_file", "run_command", "mcp_call", "ensure_runtime", "install_skill", "install_mcp_server", "create_bot", "update_bot"].includes(tool) || checks.length > 0;
   if (!asked && !untrusted) return;

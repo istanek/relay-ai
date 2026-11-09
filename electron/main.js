@@ -10,7 +10,7 @@ import { createChromeTabTrustStore } from "./chrome-tab-trust.js";
 import { combineScreenTransports } from "./screen-transports.js";
 import { bundledExtensionVersion, chromeExtensionArchive } from "./chrome-extension-package.js";
 import { createServer } from "node:net";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
@@ -38,6 +38,10 @@ import { startSpectreSupervisor } from "./spectre-supervisor.js";
 // process.env (lib/commandEnvironment.ts).
 const here = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(here, "..");
+// One-use launcher receipt; never expose its path to the server/model's command
+// environment, which is captured below. Normal installed launches do not use it.
+const previewLaunchStatus = process.env.RELAY_PREVIEW_LAUNCH_STATUS;
+delete process.env.RELAY_PREVIEW_LAUNCH_STATUS;
 const portable = preparePortableMode(process.env, projectRoot);
 const displayName = portable ? "Fixer" : "Relay AI";
 const appIcon = extension => join(projectRoot, "build", `${portable ? "fixer-icon" : "icon"}.${extension}`);
@@ -50,6 +54,23 @@ if (process.platform === "linux" && /(?:^|:)hyprland(?:$|:)/i.test(process.env.X
 globalThis.__sparkChatLaunchEnvironment = Object.freeze({ ...process.env });
 
 const standalone = join(projectRoot, process.env.SPARK_BUILD_DIR || ".next", "standalone");
+function runtimeBuildId() {
+  for (const file of [join(standalone, process.env.SPARK_BUILD_DIR || ".next", "BUILD_ID"), join(standalone, ".next-release", "BUILD_ID")]) {
+    try { return readFileSync(file, "utf8").trim(); } catch { /* Development may not have a production build. */ }
+  }
+  return null;
+}
+let previewStartupReported = false;
+let previewStartupTimer;
+function reportPreviewStartup(state, fields = {}) {
+  if (!previewLaunchStatus || previewStartupReported) return;
+  previewStartupReported = true;
+  clearTimeout(previewStartupTimer);
+  try {
+    writeFileSync(previewLaunchStatus + ".tmp", JSON.stringify({ state, pid: process.pid, buildId: runtimeBuildId(), ...fields }));
+    renameSync(previewLaunchStatus + ".tmp", previewLaunchStatus);
+  } catch { /* A closed launcher must not crash the app. */ }
+}
 
 // A separate profile supports isolated packaged-app checks without touching a
 // tester's or developer's existing history. Normal launches keep their profile.
@@ -103,7 +124,14 @@ let spectreSupervisor;
 // A splash can close or time out before the local server has created the real window.
 // That auxiliary window disappearing must not terminate a cold startup.
 let startupInProgress = true;
-if (!app.requestSingleInstanceLock()) app.exit(0);
+if (!app.requestSingleInstanceLock()) {
+  reportPreviewStartup("blocked", { message: "Another Relay instance is already using this profile. The requested preview did not start. Close the installed Relay app and run the preview again. Closing Relay may stop its loaded local model; load it again in the preview." });
+  app.exit(previewLaunchStatus ? 1 : 0);
+}
+if (previewLaunchStatus) previewStartupTimer = setTimeout(() => {
+  reportPreviewStartup("failed", { message: "The requested preview did not open its main window within 90 seconds. Check the app startup log before retrying." });
+  app.quit(); // Only this newly launched preview; never another app/model process.
+}, 90000);
 app.on("second-instance", () => {
   // Auxiliary render/verification windows are deliberately hidden. Restore only
   // our app window, including when a launcher left that window hidden.
@@ -460,8 +488,17 @@ function createWindow(url) {
 
   trusted?.register(window.webContents);
   protectAppNavigation(window.webContents, new URL(url).origin, target => shell.openExternal(target), portable ? "/portable" : "/");
-  window.once("ready-to-show", () => window.show());
-  void window.loadURL(portable ? new URL("/portable", url).href : url);
+  let painted = false, loaded = false;
+  const confirmStartup = () => {
+    if (painted && loaded && !window.isDestroyed()) reportPreviewStartup("ready", { visible: window.isVisible(), windowId: window.id });
+  };
+  window.once("ready-to-show", () => { window.show(); painted = true; confirmStartup(); });
+  void window.loadURL(portable ? new URL("/portable", url).href : url).then(() => {
+    loaded = true; confirmStartup();
+  }).catch(error => {
+    reportPreviewStartup("failed", { message: `The preview window could not load: ${String(error?.message ?? error).slice(0, 300)}` });
+    desktopLog("error", "app.window_load_failed", { error: String(error?.message ?? error).slice(0, 300) });
+  });
 
   return window;
 }
@@ -562,7 +599,7 @@ void app.whenReady().then(async () => {
   try {
     const url = serverUrl = await startServer();
     tellSplash(splash, 70, "Opening the workspace…");
-    desktopLog("info", "app.started", { url, version: app.getVersion(), packaged: app.isPackaged, arch: process.arch, electron: process.versions.electron, buildDir: process.env.SPARK_BUILD_DIR || ".next" });
+    desktopLog("info", "app.started", { url, version: app.getVersion(), packaged: app.isPackaged, arch: process.arch, electron: process.versions.electron, buildDir: process.env.SPARK_BUILD_DIR || ".next", buildId: runtimeBuildId() });
     const window = createWindow(url);
     if (!portable && !devUrl) spectreSupervisor = startSpectreSupervisor({
       logPath: join(app.getPath("userData"), "logs", "spectre-supervisor.log"),
@@ -582,6 +619,7 @@ void app.whenReady().then(async () => {
     window.once("closed", () => closeSplash(splash));
   } catch (error) {
     closeSplash(splash);
+    reportPreviewStartup("failed", { message: `Relay preview startup failed: ${String(error?.message ?? error).slice(0, 300)}` });
     desktopLog("error", "app.start_failed", { error: String(error?.message ?? error).slice(0, 500) });
     showFailure(error);
   } finally {

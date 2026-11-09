@@ -15,6 +15,23 @@ assert.ok(arg('--exe'), 'Pass --exe with the exact unpacked release executable')
 const executable = realpathSync(resolve(arg('--exe'))), sourceBundle = dirname(executable);
 assert.ok((process.platform === 'win32' && process.arch === 'x64') || (process.platform === 'linux' && ['arm64', 'x64'].includes(process.arch)), 'This smoke supports Windows x64 and native Linux x64/ARM64');
 assert.ok(existsSync(join(sourceBundle, 'resources/app/package.json')), 'Expected unpacked audited release bundle');
+const buildIdPaths = ['.next/standalone/.next-release/BUILD_ID', '.next/standalone/.next/BUILD_ID', '.next/BUILD_ID'];
+function packagedBuildId(appRoot) {
+  const ids = [...new Set(buildIdPaths.filter(path => existsSync(join(appRoot, path))).map(path => readFileSync(join(appRoot, path), 'utf8').trim()))];
+  assert.ok(ids.length === 1 && ids[0], `Expected one unambiguous packaged BUILD_ID in ${appRoot}`);
+  return ids[0];
+}
+async function packagedRuntime(application) {
+  return application.evaluate(({ app }, candidates) => {
+    const { existsSync, readFileSync } = process.getBuiltinModule('node:fs'), { join } = process.getBuiltinModule('node:path');
+    const ids = [...new Set(candidates.filter(path => existsSync(join(app.getAppPath(), path))).map(path => readFileSync(join(app.getAppPath(), path), 'utf8').trim()))];
+    if (ids.length !== 1 || !ids[0]) throw Error('Running package has no unambiguous BUILD_ID');
+    return { packaged: app.isPackaged, version: app.getVersion(), buildId: ids[0], arch: process.arch,
+      electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node,
+      profile: app.getPath('userData'), executable: process.execPath };
+  }, buildIdPaths);
+}
+const expectedBuildId = packagedBuildId(join(sourceBundle, 'resources/app'));
 const expectedVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 assert.equal(JSON.parse(readFileSync(join(sourceBundle, 'resources/app/package.json'), 'utf8')).version, expectedVersion);
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE || join(root, 'node_modules/playwright/index.mjs')).href);
@@ -27,7 +44,7 @@ mkdirSync(profile); mkdirSync(workspace);
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const sourceExeHash = sha256(readFileSync(executable));
 const proof = {
-  version: expectedVersion, startedAt: new Date().toISOString(), passed: false,
+  version: expectedVersion, buildId: expectedBuildId, startedAt: new Date().toISOString(), passed: false,
   scope: `Actual packaged ${process.platform} ${process.arch} Electron, real APIs/native modules/settings/Chrome archive/browser acceptance; no model inference, OS dialogs, capture or input control`,
   mockedProviders: false, mockedRoutes: false, mockedNativeDialogs: false, personalProfileUsed: false,
   sourceExecutable: executable, sourceExecutableSha256: sourceExeHash, output,
@@ -97,9 +114,10 @@ try {
   assert.equal(await page.getByRole('textbox', { name: 'Message', exact: true }).isVisible(), true);
   assert.equal(await page.getByRole('button', { name: 'Settings', exact: true }).isVisible(), true);
   proof.checks.mainWindowAndComposer = true;
-  proof.runtime = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, version: app.getVersion(), arch: process.arch,
-    electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, profile: app.getPath('userData') }));
+  proof.runtime = await packagedRuntime(app);
   assert.equal(proof.runtime.packaged, true); assert.equal(proof.runtime.version, expectedVersion); assert.equal(proof.runtime.arch, process.arch);
+  assert.equal(proof.runtime.buildId, expectedBuildId);
+  assert.equal(realpathSync(proof.runtime.executable), realpathSync(join(copiedBundle, relative(sourceBundle, executable))));
   assert.equal(realpathSync(proof.runtime.profile), realpathSync(profile));
   const appGet = async path => page.evaluate(async path => { const response = await fetch(path, { redirect: 'error' }); return { status: response.status, data: await response.json() }; }, path);
   const fresh = await appGet('/api/conversations'); assert.equal(fresh.status, 200); assert.equal(fresh.data.conversations.length, 0);
@@ -196,7 +214,11 @@ try {
     await app.close(); app = null; page = null;
     const previousExe = realpathSync(resolve(arg('--upgrade-from'))), previousBundle = dirname(previousExe);
     const previousVersion = JSON.parse(readFileSync(join(previousBundle, 'resources/app/package.json'), 'utf8')).version;
-    assert.notEqual(previousVersion, expectedVersion, 'Upgrade must begin with an actual older package');
+    const previousBuildId = packagedBuildId(join(previousBundle, 'resources/app'));
+    // A maintained release can intentionally replace its installer without a
+    // version bump. Its actual build must still differ; the same package copied
+    // to another directory is not an upgrade/persistence test.
+    assert.notEqual(previousBuildId, expectedBuildId, 'Upgrade must replace a different actual build, not relaunch the same package');
     const previousCopy = join(isolated, 'previous-package'), upgradeProfile = join(isolated, 'upgrade-profile');
     mkdirSync(upgradeProfile); cpSync(previousBundle, previousCopy, { recursive: true, dereference: true });
     const upgradeEnv = { ...env, SPARK_CHAT_PROFILE: upgradeProfile, SPARK_CHAT_DB: join(upgradeProfile, 'spark-chat.db'),
@@ -215,7 +237,7 @@ try {
         if (!page) await new Promise(done => setTimeout(done, 100));
       }
       assert.ok(page); await page.getByRole('button', { name: 'New chat', exact: true }).waitFor();
-      return app.evaluate(({ app }) => ({ version: app.getVersion(), packaged: app.isPackaged, profile: app.getPath('userData') }));
+      return packagedRuntime(app);
     }
     const post = (path, body) => page.evaluate(async ({ path, body }) => {
       const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -224,19 +246,24 @@ try {
     }, { path, body });
     const oldRuntime = await launchUpgrade(join(previousCopy, relative(previousBundle, previousExe)));
     assert.equal(oldRuntime.version, previousVersion); assert.equal(oldRuntime.packaged, true);
+    assert.equal(oldRuntime.buildId, previousBuildId);
+    assert.equal(realpathSync(oldRuntime.executable), realpathSync(join(previousCopy, relative(previousBundle, previousExe))));
     const created = await post('/api/conversations', { title: 'Release upgrade persistence', bot_id: 'spark' });
     const bot = (await appGet('/api/bots')).data.bots.find(item => item.id === 'spark');
     const saved = await post('/api/bots', { ...bot, name: 'Upgrade test coordinator', instructions: 'Retain this isolated test instruction across the upgrade.' });
     await app.close(); app = null;
     const newRuntime = await launchUpgrade(join(copiedBundle, relative(sourceBundle, executable)));
     assert.equal(newRuntime.version, expectedVersion); assert.equal(newRuntime.packaged, true);
+    assert.equal(newRuntime.buildId, expectedBuildId);
+    assert.equal(realpathSync(newRuntime.executable), realpathSync(join(copiedBundle, relative(sourceBundle, executable))));
     assert.equal(realpathSync(newRuntime.profile), realpathSync(oldRuntime.profile));
     const restored = (await appGet('/api/conversations')).data.conversations.find(item => item.id === created.conversation.id);
     assert.equal(restored?.title, created.conversation.title);
     const restoredBot = (await appGet('/api/bots')).data.bots.find(item => item.id === bot.id);
     assert.equal(restoredBot?.name, saved.bot.name); assert.equal(restoredBot?.instructions, saved.bot.instructions);
     assert.equal((await appGet('/api/diagnostics')).data.app.version, expectedVersion);
-    proof.upgrade = { from: previousVersion, to: expectedVersion, sameProfile: true, chatPreserved: true, botSettingsPreserved: true,
+    proof.upgrade = { from: previousVersion, to: expectedVersion, fromBuildId: previousBuildId, toBuildId: expectedBuildId,
+      sameVersionReplacement: previousVersion === expectedVersion, sameProfile: true, chatPreserved: true, botSettingsPreserved: true,
       personalProfileUsed: false, installedThroughOsWizard: false };
   }
   proof.passed = true;

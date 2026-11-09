@@ -32,6 +32,71 @@ const REDIRECTION = /\d?[<>]{1,2}\s*\S+/g;
 // single-letter switches such as /s /q /f are not paths; /c/Users is.
 const OUTSIDE_WORKSPACE = /(?:^|[\s"'=(])(?:[a-z]:[\\/]|\\\\[^\s]|\/(?![a-z]\b(?![\\/]))[^\s"']*|~(?:[\\/]|$|\s|[;&|)])|\$env:|\$\{?home\}?\b|%(?:userprofile|appdata|localappdata|programdata|programfiles(?:\(x86\))?|systemroot|windir|homepath|homedrive|temp|tmp)%|\.\.(?:[\\/]|$|\s))/i;
 const rule = (source: string) => new RegExp(source, "i");
+const HOST_REASON = "Changes operating-system scheduled tasks or services outside this run's process ownership. They can keep running after Stop, handoff or app exit, so this needs individual approval even in Auto mode. For a temporary dev server, use run_command with background:true and the actual server command; run browser checks in the same worker, then stop that exact command with background:true, stop:true. Do not register an OS task/service to keep a server alive.";
+// This is an approval heuristic, not containment: arbitrary programs can call OS APIs or assemble commands at runtime.
+// Match known host managers in command position, including module-qualified PowerShell cmdlets and quoted exe paths.
+// Read-only queries and construction of a ScheduledTask object do not change the host.
+const HOST_AT = String.raw`(?:^|[|(&{]\s*)(?:sudo\s+(?:-\S+\s+)*)?`;
+const hostVerb = (name: string) => String.raw`${HOST_AT}["']?(?:[a-z]:[\\/][^"'\r\n]*[\\/]|[^\s"'|;&()]*[\\/])?(?:${name})["']?(?=\s|$)`;
+const HOST_COMMANDS = [
+  rule(hostVerb(String.raw`(?:register|set|enable|disable|unregister|start|stop)-scheduledtask|(?:new|set|remove|start|stop|restart|suspend|resume)-service`)),
+  rule(String.raw`${hostVerb("schtasks(?:\\.exe)?")}\s+\/(?:create|run|change|delete|end)\b`),
+  rule(String.raw`${hostVerb("sc(?:\\.exe)?")}\s+(?:create|config|delete|start|stop|failure|failureflag|sdset)\b`),
+  rule(String.raw`${hostVerb("systemctl")}\s+(?:--(?:user|system|now|no-block)\s+)*(?:start|stop|restart|try-restart|reload|reload-or-restart|enable|disable|reenable|mask|unmask|link|edit|daemon-reload)\b`),
+  rule(String.raw`${hostVerb("service")}\s+\S+\s+(?:start|stop|restart|reload|force-reload)\b`),
+  rule(String.raw`${hostVerb("launchctl")}\s+(?:bootstrap|bootout|load|unload|start|stop|kickstart|enable|disable|submit)\b`),
+  rule(String.raw`${hostVerb("crontab")}\s+(?:-u\s+\S+\s+)?(?:-[er]\b|-(?=\s|$)|[^\s-]\S*)`),
+];
+
+/** Ignore quoted data when looking for command positions. Keep a quoted executable after a call operator or at
+ * statement start. This small lexical pass is not a shell parser; interpolation and dynamically assembled code are
+ * outside this heuristic. In particular, a semicolon or pipe in an echo/search string is not a new command. */
+function withoutQuotedArguments(text: string): string {
+  const parts: string[] = [];
+  let copied = 0, previous = "";
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (char !== "'" && char !== '"') { if (!/\s/.test(char)) previous = char; continue; }
+    const start = index, executable = !previous || "|(&{;".includes(previous);
+    for (index++; index < text.length; index++) {
+      // PowerShell paths commonly end in a backslash; it does not escape the closing quote. Single-quoted shells
+      // use literal backslashes too. Only PowerShell's backtick in a double-quoted argument is skipped here.
+      if (char === '"' && text[index] === "`") { index++; continue; }
+      if (text[index] !== char) continue;
+      if (text[index + 1] === char) { index++; continue; }
+      break;
+    }
+    if (!executable) { parts.push(text.slice(copied, start), " __quoted_argument__ "); copied = Math.min(index + 1, text.length); }
+    previous = char;
+  }
+  parts.push(text.slice(copied));
+  return parts.join("");
+}
+
+/** Known host-persistence commands, including literal shell bodies and commands embedded in runnable script text.
+ * Script strings are deliberately conservative (a test fixture may need approval). Reports are not scripts. This
+ * does not inspect fetched/existing scripts or resolve dynamic strings, COM/RPC calls or arbitrary native code. */
+export function hostPersistenceRisk(text: string, { script = false }: { script?: boolean } = {}): CommandRisk | null {
+  const joined = unescape(text);
+  const candidates = [joined];
+  if (script) {
+    // package.json scripts and execSync('schtasks ...') are executable strings, not standalone command positions.
+    for (const literal of joined.matchAll(/(["'])([^"'\r\n]*)\1/g)) candidates.push(literal[2]);
+  } else {
+    // Only known shell command bodies: a quoted search pattern or echo argument is still inert.
+    for (const body of joined.matchAll(/\b(?:powershell|pwsh|cmd|(?:ba|da|z)?sh)(?:\.exe)?\s+(?:-\S+\s+)*?(?:-command|-c|\/c)\s*(["'])([^"'\r\n]*)\1/gi)) candidates.push(body[2]);
+  }
+  for (const candidate of candidates) for (const statement of withoutQuotedArguments(candidate).split(STATEMENT)) {
+    const command = statement.trim();
+    if (command.startsWith("#") || command.startsWith("//")) continue;
+    for (const pattern of HOST_COMMANDS) {
+      const match = pattern.exec(command);
+      if (match) return { kind: "host-persistence", match: match[0].replace(/^[|(&{]\s*/, "").trim().slice(0, 120), reason: HOST_REASON };
+    }
+  }
+  return null;
+}
+
 const RULES: { kind: CommandRisk["kind"]; pattern: RegExp; reason: string; outsideOnly?: boolean }[] = [
   { kind: "process-termination", reason: "Ends processes this task did not start; other work on this computer could be lost.",
     pattern: rule(String.raw`${AT}(?:kill|spps|pkill|killall|taskkill(?:\.exe)?|stop-process)(?=\s|$)|\bxargs\s+(?:-\S+\s+)*(?:sudo\s+)?(?:kill|pkill|taskkill|stop-process)(?=\s|$)|\bfuser\s+-\S*k|\.kill\(\)|\binvoke-cimmethod\b[^\n]*\bterminate\b|\bwmic\s+process\b[^\n]*\b(?:delete|call\s+terminate)\b`) },
@@ -415,6 +480,8 @@ export function mcpServerReach(command: string, args: readonly string[], cwd = "
 
 /** The first rule a command trips, or null when Auto mode may run it. */
 export function destructiveCommand(command: string, workspace = ""): CommandRisk | null {
+  const host = hostPersistenceRisk(command);
+  if (host) return host;
   const joined = unescape(command);
   const outside = OUTSIDE_WORKSPACE.test(joined.replace(REDIRECTION, " "));
   for (const statement of joined.split(STATEMENT)) {

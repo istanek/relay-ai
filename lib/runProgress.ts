@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { posix, win32 } from "node:path";
 import { RECALL_PAGE_BYTES } from "./observations";
 
+export const INSPECTION_STALL_REASON = "Stopped repeated inspections after a bounded correction because they produced no new evidence or changed result. Report the verified findings and their coverage; any unverified or unfinished work remains unfinished.";
+
 type RecordValue = Record<string, any>;
 const object = (value: unknown): RecordValue => value && typeof value === "object" && !Array.isArray(value) ? value : {};
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -433,5 +435,5 @@ export class RunProgress {
   revision() { return this.version; }
 
   instruction() { return this.warned && this.stalled > 0 ? `\n\n${PROGRESS_CORRECTION}\nRecent measured activity: ${JSON.stringify(this.recent)}` : ""; }
-  reason() { return "Stopped repeated inspections after a bounded correction because they produced no new evidence or changed result. Report the verified findings and their coverage; any unverified or unfinished work remains unfinished."; }
+  reason() { return INSPECTION_STALL_REASON; }
 }

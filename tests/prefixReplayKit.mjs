@@ -57,11 +57,17 @@ export const STEER_MESSAGE = "Please also print the word count.";
 export const call = (name, args) => ({ calls: [{ name, args }] });
 /** The first run's replies. `cutoff` adds a write_file cut off at the output
  *  limit; `steer` runs while the write_file round is served (queue steering there). */
-export function firstRunSteps({ cutoff = true, steer } = {}) {
+export function firstRunSteps({ cutoff = true, steer, notes = NOTES } = {}) {
+  const expected = `lines: ${notes.split(/\r?\n/).filter(Boolean).length}\nwords: ${notes.split(/\s+/).filter(Boolean).length}`;
   return [
     { label: "list_files", reply: call("list_files", {}) },
     { label: "read_file 20 KB", reply: call("read_file", { path: "notes.txt" }) },
-    { label: "set_task_contract", reply: call("set_task_contract", { objective: "Count lines and words in notes.txt with a Node script.", scope: ["notes.txt", "script.mjs"], constraints: ["No dependencies"], acceptance: ["node script.mjs prints the line and word counts"], checks: [{ kind: "command", target: "node script.mjs", expected: "lines:", description: "The script runs and prints counts." }, { kind: "file_exists", target: "script.mjs", description: "The script exists." }], decisions: [], risks: [] }) },
+    { label: "set_task_contract", reply: call("set_task_contract", { objective: "Count lines and words in notes.txt with a Node script.", scope: ["notes.txt", "script.mjs"], constraints: ["No dependencies"], requirements: [
+      { requirement: "Print exact line and word counts", kind: "behavior", checks: [
+        { kind: "command", target: "node script.mjs", expected, description: "Exact counts." },
+        { kind: "file_exists", target: "script.mjs", description: "Script exists." },
+      ] },
+    ], finalReviews: [], decisions: [], risks: [] }) },
     { label: "update_plan", reply: call("update_plan", { steps: [{ step: "Inspect notes.txt", status: "completed" }, { step: "Write script.mjs", status: "in_progress" }, { step: "Run and verify", status: "pending" }] }) },
     ...(cutoff ? [{ label: "write_file CUT OFF (length)", reply: { content: "", calls: [{ name: "write_file", args: '{"path":"script.mjs","content":"// script.mjs - counts' }], finish: "length" } }] : []),
     { label: "write_file 6.5 KB" + (steer ? " (+ steering queued)" : ""), before: steer,
@@ -71,7 +77,7 @@ export function firstRunSteps({ cutoff = true, steer } = {}) {
     { label: "run_command", reply: call("run_command", { command: "node script.mjs", outputs: [] }) },
     { label: "update_plan", reply: call("update_plan", { steps: [{ step: "Inspect notes.txt", status: "completed" }, { step: "Write script.mjs", status: "completed" }, { step: "Run and verify", status: "completed" }] }) },
     { label: "verify_task", reply: call("verify_task", {}) },
-    { label: "final answer 4 KB", reply: { content: LONG_ANSWER } },
+    { label: "final answer 4 KB", reply: { content: LONG_ANSWER.replace("`lines: 250`, `words: 4500`", expected.split("\n").map(value => `\`${value}\``).join(", ")) } },
   ];
 }
 export const FOLLOWUP_STEPS = [

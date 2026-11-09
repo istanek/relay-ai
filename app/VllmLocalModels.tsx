@@ -4,11 +4,14 @@ import type { LocalModelsPageProps, LocalView } from "./LocalModelsPage";
 import type { VllmModel, VllmSettings } from "@/lib/vllmTypes";
 import styles from "./VllmLocalModels.module.css";
 import ModelLibrary from "./ModelLibrary";
+import { vllmStartupProgress } from "@/lib/vllmStartupProgress";
 
 const tabs: [LocalView, string][] = [["installed", "Installed"], ["get", "Get models"], ["advanced", "Advanced"]];
 export default function VllmLocalModels({ view, onView, models, server, busy, failure, running, botName, selected, onLoad, onStop, onRefresh }: LocalModelsPageProps) {
   const [config, setConfig] = useState<VllmSettings | null>(null), [saved, setSaved] = useState("");
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [saving, setSaving] = useState(false), [logs, setLogs] = useState("");
+  const [logFile, setLogFile] = useState('');
+  const [parserSuggestions, setParserSuggestions] = useState<Record<string, Pick<VllmModel, 'toolParser' | 'reasoningParser'>>>({});
   const initialized = useRef(false);
   const [entry, setEntry] = useState<Omit<VllmModel, "id">>({ name: "", source: "", toolParser: "", reasoningParser: "", textOnly: true });
   const current = view ?? "installed", changing = Boolean(busy || server?.loading), dirty = Boolean(config && JSON.stringify(config) !== saved);
@@ -24,6 +27,7 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
         if (controller.signal.aborted) return;
         if (!initialized.current || !dirtyRef.current) { initialized.current = true; setConfig(data.settings); setSaved(JSON.stringify(data.settings)); }
         setLogs(data.log || "");
+        setLogFile(data.logFile || ''); setParserSuggestions(data.parserSuggestions || {});
       } catch (caught) { if (!controller.signal.aborted) setError((caught as Error).message); }
       finally { if (!controller.signal.aborted) timer = setTimeout(refresh, server?.loading ? 2500 : 10000); }
     };
@@ -45,6 +49,7 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
     }
   };
   const status = server?.loading ? `Loading ${server.loading}…` : server?.running ? `Serving ${server.model}` : "No model running";
+  const progress = server?.loading ? vllmStartupProgress(logs) : '';
   return <div className={`sp-lm ${styles.root}`}>
     <div className="sp-lm-nav"><div className="sp-lm-tabs" role="tablist" aria-label="Local models views">{tabs.map(([id, title], index) =>
       <button key={id} role="tab" aria-selected={current === id} aria-controls={`vllm-${id}`} id={`vllm-tab-${id}`} tabIndex={current === id ? 0 : -1}
@@ -60,10 +65,11 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
       {server?.running && <p>{selected ? `Selected for ${botName}.` : `Choose this connection in the model menu to use it for ${botName}.`}</p>}
       {server?.occupied && !server.ours && <p role="note">This server was started outside Relay. You can use it in chat; stop it in its original launcher before using Load here.</p>}
       {server?.loading && <p>Model initialization can take several minutes. You can cancel loading at any time.</p>}
+      {progress && <p role="status">{progress}{/\b0\/\d+/.test(progress) && ' · Preparing the first shard can take several minutes.'}</p>}
       {running && <p>Finish or stop the running agent task before changing its model.</p>}
       {(failure || error) && <p className="sp-modal-warn" role="alert">{error || failure}</p>}
       {notice && <p role="status">{notice}</p>}
-      {logs && <details><summary>Server log</summary><pre className={styles.log}>{logs}</pre></details>}
+      {(logs || logFile) && <details><summary>Server log</summary>{logFile && <p className={styles.path}>Saved on this device: {logFile} (rotated; up to 768 KiB)</p>}<pre className={styles.log}>{logs || 'No server output yet.'}</pre></details>}
     </div>
     <section role="tabpanel" id="vllm-installed" aria-labelledby="vllm-tab-installed" hidden={current !== "installed"}>
       <div className={styles.row}><h3>Models</h3><button onClick={onRefresh} disabled={changing}>Refresh</button></div>
@@ -78,6 +84,9 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
         </div></div>
         <p className={styles.path}>{model.source}</p>
         <p>{model.toolParser ? `Tools: ${model.toolParser}` : "No tool parser configured"}{model.reasoningParser ? ` · Reasoning: ${model.reasoningParser}` : ""}{model.textOnly ? " · Text only" : ""}</p>
+        {parserSuggestions[model.id] && <div><p>This checkpoint has recommended parsers for tools and reasoning. Stop the model before applying them, then Load again.</p>
+          <button disabled={locked || dirty} onClick={() => void save({ ...config, models: config.models.map(item => item.id === model.id
+            ? { ...item, toolParser: item.toolParser || parserSuggestions[model.id].toolParser, reasoningParser: item.reasoningParser || parserSuggestions[model.id].reasoningParser } : item) })}>Use recommended parsers</button></div>}
       </div>)}
       {models.filter(model => !config?.models.some(entry => entry.id === model.file)).map(model => <div className={styles.card} key={model.file}>
         <div className={styles.row}><strong>{model.name}</strong><button disabled={changing || running || dirty || !config?.python || Boolean(server?.occupied && !server.ours)} onClick={() => onLoad(model)}>Load</button></div>
@@ -108,6 +117,9 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
         <label>Python executable<input value={config.python} onChange={e => change("python", e.target.value)} placeholder="/home/user/vllm-env/bin/python" /></label>
         <p>Use an existing Python environment with vLLM installed for this GPU. Relay starts and stops it; it does not replace your CUDA or Python installation.</p>
         <label>CUDA directory (optional)<input value={config.cudaHome} onChange={e => change("cudaHome", e.target.value)} /></label>
+        <label>C compiler (optional)<input value={config.cCompiler} onChange={e => change('cCompiler', e.target.value)} placeholder="/usr/bin/gcc-15" /></label>
+        <label>C++ compiler (optional)<input value={config.cxxCompiler} onChange={e => change('cxxCompiler', e.target.value)} placeholder="/usr/bin/g++-15" /></label>
+        <p>Choose an installed compiler pair supported by your CUDA toolkit if the system compiler is too new. These paths apply only to Relay's vLLM process; leaving both empty uses system defaults.</p>
         <label>Model cache directory<input value={config.cacheDirectory} onChange={e => change("cacheDirectory", e.target.value)} /></label>
         <div className={styles.grid}>
           <label>Port<input type="number" min={1024} max={65535} value={config.port} onChange={e => change("port", Number(e.target.value))} /></label>

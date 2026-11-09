@@ -34,6 +34,7 @@ import { fileURLToPath } from "node:url";
 const DAY = 24 * 60 * 60 * 1000;
 export const ALWAYS_KEEP = ["chrome-browser-build", "builder-cache", "workspace-final-2026-10-21", "workspace-redesign-verified-2026-10-21", "workspace-ready-2026-10-21", "delete-last-chat-2026-10-21", "chrome-main-2026-10-21", "run-completion-2026-10-21", "stop-cancelled-image-2026-10-21",
   "memory-project-preview-2026-11-02-v2", "relay-evidence-preview-v3", "relay-team-phases-preview-v4", "relay-team-repair-preview-v3",
+  "relay-continuation-contract-20261109", "relay-repair-final-20261109",
   "relay-harness-consolidation-preview-v41", "relay-local-budget-preview-v43", "relay-harness-contracts-preview-v44", "relay-acceptance-review-preview-v45", "relay-acceptance-review-preview-v45-final", "relay-acceptance-correction-preview-v46", "relay-acceptance-correction-preview-v47", "relay-acceptance-correction-preview-v48", "relay-acceptance-correction-preview-v49", "relay-acceptance-correction-preview-v50", "relay-acceptance-correction-preview-v51"];
 /**
  * Root builds a tracked launcher runs. Running the app writes nothing into its build, so a preview someone opens every
@@ -41,6 +42,7 @@ export const ALWAYS_KEEP = ["chrome-browser-build", "builder-cache", "workspace-
  * (review of item 23, 21 Oct 2026).
  */
 export const LAUNCHED_BUILDS = { ".next-preview": "Start-Local-Fix.cmd runs it", ".next-check": "Local preview launcher selects it",
+  ".next-continuation-contract-20261109": "Continuation repair preview launcher selects it",
   ".next-memory": "Memory preview launcher selects it", ".next-evidence": "Run-evidence preview launcher selects it", ".next-consolidation": "Validated harness preview launcher selects it" };
 const RELEASE_STAGE = /^(?:relay-ai|release)-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)-build$/;
 const PROOF = /(?:proof|result|evidence|audit)[^\\/]*\.json$/i;

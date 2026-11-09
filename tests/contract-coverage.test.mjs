@@ -7,7 +7,8 @@ import { beginRun, stopRun } from '../lib/runs.ts';
 import { executeTool, tools, availableTools } from '../lib/tools.ts';
 import { contractCoverage, assertContractStrengthening } from '../lib/contractCoverage.ts';
 import { recordTaskContract, markTaskAction, taskContext, taskEvents, taskRecoveryInstruction } from '../lib/taskCoordinator.ts';
-import { contractDigest } from '../lib/artifactVerification.ts';
+import { contractDigest, projectCoverageResults, verificationIsCurrent } from '../lib/artifactVerification.ts';
+import { planProjectChecks } from '../lib/projectChecks.ts';
 import { RunProgress } from '../lib/runProgress.ts';
 import { contractInputDefinition } from '../lib/contractInput.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
@@ -343,7 +344,8 @@ test('reordering coverage references alone is not a stronger immutable version',
 
 test('greenfield behavior stays unverified until real project checks exist; unknown names never freeze and actual execution supplies coverage', async () => {
   const { root, context, conversation } = setup();
-  setSetting('development.node', process.execPath);
+  assert.ok(!process.versions.electron || process.env.SPARK_TEST_NODE, 'Electron tests require the actual Node distribution for project npm checks');
+  setSetting('development.node', process.env.SPARK_TEST_NODE || process.execPath);
   const planned = { ...original(context.runId), objective: 'Implement the answer function', scope: ['answer.cjs'], acceptance: ['The answer function returns 42'],
     checks: [{ kind: 'file_exists', target: 'answer.cjs', description: 'Implementation module exists' }],
     coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'behavior', checkIndexes: [] }] };
@@ -375,6 +377,42 @@ test('greenfield behavior stays unverified until real project checks exist; unkn
   assert.equal(passed.result.acceptanceCoverage.requirements[0].status, 'covered');
   assert.equal(passed.result.results.find(result => result.check.description === reference).evidence.exitCode, 0);
   assert.deepEqual(getAgentState(conversation.id).contract.acceptance, planned.acceptance);
+});
+
+test('a real passing build cannot certify runtime behavior or reuse an old green coverage badge', async () => {
+  const { root, context, conversation } = setup();
+  assert.ok(!process.versions.electron || process.env.SPARK_TEST_NODE, 'Electron tests require the actual Node distribution for project npm checks');
+  setSetting('development.node', process.env.SPARK_TEST_NODE || process.execPath);
+  writeFileSync(join(root, 'answer.cjs'), 'module.exports = () => 41;\n');
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { build: 'node --check answer.cjs' } }));
+  const build = 'Existing project build: .', testName = 'Existing project test: .';
+  const contract = { ...original(context.runId), objective: 'Implement the answer function', scope: ['answer.cjs'],
+    acceptance: ['The answer function returns 42'], checks: [{ kind: 'file_exists', target: 'answer.cjs', description: 'Module exists' }],
+    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'behavior', checkIndexes: [], projectChecks: [build] }] };
+  await executeTool('set_task_contract', toolContract(contract), context);
+  const compiled = (await executeTool('verify_task', {}, context)).result;
+  assert.equal(compiled.checksPassed, true, 'The real compiler passed');
+  assert.equal(compiled.passed, false, 'Compilation did not exercise the function');
+  assert.match(compiled.acceptanceCoverage.requirements[0].detail, /compilation, not runtime behavior/);
+  const oldGreen = { ...getAgentState(conversation.id).verification, passed: true,
+    acceptanceCoverage: { ...compiled.acceptanceCoverage, complete: true } };
+  saveVerification(conversation.id, oldGreen);
+  assert.equal(verificationIsCurrent(conversation.id, root), false, 'Pre-upgrade green badges are recomputed from the actual evidence');
+  const plan = planProjectChecks(['answer.cjs'], root);
+  const trusted = projectCoverageResults(compiled.results.map(result => ({ ...result,
+    evidence: { ...result.evidence, projectCheckPurpose: 'test' } })), plan);
+  assert.equal(contractCoverage(contract, compiled.results, trusted).complete, false, 'A receipt label cannot turn the trusted build into a test');
+  assert.equal(contractCoverage({ ...contract, coverage: [{ ...contract.coverage[0], kind: 'artifact' }] }, compiled.results, trusted).complete, true,
+    'Explicit artifact/compilation tasks may legitimately finish after a build');
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { build: 'node --check answer.cjs', test: 'node check.cjs' } }));
+  writeFileSync(join(root, 'check.cjs'), "require('node:assert/strict').equal(require('./answer.cjs')(), 42);\n");
+  await executeTool('set_task_contract', { operation: 'extend_verification', objective: contract.objective, finalReviews: [],
+    requirements: [{ requirement: contract.acceptance[0], kind: 'behavior', checks: [], projectChecks: [testName] }] }, context);
+  assert.equal((await executeTool('verify_task', {}, context)).result.passed, false, 'The real behavioral assertion now catches the defect');
+  writeFileSync(join(root, 'answer.cjs'), 'module.exports = () => 42;\n');
+  assert.equal((await executeTool('verify_task', {}, context)).result.passed, true);
+  assert.equal(verificationIsCurrent(conversation.id, root), true);
+  assert.deepEqual(getAgentState(conversation.id).contract.coverage[0].projectChecks, [build, testName], 'Frozen checks are retained');
 });
 
 test('owner extends only missing evidence after real verification, preserves history, and retries idempotently across Continue', async () => {

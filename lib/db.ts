@@ -72,6 +72,8 @@ export type ObservationRow = {
  * and plan the compacted-memory message states, frozen with it. limit: the window it compacted for; a larger window
  * restores the history. memory and forced: how the step's request was fitted, for its telemetry (lib/context.ts). */
 export type CompactionRecord = { atRequest: number; limit: number; budget: number; beforeTokens: number; afterTokens: number; evidence?: { runId: string; after: string; text: string; briefText: string; brief?: boolean };
+  /** Omitted human instructions, fitted and frozen at this compaction boundary. */
+  humanContext?: { source: string; text: string };
   packed: number; omitted: number; task: string; memory?: "none" | "reused" | "reducer" | "extractive"; forced?: boolean };
 
 export type AttachmentRow = {

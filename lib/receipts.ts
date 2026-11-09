@@ -95,7 +95,7 @@ export function buildReceipt(runId: string): RunReceipt {
     }
     // A repeated background call only read the output of the copy already listed. A call that failed before it ran
     // (invalid arguments, a busy workspace, Stop) has only an error: it is among the failures, not a command that ran.
-    if (message.name === "run_command" && !result.poll && typeof result.command === "string") receipt.commands.push({ command: result.command, exitCode: result.exitCode, timedOut: result.timedOut, cancelled: result.cancelled, ...(result.running ? { background: true } : {}) });
+    if (message.name === "run_command" && !result.poll && result.action !== "stop" && typeof result.command === "string") receipt.commands.push({ command: result.command, exitCode: result.exitCode, timedOut: result.timedOut, cancelled: result.cancelled, ...(result.running ? { background: true } : {}) });
     if (["write_file", "edit_file"].includes(message.name) && result.verification) receipt.commands.push({ command: result.verification.command, exitCode: result.verification.exitCode, timedOut: Boolean(result.verification.timedOut), cancelled: Boolean(result.verification.cancelled) });
     if (message.name === "fetch_page" && message.state === "done" && !result.error
       && result.url && result.text && !sourcePageIssue(result)) receipt.sources.push({ url: result.url, title: result.title });

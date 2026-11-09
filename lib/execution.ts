@@ -27,6 +27,7 @@ import { bindRunResources, quiesceRunResources } from "./runResources";
 import { drainQueuedContinuations } from "./queuedContinuations";
 import { finalReviewEvidence } from "./finalReviewEvidence";
 import { PROSE_CONTINUATION_HINT } from "./outputBudget";
+import { recoverStalledCodingContinuation } from "./codingOrchestrationState";
 import type { MessageRow } from "./db";
 
 /** How the run's last Jev review routed it (reviewRoute); null when no review ran. */
@@ -87,6 +88,9 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
     emit({ type: "run", run });
     log("info", "run.started", { runId: run.id, conversationId: run.conversation_id, endpoint: run.endpoint, model: run.model, resume: Boolean(options.resume), worker: isWorker() });
     bindRunToTask(run.id, { resume: options.resume });
+    if (options.resume && !isWorker() && !options.scheduled && recoverStalledCodingContinuation(run.id)) {
+      log("info", "run.coding_continuation_recovered", { runId: run.id });
+    }
     // The agent can no longer use a background process once its loop has ended, whichever way: it is stopped
     // here, before the title, lessons and receipt, and before the run releases its workspace writer.
     const outcome = await runChat(run.conversation_id, event => {

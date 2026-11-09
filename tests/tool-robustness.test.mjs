@@ -20,6 +20,7 @@ import { plainStderr } from "../lib/windowsJob.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
 import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
 import { INTERRUPTED_BY_USER, interruptStep, queueMessage } from "../lib/steering.ts";
+import { recordedCommandOutcomes } from "../lib/codingWorkerEvidence.ts";
 
 /*
  * Tool robustness from the owner's real runs (2026-09-25): small models send "" for a default, two chats met at
@@ -243,6 +244,67 @@ test("Send now ends the wait for the writer: the call is interrupted, the wait s
 });
 
 // --- (c) background commands -----------------------------------------------------------------------------------
+
+test("owned background stop releases a real HTTP server, allows restart and preserves another run's server", { timeout: 90000 }, async () => {
+  const root = setup(), otherDir = tempWorkspace(); cleanups.push(() => removeLater(otherDir));
+  const first = running(root), other = running(otherDir.path);
+  const script = dir => {
+    const path = join(dir, "http-server.cjs");
+    writeFileSync(path, `const http = require('node:http'), fs = require('node:fs');
+const server = http.createServer((_q,r)=>r.end('owned-server'));
+server.listen(0,'127.0.0.1',()=>{ fs.writeFileSync('ready.json',JSON.stringify({port:server.address().port,pid:process.pid})); console.log('ready on port '+server.address().port); });`);
+    return node(path);
+  };
+  const command = script(root), otherCommand = script(otherDir.path);
+  const start = async (command, owner, dir) => {
+    const args = { command, background: true };
+    const value = await executeTool("run_command", args, owner.context);
+    await backgroundUntil(value, args, owner.context, result => /ready on port/.test(result.stdout));
+    const info = JSON.parse(readFileSync(join(dir, "ready.json"), "utf8"));
+    assert.equal(await (await fetch(`http://127.0.0.1:${info.port}`, { signal: AbortSignal.timeout(3000) })).text(), "owned-server");
+    return info;
+  };
+  const firstServer = await start(command, first, root), otherServer = await start(otherCommand, other, otherDir.path);
+  await assert.rejects(executeTool("run_command", { command, background: true, stop: true }, other.context), /belongs to this run/);
+  const stopped = await executeTool("run_command", { command, background: true, stop: true }, first.context);
+  assert.equal(stopped.result.stopped, true); assert.equal(stopped.result.running, false);
+  assert.equal(stopped.result.cancelled, false); assert.equal(stopped.result.action, "stop");
+  assert.equal(stopped.result.terminationProof.empty, true);
+  await until(() => gone(firstServer.pid), "the owned server actually exited");
+  await assert.rejects(fetch(`http://127.0.0.1:${firstServer.port}`, { signal: AbortSignal.timeout(3000) }));
+  assert.equal(await (await fetch(`http://127.0.0.1:${otherServer.port}`)).text(), "owned-server", "another run is untouched");
+  assert.equal(getRun(first.entry.run.id).status, "running", "server stop does not stop the task");
+  assert.equal(first.entry.controller.signal.aborted, false);
+  const ops = operationsForRun(first.entry.run.id);
+  assert.equal(ops.length, 1); assert.equal(ops[0].state, "completed");
+  assert.match(ops[0].detail, /stopped explicitly by its owning run/);
+  const stoppedAgain = await executeTool("run_command", { command, background: true, stop: true }, first.context);
+  assert.equal(stoppedAgain.result.stopped, true); assert.equal(operationsForRun(first.entry.run.id).length, 1);
+  const restarted = await start(command, first, root);
+  assert.notEqual(restarted.pid, firstServer.pid);
+  assert.equal(operationsForRun(first.entry.run.id).length, 2, "only the explicit restart executes a new command");
+  const row = addMessage(first.conv.id, "tool", JSON.stringify(stopped.result), { runId: first.entry.run.id, name: "run_command", state: "done" });
+  assert.equal(recordedCommandOutcomes([row], first.entry.run.id).total, 0, "stop success is not a successful shell/check execution");
+  assert.equal(buildReceipt(first.entry.run.id).commands.length, 0, "the receipt does not invent a repeated shell command");
+});
+
+test("owned background stop rejects foreground, outputs, unknown command, revoked tools and cancelled runs before affecting a server", { timeout: 90000 }, async () => {
+  const root = setup(), owner = running(root);
+  const command = serverFixture(root), args = { command, background: true };
+  const started = await executeTool("run_command", args, owner.context);
+  await backgroundUntil(started, args, owner.context, result => /listening/.test(result.stdout));
+  await assert.rejects(executeTool("run_command", { command, stop: true }, owner.context), /requires background:true/);
+  await assert.rejects(executeTool("run_command", { ...args, stop: true, outputs: ["not-an-output.txt"] }, owner.context), /cannot declare file outputs/);
+  await assert.rejects(executeTool("run_command", { command: "an unregistered command", background: true, stop: true }, owner.context), /Nothing was started or stopped/);
+  await assert.rejects(executeTool("run_command", { ...args, stop: true }, { ...owner.context, bot: { id: "revoked", name: "Revoked", tools: [] } }), /toolset does not include/);
+  assert.equal(await stillBeating(root, true), true);
+  const stopped = await executeTool("run_command", { ...args, stop: true }, owner.context);
+  assert.equal(stopped.result.stopped, true);
+  for (const pid of pids(root)) await until(() => gone(pid), "owned stop ends the child tree too");
+  assert.equal(await stillBeating(root, false), true);
+  owner.entry.controller.abort(new DOMException("User stopped", "AbortError"));
+  await assert.rejects(executeTool("run_command", { ...args, stop: true }, owner.context), /User stopped/);
+});
 
 const quote = text => windows ? `'${text.replaceAll("'", "''")}'` : `'${text.replaceAll("'", "'\\''")}'`;
 const nodeRuntime = process.versions.electron ? process.env.SPARK_TEST_NODE : process.execPath;

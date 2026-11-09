@@ -1,8 +1,8 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeDb } from '../lib/db.ts';
-import { vllmSettings, validateVllmSettings, usesVllm } from '../lib/vllmSettings.ts';
-import { vllmArgs } from '../lib/vllmRuntime.ts';
+import { vllmSettings, validateVllmSettings, saveVllmSettings, usesVllm } from '../lib/vllmSettings.ts';
+import { vllmArgs, vllmEnvironment } from '../lib/vllmRuntime.ts';
 import { ensureLocalModelConnection } from '../lib/localModelConnection.ts';
 import { readConfig } from '../lib/provider.ts';
 import { tempWorkspace } from './helpers.mjs';
@@ -32,10 +32,27 @@ test('model options stay argv entries, bind loopback and never enable remote cod
   assert.equal(args[args.indexOf('--gpu-memory-utilization') + 1], '0.55');
   assert.ok(args.includes('--enable-auto-tool-choice'));
   assert.ok(!args.includes('--trust-remote-code'));
+  assert.ok(args.includes('--disable-log-requests'));
   for (const changes of [{ toolParser: 'qwen3; rm -rf /' }, { source: '-m malicious' }, { name: '--port' }, { trustRemoteCode: true }]) {
     assert.throws(() => validateVllmSettings({ ...config, models: [{ ...model, ...changes }] }));
   }
   assert.throws(() => validateVllmSettings({ ...config, models: [model, model] }));
+});
+test('compiler selection is explicit, persisted, process-local and backward compatible', () => {
+  process.env.SPARK_CHAT_DB = ':memory:';
+  const { cCompiler: _cc, cxxCompiler: _cxx, ...old } = vllmSettings();
+  assert.equal(validateVllmSettings(old).cCompiler, ''); assert.equal(validateVllmSettings(old).cxxCompiler, '');
+  for (const overrides of [{ cCompiler: 'gcc-15', cxxCompiler: 'g++-15' }, { cCompiler: process.execPath, cxxCompiler: '' }])
+    assert.throws(() => validateVllmSettings({ ...old, ...overrides }));
+  const config = saveVllmSettings({ ...old, cCompiler: process.execPath, cxxCompiler: process.execPath });
+  assert.equal(vllmSettings().cxxCompiler, process.execPath);
+  const parent = { CC: process.env.CC, CXX: process.env.CXX, NVCC_CCBIN: process.env.NVCC_CCBIN };
+  const env = vllmEnvironment(config);
+  assert.equal(env.CC, process.execPath); assert.equal(env.CXX, process.execPath); assert.equal(env.NVCC_CCBIN, process.execPath);
+  assert.equal(env.VLLM_LOGGING_LEVEL, 'INFO'); assert.equal(env.HF_TOKEN, undefined);
+  assert.deepEqual({ CC: process.env.CC, CXX: process.env.CXX, NVCC_CCBIN: process.env.NVCC_CCBIN }, parent);
+  assert.ok(!Object.values(env).some(value => value?.includes('--allow-unsupported-compiler')));
+  assert.throws(() => saveVllmSettings({ ...config, cCompiler: join(process.cwd(), 'missing-compiler'), cxxCompiler: process.execPath }));
 });
 test('vLLM registration preserves existing endpoints and is idempotent', () => {
   temp = tempWorkspace();

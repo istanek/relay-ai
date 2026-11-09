@@ -18,8 +18,25 @@ export function vllmLibraryEntry(file: string): VllmModel {
   // No remote Python, custom parser plugin or checkpoint code is executed.
   const qwen3 = ['qwen3', 'qwen3_moe'].includes(architecture);
   const qwenHybrid = ['qwen3_5', 'qwen3_5_moe'].includes(architecture);
+  // NVIDIA's model card documents these parsers for this exact checkpoint.
+  // Other Nemotron generations share model_type, but not necessarily the template.
+  const nemotronLightning = architecture === 'nemotron_h' && found.repo === 'nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4';
   return { id: 'hf-' + createHash('sha256').update(found.file).digest('hex').slice(0, 20),
     name: found.repo || found.name, source: found.file,
-    toolParser: qwenHybrid ? 'qwen3_coder' : qwen3 || architecture === 'qwen2' ? 'hermes' : '',
-    reasoningParser: qwen3 || qwenHybrid ? 'qwen3' : '', textOnly: true };
+    toolParser: qwenHybrid || nemotronLightning ? 'qwen3_coder' : qwen3 || architecture === 'qwen2' ? 'hermes' : '',
+    reasoningParser: nemotronLightning ? 'nemotron_v3' : qwen3 || qwenHybrid ? 'qwen3' : '', textOnly: true };
+}
+
+/** Suggestions require a complete known library snapshot; never change saved overrides. */
+export function vllmParserSuggestions(models: VllmModel[]) {
+  const suggestions: Record<string, Pick<VllmModel, 'toolParser' | 'reasoningParser'>> = {};
+  for (const model of models) {
+    if (model.toolParser && model.reasoningParser) continue;
+    try {
+      const defaults = vllmLibraryEntry(model.source);
+      const toolParser = model.toolParser || defaults.toolParser, reasoningParser = model.reasoningParser || defaults.reasoningParser;
+      if (toolParser !== model.toolParser || reasoningParser !== model.reasoningParser) suggestions[model.id] = { toolParser, reasoningParser };
+    } catch { /* Manual or incomplete checkpoints keep explicitly configured parsers. */ }
+  }
+  return suggestions;
 }
