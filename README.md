@@ -21,7 +21,8 @@ Relay **2.5.0**, updated packages dated **9 November 2026**:
 [focused tester guide](docs/TESTING-2.5.0.md), and
 [repair validation](docs/REPAIR-VALIDATION-2026-11-09.md).
 Download Windows **ARM64** or **x64 (Intel/AMD)** installers, checksums and payload
-manifests, or the **Linux ARM64 AppImage/tar.gz**, from the
+manifests, the **Linux ARM64 AppImage/tar.gz**, or **macOS ARM64 DMG/ZIP** for
+Apple Silicon from the
 [GitLab release](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.5.0)
 or [GitHub release](https://github.com/istanek/relay-ai/releases/tag/v2.5.0).
 Windows ARM64 packages are cross-built and checked for their target architecture;
@@ -30,13 +31,29 @@ checked natively on Omarchy/Hyprland on RTX Spark, including real Nemotron 3.5
 Lightning/vLLM text and tool calls, UI Stop and saved-setting restart checks.
 See [Linux setup](docs/LINUX-PREVIEW.md): the Python/CUDA/vLLM runtime and
 checkpoint are configured separately, not bundled. Linux x64 remains untested.
-The previous macOS **2.4.0** packages remain available in the separate
-[macOS release](https://github.com/istanek/relay-ai/releases/tag/v2.4.0-macos);
-they do not contain these new changes. The current source retains macOS support
-but a new macOS package requires its own native build and validation.
+macOS ARM64 was checked on an Apple Silicon Mac: actual UI/native modules,
+Keychain persistence across restart, a bounded coding task with a real model,
+and Stop followed by a new task. The model for this test ran on the Windows
+host over a loopback SSH tunnel; this is not a Mac GPU benchmark. macOS Intel
+is not built or validated in this update. The previous macOS 2.4.0 release
+remains available separately and does not contain these repairs.
 Close Relay AI before upgrading, then use the installer for your computer's
 architecture and keep the existing installation folder. Your profile, bots,
-settings, chats and workspace files are retained. The installers are unsigned.
+settings, chats and workspace files are retained. Windows installers are
+unsigned. Mac packages are ad-hoc signed and not notarized by Apple; saving
+encrypted keys requires normal macOS Keychain permission.
+
+All replacement packages use runtime source
+`25d0930d6c21ce094a07be136755770dba132c3e`. Their build identifiers are:
+
+| Package | Build identifier |
+| --- | --- |
+| Windows x64 / ARM64 | `vViY7qi-qstsX_oVaIbqJ` |
+| Linux ARM64 | `PQ8nhlDTmgG5oOL-A1ZaE` |
+| macOS ARM64 | `y-RsKMCdXV9ydp7Soc2nk` |
+
+The original `v2.5.0` tag is retained. Its automatic source archive predates
+these repairs; use the runtime commit above or current `main` for repaired source.
 
 ### Updated 2.5.0 packages — 9 November
 

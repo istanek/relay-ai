@@ -1,5 +1,32 @@
 # Technical handoff: Relay AI
 
+## macOS validated and installed; release assets next — 9 November, 16:32 UTC
+
+All native Mac gates passed for runtime `25d0930` / build
+`y-RsKMCdXV9ydp7Soc2nk`. The user selected Always Allow in macOS's legitimate
+Keychain dialog; the same fixed candidate then passed normal startup and two
+credential-persistence launches. Source and test bundles stayed unchanged.
+The actual Qwen coding run `mw9gzk9baqflon` completed in 27.942 s, with ten
+rounds, eight unchanged independent checks passed and protected fixtures intact.
+Test-profile reasoning was off. Inference ran on the Windows host via SSH;
+no Qwen checkpoint was installed or loaded on the Mac. A separate real run
+stopped in 94 ms, and follow-up `mw9h4xg3zn41du` completed with `MAC_READY`.
+All owned app/backend processes exited. The test-only SSH forward was closed
+and the original Windows Qwen server remained healthy.
+
+The user's `/Applications/Relay AI.app` is now the validated 2.5.0 bundle,
+verified by its full inventory and strict signature. The previous 2.4.0 app is
+retained under `~/.relay-app-backups/`. Personal config, encrypted secrets and
+chat/bot database hashes were identical before/after replacement. The app was
+left closed. See `tests/.tmp/macos-final-20261109-25d0930/personal-delivery.json`.
+
+Mac DMG/ZIP and final README/report/notes are ready for the scoped GitLab then
+GitHub asset refresh. Publication still requires its read-only plans, reviewed
+exact proof hashes and full download verification. Windows/Linux publication
+is already complete on both hosts; their assets and the original tag must stay
+unchanged during this Mac/docs addition. The earlier entries below retain the
+diagnostic and OS-permission failures; they do not describe current blockers.
+
 ## macOS candidate and remaining interactive gate — 9 November, 16:15 UTC
 
 The user authorized the Apple Silicon installer on both release hosts and an

@@ -1,7 +1,8 @@
 # Relay AI 2.5.0 — repair update, 9 November 2026
 
 This updates the 2.5.0 packages without changing the version number. The existing
-release tag and macOS packages remain unchanged. Package manifests identify the
+release tag remains unchanged. This repair also adds validated macOS ARM64
+packages for Apple Silicon. Package manifests identify the
 source commit, build and SHA-256 hashes of each replacement.
 
 ## Task continuation and local coding
@@ -55,7 +56,14 @@ Nemotron in 360.065 seconds and passed real text, tool, UI Stop and restart
 checks. See [the complete measured report](REPAIR-VALIDATION-2026-11-09.md)
 for preserved failures, exact scope and evidence.
 
-Windows ARM64 native execution is deferred to the user's ARM machine. Existing
-macOS binaries are not rebuilt by this update. StavSpis has no configured
+macOS ARM64 build `y-RsKMCdXV9ydp7Soc2nk` passed actual UI/native modules,
+Keychain persistence across restart, an eight-check real-model coding task and
+Stop followed by a successful new task. Qwen inference ran on the Windows host
+over a loopback SSH tunnel. DMG/ZIP contents, ARM64 binaries and ad-hoc signatures
+were checked; the packages are not notarized by Apple. These are bounded
+platform tests, not an endurance result or native Mac GPU benchmark.
+
+Windows ARM64 native execution is deferred to the user's ARM machine. Linux x64
+and macOS Intel are not built/tested in this update. StavSpis has no configured
 Supabase project, so real backend upload, download and archive behavior remains
 unverified; source/build checks are not presented as that verification.

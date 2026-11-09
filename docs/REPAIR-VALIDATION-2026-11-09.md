@@ -3,6 +3,7 @@
 Runtime source: `25d0930d6c21ce094a07be136755770dba132c3e`.
 Windows build: `vViY7qi-qstsX_oVaIbqJ`.
 Linux ARM64 build: `PQ8nhlDTmgG5oOL-A1ZaE`.
+macOS ARM64 build: `y-RsKMCdXV9ydp7Soc2nk`.
 
 The version remains 2.5.0. The original release tag is retained; repaired
 binaries identify their actual runtime source in their manifests. Documentation
@@ -110,6 +111,58 @@ remains on that host and is excluded from release uploads.
 Evidence: `tests/.tmp/linux-final-20261109-25d0930d6c21/`, including
 `personal-delivery.json`, plus `tests/.tmp/linux-window-trace-20261109/`.
 
+## Actual macOS ARM64 validation
+
+The actual packaged Apple Silicon app passed visible startup, authenticated
+APIs, SQLite/canvas/sharp, Keychain encryption/decryption, extension download
+and image/static/animated WebGL browser checks. This native trial took 25.707 s.
+A separate 28.963-second check saved a synthetic connection key through the
+actual UI, closed the app and reopened the same isolated profile. Both launches
+used genuine macOS safeStorage; the exact decrypted key, configuration and
+ciphertext were preserved. No personal key or profile was used.
+
+Coding run `mw9gzk9baqflon` completed in **27.942 seconds**, with ten model
+rounds and ten tool calls. All eight unchanged independent assertions passed,
+protected fixtures were unchanged, and the actual UI showed working/completed
+status. It used `Qwen3.8-27B-UD-Q4_K_M`, a 32K context and reasoning off in
+this isolated test profile. The model ran on the Windows host through a
+loopback SSH forward; this is neither native Mac GPU inference nor a comparison
+with the differently scoped Windows test. There were zero retries, cutoffs or
+compactions in this short run.
+
+A separate actual inference was stopped through the UI: run status became
+stopped in **94 ms**, and the provider subsequently had no processing slots.
+The next task, `mw9h4xg3zn41du`, completed with `MAC_READY`. The external model
+remained healthy. All successful native tests ended with their own app/backend
+processes closed and no cleanup error.
+
+The actual DMG and ZIP contain 18,468 matching bundle entries, including
+framework symlinks and executable modes; the manifest covers 18,190 application
+files. Sixteen Mach-O binaries have ARM64 code. Strict ad-hoc signature checks
+passed. A final whole-bundle check after all tests found the original release
+bundle and fixed test copy byte-for-byte unchanged, with valid signatures.
+The packages are **not notarized by Apple**; this audit does not establish
+Gatekeeper distribution trust.
+
+Earlier attempts are retained: direct SSH launch could not interact with
+Keychain; later normal GUI launches waited for personal approval beyond their
+startup deadlines. One fixed candidate path avoided repeated approval requests
+for fresh temporary copies. The user granted normal Keychain access, then the
+same app passed the tests above. No Keychain/TCC bypass or production timeout
+change was used. Exact owned-process cleanup of timed-out modal attempts is
+recorded separately from the clean successful trials.
+
+Evidence: `tests/.tmp/macos-final-20261109-25d0930/`, including `native-ui/`,
+`credentials/`, `coding/`, `stop/`, `retained-failures/`, `package-audit.json`,
+`download-proof.json` and `final-bundle-proof.json`.
+
+The user's installed Mac app was subsequently replaced with the exact audited
+bundle while it was idle. Its previous 2.4.0 bundle was retained as a backup;
+personal settings, encrypted secrets and chat/bot database hashes were unchanged.
+The updated app was left closed. The test-only SSH tunnel was removed and the
+Windows Qwen server remained healthy. This deployment did not install or load
+model weights on the Mac.
+
 ## Limits
 
 These are bounded functional tests, not an hour-long endurance result or proof
@@ -118,5 +171,7 @@ trial remains a failure; its OS scheduled task was removed through scoped
 owned-process cleanup. StavSpis has no configured Supabase project, so real
 backend document uploads, downloads and archive behavior remain unverified.
 
-Linux x64 and a new macOS binary are not covered by these checks. A macOS build
-requires its own native validation. Existing macOS release files are retained.
+Linux x64 and macOS Intel are not covered by these checks. Windows ARM64
+native execution remains deferred to the user's machine; the cross-built
+package and its architecture were verified. Earlier dated release attachments
+remain historical evidence for their own builds.
