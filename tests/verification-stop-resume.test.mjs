@@ -11,6 +11,8 @@ import { prepareVerificationPlan } from '../lib/verification.ts';
 import { splitHandle } from '../lib/observations.ts';
 
 const originalEnv = { ...process.env };
+assert.ok(!process.versions.electron || process.env.SPARK_TEST_NODE, 'Electron tests require the actual Node distribution for native checkers and npm discovery');
+const node = process.env.SPARK_TEST_NODE || process.execPath;
 afterEach(() => {
   closeDb();
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
@@ -43,9 +45,9 @@ else { fs.writeFileSync('checker-started.txt','started'); setInterval(()=>fs.app
       } else reply(response, { content: 'The current output passed its checks.' });
     });
     useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_CHAT_DB: join(temp.path, 'profile.sqlite'), SPARK_AGENT_HOME: join(temp.path, 'agent'), AGENT_AUTO_APPROVE: 'true' });
-    setSetting('development.node', process.execPath);
+    setSetting('development.node', node);
     const chat = createConversation('Native verification Stop and explicit Continue');
-    const command = filename => `${process.platform === 'win32' ? '& ' : ''}${quote(process.execPath)} ${quote(join(temp.path, filename))}`;
+    const command = filename => `${process.platform === 'win32' ? '& ' : ''}${quote(node)} ${quote(join(temp.path, filename))}`;
     const check = { kind: 'file_contains', target: artifact, expected: 'verified result', description: 'Output is present' };
     active = beginRun(chat.id, temp.path, 'test', 'test-model');
     addMessage(chat.id, 'user', 'Check the existing report. Stop must finish all work; I will explicitly continue later.', { runId: active.run.id });

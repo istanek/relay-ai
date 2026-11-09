@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { listOfflineModels } from './offlineModels';
+import { listSafetensorsModels } from './offlineModelInventory';
 import type { VllmModel } from './vllmTypes';
 
 /** Only complete, published library snapshots can become managed vLLM entries. */
 export function vllmLibraryModels() {
-  return listOfflineModels().filter(model => model.format === 'safetensors' && model.availability !== 'incomplete')
+  return listSafetensorsModels().filter(model => model.availability !== 'incomplete')
     .map(model => ({ ...model, availability: 'loadable' as const, server: 'vllm', reason: 'Downloaded checkpoint · loads with vLLM' }));
 }
 export function vllmLibraryEntry(file: string): VllmModel {

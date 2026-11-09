@@ -21,6 +21,10 @@ import { registerMcpFromAgent } from '../lib/mcpSetup.ts';
 import { installSkill } from '../lib/skillInstall.ts';
 
 const initial = { ...process.env }, entries = [], cleanups = [];
+// Harness children keep Electron's SQLite ABI; actual tool processes need Node.
+// The production command environment correctly removes ELECTRON_RUN_AS_NODE.
+assert.ok(!process.versions.electron || process.env.SPARK_TEST_NODE, 'Electron tests require the actual Node executable for native tool fixtures');
+const node = process.env.SPARK_TEST_NODE || process.execPath;
 afterEach(async () => {
   await stopAllBackgroundCommands(); await disconnectMcp();
   for (const { entry, unbind } of entries.splice(0)) { entry.controller.abort(); finishRun(entry.run.id, 'stopped'); unbind(); entry.dispose(); }
@@ -58,7 +62,7 @@ test('malformed MCP and setup preflight use typed not-dispatched settlement, lea
 
 test('real MCP process dispatch followed by lost response releases local writer but blocks exact replay in another chat', async () => {
   const root = setup(), first = start(root), second = start(root), marker = join(root, 'sent.txt');
-  await saveMcpServer({ id: 'lost', name: 'Lost response fixture', enabled: true, transport: 'stdio', command: process.execPath,
+  await saveMcpServer({ id: 'lost', name: 'Lost response fixture', enabled: true, transport: 'stdio', command: node,
     args: [resolve('tests/fixtures/mcp-lost-response.mjs'), marker], cwd: root }, true);
   const args = { server: 'lost', tool: 'send', arguments: '{}' };
   await assert.rejects(runToolOperation('mcp_call', args, first.run.id, root, async () => ({ result: await callMcpTool('lost', 'send', '{}', first.controller.signal, root) }), { signal: first.controller.signal }));
@@ -72,7 +76,7 @@ test('real MCP process dispatch followed by lost response releases local writer 
 
 test('stateful contained MCP sessions persist within each run; Stop kills its detached writer without killing the other run', { timeout: 40000 }, async () => {
   const root = setup(), first = start(root), second = start(root);
-  await saveMcpServer({ id: 'stateful', name: 'Stateful containment fixture', enabled: true, transport: 'stdio', command: process.execPath,
+  await saveMcpServer({ id: 'stateful', name: 'Stateful containment fixture', enabled: true, transport: 'stdio', command: node,
     args: [resolve('tests/fixtures/mcp-stateful-run.mjs'), root], cwd: root }, true);
   const call = (entry, tool) => runToolOperation('mcp_call', { server: 'stateful', tool, arguments: '{}' }, entry.run.id, root,
     async () => ({ result: (await callMcpTool('stateful', tool, '{}', entry.controller.signal, root)).output }), { signal: entry.controller.signal });
@@ -118,7 +122,7 @@ const {beginRun}=await import(${module('lib/runs.ts')});
 const {saveMcpServer,callMcpTool}=await import(${module('lib/mcpServers.ts')});
 const {runToolOperation}=await import(${module('lib/toolOperations.ts')});
 const root=${JSON.stringify(root)},entry=beginRun(createConversation('Crash fixture').id,root,'fixture','unused');
-await saveMcpServer({id:'crash',name:'Crash fixture',enabled:true,transport:'stdio',command:process.execPath,args:[${JSON.stringify(resolve('tests/fixtures/mcp-stateful-run.mjs'))},root],cwd:root},true);
+await saveMcpServer({id:'crash',name:'Crash fixture',enabled:true,transport:'stdio',command:${JSON.stringify(node)},args:[${JSON.stringify(resolve('tests/fixtures/mcp-stateful-run.mjs'))},root],cwd:root},true);
 writeFileSync(${JSON.stringify(join(root, 'owner.json'))},JSON.stringify({runId:entry.run.id}));
 await runToolOperation('mcp_call',{server:'crash',tool:'hang',arguments:'{}'},entry.run.id,root,async()=>({result:await callMcpTool('crash','hang','{}',entry.controller.signal,root)}),{signal:entry.controller.signal});`);
   const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', '--import', './tests/register.mjs', fixture], { cwd: resolve('.'), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env } });
@@ -148,7 +152,7 @@ test('foreground command identity protects manual release and survives a real ha
   const program = join(root, 'foreground.cjs');
   writeFileSync(program, "require('node:fs').writeFileSync('foreground.pid',String(process.pid));setInterval(()=>require('node:fs').appendFileSync('foreground-ticks.txt','x'),30)");
   const quote = value => `'${value.replaceAll("'", process.platform === 'win32' ? "''" : `'"'"'`)}'`;
-  const command = `${process.platform === 'win32' ? '& ' : ''}${quote(process.execPath)} ${quote(program)}`;
+  const command = `${process.platform === 'win32' ? '& ' : ''}${quote(node)} ${quote(program)}`;
   const args = { command };
   writeFileSync(fixture, `import {writeFileSync} from 'node:fs';
 const {createConversation}=await import(${JSON.stringify(repo + 'lib/db.ts')});
@@ -204,7 +208,7 @@ test('durable completion waits for a real foreground process settlement, while S
   const program = join(root, 'completion-writer.cjs');
   writeFileSync(program, "require('node:fs').writeFileSync('completion-writer-started.txt','yes');setInterval(()=>{},50)");
   const running = runToolOperation('run_command', { command: 'contained completion fixture' }, entry.run.id, root, async () => ({
-    result: await startWorkspaceCommand('contained completion fixture', 15000, root, controller.signal, { program: { executable: process.execPath, args: [program] } }),
+    result: await startWorkspaceCommand('contained completion fixture', 15000, root, controller.signal, { program: { executable: node, args: [program] } }),
   }));
   try {
     await waitFor(() => existsSync(join(root, 'completion-writer-started.txt')));
@@ -249,7 +253,7 @@ test('background server quiesces with actual process proof before another chat w
   const root = setup(), parent = start(root), worker = start(root);
   const fixture = join(root, 'server.cjs'); writeFileSync(fixture, `const fs=require('node:fs');const s=require('node:http').createServer((q,r)=>r.end('running'));s.listen(0,'127.0.0.1',()=>{fs.writeFileSync('address.txt',String(s.address().port));console.log('Listening '+s.address().port)});setInterval(()=>fs.appendFileSync('ticks.txt','x'),50);`);
   const quote = value => process.platform === 'win32' ? `'${value.replaceAll("'", "''")}'` : `'${value.replaceAll("'", `'"'"'`)}'`;
-  const command = `${process.platform === 'win32' ? '& ' : ''}${quote(process.execPath)} ${quote(fixture)}`;
+  const command = `${process.platform === 'win32' ? '& ' : ''}${quote(node)} ${quote(fixture)}`;
   const startServer = () => runToolOperation('run_command', { command, background: true }, parent.run.id, root, () => startBackgroundCommand(command, root, parent.run.id, parent.controller.signal), { signal: parent.controller.signal });
   await startServer(); await waitFor(() => existsSync(join(root, 'address.txt')));
   let port = Number(readFileSync(join(root, 'address.txt'), 'utf8')); assert.equal(await (await fetch(`http://127.0.0.1:${port}`)).text(), 'running');
@@ -280,7 +284,7 @@ test('explicit review cannot release a real surviving local writer when its jour
   const root = setup(), entry = start(root), fixture = join(root, 'writer.cjs');
   writeFileSync(fixture, "console.log('Ready');setInterval(()=>require('node:fs').appendFileSync('live-writes.txt','x'),30)");
   const quote = value => `'${value.replaceAll("'", process.platform === 'win32' ? "''" : `'"'"'`)}'`;
-  const command = `${process.platform === 'win32' ? '& ' : ''}${quote(process.execPath)} ${quote(fixture)}`;
+  const command = `${process.platform === 'win32' ? '& ' : ''}${quote(node)} ${quote(fixture)}`;
   await runToolOperation('run_command', { command, background: true }, entry.run.id, root, () => startBackgroundCommand(command, root, entry.run.id, entry.controller.signal));
   await waitFor(() => existsSync(join(root, 'live-writes.txt')));
   // Recreate crash metadata only: the local writer is a real process and remains

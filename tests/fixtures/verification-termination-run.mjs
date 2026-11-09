@@ -9,11 +9,13 @@ const { prepareVerificationPlan, verifyTask } = await import('../../lib/verifica
 const { runToolOperation, releaseReviewedOperations } = await import('../../lib/toolOperations.ts');
 const { writeWorkspaceFile } = await import('../../lib/workspace.ts');
 const [mode, root] = process.argv.slice(2);
+assert.ok(!process.versions.electron || process.env.SPARK_TEST_NODE, 'Electron tests require the actual Node executable for native checker processes');
+const node = process.env.SPARK_TEST_NODE || process.execPath;
 const fault = globalThis.verificationTerminationFault = { launches: [] };
 let browserStarts = 0;
 globalThis.__sparkChatVerifyHtml = async () => { browserStarts++; throw new Error('No later browser checker may start'); };
 const quote = value => `'${value.replaceAll("'", process.platform === 'win32' ? "''" : `'"'"'`)}'`;
-const invoke = filename => `${process.platform === 'win32' ? '& ' : ''}${quote(process.execPath)} ${quote(join(root, filename))}`;
+const invoke = filename => `${process.platform === 'win32' ? '& ' : ''}${quote(node)} ${quote(join(root, filename))}`;
 writeFileSync(join(root, 'unsettled-check.cjs'), "const fs=require('node:fs');fs.writeFileSync('unsettled-ticks.txt','x');setInterval(()=>fs.appendFileSync('unsettled-ticks.txt','x'),30)");
 writeFileSync(join(root, 'later-check.cjs'), "require('node:fs').writeFileSync('later-check-started.txt','incorrect')");
 writeFileSync(join(root, 'page.html'), '<!doctype html><title>Actual artifact</title><p>Evidence</p>');

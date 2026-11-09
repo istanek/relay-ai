@@ -1,5 +1,34 @@
 # Technical handoff: Relay AI
 
+## Complete regression gate and inventory isolation — 9 November, 14:50 UTC
+
+The first complete Electron suite finished with 3,383 passes, 13 failures and
+seven platform/conditional skips in 540.7 seconds. Those failures are retained
+in `tests/.tmp/repair-final-checks-20261109.log`; this is not a passing gate.
+The `882ec8a1` package candidates are held and must not be delivered.
+
+The runtime issue was a dependency cycle introduced by the earlier Linux library
+integration: localModels → vllmRuntime → vllmLibrary → offlineModels → localModels.
+The repair moves the existing Safetensors inventory and path checks into a lower
+level module. vLLM reads that inventory directly, while the combined catalog
+still includes GGUF. Loading remains synchronous up to the existing operation
+reservation; no new loading race or supervisor is added. The import-cycle and
+related inventory/library checks passed 21/21.
+
+Ten native-process fixture failures used Electron's executable as an external
+Node interpreter. Tool environments correctly remove ELECTRON_RUN_AS_NODE, so
+those fixture commands opened Electron instead of the intended checker/MCP
+server. Using the test runner's explicit real Node path fixed all 18 related
+checks, preserving Stop, crash, uncertainty, process identity and no-late-write
+assertions. The remaining fixture differences concern shortened tool wording
+and the existing policy allowing current source to borrow a soft output reserve
+while retaining a useful 4k response. They must be tested as that policy, without
+discarding source or claiming an 8k hard guarantee that the runtime never makes.
+
+Rebuild from the reviewed inventory repair and repeat the complete gate before
+native package/model acceptance and publication. The successful standalone
+Nemotron environment test below remains valid; package validation is separate.
+
 ## Nemotron environment verified; final regression gate — 9 November, 14:36 UTC
 
 The third isolated Linux startup passed with a complete, user-local Arm GNU

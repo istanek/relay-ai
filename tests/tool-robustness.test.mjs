@@ -636,9 +636,10 @@ test("a run_command call that failed before it ran, or was stopped, is a failure
 test("run_command describes bounded background lifetime and declared foreground outputs with portable schema types", () => {
   const command = tools.find(tool => tool.function.name === "run_command");
   assert.deepEqual(command.function.parameters.properties.background, { type: "boolean" });
-  assert.match(command.function.description, /background returns pid\/first output/);
-  assert.match(command.function.description, /keeps server\/watcher until run ends/);
-  assert.match(command.function.description, /file deliverables require foreground action/);
+  assert.match(command.function.description, /Servers: background:true/);
+  assert.match(command.function.description, /repeat polls pid\/output/);
+  assert.match(command.function.description, /Stop\/handoff\/run end kill it/);
+  assert.match(command.function.description, /Declare file outputs; foreground only/);
   assert.equal(command.function.parameters.properties.outputs.type, "array");
   assert.equal(command.function.parameters.properties.outputs.items.type, "string");
 });
