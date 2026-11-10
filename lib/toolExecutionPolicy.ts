@@ -40,7 +40,7 @@ export const TOOL_EXECUTION_POLICIES: Readonly<Record<string, ToolExecutionPolic
   // until initialization/listing settles, just like an explicit MCP invocation.
   mcp_list_servers: read, mcp_list_tools: policy("mixed", true, true), browser: mixed,
   memory: mixed, user_profile: mixed, create_bot: write, update_bot: write,
-  set_task_contract: control, update_plan: control, handoff_to_bot: control,
+  set_task_contract: control, revise_checks: control, update_plan: control, handoff_to_bot: control,
   delegate_tasks: control, dispatch_coding_worker: control, schedule_task: write,
 });
 const unknown = policy("unknown", true, true);

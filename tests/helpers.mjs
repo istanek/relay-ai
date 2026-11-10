@@ -223,3 +223,22 @@ export function buildDirectory(root, fallback) {
   }
   return chosen;
 }
+
+/**
+ * Converts a set_task_contract argument object written for the old contract format (acceptance + checks + coverage
+ * indexes + finalReviews) into the current input (requirements with nested checks, reviews). Lets older fixtures keep
+ * their content; new tests should write the current format directly.
+ */
+export function contractInput(old) {
+  if (old.requirements) return old;
+  const acceptance = old.acceptance ?? [];
+  const coverage = old.coverage ?? acceptance.map((_, acceptanceIndex) => ({ acceptanceIndex, kind: 'artifact', checkIndexes: acceptanceIndex === 0 ? (old.checks ?? []).map((_c, i) => i) : [] }));
+  return {
+    objective: old.objective,
+    requirements: acceptance.map((text, index) => {
+      const entry = coverage.find(item => item.acceptanceIndex === index) ?? { kind: 'artifact', checkIndexes: [] };
+      return { requirement: text, kind: entry.kind, checks: entry.checkIndexes.map(i => old.checks[i]), ...(entry.projectChecks?.length ? { projectChecks: entry.projectChecks } : {}) };
+    }),
+    ...(old.finalReviews?.length ? { reviews: old.finalReviews.map(review => ({ reviewer: review.botId, paths: review.paths })) } : {}),
+  };
+}

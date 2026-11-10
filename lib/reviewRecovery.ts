@@ -20,7 +20,7 @@ export function reviewRecoveryIssues(review: SemanticReview, acceptance: readonl
   if (review.status === "unavailable" || review.status === "supported"
     || review.answers?.addresses_request?.decision === "explains_blocker") return [];
   const issues: ReviewRecoveryIssue[] = [], thresholds = storedThresholds(review);
-  const bookkeeping = new Set(["verify_task", "set_task_contract", "update_plan", "learn_run", "recover_output", "recover_stream"]);
+  const bookkeeping = new Set(["verify_task", "set_task_contract", "revise_checks", "update_plan", "learn_run", "recover_output", "recover_stream"]);
   const evidence = (review.evidenceIndex ?? []).filter(item => !item.earlier_run && item.state === "done" && !bookkeeping.has(item.tool));
   const evidenceKey = (item: typeof evidence[number]) => evidenceKeys.get(item.message_id) ?? `${hash(item.tool)}:${item.original_sha256}`;
   for (const [id, answer] of Object.entries(review.answers ?? {})) {
@@ -105,7 +105,7 @@ export function decideReviewRecovery(ctx: RunContext, review: SemanticReview): R
       }
     } catch { /* Legacy reviews carry no automatic recovery record. */ }
   }
-  const issues = reviewRecoveryIssues(review, getAgentState(ctx.conversationId).contract?.acceptance ?? [], evidenceKeys, anchors);
+  const issues = reviewRecoveryIssues(review, (getAgentState(ctx.conversationId).contract?.requirements ?? []).map(item => item.text), evidenceKeys, anchors);
   if (!issues.length) return undefined;
   const repeated = issues.some(issue => attempted.has(issue.fingerprint)
     || (issue.kind === "unmet_criterion" && !issue.evidenceIds.length && anchors.has(issue.criterion!)));

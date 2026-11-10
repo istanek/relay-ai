@@ -73,9 +73,8 @@ test("real worker file and parent verification survive conversation reload; expl
   const parentChat = createConversation("Website result", "spark"), parent = start(parentChat);
   const parentContext = { conversationId: parentChat.id, runId: parent.run.id, workspace: temporary.path };
   addMessage(parentChat.id, "user", "Create a simple website.", { runId: parent.run.id });
-  await executeTool("set_task_contract", { objective: "Create a simple website", scope: ["site/index.html"], constraints: [], decisions: [], risks: [],
-    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [0] }],
-    acceptance: ["The page contains the requested title"], checks: [{ kind: "file_contains", target: "site/index.html", expected: "Fixture website", description: "Requested title" }] }, parentContext);
+  await executeTool("set_task_contract", { objective: "Create a simple website", requirements: [{ requirement: "The page contains the requested title", kind: "artifact",
+    checks: [{ kind: "file_contains", target: "site/index.html", expected: "Fixture website", description: "Requested title" }] }] }, parentContext);
   const childChat = createConversation("Website implementation", "coder"), child = start(childChat, { parentRunId: parent.run.id });
   const written = await executeTool("write_file", { path: "site/index.html", content: "<!doctype html><meta charset=utf-8><title>Fixture website</title><h1>Fixture website</h1>" },
     { conversationId: childChat.id, runId: child.run.id, workspace: temporary.path });

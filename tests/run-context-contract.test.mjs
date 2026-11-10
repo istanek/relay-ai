@@ -11,7 +11,8 @@ import { archiveIfLarge, withHandle } from '../lib/observations.ts';
 import { resolveEndpoint } from '../lib/provider.ts';
 import { asCodingWorker, workerInstruction } from '../lib/workerPolicy.ts';
 import { executeTool } from '../lib/tools.ts';
-import { tempWorkspace, useProvider } from './helpers.mjs';
+import { contractInput, tempWorkspace, useProvider } from './helpers.mjs';
+import { contractForModel } from '../lib/harness/contract.ts';
 
 const original = { ...process.env }, cleanups = [];
 afterEach(() => {
@@ -38,7 +39,7 @@ async function fixture() {
   const parent = createConversation('Contract owner'), child = createConversation('Implementation worker');
   const insert = (id, chat) => insertRun({ id, conversation_id: chat.id, status: 'running', workspace: temp.path, endpoint: 'test', model: 'fixture', started: Date.now() });
   insert('parent', parent); bindRunToTask('parent');
-  await executeTool('set_task_contract', largeContract(), { conversationId: parent.id, runId: 'parent', workspace: temp.path });
+  await executeTool('set_task_contract', contractInput(largeContract()), { conversationId: parent.id, runId: 'parent', workspace: temp.path });
   insert('worker', child); bindRunToTask('worker', { parentRunId: 'parent' });
   const context = { conversationId: child.id, runId: 'worker', workspace: temp.path };
   const contract = runEvidenceContract(child.id, 'worker').contract;
@@ -47,14 +48,13 @@ async function fixture() {
 
 test('run contract projection preserves every semantic field and leaves legacy/stored blocks untouched', async () => {
   const f = await fixture(), before = JSON.stringify(f.contract);
-  assert.ok(before.length > 10000 && before.length < 12000, `The contract matches the live worker footprint: ${before.length}`);
+  assert.ok(before.length > 8000, `The contract matches the live worker footprint: ${before.length}`);
   const legacy = runContextBlock(parts(f.contract)); saveRunContextBlock('parent', legacy);
   const current = runContextBlock(f.fields), projected = contractFrom(current);
-  const { checks, coverage, ...semantic } = f.contract;
-  const { verification, ...preserved } = projected;
-  assert.deepEqual(preserved, semantic, 'No requirement, constraint, decision, risk or provenance is shortened');
-  assert.deepEqual(verification, { checks: 18, coverageEntries: 18, contractVersion: 1, recall: 'contract:worker' });
-  assert.ok(legacy.length - current.length > 6000, 'Detailed verifier records no longer occupy the permanent working context');
+  assert.deepEqual(projected, { contract: contractForModel(f.contract), contractVersion: 1, recall: 'contract:worker' });
+  assert.ok(projected.contract.includes(f.contract.objective));
+  for (const requirement of f.contract.requirements) assert.ok(projected.contract.includes(requirement.text), `${requirement.id} is not shortened`);
+  assert.ok(legacy.length - current.length > 3000, `Exact check specs no longer occupy the permanent working context: ${legacy.length} -> ${current.length}`);
   assert.deepEqual(contractFrom(legacy), f.contract, 'No-run-ID callers retain their complete existing contract');
   for (const contractVersion of [undefined, 0]) {
     const unbound = runContextBlock({ ...parts(f.contract), runId: 'legacy-run', contractVersion });
@@ -67,7 +67,7 @@ test('run contract projection preserves every semantic field and leaves legacy/s
 });
 
 test('worker projection recalls the exact inherited contract through its own conversation and rejects foreign IDs', async () => {
-  const f = await fixture(), query = contractFrom(runContextBlock(f.fields)).verification.recall;
+  const f = await fixture(), query = contractFrom(runContextBlock(f.fields)).recall;
   let text = '';
   for (let page = 1, pages = 1; page <= pages; page++) {
     const result = await executeTool('history_recall', { query, page }, f.context);
@@ -75,7 +75,7 @@ test('worker projection recalls the exact inherited contract through its own con
   }
   const saved = JSON.parse(text.slice(text.indexOf('\n') + 1).trim());
   assert.deepEqual(saved.contract, f.contract);
-  assert.equal(saved.contract.acceptance.length, 18);
+  assert.equal(saved.contract.requirements.length, 18);
   assert.equal(saved.contract.runId, 'parent', 'Canonical provenance is not rewritten to enable child lookup');
   await assert.rejects(executeTool('history_recall', { query: 'contract:parent' }, f.context), /does not belong/);
   await assert.rejects(executeTool('history_recall', { query }, { ...f.context, conversationId: f.parent.id }), /does not belong/);
@@ -94,7 +94,8 @@ test('32k coding worker keeps current source with less mandatory verifier overhe
       runContext: { runId: 'worker', block } };
     const oldReserve = requiredInputReserve(f.child.id, 1, { ...cfg, runContext: { runId: 'worker', block: runContextBlock(parts(f.contract)) } }, f.temp.path);
     const newReserve = requiredInputReserve(f.child.id, 1, cfg, f.temp.path);
-    assert.ok(oldReserve - newReserve > 2000, `Permanent input reserve is smaller: ${oldReserve} -> ${newReserve}`);
+    // The projection keeps requirement and check labels and drops exact check specs: about 1.1k tokens for this contract.
+    assert.ok(oldReserve - newReserve > 1000,`Permanent input reserve is smaller: ${oldReserve} -> ${newReserve}`);
     const prepare = async index => {
       const reserve = requiredInputReserve(f.child.id, index, cfg, f.temp.path);
       const actual = { ...cfg, maxTokens: Math.max(128, Math.min(cfg.maxTokens, cfg.contextTokens - reserve)) };

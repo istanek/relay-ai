@@ -37,9 +37,8 @@ test('an owned real process settles before final verification and changed bytes 
   const provider = await fakeProvider(async (_body, response) => {
     round++;
     if (round === 1) return reply(response, { calls: [{ name: 'set_task_contract', args: {
-      objective: 'Save the verified report', scope: ['report.json'], constraints: [], acceptance: ['Report is true'],
-      checks: [{ kind: 'file_contains', target: 'report.json', expected, description: 'The saved report is true' }], decisions: [], risks: [],
-      coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0] }],
+      objective: 'Save the verified report', requirements: [{ requirement: 'Report is true', kind: 'artifact',
+        checks: [{ kind: 'file_contains', target: 'report.json', expected, description: 'The saved report is true' }] }],
     } }] });
     if (round === 2) return reply(response, { calls: [{ name: 'write_file', args: { path: 'report.json', content: expected } }] });
     if (round === 3 || round === 7) return reply(response, { calls: [{ name: 'verify_task', args: {} }] });

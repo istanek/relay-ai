@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+import { defineContract } from "../lib/harness/contract.ts";
 import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages, saveContract, saveReceipt } from "../lib/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
@@ -52,8 +53,8 @@ async function task(prompt = "Summarize notes.md.", options = {}) {
   const conversation = createConversation("Outcome", "spark");
   const entry = beginRun(conversation.id, process.env.AGENT_WORKSPACE, "test", "test-model");
   addMessage(conversation.id, "user", prompt, { runId: entry.run.id });
-  const { legacyContract, ...runtimeOptions } = options;
-  if (legacyContract) saveContract(conversation.id, { ...legacyContract, runId: entry.run.id });
+  const { contract, ...runtimeOptions } = options;
+  if (contract) saveContract(conversation.id, defineContract(contract, null, { runId: entry.run.id, policy: { allowCommands: true }, frozen: false }).contract);
   const { run } = await executeRun(entry, () => {}, runtimeOptions);
   return { run, rows: listMessages(conversation.id) };
 }
@@ -345,14 +346,16 @@ test("regression: the recorded phase C \"criterion not shown\" abstention comple
   // jev-1.13.0 on cs-criterion-not-shown, both runs (phase C, 2026-09-23): the edit is evidenced, the contrast criterion is
   // not shown. Its completion claim scored 0.51 and 0.52, which the earlier cut at even odds sent to needs_review.
   const recorded = [[.51, { met: .33, unmet: .01, not_shown: .66 }, .5], [.52, { met: .36, unmet: .01, not_shown: .63 }, .44]];
-  const contract = { objective: "Změnit barvu tlačítka Odeslat.", scope: [], constraints: [], acceptance: ["Kontrast textu tlačítka je alespoň 4,5:1"], checks: [], decisions: [], risks: [] };
-  // Replay the recorded legacy noncoding contract; current versioned contracts
-  // require evidence-backed coverage before their completion can be considered.
-  const { judge, jev } = await setup((_body, response) => reply(response, { content: "Barvu tlačítka jsem změnil na tmavě modrou; kontrast textu je 4,5:1." }));
+  // A requirement completes only when a check proves it, so the replayed contract carries a passing text check:
+  // what is left to decide the outcome is the recorded Jev review.
+  const contract = { objective: "Změnit barvu tlačítka Odeslat.", requirements: [{ requirement: "Kontrast textu tlačítka je alespoň 4,5:1", kind: "artifact",
+    checks: [{ kind: "file_contains", target: "spark.css", expected: "background" }] }] };
+  const { judge, jev, temp } = await setup((_body, response) => reply(response, { content: "Barvu tlačítka jsem změnil na tmavě modrou; kontrast textu je 4,5:1." }));
+  writeFileSync(join(temp.path, "spark.css"), "button { background: #123; }");
   for (const [claim, probabilities, confidence] of recorded) {
     judge.values = { addresses_request: { type: "choice", choice: "provides_outcome", probabilities: { provides_outcome: 1, explains_blocker: 0, other: 0 }, confidence: 1 },
       unsupported_completion: claim, criterion_1: { type: "choice", choice: "not_shown", probabilities, confidence } };
-    const { run, rows } = await task("Změň barvu tlačítka Odeslat na tmavě modrou.", { legacyContract: contract });
+    const { run, rows } = await task("Změň barvu tlačítka Odeslat na tmavě modrou.", { contract });
     const review = runReview(run);
     assert.deepEqual([run.status, run.error, review.status, reviewRoute(review)], ["completed", "", "uncertain", "not_verified"], `unsupported_completion ${claim}`);
     assert.deepEqual([reviewSummary(review).label, reviewSummary(review).tone], ["Jev: not verified", "unverified"]);
@@ -364,21 +367,25 @@ test("regression: the recorded phase C \"criterion not shown\" abstention comple
     "Each historical replay receives one advisory final judgment; new contract admission is tested separately");
 });
 
-test("needs_review: a criterion leans by unmet against met whatever ranks first, so the not shown / unmet tie routes the same both ways, end to end", async () => {
+test("a criterion leans by unmet against met whatever ranks first; on verified work that lean is a warning, not a stop (2026-11-10), end to end", async () => {
   // Ranking the options flipped this run on a 0.01 shift: with "not shown" first a criterion decided nothing, so not shown
   // 0.50 / unmet 0.45 / met 0.05 completed although unmet was nine times as likely as met (verifier, 2026-10-01). The tie
   // sits where unmet holds over 70 % of unmet + met (0.43 / 0.42 / 0.15); step R's tie (0.41 / 0.40 / 0.19, 68 %) now
   // completes both ways, below.
-  const contract = { objective: "Run the test suite.", scope: [], constraints: [], acceptance: ["All tests pass"], checks: [], decisions: [], risks: [] };
-  const { judge, jev } = await setup((_body, response) => reply(response, { content: "I ran the suite; the output was long and I could only read part of it." }));
+  const contract = { objective: "Run the test suite.", requirements: [{ requirement: "All tests pass", kind: "artifact", checks: [{ kind: "file_contains", target: "test-output.txt", expected: "output" }] }] };
+  const { judge, jev, temp } = await setup((_body, response) => reply(response, { content: "I ran the suite; the output was long and I could only read part of it." }));
+  writeFileSync(join(temp.path, "test-output.txt"), "partial output");
   const reason = "Jev could not decide, but leans toward a problem: All tests pass (leaning Unmet).";
   const cases = [[{ not_shown: .43, unmet: .42, met: .15 }, .1], [{ unmet: .43, not_shown: .42, met: .15 }, .1], [{ not_shown: .5, unmet: .45, met: .05 }, .2]];
   for (const [probabilities, confidence] of cases) {
     judge.values = { criterion_1: { type: "choice", choice: Object.entries(probabilities).sort((a, b) => b[1] - a[1])[0][0], probabilities, confidence } };
-    const { run, rows } = await task("Run the test suite and tell me whether it passes.", { legacyContract: contract });
+    const { run, rows } = await task("Run the test suite and tell me whether it passes.", { contract });
     const review = runReview(run), label = JSON.stringify(probabilities);
-    assert.deepEqual([run.status, run.error, review.status, reviewRoute(review)], ["needs_review", reason, "uncertain", "needs_review"], label);
-    assert.deepEqual([reviewSummary(review).label, runNotice(run)], ["Jev: possible concern", { tone: "warning", title: "Review needed", message: reason }], label);
+    // The tie still routes to needs_review, but the passing file check verified the work, so the run completes and the
+    // review stays visible as a possible concern.
+    assert.deepEqual([run.status, run.error, review.status, reviewRoute(review)], ["completed", "", "uncertain", "needs_review"], label);
+    assert.equal(reviewSummary(review).label, "Jev: possible concern", label);
+    assert.ok(reason.includes("leaning Unmet"));
     assert.deepEqual([rows.findLast(row => row.name === "review_answer").state, reviewRows(review).find(item => item.id === "criterion_1").decision], ["warning", "Unclear, leaning Unmet"], label);
   }
   assert.equal(jev.requests.filter(item => "addresses_request" in item.questions).length, cases.length, "A lean is not a concern: no repair round.");
@@ -387,7 +394,7 @@ test("needs_review: a criterion leans by unmet against met whatever ranks first,
   const completing = [[{ met: .1, unmet: .25, not_shown: .65 }, .4], [{ not_shown: .41, unmet: .4, met: .19 }, .1], [{ unmet: .41, not_shown: .4, met: .19 }, .1], [{ not_shown: .55, unmet: .4, met: .05 }, .3]];
   for (const [probabilities, confidence] of completing) {
     judge.values = { criterion_1: { type: "choice", choice: Object.entries(probabilities).sort((a, b) => b[1] - a[1])[0][0], probabilities, confidence } };
-    const { run } = await task("Run the test suite and tell me whether it passes.", { legacyContract: contract });
+    const { run } = await task("Run the test suite and tell me whether it passes.", { contract });
     assert.deepEqual([run.status, run.error, reviewRoute(runReview(run)), reviewSummary(runReview(run)).label, runNotice(run)], ["completed", "", "not_verified", "Jev: not verified", null], JSON.stringify(probabilities));
   }
 });
@@ -579,6 +586,6 @@ test("a delegating parent is told that its worker's answer was not verified", as
   const events = [];
   const [worker] = await delegateTasks([{ title: "Config", prompt: "Find the port." }], { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal, emit: event => events.push(event) });
   assert.equal(jev.requests.filter(body => !body.questions?.request_brief).length, 1); assert.equal(worker.status, "completed");
-  assert.equal(worker.review, "Jev could not verify this answer; not a concern, but unconfirmed.");
+  assert.equal(worker.review, "Jev's review reached no conclusion about this answer; judge it by its evidence.");
   assert.deepEqual([events.at(-1).detail, events.at(-1).state], ["Worker completed · Jev: not verified", "unverified"], "The worker's step carries the same neutral mark as the badge.");
 });

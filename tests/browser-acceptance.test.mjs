@@ -11,6 +11,7 @@ import { releaseWorkspaceWriter } from '../lib/toolOperations.ts';
 import { browserAssertion } from '../lib/browserAcceptance.ts';
 import { readWorkspaceFile } from '../lib/workspace.ts';
 import { assessBrowserAssertions } from '../electron/html-verifier-probe.js';
+import { checkProblems } from '../lib/harness/checks.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 
 const cleanups = [];
@@ -25,21 +26,24 @@ function setup() {
   return { root: temp.path, entry, context: { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal } };
 }
 const check = extra => ({ kind: 'browser', target: 'index.html', assertion: 'webgl_rendered', selector: '#scene', animated: true, description: 'WebGL actually animates', ...extra });
-const contract = (checks, kind = 'behavior') => ({ objective: 'Build a working page', scope: ['index.html'], constraints: [],
-  acceptance: checks.map(check => check.description), checks, decisions: [], risks: [], coverageVersion: 1,
-  coverage: checks.map((_check, acceptanceIndex) => ({ acceptanceIndex, kind, checkIndexes: [acceptanceIndex] })) });
+const contract = (checks, kind = 'behavior') => ({ objective: 'Build a working page',
+  requirements: checks.map(check => ({ requirement: check.description, kind, checks: [check] })) });
+/** The saved checks as written, without the ids and states the harness adds. */
+const savedChecks = conversationId => getAgentState(conversationId).contract.checks.map(({ id: _id, requirement: _requirement, state: _state, ...check }) => check);
+const problems = spec => checkProblems(spec, { allowCommands: true });
 
 test('browser check schema is explicit, bounded and cannot accept executable expressions', async () => {
   const { context } = setup();
   await executeTool('set_task_contract', contract([check()]), context);
-  assert.deepEqual(getAgentState(context.conversationId).contract.checks, [check()]);
+  assert.deepEqual(savedChecks(context.conversationId), [check()]);
   for (const invalid of [check({ selector: '' }), check({ minCount: 0 }), check({ target: 'https://example.com/' }), check({ expected: 'true' }), check({ assertion: 'images_loaded', animated: true })]) {
-    assert.throws(() => browserAssertion(invalid));
+    assert.ok(problems(invalid).length, JSON.stringify(invalid));
   }
   await assert.rejects(executeTool('set_task_contract', contract([check({ script: 'return true' })]), context), /script|unknown|unexpected|unsupported/i);
-  await assert.rejects(executeTool('set_task_contract', contract([check({ kind: 'file_exists' })], 'artifact'), context), /Browser assertion fields/);
+  const { result } = await executeTool('set_task_contract', contract([check({ kind: 'file_exists' })], 'artifact'), context);
+  assert.match(JSON.stringify(result.notSaved), /belong to browser checks only/);
+  assert.deepEqual(savedChecks(context.conversationId), [], 'a file check carrying browser fields is not saved');
 });
-
 test('exact rendered outcomes, focus and overflow keep negative evidence and accept only isolated keyboard keys', () => {
   const exact = { assertion: 'text_equals', selector: '#total', expected: '$36.00' };
   const observation = text => [{ matched: 1, elements: [{ visible: true, text }] }];
@@ -56,9 +60,9 @@ test('exact rendered outcomes, focus and overflow keep negative evidence and acc
       assert.equal(assessBrowserAssertions([check], [], [{ matched: 1, elements: [{ visible: true, ...details }] }])[0].passed, passed);
   }
   for (const key of ['Escape', 'Enter', 'Tab', 'Shift+Tab', 'Space'])
-    assert.doesNotThrow(() => browserAssertion({ kind: 'browser', target: 'index.html', ...exact, steps: [{ action: 'focus', selector: '#add' }, { action: 'press', key }] }));
+    assert.deepEqual(problems({ kind: 'browser', target: 'index.html', ...exact, steps: [{ action: 'focus', selector: '#add' }, { action: 'press', key }] }), []);
   for (const key of ['Control+W', 'Alt+F4', 'Meta+A', 'F12'])
-    assert.throws(() => browserAssertion({ kind: 'browser', target: 'index.html', ...exact, steps: [{ action: 'press', key }] }));
+    assert.match(problems({ kind: 'browser', target: 'index.html', ...exact, steps: [{ action: 'press', key }] }).join(' '), /press accepts/, key);
 });
 
 test('HTML words cannot satisfy browser acceptance when desktop runtime is unavailable', async () => {
@@ -74,17 +78,17 @@ test('non-form value predicates are refused before freezing and native control s
   const { context } = setup();
   const valueCheck = selector => ({ kind: 'browser', target: 'index.html', assertion: 'value', selector, expected: 'light', description: 'Theme control has the expected current value' });
   for (const selector of ['html', 'body', 'HTML[data-theme="light"]', 'div#theme.current:not(.hidden)', 'output#theme']) {
-    await assert.rejects(executeTool('set_task_contract', contract([valueCheck(selector)], 'artifact'), context), /native input, textarea or select.*visible.*html\[data-theme=/);
-    assert.equal(getAgentState(context.conversationId).contract, null, 'invalid predicate did not freeze a contract');
+    const { result } = await executeTool('set_task_contract', contract([valueCheck(selector)], 'artifact'), context);
+    assert.match(result.notSaved[0].problems.join(' '), /native input, textarea or select.*visible.*html\[data-theme=/);
+    assert.deepEqual(savedChecks(context.conversationId), [], 'an invalid predicate is never saved');
   }
   for (const selector of ['#name', 'input#name', 'textarea[name="notes"]', 'select.theme', 'body input', 'html > input', ':is(input, textarea)']) {
     assert.equal(browserAssertion(valueCheck(selector)).selector, selector);
   }
   const actualTheme = { ...valueCheck('html[data-theme="light"]'), assertion: 'visible', description: 'Current document carries the visible light-theme attribute' }; delete actualTheme.expected;
   await executeTool('set_task_contract', contract([actualTheme], 'artifact'), context);
-  assert.deepEqual(getAgentState(context.conversationId).contract.checks, [actualTheme]);
+  assert.deepEqual(savedChecks(context.conversationId), [actualTheme]);
 });
-
 test('grouped browser checks reuse one page and retain individual pass/fail evidence', async () => {
   const { context, root } = setup(); let calls = 0;
   const imageCheck = check({ assertion: 'images_loaded', selector: 'img', minCount: 3, description: 'Product images decode visibly' }); delete imageCheck.animated;
@@ -99,8 +103,7 @@ test('grouped browser checks reuse one page and retain individual pass/fail evid
   const browser = verified.results.filter(result => result.check.kind === 'browser');
   assert.equal(browser[0].passed, true); assert.equal(browser[1].passed, false);
   assert.deepEqual(browser[1].evidence.execution, { mode: 'fresh_page', setupActions: 0, interactiveSessionReused: false });
-  assert.match(browser[1].detail, /fresh page with empty storage and no setup clicks/);
-  assert.match(browser[1].detail, /Earlier interactive browser actions are not reused/);
+  assert.equal(browser[1].detail, 'No WebGL framebuffer change', 'each assertion keeps its own evidence; page errors are not appended to every result');
   assert.equal(verificationIsCurrent(context.conversationId, root), false);
 });
 
@@ -167,12 +170,14 @@ test('saved responsive scenarios validate dimensions and isolated Escape before 
     {action:'click',selector:'#open',width:360}, {action:'reload',key:'Escape'}, {action:'press',key:'Escape',script:'return true'},
   ];
   for (const step of invalid) {
-    await assert.rejects(executeTool('set_task_contract',contract([{...scenario(360),steps:[step]}]),context));
-    assert.equal(getAgentState(context.conversationId).contract,null);
+    // A schema violation throws; a vocabulary problem comes back in notSaved. Either way the scenario is not saved.
+    const refusal = await executeTool('set_task_contract',contract([{...scenario(360),steps:[step]}]),context).then(({ result }) => result.notSaved ?? [], error => [error.message]);
+    assert.ok(refusal.length, JSON.stringify(step));
+    assert.equal(getAgentState(context.conversationId).contract?.checks.length ?? 0, 0);
   }
   const checks=[scenario(360),scenario(1280),{...scenario(360),description:'Escape closes dialog',assertion:'hidden',steps:[...scenario(360).steps,{action:'press',key:'Escape'}]}];
   await executeTool('set_task_contract',contract(checks),context);
-  assert.deepEqual(getAgentState(context.conversationId).contract.checks,checks);
+  assert.deepEqual(savedChecks(context.conversationId),checks);
   // Controlled bridge only checks dispatch/cache separation. Real Chromium
   // geometry, pointer/Escape and negative cases are exercised by native runs.
   const calls=[];
@@ -191,7 +196,7 @@ test('saved responsive scenarios validate dimensions and isolated Escape before 
 
 test('browser validation distinguishes a missing required expectation from an inapplicable one',async()=>{
   const {normalizeBrowserAssertion}=await import('../electron/browser-acceptance-contract.js');
-  assert.throws(()=>normalizeBrowserAssertion({assertion:'text_equals',selector:'#total'}),/text_equals.*#total.*requires an explicit expected string.*Add the expected field/);
-  assert.throws(()=>normalizeBrowserAssertion({assertion:'focused',selector:'#button',expected:'true'}),/focused.*#button.*Remove its expected field/);
+  assert.throws(()=>normalizeBrowserAssertion({assertion:'text_equals',selector:'#total'}),/text_equals.*#total.*needs the expected text in "expected"/);
+  assert.throws(()=>normalizeBrowserAssertion({assertion:'focused',selector:'#button',expected:'true'}),/focused.*#button.*does not use "expected"; remove it/);
   assert.deepEqual(normalizeBrowserAssertion({assertion:'text_equals',selector:'#total',expected:'$18'}),{assertion:'text_equals',selector:'#total',expected:'$18'});
 });

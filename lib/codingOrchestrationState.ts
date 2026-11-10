@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { TaskContract } from "./types";
 import { db, getAgentState, getRun, getSetting, listMessages, listRuns, setSetting } from "./db";
 import { getBot } from "./bots";
 import { resolveEndpoint } from "./provider";
@@ -6,7 +7,7 @@ import { recordedTaskPlan, taskContext } from "./taskCoordinator";
 import { splitHandle } from "./observations";
 import { deliverableArtifactPaths, registeredArtifacts } from "./artifactRegistry";
 import type { BotProfile } from "./botTypes";
-import { codingContractRequirement } from "./codingContract";
+import { activeChecks } from "./harness/contract";
 import { INSPECTION_STALL_REASON } from "./runProgress";
 import { planProjectChecks } from "./projectChecks";
 import { appendTaskEvent, taskTransaction } from "./taskSchema";
@@ -124,6 +125,13 @@ export function codingIntakeInstruction(runId?: string): string {
     ? `Next action: set_task_contract from the original request and requirements. ${requirement} Preserve the full task scope; do not invent or weaken checks.`
     : `Next action: dispatch_coding_worker with a bounded first implementation batch for ${config.worker.name}, the original requirement paths and the requested baseline command. The worker receives the original user request as well as your assignment.`;
   return `\nCoding intake: no coding worker has run. ${next} The worker can run the baseline and inspect implementation details; you need not read every source/test file before dispatch. If a specific requirement is still missing, read that page once. Owner source review and verify_task follow the worker handback, not intake. This guidance does not change permissions, frozen criteria or approval requirements.`;
+}
+/** What a coding task's contract still lacks before a worker can start; null when it is ready. */
+export function codingContractRequirement(contract: TaskContract | null | undefined): string | null {
+  if (!contract) return "Record the task contract (set_task_contract) before dispatching the coding worker.";
+  if (activeChecks(contract).some(check => check.kind === "command"))
+    return "The coding coordinator's contract has command checks; replace them with revise_checks (file, browser or project checks).";
+  return null;
 }
 /** Product mutations; browser captures remain evidence, not automatic source-review obligations. */
 export function codingArtifactPaths(runId?: string): string[] {

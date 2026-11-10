@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
-import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+import { contractInput, fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addAttachment, addMessage, closeDb, createConversation, getRun, listMessages } from "../lib/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
@@ -203,7 +203,7 @@ test("the contract is read by somebody who did not write it, as a step and nothi
   const { judge, jev } = await setup((body, response) =>
     body.messages.some(message => message.role === "tool" && message.name === "set_task_contract")
       ? reply(response, { content: "Raised it to 4.6:1." })
-      : reply(response, { calls: [{ name: "set_task_contract", args: contract }] }));
+      : reply(response, { calls: [{ name: "set_task_contract", args: contractInput(contract) }] }));
   judge.values = { checkable_outcome: 0.99, objective_fits_request: "same_outcome", acceptance_checkable: 0.95 };
   const { rows } = await run();
 
@@ -226,7 +226,7 @@ test("a plan aimed somewhere else is reported, and the run carries on regardless
   const { judge } = await setup((body, response) =>
     body.messages.some(message => message.role === "tool" && message.name === "set_task_contract")
       ? reply(response, { content: "Wrote it." })
-      : reply(response, { calls: [{ name: "set_task_contract", args: contract }] }));
+      : reply(response, { calls: [{ name: "set_task_contract", args: contractInput(contract) }] }));
   judge.values = { checkable_outcome: 0.99, objective_fits_request: { type: "choice", choice: "different",
     probabilities: { same_outcome: .02, narrower: .08, different: .9 }, confidence: .95 }, acceptance_checkable: 0.02 };
   const conversation = createConversation("Start", "spark");
@@ -240,7 +240,7 @@ test("a plan aimed somewhere else is reported, and the run carries on regardless
   assert.match(step.detail, /aiming at a different outcome/);
   assert.match(step.detail, /The run continues/);
   assert.equal(getRun(entry.run.id).status, "needs_review", "The incomplete evidence gate decides the run, not the advisory plan opinion");
-  assert.match(getRun(entry.run.id).error, /full task acceptance is unverified/);
+  assert.match(getRun(entry.run.id).error, /Not yet proven: r1 \(needs a check/);
 });
 
 test("the specialist judgment fills the keyword router's silence, and only where it is silent", async () => {

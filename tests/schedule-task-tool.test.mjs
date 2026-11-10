@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { createConversation, closeDb, finishRun, getRun } from "../lib/db.ts";
+import { addMessage, createConversation, closeDb, finishRun, getRun } from "../lib/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
@@ -110,8 +110,12 @@ test("invalid schedules are refused before the user is asked, and the owner's co
 test("delegated workers cannot schedule, and the catalog, label and timing texts are pinned", async () => {
   const { context } = setup();
   await assert.rejects(asWorker(() => executeTool("schedule_task", hourly, context)), /Delegated workers may only read/);
-  assert.ok(availableTools().some(tool => tool.function.name === "schedule_task"));
-  assert.equal(asWorker(() => availableTools().some(tool => tool.function.name === "schedule_task")), false, "Workers do not see the tool.");
+  // Offered once the conversation asks for later or recurring work (lib/onDemandTools.ts).
+  const asked = createConversation("Every morning");
+  addMessage(asked.id, "user", "Send me the news digest every morning.");
+  assert.ok(!availableTools().some(tool => tool.function.name === "schedule_task"));
+  assert.ok(availableTools(undefined, asked.id).some(tool => tool.function.name === "schedule_task"));
+  assert.equal(asWorker(() => availableTools(undefined, asked.id).some(tool => tool.function.name === "schedule_task")), false, "Workers do not see the tool.");
   assert.equal(STAGE_LABELS.schedule_task, "Scheduling a task");
   assert.deepEqual([describeTiming(0, "", "UTC"), describeTiming(45, "", "UTC"), describeTiming(60, "", "UTC"), describeTiming(180, "", "UTC"), describeTiming(1440, "", "UTC"), describeTiming(4320, "", "UTC"), describeTiming(0, "*/5 * * * *", "UTC")],
     ["Once", "Every 45 minutes", "Every hour", "Every 3 hours", "Every day", "Every 3 days", "Cron */5 * * * * (UTC)"]);

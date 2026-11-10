@@ -148,7 +148,7 @@ function installProbe(key, requestedChecks) {
       const elements = Array.from(matches).slice(0, 32).map(element => {
         const seen = visible(element), result = { tag: element.tagName.toLowerCase(), visible: seen };
         if (assertion.assertion === "in_view") return { ...result, ...inView(element) };
-        if (assertion.assertion === "text_contains") return { ...result, text: (element.textContent ?? "").slice(0, 16000) };
+        if (assertion.assertion === "text_contains" || assertion.assertion === "text_not_contains") return { ...result, text: (element.textContent ?? "").slice(0, 16000) };
         if (assertion.assertion === "text_equals") {
           const text = exactText.call(element);
           return { ...result, text: text.slice(0, 16000), textTruncated: text.length > 16000 };
@@ -184,7 +184,9 @@ function installProbe(key, requestedChecks) {
     const previous = prepare ? null : previousTarget;
     previousTarget = null;
     const found = select.call(document, selector);
-    if (found.length !== 1) return { error: "Action selector must match exactly one element" };
+    // Say which way it is wrong: nothing yet (often timing: add a wait_for step) differs from an ambiguous selector.
+    if (found.length !== 1) return { error: found.length ? `Action selector matches ${found.length} elements; it must match exactly one`
+      : "Action selector matches no element on the page at this step; add a wait_for step if it appears later" };
     const element = found[0];
     if (!visible(element) || element.closest('[inert], [aria-hidden="true"]') || element.disabled) return { error: "Action target is hidden, inert or disabled" };
     if (prepare) scroll.call(element, { block: "center", inline: "center", behavior: "instant" });
@@ -208,7 +210,33 @@ function installProbe(key, requestedChecks) {
     }
     return { x, y };
   };
+  // wait_for: does any element matching the selector have visible layout yet?
+  const visibleMatch = selector => {
+    try { return Array.from(select.call(document, selector)).some(visible); } catch { return false; }
+  };
+  // select: choose an option of a native <select> by value or by its visible label, as a visitor would.
+  // Captured before page scripts run, like the other native accessors above.
+  const SelectElement = typeof HTMLSelectElement === "undefined" ? null : HTMLSelectElement;
+  const selectedIndex = SelectElement ? Object.getOwnPropertyDescriptor(SelectElement.prototype, "selectedIndex").set : null;
+  const selectOption = (selector, wanted) => {
+    if (!SelectElement || !selectedIndex) return { error: "select is unavailable in this page" };
+    let found;
+    try { found = select.call(document, selector); } catch { return { error: "Invalid CSS selector" }; }
+    if (found.length !== 1) return { error: "select needs a selector matching exactly one element" };
+    const element = found[0];
+    if (!(element instanceof SelectElement)) return { error: "select needs a native <select> element" };
+    if (!visible(element) || element.disabled) return { error: "the <select> is hidden or disabled" };
+    const options = Array.from(element.options);
+    const index = options.findIndex(option => option.value === wanted || option.text.trim() === wanted.trim());
+    if (index < 0) return { error: `no option with value or label ${JSON.stringify(wanted)}` };
+    selectedIndex.call(element, index);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+    return { selected: options[index].value };
+  };
   Object.defineProperty(inspect, "target", { value: target });
+  Object.defineProperty(inspect, "visibleMatch", { value: visibleMatch });
+  Object.defineProperty(inspect, "selectOption", { value: selectOption });
   Object.freeze(inspect);
   Object.defineProperty(window, key, { value: inspect, writable: false, configurable: false });
 }
@@ -217,12 +245,24 @@ function installProbe(key, requestedChecks) {
 export function assessBrowserAssertions(assertions, before, after) {
   return assertions.map((assertion, index) => {
     const first = before[index], last = after[index], minCount = assertion.minCount ?? 1;
-    const problems = [];
+    const matched = last?.matched ?? 0, problems = [];
     if (!last || last.error) problems.push(last?.error || "Browser observations unavailable");
-    if (assertion.assertion !== "hidden" && (last?.matched ?? 0) < minCount) problems.push(`Expected at least ${minCount} matches, observed ${last?.matched ?? 0}`);
-    if ((last?.matched ?? 0) > 32) problems.push("Selector matches more than the bounded 32 elements; narrow it");
+    // Count-based assertions are decided by the number of matches alone.
+    if (assertion.assertion === "absent" || assertion.assertion === "count") {
+      const wanted = assertion.assertion === "absent" ? 0 : Number(assertion.expected);
+      if (!problems.length && matched !== wanted) problems.push(`Expected exactly ${wanted} match${wanted === 1 ? "" : "es"}, observed ${matched}`);
+      return { assertion, passed: !problems.length, matched, elements: [], resources: last?.resources,
+        detail: problems.length ? problems.join("; ") : `${matched} match${matched === 1 ? "" : "es"}, as expected` };
+    }
+    // Page-level assertions are judged by the verifier from the session's records; the probe only saw <html>.
+    if (assertion.assertion === "no_console_errors" || assertion.assertion === "no_external_requests")
+      return { assertion, passed: true, matched, elements: [], resources: last?.resources, detail: "judged from the page session" };
+    // hidden needs something to be hidden: a selector that matches nothing is a wrong selector, not a pass.
+    if (matched < minCount) problems.push(`Expected at least ${minCount} match${minCount === 1 ? "" : "es"}, observed ${matched}${assertion.assertion === "hidden" ? ' (use "absent" for an element that must not exist)' : ""}`);
+    if (matched > 32) problems.push("Selector matches more than the bounded 32 elements; narrow it");
     for (const [i, element] of (last?.elements ?? []).entries()) {
       if (assertion.assertion === "hidden") { if (element.visible) problems.push(`Element ${i + 1} is still visible`); continue; }
+      if (assertion.assertion === "text_not_contains") { if (element.text?.includes(assertion.expected)) problems.push(`Element ${i + 1} contains the forbidden text`); continue; }
       if (!element.visible) problems.push(`Element ${i + 1} has no visible layout`);
       if (assertion.assertion === "in_view") {
         if (element.inViewport !== true) problems.push(`Element ${i + 1} is clipped by the viewport`);

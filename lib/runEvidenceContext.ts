@@ -1,4 +1,5 @@
 import { db, getAgentState, getRun, listMessages, listRuns, type MessageRow } from "./db";
+import { activeChecks, contractStatus, readContract } from "./harness/contract";
 import { splitHandle } from "./observations";
 import { recordedTaskPlan, taskContext, TASK_WORKING_NOTES_CHARS } from "./taskCoordinator";
 import { finalReviewEvidence } from "./finalReviewEvidence";
@@ -70,8 +71,8 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
   }
   let lastMutation = -1, lastContractChange = -1;
   own.forEach((row, index) => {
-    if (row.role === "tool" && row.name === "set_task_contract" && row.state === "done" && calls.get(row.tool_call_id)?.name === row.name
-      && object(splitHandle(row.content).content).criteriaChanged === true) lastContractChange = index;
+    if (row.role === "tool" && (row.name === "set_task_contract" || row.name === "revise_checks") && row.state === "done" && calls.get(row.tool_call_id)?.name === row.name
+      && object(splitHandle(row.content).content).saved === true) lastContractChange = index;
     // Even a failed mutation may have changed files. A handback can introduce a new artifact version.
     if (row.role === "tool" && ["write_file", "edit_file", "run_command", "generate_image", "dispatch_coding_worker"].includes(row.name)) lastMutation = index;
   });
@@ -83,6 +84,8 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
   const writes: { messageId: string; tool: string; path: string; sha256: string }[] = [];
   const workers: { messageId: string; runId: string; botId?: string; status?: string }[] = [];
   const consultations: { messageId: string; runId: string; botId?: string; status?: string }[] = [];
+  /** Pictures the run looked at: a final summary must not claim they are missing after compaction. */
+  const viewedImages: { messageId: string; path: string; sha256?: string; width?: number; height?: number }[] = [];
   const browser: BrowserEvidence[] = [];
   let sessionId = "unrecorded";
   let localPage = false, mutationId: string | undefined, lastInteraction: string | undefined;
@@ -111,8 +114,13 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
     }
     if (ok && row.name === "delegate_tasks" && Array.isArray(value.workers)) {
       for (const worker of value.workers.slice(0, 3)) if (worker && typeof worker === "object" && typeof worker.runId === "string") {
+        // A teammate's answer is untrusted text: the ledger keeps only where it is, never its words.
         consultations.push({ messageId: row.id, runId: worker.runId, botId: short(worker.bot?.id), status: short(worker.status, 32) });
       }
+    }
+    if (ok && row.name === "view_image" && typeof value.path === "string") {
+      viewedImages.push({ messageId: row.id, path: value.path.slice(0, 150), ...(typeof value.sha256 === "string" ? { sha256: value.sha256.slice(0, 64) } : {}),
+        ...(typeof value.width === "number" ? { width: value.width } : {}), ...(typeof value.height === "number" ? { height: value.height } : {}) });
     }
     // verify_task deliberately returns state=error when real checks fail. Those
     // failures are the next work item, not missing evidence or a malformed tool.
@@ -160,7 +168,7 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
   // complete-source exposure, interpretation, current freshness or acceptance.
   const fileReadProgress = reads.length >= 4 ? { recordedCalls: reads.length, distinctPaths: readPaths.size, readsSinceRecordedWrite } : undefined;
   return { runId, projectLookup, fileReadProgress, workspaceFilesRead: reads.slice(-3), recordedArtifactWrites: writes.slice(-3), workerHandbacks: workers.slice(-2),
-    consultations: consultations.slice(-3), ownBrowserSessions: browser.slice(-2), latestOwnVerification: verification,
+    consultations: consultations.slice(-3), viewedImages: viewedImages.slice(-3), ownBrowserSessions: browser.slice(-2), latestOwnVerification: verification,
     omitted: { fileReads: Math.max(0, reads.length - 3), artifactWrites: Math.max(0, writes.length - 3), workers: Math.max(0, workers.length - 2), consultations: Math.max(0, consultations.length - 3), browserGroups: Math.max(0, browser.length - 2) } };
 }
 
@@ -178,13 +186,13 @@ export function runEvidenceInstruction(conversationId: string, runId?: string, m
       FROM json_each(tool_calls)) ELSE '' END AS tool_calls,
     tool_call_id,CASE WHEN role='tool' AND name IN ('read_file','write_file','edit_file','generate_image') AND json_valid(content)
       THEN json_object('path',json_extract(content,'$.path'),'sha256',json_extract(content,'$.sha256'),'error',json_extract(content,'$.error'))
-      WHEN role='tool' AND name IN ('browser','memory','read_file','dispatch_coding_worker','delegate_tasks','verify_task','write_file','edit_file','generate_image','set_task_contract') THEN content ELSE '' END AS content,state
+      WHEN role='tool' AND name IN ('browser','memory','read_file','dispatch_coding_worker','delegate_tasks','verify_task','write_file','edit_file','generate_image','set_task_contract','revise_checks','view_image') THEN content ELSE '' END AS content,state
     FROM messages WHERE conversation_id=? AND run_id=? AND (role='assistant' OR (role='tool' AND name IN
-      ('browser','memory','read_file','dispatch_coding_worker','delegate_tasks','verify_task','write_file','edit_file','run_command','generate_image','set_task_contract'))) ORDER BY created,rowid`).all(conversationId, runId) as Row[];
+      ('browser','memory','read_file','dispatch_coding_worker','delegate_tasks','verify_task','write_file','edit_file','run_command','generate_image','set_task_contract','revise_checks','view_image'))) ORDER BY created,rowid`).all(conversationId, runId) as Row[];
   } catch { return ""; /* Optional provenance must never prevent the actual task from running. */ }
   const facts = recordedRunEvidence(rows, runId);
   // A lone read is already in the latest complete tool group. Do not add orchestration overhead to simple file Q&A.
-  if (!facts.projectLookup && !facts.fileReadProgress && !facts.recordedArtifactWrites.length && !facts.workerHandbacks.length && !facts.consultations.length && !facts.ownBrowserSessions.length && !facts.latestOwnVerification) return "";
+  if (!facts.projectLookup && !facts.fileReadProgress && !facts.recordedArtifactWrites.length && !facts.workerHandbacks.length && !facts.consultations.length && !facts.viewedImages.length && !facts.ownBrowserSessions.length && !facts.latestOwnVerification) return "";
   // The caller can fit a smaller complete JSON ledger into the existing memory
   // envelope. Never truncate JSON or silently turn omitted evidence into success.
   const budget = Number.isFinite(maxChars) ? Math.max(0, Math.floor(maxChars)) : 4800;
@@ -207,7 +215,7 @@ export function runEvidenceInstruction(conversationId: string, runId?: string, m
   const compact = {
     runId: facts.runId, latestOwnVerification: facts.latestOwnVerification,
     ...(facts.fileReadProgress ? { fileReadProgress: facts.fileReadProgress, workspaceFilesRead: facts.workspaceFilesRead.slice(-1) } : {}),
-    workerHandbacks: facts.workerHandbacks, consultations: facts.consultations,
+    workerHandbacks: facts.workerHandbacks, consultations: facts.consultations, ...(facts.viewedImages.length ? { viewedImages: facts.viewedImages } : {}),
     ownBrowserSessions: facts.ownBrowserSessions.map(group => ({ sessionId: group.sessionId,
       beforeLaterMutation: group.beforeLaterMutation, afterMutationMessageId: group.afterMutationMessageId,
       latestMessageId: group.latestMessageId, omittedObservations: group.omittedObservations,
@@ -264,7 +272,7 @@ export function runEvidenceContract(conversationId: string, runId: string) {
     .get(context.taskId, context.contractVersion) as { payload: string; source_run_id: string } | undefined : undefined;
   // A conversation's mutable projection may belong to a later task. Continue uses
   // its task's immutable version; a fresh task never borrows the old acceptance.
-  const contract = version ? JSON.parse(version.payload) as TaskContract : state.contract?.runId === runId ? state.contract : null;
+  const contract = version ? readContract(JSON.parse(version.payload)) : state.contract?.runId === runId ? state.contract : null;
   return { context, contract, sourceRunId: version?.source_run_id ?? runId };
 }
 
@@ -273,16 +281,9 @@ export function runEvidenceContract(conversationId: string, runId: string) {
  * linked checks still need execution and current evidence. Keep unresolved late
  * requirements inline instead of repeating the first already-covered ones. */
 function coverageRegistration(contract: TaskContract | null) {
-  // Older contracts have no explicit map. Keep their full requirements in exact
-  // recall without inventing missing links that displace the working source.
-  if (!contract || contract.coverageVersion !== 1) return undefined;
-  const missing = contract.acceptance.flatMap((requirement, acceptanceIndex) => {
-    const link = contract.coverage?.find(item => item.acceptanceIndex === acceptanceIndex);
-    const linked = link && (Array.isArray(link.checkIndexes) && link.checkIndexes.length || Array.isArray(link.projectChecks) && link.projectChecks.length);
-    // Exact text is the model-facing extension key; truncating it makes the
-    // advertised repair impossible without another full-contract recall.
-    return linked ? [] : [{ acceptanceIndex, requirement: requirement.slice(0, 300), ...(requirement.length > 300 ? { truncated: true } : {}) }];
-  });
+  if (!contract) return undefined;
+  const missing = contractStatus(contract, null).requirements.filter(item => item.detail.startsWith("needs "))
+    .map(item => ({ requirement: item.id, text: item.text.slice(0, 300), needs: item.detail }));
   return missing.length ? { missingCheckLinks: missing.slice(0, 3), omitted: Math.max(0, missing.length - 3) } : undefined;
 }
 
@@ -311,7 +312,7 @@ export function runEvidenceIndex(conversationId: string, runId: string) {
     runId, taskId: context?.taskId, recordedStatus: run.status, previousRunId: context?.previousRunId,
     objective: (contract?.objective || context?.objective || "").slice(0, 240),
     contractVersion: context?.contractVersion ?? 0,
-    contract: contract ? { requirements: contract.acceptance.length, checks: contract.checks.length,
+    contract: contract ? { requirements: contract.requirements.length, checks: activeChecks(contract).length,
       frozen: context?.actionsStarted === true, query: `contract:${runId}`, registration: coverageRegistration(contract) } : null,
     workers: { total: workers.length, active: workers.filter(worker => worker.status === "running").length,
       implementation: workers.filter(worker => worker.role === "implementation").length,
@@ -355,7 +356,7 @@ function closureEvidence(conversationId: string, runId: string, contract: TaskCo
   // requested. Keep its actual remaining pages in both checkpoint projections;
   // otherwise a compacted owner can reread completed files without seeing the
   // one missing page that prevents verification. This is evidence, not approval.
-  if (!contract?.finalReviews?.length) return ownerReview === undefined ? ""
+  if (!contract?.reviews.length) return ownerReview === undefined ? ""
     : "\nOwner source review at checkpoint: " + JSON.stringify(ownerReview === null ? { phase: "current" }
       : { phase: ownerReview.phase, childRunId: ownerReview.childRunId, reason: ownerReview.reason.slice(0, 700) })
       + "\nSource exposure only, not a verification verdict. Finish missing current source reads before verify_task; do not repeat already completed reads. Later changes supersede this snapshot.";
@@ -373,19 +374,15 @@ function closureEvidence(conversationId: string, runId: string, contract: TaskCo
   const current = Boolean(saved && sameContract && listRuns(conversationId).at(-1)?.id === runId && verificationIsCurrent(conversationId, run.workspace));
   // Do not turn a deliberately deferred filesystem scan into a failed check.
   // The async completion fence checks source bytes; compaction stays lightweight.
-  const sourceFreshnessPending = Boolean(saved && sameContract && verification?.passed && contract.checks.some(check => check.kind === "source_read"));
+  const sourceFreshnessPending = Boolean(saved && sameContract && verification?.passed && activeChecks(contract).some(check => check.kind === "source_read"));
   const sources = current ? verification?.artifacts ?? [] : [];
-  const correctionRow = db().prepare("SELECT payload FROM task_events WHERE task_id=? AND type='contract_check_corrected' ORDER BY sequence DESC LIMIT 1")
-    .get(task.taskId) as { payload: string } | undefined;
-  const correction = correctionRow ? object(correctionRow.payload) : null;
+  // Checks replaced after work started: already saved; the old ones stay visible as superseded.
+  const revisions = contract.checks.filter(check => check.revisedAfterFreeze && check.replaces)
+    .map(check => ({ check: check.id, replaces: check.replaces, reason: observationText(check.reason, 200) }));
   const facts = { evidenceVersion: review.fingerprint, reviewsComplete: review.complete,
-    ...(correction ? { recordedCheckCorrection: { version: correction.version, index: correction.index,
-      oldExpected: observationText((correction.previousCheck as Record<string, unknown>)?.expected, 100),
-      newExpected: observationText((correction.correctedCheck as Record<string, unknown>)?.expected, 100),
-      next: !current && !sourceFreshnessPending ? "verify_task on the corrected criteria (first finish any missing owner source reads); do not diagnose the superseded check again"
-        : !review.complete ? "obtain fresh independent final review" : "resolve reviewer findings and deliver the result",
-      note: "Correction already saved. Description is retained as its audit identity; the assertion's expected field is authoritative. Earlier check failures are historical." } } : {}),
-    reviews: review.reviews.map((item, index) => ({ obligation: index, botId: item.botId, status: item.status, runId: item.runId,
+    ...(revisions.length ? { revisedChecks: revisions,
+      next: !current && !sourceFreshnessPending ? "verify_task on the current checks" : !review.complete ? "obtain the requested review of the current version" : "deliver the result" } : {}),
+    reviews: review.reviews.map((item, index) => ({ obligation: index, reviewer: item.reviewer, status: item.status, runId: item.runId,
       messageId: parsed.find(row => row.name === "delegate_tasks" && Array.isArray(row.value.workers) && row.value.workers.some(worker =>
         worker && typeof worker === "object" && worker.runId === item.runId))?.id })),
     verification: { messageId: saved?.id, runId: saved?.run_id, current: sourceFreshnessPending ? null : current, recordedPassed: saved ? verification?.passed : undefined,
@@ -588,8 +585,8 @@ function renderRequiredRunEvidence(conversationId: string, runId: string | undef
     runId, taskId: context?.taskId, ownerBotId: context?.ownerBotId, previousRunId: context?.previousRunId,
     objective: (context?.objective || first?.content || contract?.objective || "").slice(0, 320), requestMessageId: first?.id,
     contract: contract ? { version: context?.contractVersion, messageId: contractMessage?.id,
-      requirements: contract.acceptance.length, query: `contract:${runId}`, registration,
-      checks: contract.checks.length, frozen: context?.actionsStarted } : undefined,
+      requirements: contract.requirements.length, query: `contract:${runId}`, registration,
+      checks: activeChecks(contract).length, frozen: context?.actionsStarted } : undefined,
     latestToolFailure: latestFailure,
   };
   // Continue retains provenance from its explicit predecessor only; ordinary new

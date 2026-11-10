@@ -4,6 +4,7 @@ import { closeDb, createConversation, addMessage, getRun, finishRun, saveContrac
 import { beginRun } from "../lib/runs.ts";
 import { verifyTask } from "../lib/verification.ts";
 import { buildReceipt } from "../lib/receipts.ts";
+import { defineContract } from "../lib/harness/contract.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const cleanups = [];
@@ -17,8 +18,8 @@ function setup(target = blob) {
   const conv = createConversation("Source validation");
   const entry = beginRun(conv.id, workspace.path, "test", "test-model");
   cleanups.push(() => { if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "failed"); entry.dispose(); });
-  saveContract(conv.id, { objective: "Read official build instructions", scope: [], constraints: [], acceptance: ["Source is archived"],
-    checks: [{ kind: "source_url", target, description: "Build documentation was fetched" }], decisions: [], risks: [] });
+  saveContract(conv.id, defineContract({ objective: "Read official build instructions", requirements: [{ requirement: "Source is archived", kind: "source",
+    checks: [{ kind: "source_url", target, description: "Build documentation was fetched" }] }] }, null, { runId: entry.run.id, policy: { allowCommands: true }, frozen: false }).contract);
   return {
     page: (page, state = "done") => addMessage(conv.id, "tool", JSON.stringify(page), { name: "fetch_page", state, runId: entry.run.id }),
     verify: () => verifyTask(conv.id, workspace.path, undefined, undefined, entry.run.id),

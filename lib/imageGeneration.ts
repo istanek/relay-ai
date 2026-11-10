@@ -82,14 +82,21 @@ function logImageGenerationFailure(error: ImageGenerationError, durationMs: numb
   log(error.code === "cancelled" ? "info" : "warn", "image-generation.failed", { code: error.code, stage: error.stage,
     ...(error.httpStatus ? { httpStatus: error.httpStatus } : {}), ...(error.networkCode ? { networkCode: error.networkCode } : {}), durationMs });
 }
-export async function generateImage(prompt: string, root: string, signal?: AbortSignal) {
-  const { bytes, model, provider } = await generateImageBytes(prompt, signal);
+/** path: where to save it (png, jpg/jpeg or webp; converted when the service returns another format). */
+export async function generateImage(prompt: string, root: string, signal?: AbortSignal, requested?: { path: string; replace: boolean }) {
+  const generated = await generateImageBytes(prompt, signal);
+  const { model, provider } = generated;
+  let bytes = generated.bytes;
   const started = Date.now(); let stage: ImageGenerationStage = "decoding";
   try {
     const metadata = await sharp(bytes, { limitInputPixels: 40_000_000 }).metadata();
     const rotated = [5, 6, 7, 8].includes(metadata.orientation || 1);
-    signal?.throwIfAborted(); stage = "saving";
-    return { ...saveImageArtifact(bytes, root), width: rotated ? metadata.height : metadata.width,
+    signal?.throwIfAborted();
+    const wanted = requested && /.(png|jpe?g|webp)$/i.exec(requested.path)?.[1].toLowerCase().replace("jpg", "jpeg");
+    if (requested && !wanted) throw new Error("An image path must end in .png, .jpg, .jpeg or .webp.");
+    if (wanted && metadata.format !== wanted) bytes = await sharp(bytes).toFormat(wanted as "png" | "jpeg" | "webp").toBuffer();
+    stage = "saving";
+    return { ...saveImageArtifact(bytes, root, requested), width: rotated ? metadata.height : metadata.width,
       height: rotated ? metadata.width : metadata.height, model, provider };
   } catch (error) {
     const failure = classifyImageGenerationError(error, stage, signal);

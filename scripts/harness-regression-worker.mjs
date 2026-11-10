@@ -18,10 +18,9 @@ const digest = value => createHash("sha256").update(JSON.stringify(value)).diges
 const call = (name, args) => ({ name, args });
 const write = (path, content) => call("write_file", { path, content });
 const contract = (target, expected) => call("set_task_contract", {
-  objective: "Repair the requested fixture", scope: [target], constraints: ["Preserve the acceptance check"],
-  acceptance: ["The artifact contains the required value"],
-  checks: [{ kind: "file_contains", target, expected, description: "Original acceptance" }], decisions: [], risks: [],
-  coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [0] }],
+  objective: "Repair the requested fixture",
+  requirements: [{ requirement: "The artifact contains the required value", kind: "artifact",
+    checks: [{ kind: "file_contains", target, expected, description: "Original acceptance" }] }],
 });
 
 try {

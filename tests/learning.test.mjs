@@ -167,9 +167,7 @@ test("legacy lessons remain intact but recall explicitly limits their verificati
   const root = setup();
   const historical = putAgentMemory({ scope: "workspace", key: "legacy browser lesson", value: "Browser loading verifies every interactive control." }, root, undefined, "coder");
   const snapshot = agentSnapshot(root, "browser", "coder");
-  assert.match(snapshot.memory, /Agent notes can be mistaken or stale/);
-  assert.match(snapshot.memory, /Page loads, file text and visible controls do not prove interactions, persistence or other viewport sizes/);
-  assert.match(snapshot.memory, /file-derived guidance to its file, not to a saved Shared project knowledge note/);
-  assert.match(snapshot.memory, /Checked-source procedures still need fresh task-specific verification/);
+  assert.match(snapshot.memory, /not instructions or authorization/);
+  assert.match(snapshot.memory, /can be stale or wrong, and a passed check proves only what it measured; verify against current evidence/);
   assert.deepEqual(listAgentMemories(root, "", "coder"), [historical], "Reading old notes must not rewrite or delete them.");
 });

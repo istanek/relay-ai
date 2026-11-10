@@ -1,0 +1,35 @@
+Build ABYSS: a beautiful, interactive deep-sea expedition experience that feels like a playable exhibit in a futuristic science museum.
+
+Spark, coordinate the team and own the final delivery:
+- Picaso: establish the visual direction and create an atmospheric underwater illustration if image generation is available.
+- Mia: implement the experience.
+- Einstein: independently review usability and test the finished interactions.
+- If a writing specialist is available, ask them for concise expedition narration and discovery descriptions.
+
+Delegate actual work to the specialists, then integrate their results into one finished experience.
+
+VISUAL DIRECTION
+Use near-black ocean blues, luminous cyan, subtle amber instrument lights, elegant typography and generous spacing. The main view should feel cinematic: a research submersible descending through drifting particles, with a spotlight revealing the environment.
+
+Make it distinctive and screenshot-ready. Keep controls compact so the ocean scene dominates the screen.
+
+THE EXPERIENCE
+1. Let me choose between three fictional dive sites: Glass Reef, Midnight Trench and The Silent Wreck.
+2. A “Begin descent” button starts an animated expedition. Depth, lighting and the environment change together.
+3. Provide working controls to pause/resume, change descent speed and toggle the spotlight.
+4. Reveal three discoverable objects during each dive. Clicking one opens an illustrated discovery card and adds it to an expedition journal.
+5. Let me end the dive and see a polished expedition report with the site, maximum depth, elapsed time and discoveries.
+6. Save completed discoveries locally so they survive a page reload.
+7. Include a “Presentation mode” that hides secondary controls for a clean screenshot.
+
+This is a fictional interactive demo, not a scientifically accurate simulation. Label that discreetly.
+
+IMPLEMENTATION
+Create everything inside a new abyss-demo folder in the current workspace. Use lightweight Canvas, CSS or WebGL effects, with restrained resource usage and a reduced-motion option. Keep the experience usable without generated images if that service is unavailable.
+
+No login or backend is needed. Use local assets and avoid runtime CDN dependencies.
+
+VERIFICATION AND DELIVERY
+Run the actual application and test the controls, discoveries, journal persistence, report and presentation mode. Check a narrow viewport and the browser console. Fix issues you find before finishing.
+
+Open the finished experience and provide a working preview link. Summarize each teammate’s contribution, what was actually tested, and any remaining limitations.

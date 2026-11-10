@@ -8,7 +8,8 @@ import { recordedRunEvidence, runEvidenceInstruction, requiredRunEvidence, recor
 import { prepareMessages, estimateTokens } from '../lib/context.ts';
 import { resolveEndpoint } from '../lib/provider.ts';
 import { executeTool } from '../lib/tools.ts';
-import { tempWorkspace, useProvider } from './helpers.mjs';
+import { contractInput, tempWorkspace, useProvider } from './helpers.mjs';
+import { readContract } from '../lib/harness/contract.ts';
 import { bindRunToTask, recordTaskContract } from '../lib/taskCoordinator.ts';
 
 const initial = { ...process.env }, cleanups = [];
@@ -516,7 +517,7 @@ test('immutable contract and frozen checkpoint survive SQLite reopen; Continue i
     acceptance:['ORIGINAL_REQUIRED_ACCEPTANCE'],checks:[{kind:'file_contains',target:'index.html',expected:'required',description:'Required output'}],
     coverageVersion:1,coverage:[{acceptanceIndex:0,kind:'artifact',checkIndexes:[0]}]};
   const {proposedBy,runId,...contractArgs}=original;
-  await executeTool('set_task_contract',contractArgs,{conversationId:conversation.id,runId:'current',workspace:temp.path});
+  await executeTool('set_task_contract',contractInput(contractArgs),{conversationId:conversation.id,runId:'current',workspace:temp.path});
   const contracted=call('set_task_contract',original,{contract:original});
   const artifact=call('write_file',{}, {path:'index.html',sha256:'a'.repeat(64)});
   const failed=call('verify_task',{}, {passed:false,error:'Acceptance checks failed',results:[{passed:false,check:original.checks[0],detail:'Missing required text'}]},{state:'error'});
@@ -560,7 +561,7 @@ test('immutable contract and frozen checkpoint survive SQLite reopen; Continue i
   insertRun({id:'fresh',conversation_id:conversation.id,status:'running',workspace:temp.path,endpoint:'test',model:'test',started:Date.now()});
   bindRunToTask('fresh');addMessage(conversation.id,'user','Now summarize a different file.',{runId:'fresh'});
   assert.equal(requiredRunEvidence(conversation.id,'fresh'),'','An ordinary new task inherits neither the old contract nor old success');
-  recordTaskContract('fresh',{...original,runId:'fresh',acceptance:['FRESH_CRITERIA']});
+  recordTaskContract('fresh',readContract({...original,runId:'fresh',acceptance:['FRESH_CRITERIA']}));
   const fresh=requiredRunEvidence(conversation.id,'fresh');
   assert.match(fresh,/contract:fresh/);assert.doesNotMatch(fresh,/ORIGINAL_REQUIRED_ACCEPTANCE|WRONG_NEWER_PROJECTION/);
   const freshContract=await executeTool('history_recall',{query:'contract:fresh'},{conversationId:conversation.id,runId:'fresh',workspace:temp.path});
@@ -575,12 +576,12 @@ test('contract changes mark older check receipts historical without invalidating
   const {call,facts,conversation}=setup();
   call('read_file',{path:'index.html'},{path:'index.html',sha256:'same'});
   call('verify_task',{}, {passed:false,results:[{check:{description:'Old expectation'},passed:false,detail:'Old failed result'}]}, {state:'error'});
-  call('set_task_contract',{}, {saved:true,contractVersion:2,criteriaChanged:true});
+  call('set_task_contract',{}, {saved:true,version:2,note:'Saved.'});
   assert.equal(facts().latestOwnVerification.beforeLaterContractChange,true);
   assert.equal(facts().workspaceFilesRead[0].beforeLaterMutation,false);
   assert.match(runEvidenceInstruction(conversation.id,'current'),/beforeLaterContractChange/);
   call('verify_task',{}, {passed:true,results:[{passed:true}]});
   assert.equal(facts().latestOwnVerification.beforeLaterContractChange,undefined);
-  call('set_task_contract',{}, {saved:true,contractVersion:2,criteriaChanged:false});
+  call('set_task_contract',{}, {saved:false,note:'Nothing changed: the contract already says this.'});
   assert.equal(facts().latestOwnVerification.beforeLaterContractChange,undefined,'Idempotent save is not a criteria change');
 });

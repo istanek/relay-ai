@@ -45,8 +45,7 @@ function setup(coding = false) {
   const context = { conversationId: conv.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal };
   return { root: temp.path, conv, entry, context, nodeRuntime };
 }
-const contract = checks => ({ objective: 'Deliver a checked result', scope: ['index.html'], constraints: [], decisions: [], risks: [], acceptance: ['Declared artifact checks pass'], checks,
-  coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: checks.map((_check, index) => index) }] });
+const contract = checks => ({ objective: 'Deliver a checked result', requirements: [{ requirement: 'Declared artifact checks pass', kind: 'artifact', checks }] });
 const fileCheck = { kind: 'file_contains', target: 'index.html', expected: 'Ready', description: 'Expected page content' };
 const putCommand = (path, text) => process.platform === 'win32'
   ? `Set-Content -LiteralPath '${path.replaceAll("'", "''")}' -Value '${text.replaceAll("'", "''")}' -Encoding UTF8`
@@ -58,14 +57,21 @@ test('coding parent cannot execute implementation via shell, MCP/setup or a comm
     ['write_file', { path: 'blocked.txt', content: 'bad' }], ['run_command', { command: putCommand('blocked.txt', 'bad') }],
     ['mcp_call', { server: 'missing', tool: 'write', arguments: '{}' }], ['ensure_runtime', { runtime: 'node' }],
   ]) await assert.rejects(executeTool(name, args, s.context), /coding coordinator cannot/i);
-  await assert.rejects(executeTool('set_task_contract', contract([{ kind: 'command', target: putCommand('blocked.txt', 'bad'), description: 'Pretend test' }, fileCheck]), s.context), /cannot supply executable command checks/);
+  // The coordinator's command checks are refused one by one; the rest of its contract is saved.
+  const pretend = { kind: 'command', target: putCommand('blocked.txt', 'bad'), description: 'Pretend test' };
+  const { result } = await executeTool('set_task_contract', contract([pretend, fileCheck]), s.context);
+  assert.match(JSON.stringify(result.notSaved), /command checks are not available in this role/);
+  const revised = await executeTool('revise_checks', { add: [{ requirement: 'r1', ...pretend }] }, s.context);
+  assert.match(JSON.stringify(revised.result.notSaved), /command checks are not available in this role/);
+  assert.deepEqual(getAgentState(s.conv.id).contract.checks.map(check => check.kind), ['file_contains']);
   assert.equal(existsSync(join(s.root, 'blocked.txt')), false);
   assert.equal(operationsForRun(s.entry.run.id).length, 0);
   assert.equal(taskContext(s.entry.run.id).actionsStarted, false);
   assert.ok(!availableTools(getBot(), s.conv.id).some(tool => ['run_command', 'mcp_call', 'write_file', 'ensure_runtime'].includes(tool.function.name)));
   // A historical or low-level saved contract cannot bypass the runtime guard either.
-  saveContract(s.conv.id, { ...contract([{ kind: 'command', target: putCommand('blocked.txt', 'bad'), description: 'Old test' }]), runId: s.entry.run.id });
-  await assert.rejects(executeTool('verify_task', {}, s.context), /cannot supply executable command checks/);
+  saveContract(s.conv.id, { objective: 'Deliver a checked result', scope: ['index.html'], constraints: [], decisions: [], risks: [], acceptance: ['Declared artifact checks pass'],
+    checks: [{ kind: 'command', target: putCommand('blocked.txt', 'bad'), description: 'Old test' }], proposedBy: 'agent', runId: s.entry.run.id });
+  await assert.rejects(executeTool('verify_task', {}, s.context), /coding coordinator's contract cannot contain command checks/);
   assert.equal(existsSync(join(s.root, 'blocked.txt')), false);
 });
 

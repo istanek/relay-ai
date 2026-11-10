@@ -47,9 +47,8 @@ function send(conversationId, content) {
 test('a real chat API follow-up starts during slow optional learning and cannot replace the completed receipt evidence', async () => {
   let turns = 0, learningRequest;
   const learningStarted = deferred();
-  const contract = { objective: 'Read original notes', scope: ['notes.md'], constraints: [], acceptance: ['The marker is present'],
-    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0] }],
-    checks: [{ kind: 'file_contains', target: 'notes.md', expected: 'original-alpha', description: 'Original marker' }], decisions: [], risks: [] };
+  const contract = { objective: 'Read original notes', requirements: [{ requirement: 'The marker is present', kind: 'artifact',
+    checks: [{ kind: 'file_contains', target: 'notes.md', expected: 'original-alpha', description: 'Original marker' }] }] };
   const root = await setup((body, response) => {
     if (!body.stream) { learningRequest = body; learningStarted.resolve(); return; }
     turns++;

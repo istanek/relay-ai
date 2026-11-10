@@ -88,8 +88,9 @@ test("without the desktop bridge the tool is not offered, and a direct call fail
   const browser = installFakeBrowser(); cleanups.push(() => browser.uninstall());
   assert.ok(names(availableTools()).includes("browser"), "the desktop app offers it");
   assert.ok(!names(availableTools({ tools: ["read_file"], handoffs: false, teammates: [] })).includes("browser"), "a bot's allow-list still applies");
-  assert.ok(!asWorker(() => names(availableTools())).includes("browser"), "delegated read-only workers never get it");
-  await assert.rejects(asWorker(() => executeTool("browser", { action: "open", url: "index.html" }, context)), /Delegated workers may only read and search/);
+  // Owner decision 2026-11-10: a consultant (Einstein reviewing a page) tries the page itself instead of guessing from source.
+  assert.ok(asWorker(() => names(availableTools())).includes("browser"), "a delegated consultant may use it");
+  await assert.rejects(asWorker(() => executeTool("write_file", { path: "index.html", content: "x" }, context)), /Delegated workers may only read and search, pages in the browser included/);
   assert.equal(browser.calls.length, 0);
 });
 
@@ -113,10 +114,10 @@ test("coding workers can open and interact through the browser bridge, while bot
     assert.ok(browser.acted.some(call => call.action === "click"));
     assert.ok(browser.calls.every(call => call.session === entry.run.id), "actions stay in the child's own run session");
   });
-  assert.ok(!asWorker(() => names(availableTools(permitted))).includes("browser"), "research workers stay read-only even with the same bot profile");
+  assert.ok(asWorker(() => names(availableTools(permitted))).includes("browser"), "a delegated consultant with the same bot profile tries pages too (owner decision 2026-11-10)");
   const before = browser.calls.length;
-  await assert.rejects(asWorker(() => browse({ action: "snapshot" }, { bot: permitted })), /Delegated workers may only read and search/);
-  assert.equal(browser.calls.length, before);
+  await asWorker(() => browse({ action: "snapshot" }, { bot: permitted }));
+  assert.equal(browser.calls.length, before + 1, "the consultant's action reaches the browser");
 });
 
 test("viewport requires bounded dimensions and forwards a same-session resize with a full fresh snapshot", async () => {

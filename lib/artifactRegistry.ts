@@ -148,9 +148,10 @@ export function reconcileInputDeclarations(runId: string | undefined, root: stri
   if (!frozen.created) return [];
   const key = (path: string) => artifactPathKey(relative(resolve(root), resolveInside(path, root)));
   const supplied = new Set(paths.map(key));
-  const inputs = new Set((contract?.checks ?? []).filter(check => ["file_exists", "file_contains"].includes(check.kind)).map(check => key(check.target)));
-  for (const check of contract?.checks ?? []) if (check.kind === "browser") inputs.delete(key(check.target));
-  for (const review of contract?.finalReviews ?? []) for (const path of review.paths) inputs.delete(key(path));
+  const checks = (contract?.checks ?? []).filter(check => check.state === "active");
+  const inputs = new Set(checks.filter(check => ["file_exists", "file_contains", "file_not_contains"].includes(check.kind)).map(check => key(check.target)));
+  for (const check of checks) if (check.kind === "browser") inputs.delete(key(check.target));
+  for (const review of contract?.reviews ?? []) for (const path of review.paths) inputs.delete(key(path));
   const rows = handle.prepare(`SELECT a.* FROM run_artifacts a JOIN runs r ON r.id=a.run_id
     JOIN task_attempts t ON t.run_id=a.run_id WHERE t.task_id=? AND r.workspace=?`).all(task.taskId, run.workspace) as
     { run_id: string; path: string; producer: string; sha256: string | null; bytes: number | null; recorded: number }[];

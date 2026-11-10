@@ -264,21 +264,19 @@ export type SemanticReview = {
   model: string; probabilities: Record<string, number>; coverage: "complete" | "excerpted";
   detail: string; inputHash: string; ms: number; usage: { input_tokens: number; output_tokens: number } | null;
 };
-export type BrowserCheckStep = { action: "click" | "fill" | "focus" | "reload" | "viewport" | "press"; selector?: string; value?: string; width?: number; height?: number; key?: "Escape" | "Enter" | "Tab" | "Shift+Tab" | "Space" };
-export type AcceptanceCheck = { kind: "command" | "file_exists" | "file_contains" | "source_url" | "source_read" | "browser"; target: string; expected?: string; description: string;
-  assertion?: "visible" | "in_view" | "hidden" | "text_contains" | "text_equals" | "focused" | "no_horizontal_overflow" | "value" | "images_loaded" | "webgl_rendered"; selector?: string; minCount?: number; animated?: boolean; steps?: BrowserCheckStep[] };
-export type FinalReviewObligation = { botId: string; paths: string[] };
-export type TaskContract = { objective: string; scope: string[]; constraints: string[]; acceptance: string[]; checks: AcceptanceCheck[]; decisions: string[]; risks: string[]; proposedBy: "agent"; runId: string;
-  /** Explicitly requested independent final reviews; recorded evidence must match the final artifact versions. */
-  finalReviews?: FinalReviewObligation[];
-  /** Absent only on historical contracts. New contracts link each requirement to actual checks. */
-  coverageVersion?: 1; coverage?: import("./contractCoverage").AcceptanceCoverage[] };
-export type CheckResult = { check: AcceptanceCheck; passed: boolean; detail: string; evidence: unknown };
+/** The task contract and its check vocabulary live in lib/harness/ (pure modules, reusable outside this app). */
+export type BrowserCheckStep = import("./harness/checks").BrowserStep;
+/** A check as written: a contract check (with id) or a harness-made check such as a project test or an artifact check. */
+export type AcceptanceCheck = import("./harness/checks").CheckSpec & { description: string; id?: string };
+export type ReviewObligation = import("./harness/contract").ReviewObligation;
+export type TaskContract = import("./harness/contract").TaskContract;
+/** checkId: the contract check this result belongs to; absent for project and artifact checks the harness adds. */
+export type CheckResult = { checkId?: string; check: AcceptanceCheck; passed: boolean; detail: string; evidence: unknown };
 export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number; contractHash?: string; artifacts?: { path: string; sha256: string; bytes: number }[];
   /** Stop after a settled check retains its unsuccessful receipt, never freshness or completion. */
   cancelled?: true;
-  /** Executed checks alone cannot certify requested requirements they never cover. */
-  checksPassed?: boolean; acceptanceCoverage?: import("./contractCoverage").ContractCoverage;
+  /** checksPassed: every executed check passed. acceptanceCoverage: which requirements those results prove. */
+  checksPassed?: boolean; acceptanceCoverage?: import("./harness/contract").ContractStatus;
   projectChecks?: { notes: string[]; configFiles: { path: string; sha256: string; bytes: number; missing?: true }[] } };
 export type RunReceipt = {
   jevUsage?: import("./jevUsageTypes").JevUsageSummary;

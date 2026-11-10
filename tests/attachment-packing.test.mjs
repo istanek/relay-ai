@@ -29,7 +29,9 @@ function attached(conversationId, text, question) {
   return message;
 }
 
-const page = marker => `${marker}-OPENING\n${`${marker} detailed page content that costs tokens to read. `.repeat(900)}\n${marker}-CLOSING`;
+/** Lines per page: enough that a 32k window cannot hold two of them beside the head and the tools. */
+const PAGE_LINES = 1200;
+const page = marker => `${marker}-OPENING\n${`${marker} detailed page content that costs tokens to read. `.repeat(PAGE_LINES)}\n${marker}-CLOSING`;
 
 test("an older attachment is excerpted to make room instead of taking its turn with it", async () => {
   // Reported: a 350 kB page became about 126,000 tokens and was re-inlined in full into every later request of the
@@ -49,10 +51,10 @@ test("an older attachment is excerpted to make room instead of taking its turn w
   assert.match(wire, /shown as an excerpt to make room/);
   assert.match(wire, /history_recall has this message in full/);
   // Each page's body names itself, so the two can be told apart in one wire. The excerpt keeps a head and a tail;
-  // the whole page is 900 lines.
+  // the whole page is PAGE_LINES lines.
   const lines = marker => wire.split(`${marker} detailed page content`).length - 1;
-  assert.equal(lines("SECOND"), 900, "the newest page is carried whole");
-  assert.ok(lines("FIRST") > 0 && lines("FIRST") < 120, `the earlier page is an excerpt, not all 900 lines: ${lines("FIRST")}`);
+  assert.equal(lines("SECOND"), PAGE_LINES, "the newest page is carried whole");
+  assert.ok(lines("FIRST") > 0 && lines("FIRST") < 120, `the earlier page is an excerpt, not all ${PAGE_LINES} lines: ${lines("FIRST")}`);
   const reminders = prepared.messages.filter(message => typeof message.content === "string" && message.content.startsWith("Human conversation instructions"));
   assert.ok(reminders.length > 0, "The compacted-out human question survives independently of its old document");
   for (const reminder of reminders) {

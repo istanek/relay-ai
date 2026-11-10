@@ -547,8 +547,8 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
     }),
     limitation: "These tool results included image attachments for the acting model. This review receives only text and metadata, not those images. Image contents and visible action outcomes are unverified here. Missing reviewer images do not establish that the acting model lacked them. Frame IDs, image hashes and sent/queued input receipts do not prove a visible outcome.",
   });
-  const acceptance = task.contract?.acceptance.slice(0, 8) ?? [];
-  facts.criteria_omitted = (task.contract?.acceptance.length ?? 0) > 8;
+  const acceptance = (task.contract?.requirements ?? []).slice(0, 8).map(item => item.text);
+  facts.criteria_omitted = (task.contract?.requirements.length ?? 0) > 8;
   // Strings rather than booleans: the reviewer reads words more reliably than JSON literals.
   const checks = task.verification ? { outcome: task.verification.passed ? "passed" : "failed", results: task.verification.results.map(result => ({ outcome: result.passed ? "passed" : "failed", description: result.check.description, detail: result.detail })) } : null;
   const reviewTime = rows.find(row => row.role === "user")?.created || Date.now();
@@ -559,7 +559,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
       previous_candidate: excerpt(redactText(recovery.previousCandidate), 8000),
       scope: "The previous candidate remains in history but is superseded by candidate_answer. Judge candidate_answer as the COMPLETE revised deliverable against the original request, not merely as an amendment. The earlier candidate is not source evidence and cannot establish that an action succeeded. An isolated correction which omits the requested deliverable does not provide the outcome." } } : {}),
     // Labelled criteria: the questions name an id instead of an array position (the reviewer does not count reliably).
-    acceptance_criteria: acceptance.map((text, index) => ({ id: `criterion_${index + 1}`, text })), constraints: task.contract?.constraints ?? [],
+    acceptance_criteria: acceptance.map((text, index) => ({ id: `criterion_${index + 1}`, text })), constraints: [],
     recent_conversation_context: recentContext, earlier_context_omitted: Boolean(facts.context_omitted),
     attachments: attachmentEvidence, evidence: prepared.evidence, evidence_coverage: evidenceCoverage(gaps), deterministic_checks: checks,
     ...(hasToolImages ? { tool_image_coverage: toolImageCoverage() } : {}),

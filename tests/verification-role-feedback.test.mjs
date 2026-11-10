@@ -13,6 +13,7 @@ import { releaseWorkspaceWriter } from "../lib/toolOperations.ts";
 import { queueMessage, queuedMessages } from "../lib/steering.ts";
 import { verificationForModel } from "../lib/verification.ts";
 import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
+import { defineContract } from "../lib/harness/contract.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const cleanup = [], initial = { ...process.env };
@@ -38,11 +39,11 @@ function fixture({ missingCoverage = false, missingFile = false } = {}) {
   };
   const conversation = createConversation("Parent task"), entry = begin(conversation);
   addMessage(conversation.id, "user", "Update the label and later implement the independent future batch.", { runId: entry.run.id });
-  const checks = [{ kind: "file_contains", target: "label.txt", expected: "New label", description: "Assigned label updated" },
-    ...(!missingCoverage ? [{ kind: "file_contains", target: "future.txt", expected: "Finished future batch", description: "Other batch remains unfinished" }] : [])];
-  const contract = { runId: entry.run.id, objective: "Complete both independent batches", scope: ["label.txt", "future.txt"], constraints: [], decisions: [], risks: [],
-    acceptance: ["Update the assigned label", "Finish the separate future batch"], checks, coverageVersion: 1,
-    coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [0] }, { acceptanceIndex: 1, kind: "artifact", checkIndexes: missingCoverage ? [] : [1] }] };
+  const contract = defineContract({ objective: "Complete both independent batches", requirements: [
+    { requirement: "Update the assigned label", kind: "artifact", checks: [{ kind: "file_contains", target: "label.txt", expected: "New label", description: "Assigned label updated" }] },
+    { requirement: "Finish the separate future batch", kind: "artifact",
+      checks: missingCoverage ? [] : [{ kind: "file_contains", target: "future.txt", expected: "Finished future batch", description: "Other batch remains unfinished" }] },
+  ] }, null, { runId: entry.run.id, policy: { allowCommands: true }, frozen: false }).contract;
   recordTaskContract(entry.run.id, contract);
   return { root: tmp.path, main, worker, begin, conversation, entry, contract,
     context: { conversationId: conversation.id, runId: entry.run.id, workspace: tmp.path, bot: main } };
@@ -169,7 +170,7 @@ test('a command after a failed verification must obtain a new receipt before han
 test('failed source-exposure evidence is handed back without pretending that inspection passed', async () => {
   const f = fixture(), chat = createConversation('Source obligation'), child = f.begin(chat, { parentRunId: f.entry.run.id });
   const contract = structuredClone(f.contract);
-  contract.checks.push({ kind: 'source_read', target: 'label.txt', expected: '1', description: 'Inspect the complete current label' });
+  contract.checks.push({ id: 'c3', requirement: 'r1', state: 'active', kind: 'source_read', target: 'label.txt', expected: '1', description: 'Inspect the complete current label' });
   saveContract(chat.id, contract);
   addMessage(chat.id, 'user', 'Implement and verify both outputs.', { runId: child.run.id });
   const provider = await providerFor((body, response, count) => {
@@ -209,7 +210,11 @@ test('a mutation after verification in the same tool group keeps the worker acti
   assert.equal(getAgentState(chat.id).verification.passed, true);
 });
 
-for (const mode of ['source-changed', 'new-message', 'deadline', 'cutoff', 'stop']) test(`worker handback preserves ${mode} instead of granting completion`, async () => {
+// A limit closing is judged on recorded evidence: a batch whose deadline is reached right after a current, passing
+// verification completes on that receipt. Every other interruption hands back without completion. None reruns checks.
+for (const mode of ['source-changed', 'new-message', 'deadline', 'cutoff', 'stop']) test(mode === 'deadline'
+  ? 'a worker batch whose deadline is reached completes on its current passing verification without rerunning checks'
+  : `worker handback preserves ${mode} instead of granting completion`, async () => {
   const f = fixture(), chat = createConversation('Interrupted handback'), child = f.begin(chat, { parentRunId: f.entry.run.id });
   saveContract(chat.id, f.contract);
   addMessage(chat.id, 'user', 'Implement and verify both outputs.', { runId: child.run.id });
@@ -232,7 +237,7 @@ for (const mode of ['source-changed', 'new-message', 'deadline', 'cutoff', 'stop
   if (mode === 'stop') await assert.rejects(run(), /Explicit user Stop/);
   else {
     const result = await run();
-    assert.equal(result.status, mode === 'deadline' ? 'budget_exhausted' : 'needs_review');
+    assert.equal(result.status, mode === 'deadline' ? 'completed' : 'needs_review');
     if (mode === 'cutoff') assert.match(result.reason, /cut off/);
     if (mode === 'new-message') assert.ok(queuedMessages(chat.id).some(item => item.content.includes('third output')));
   }
@@ -275,17 +280,17 @@ test("coding coordinator receives failed native evidence, delegates repair and i
   assert.ok(!listMessages(f.conversation.id).some(row => row.role === "tool" && ["write_file", "edit_file", "run_command"].includes(row.name)));
 });
 
-test("ordinary owner keeps repair and append-only coverage feedback; consultation still cannot run checks", async () => {
+test("ordinary owner keeps repair and revise_checks coverage feedback; consultation still cannot run checks", async () => {
   const f = fixture();
   const failed = (await executeTool("verify_task", {}, f.context)).result;
   assertCanonical(failed, f.conversation.id); assert.equal(failed.passed, false);
   assert.equal(failed.error, "Acceptance checks failed. Inspect the evidence, fix the cause and verify again.");
   writeFileSync(join(f.root, "label.txt"), "New label"); writeFileSync(join(f.root, "future.txt"), "Finished future batch");
-  const legacy = { ...f.contract, coverage: [] }; saveContract(f.conversation.id, legacy);
+  // r2 without a check: every executed check passes, but the requirement is not proven.
+  saveContract(f.conversation.id, { ...f.contract, checks: f.contract.checks.filter(check => check.requirement === "r1") });
   const uncovered = (await executeTool("verify_task", {}, f.context)).result;
   assertCanonical(uncovered, f.conversation.id); assert.equal(uncovered.passed, false); assert.equal(uncovered.checksPassed, true);
-  assert.match(uncovered.error, /set_task_contract.*extend_verification/);
-  assert.match(uncovered.error, /preserves.*goal.*checks/i);
+  assert.match(uncovered.error, /not fully covered.*revise_checks/);
   const saved = getAgentState(f.conversation.id).verification;
   await assert.rejects(asWorker(() => executeTool("verify_task", {}, f.context)), /read and search/);
   assert.deepEqual(getAgentState(f.conversation.id).verification, saved, "Denied consultation cannot alter verification evidence");

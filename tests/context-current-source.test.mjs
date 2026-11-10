@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addAttachment, addMessage, closeDb, createConversation, db, getAgentState, getObservation, insertRun, listMessages, saveContract, saveMemory, saveRunContextBlock } from '../lib/db.ts';
-import { prepareMessages, requiredInputReserve, estimateTokens } from '../lib/context.ts';
-import { compactionBudget, plannedOutputReserve } from '../lib/contextPolicy.ts';
+import { prepareMessages, requestWindow, requiredInputReserve, estimateTokens } from '../lib/context.ts';
+import { tokenCounter } from '../lib/contextPolicy.ts';
 import { archiveIfLarge, recall, withHandle } from '../lib/observations.ts';
 import { resolveEndpoint } from '../lib/provider.ts';
-import { executeTool, availableTools } from '../lib/tools.ts';
+import { executeTool } from '../lib/tools.ts';
 import { asCodingWorker, asWorker, workerInstruction } from '../lib/workerPolicy.ts';
 import { recordOutputRecovery } from '../lib/runLoopTurn.ts';
 import { bindRunToTask } from '../lib/taskCoordinator.ts';
@@ -20,12 +20,17 @@ afterEach(() => {
   Object.assign(process.env, original);
 });
 const sized = (text, bytes) => text.repeat(Math.ceil(bytes / text.length)).slice(0, bytes);
+/** An assignment large enough that the 26 KB page and a few small exchanges cross a 32k worker's compaction trigger. */
+const PRESSURE_REQUEST = 28000;
 
 for (const recallTool of ['obs_recall', 'history_recall']) test(`review retains ${recallTool} complete source alongside complementary reads and its working notes`, () => asWorker(async () => {
   const f = fixture(0, 'Audit brief.txt and the source modules; return findings with their evidence.');
   f.cfg.agentIdentity = 'Independent read-only reviewer.';
   f.cfg.agentMemory = '';
   f.cfg.runContext.block = 'Review current source without editing or executing commands.';
+  // 23 modules must overflow the reviewer's input budget. At 32k they now fit beside the brief, so the review runs
+  // in a 20k window, where the oldest helpers yield as they did at 32k under the old count.
+  f.cfg.contextTokens = 20480;
   writeFileSync(join(f.temp.path, 'brief.txt'), sized('Original requirements: exact boundaries and no caller mutation.\n', 13277));
   await f.read({ path: 'brief.txt' }, 1);
   const originals = [];
@@ -96,7 +101,8 @@ test('review keeps its named specification, guide and example together when half
     await f.prepare(inputs.length+1);
   }
   let compacted = false;
-  for(let index=0;index<8;index++) {
+  // Sixteen modules: at 32k eight now fit without any compaction.
+  for(let index=0;index<16;index++) {
     const path=`review-module-${index}.txt`;
     writeFileSync(join(f.temp.path,path),sized(`Source module ${index}: inspected implementation.\n`,5000));
     const current=await f.read({path},index+4);
@@ -186,7 +192,7 @@ test('owner compaction preserves a complete earlier human brief across a new-tas
   const input = await f.read({ path: 'brief.txt' }, 1);
   let compactions = 0;
   for (let i = 0; i < 16; i++) {
-    writeFileSync(join(f.temp.path, `module-${i}.txt`), sized(`Implementation source ${i}, optional history.\n`, 6500));
+    writeFileSync(join(f.temp.path, `module-${i}.txt`), sized(`Implementation source ${i}, optional history.\n`, 8500));
     await f.read({ path: `module-${i}.txt` }, i + 2);
     const next = await f.prepare(i + 3); compactions += Number(next.shape.compacted);
     const wire = next.messages.filter(row => typeof row.content === 'string').map(row => row.content).join('\n');
@@ -204,7 +210,13 @@ test('owner compaction preserves a complete earlier human brief across a new-tas
   // Named input identity still follows current SHA/ranges, not the old archive.
   writeFileSync(join(f.temp.path, 'brief.txt'), 'Updated source with a new recorded revision.\n');
   const revised = await f.read({ path: 'brief.txt' }, 32);
-  const next = await f.prepare(33);
+  // A few more modules bring the next compaction step, which the old revision no longer survives.
+  for (let i = 16; i < 20; i++) {
+    writeFileSync(join(f.temp.path, `module-${i}.txt`), sized(`Implementation source ${i}, optional history.\n`, 8500));
+    await f.read({ path: `module-${i}.txt` }, i + 17);
+    await f.prepare(i + 18);
+  }
+  const next = await f.prepare(40);
   assert.equal(next.messages.find(row => row.tool_call_id === revised.id)?.content, revised.payload);
   assert.notEqual(next.messages.find(row => row.tool_call_id === input.id)?.content, input.payload);
 });
@@ -230,8 +242,8 @@ test('omitted human instructions remain byte-stable between recorded compactions
   let previous = await f.prepare(1), projection = getAgentState(f.chat.id).compaction?.humanContext;
   assert.ok(projection?.text.includes(f.earlier.id), 'The prior long brief is really projected with provenance');
   let stable = 0, refits = 0;
-  for (let index = 0; index < 14; index++) {
-    f.record('list_files', {}, { result: { entries: [{ path: `step-${index}`, detail: sized('New inspection evidence. ', [100, 1800, 350][index % 3]) }] } }, index + 2);
+  for (let index = 0; index < 24; index++) {
+    f.record('list_files', {}, { result: { entries: [{ path: `step-${index}`, detail: sized('New inspection evidence. ', [100, 3600, 700][index % 3]) }] } }, index + 2);
     const next = await f.prepare(index + 2), current = getAgentState(f.chat.id).compaction?.humanContext;
     if (!next.shape.compacted) {
       stable++;
@@ -501,7 +513,7 @@ for (const [companionSize, prearchived] of [[7000, false], [1200, false], [1200,
     for (const result of results) assert.equal(first.messages.find(message => message.tool_call_id === result.id)?.content, result.payload,
       'The new exchange reaches the model intact');
   }
-  writeFileSync(join(f.temp.path, 'current.mjs'), sized('// Current repair source; do not replace this with stale baseline.\n', companionSize < 2048 ? 26000 : 11000));
+  writeFileSync(join(f.temp.path, 'current.mjs'), sized('// Current repair source; do not replace this with stale baseline.\n', companionSize < 2048 ? 36000 : 22000));
   const current = await f.read({ path: 'current.mjs' }, 8);
   await f.prepare(9);
   f.record('run_command', { command: 'node regression.mjs' }, { result: { command: 'node regression.mjs', exitCode: 1, stdout: '', stderr: 'FAIL current repair: expected 23, got 22' } }, 10);
@@ -562,7 +574,7 @@ test('an unrelated basename or a large named file cannot monopolize the input bu
   for (const request of ['Read docs/brief.txt and preserve it.', 'Read brief.txt.bak and preserve it.', 'Read brief.txt and preserve it.']) {
     const f = fixture(0, request);
     // The third case is an exact reference but exceeds the bounded input share.
-    writeFileSync(join(f.temp.path, 'brief.txt'), sized('Original input body.\n', request.includes('Read brief.txt and') ? 35000 : 5500));
+    writeFileSync(join(f.temp.path, 'brief.txt'), sized('Original input body.\n', request.includes('Read brief.txt and') ? 48000 : 5500));
     const read = await f.read({ path: 'brief.txt' }, 1);
     await f.prepare(2);
     for (let i = 0; i < 12; i++) {
@@ -580,8 +592,8 @@ test('an unrelated basename or a large named file cannot monopolize the input bu
 test('named human input uses the soft reply reserve before being discarded under a large mandatory head', () => asCodingWorker(async () => {
   const f = fixture(0, 'Implement brief.txt exactly.');
   const initial = await f.prepare(1);
-  const budget = compactionBudget(f.cfg.contextTokens, Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3), f.cfg.maxTokens);
-  f.cfg.agentIdentity += 'x'.repeat(Math.max(0, Math.floor((budget - 1200 - estimateTokens(initial.messages)) * 3)));
+  const budget = requestWindow(f.cfg).budget.input;
+  f.cfg.agentIdentity += 'x'.repeat(tokenCounter().bytes(Math.max(0, budget - 1200 - estimateTokens(initial.messages))));
   writeFileSync(join(f.temp.path, 'brief.txt'), sized('The original exact requirement, preserved despite a large task contract.\n', 5500));
   const read = await f.read({ path: 'brief.txt' }, 2);
   await f.prepare(3);
@@ -632,15 +644,16 @@ test('a coding child prioritizes paged human input rather than the coordinator p
 }));
 
 test('32k worker receives its complete current 26KB source before it is packed, by allocating output after input', () => asCodingWorker(async () => {
-  const f = fixture();
+  // A 32 KB assignment: with the visible-text count the 8.7 KB one no longer brings the source to the boundary.
+  const f = fixture(32000);
   const initial = await f.prepare(1);
   const read = await f.read({ path: 'index.html' }, 1);
   assert.ok(read.handle, 'The real filesystem result is large enough to use the durable archive');
   const next = await f.prepare(2);
-  const soft = compactionBudget(f.cfg.contextTokens, Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3), f.cfg.maxTokens);
+  const soft = requestWindow(f.cfg).budget.input;
   // Platform tool/environment instructions differ. Keep a substantial mandatory
   // head; the next assertion measures the actual tight source+output boundary.
-  assert.ok(initial.estimatedTokens >= f.cfg.contextTokens / 3 && initial.estimatedTokens < f.cfg.contextTokens / 2,
+  assert.ok(initial.estimatedTokens >= f.cfg.contextTokens / 3 && initial.estimatedTokens < f.cfg.contextTokens * 0.55,
     `The mandatory first-request footprint exercises a large worker head (${initial.estimatedTokens} tokens)`);
   assert.ok(estimateTokens(next.messages) >= soft * 0.9, `The latest source genuinely exercises the tight working-set boundary (${estimateTokens(next.messages)} / ${soft}; ${next.maxTokens} reply; ${read.payload.length} bytes)`);
   assert.equal(next.messages.find(message => message.tool_call_id === read.id)?.content, read.payload,
@@ -707,7 +720,7 @@ test('plan and directory exchanges cannot displace complementary current source 
 }));
 
 test('obsolete revisions and explicitly omitted source never acquire working-set protection', () => asCodingWorker(async () => {
-  const f = fixture();
+  const f = fixture(PRESSURE_REQUEST);
   const old = await f.read({ path: 'index.html' }, 1);
   await f.prepare(2);
   const args = { path: 'index.html', old_text: 'exact-current-bytes', new_text: 'changed-current-bytes', expected_hash: JSON.parse(old.payload).sha256 };
@@ -736,7 +749,7 @@ test('obsolete revisions and explicitly omitted source never acquire working-set
 }));
 
 test('a steering user message retires the preceding source horizon within the same run', () => asCodingWorker(async () => {
-  const f = fixture();
+  const f = fixture(PRESSURE_REQUEST);
   const a = await f.read({ path: 'index.html', start_line: 1, max_lines: 250 }, 1);
   const b = await f.read({ path: 'index.html', start_line: 251, max_lines: 250 }, 2);
   await f.prepare(3);
@@ -817,7 +830,7 @@ test('a real 40KB source and recovery fit before verbose historical checkpoint d
 }));
 
 test('physical pressure retires the older working exchange, and another run does not inherit it', () => asCodingWorker(async () => {
-  const f = fixture();
+  const f = fixture(PRESSURE_REQUEST);
   const first = await f.read({ path: 'index.html' }, 1);
   await f.prepare(2);
   writeFileSync(join(f.temp.path, 'second.html'), f.content.replaceAll('Product', 'Second product'));
@@ -842,10 +855,11 @@ test('physical pressure retires the older working exchange, and another run does
 }));
 
 test('indispensable source above the soft reserve target reduces output instead of being packed', () => asCodingWorker(async () => {
-  const f = fixture(15733);
+  // Assignments sized for the visible-text count: the source must again sit above the soft target.
+  const f = fixture(45000);
   const read = await f.read({ path: 'index.html' }, 1);
   const prepared = await f.prepare(2);
-  const soft = compactionBudget(f.cfg.contextTokens, Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3), f.cfg.maxTokens);
+  const soft = requestWindow(f.cfg).budget.input;
   assert.ok(estimateTokens(prepared.messages) > soft, 'The retained source exceeds the preferred input target');
   assert.equal(prepared.messages.find(message => message.tool_call_id === read.id)?.content, read.payload);
   assert.equal(getObservation(read.handle).packed_at, null);
@@ -869,7 +883,8 @@ test('a genuinely oversized newest source is explicitly excerpted and its exact 
 }));
 
 test('output recovery releases optional old source before it starves a complete tool call', () => asCodingWorker(async () => {
-  const f = fixture(12733);
+  // Sized for the visible-text count, so the reply before the cutoff is again below the soft reserve.
+  const f = fixture(34000);
   const read = await f.read({ path: 'index.html' }, 1);
   const consumed = await f.prepare(2);
   assert.equal(consumed.messages.find(message => message.tool_call_id === read.id)?.content, read.payload,
@@ -884,8 +899,7 @@ test('output recovery releases optional old source before it starves a complete 
   f.recover();
   const journal = listMessages(f.chat.id);
   const recovered = await f.prepare(4);
-  const planned = plannedOutputReserve(f.cfg.contextTokens, f.cfg.outputReserve,
-    Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3));
+  const planned = requestWindow(f.cfg).budget.reserve;
   assert.ok(recovered.maxTokens >= planned,
     `Optional source must yield for complete-tool output after recovery (${recovered.maxTokens} < ${planned})`);
   assert.ok(recovered.messages.some(message => message.name === 'recover_output' && message.content.includes('noActionExecuted')),

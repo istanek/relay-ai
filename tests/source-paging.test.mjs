@@ -4,9 +4,9 @@ import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, insertRun, finishRun, listMessages, saveMemory } from '../lib/db.ts';
-import { prepareMessages, requiredInputReserve, sourceReadBudget, estimateTokens } from '../lib/context.ts';
-import { plannedOutputReserve } from '../lib/contextPolicy.ts';
-import { executeTool, availableTools } from '../lib/tools.ts';
+import { prepareMessages, requestWindow, requiredInputReserve, sourceReadBudget, estimateTokens } from '../lib/context.ts';
+import { tokenCounter } from '../lib/contextPolicy.ts';
+import { executeTool } from '../lib/tools.ts';
 import { resolveEndpoint } from '../lib/provider.ts';
 import { RunProgress } from '../lib/runProgress.ts';
 import { pageSource, sourcePageWireBytes } from '../lib/sourcePaging.ts';
@@ -87,8 +87,7 @@ test('the 32k worker pages oversized halves and retains two exact complementary 
     const shown = JSON.parse(prepared.messages.find(message => message.tool_call_id === page.id)?.content ?? '{}');
     assert.equal(shown.content, page.content, 'Each current complementary page remains literal source, not a summary');
   }
-  const tools = Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3);
-  assert.ok(prepared.maxTokens >= plannedOutputReserve(32768, 16384, tools) - 200, 'Paging preserves the normal reply reserve');
+  assert.ok(prepared.maxTokens >= requestWindow(f.cfg).budget.reserve - 200, 'Paging preserves the normal reply reserve');
   assert.equal(f.budget(), f.budget(), 'Budget calculation does not mutate or revive historical evidence');
 }));
 
@@ -241,5 +240,5 @@ test('the production run loop delivers bounded literal pages from a provider mul
     bot: { ...getBot('coder'), handoffs: false }, signal: entry.controller.signal, remainingMs: entry.remainingMs }));
   assert.equal(requests.length, 2);
   assert.ok(requests[1].max_tokens >= 8192, 'The actual dispatched batch preserves useful implementation output capacity');
-  assert.ok(estimateTokens(requests[1].messages) + Math.ceil(Buffer.byteLength(JSON.stringify(requests[1].tools)) / 3) + requests[1].max_tokens <= 32768);
+  assert.ok(estimateTokens(requests[1].messages) + tokenCounter().tools(requests[1].tools) + requests[1].max_tokens <= 32768);
 });

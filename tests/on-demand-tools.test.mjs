@@ -27,7 +27,7 @@ function chat(...said) {
 test("every name held back is a tool that exists", () => {
   // A typo here would remove a tool from every catalog for ever, and nothing else would notice: the gate would
   // simply never match a name nothing is called.
-  const real = new Set(availableTools(undefined, chat("Create a bot, install an MCP server and add a skill.")).map(tool => tool.function.name));
+  const real = new Set(availableTools(undefined, chat("Create a bot, install an MCP server, add a skill and remind me every morning.")).map(tool => tool.function.name));
   for (const name of ON_DEMAND_NAMES) assert.equal(real.has(name), true, `${name} is a real tool`);
   assert.ok(ON_DEMAND_TOOLS.every(entry => entry.names.length && entry.why.length > 10));
 });
@@ -45,6 +45,15 @@ test("a conversation that asked for none of them carries none of them", () => {
 test("asking brings the tool, in either language", () => {
   assert.deepEqual([...onDemandToolsFor(chat("Make me a travel bot."))].sort(), ["create_bot", "update_bot"]);
   assert.deepEqual([...onDemandToolsFor(chat("uprav bota Miu ať odpovídá anglicky"))].sort(), ["create_bot", "update_bot"]);
+  assert.deepEqual([...onDemandToolsFor(chat("Connect ComfyUI so you can use it."))].sort(), ["install_mcp_server", "install_skill", "mcp_list_servers"]);
+  assert.deepEqual([...onDemandToolsFor(chat("připoj mi Obsidian"))].sort(), ["install_mcp_server", "install_skill", "mcp_list_servers"]);
+  assert.deepEqual([...onDemandToolsFor(chat("Add the pdf skill."))], ["install_skill"]);
+  assert.deepEqual([...onDemandToolsFor(chat("Send me a news digest every morning."))], ["schedule_task"]);
+  assert.deepEqual([...onDemandToolsFor(chat("každý den v osm mi pošli souhrn zpráv"))], ["schedule_task"]);
+  // Czech typed without accents, and a one-off time, count the same.
+  assert.deepEqual([...onDemandToolsFor(chat("pripoj mi Obsidian"))].sort(), ["install_mcp_server", "install_skill", "mcp_list_servers"]);
+  assert.deepEqual([...onDemandToolsFor(chat("kazdy den mi to pripomen"))], ["schedule_task"]);
+  assert.deepEqual([...onDemandToolsFor(chat("Remind me tomorrow at 9am to check the build."))], ["schedule_task"]);
 });
 
 test("talking about one without asking for it does not bring it", () => {
@@ -96,12 +105,9 @@ test("the floor stays inside a 16k model, with room left for a conversation", as
   assert.deepEqual([...MODEL_CLASSES], [8192, 16384, 32768, 131072]);
 });
 
-test("browser acceptance and typed coverage fit the existing aggregate small-context budget", async () => {
+test("browser checks in the contract schema fit the existing aggregate small-context budget", async () => {
   const contract = tools.find(tool => tool.function.name === "set_task_contract");
-  // Required coverage fields use space recovered from redundant prose elsewhere
-  // in the catalog. The model consumes the whole catalog, not a two-tool byte cap.
-  // Keep the same 16k / 2000-history budget; head-memory-budget also exercises a
-  // full 8KiB user request with the unchanged >=384-token useful-reply assertion.
+  // The model consumes the whole catalog, not a two-tool byte cap: keep the same 16k / 2,000-history budget.
   const verify = tools.find(tool => tool.function.name === "verify_task");
   assert.ok(verify);
   const { catalogBreakdown } = await import("../lib/localWindowMinimum.ts");
@@ -109,9 +115,8 @@ test("browser acceptance and typed coverage fit the existing aggregate small-con
   const floor = catalogBreakdown();
   assert.equal(floor.fits, 16_384);
   assert.ok(floor.headroom >= 2_000, `only ${floor.headroom} tokens remain for history`);
-  assert.ok(contract.function.parameters.required.includes("coverageVersion"));
-  assert.ok(contract.function.parameters.required.includes("coverage"));
-  const checks = contract.function.parameters.properties.checks.items.properties;
+  assert.deepEqual(contract.function.parameters.required, ["objective", "requirements"]);
+  const checks = contract.function.parameters.properties.requirements.items.properties.checks.items.properties;
   assert.ok(checks.kind.enum.includes("browser"));
   for (const name of ["assertion", "selector", "minCount", "animated", "steps"]) assert.ok(checks[name], `browser field ${name} remains available`);
 });

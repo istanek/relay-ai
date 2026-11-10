@@ -171,8 +171,7 @@ export const MARKERS = [
   ["X research allowance", "X research allowance: "],
   ["memory snapshot", "\n\nHistorical memory snapshot"],
   ["journal excerpts", "Recent workspace journal excerpts:"],
-  ["static language rules", "\n\nResponse language:\nWrite all"],
-  ["language reminder (trailing)", "Response language for this turn:"],
+  ["language reminder (trailing)", "Response language: "],
   ["worker policy", "You are a delegated research/review worker"],
   ["closing instruction", "Tool execution is now disabled for this closing answer"],
 ];

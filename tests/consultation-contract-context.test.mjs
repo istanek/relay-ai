@@ -2,7 +2,8 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
+import { contractInput, fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
+import { contractForModel } from '../lib/harness/contract.ts';
 import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, listMessages, runContextBlocks } from '../lib/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { delegateTasks } from '../lib/delegation.ts';
@@ -38,7 +39,7 @@ async function setup(handler) {
   cleanups.push(() => release(owner));
   const context = entry => ({ conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal,
     bot: { ...getBot('spark'), teammates: ['reviewer'] } });
-  await executeTool('set_task_contract', contract(), context(owner));
+  await executeTool('set_task_contract', contractInput(contract()), context(owner));
   return { temp, provider, conversation, owner, context, release };
 }
 const strings = body => body.messages.flatMap(message => typeof message.content === 'string' ? [message.content]
@@ -67,13 +68,12 @@ test('real consultation dispatch carries all canonical requirements on every pro
   assert.equal(requests.length, 25);
   assert.ok(getAgentState(child.conversationId).omittedIds.length > 0, 'The actual delegated loop must compact its real tool history');
   assert.equal(getAgentState(child.conversationId).contract, null, 'Consultation must not receive an independently editable contract copy');
-  const { checks: _checks, coverage: _coverage, ...semantic } = canonical;
+  assert.equal(canonical.requirements.length, 18);
   for (const body of requests) {
     const projected = projectedContract(body);
-    assert.ok(projected, 'Actual consultation provider request must contain the semantic canonical contract');
-    const { verification, ...actualSemantic } = projected;
-    assert.deepEqual(actualSemantic, semantic);
-    assert.deepEqual(verification, { checks: 18, coverageEntries: 18, contractVersion: 1, recall: `contract:${child.runId}` });
+    assert.ok(projected, 'Actual consultation provider request must contain the canonical contract');
+    assert.deepEqual(projected, { contract: contractForModel(canonical), contractVersion: 1, recall: `contract:${child.runId}` });
+    for (const requirement of canonical.requirements) assert.ok(projected.contract.includes(`${requirement.id} [${requirement.kind}] ${requirement.text}`), requirement.id);
     const names = body.tools.map(tool => tool.function.name);
     assert.ok(names.includes('read_file') && names.includes('history_recall'));
     for (const forbidden of ['browser', 'run_command', 'verify_task', 'write_file', 'edit_file', 'set_task_contract']) assert.ok(!names.includes(forbidden), `Consultation gained ${forbidden}`);

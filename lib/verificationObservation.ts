@@ -1,4 +1,5 @@
 import { excerpt } from "./limits";
+import { readContractStatus } from "./harness/contract";
 
 /** A bounded view of a saved verifier receipt, not a new verdict. Large test
  * output must not evict the requirements needed for the next repair. Full
@@ -20,19 +21,15 @@ export function projectVerificationObservation(tool: string, content: string, ha
   });
   const failed = results.filter(result => result.passed !== true);
   const failureCount = failed.length;
-  const coverage = object(value.acceptanceCoverage);
-  const gaps = (Array.isArray(coverage.requirements) ? coverage.requirements : []).map((input, index): Record<string, unknown> & { index: number } => ({ ...object(input), index }))
-    .filter(item => item.status !== "covered").map(item => ({ index: item.index,
-      requirement: excerpt(String(item.requirement ?? ""), 220), status: item.status,
-      detail: excerpt(String(item.detail ?? ""), 300), limitation: item.limitation }));
+  const coverage = readContractStatus(value.acceptanceCoverage);
+  const gaps = (coverage?.requirements ?? []).filter(item => item.state !== "covered")
+    .map(item => ({ requirement: item.id, text: excerpt(item.text, 220), state: item.state, detail: excerpt(item.detail, 300) }));
   const output: Record<string, unknown> = {
     passed: value.passed, checksPassed: value.checksPassed, cancelled: value.cancelled,
     evidenceVersion: value.evidenceVersion, scope: value.scope,
     checkCounts: { total: results.length, passed: results.length - failed.length, failed: failed.length },
-    acceptanceCoverage: { complete: coverage.complete, errors: Array.isArray(coverage.errors)
-      ? coverage.errors.slice(0, 4).map(error => excerpt(String(error), 250)) : coverage.errors,
-      ...(Array.isArray(coverage.errors) && coverage.errors.length > 4 ? { omittedErrors: coverage.errors.length - 4 } : {}), gaps },
-    ...(value.selfTestCorrection ? { selfTestCorrection: value.selfTestCorrection } : {}),
+    acceptanceCoverage: { complete: coverage?.complete, gaps, ...(coverage?.revisions.length ? { revisions: coverage.revisions } : {}) },
+    ...(value.ifACheckIsWrong ? { ifACheckIsWrong: value.ifACheckIsWrong } : {}),
     projectNotes: excerpt(JSON.stringify(object(value.projectChecks).notes) ?? "", 500),
     error: typeof value.error === "string" ? excerpt(value.error, 500) : value.error,
     results: failed,
@@ -51,7 +48,7 @@ export function projectVerificationObservation(tool: string, content: string, ha
     // Keep verdict/counts/recall even for an unusually large scope or notes.
     output.projectNotes = excerpt(JSON.stringify(output.projectNotes) ?? "", 400);
     output.scope = excerpt(JSON.stringify(output.scope) ?? "", 600);
-    if (output.selfTestCorrection) output.selfTestCorrection = excerpt(String(output.selfTestCorrection), 1000);
+    if (output.ifACheckIsWrong) output.ifACheckIsWrong = excerpt(String(output.ifACheckIsWrong), 1000);
   }
   if (Buffer.byteLength(JSON.stringify(output), "utf8") > 8192) {
     output.results = failed.map(({ evidence: _evidence, ...result }) => result);

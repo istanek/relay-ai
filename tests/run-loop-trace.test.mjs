@@ -96,10 +96,11 @@ test("S3: repeated unchanged actions are measured after execution and end after 
   }, { ledgerCap: 40 });
   assert.equal(trace.outcome.status, "needs_review");
   assert.match(trace.outcome.reason, /no new evidence or changed result/);
-  assert.equal(trace.outcome.stats.toolCalls, 8, "Initial plan plus seven measured no-ops; the third valid call is never preempted.");
-  assert.equal(trace.toolRows.length, 8);assert.ok(trace.toolRows.every(row=>row.state==='done'));
+  // A plan update without new evidence is neutral bookkeeping for at most two in a row (lib/runProgress.ts).
+  assert.equal(trace.outcome.stats.toolCalls, 10, "Initial plan, two neutral repeats, then seven measured no-ops; the third valid call is never preempted.");
+  assert.equal(trace.toolRows.length, 10);assert.ok(trace.toolRows.every(row=>row.state==='done'));
   assert.equal(trace.events.filter(event=>event.startsWith('stage:progress_')&&event.endsWith(':warning')).length,1);
-  assert.equal(trace.requests.length,9);assert.equal(trace.requests.at(-1).tools,undefined);
+  assert.equal(trace.requests.length,11);assert.equal(trace.requests.at(-1).tools,undefined);
   assert.match(trace.requests.at(-1).messages.at(-1).content,/repeated inspections/);
 });
 

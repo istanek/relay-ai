@@ -22,9 +22,8 @@ function setup() {
   cleanups.push(() => { finishRun(entry.run.id, "stopped"); releaseWorkspaceWriter(entry.run.id); entry.dispose(); });
   return { root: workspace.path, entry, ctx: { runId: entry.run.id, conversationId: conversation.id, workspace: workspace.path } };
 }
-const contract = path => ({ objective: "Produce a valid file", scope: [path], constraints: [], acceptance: ["The declared artifact exists"],
-  coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [0] }],
-  checks: [{ kind: "file_exists", target: path, description: "Artifact exists" }], decisions: [], risks: [] });
+const contract = (path, extra = []) => ({ objective: "Produce a valid file", requirements: [{ requirement: "The declared artifact exists", kind: "artifact",
+  checks: [{ kind: "file_exists", target: path, description: "Artifact exists" }, ...extra] }] });
 
 test("directory output declarations are rejected before they can poison the file registry", async () => {
   const {root,ctx}=setup();mkdirSync(join(root,'images'));
@@ -232,9 +231,7 @@ test("an untouched reference stays hash-bound without acquiring output runtime r
   const { root, ctx } = setup();
   const reference = '<!doctype html><script type="application/json">[broken]</script>';
   writeFileSync(join(root, "reference.html"), reference);
-  await executeTool("set_task_contract", { ...contract("result.json"), checks: [
-    ...contract("result.json").checks, { kind: "file_exists", target: "reference.html", description: "Original reference remains present" },
-  ] }, ctx);
+  await executeTool("set_task_contract", contract("result.json", [{ kind: "file_exists", target: "reference.html", description: "Original reference remains present" }]), ctx);
   await executeTool("write_file", { path: "result.json", content: '{"ok":true}' }, ctx);
   const verified = (await executeTool("verify_task", {}, ctx)).result;
   assert.equal(verified.passed, true);
@@ -253,8 +250,7 @@ test("an untouched reference stays hash-bound without acquiring output runtime r
 test("Continue corrects an accidental unchanged input declaration without removing its acceptance or baseline", async () => {
   const { root, entry, ctx } = setup();
   writeFileSync(join(root, 'reference.html'), '<script type="application/json">[broken]</script>');
-  await executeTool('set_task_contract', { ...contract('result.json'), checks: [...contract('result.json').checks,
-    { kind: 'file_exists', target: 'reference.html', description: 'Original reference remains' }] }, ctx);
+  await executeTool('set_task_contract', contract('result.json', [{ kind: 'file_exists', target: 'reference.html', description: 'Original reference remains' }]), ctx);
   const input = await executeTool('read_file', { path: 'reference.html' }, ctx);
   addMessage(ctx.conversationId, 'tool', JSON.stringify(input.result), { runId: ctx.runId, name: 'read_file', state: 'done' });
   await new Promise(resolve => setTimeout(resolve, 2));
@@ -280,8 +276,7 @@ test("input correction cannot hide changed, missing, new or previously mutated f
   const { root, ctx } = setup();
   const targets = ['changed.json', 'missing.json', 'mutated.json', 'command.json', 'new.json'];
   for (const path of targets.slice(0, -1)) writeFileSync(join(root, path), '{}');
-  await executeTool('set_task_contract', { ...contract('result.json'), checks: [...contract('result.json').checks,
-    ...targets.map(target => ({ kind: 'file_exists', target, description: target }))] }, ctx);
+  await executeTool('set_task_contract', contract('result.json', targets.map(target => ({ kind: 'file_exists', target, description: target }))), ctx);
   for (const path of targets.slice(0, -1)) {
     const read = await executeTool('read_file', { path }, ctx);
     addMessage(ctx.conversationId, 'tool', JSON.stringify(read.result), { runId: ctx.runId, name: 'read_file', state: 'done' });
@@ -346,7 +341,10 @@ test("Continue cannot weaken the original contract after an actual file write", 
   finishRun(entry.run.id, "needs_review"); releaseWorkspaceWriter(entry.run.id); entry.dispose();
   const continued = beginRun(ctx.conversationId, root, "test", "test", undefined, { resume: true });
   cleanups.push(() => { finishRun(continued.run.id, "stopped"); continued.dispose(); });
-  await assert.rejects(executeTool("set_task_contract", { ...contract("result.json"), checks: [], coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [] }] }, { ...ctx, runId: continued.run.id }), /frozen/);
+  const next = { ...ctx, runId: continued.run.id }, original = contract("result.json");
+  await assert.rejects(executeTool("set_task_contract", { ...original, requirements: [{ requirement: "Any file exists", kind: "artifact" }] }, next), /requirements are fixed/);
+  const unchecked = await executeTool("set_task_contract", { ...original, requirements: [{ ...original.requirements[0], checks: [] }] }, next);
+  assert.equal(unchecked.result.saved, false, "Checks are never removed");
   assert.equal(getAgentState(ctx.conversationId).contract.checks.length, 1);
   assert.equal(readFileSync(join(root, "result.json"), "utf8"), '{"ok":true}');
 });

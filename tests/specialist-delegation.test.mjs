@@ -1,0 +1,109 @@
+// A delegated teammate with assigned outputs works as a specialist: it creates exactly those files and nothing else.
+// Without outputs a delegated teammate stays a read-only consultant. (Decided with the owner on 2026-11-10, after
+// Picaso was asked for an image but could only describe it.)
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+import { addMessage, closeDb, createConversation, finishRun, listMessages } from "../lib/db.ts";
+import { beginRun, stopRun } from "../lib/runs.ts";
+import { delegateTasks } from "../lib/delegation.ts";
+import { registeredArtifacts } from "../lib/artifactRegistry.ts";
+import { executeTool } from "../lib/tools.ts";
+import { asSpecialist, asWorker, executionRole, workerToolAllowed, specialistOutputs } from "../lib/workerPolicy.ts";
+import { evaluateCompletion } from "../lib/harness/completion.ts";
+
+const initial = { ...process.env }, cleanups = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  closeDb();
+  for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key];
+  Object.assign(process.env, initial);
+});
+async function setup(handler) {
+  const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
+  const provider = await fakeProvider(handler); cleanups.push(() => provider.close());
+  useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"),
+    LLM_MAX_ROUNDS: "0", SPARK_TASK_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "0" });
+  const conversation = createConversation("Owner"), entry = beginRun(conversation.id, temp.path, "test", "test-model");
+  addMessage(conversation.id, "user", "Build the exhibit with the team.", { runId: entry.run.id });
+  cleanups.push(() => { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); entry.dispose(); });
+  return { temp, provider, entry, context: { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal } };
+}
+
+test("a specialist may read, browse, generate images and write its files; it may not run commands or delegate", () => {
+  asSpecialist(["copy/announcement.md"], () => {
+    assert.equal(executionRole(), "specialist");
+    assert.deepEqual(specialistOutputs(), ["copy/announcement.md"]);
+    for (const tool of ["read_file", "view_image", "browser", "generate_image", "write_file", "edit_file"]) assert.equal(workerToolAllowed(tool), true, tool);
+    for (const tool of ["run_command", "delegate_tasks", "dispatch_coding_worker", "set_task_contract", "memory"]) assert.equal(workerToolAllowed(tool), false, tool);
+  });
+  asWorker(() => {
+    assert.equal(executionRole(), "consultation");
+    for (const tool of ["write_file", "generate_image", "run_command"]) assert.equal(workerToolAllowed(tool), false, `${tool} stays closed to a consultant`);
+    assert.equal(workerToolAllowed("browser"), true, "a consultant tries pages itself");
+  });
+});
+
+test("a specialist writes only its assigned files, and an image needs an explicit assigned path", async () => {
+  const { temp, context } = await setup((_body, response) => reply(response, { content: "unused" }));
+  await asSpecialist(["copy/announcement.md"], async () => {
+    const written = await executeTool("write_file", { path: "copy/announcement.md", content: "Tidewell launches." }, context);
+    assert.equal(written.result.path.replaceAll("\\", "/"), "copy/announcement.md");
+    await assert.rejects(executeTool("write_file", { path: "index.html", content: "<p>x</p>" }, context), /writes only its assigned files: copy\/announcement\.md/);
+    await assert.rejects(executeTool("generate_image", { prompt: "a submersible" }, context), /Set path to one of them/);
+    await assert.rejects(executeTool("run_command", { command: "echo hi" }, context), /specialist may read, use the browser, generate images and write its assigned files only/);
+  });
+  assert.equal(readFileSync(join(temp.path, "copy/announcement.md"), "utf8"), "Tidewell launches.");
+  assert.equal(existsSync(join(temp.path, "index.html")), false);
+});
+
+test("completion: a specialist is finished when its files exist, and is told which are missing until then", () => {
+  const base = { role: "specialist", artifactDuty: false, verificationRequired: false, verification: null, inputsUnchangedSinceVerification: false,
+    codingReview: null, pendingReviews: [], unresolvedOperation: false, cleanupSettled: true, recordedOnly: false };
+  const blocked = evaluateCompletion({ ...base, missingOutputs: ["abyss-demo/images/hero.png"] });
+  assert.equal(blocked.outcome, "blocked");
+  assert.match(blocked.reason, /Not created yet: abyss-demo\/images\/hero\.png/);
+  assert.ok(blocked.actions.some(action => /generate_image with path/.test(action)));
+  assert.equal(evaluateCompletion({ ...base, missingOutputs: ["a.png"], recordedOnly: true }).outcome, "stop");
+  assert.equal(evaluateCompletion({ ...base, missingOutputs: [] }).outcome, "completed");
+});
+
+test("the coordinator assigns a file to a specialist, which creates it; the parent sees it as its artifact", async () => {
+  const { temp, provider, context } = await setup((body, response) => {
+    const worker = body.messages.some(message => typeof message.content === "string" && message.content.includes("delegated specialist"));
+    if (!worker) return reply(response, { content: "unused" });
+    const wrote = body.messages.some(message => message.role === "tool");
+    return wrote ? reply(response, { content: "Wrote the announcement to copy/announcement.md." })
+      : reply(response, { calls: [{ name: "write_file", args: { path: "copy/announcement.md", content: "Tidewell measures your water." } }] });
+  });
+  const [worker] = await delegateTasks([{ title: "Write the announcement", prompt: "Write a short launch announcement.", outputs: ["copy/announcement.md"] }], context);
+  assert.equal(worker.status, "completed", worker.error);
+  assert.deepEqual(worker.outputs, [{ path: "copy/announcement.md", created: true }]);
+  assert.equal(readFileSync(join(temp.path, "copy/announcement.md"), "utf8"), "Tidewell measures your water.");
+  assert.ok(registeredArtifacts(context.runId).some(item => item.path.replaceAll("\\", "/") === "copy/announcement.md" && item.producer === "specialist"));
+  assert.ok(provider.requests.length >= 2);
+  assert.ok(listMessages(worker.conversationId).some(row => row.role === "tool" && row.name === "write_file" && row.state === "done"));
+});
+
+test("two teammates cannot be assigned the same file, and patterns are refused, before anything starts", async () => {
+  const { context } = await setup((_body, response) => reply(response, { content: "unused" }));
+  await assert.rejects(delegateTasks([
+    { title: "Hero", prompt: "Draw it.", outputs: ["img/hero.png"] },
+    { title: "Hero again", prompt: "Draw it too.", outputs: ["img/HERO.png"] },
+  ], context), /assigned to two teammates/);
+  await assert.rejects(delegateTasks([{ title: "All", prompt: "Draw.", outputs: ["img/*.png"] }], context), /exact file, not a pattern/);
+});
+
+test("without outputs a delegated teammate stays a read-only consultant", async () => {
+  const { temp, context } = await setup((body, response) => {
+    const tried = body.messages.some(message => message.role === "tool");
+    return tried ? reply(response, { content: "I could only advise." })
+      : reply(response, { calls: [{ name: "write_file", args: { path: "notes.md", content: "x" } }] });
+  });
+  writeFileSync(join(temp.path, "brief.md"), "brief");
+  const [worker] = await delegateTasks([{ title: "Advise", prompt: "Advise on the brief." }], context);
+  assert.equal(worker.outputs, undefined);
+  assert.equal(existsSync(join(temp.path, "notes.md")), false, "a consultant cannot write");
+});

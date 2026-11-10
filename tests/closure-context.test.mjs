@@ -44,7 +44,7 @@ async function fixture({ reviewers = ['reviewer'] } = {}) {
     const outcome = await executeTool(name, args, { conversationId: run.conversation_id, runId: run.id, workspace: run.workspace, signal: new AbortController().signal });
     return { result: outcome.result, row: record(run, name, args, outcome.result, outcome.result.error ? 'error' : 'done') };
   }
-  async function review({ id = `review-${++sequence}`, botId = 'reviewer', status = 'completed', read = true } = {}) {
+  async function review({ id = `review-${++sequence}`, botId = 'reviewer', status = 'completed', read = true, answered = true } = {}) {
     const child = createConversation('Title is not an obligation', botId);
     insertRun({ id, conversation_id: child.id, status: 'running', workspace: temp.path, endpoint: 'test', model: 'test', started: Date.now() + sequence });
     db().prepare('UPDATE runs SET bot_snapshot=? WHERE id=?').run(JSON.stringify({ id: botId, name: 'Named reviewer' }), id);
@@ -52,7 +52,8 @@ async function fixture({ reviewers = ['reviewer'] } = {}) {
     const run = { id, conversation_id: child.id, workspace: temp.path };
     if (read) await call(run, 'read_file', { path: 'report.txt' });
     const answer = 'Current source inspected. Important caveat: this observation is not approval of untested behavior.';
-    addMessage(child.id, 'assistant', answer, { runId: id, state: 'done' }); finishRun(id, status);
+    if (answered) addMessage(child.id, 'assistant', answer, { runId: id, state: 'done' });
+    finishRun(id, status);
     const handback = record(root, 'delegate_tasks', { tasks: [{ bot_id: botId, task: 'Read source' }] }, { workers: [{ runId: id, bot: { id: botId }, status, answer }] });
     return { run, handback };
   }
@@ -61,6 +62,14 @@ async function fixture({ reviewers = ['reviewer'] } = {}) {
   return { temp, provider, chat, root, contract, call, record, review };
 }
 
+/** Repetitions in the two newest listings: large enough that the verbose checkpoint must go brief, small enough to fit
+ * the window. The band between is narrow (about 150 repetitions) because brief mode lies between the budget and the
+ * physical limit. */
+const LATEST_REPEAT = 1900;
+/** The reviewer fixture also carries 26 module reads, so its newest listings sit elsewhere in the window. */
+const REVIEWER_LATEST_REPEAT = 2320;
+/** The owner without reviewers carries a smaller checkpoint, so its band sits lower. */
+const COMMAND_LATEST_REPEAT = 1650; // passes from below 1550 to about 1800 with the 2026-11-10 catalog; the middle keeps room
 const closure = text => JSON.parse(text.split('\nClosure evidence at checkpoint: ')[1].split('\n')[0]);
 
 for (const earlierFailure of [false, true]) test(`brief compaction retains successful command output without granting acceptance (earlier failure: ${earlierFailure})`, async () => {
@@ -72,7 +81,7 @@ for (const earlierFailure of [false, true]) test(`brief compaction retains succe
     command: 'node assigned.mjs', exitCode: 0, stdout: 'Assigned batch: 6 checks passed, 0 failed', stderr: '',
   });
   for (let n = 0; n < 65; n++) s.record(s.root, 'list_files', {}, {
-    entries: [`old listing ${n} ` + 'old source context '.repeat(n < 63 ? 500 : 1100)],
+    entries: [`old listing ${n} ` + 'old source context '.repeat(n < 63 ? 500 : COMMAND_LATEST_REPEAT)],
   });
   const cfg = { endpoint: resolveEndpoint('test'), model: 'test', contextTokens: 32768, maxTokens: 6144, outputReserve: 16384,
     temperature: 0, enableThinking: false, skipAuxiliaryReduction: true, agentIdentity: 'Stable identity context. '.repeat(400),
@@ -101,7 +110,7 @@ test('reviewer retains every inspected file across real brief compaction without
     writeFileSync(join(s.temp.path,path),`Private source body ${n}\n`+'Long original source line that must leave the active window.\n'.repeat(240));
     readIds.push((await s.call(s.root,'read_file',{path})).row.id);
   }
-  for(let n=0;n<65;n++)s.record(s.root,'list_files',{}, {entries:[`listing ${n} `+'old evidence '.repeat(n<63?500:1100)]});
+  for(let n=0;n<65;n++)s.record(s.root,'list_files',{}, {entries:[`listing ${n} `+'old evidence '.repeat(n<63?500:REVIEWER_LATEST_REPEAT)]});
   const cfg={endpoint:resolveEndpoint('test'),model:'test',contextTokens:32768,maxTokens:6144,outputReserve:16384,
     temperature:0,enableThinking:false,skipAuxiliaryReduction:true,agentIdentity:'Stable identity context. '.repeat(400),runContext:{runId:'root',block:'Inspect source; no approval inferred.'}};
   await asWorker(async()=>{
@@ -132,7 +141,7 @@ test('separate review batch conclusions survive actual compaction even when the 
   }
   assert.equal(recordedTaskPlan(s.chat.id,'root').notes,notes.at(-1),'Latest notes retain replacement semantics');
   assert.ok(!requiredRunEvidence(s.chat.id,'root',true).includes(notes[0]),'Owner notes are not expanded into consultant history');
-  for(let index=0;index<65;index++)s.record(s.root,'list_files',{}, {entries:[`Older listing ${index}: `+'previous context '.repeat(index<63?500:1100)]});
+  for(let index=0;index<65;index++)s.record(s.root,'list_files',{}, {entries:[`Older listing ${index}: `+'previous context '.repeat(index<63?500:LATEST_REPEAT)]});
   const cfg={endpoint:resolveEndpoint('test'),model:'test',contextTokens:32768,maxTokens:6144,outputReserve:16384,
     temperature:0,enableThinking:false,skipAuxiliaryReduction:true,agentIdentity:'Stable identity context. '.repeat(800),
     runContext:{runId:'root',block:'Read-only independent review.'}};
@@ -157,7 +166,7 @@ test('working review conclusions survive real brief compaction without becoming 
   const notes = 'report.txt lines 1-2: measured value checked against requested output; caveat retained. Missing: named independent review. Next: obtain that review, then verify. ' + 'Boundary condition remains untested. '.repeat(65);
   const plan = await s.call(s.root, 'update_plan', { steps: [{ step: 'Obtain independent review', status: 'in_progress' }], notes });
   const before = finalReviewEvidence('root');
-  for (let n = 0; n < 65; n++) s.record(s.root, 'list_files', {}, { entries: [`historical listing ${n} ` + 'previous context '.repeat(n < 63 ? 500 : 1100)] });
+  for (let n = 0; n < 65; n++) s.record(s.root, 'list_files', {}, { entries: [`historical listing ${n} ` + 'previous context '.repeat(n < 63 ? 500 : LATEST_REPEAT)] });
   const cfg = { endpoint: resolveEndpoint('test'), model: 'test', contextTokens: 32768, maxTokens: 6144, outputReserve: 16384,
     temperature: 0, enableThinking: false, skipAuxiliaryReduction: true, agentIdentity: 'Stable identity context. '.repeat(400),
     runContext: { runId: 'root', block: 'Review the original requirements.' } };
@@ -255,8 +264,9 @@ test('brief owner checkpoint preserves selected current review, scoped handback 
   const s = await fixture(); const current = await s.review({ id: 'current-review' });
   const verification = await s.call(s.root, 'verify_task', { outputs: ['report.txt'] });
   assert.equal(verification.result.passed, true);
-  await s.review({ id: 'failed-later', status: 'failed', read: false });
-  await s.review({ id: 'stopped-later', status: 'stopped', read: false });
+  // Consultations that ended without an answer are not reviews and do not displace the current one.
+  await s.review({ id: 'failed-later', status: 'failed', read: false, answered: false });
+  await s.review({ id: 'stopped-later', status: 'stopped', read: false, answered: false });
   const originals = listMessages(s.chat.id);
   const text = requiredRunEvidence(s.chat.id, 'root', true), data = closure(text);
   assert.equal(data.reviewsComplete, true); assert.equal(data.reviews[0].status, 'current');
@@ -273,7 +283,7 @@ test('brief owner checkpoint preserves selected current review, scoped handback 
 test('actual compacted owner HTTP request retains closure facts after old handback is omitted, without changing any verdict', async () => {
   const s = await fixture(); const current = await s.review({ id: 'required-current-review' });
   const verification = await s.call(s.root, 'verify_task', { outputs: ['report.txt'] });
-  for (let n = 0; n < 65; n++) s.record(s.root, 'list_files', {}, { entries: [`historical listing ${n} ` + 'previous context '.repeat(n < 63 ? 500 : 1100)] });
+  for (let n = 0; n < 65; n++) s.record(s.root, 'list_files', {}, { entries: [`historical listing ${n} ` + 'previous context '.repeat(n < 63 ? 500 : LATEST_REPEAT)] });
   const cfg = { endpoint: resolveEndpoint('test'), model: 'test', contextTokens: 32768, maxTokens: 6144, outputReserve: 16384,
     temperature: 0, enableThinking: false, skipAuxiliaryReduction: true, agentIdentity: 'Stable identity context. '.repeat(400),
     runContext: { runId: 'root', block: 'The original plan still calls for final review. Later canonical evidence supersedes this historical plan.' } };
@@ -309,13 +319,14 @@ test('a source-read checkpoint distinguishes deferred freshness from failed veri
 
 test('missing, incomplete and stale obligations stay explicit and a changed source invalidates both review and verification', async () => {
   const s = await fixture({ reviewers: ['reviewer', 'second', 'third'] }); await s.review({ id: 'one-current' });
-  await s.review({ id: 'partial-second', botId: 'second', read: false });
+  // A reviewer that ran out of budget before answering is incomplete.
+  await s.review({ id: 'partial-second', botId: 'second', status: 'budget_exhausted', read: false, answered: false });
   await s.call(s.root, 'verify_task', { outputs: ['report.txt'] });
   let data = closure(requiredRunEvidence(s.chat.id, 'root', true));
   assert.equal(data.reviewsComplete, false); assert.deepEqual(data.reviews.map(r => r.status), ['current', 'incomplete', 'missing']);
-  writeFileSync(join(s.temp.path, 'report.txt'), 'Changed measured source outside the saved review.');
+  await s.call(s.root, 'write_file', { path: 'report.txt', content: 'Changed measured source after the saved review.' });
   data = closure(requiredRunEvidence(s.chat.id, 'root', true));
-  assert.notEqual(data.reviews[0].status, 'current'); assert.equal(data.verification.current, false);
+  assert.equal(data.reviews[0].status, 'stale'); assert.equal(data.verification.current, false);
 });
 
 test('a fresh task and a foreign mutable contract cannot borrow previous closure facts', async () => {
@@ -356,7 +367,7 @@ test('all twelve declared review statuses fit the brief projection without silen
   await s.call(s.root, 'verify_task', { outputs: ['report.txt'] });
   const text = requiredRunEvidence(s.chat.id, 'root', true), data = closure(text);
   assert.equal(data.reviews.length, 12); assert.equal(data.reviewsComplete, true);
-  assert.deepEqual(data.reviews.map(row => row.botId), ids);
+  assert.deepEqual(data.reviews.map(row => row.reviewer), ids);
   assert.ok(data.reviews.every(row => row.messageId && row.status === 'current'));
   assert.ok(text.length < 4000, `Maximum declared reviewer count stays bounded: ${text.length}`);
 });

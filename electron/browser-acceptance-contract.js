@@ -1,46 +1,146 @@
-/** One validation boundary for saved contracts and the native verifier. */
-export function normalizeBrowserAssertion(value) {
-  if (!value || !["visible", "in_view", "hidden", "text_contains", "text_equals", "focused", "no_horizontal_overflow", "value", "images_loaded", "webgl_rendered"].includes(value.assertion)) throw new Error("Invalid browser acceptance assertion.");
-  if (typeof value.selector !== "string" || !value.selector.trim() || value.selector.length > 300) throw new Error("Browser checks require a CSS selector of at most 300 characters.");
-  if (value.minCount !== undefined && (!Number.isInteger(value.minCount) || value.minCount < 1 || value.minCount > 32)) throw new Error("Browser minCount must be an integer from 1 to 32.");
-  if (value.animated !== undefined && (typeof value.animated !== "boolean" || value.assertion !== "webgl_rendered")) throw new Error("animated is only valid for webgl_rendered.");
-  const needsText = ["text_contains", "text_equals", "value"].includes(value.assertion);
-  if (needsText && (typeof value.expected !== "string" || value.expected.length > 1000)) throw new Error(`Browser ${value.assertion} check for ${value.selector} requires an explicit expected string (up to 1000 characters). Add the expected field to this check; its description is not the expected value.`);
-  if (!needsText && value.expected !== undefined) throw new Error(`Browser ${value.assertion} check for ${value.selector} does not use expected text. Remove its expected field; only text_contains/text_equals/value assertions use it.`);
-  // Only identify an unambiguous single compound selector here. IDs, classes,
-  // descendant selectors and other CSS remain valid and are checked natively.
-  const explicitTag = value.selector.trim().match(/^([a-z][a-z0-9-]*)(?:[.#][\w-]+|\[(?:[^\]"']|"[^"]*"|'[^']*')*\]|:[\w-]+(?:\([^()]*\))?)*$/i)?.[1].toLowerCase();
-  if (value.assertion === "value" && explicitTag && !["input", "textarea", "select"].includes(explicitTag)) {
-    throw new Error("value checks require a native input, textarea or select. To check an attribute, use visible with a CSS selector such as html[data-theme=\"light\"] and omit expected. Correct this check before freezing the contract; do not add artificial value properties to the page.");
-  }
-  return { assertion: value.assertion, selector: value.selector, ...(value.expected === undefined ? {} : { expected: value.expected }),
-    ...(value.minCount === undefined ? {} : { minCount: value.minCount }), ...(value.animated === undefined ? {} : { animated: value.animated }) };
+/**
+ * The browser check vocabulary: one validation boundary shared by the contract (lib/harness/checks.ts)
+ * and the native verifier (electron/html-verifier.js), so a check that saves is a check that can run.
+ *
+ * Assertions observe the page; nothing here lets a model run JavaScript, navigate, or touch the desktop.
+ */
+
+/** Assertions about matched elements. Every match must satisfy the assertion. Those marked "page" read <body> when the
+ * check names no selector: "the page says X" needs no element. The rest need a selector to mean anything. */
+const ELEMENT_ASSERTIONS = [
+  "visible",                // every match has layout and is not hidden by CSS
+  "in_view",                // every match is fully inside the viewport and not covered
+  "hidden",                 // at least one match, and none is visible (use "absent" for "does not exist")
+  "absent",                 // no element matches the selector
+  "count",                  // exactly `expected` elements match (expected is an integer as a string)
+  "text_contains",          // every match's text contains `expected` (page)
+  "text_not_contains",      // no match's text contains `expected` (page)
+  "text_equals",            // every match's rendered text equals `expected` (whitespace-normalized)
+  "focused",                // the match has keyboard focus
+  "no_horizontal_overflow", // neither the match nor the page scrolls horizontally (page)
+  "value",                  // a native input/textarea/select has exactly `expected` as its value
+  "images_loaded",          // every match is a decoded <img>
+  "webgl_rendered",         // a WebGL canvas drew visible pixels (with animated: and keeps changing)
+];
+
+/** Assertions about the whole page. They take no selector. */
+export const PAGE_ASSERTIONS = [
+  "no_console_errors",      // the page logged no console error and threw no uncaught exception
+  "no_external_requests",   // the page requested nothing outside the workspace (no CDN, fonts, analytics)
+];
+
+export const BROWSER_ASSERTIONS = [...ELEMENT_ASSERTIONS, ...PAGE_ASSERTIONS];
+const TEXT_ASSERTIONS = ["text_contains", "text_not_contains", "text_equals", "value"];
+const BODY_BY_DEFAULT = ["text_contains", "text_not_contains", "no_horizontal_overflow"];
+
+export const BROWSER_STEP_ACTIONS = ["click", "fill", "select", "focus", "press", "reload", "viewport", "wait", "wait_for"];
+const PRESS_KEYS = ["Escape", "Enter", "Tab", "Shift+Tab", "Space"];
+export const MAX_STEP_WAIT_MS = 10000;
+
+/**
+ * Playwright and jQuery selector dialects are the most common reason a model-written check could never
+ * pass. The verifier evaluates plain CSS with querySelectorAll, so they are rejected when the check is saved.
+ */
+export function cssSelectorProblem(selector) {
+  const value = String(selector ?? "").trim();
+  if (!value) return "a CSS selector is required";
+  if (value.length > 300) return "the selector is longer than 300 characters";
+  if (/^(?:text|xpath|css|id|data-testid|role)=/i.test(value) || value.includes(">>"))
+    return `"${value}" is Playwright syntax; use plain CSS (for text, use the text_contains assertion on a CSS selector)`;
+  if (/:(?:has-text|text|text-is|text-matches|contains|visible|nth-match|eq|first|last)\(/i.test(value) || /:(?:visible|first|last)\b(?!-)/.test(value))
+    return `"${value}" uses a non-CSS pseudo-class; use plain CSS such as :first-child or :nth-of-type(2)`;
+  return null;
 }
 
-/** No executable expressions, arbitrary navigation, scripts or native desktop input. */
+/** Normalizes one assertion or throws an Error naming what to change. */
+export function normalizeBrowserAssertion(value) {
+  if (!value || !BROWSER_ASSERTIONS.includes(value.assertion))
+    throw new Error(`Unknown browser assertion ${JSON.stringify(value?.assertion)}. Use one of: ${BROWSER_ASSERTIONS.join(", ")}.`);
+  const pageLevel = PAGE_ASSERTIONS.includes(value.assertion);
+  const selector = value.selector ?? (pageLevel ? "html" : BODY_BY_DEFAULT.includes(value.assertion) ? "body" : undefined);
+  const selectorProblem = cssSelectorProblem(selector);
+  if (selectorProblem) throw new Error(`Browser ${value.assertion} check: ${selectorProblem}.`);
+  if (value.minCount !== undefined && (!Number.isInteger(value.minCount) || value.minCount < 1 || value.minCount > 32))
+    throw new Error("minCount must be an integer from 1 to 32.");
+  if (value.animated !== undefined && (typeof value.animated !== "boolean" || value.assertion !== "webgl_rendered"))
+    throw new Error("animated is only valid for webgl_rendered.");
+  const needsText = TEXT_ASSERTIONS.includes(value.assertion);
+  if (needsText && (typeof value.expected !== "string" || value.expected.length > 1000))
+    throw new Error(`Browser ${value.assertion} check for ${selector} needs the expected text in "expected" (up to 1000 characters).`);
+  if (value.assertion === "count" && !/^\d{1,2}$/.test(String(value.expected ?? "")))
+    throw new Error(`Browser count check for ${selector} needs "expected" as the exact number of matches, e.g. "3".`);
+  if (!needsText && value.assertion !== "count" && value.expected !== undefined)
+    throw new Error(`Browser ${value.assertion} check for ${selector} does not use "expected"; remove it.`);
+  // value reads the native form value; on other elements an attribute selector with visible is the way.
+  const explicitTag = String(selector).trim().match(/^([a-z][a-z0-9-]*)(?:[.#][\w-]+|\[(?:[^\]"']|"[^"]*"|'[^']*')*\]|:[\w-]+(?:\([^()]*\))?)*$/i)?.[1].toLowerCase();
+  if (value.assertion === "value" && explicitTag && !["input", "textarea", "select"].includes(explicitTag))
+    throw new Error("value checks read a native input, textarea or select. To check an attribute, use visible with a selector such as html[data-theme=\"light\"].");
+  return {
+    assertion: value.assertion, selector,
+    ...(value.expected === undefined ? {} : { expected: String(value.expected) }),
+    ...(value.minCount === undefined ? {} : { minCount: value.minCount }),
+    ...(value.animated === undefined ? {} : { animated: value.animated }),
+  };
+}
+
+const STEP_KEYS = ["action", "selector", "value", "width", "height", "key", "ms"];
+
+/** Normalizes setup steps or throws. No executable expressions, navigation, scripts or desktop input. */
 export function normalizeBrowserSteps(steps = []) {
   if (!Array.isArray(steps) || steps.length > 24) throw new Error("Browser checks allow up to 24 setup steps.");
-  return steps.map(step => {
-    if (!step || typeof step !== "object" || !["click", "fill", "focus", "reload", "viewport", "press"].includes(step.action)
-      || Object.keys(step).some(key => !["action", "selector", "value", "width", "height", "key"].includes(key))) throw new Error("Browser steps support click, fill, focus, reload, viewport or isolated press.");
-    if (step.action === "viewport") {
-      if (step.selector !== undefined || step.value !== undefined || step.key !== undefined
-        || !Number.isInteger(step.width) || step.width < 240 || step.width > 2560
-        || !Number.isInteger(step.height) || step.height < 240 || step.height > 1600) throw new Error("viewport requires width 240-2560 and height 240-1600 only.");
-      return { action: "viewport", width: step.width, height: step.height };
+  return steps.map((step, index) => {
+    const at = `Step ${index + 1}`;
+    if (!step || typeof step !== "object" || !BROWSER_STEP_ACTIONS.includes(step.action))
+      throw new Error(`${at}: unknown action ${JSON.stringify(step?.action)}. Use one of: ${BROWSER_STEP_ACTIONS.join(", ")}.`);
+    const extra = Object.keys(step).filter(key => !STEP_KEYS.includes(key));
+    if (extra.length) throw new Error(`${at}: unknown field ${extra.join(", ")}.`);
+    const only = (...allowed) => {
+      const unexpected = STEP_KEYS.filter(key => key !== "action" && !allowed.includes(key) && step[key] !== undefined);
+      if (unexpected.length) throw new Error(`${at} (${step.action}) does not take ${unexpected.join(", ")}.`);
+    };
+    const selector = () => {
+      const problem = cssSelectorProblem(step.selector);
+      if (problem) throw new Error(`${at} (${step.action}): ${problem}.`);
+      return step.selector;
+    };
+    const ms = (fallback) => {
+      const value = step.ms ?? fallback;
+      if (!Number.isInteger(value) || value < 1 || value > MAX_STEP_WAIT_MS) throw new Error(`${at} (${step.action}): ms must be an integer from 1 to ${MAX_STEP_WAIT_MS}.`);
+      return value;
+    };
+    switch (step.action) {
+      case "viewport":
+        only("width", "height");
+        if (!Number.isInteger(step.width) || step.width < 240 || step.width > 2560 || !Number.isInteger(step.height) || step.height < 240 || step.height > 1600)
+          throw new Error(`${at}: viewport needs width 240-2560 and height 240-1600.`);
+        return { action: "viewport", width: step.width, height: step.height };
+      case "press":
+        only("key");
+        if (!PRESS_KEYS.includes(step.key)) throw new Error(`${at}: press accepts ${PRESS_KEYS.join(", ")}.`);
+        return { action: "press", key: step.key };
+      case "reload":
+        only();
+        return { action: "reload" };
+      case "wait":
+        only("ms");
+        return { action: "wait", ms: ms(undefined) };
+      case "wait_for":
+        only("selector", "ms");
+        return { action: "wait_for", selector: selector(), ms: ms(5000) };
+      case "fill":
+      case "select":
+        only("selector", "value");
+        if (typeof step.value !== "string" || step.value.length > 2000) throw new Error(`${at} (${step.action}): value must be text up to 2000 characters.`);
+        return { action: step.action, selector: selector(), value: step.value };
+      default: // click, focus
+        only("selector");
+        return { action: step.action, selector: selector() };
     }
-    if (step.width !== undefined || step.height !== undefined) throw new Error("Only viewport takes dimensions.");
-    if (step.action === "press") {
-      if (!["Escape", "Enter", "Tab", "Shift+Tab", "Space"].includes(step.key) || step.selector !== undefined || step.value !== undefined) throw new Error("press accepts Escape, Enter, Tab, Shift+Tab or Space only, in the isolated page.");
-      return { action: "press", key: step.key };
-    }
-    if (step.key !== undefined) throw new Error("Only press takes key.");
-    if (step.action === "reload") {
-      if (step.selector !== undefined || step.value !== undefined) throw new Error("reload takes no selector or value.");
-      return { action: "reload" };
-    }
-    if (typeof step.selector !== "string" || !step.selector.trim() || step.selector.length > 300) throw new Error("A browser action requires a CSS selector up to 300 characters.");
-    if (step.action === "fill" ? typeof step.value !== "string" || step.value.length > 2000 : step.value !== undefined) throw new Error("Only fill takes a text value, up to 2000 characters.");
-    return { action: step.action, selector: step.selector, ...(step.action === "fill" ? { value: step.value } : {}) };
   });
+}
+
+/** How long one page may take: a base budget plus every explicit wait. */
+export function browserCheckTimeoutMs(steps = []) {
+  const waits = steps.reduce((sum, step) => sum + (step.action === "wait" || step.action === "wait_for" ? step.ms ?? 5000 : 0), 0);
+  return Math.min(90000, (steps.length ? 15000 : 5000) + waits);
 }

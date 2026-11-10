@@ -4,9 +4,10 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { addMessage, appendRuntimeNote, closeDb, createConversation, getAgentState, getObservation, insertRun, listMessages, listObservations, saveMemory, saveRunContextBlock } from "../lib/db.ts";
 import { runContextBlock } from "../lib/runContext.ts";
-import { estimateTokens, prepareMessages, requiredInputReserve } from "../lib/context.ts";
+import { estimateTokens, prepareMessages, requestWindow, requiredInputReserve } from "../lib/context.ts";
+import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
-import { availableTools, executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools.ts";
 import { runChat } from "../lib/llm.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
@@ -43,16 +44,16 @@ test("extractive memory fits its actual serialized budget while preserving the l
   const request = `Keep every current constraint. ${"A concrete constraint. ".repeat(500)}`;
   const reference = createConversation("Reference required units"); lastGroup(reference.id, request);
   const required = await prepareMessages(reference.id, 1, cfg, root);
-  const toolTokens = Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3);
+  const toolTokens = requestWindow(cfg).tools;
   const budget = estimateTokens(required.messages) + 1900;
-  const bounded = { ...cfg, maxTokens: 32768 - toolTokens - 1024 - budget };
+  const bounded = { ...cfg, maxTokens: 32768 - toolTokens - MARGIN - budget };
   assert.ok(bounded.maxTokens >= 128);
   const conversation = createConversation("Escaped historical code");
   const old = addMessage(conversation.id, "user", "Earlier details. ".repeat(1000));
   lastGroup(conversation.id, request);
-  // 4300 saved bytes need over 2800 wire tokens once quotes and slashes escape.
-  // They exceed the old fixed 1700-token reserve despite fitting the byte cap.
-  const escapedMemory = '\\"'.repeat(2150);
+  // 7,000 saved bytes of quotes and slashes: more than the room the memory has, and more than the old fixed
+  // 1,700-token reserve, though the model reads each character once.
+  const escapedMemory = '\\"'.repeat(3500);
   saveMemory(conversation.id, escapedMemory, [old.id]);
   const before = listMessages(conversation.id);
   const prepared = await prepareMessages(conversation.id, 2, bounded, root);

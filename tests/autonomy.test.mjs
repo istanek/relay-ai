@@ -214,6 +214,17 @@ test("recorded background learning cannot hide a worker's final answer", () => {
   assert.equal(runAnswer([final, learning, result], "run"), final.content);
 });
 
+// Live ABYSS run, 2026-11-10: in its closing turn (no tools offered) the local worker wrote a tool call as text, and the
+// coordinator read raw <function=list_files> markup in every handback.
+test("a tool call written as text is left out of the handback; prose made only of one stays as it is", () => {
+  const row = { role: "assistant", run_id: "run", state: "done", tool_calls: "", bot_snapshot: "{}" };
+  const qwen = "22/23 pass. Only c19 fails at setup step 1.\n\n<tool_call> <function=list_files> <parameter=path> abyss-demo </parameter> </function> </tool_call>";
+  assert.equal(runAnswer([{ ...row, content: qwen }], "run"), "22/23 pass. Only c19 fails at setup step 1.");
+  assert.equal(runAnswer([{ ...row, content: 'Done.\n<tool_call>\n{"name": "update_plan"' }], "run"), "Done.", "an unclosed call is cut too");
+  const only = "<tool_call><function=list_files></function></tool_call>";
+  assert.equal(runAnswer([{ ...row, content: only }], "run"), only, "nothing is invented when there is no prose");
+});
+
 test("parent cancellation stops every worker", async () => {
   process.env.LLM_TEST_MAX_CONCURRENT_REQUESTS = "3";
   const { temp, provider } = await setup((_body, response) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.write(": fixture waiting\n\n"); });

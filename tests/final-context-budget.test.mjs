@@ -5,6 +5,8 @@ import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addAttachment, addMessage, closeDb, createConversation, getAgentState, nextRequestIndex } from "../lib/db.ts";
 import { archiveIfLarge } from "../lib/observations.ts";
 import { estimateTokens } from "../lib/context.ts";
+import { tokenCounter } from "../lib/contextPolicy.ts";
+import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
 import { runChat } from "../lib/llm.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
 
@@ -29,7 +31,7 @@ test("final summary preserves its time reserve by skipping both configured auxil
     // Closing uses its existing effective ceiling; the AbortSignal remains the
     // time bound rather than a token cap based on assumed generation speed.
     assert.ok(body.max_tokens > 2048 && body.max_tokens <= 4096, 'The actual prompt may lower the effective 4096-token ceiling; the former 2048 cap does not');
-    assert.ok(estimateTokens(body.messages) + body.max_tokens + 1024 <= 16384);
+    assert.ok(estimateTokens(body.messages) + body.max_tokens + MARGIN <= 16384);
     reply(response, { content: "Verified progress remains available; this run reached its time limit." });
   });
   saveHarnessSettings({ ...harnessSettings(), contextTokens: 16384, maxOutputTokens: 16384, reducerEndpoint: "test", reducerModel: "reducer-fixture" });
@@ -101,8 +103,8 @@ test("the original run deadline still interrupts a closing stream without an aux
 test("large indispensable document input reduces the response ceiling while retaining the saved16k preference", async () => {
   const { root, provider } = await setup((body, response) => {
     assert.ok(body.max_tokens < 16384 && body.max_tokens >= 128);
-    const catalog = Math.ceil(Buffer.byteLength(JSON.stringify(body.tools)) / 3);
-    assert.ok(estimateTokens(body.messages) + catalog + body.max_tokens + 1024 <= 32768);
+    const catalog = tokenCounter().tools(body.tools);
+    assert.ok(estimateTokens(body.messages) + catalog + body.max_tokens + MARGIN <= 32768);
     assert.match(JSON.stringify(body.messages), /LAST-DOCUMENT-LINE/);
     reply(response, { content: "The complete supplied document was considered." });
   });

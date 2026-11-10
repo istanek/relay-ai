@@ -6,10 +6,10 @@ import { beginRun } from "../lib/runs.ts";
 import { taskContext } from "../lib/taskCoordinator.ts";
 import { handoffContext } from "../lib/handoffContext.ts";
 import { handoffReferenceInstruction, selectHandoffImages } from "../lib/handoffReference.ts";
-import { estimateTokens, prepareMessages } from "../lib/context.ts";
+import { estimateTokens, prepareMessages, requestWindow } from "../lib/context.ts";
+import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
 import { requiredRunEvidence } from "../lib/runEvidenceContext.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
-import { availableTools } from "../lib/tools.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [], entries = [];
@@ -165,8 +165,8 @@ test("the one-source runtime reference survives removal of the original handoff 
   // Compaction must also retain the durable journal pointer; reserve that actual
   // mandatory input while keeping insufficient room for the handoff's full packet.
   mandatory.push({ role: "user", content: `[Historical task checkpoint]\n${requiredRunEvidence(f.conversation.id, resumed.run.id, true)}` });
-  const toolTokens = Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3);
-  cfg.contextTokens = estimateTokens(mandatory) + toolTokens + 1024 + cfg.maxTokens;
+  const toolTokens = requestWindow(cfg).tools;
+  cfg.contextTokens = estimateTokens(mandatory) + toolTokens + MARGIN + cfg.maxTokens;
   const rows = listMessages(f.conversation.id);
   const prepared = await prepareMessages(f.conversation.id, 2, cfg, f.root);
   assert.ok(getAgentState(f.conversation.id).omittedIds.includes(handoff.id));

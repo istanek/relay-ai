@@ -59,31 +59,34 @@ test("nullable Boolean guard only rejects the proven literal pipeline, preservin
   });
 });
 
-test("impossible Boolean contract is refused before freezing, while corrected and legacy criteria stay exact", windowsOnly, async () => {
+test("an impossible Boolean command is saved but never run; the owner replaces it after work starts, and a legacy one is never rewritten", windowsOnly, async () => {
   useProvider("http://127.0.0.1:1/v1");
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   writeFileSync(join(temp.path, "index.html"), '<!doctype html><html><body>Quiet cream design</body></html>');
   const conversation = createConversation("Nullable acceptance fixture"), entry = beginRun(conversation.id, temp.path, "test", "test-model");
   cleanups.push(() => { if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "failed"); entry.dispose(); });
   const context = { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path };
-  const contract = { objective: "Remove old neon colors", scope: ["index.html"], acceptance: ["Old palette absent"], constraints: [], decisions: [], risks: [],
-    checks: [{ ...check(nullablePipeline), expected: "False" }], coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [0] }] };
-  await assert.rejects(executeTool("set_task_contract", contract, context), /NullableSelectStringBoolean.*not saved/);
-  assert.equal(getAgentState(conversation.id).contract, null); assert.equal(taskContext(entry.run.id).actionsStarted, false);
-  assert.equal(taskContext(entry.run.id).contractVersion, 0);
-  const corrected = { ...contract, checks: [{ ...contract.checks[0], target: `[bool](${nullablePipeline})` }] };
-  await executeTool("set_task_contract", corrected, context);
-  assert.equal((await verifyTask(conversation.id, temp.path, undefined, undefined, entry.run.id)).passed, true);
+  const contract = { objective: "Remove old neon colors", requirements: [{ requirement: "Old palette absent", kind: "artifact", checks: [{ ...check(nullablePipeline), expected: "False" }] }] };
+  // Command syntax is not a save-time rule any more: the check is saved, and verify_task refuses to run it.
+  await executeTool("set_task_contract", contract, context);
+  const refused = await verifyTask(conversation.id, temp.path, undefined, undefined, entry.run.id);
+  assert.equal(refused.passed, false);
+  assert.equal(refused.results[0].evidence.invalidAcceptanceCommand.code, "NullableSelectStringBoolean");
+  assert.match(refused.results[0].detail, /not run.*revise_checks/);
   markTaskAction(entry.run.id);
-  await assert.rejects(executeTool("set_task_contract", contract, context), /frozen/);
-  assert.equal(getAgentState(conversation.id).contract.checks[0].target, corrected.checks[0].target);
-  const { coverageVersion: _version, coverage: _coverage, ...legacyContract } = contract;
-  const legacy = createConversation("Legacy nullable check"); saveContract(legacy.id, { ...legacyContract, runId: "old-run", proposedBy: "agent" });
-  const saved = structuredClone(getAgentState(legacy.id).contract), verification = await verifyTask(legacy.id, temp.path);
+  await assert.rejects(executeTool("set_task_contract", { ...contract, requirements: [{ requirement: "Something else", kind: "artifact" }] }, context), /requirements are fixed.*revise_checks/);
+  const corrected = `[bool](${nullablePipeline})`;
+  await executeTool("revise_checks", { replace: [{ check: "c1", reason: "A piped Select-String prints nothing on no match; cast it to a Boolean.", ...check(corrected), expected: "False" }] }, context);
+  const saved = getAgentState(conversation.id).contract;
+  assert.deepEqual(saved.checks.map(item => [item.id, item.state, item.target]), [["c1", "superseded", nullablePipeline], ["c2", "active", corrected]]);
+  assert.equal((await verifyTask(conversation.id, temp.path, undefined, undefined, entry.run.id)).passed, true);
+  const legacy = createConversation("Legacy nullable check");
+  saveContract(legacy.id, { objective: contract.objective, scope: ["index.html"], acceptance: ["Old palette absent"], constraints: [], decisions: [], risks: [],
+    checks: [{ ...check(nullablePipeline), expected: "False" }], runId: "old-run", proposedBy: "agent" });
+  const before = structuredClone(getAgentState(legacy.id).contract), verification = await verifyTask(legacy.id, temp.path);
   assert.equal(verification.passed, false); assert.equal(verification.results[0].evidence.invalidAcceptanceCommand.code, "NullableSelectStringBoolean");
-  assert.deepEqual(getAgentState(legacy.id).contract, saved, "Never rewrite the original frozen criterion or pretend it passed.");
+  assert.deepEqual(getAgentState(legacy.id).contract, before, "Never rewrite the original frozen criterion or pretend it passed.");
 });
-
 test("parser repair guidance preserves bracket expressions and distinguishes nested shell errors", windowsOnly, async () => {
   const broken = check("Write-Output ([)");
   const issues = await acceptanceCommandSyntax([broken]);
@@ -136,7 +139,8 @@ test("verification rejects legacy nested checks before execution and preserves t
   assert.equal(verification.passed, false);
   assert.ok(verification.results.every(result => !result.passed && result.evidence.invalidAcceptanceCommand?.code === "NestedPowerShellCommand"));
   assert.equal(existsSync(sentinel), false);
-  assert.deepEqual(getAgentState(conversation.id).contract, contract, "Never reinterpret or silently fix a saved check.");
+  assert.deepEqual(getAgentState(conversation.id).contract.checks.map(item => [item.target, item.expected]), contract.checks.map(item => [item.target, item.expected]),
+    "Never reinterpret or silently fix a saved check.");
 });
 
 test("an empty command expected value means exit-code-only; nonempty stdout requirements remain assertions", windowsOnly, async () => {
@@ -144,17 +148,16 @@ test("an empty command expected value means exit-code-only; nonempty stdout requ
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const conversation = createConversation("Optional stdout fixture");
   const context = { conversationId: conversation.id, workspace: temp.path };
-  const contract = { objective: "Check exit status", scope: [], acceptance: ["The command exits successfully"], constraints: [], decisions: [], risks: [], checks: [{ ...check("exit 0"), expected: "" }],
-    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "behavior", checkIndexes: [0] }] };
-  await executeTool("set_task_contract", contract, context);
-  assert.equal(Object.hasOwn(getAgentState(conversation.id).contract.checks[0], "expected"), false);
+  const contract = expected => ({ objective: "Check exit status", requirements: [{ requirement: "The command exits successfully", kind: "behavior", checks: [{ ...check("exit 0"), expected }] }] });
+  await executeTool("set_task_contract", contract(""), context);
   assert.equal((await verifyTask(conversation.id, temp.path)).passed, true);
-  await executeTool("set_task_contract", { ...contract, checks: [{ ...check("exit 0"), expected: "exit 0" }] }, context);
+  await executeTool("set_task_contract", contract("exit 0"), context);
   assert.equal((await verifyTask(conversation.id, temp.path)).passed, false, "Exit zero does not satisfy an explicit stdout substring.");
   assert.equal(getAgentState(conversation.id).contract.checks[0].expected, "exit 0");
-  await assert.rejects(executeTool("set_task_contract", { ...contract, checks: [{ kind: "file_contains", target: "page.html", description: "Content", expected: "" }] }, context), /file_contains requires expected/);
+  const { result } = await executeTool("set_task_contract", { objective: "Check content", requirements: [{ requirement: "The page has content", kind: "artifact",
+    checks: [{ kind: "file_contains", target: "page.html", description: "Content", expected: "" }] }] }, context);
+  assert.match(JSON.stringify(result.notSaved), /file_contains needs the text in \\"expected\\"/);
 });
-
 test("syntax preflight never runs substitutions, candidate writes, scripts or missing-file checks", windowsOnly, async () => {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const sentinel = join(temp.path, "must-not-exist.txt"), literal = sentinel.replaceAll("'", "''");
@@ -169,31 +172,31 @@ test("syntax preflight never runs substitutions, candidate writes, scripts or mi
   assert.equal(existsSync(sentinel), false, "ParseInput must not evaluate the supplied commands or string substitutions.");
 });
 
-test("invalid contract command is rejected before persistence, and corrected syntax remains editable only before first action", windowsOnly, async () => {
+test("a malformed contract command is saved but never run; after the first action it is replaced with a reason, never deleted", windowsOnly, async () => {
   useProvider("http://127.0.0.1:1/v1");
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const conversation = createConversation("Invalid command fixture");
   const entry = beginRun(conversation.id, temp.path, "test", "test-model");
   cleanups.push(() => { if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "failed"); entry.dispose(); });
   const context = { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path };
-  const contract = { objective: "Create an offline page", scope: ["vydaje.html"], constraints: [], acceptance: ["No external scripts"], decisions: [], risks: [],
-    checks: [{ kind: "file_exists", target: "vydaje.html", description: "The future page exists" }, { ...check(malformed), expected: "0" }],
-    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [1] }] };
-  await assert.rejects(executeTool("set_task_contract", contract, context), /Invalid acceptance command.*check 2.*not saved/);
-  assert.equal(getAgentState(conversation.id).contract, null);
-  assert.equal(taskContext(entry.run.id).contractVersion, 0);
-  assert.equal(taskContext(entry.run.id).actionsStarted, false);
-  const corrected = { ...contract, checks: [contract.checks[0], { ...check("(Select-String -Path vydaje.html -Pattern '(script[^>]+src=|link[^>]+href=)\"?https?://' -AllMatches).Matches.Count"), expected: "0" }] };
-  await executeTool("set_task_contract", corrected, context);
-  assert.equal(getAgentState(conversation.id).contract.checks[1].target, corrected.checks[1].target);
+  const contract = { objective: "Create an offline page", requirements: [{ requirement: "No external scripts", kind: "artifact",
+    checks: [{ kind: "file_exists", target: "vydaje.html", description: "The future page exists" }, { ...check(malformed), expected: "0" }] }] };
+  await executeTool("set_task_contract", contract, context);
+  assert.equal(taskContext(entry.run.id).contractVersion, 1);
+  const refused = await verifyTask(conversation.id, temp.path, undefined, undefined, entry.run.id);
+  assert.equal(refused.results.find(item => item.checkId === "c2").evidence.invalidAcceptanceCommand.code, "TerminatorExpectedAtEndOfString");
   assert.equal(existsSync(join(temp.path, "vydaje.html")), false, "The preflight needs no output files and creates none.");
   markTaskAction(entry.run.id);
-  await assert.rejects(executeTool("set_task_contract", { ...corrected, checks: [] }, context), /frozen/);
-  assert.equal(getAgentState(conversation.id).contract.checks.length, 2);
-  assert.equal(taskContext(entry.run.id).contractVersion, 1);
+  const { result } = await executeTool("set_task_contract", { ...contract, requirements: [{ ...contract.requirements[0], checks: [] }] }, context);
+  assert.equal(result.saved, false, "The same requirements after work started only add checks; nothing is removed");
+  const corrected = "(Select-String -Path vydaje.html -Pattern '(script[^>]+src=|link[^>]+href=)\"?https?://' -AllMatches).Matches.Count";
+  await executeTool("revise_checks", { replace: [{ check: "c2", reason: "Nested powershell -Command broke the quoting; run the pipeline directly.", ...check(corrected), expected: "0" }] }, context);
+  const saved = getAgentState(conversation.id).contract;
+  assert.deepEqual(saved.checks.map(item => [item.id, item.state]), [["c1", "active"], ["c2", "superseded"], ["c3", "active"]]);
+  assert.equal(saved.checks[2].target, corrected);
+  assert.equal(taskContext(entry.run.id).contractVersion, 2);
 });
-
-test("preflight rejects unknown bare commands, including prose, before freezing a contract", windowsOnly, async () => {
+test("preflight reports unknown bare commands, including prose, and verification never runs them", windowsOnly, async () => {
   useProvider("http://127.0.0.1:1/v1");
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   // The user's PATH can contain wrappers bearing the same name as the reported placeholder.
@@ -203,19 +206,17 @@ test("preflight rejects unknown bare commands, including prose, before freezing 
   const conversation = createConversation("Executable acceptance fixture");
   const entry = beginRun(conversation.id, temp.path, "test", "test-model");
   cleanups.push(() => { if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "failed"); entry.dispose(); });
-  const contract = { objective: "Create an offline page", scope: ["ukoly.html"], constraints: [], acceptance: ["Browser interactions work"], decisions: [], risks: [],
-    checks: [{ kind: "file_exists", target: "ukoly.html", description: "Future output" }, check("browser-based manual verification steps")],
-    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "behavior", checkIndexes: [1] }] };
+  const contract = { objective: "Create an offline page", requirements: [{ requirement: "Browser interactions work", kind: "behavior",
+    checks: [{ kind: "file_exists", target: "ukoly.html", description: "Future output" }, check("browser-based manual verification steps")] }] };
   const context = { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path };
-  await assert.rejects(executeTool("set_task_contract", contract, context), /check 2.*CommandNotFound.*not saved/);
-  assert.equal(getAgentState(conversation.id).contract, null);
+  await executeTool("set_task_contract", contract, context);
   assert.equal(taskContext(entry.run.id).actionsStarted, false);
+  const verification = await verifyTask(conversation.id, temp.path, undefined, undefined, entry.run.id);
+  const prose = verification.results.find(item => item.checkId === "c2");
+  assert.equal(prose.passed, false); assert.equal(prose.evidence.invalidAcceptanceCommand.code, "CommandNotFound");
   const issues = await acceptanceCommandSyntax([check("harness-unknown-check-92857 xyz")]);
   assert.equal(issues[0].code, "CommandNotFound", "This must cover unavailable commands, not only an English placeholder phrase.");
-  await executeTool("set_task_contract", { ...contract, checks: [contract.checks[0], check("node scripts/future-browser-test.cjs")] }, context);
-  assert.equal(taskContext(entry.run.id).contractVersion, 1);
 });
-
 test("preflight allows future explicit paths, declared functions and aliases, and unresolved dynamic invocations without executing them", windowsOnly, async () => {
   const commands = [
     ".\\scripts\\future-test.ps1", "& './future-check.ps1'", "node scripts/future-test.cjs", "npm.cmd test",

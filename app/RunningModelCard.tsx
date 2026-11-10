@@ -81,11 +81,12 @@ export default function RunningModelCard({ server, models, busy, failure, facts,
     {blocked && <small className="sp-lm-reason" id={reasonId}>{blocked}</small>}
     {foreign && <p className="sp-modal-warn">Another server is using port {server!.port}{server!.model ? ` (${server!.model})` : ""}, started outside this app. Stop it in the app that started it before loading a local model.</p>}
     {failure && <p className="sp-modal-warn" role="alert">{failure}</p>}
-    <details className="sp-lm-runtime-details"><summary>Context &amp; runtime details</summary>
+    {/* Always shown: the window is the setting people change most. What limits it opens below on request. */}
+    <div className="sp-lm-runtime">
     {facts && shown ? <ServerContextWindow layout="inline" value={facts.setting ?? facts.legacy} agent={facts.agent} facts={shown} idle={state === "idle" || state === "busy"} disabledReason={blocked} describedBy={describedBy}
       creates={connected === false} onSaved={onWindowSaved} onFailed={onWindowFailed} />
       : <p className="sp-lm-window-summary">{factsError || "Checking the server context window…"}</p>}
-    </details>
+    </div>
     {stats.length > 0 && <p className="sp-lm-now-stats">{stats.map((item, index) => <span key={index} className={item.warn ? "is-warning" : undefined}>{item.text}</span>)}</p>}
   </section>;
 }

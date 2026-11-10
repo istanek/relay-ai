@@ -4,7 +4,7 @@ import { realpathSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { displayUrl, inside, subresourceAllowed } from "./browser-policy.js";
 import { assessBrowserAssertions, browserProbeSource } from "./html-verifier-probe.js";
-import { normalizeBrowserAssertion, normalizeBrowserSteps } from "./browser-acceptance-contract.js";
+import { browserCheckTimeoutMs, normalizeBrowserAssertion, normalizeBrowserSteps, PAGE_ASSERTIONS } from "./browser-acceptance-contract.js";
 
 const MAX_LISTED = 10, MAX_EXTERNAL = 20;
 
@@ -25,7 +25,7 @@ export async function verifyHtml(input, signal) {
   if (!Array.isArray(selectors) || selectors.length > 32 || selectors.some(value => typeof value !== "string" || !value || value.length > 300)) throw new Error("Invalid HTML verification selectors.");
   if (input.assertions !== undefined && (!Array.isArray(input.assertions) || input.assertions.length > 8)) throw new Error("Invalid browser acceptance assertions.");
   const assertions = (input.assertions ?? []).map(normalizeBrowserAssertion), steps = normalizeBrowserSteps(input.steps);
-  const timeoutMs = Math.max(250, Math.min(30000, Number(input.timeoutMs) || (steps.length ? 15000 : 5000)));
+  const timeoutMs = Math.max(250, Math.min(90000, Number(input.timeoutMs) || browserCheckTimeoutMs(steps)));
   const isolated = session.fromPartition(`spark-verify-${randomUUID()}`, { cache: false });
   isolated.setPermissionCheckHandler(() => false);
   isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -110,6 +110,21 @@ export async function verifyHtml(input, signal) {
           await view.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { ...event, type: "keyDown", ...(step.key === "Enter" ? { text: "\r" } : step.key === "Space" ? { text: " " } : {}) });
           signal?.throwIfAborted();
           await view.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
+        } else if (step.action === "wait") {
+          await new Promise(resolveWait => setTimeout(resolveWait, step.ms));
+        } else if (step.action === "wait_for") {
+          // Poll the app-owned probe until the selector has a visible match; content that appears over time.
+          const until = Date.now() + step.ms;
+          const seen = () => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}].visibleMatch(${JSON.stringify(step.selector)})`);
+          while (!(await seen())) {
+            if (Date.now() >= until) throw new Error(`${phase}: nothing matching ${step.selector} became visible within ${step.ms} ms`);
+            await new Promise(resolveWait => setTimeout(resolveWait, 100));
+            signal?.throwIfAborted();
+          }
+        } else if (step.action === "select") {
+          // Choose an option the way a visitor would; the probe sets the native value and fires input/change.
+          const chosen = await view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}].selectOption(${JSON.stringify(step.selector)},${JSON.stringify(step.value)})`);
+          if (chosen?.error) throw new Error(`${phase}: ${chosen.error}`);
         } else {
           const locate = prepare => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}].target(${JSON.stringify(step.selector)},${prepare},${step.action === "fill"},${step.action === "focus"})`);
           let targetPoint = await locate(true);
@@ -170,11 +185,18 @@ export async function verifyHtml(input, signal) {
       assertions: assertionResults, blockedRequests, externalRequests: [...external], completedSteps };
   }
   const missing = selectorResults.filter(item => !item.found).map(item => `${item.error ? "invalid selector" : "selector not found"}: ${item.selector}`);
-  const reasons = [...errors, ...failed, ...blocked, ...missing];
+  const pageErrors = [...errors, ...failed, ...blocked];
+  // Page-level assertions are judged from what the session recorded, not from the DOM.
+  assertionResults = assertionResults.map(result => {
+    if (!PAGE_ASSERTIONS.includes(result.assertion.assertion)) return result;
+    const problems = result.assertion.assertion === "no_console_errors" ? [...errors, ...failed] : [...external].map(url => `external request: ${url}`);
+    return { ...result, passed: !problems.length, detail: problems.length ? problems.slice(0, 5).join("; ") : `no ${result.assertion.assertion === "no_console_errors" ? "console errors" : "external requests"}` };
+  });
+  const reasons = [...pageErrors, ...missing];
   const pagePassed = !reasons.length;
   if (assertionResults.length !== assertions.length) reasons.push("Browser assertion observations were incomplete");
   for (const assertion of assertionResults) if (!assertion.passed) reasons.push(`${assertion.assertion.assertion} (${assertion.assertion.selector}): ${assertion.detail}`);
-  return { passed: !reasons.length, pagePassed, errors: reasons, selectors: selectorResults, assertions: assertionResults, blockedRequests, externalRequests: [...external], completedSteps };
+  return { passed: !reasons.length, pagePassed, pageErrors, errors: reasons, selectors: selectorResults, assertions: assertionResults, blockedRequests, externalRequests: [...external], completedSteps };
 }
 
 export function installHtmlVerifier() { globalThis.__sparkChatVerifyHtml = verifyHtml; }

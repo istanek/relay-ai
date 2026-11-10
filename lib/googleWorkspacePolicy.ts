@@ -135,11 +135,29 @@ export function bindGoogleWorkerConversation(conversationId: string) {
   setSetting(`google.parents.${conversationId}`, JSON.stringify(run ? [...new Set([...run.parentBotIds, run.botId])] : []));
 }
 
+/** Words that make a conversation about Google services, in English and Czech (matched without diacritics). */
+const GOOGLE_WORDS = /\b(?:google|gmail|g-mail|gdrive|calendar|kalendar\w*)\b/;
+const plain = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+
+/** Whether the current run's conversation has asked about Google, in any of the user's messages. */
+function googleRequested(): boolean {
+  const conversationId = storage().getStore()?.conversationId;
+  if (!conversationId) return false;
+  const rows = db().prepare("SELECT content FROM messages WHERE conversation_id = ? AND role = 'user'").all(conversationId) as { content: string }[];
+  return rows.some(row => GOOGLE_WORDS.test(plain(row.content)));
+}
+
+/**
+ * The head's Google text. With an account available to this bot: how to use it. Otherwise the setup steps, but only
+ * when an account is configured on this device or the conversation asks about Google; a chat that never mentions it
+ * and a device without an account get nothing.
+ */
 export function googleAccountInstructions() {
   const accounts = googleAccountsForBot();
   const setup = "Google Workspace uses built-in account tools, separate from generic MCP servers. Missing MCP servers do not indicate whether Google is connected. If a needed Google service is unavailable, direct the user to Settings > Accounts and MCP > Google Workspace > Bot access: select the service for this bot and click Save access. Reconnect only if consent or sign-in needs renewal. Existing scheduled tasks must be saved again after access is granted. Never suggest reading credentials or using another bot to bypass missing access.";
   if (!accounts.length) {
     const configured = getGoogleWorkspaceSummary().accounts.length > 0;
+    if (!configured && !googleRequested()) return "";
     return `\n\n${setup}\n${configured ? "A Google account is configured on this device, but no Google service is available to this bot in this run. Account service checkboxes alone do not grant bot access; parent-bot or scheduled-task restrictions can also limit a run." : "No Google account is configured on this device. The user must connect an account in Google Workspace settings and explicitly select bot access before these tools can be used."}`;
   }
   return `\n\n${setup}\nConnected Google accounts available to this bot: ${JSON.stringify(accounts)}.

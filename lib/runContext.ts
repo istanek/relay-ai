@@ -1,4 +1,5 @@
 import type { MessageRow } from "./db";
+import { contractForModel } from "./harness/contract";
 import type { PlanStep, TaskContract } from "./types";
 import { argumentCharGuide } from "./outputBudget";
 
@@ -47,9 +48,8 @@ export function runContextBlock(parts: RunBlockParts): string {
   // Legacy callers without a canonical version still receive the whole contract.
   const retrievable = Boolean(parts.runId && parts.contractVersion && parts.contractVersion > 0);
   const contract = parts.contract && retrievable ? (() => {
-    const { checks, coverage, ...requirements } = parts.contract!;
-    return { ...requirements, verification: { checks: checks.length, coverageEntries: coverage?.length ?? 0,
-      contractVersion: parts.contractVersion, recall: `contract:${parts.runId}` } };
+    // Requirement and check ids are what revise_checks refers to; superseded checks stay in the recall.
+    return { contract: contractForModel(parts.contract!), contractVersion: parts.contractVersion, recall: `contract:${parts.runId}` };
   })() : parts.contract;
   return [
     runClock(parts.runStart),

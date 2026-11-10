@@ -9,6 +9,7 @@ import { beginRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
 import { codingChildren, pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from '../lib/codingOrchestrationState.ts';
 import { recordTaskContract } from '../lib/taskCoordinator.ts';
+import { defineContract } from '../lib/harness/contract.ts';
 import { releaseWorkspaceWriter } from '../lib/toolOperations.ts';
 import { listFileChanges } from '../lib/fileChanges.ts';
 import { splitHandle } from '../lib/observations.ts';
@@ -64,9 +65,10 @@ test('a productive partial coding handback reaches the parent after its stale co
   cleanup.push(() => { if (getRun(entry.run.id)?.status === 'running') finishRun(entry.run.id, 'stopped'); releaseWorkspaceWriter(entry.run.id); entry.dispose(); });
   addMessage(chat.id, 'user', 'Fix numeric sorting and complete the remaining requirement, without changing the original test.', { runId: entry.run.id });
   pinCodingConfig(entry.run.id, prepareCodingConfig());
-  const contract = { objective: 'Fix numeric sorting and the remaining requirement', scope: ['sort.cjs', 'remaining.txt'], constraints: [], decisions: [], risks: [],
-    acceptance: ['Sort numbers numerically', 'Complete the remaining requirement'], checks: [{ kind: 'file_exists', target: 'sort.cjs', description: 'Original numeric sort artifact' }, { kind: 'file_contains', target: 'remaining.txt', expected: 'READY', description: 'Original remaining requirement' }],
-    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'behavior', checkIndexes: [0], projectChecks: ['Existing project test: .'] }, { acceptanceIndex: 1, kind: 'behavior', checkIndexes: [1], projectChecks: ['Existing project test: .'] }], runId: entry.run.id };
+  const contract = defineContract({ objective: 'Fix numeric sorting and the remaining requirement', requirements: [
+    { requirement: 'Sort numbers numerically', kind: 'behavior', checks: [{ kind: 'file_exists', target: 'sort.cjs', description: 'Original numeric sort artifact' }], projectChecks: ['Existing project test: .'] },
+    { requirement: 'Complete the remaining requirement', kind: 'behavior', checks: [{ kind: 'file_contains', target: 'remaining.txt', expected: 'READY', description: 'Original remaining requirement' }], projectChecks: ['Existing project test: .'] },
+  ] }, null, { runId: entry.run.id, policy: { allowCommands: false }, frozen: false }).contract;
   recordTaskContract(entry.run.id, contract);
   const result = await executeRun(entry);
   const children = codingChildren(entry.run.id), child = children[0];
@@ -86,7 +88,8 @@ test('a productive partial coding handback reaches the parent after its stale co
   assert.equal(toolValue(handback).error, undefined);
   assert.equal(db().prepare("SELECT COUNT(*) AS n FROM run_context_events WHERE run_id=? AND delivery_id=? AND kind='result'").get(entry.run.id, handback.id).n, 1, 'The partial result is durably delivered exactly once');
   assert.equal(result.run.status, 'needs_review');
-  assert.deepEqual(getAgentState(chat.id).contract.acceptance, contract.acceptance);
+  assert.deepEqual(getAgentState(chat.id).contract.requirements, contract.requirements);
+  assert.deepEqual(getAgentState(chat.id).contract.checks, contract.checks, 'The handback neither drops nor replaces the original checks');
   assert.equal(getAgentState(chat.id).verification?.passed, false, 'Returning control must never accept unfinished checks');
 });
 

@@ -6,10 +6,11 @@ import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, STEER_MESSAGE, 
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, getAgentState, getObservation, listMessages, listRuns } from "../lib/db.ts";
 import { archiveIfLarge, withHandle } from "../lib/observations.ts";
-import { estimateTokens, prepareMessages, requiredInputReserve } from "../lib/context.ts";
-import { COMPACT_HIGH, COMPACT_LOW, compactionBudget } from "../lib/contextPolicy.ts";
+import { estimateTokens, prepareMessages, requestWindow, requiredInputReserve } from "../lib/context.ts";
+import { tokenCounter } from "../lib/contextPolicy.ts";
+import { COMPACTION } from "../lib/harness/context.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
-import { availableTools, executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools.ts";
 import { activeRun } from "../lib/runs.ts";
 import { queueMessage } from "../lib/steering.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
@@ -17,8 +18,8 @@ import { sseData } from "../lib/sse.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 
 /**
- * Compaction with hysteresis (speed plan step 5, lib/contextPolicy.ts): the history is rendered from stored state and
- * rewritten only by a compaction step when a request passes 90% of the budget; the step packs, then omits, down to 60%,
+ * Compaction with hysteresis (speed plan step 5, lib/harness/context.ts): the history is rendered from stored state and
+ * rewritten only by a compaction step when a request passes 85% of the budget; the step packs, then omits, down to 55%,
  * and the requests after it only append. The scripted two-run coding conversation of the replay kit goes through the
  * real chat route; a reducer model is configured, so any auxiliary summary shows up as a request to it.
  */
@@ -36,6 +37,9 @@ const logLines = (directory) => {
   return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
 };
 
+/** Identity lines that keep the 16k fixture as tight as an agent with a full SOUL/USER and memory: some steps have no
+ * room for a summary. The head grew lighter when the counter stopped charging JSON escaping, so the fixture adds it. */
+const PRESSURE_LINES = 45;
 async function scripted({ ctx, llama = true, pressureHead = false }) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const workspace = join(temp.path, "workspace"), logs = join(temp.path, "logs");
@@ -47,10 +51,12 @@ async function scripted({ ctx, llama = true, pressureHead = false }) {
     AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: logs, SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
   Object.assign(process.env, REDUCER); // after useProvider, which clears the reducer
   if (pressureHead) {
-    // Preserve the deliberately tight 16k regime after shortening catalog descriptions. Other window fixtures
-    // remain unpadded; this one must include steps with too little room to ask for a memory summary.
+    // A deliberately tight regime: other window fixtures remain unpadded; this one must include steps with too
+    // little room to ask for a memory summary.
     const bot = getBot();
     saveBot({ ...bot, instructions: bot.instructions + "\nFixture mandatory context: retain the current task and verify its result.".repeat(24) });
+    mkdirSync(join(temp.path, "agent"), { recursive: true });
+    writeFileSync(join(temp.path, "agent", "SOUL.md"), "# Spark\n\n" + "Fixture identity: answer briefly, cite the files you read and check results before reporting.\n".repeat(PRESSURE_LINES));
   }
   conversationId = createConversation("Compaction").id;
   for (const content of [FIRST_REQUEST, FOLLOWUP_REQUEST]) {
@@ -97,14 +103,16 @@ test("at 256k the 20 KB read_file stays whole for both runs: no compaction step,
   assertAppendOnly(run.captured, new Set());
 });
 
-test("at 32k one compaction step packs the read_file with its one summary; the view stays the same bytes and obs_recall pages recover it", async () => {
-  const run = await scripted({ ctx: 32768 });
+test("at 24k one compaction step packs the read_file with its one summary; the view stays the same bytes and obs_recall pages recover it", async () => {
+  // At 32k the two scripted runs now fit without a step: the counter no longer charges JSON escaping and the
+  // coordinator reserves 4k for its answer, not 8k. 24k is a window where they need exactly one.
+  const run = await scripted({ ctx: 24576 });
   assert.deepEqual(run.statuses, ["completed", "completed"], JSON.stringify(run.errors));
   for (const entry of run.captured) assert.ok(statedLimit(entry.body.messages) <= entry.body.max_tokens, `${entry.run}.${entry.round}: the stated limit fits max_tokens`);
   assert.equal(run.steps.length, 1, "one step for both runs");
   const [step] = run.steps;
-  assert.ok(step.beforeTokens > COMPACT_HIGH * step.budget, "the step starts above 90% of the budget");
-  assert.ok(step.afterTokens <= COMPACT_LOW * step.budget, "and ends at or below 60%");
+  assert.ok(step.beforeTokens > COMPACTION.trigger * step.budget, "the step starts above 85% of the budget");
+  assert.ok(step.afterTokens <= COMPACTION.target * step.budget, "and ends at or below 55%");
   // The log line carries numbers and ids only.
   for (const [key, value] of Object.entries(step)) {
     if (["ts", "level", "event"].includes(key)) continue;
@@ -129,10 +137,12 @@ test("at 32k one compaction step packs the read_file with its one summary; the v
   assert.equal(recovered, message.content); assert.equal(getObservation(handle).packed_at, step.request);
 });
 
-for (const llama of [true, false]) test(`16k ${llama ? "llama.cpp" : "cloud"}: the scripted runs complete; steps never change the head, keep the latest request and pair every call with its result`, async () => {
-  const run = await scripted({ ctx: 16384, llama, pressureHead: true });
+for (const llama of [true, false]) test(`14k ${llama ? "llama.cpp" : "cloud"}: the scripted runs complete; steps never change the head, keep the latest request and pair every call with its result`, async () => {
+  // 14k with a padded identity is now as tight as 16k was before the counter stopped charging JSON escaping: some
+  // steps have no room left for a summary.
+  const run = await scripted({ ctx: 14336, llama, pressureHead: true });
   assert.deepEqual(run.statuses, ["completed", "completed"], JSON.stringify(run.errors));
-  assert.ok(run.steps.length >= 2, "a 16k window compacts");
+  assert.ok(run.steps.length >= 2, "a 14k window compacts");
   for (const step of run.steps) for (const [key, value] of Object.entries(step)) {
     if (!["ts", "level", "event", "runId"].includes(key)) assert.equal(typeof value, "number", `context.compacted ${key} is a number`);
   }
@@ -150,14 +160,14 @@ for (const llama of [true, false]) test(`16k ${llama ? "llama.cpp" : "cloud"}: t
     });
   }
   assert.ok(withTools.every(entry => entry.body.messages[0].content === withTools[0].body.messages[0].content), "the head never changes");
-  // The head (4.2k tokens), tools and indispensable units take most of the 5.5k budget. Check the hysteresis trigger,
+  // The padded head, tools and indispensable units take most of the 7k budget. Check the hysteresis trigger,
   // not a fixed step count: the absolute temporary-workspace path is in the prompt, and a longer release checkout
   // legitimately pushes an additional request over budget. The controlled test below checks the room left to append.
   for (const [index, step] of run.steps.entries()) {
     assert.ok(step.afterTokens <= step.beforeTokens, `request ${step.request}: a step never leaves a larger prompt (${step.beforeTokens} -> ${step.afterTokens})`);
     const previous = run.steps[index - 1];
-    const tight = previous && previous.limit === step.limit && previous.budget === step.budget && previous.afterTokens > COMPACT_LOW * step.budget;
-    const trigger = (tight ? 1 : COMPACT_HIGH) * step.budget;
+    const tight = previous && previous.limit === step.limit && previous.budget === step.budget && previous.afterTokens > COMPACTION.target * step.budget;
+    const trigger = (tight ? 1 : COMPACTION.trigger) * step.budget;
     assert.ok(step.beforeTokens > trigger, `request ${step.request}: ${step.beforeTokens} tokens must cross the ${trigger}-token trigger before another step`);
   }
   assert.ok(run.steps.some(step => step.omittedMessages > 0 && step.memoryChars === 0 && step.reduced === 0), "fixture exercises omission with no room for a summary");
@@ -177,7 +187,6 @@ async function prepareAsRun(conversationId, index, cfg, root) {
   const maxTokens = Math.max(128, Math.min(cfg.outputReserve, cfg.contextTokens - reserve));
   return { maxTokens, prepared: await prepareMessages(conversationId, index, { ...cfg, maxTokens }, root) };
 }
-const toolTokens = () => Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3);
 /** A 16k window as the agent runs it: a 4,096-token output ceiling, and a head padded to the agent's 4.2k tokens. */
 const tightConfig = (padding) => ({ endpoint: resolveEndpoint("test"), model: "fixture", contextTokens: 16384, outputReserve: 4096, temperature: 0, enableThinking: false,
   skipAuxiliaryReduction: true, agentIdentity: "Identity fixture: answer briefly, cite the files you read and check results before reporting.\n".repeat(padding) });
@@ -186,25 +195,25 @@ test("at 16k a step that cannot reach its target leaves half of the room below t
   const root = setup();
   const conversation = createConversation("Tight window");
   addMessage(conversation.id, "user", "Inspect the logs one by one and report anything unusual.");
-  const budget = compactionBudget(16384, toolTokens(), 4096);
+  const budget = requestWindow(tightConfig(0)).budget.input;
   // Keep a fixed append allowance as the catalog grows. LOW+850 made that
   // allowance shrink with the catalog and tested schema wording rather than
   // hysteresis. The 16k window, output reserve and cadence assertions stay fixed.
   const headTarget = budget - 1536;
   const plain = estimateTokens((await prepareAsRun(conversation.id, 0, tightConfig(0), root)).prepared.messages);
-  const line = Buffer.byteLength(JSON.stringify(tightConfig(1).agentIdentity)) - 2;
-  const cfg = tightConfig(Math.ceil((headTarget - plain) * 3 / line));
+  const line = Buffer.byteLength(tightConfig(1).agentIdentity);
+  const cfg = tightConfig(Math.ceil(tokenCounter().bytes(headTarget - plain) / line));
   let { prepared: first } = await prepareAsRun(conversation.id, 0, cfg, root);
   // Whole padding lines can overshoot the intended LOW+850 head enough to
   // consume an append round. Trim only that fixture overshoot, measuring the
   // same production request; leave the runtime budget and cadence checks fixed.
   const excess = estimateTokens(first.messages) - headTarget;
   if (excess > 0) {
-    cfg.agentIdentity = cfg.agentIdentity.slice(0, -excess * 3);
+    cfg.agentIdentity = cfg.agentIdentity.slice(0, -tokenCounter().bytes(excess));
     ({ prepared: first } = await prepareAsRun(conversation.id, 0, cfg, root));
   }
-  // Like the agent's 4.3k: above the step's target, so no step reaches it, and below 90%.
-  assert.ok(estimateTokens(first.messages) > COMPACT_LOW * budget && estimateTokens(first.messages) < COMPACT_HIGH * budget, `the head and request alone are ${estimateTokens(first.messages)} of ${budget}`);
+  // Like the agent's head: above the step's target, so no step reaches it, and below the trigger.
+  assert.ok(estimateTokens(first.messages) > COMPACTION.target * budget && estimateTokens(first.messages) < COMPACTION.trigger * budget, `the head and request alone are ${estimateTokens(first.messages)} of ${budget}`);
   const steps = [];
   let previous;
   for (let index = 1; index <= 30; index++) {
@@ -217,7 +226,7 @@ test("at 16k a step that cannot reach its target leaves half of the room below t
     if (prepared.shape.compacted) {
       steps.push(index);
       assert.ok(record.afterTokens <= record.beforeTokens, `request ${index}: ${record.beforeTokens} -> ${record.afterTokens}`);
-      assert.ok(input <= Math.max(COMPACT_LOW * budget, (budget + estimateTokens(prepared.messages.filter(message => !isCompactedMemory(message)))) / 2 + 102),
+      assert.ok(input <= Math.max(COMPACTION.target * budget, (budget + estimateTokens(prepared.messages.filter(message => !isCompactedMemory(message)))) / 2 + 102),
         `request ${index}: the step ends at ${input}, leaving the rounds after it room below ${budget}`);
     } else {
       assert.ok(input <= budget, `request ${index}: ${input} tokens are over the budget without a step`);
@@ -236,13 +245,13 @@ test("a step that would not shrink the prompt is not taken while the request fit
   addMessage(conversation.id, "user", "Check the log.");
   addMessage(conversation.id, "assistant", "Looking."); // the only unit a step could omit: smaller than the envelope it would add
   smallRound(conversation.id, 1, 300);
-  const budget = compactionBudget(16384, toolTokens(), 4096);
-  // Pad the head until the prompt is just past 90% of the budget, below the budget itself.
+  const budget = requestWindow(tightConfig(0)).budget.input;
+  // Pad the head until the prompt is just past the trigger, below the budget itself.
   const plain = estimateTokens((await prepareAsRun(conversation.id, 1, tightConfig(0), root)).prepared.messages);
-  const line = Buffer.byteLength(JSON.stringify(tightConfig(1).agentIdentity)) - 2;
-  const cfg = tightConfig(Math.ceil((Math.floor(COMPACT_HIGH * budget) + 40 - plain) * 3 / line));
+  const line = Buffer.byteLength(tightConfig(1).agentIdentity);
+  const cfg = tightConfig(Math.ceil(tokenCounter().bytes(Math.floor(COMPACTION.trigger * budget) + 40 - plain) / line));
   const { prepared } = await prepareAsRun(conversation.id, 2, cfg, root), input = estimateTokens(prepared.messages);
-  assert.ok(input > COMPACT_HIGH * budget && input <= budget, `${input} of ${budget}`);
+  assert.ok(input > COMPACTION.trigger * budget && input <= budget, `${input} of ${budget}`);
   assert.equal(prepared.shape.compacted, false); assert.equal(prepared.shape.omittedUnits, 0);
   assert.ok(prepared.messages.some(message => message.content === "Looking."));
   assert.equal(getAgentState(conversation.id).compaction, null, "nothing was rewritten");
@@ -269,12 +278,12 @@ function round(conversationId, index) {
 
 // Small path differences change rounding at the selection boundary. Optional memory must
 // still fit below LOW whenever the retained history and empty memory envelope fit there.
-for (const pathPadding of [0, 1, 8, 32]) test(`past 90% of the budget one step packs and omits down to 60%; the requests after it only append until 90% is passed again (path padding ${pathPadding})`, async () => {
+for (const pathPadding of [0, 1, 8, 32]) test(`past 85% of the budget one step packs and omits down to 55%; the requests after it only append until 85% is passed again (path padding ${pathPadding})`, async () => {
   const root = setup(pathPadding);
   const conversation = createConversation("Hysteresis");
   addMessage(conversation.id, "user", "Inspect the logs one by one and report anything unusual.");
   const cfg = { endpoint: resolveEndpoint("test"), model: "fixture", contextTokens: 32768, maxTokens: 4096, outputReserve: 16384, temperature: 0, enableThinking: false, skipAuxiliaryReduction: true };
-  const budget = compactionBudget(32768, Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3), 16384);
+  const budget = requestWindow(cfg).budget.input;
   let previous, steps = [];
   for (let index = 1; index <= 40; index++) {
     round(conversation.id, index);
@@ -284,11 +293,11 @@ for (const pathPadding of [0, 1, 8, 32]) test(`past 90% of the budget one step p
     assert.equal(prepared.messages.at(-2).content.startsWith("[observation"), false, "the last tool group is whole");
     if (prepared.shape.compacted) {
       steps.push(index);
-      assert.ok(input <= COMPACT_LOW * budget, `request ${index}: the step ends at ${input} tokens, over 60% of ${budget}`);
+      assert.ok(input <= COMPACTION.target * budget, `request ${index}: the step ends at ${input} tokens, over 55% of ${budget}`);
       const record = getAgentState(conversation.id).compaction;
-      assert.equal(record.atRequest, index); assert.ok(record.beforeTokens > COMPACT_HIGH * budget); assert.equal(record.afterTokens, input);
+      assert.equal(record.atRequest, index); assert.ok(record.beforeTokens > COMPACTION.trigger * budget); assert.equal(record.afterTokens, input);
     } else {
-      assert.ok(input <= COMPACT_HIGH * budget, `request ${index}: ${input} tokens are over 90% without a step`);
+      assert.ok(input <= COMPACTION.trigger * budget, `request ${index}: ${input} tokens are over 85% without a step`);
       if (previous) assert.deepEqual(prepared.messages.slice(0, previous.length - 1), previous.slice(0, -1), `request ${index} extends request ${index - 1}`);
     }
     previous = prepared.messages;
@@ -341,10 +350,10 @@ test("a handoff to a smaller window takes one compaction step at the recipient's
   assert.equal(before.shape.compacted, false); assert.equal(before.shape.packed, 0);
   // adoptHandoffCapacity (lib/runBudget.ts) gives the recipient its own window and ceiling; the run continues.
   const small = { ...wide, contextTokens: 32768, maxTokens: 8192, outputReserve: 16384 };
-  const budget = compactionBudget(32768, Math.ceil(Buffer.byteLength(JSON.stringify(availableTools())) / 3), 16384);
+  const budget = requestWindow(small).budget.input;
   const after = await prepareMessages(conversation.id, 2, small, root);
   assert.equal(after.shape.compacted, true);
-  assert.ok(estimateTokens(after.messages) <= COMPACT_LOW * budget);
+  assert.ok(estimateTokens(after.messages) <= COMPACTION.target * budget);
   assert.equal(after.messages.at(-2).tool_call_id, "c10", "the last tool group stays");
   assert.equal(after.messages[0].content, before.messages[0].content, "the head stays");
   const next = await prepareMessages(conversation.id, 3, small, root);

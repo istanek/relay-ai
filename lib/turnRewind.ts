@@ -21,7 +21,7 @@ const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "history_recall", "session_search", "computer_info", "computer_files", "view_shared_screen", "read_chrome_tab",
   "google_list_accounts", "gmail_search", "gmail_read_messages", "gmail_read_thread", "drive_search", "drive_read_document",
   "calendar_list_calendars", "calendar_list_events", "mcp_list_servers", "mcp_list_tools", "read_skill",
-  "update_plan", "set_task_contract", "review_answer", "recover_output", "recover_stream",
+  "update_plan", "set_task_contract", "revise_checks", "review_answer", "recover_output", "recover_stream",
 ]);
 
 export class RewindRefused extends Error {

@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { getAgentState, listMessages, saveVerification } from "./db";
@@ -15,12 +15,12 @@ import { NO_ACCEPTANCE_CHECKS, notStarted } from "./failures";
 import { htmlVersionEvidence, htmlVerificationTarget, HTML_VERSION_COMMAND_BLOCKER } from "./htmlVersionVerification";
 import { codingTask } from "./codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
-import { assertCodingChecks } from "./codingCapabilities";
 import { artifactScopeAcknowledged, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
-import { browserAssertion, htmlVerifier, validateBrowserChecks, type HtmlRuntimeResult } from "./browserAcceptance";
+import { browserAssertion, htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
 import { assertReviewRecoveryVerification } from "./reviewRecoveryScope";
-import { requiresContractCoverage } from "./contractCoverage";
+import { activeChecks, type ContractCheck } from "./harness/contract";
+import { pathDigest } from "./pathDigest";
 import { sourceReadEvidence } from "./sourceReadEvidence";
 import { verificationScope } from "./verificationScope";
 
@@ -28,7 +28,9 @@ import { verificationScope } from "./verificationScope";
 export function prepareVerificationPlan(conversationId: string, root: string, runId?: string) {
   const contract = structuredClone(getAgentState(conversationId).contract);
   const coordinator = codingTask(runId);
-  if (coordinator) assertCodingChecks(contract?.checks ?? []);
+  // A coding coordinator never runs commands of its own; its behavior evidence is the project checks pinned at handoff.
+  if (coordinator && contract && activeChecks(contract).some(check => check.kind === "command"))
+    throw notStarted(new Error("A coding coordinator's contract cannot contain command checks. Replace them with revise_checks (file, browser or project checks)."));
   const versions = htmlVersionEvidence(conversationId, root, runId);
   const paths = uniqueArtifactPaths(artifactPaths(conversationId, runId).map(path => htmlVerificationTarget(path, root, versions)), root);
   // Existence/content checks can protect input/reference files. Keep them in
@@ -39,7 +41,7 @@ export function prepareVerificationPlan(conversationId: string, root: string, ru
   const outputs = artifactPaths(conversationId, runId, false);
   const independentPaths = outputs.length ? uniqueArtifactPaths(outputs.map(path => htmlVerificationTarget(path, root, versions)), root) : paths;
   return { contract, paths, independentPaths, versions, contractHash: contractDigest(conversationId), projectChecks: coordinator ? coordinatorProjectChecks(runId!) : planProjectChecks(paths, root,
-    (contract?.checks ?? []).filter(check => check.kind === "command").map(check => check.target)) };
+    (contract ? activeChecks(contract) : []).filter(check => check.kind === "command").map(check => check.target)) };
 }
 export type VerificationPlan = ReturnType<typeof prepareVerificationPlan>;
 
@@ -59,8 +61,8 @@ export function verificationForModel(verification: Verification) {
       projectInputs: versions(verification.projectChecks?.configFiles ?? []) })).digest("hex") : undefined;
   return {
     passed: verification.passed,
-    ...(!verification.passed && !verification.cancelled && verification.results.some(r => !r.passed && r.check.kind === "browser" && r.check.assertion) ? {
-      selfTestCorrection: 'Fix implementation defects. If the browser self-test is wrong, owner must verify_task then set_task_contract operation="correct_check", correctionReason, finalReviews:[], and ONE exact saved requirement with ONE corrected check (same description). Only an exact text/value selector and expectation, one setup selector with actions/inputs unchanged, or appended missing setup may change. Independent final reviewer for this file is required. Workers return this finding to owner; do not repeat unchanged checks or alter correct code to satisfy a bad test.',
+    ...(!verification.passed && !verification.cancelled && verification.results.some(result => !result.passed && result.checkId) ? {
+      ifACheckIsWrong: "Fix the implementation when the check is right. When the check itself is wrong (selector, expectation), the task owner replaces it with revise_checks and a reason; the old check stays visible. Never weaken correct code to satisfy a wrong check.",
     } : {}),
     ...(evidenceVersion ? { evidenceVersion } : {}),
     ...(verification.cancelled ? { cancelled: true } : {}),
@@ -89,15 +91,13 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
   try {
     signal?.throwIfAborted();
     assertReviewRecoveryVerification(plan);
-    validateBrowserChecks(contract?.checks ?? []);
-    if (!contract?.checks.length && !requiresContractCoverage(contract, false)
-      && !hasVerifiableArtifacts(conversationId, runId) && !artifactScopeAcknowledged(runId)) throw new Error(NO_ACCEPTANCE_CHECKS);
+    if (!contract && !hasVerifiableArtifacts(conversationId, runId) && !artifactScopeAcknowledged(runId)) throw new Error(NO_ACCEPTANCE_CHECKS);
     assertProjectCheckInputs(plan.projectChecks, root);
     if (plan.contractHash !== contractDigest(conversationId)) throw new Error("Acceptance criteria changed after verification was prepared. Prepare a new verification.");
     if (JSON.stringify(plan.versions) !== JSON.stringify(htmlVersionEvidence(conversationId, root, runId))) throw new Error("The HTML version changed after verification was prepared. Prepare a new verification.");
     // The fixed syntax parser never invokes the candidate commands. No task
     // check has started yet, so refusal here cannot leave a workspace writer.
-    commandIssues = await acceptanceCommandSyntax(contract?.checks ?? [], signal, root);
+    commandIssues = await acceptanceCommandSyntax(contract ? activeChecks(contract) : [], signal, root);
   } catch (error) { throw notStarted(error); }
   const results: CheckResult[] = [];
   if (unresolvedArtifactScope(runId)) results.push({ check: { kind: "file_exists", target: ".", description: "Declared output scope" }, passed: false,
@@ -124,15 +124,17 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
   let initialArtifacts: string;
   try { initialArtifacts = JSON.stringify(artifactManifest(paths, root)); }
   catch { initialArtifacts = "missing-or-unreadable"; }
-  for (const [index, check] of (contract?.checks ?? []).entries()) {
+  const checks = contract ? activeChecks(contract) : [];
+  const browserBatches = browserCheckBatches(checks, check => uniqueArtifactPaths([htmlVerificationTarget(check.target, root, plan.versions)], root)[0]);
+  for (const [index, check] of checks.entries()) {
     if (signal?.aborted) return stopped();
-    const id = `acceptance-${index}`;
+    const stage = `acceptance-${check.id}`;
     if (unsettledCommand) {
-      const result = notRun(check); results.push(result);
-      emit?.({ type: "stage", id, label: check.description, detail: result.detail, icon: "chart", state: "error" });
+      const result = { ...notRun(check), checkId: check.id }; results.push(result);
+      emit?.({ type: "stage", id: stage, label: check.description, detail: result.detail, icon: "chart", state: "error" });
       continue;
     }
-    emit?.({ type: "stage", id, label: check.description, icon: "chart", state: "active" });
+    emit?.({ type: "stage", id: stage, label: check.description, icon: "chart", state: "active" });
     if (signal?.aborted) return stopped();
     let passed = false, detail = "";
     let evidence: unknown;
@@ -147,59 +149,60 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
           detail = HTML_VERSION_COMMAND_BLOCKER;
         } else if (issue) {
           evidence = { invalidAcceptanceCommand: issue };
-          detail = `Saved command was not run: ${issue.message}`;
+          detail = `Saved command was not run: ${issue.message}. Replace the check with revise_checks.`;
         } else {
           const outcome = await runWorkspaceCommand(check.target, 120000, root, signal);
-          passed = outcome.exitCode === 0 && !outcome.timedOut && !outcome.cancelled && !outcome.terminationError;
+          const wantedExit = check.exitCode ?? 0;
+          passed = outcome.exitCode === wantedExit && !outcome.timedOut && !outcome.cancelled && !outcome.terminationError;
           if (check.expected) passed &&= outcome.stdout.includes(check.expected);
           evidence = { ...outcome, stdout: excerpt(outcome.stdout, 6000), stderr: excerpt(outcome.stderr, 6000) };
-          detail = outcome.terminationError || `Exit ${outcome.exitCode}${outcome.timedOut ? "; timed out" : ""}${outcome.cancelled ? "; stopped" : ""}`;
-          // A scalar measurement is not a passing assertion just because its
-          // process exited successfully. If the check itself states an exact
-          // count and prints one integer, a mismatch is direct negative
-          // evidence even when the model omitted the expected field. This does
-          // not infer a pass from prose or replace real executable checks.
-          const count = /\b(?:count|rows?|lines?|unique)\b[^\r\n]{0,100}?(?:=|equals?)\s*([0-9][0-9,]*)\b/i.exec(check.description);
-          const measured = /^\s*([0-9]+)\s*$/.exec(outcome.stdout);
-          const canonicalCount = (value: string) => value.replaceAll(",", "").replace(/^0+(?=\d)/, "");
-          if (passed && count && measured && !outcome.outputTruncated && canonicalCount(count[1]) !== canonicalCount(measured[1])) {
-            passed = false; detail += `; measured ${measured[1]}, but the check states ${count[1]}`;
-          }
+          detail = outcome.terminationError || `Exit ${outcome.exitCode}${wantedExit ? ` (expected ${wantedExit})` : ""}${outcome.timedOut ? "; timed out" : ""}${outcome.cancelled ? "; stopped" : ""}`
+            + (check.expected && !outcome.stdout.includes(check.expected) ? "; expected output not found" : "")
+            + (passed ? "" : missingScriptNote(check.target, root));
           unsettledCommand = Boolean(outcome.terminationError);
         }
-      } else if (check.kind === "file_exists") {
+      } else if (check.kind === "file_exists" || check.kind === "file_absent") {
         const actualTarget = htmlVerificationTarget(check.target, root, plan.versions);
         const target = resolveInside(actualTarget, root);
-        const info = statSync(target);
-        passed = info.isFile(); evidence = { path: actualTarget, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), bytes: info.size }; detail = passed ? "File exists" : "Target is not a file";
-      } else if (check.kind === "file_contains") {
-        if (!check.expected) throw new Error("file_contains needs a non-empty expected string.");
+        const exists = existsSync(target) && statSync(target).isFile();
+        passed = check.kind === "file_exists" ? exists : !existsSync(target);
+        evidence = { path: actualTarget, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), exists };
+        detail = check.kind === "file_exists" ? (exists ? "File exists" : "File is missing") : (passed ? "Path does not exist, as required" : "Path exists but must not");
+      } else if (check.kind === "file_contains" || check.kind === "file_not_contains") {
+        if (!check.expected) throw new Error(`${check.kind} needs a non-empty expected string.`);
         const actualTarget = htmlVerificationTarget(check.target, root, plan.versions);
         const file = readWorkspaceFile(actualTarget, root);
-        passed = file.content.includes(check.expected);
-        evidence = { path: file.path, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), sha256: file.sha256, expected: check.expected }; detail = passed ? "Expected text found" : "Expected text is missing";
+        const found = file.content.includes(check.expected);
+        passed = check.kind === "file_contains" ? found : !found;
+        evidence = { path: file.path, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), sha256: file.sha256, expected: check.expected };
+        detail = check.kind === "file_contains" ? (found ? "Expected text found" : "Expected text is missing") : (found ? "Forbidden text is present" : "Text is absent, as required");
+      } else if (check.kind === "file_unchanged") {
+        const current = pathDigest(check.target, root);
+        passed = Boolean(check.baseline) && current === check.baseline;
+        evidence = { path: check.target, baseline: check.baseline ?? null, current };
+        detail = !check.baseline ? "No baseline was recorded for this check"
+          : passed ? "Unchanged since the check was added" : current === "absent" ? "The path was removed" : "The content changed since the check was added";
       } else if (check.kind === "browser") {
-        const actualTarget = uniqueArtifactPaths([htmlVerificationTarget(check.target, root, plan.versions)], root)[0];
+        const batch = browserBatches.get(check.id)!;
         const verifier = htmlVerifier();
         if (!verifier) throw new Error("Browser acceptance checks require the desktop browser verifier; syntax checks cannot prove this behavior.");
-        const scenario = JSON.stringify(check.steps ?? []);
-        const cacheKey = check.steps?.length ? `${actualTarget}\n${scenario}` : actualTarget;
-        const related = (contract?.checks ?? []).filter(candidate => candidate.kind === "browser" && JSON.stringify(candidate.steps ?? []) === scenario
-          && uniqueArtifactPaths([htmlVerificationTarget(candidate.target, root, plan.versions)], root)[0] === actualTarget);
-        let runtime = browserResults.get(cacheKey);
+        let runtime = browserResults.get(batch.key);
         if (!runtime) {
-          runtime = await verifier({ file: resolveInside(actualTarget, root), root, assertions: related.map(browserAssertion), ...(check.steps?.length ? { steps: check.steps } : {}) }, signal);
-          browserResults.set(cacheKey, runtime);
+          runtime = await verifier({ file: resolveInside(batch.page, root), root, assertions: batch.checks.map(browserAssertion),
+            ...(check.steps?.length ? { steps: check.steps } : {}) }, signal);
+          browserResults.set(batch.key, runtime);
         }
-        const observed = runtime.assertions?.[related.indexOf(check)];
-        passed = !runtime.cancelled && runtime.pagePassed === true && observed?.passed === true && (!check.steps?.length || runtime.completedSteps === check.steps.length);
+        const observed = runtime.assertions?.[batch.checks.indexOf(check)];
+        const stepsDone = !check.steps?.length || runtime.completedSteps === check.steps.length;
+        // Each assertion is judged on its own. Console errors and failed loads are reported once, by the
+        // page's own artifact check or an explicit no_console_errors assertion, not appended to every result.
+        passed = !runtime.cancelled && stepsDone && observed?.passed === true;
         detail = observed?.detail ?? "The browser did not return evidence for this assertion.";
-        if (!passed && runtime.errors.length) detail += `; ${runtime.errors.join("; ").slice(0, 1000)}`;
-        if (!passed) detail += check.steps?.length ? `; Completed ${runtime.completedSteps ?? 0}/${check.steps.length} declared setup steps in an isolated page.` : "; Checked a fresh page with empty storage and no setup clicks. Earlier interactive browser actions are not reused.";
-        evidence = { path: actualTarget, ...(actualTarget !== check.target ? { declaredTarget: check.target } : {}), assertion: observed ?? null,
+        if (!stepsDone) detail += `; setup stopped after ${runtime.completedSteps ?? 0}/${check.steps!.length} steps: ${(runtime.errors ?? []).slice(0, 2).join("; ").slice(0, 600)}`;
+        evidence = { path: batch.page, ...(batch.page !== check.target ? { declaredTarget: check.target } : {}), assertion: observed ?? null,
           ...(runtime.cancelled ? { cancelled: true, terminationProof: runtime.terminationProof } : {}),
           execution: { mode: check.steps?.length ? "isolated_scenario" : "fresh_page", setupActions: runtime.completedSteps ?? 0, interactiveSessionReused: false },
-          runtimeErrors: runtime.errors, blockedRequests: runtime.blockedRequests ?? 0, externalRequests: runtime.externalRequests ?? [] };
+          pageErrors: runtime.pageErrors ?? [], blockedRequests: runtime.blockedRequests ?? 0, externalRequests: runtime.externalRequests ?? [] };
       } else {
         const pages = listMessages(conversationId).filter(row => row.role === "tool" && row.name === "fetch_page" && row.state === "done").map(row => {
           try { return JSON.parse(splitHandle(row.content).content); } catch { return null; }
@@ -212,8 +215,8 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
         detail = passed ? "Source was fetched and its text is archived" : issue?.message ?? "No successful page read for this URL or its supported document equivalent";
       }
     } catch (error) { signal?.throwIfAborted(); detail = error instanceof Error ? error.message : String(error); evidence = { error: detail }; }
-    results.push({ check, passed, detail, evidence });
-    emit?.({ type: "stage", id, label: check.description, detail, icon: "chart", state: passed ? "done" : "error" });
+    results.push({ checkId: check.id, check, passed, detail, evidence });
+    emit?.({ type: "stage", id: stage, label: check.description, detail, icon: "chart", state: passed ? "done" : "error" });
   }
   if (signal?.aborted) return stopped();
   // Generated syntax checks target the actual paths above. Arbitrary project
@@ -229,7 +232,7 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
     for (const item of projectPlan.checks) if (!project.results.some(result => result.check === item.check)) project.results.push(notRun(item.check));
     project.notes.push("Remaining checks were not run because local command termination is unconfirmed. No passing completion or artifact freshness is claimed.");
   }
-  if (!contract?.checks.length && !paths.length && artifactScopeAcknowledged(runId)) project.notes.push("No file deliverables were declared. No acceptance or artifact checks ran; this records output scope only, not verification of semantic requirements.");
+  if (!contract && !paths.length && artifactScopeAcknowledged(runId)) project.notes.push("No file deliverables were declared. No acceptance or artifact checks ran; this records output scope only, not verification of semantic requirements.");
   results.push(...project.results);
   if (signal?.aborted) return stopped();
   try { if (!unsettledCommand) assertProjectCheckInputs(plan.projectChecks, root); }
@@ -260,4 +263,39 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
   catch (error) { verification.passed = false; verification.checksPassed = false; verification.results.push({ check: { kind: "file_exists", target: ".", description: "Retain evidence" }, passed: false, detail: String(error), evidence: {} }); }
   saveVerification(conversationId, verification);
   return verification;
+}
+
+type BrowserBatch = { key: string; page: string; checks: ContractCheck[] };
+
+/**
+ * Browser checks that open the same page with the same setup steps share one page load. The verifier observes at
+ * most 8 assertions per load, so larger groups are split into several loads instead of failing as a whole.
+ */
+function browserCheckBatches(checks: ContractCheck[], pageOf: (check: ContractCheck) => string): Map<string, BrowserBatch> {
+  const groups = new Map<string, { page: string; checks: ContractCheck[] }>();
+  for (const check of checks.filter(item => item.kind === "browser")) {
+    const page = pageOf(check), scenario = JSON.stringify(check.steps ?? []);
+    const key = check.steps?.length ? `${page}\n${scenario}` : page;
+    const group = groups.get(key) ?? { page, checks: [] };
+    group.checks.push(check);
+    groups.set(key, group);
+  }
+  const batches = new Map<string, BrowserBatch>();
+  for (const [key, group] of groups) {
+    for (let start = 0; start < group.checks.length; start += 8) {
+      // The first batch keeps the plain key: the page's independent artifact check reuses that load.
+      const batch = { key: start ? `${key}#${start / 8}` : key, page: group.page, checks: group.checks.slice(start, start + 8) };
+      for (const check of batch.checks) batches.set(check.id, batch);
+    }
+  }
+  return batches;
+}
+
+/** A command check that runs a workspace script fails when the script was deleted; say so instead of only "exit 1". */
+function missingScriptNote(command: string, root: string): string {
+  const scripts = [...command.matchAll(/(?:^|[\s"'])([\w./\-]+\.(?:ps1|py|js|mjs|cjs|ts|sh|bat|cmd))(?=$|[\s"'])/gi)].map(match => match[1]);
+  const missing = scripts.filter(script => {
+    try { return !existsSync(resolveInside(script, root)); } catch { return false; }
+  });
+  return missing.length ? `; the script ${missing.join(", ")} it runs does not exist in the workspace (keep files that a check runs)` : "";
 }

@@ -6,6 +6,8 @@ import sharp from "sharp";
 import { addAttachment, addMessage, closeDb, createConversation, listMessages, listRuns } from "../lib/db.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { estimateTokens } from "../lib/context.ts";
+import { tokenCounter } from "../lib/contextPolicy.ts";
+import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
 import { runChat } from "../lib/llm.ts";
 import { beginRun } from "../lib/runs.ts";
@@ -33,7 +35,7 @@ function fixtureConversation() {
 }
 const systemText = body => body.messages.filter(message => message.role === "system").map(message => message.content).join("\n");
 const blockText = body => body.messages.filter(message => message.role === "user" && typeof message.content === "string" && message.content.startsWith("[Run context from the app")).map(message => message.content).join("\n");
-const inputTokens = body => estimateTokens(body.messages) + Math.ceil(Buffer.byteLength(JSON.stringify(body.tools ?? [])) / 3);
+const inputTokens = body => estimateTokens(body.messages) + tokenCounter().tools(body.tools ?? []);
 const request = body => new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify(body) });
 async function drain(response) { for await (const _ of sseData(response.body)) { /* Wait for the durable run. */ } }
 // Large enough to count the flat 4,096 tokens: an image now counts what its size costs (lib/context.ts imageTokens).
@@ -49,7 +51,7 @@ test("saved 16k output uses 16k in a 32k context and carries small-write guidanc
   assert.equal(result.status, "completed");
   const body = provider.requests[0];
   assert.equal(body.max_tokens, 16384, "The former context/8 cap silently reduced this to 4096");
-  assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 32768, "Tool schemas, actual prompt, output and safety margin fit together");
+  assert.ok(inputTokens(body) + body.max_tokens + MARGIN <= 32768, "Tool schemas, actual prompt, output and safety margin fit together");
   assert.match(systemText(body), /Response budget: 16,384 tokens/);
   assert.match(systemText(body), /serialized JSON arguments per mutation/);
   assert.match(systemText(body), /single HTML file/);
@@ -63,11 +65,11 @@ for (const imageCount of [1, 2, 4]) test(`${imageCount} image attachment(s) rese
     const images = body.messages.flatMap(message => Array.isArray(message.content) ? message.content.filter(part => part.type === "image_url") : []);
     assert.equal(images.length, imageCount, "All requested visual evidence reaches the model");
     const actualInput = inputTokens(body);
-    assert.ok(actualInput + body.max_tokens + 1024 <= 36864, "Actual input, output and safety margin fit");
+    assert.ok(actualInput + body.max_tokens + MARGIN <= 36864, "Actual input, output and safety margin fit");
     assert.ok(body.max_tokens <= 16384, "The effective output never exceeds the saved 16k ceiling");
     if (imageCount === 1) assert.equal(body.max_tokens, 16384, "One image leaves the full saved output");
     else if (imageCount === 4) assert.ok(body.max_tokens < 16384, "Four images require an output reduction");
-    else assert.equal(body.max_tokens === 16384, actualInput + 16384 + 1024 <= 36864,
+    else assert.equal(body.max_tokens === 16384, actualInput + 16384 + MARGIN <= 36864,
       "Two images keep the full saved output exactly when actual input leaves room for it");
     assert.ok(body.max_tokens >= 128);
     // The head states the run's ceiling, so it stays the same for every request; a smaller limit is told in the run
@@ -89,7 +91,7 @@ for (const imageCount of [1, 2, 4]) test(`${imageCount} image attachment(s) rese
 
 test("the latest visual tool group fits with old history compacted and output space reserved", async () => {
   const { root, provider } = await setup((body, response) => {
-    assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 32768);
+    assert.ok(inputTokens(body) + body.max_tokens + MARGIN <= 32768);
     const pixels = body.messages.filter(message => Array.isArray(message.content) && message.content.some(part => part.type === "image_url"));
     assert.equal(pixels.length, 1);
     assert.equal(pixels[0].content.filter(part => part.type === "image_url").length, 4);
@@ -202,7 +204,7 @@ test("a provider-reported smaller context recomputes the effective budget and ma
     assert.equal(body.max_tokens, 13312);
     assert.match(systemText(body), /Response budget: 13,312 tokens/);
     assert.doesNotMatch(systemText(body), /Response budget: 16,384 tokens/);
-    assert.ok(inputTokens(body) + body.max_tokens + 1024 <= 26624);
+    assert.ok(inputTokens(body) + body.max_tokens + MARGIN <= 26624);
     reply(response, { content: "Fits the server's actual context window." });
   });
   saveHarnessSettings({ ...harnessSettings(), maxOutputTokens: 16384, contextTokens: 32768 });

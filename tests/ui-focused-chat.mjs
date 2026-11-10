@@ -259,7 +259,7 @@ try {
   await openSettings();await settings.getByRole('button',{name:'Local models',exact:true}).click();
   await page.getByRole('tab',{name:/Installed/}).click();
   await page.getByText('Qwen3.6-35B-A3B-Q4_K_M',{exact:true}).waitFor();
-  check(!await page.locator('.sp-lm-runtime-details').getAttribute('open'),'Runtime details start collapsed');
+  check(await page.getByRole('combobox',{name:'Server context window',exact:true}).isVisible(),'The context window is on the card without opening anything');
   await capture('models-dark');
   assert.equal(await page.getByRole('checkbox',{name:'Load the last local model when Relay AI starts',exact:true}).isChecked(),false);
   check(await page.getByText('No model running',{exact:true}).isVisible(),'Idle status is prominent');

@@ -8,6 +8,7 @@ import { beginRun } from '../lib/runs.ts';
 import { codingTask } from '../lib/codingOrchestrationState.ts';
 import { codingRoute } from '../lib/codingRouteContext.ts';
 import { taskContext, recordTaskContract } from '../lib/taskCoordinator.ts';
+import { defineContract } from '../lib/harness/contract.ts';
 import { automaticTaskRoute } from '../lib/taskRouting.ts';
 import { isTaskContinuationRequest } from '../lib/taskContinuationRequest.ts';
 import { POST as chat } from '../app/api/chat/route.ts';
@@ -61,7 +62,8 @@ test('a typed standalone continuation keeps the prior task, objective and frozen
   const { tmp } = await setup(), conversation = createConversation('Existing task', 'spark');
   const entry = beginRun(conversation.id, tmp.path, 'test', 'spark-model');
   addMessage(conversation.id, 'user', 'Implement project opening and checklist persistence.', { runId: entry.run.id });
-  const contract = { goal: 'Working project checklist', scope: 'index.html', constraints: [], checks: [{ kind: 'file_exists', target: 'index.html', description: 'Project app exists' }] };
+  const contract = defineContract({ objective: 'Working project checklist', requirements: [{ requirement: 'Project app exists', kind: 'artifact',
+    checks: [{ kind: 'file_exists', target: 'index.html', description: 'Project app exists' }] }] }, null, { runId: entry.run.id, policy: { allowCommands: true }, frozen: false }).contract;
   recordTaskContract(entry.run.id, contract);
   const before = taskContext(entry.run.id);
   finishRun(entry.run.id, 'needs_review', 'One check remains'); entry.dispose();
@@ -70,7 +72,7 @@ test('a typed standalone continuation keeps the prior task, objective and frozen
   const after = taskContext(listRuns(conversation.id).at(-1).id);
   assert.equal(after.taskId, before.taskId); assert.equal(after.previousRunId, entry.run.id); assert.equal(after.attempt, 2);
   assert.equal(after.objective, before.objective); assert.equal(after.contractVersion, before.contractVersion);
-  assert.equal(getAgentState(conversation.id).contract.goal, contract.goal);
+  assert.deepEqual(getAgentState(conversation.id).contract, contract);
 });
 test('only standalone continuation instructions reuse the task', () => {
   for (const value of ['ok, muzes pokracovat', 'Pokračuj.', 'Please continue', 'Can you resume the task?', 'OK, pokračuj dál']) assert.equal(isTaskContinuationRequest(value), true, value);

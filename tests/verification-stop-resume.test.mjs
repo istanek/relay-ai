@@ -51,10 +51,9 @@ else { fs.writeFileSync('checker-started.txt','started'); setInterval(()=>fs.app
     const check = { kind: 'file_contains', target: artifact, expected: 'verified result', description: 'Output is present' };
     active = beginRun(chat.id, temp.path, 'test', 'test-model');
     addMessage(chat.id, 'user', 'Check the existing report. Stop must finish all work; I will explicitly continue later.', { runId: active.run.id });
-    await executeTool('set_task_contract', { objective: 'Verify the report', scope: [artifact], constraints: [], acceptance: ['Output is present'],
+    await executeTool('set_task_contract', { objective: 'Verify the report', requirements: [{ requirement: 'Output is present', kind: 'artifact',
       checks: [check, ...(mode === 'acceptance' ? [{ kind: 'command', target: command('checker.cjs'), description: 'Cancellable native checker' },
-        { kind: 'command', target: command('later.cjs'), description: 'Later check' }] : [])], decisions: [], risks: [],
-      coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0] }] },
+        { kind: 'command', target: command('later.cjs'), description: 'Later check' }] : [])] }] },
     { conversationId: chat.id, runId: active.run.id, workspace: temp.path });
     const contract = JSON.stringify(getAgentState(chat.id).contract);
     if (mode === 'project') assert.equal(prepareVerificationPlan(chat.id, temp.path, active.run.id).projectChecks.checks.filter(item => item.kind === 'project').length, 2, 'The real discovered npm test and build are selected');

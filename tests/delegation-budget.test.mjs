@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages } from "../lib/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
-import { delegateTasks, delegatedRuns } from "../lib/delegation.ts";
+import { answerAllowance, delegateTasks, delegatedRuns } from "../lib/delegation.ts";
 import { taskContext } from "../lib/taskCoordinator.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
@@ -110,7 +110,17 @@ test("unlimited consultations still stop unchanged evidence loops rather than us
   assert.ok(s.provider.requests.length < 12); assert.doesNotMatch(worker.error, /limit of 8/);
 });
 
-for (const ending of ['answer', 'repeat', 'erase', 'rename', 'inspect']) test(`consultation final-plan transition: ${ending}`, async () => {
+// After the delivered correction, a plan update without new evidence is neutral bookkeeping for at most two in a row
+// (lib/runProgress.ts); a third counts as a stall. So repeating the closing plan cannot renew the closing forever,
+// while erasing or renaming the plan once is ordinary bookkeeping (the plan is informational) before the answer.
+const finalPlanEndings = {
+  answer: { status: 'completed', requests: 3, reads: 10 },
+  erase: { status: 'completed', requests: 3, reads: 10 },
+  rename: { status: 'completed', requests: 3, reads: 10 },
+  repeat: { status: 'needs_review', requests: 5, reads: 10 },
+  inspect: { status: 'needs_review', requests: 4, reads: 11 },
+};
+for (const [ending, expected] of Object.entries(finalPlanEndings)) test(`consultation final-plan transition: ${ending}`, async () => {
   let request = 0;
   const plan = status => ({ name: 'update_plan', args: { steps: [{ step: 'Inspect the supplied source and report findings', status }] } });
   const reads = count => Array.from({ length: count }, () => ({ name: 'read_file', args: { path: 'same.txt' } }));
@@ -127,8 +137,21 @@ for (const ending of ['answer', 'repeat', 'erase', 'rename', 'inspect']) test(`c
   });
   writeFileSync(join(s.temp.path, 'same.txt'), 'Unchanged evidence.');
   const [worker] = await delegateTasks([{ title: 'Close the review', prompt: 'Inspect same.txt and return read-only findings.' }], s.context);
-  assert.equal(worker.status, ending === 'answer' ? 'completed' : 'needs_review');
-  assert.equal(request, ['repeat', 'inspect'].includes(ending) ? 4 : 3, 'Closing gets one normal answer opportunity, not an unlimited reset');
-  assert.equal(listMessages(worker.conversationId).filter(row => row.name === 'read_file' && row.state === 'done').length, ending === 'inspect' ? 11 : 10);
-  if (ending !== 'answer') assert.match(worker.error, /repeated inspections/);
+  assert.equal(worker.status, expected.status, worker.error);
+  assert.equal(request, expected.requests, 'Closing gets bounded answer opportunities, not an unlimited reset');
+  assert.equal(listMessages(worker.conversationId).filter(row => row.name === 'read_file' && row.state === 'done').length, expected.reads);
+  if (expected.status === 'needs_review') assert.match(worker.error, /repeated inspections/);
+});
+
+test("a returned consultation leads with the teammate's answer, bounded for the parent's window", async () => {
+  const long = "Finding with evidence. ".repeat(1200);
+  const s = await setup((_body, response) => reply(response, { content: long }), { LLM_CONTEXT_TOKENS: "16384" });
+  const context = { ...s.context, bot: { ...getBot("spark"), teammates: ["reviewer"] } };
+  const outcome = await executeTool("delegate_tasks", { tasks: [{ title: "Review", prompt: "Review these sources.", bot_id: "reviewer" }] }, context);
+  const [worker] = outcome.result.workers;
+  assert.deepEqual(Object.keys(worker).slice(0, 2), ["title", "answer"], "the answer comes before status, review and identifiers");
+  assert.equal(worker.answer.length, answerAllowance(16384, 1), "a 16k parent reads a quarter of its window");
+  assert.equal(worker.truncated, true); assert.equal(worker.answerChars, long.length);
+  assert.ok(!JSON.stringify(worker).includes("unconfirmed"), "no suspicion is attached to an ordinary result");
+  assert.equal(answerAllowance(32768, 1), 18000); assert.equal(answerAllowance(32768, 3), 8192); assert.equal(answerAllowance(4096, 3), 2000);
 });

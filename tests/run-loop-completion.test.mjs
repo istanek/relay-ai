@@ -10,7 +10,7 @@ import { beginRun } from "../lib/runs.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
-import { evaluateFinalAnswer, runResumeVerification, unfinishedTaskPlan } from "../lib/runLoopCompletion.ts";
+import { evaluateFinalAnswer, runResumeVerification } from "../lib/runLoopCompletion.ts";
 import { executeTool } from "../lib/tools.ts";
 import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
 import { recordRunArtifacts } from "../lib/artifactRegistry.ts";
@@ -41,16 +41,18 @@ function setup() {
   return { temp, conversation, entry, events, calls, ctx, speaker, guard, verdict, ledger, deps, round, rows: () => listMessages(conversation.id) };
 }
 
-test("a legacy placeholder check stops at the first completion without another worker, command or withdrawn answer", { skip: process.platform !== "win32" }, async () => {
+// A command check is no longer parsed when it is saved: the placeholder is refused when verify_task runs it, without executing it.
+test("a placeholder command check is refused at verify time and stops at the first completion without another worker or withdrawn answer", { skip: process.platform !== "win32" }, async () => {
   const s = setup();
   saveContract(s.conversation.id, { objective: "Verify UI", scope: [], constraints: [], acceptance: [], decisions: [], risks: [], proposedBy: "agent", runId: s.ctx.runId,
     checks: [{ kind: "command", target: "spark-missing-browser-check-fixture manual verification steps", description: "Real browser interactions" }] });
   const original = JSON.stringify(getAgentState(s.conversation.id).contract);
   assert.equal(await evaluateFinalAnswer(s.deps, s.round("The app works, but the contract check is a placeholder.")), "break");
   assert.equal(s.verdict.status, "needs_review");
-  assert.match(s.verdict.finalReason, /saved check 1.*Automatic repair stopped.*placeholder wrapper/s);
-  assert.equal(s.calls.retract, 0); assert.equal(s.calls.corrected.length, 1); assert.equal(s.ledger.toolCount, 0);
-  assert.equal(s.rows().length, 0, "No automatic verify or recovery prompt was inserted");
+  assert.match(s.verdict.finalReason, /^The checks could not run: Real browser interactions: .*spark-missing-browser-check-fixture/s);
+  assert.equal(s.calls.retract, 0); assert.equal(s.calls.corrected.length, 1); assert.equal(s.ledger.toolCount, 1);
+  assert.deepEqual(s.rows().filter(row => row.role === "tool").map(row => row.name), ["verify_task"], "One verification, no recovery prompt");
+  assert.match(JSON.stringify(JSON.parse(s.rows().at(-1).content).results), /Saved command was not run/);
   assert.equal(JSON.stringify(getAgentState(s.conversation.id).contract), original);
 });
 
@@ -60,7 +62,7 @@ test("a recorded checker start failure stays terminal even when a valid command 
   saveContract(s.conversation.id, { objective: "Verify UI", scope: [], constraints: [], acceptance: [], decisions: [], risks: [], proposedBy: "agent", runId: s.ctx.runId, checks: [check] });
   saveVerification(s.conversation.id, { passed: false, checkedAt: Date.now(), results: [{ check, passed: false, detail: "Exit 1", evidence: { stderr: "browser-based : The term 'browser-based' is not recognized\n    + FullyQualifiedErrorId : CommandNotFoundException" } }] });
   assert.equal(await evaluateFinalAnswer(s.deps, s.round("Finished, but one checker could not run.")), "break");
-  assert.equal(s.verdict.status, "needs_review"); assert.match(s.verdict.finalReason, /saved checker could not run.*Automatic repair stopped/s);
+  assert.equal(s.verdict.status, "needs_review"); assert.match(s.verdict.finalReason, /^The checks could not run: Original browser check: .*not recognized/s);
   assert.equal(s.ledger.toolCount, 0); assert.equal(s.calls.retract, 0); assert.equal(s.rows().length, 0);
 });
 
@@ -71,7 +73,8 @@ test("a plain answer without a contract or artifacts ends the run; an empty answ
   await assert.rejects(evaluateFinalAnswer(deps, round("   ")), /The model returned no answer\./);
 });
 
-test("a completed implementation plan and passing build cannot finish without acceptance criteria", async () => {
+// The missing-criteria reminder is gone: a recorded deliverable without a contract is verified by the harness itself.
+test("a recorded deliverable without a contract is verified by the harness before completion; a plan or an old build result is not evidence", async () => {
   const s = setup();
   await executeTool('write_file', { path: 'report.json', content: '{"value":"required"}' }, { conversationId: s.conversation.id, runId: s.ctx.runId, workspace: s.temp.path });
   recordRunArtifacts(s.ctx.runId, s.temp.path, ['report.json'], 'write_file');
@@ -80,95 +83,50 @@ test("a completed implementation plan and passing build cannot finish without ac
   addMessage(s.conversation.id, 'tool', JSON.stringify({ steps }), { runId: s.ctx.runId, name: 'update_plan', state: 'done' });
   saveVerification(s.conversation.id, { passed: true, checkedAt: Date.now(), results: [{ check: { kind: 'command', target: 'npm run build', description: 'Build' }, passed: true, detail: 'Build passed', evidence: {} }] });
   const candidate = addMessage(s.conversation.id, 'assistant', 'Done. The build passed; live behavior was not tested.', { runId: s.ctx.runId });
-  assert.equal(await evaluateFinalAnswer(s.deps, s.round(candidate.content, { storedId: candidate.id })), 'continue');
-  assert.match(s.rows().find(row => row.id === candidate.id).runtime_note, /set_task_contract.*original requested outcomes/s);
-  assert.equal(s.ledger.toolCount, 0, 'No build rerun can replace missing requirements');
   assert.equal(await evaluateFinalAnswer(s.deps, s.round(candidate.content, { storedId: candidate.id })), 'break');
-  assert.equal(s.verdict.status, 'needs_review');
-  assert.match(s.verdict.finalReason, /Verification requirements are missing/);
-});
-
-test("first-registration recovery returns to actual verification within the same active attempt", async () => {
-  const s = setup();
-  await executeTool('write_file', { path: 'report.json', content: '{"value":"required"}' }, { conversationId: s.conversation.id, runId: s.ctx.runId, workspace: s.temp.path });
-  recordRunArtifacts(s.ctx.runId, s.temp.path, ['report.json'], 'write_file');
-  addMessage(s.conversation.id, 'tool', JSON.stringify({ steps: ['Produce report', 'Check contents'].map(step => ({ step, status: 'completed' })) }), { runId: s.ctx.runId, name: 'update_plan', state: 'done' });
-  const candidate = addMessage(s.conversation.id, 'assistant', 'The report is done.', { runId: s.ctx.runId });
-  assert.equal(await evaluateFinalAnswer(s.deps, s.round(candidate.content, { storedId: candidate.id })), 'continue');
-  // Recovery uses the same contract and real verification, not a bypass flag.
-  await executeTool('set_task_contract', { objective: 'Produce the report', finalReviews: [], requirements: [{ requirement: 'Report contains required text', kind: 'artifact', checks: [{ kind: 'file_contains', target: 'report.json', expected: 'required', description: 'Content check' }] }] }, { conversationId: s.conversation.id, runId: s.ctx.runId, workspace: s.temp.path });
-  assert.equal(await evaluateFinalAnswer(s.deps, s.round('The report now passes its actual acceptance check.', { storedId: candidate.id })), 'break');
-  assert.equal(s.verdict.status, 'completed');
-  assert.equal(getAgentState(s.conversation.id).verification.passed, true);
+  assert.equal(s.ledger.toolCount, 1, 'The harness ran verify_task on the current files');
   assert.ok(s.rows().some(row => row.name === 'verify_task'));
+  const verification = getAgentState(s.conversation.id).verification;
+  assert.equal(verification.passed, true);
+  assert.ok(verification.results.some(result => /report\.json/.test(result.check.description)), 'The deliverable itself was checked, not the old build result');
+  assert.equal(s.verdict.status, 'completed');
 });
 
-test("missing criteria never initiate more work during recorded-only stagnation closure", async () => {
+test("a recorded-only stagnation closure without recorded verification starts no work and keeps its closing status", async () => {
   const s = setup();
   writeFileSync(join(s.temp.path, 'report.json'), '{"value":"partial"}');
   recordRunArtifacts(s.ctx.runId, s.temp.path, ['report.json'], 'write_file');
   addMessage(s.conversation.id, 'tool', JSON.stringify({ steps: [{ step: 'Build', status: 'completed' }, { step: 'Test', status: 'completed' }] }), { runId: s.ctx.runId, name: 'update_plan', state: 'done' });
-  s.verdict.stagnating = true;
-  s.verdict.finalReason = 'Stopped repeated inspections without new evidence.';
+  Object.assign(s.verdict, { stagnating: true, closingCause: 'stagnation', closingStatus: 'needs_review', finalReason: 'Stopped repeated inspections without new evidence.' });
   assert.equal(await evaluateFinalAnswer(s.deps, s.round('Partial report.', { recordedOnly: true })), 'break');
   assert.equal(s.verdict.status, 'needs_review');
   assert.match(s.verdict.finalReason, /Stopped repeated inspections without new evidence\./);
-  assert.match(s.verdict.finalReason, /Verification requirements are missing/);
   assert.equal(s.ledger.toolCount, 0);
   assert.equal(s.events.length, 0);
 });
 
-test("missing criteria respect the closing budget rather than scheduling an impossible recovery", async () => {
+test("a blocked answer without rounds left ends needs_review with its reason rather than scheduling an impossible recovery", async () => {
   const s = setup();
   writeFileSync(join(s.temp.path, 'report.json'), '{}');
-  recordRunArtifacts(s.ctx.runId, s.temp.path, ['report.json'], 'write_file');
-  addMessage(s.conversation.id, 'tool', JSON.stringify({ steps: [{ step: 'Build', status: 'completed' }, { step: 'Test', status: 'completed' }] }), { runId: s.ctx.runId, name: 'update_plan', state: 'done' });
+  saveContract(s.conversation.id, { objective: "Write the report", scope: [], constraints: [], acceptance: [], decisions: [], risks: [], proposedBy: "agent", runId: s.ctx.runId,
+    checks: [{ kind: "file_contains", target: "report.json", expected: "total", description: "Report has the total" }] });
   s.ctx.maxRounds = 1;
   assert.equal(await evaluateFinalAnswer(s.deps, s.round('Done.')), 'break');
+  assert.equal(s.ledger.toolCount, 1);
   assert.equal(s.verdict.status, 'needs_review');
-  assert.match(s.verdict.finalReason, /Verification requirements are missing/);
-  assert.equal(s.events.length, 0);
+  assert.match(s.verdict.finalReason, /Report has the total: Expected text is missing.*no time or requests are left/s);
+  assert.equal(s.rows().some(row => /TASK NOT FINISHED/.test(row.runtime_note ?? '')), false, 'No recovery note was written');
 });
 
-test("a continued task with unfinished recorded plan gets one opportunity to continue and never reports false completion", async () => {
+// The unfinished-plan gate is gone: the plan is informational.
+test("an unfinished recorded plan does not hold back an answer", async () => {
   const s = setup(), steps = [{ step: "Inspect records", status: "completed" }, { step: "Write all CSV rows", status: "in_progress" }, { step: "Verify counts", status: "pending" }];
   addMessage(s.conversation.id, "tool", JSON.stringify({ steps }), { runId: s.ctx.runId, name: "update_plan", state: "done" });
-  finishRun(s.ctx.runId, "needs_review", "Unfinished"); s.entry.dispose();
-  const resumed = beginRun(s.conversation.id, s.temp.path, "test", "test-model", undefined, { resume: true });
-  cleanups.push(() => { finishRun(resumed.run.id, "stopped"); resumed.dispose(); });
-  s.ctx.runId = resumed.run.id;
-  const candidate = addMessage(s.conversation.id, "assistant", "I cannot finish the audit; most rows remain missing.", { runId: resumed.run.id });
-  assert.equal(unfinishedTaskPlan(s.conversation.id, resumed.run.id), 2);
-  assert.equal(await evaluateFinalAnswer(s.deps, s.round(candidate.content, { storedId: candidate.id })), "continue");
-  assert.equal(s.verdict.status, "completed", "The run is still active; the candidate is not a terminal completion");
-  assert.match(s.rows().find(row => row.id === candidate.id).runtime_note, /UNFINISHED TASK PLAN/);
+  const candidate = addMessage(s.conversation.id, "assistant", "I cannot finish the audit; most rows remain missing.", { runId: s.ctx.runId });
   assert.equal(await evaluateFinalAnswer(s.deps, s.round(candidate.content, { storedId: candidate.id })), "break");
-  assert.equal(s.verdict.status, "needs_review"); assert.match(s.verdict.finalReason, /2 unfinished steps/);
-});
-
-test("a new task never inherits another task's unfinished plan", async () => {
-  const s = setup();
-  addMessage(s.conversation.id, "tool", JSON.stringify({ steps: [{ step: "Old work", status: "in_progress" }] }), { runId: s.ctx.runId, name: "update_plan", state: "done" });
-  finishRun(s.ctx.runId, "needs_review", "Old task"); s.entry.dispose();
-  const next = beginRun(s.conversation.id, s.temp.path, "test", "test-model");
-  cleanups.push(() => { finishRun(next.run.id, "stopped"); next.dispose(); });
-  s.ctx.runId = next.run.id;
-  assert.equal(unfinishedTaskPlan(s.conversation.id, next.run.id), 0);
-  assert.equal(await evaluateFinalAnswer(s.deps, s.round("Here is the new answer.")), "break");
   assert.equal(s.verdict.status, "completed");
-});
-
-test("the last in-progress obligation needs an explicit plan update before completion", async () => {
-  const s = setup(), steps = [{ step: "Inspect source", status: "completed" }, { step: "Reconcile the delivered progress report", status: "in_progress" }];
-  addMessage(s.conversation.id, "tool", JSON.stringify({ steps }), { runId: s.ctx.runId, name: "update_plan", state: "done" });
-  const candidate = addMessage(s.conversation.id, "assistant", "The source works; the progress report still says review is pending.", { runId: s.ctx.runId });
-  assert.equal(unfinishedTaskPlan(s.conversation.id, s.ctx.runId), 1);
-  assert.equal(await evaluateFinalAnswer(s.deps, s.round(candidate.content, { storedId: candidate.id })), "continue");
-  assert.match(s.rows().find(row => row.id === candidate.id).runtime_note, /UNFINISHED TASK PLAN/);
-  assert.equal(unfinishedTaskPlan(s.conversation.id, s.ctx.runId), 1, "A reply cannot silently finish the recorded work");
-  addMessage(s.conversation.id, "tool", JSON.stringify({ steps: steps.map(step => ({ ...step, status: "completed" })) }), { runId: s.ctx.runId, name: "update_plan", state: "done" });
-  assert.equal(await evaluateFinalAnswer(s.deps, s.round("The result and progress report are complete.")), "break");
-  assert.equal(s.verdict.status, "completed");
+  assert.equal(s.rows().find(row => row.id === candidate.id).runtime_note ?? "", "");
+  assert.equal(s.ledger.toolCount, 0);
 });
 
 test("a protected computer owner still owes an explicit final review without automatic executable verification", async () => {
@@ -181,13 +139,16 @@ test("a protected computer owner still owes an explicit final review without aut
     finalReviews: [{ botId: "reviewer", paths: ["report.txt"] }] });
   const candidate = addMessage(s.conversation.id, "assistant", "The report is complete.", { runId: s.ctx.runId });
   assert.equal(await evaluateFinalAnswer(s.deps, s.round(candidate.content, { storedId: candidate.id })), "continue");
-  assert.match(s.calls.corrected[0], /Final teammate review incomplete.*reviewer/s);
+  assert.match(s.calls.corrected[0], /^Review by .*: reviewer has not been asked for this review yet/);
+  assert.match(s.rows().find(row => row.id === candidate.id).runtime_note, /^TASK NOT FINISHED\. Review by .*What you can do:\n- Ask .* for the review with delegate_tasks/s);
   assert.equal(s.ledger.toolCount, 0);
   assert.equal(getAgentState(s.conversation.id).verification, null);
   assert.equal(s.rows().some(row => row.name === "verify_task" || row.name === "run_command"), false);
+  // The same unfinished state may be pointed out twice; the third time ends the run with that reason.
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("Still complete.", { storedId: candidate.id })), "continue");
   assert.equal(await evaluateFinalAnswer(s.deps, s.round("Still complete.", { storedId: candidate.id })), "break");
   assert.equal(s.verdict.status, "needs_review");
-  assert.match(s.verdict.finalReason, /Final teammate review incomplete/);
+  assert.match(s.verdict.finalReason, /^Review by .*: reviewer has not been asked.*the same state was reported again without changes/s);
   assert.equal(s.ledger.toolCount, 0, "The protected owner must not acquire executable verification through this review gate");
 });
 
@@ -212,7 +173,7 @@ test("a read-only consultation returns findings despite shared parent artifacts;
   assert.equal(getAgentState(s.conversation.id).verification, null);
   assert.equal(await evaluateFinalAnswer(s.deps, s.round("The parent must verify the deliverable.")), "continue");
   assert.equal(s.ledger.toolCount, 1); assert.equal(getAgentState(s.conversation.id).verification.passed, false);
-  assert.match(s.calls.corrected[0], /Verification incomplete/);
+  assert.match(s.calls.corrected[0], /^Failed checks: Independent artifact check: result\.json: .*not valid JSON/);
 });
 
 test("coding workers verify but return failed whole-task criteria without an owner repair turn", async () => {
@@ -221,9 +182,9 @@ test("coding workers verify but return failed whole-task criteria without an own
     checks: [{ kind: "file_exists", target: "out.txt", description: "The output exists" }] });
   assert.equal(await asCodingWorker(() => evaluateFinalAnswer(s.deps, s.round("Ready for parent review."))), "break");
   assert.equal(s.ledger.toolCount, 1); assert.equal(getAgentState(s.conversation.id).verification.passed, false);
-  assert.equal(s.verdict.status, "needs_review"); assert.match(s.verdict.finalReason, /Worker handback.*whole task is not complete/);
-  assert.equal(s.events.some(event => event.id?.startsWith("verification_recovery_")), false);
-  assert.equal(s.rows().some(row => row.content.includes("VERIFICATION INCOMPLETE:")), false);
+  assert.equal(s.verdict.status, "needs_review"); assert.match(s.verdict.finalReason, /^Worker handback: Failed checks: .*The output exists: File is missing.*The coordinator decides the next batch\./s);
+  assert.equal(s.events.some(event => event.id?.startsWith("completion_blocked_")), false);
+  assert.equal(s.rows().some(row => /TASK NOT FINISHED/.test(row.runtime_note ?? "")), false);
   await asCodingWorker(() => runResumeVerification(s.deps));
   assert.equal(s.ledger.toolCount, 2); assert.equal(getAgentState(s.conversation.id).verification.passed, false);
   assert.deepEqual(s.rows().filter(row => row.role === "tool").map(row => [row.name, row.state]), [["verify_task", "error"], ["verify_task", "error"]]);
@@ -248,13 +209,13 @@ test("unverified contract checks keep annotated prose visible and accept the ans
   saveContract(conversation.id, { objective: "Write out.txt", scope: [], constraints: [], acceptance: ["out.txt exists"], decisions: [], risks: [], proposedBy: "agent", runId: deps.ctx.runId,
     checks: [{ kind: "file_exists", target: "out.txt", description: "The output file exists" }] });
   assert.equal(await evaluateFinalAnswer(deps, round("Done, the file exists.")), "continue");
-  assert.equal(calls.retract, 0); assert.match(calls.corrected[0], /^Verification incomplete:/); assert.equal(ledger.toolCount, 1);
+  assert.equal(calls.retract, 0); assert.match(calls.corrected[0], /^Failed checks: c1 The output file exists: File is missing/); assert.equal(ledger.toolCount, 1);
   const first = rows();
   assert.deepEqual(first.map(row => [row.role, row.name, row.state]), [["assistant", "", "done"], ["tool", "verify_task", "error"]]);
   assert.match(first[0].tool_calls, /verify_task/); assert.equal(first[1].tool_call_id, "verify_stored-1");
   assert.equal(JSON.parse(first[1].content).passed, false); assert.match(JSON.parse(first[1].content).error, /Acceptance checks failed/);
   assert.deepEqual(events.filter(event => event.type === "stage" && event.id === "verify_stored-1").map(event => [event.state, event.taskPhase]), [["active", "review"], ["error", undefined]], "Automatic checks expose review activity without claiming a successful outcome.");
-  assert.deepEqual(events.filter(event => event.type === "stage").map(event => [event.label, event.state]), [["Checking completion", "active"], ["The output file exists", "active"], ["The output file exists", "error"], ["Checking completion", "error"], ["Verification incomplete", "warning"]]);
+  assert.deepEqual(events.filter(event => event.type === "stage").map(event => [event.label, event.state]), [["Checking completion", "active"], ["The output file exists", "active"], ["The output file exists", "error"], ["Checking completion", "error"], ["Task not finished yet", "warning"]]);
   writeFileSync(join(temp.path, "out.txt"), "written");
   assert.equal(await evaluateFinalAnswer(deps, round("Done, the file exists.", { storedId: "stored-2" })), "break");
   assert.equal(calls.retract, 0); assert.equal(ledger.toolCount, 2);
@@ -265,7 +226,7 @@ test("unverified contract checks keep annotated prose visible and accept the ans
   assert.equal(ledger.toolCount, 2, "A current verification is not rerun.");
 });
 
-test("an unchanged failing command runs once, permits one explanation, then ends needs_review without withdrawing prose", async () => {
+test("an unchanged failing command runs once, permits two explanations of the same state, then ends needs_review without withdrawing prose", async () => {
   const s = setup(); writeFileSync(join(s.temp.path, "out.txt"), "result");
   writeFileSync(join(s.temp.path, "check.cjs"), "const fs = require('node:fs'); let n = 0; try { n = +fs.readFileSync('count.txt', 'utf8'); } catch {} fs.writeFileSync('count.txt', String(n + 1)); console.error('ParserError: missing quote'); process.exit(1);");
   const nodeRuntime = process.versions.electron ? process.env.SPARK_TEST_NODE : process.execPath;
@@ -275,11 +236,12 @@ test("an unchanged failing command runs once, permits one explanation, then ends
     checks: [{ kind: "file_exists", target: "out.txt", description: "Output exists" }, { kind: "command", target: command, description: "No external libraries" }] });
   const original = JSON.stringify(getAgentState(s.conversation.id).contract);
   assert.equal(await evaluateFinalAnswer(s.deps, s.round("The file exists; the command check is broken.")), "continue");
-  assert.equal(await evaluateFinalAnswer(s.deps, s.round("The verification command cannot parse; that check remains incomplete.", { round: 1, storedId: "second" })), "break");
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("The verification command cannot parse; that check remains incomplete.", { round: 1, storedId: "second" })), "continue");
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("The verification command still cannot parse.", { round: 2, storedId: "third" })), "break");
   assert.equal(readFileSync(join(s.temp.path, "count.txt"), "utf8"), "1"); assert.equal(s.ledger.toolCount, 1);
-  assert.equal(s.calls.retract, 0); assert.equal(s.calls.corrected.length, 2);
+  assert.equal(s.calls.retract, 0); assert.equal(s.calls.corrected.length, 3);
   assert.equal(s.verdict.status, "needs_review"); assert.equal(s.verdict.closingStatus, "needs_review");
-  assert.match(s.verdict.finalReason, /No external libraries.*ParserError: missing quote/);
+  assert.match(s.verdict.finalReason, /No external libraries: Exit 1.*the same state was reported again/s);
   assert.doesNotMatch(s.verdict.finalReason, /repeated inspections/i);
   assert.equal(JSON.stringify(getAgentState(s.conversation.id).contract), original); assert.equal(getAgentState(s.conversation.id).verification.passed, false);
 });
@@ -293,9 +255,11 @@ test("explicit failed checks count toward bounded completion recovery instead of
   const checkedAt = getAgentState(s.conversation.id).verification.checkedAt;
   assert.equal(await evaluateFinalAnswer(s.deps, s.round("Check failed.")), "continue");
   assert.equal(s.ledger.toolCount, 0); assert.equal(getAgentState(s.conversation.id).verification.checkedAt, checkedAt);
-  // A model which explicitly repeats verify then explains must not receive another seven completion retries.
+  // A model which explicitly repeats verify then explains gets the same bounded allowance, not new retries.
   assert.equal((await executeTool("verify_task", {}, context)).result.passed, false);
-  assert.equal(await evaluateFinalAnswer(s.deps, s.round("Still incomplete.", { round: 1 })), "break");
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("Still incomplete.", { round: 1 })), "continue");
+  assert.equal((await executeTool("verify_task", {}, context)).result.passed, false);
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("Still incomplete.", { round: 2 })), "break");
   assert.equal(s.ledger.toolCount, 0); assert.equal(s.calls.retract, 0); assert.equal(s.verdict.status, "needs_review");
 });
 
@@ -307,8 +271,9 @@ test("a fresh verification refusal replaces stale failed-check diagnostics and r
   writeFileSync(join(s.temp.path, "out.txt"), "complete result");
   s.speaker.bot = { ...s.speaker.bot, tools: ["read_file"] };
   assert.equal(await evaluateFinalAnswer(s.deps, s.round("The file is repaired; verification is unavailable.")), "continue");
-  assert.equal(await evaluateFinalAnswer(s.deps, s.round("My toolset cannot run verify_task.", { round: 1 })), "break");
-  assert.equal(s.ledger.toolCount, 1); assert.match(s.verdict.finalReason, /toolset does not include verify_task/);
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("My toolset cannot run verify_task.", { round: 1 })), "continue");
+  assert.equal(await evaluateFinalAnswer(s.deps, s.round("My toolset still cannot run verify_task.", { round: 2 })), "break");
+  assert.match(s.verdict.finalReason, /^Verification did not reach a result: .*toolset does not include verify_task/);
   assert.doesNotMatch(s.verdict.finalReason, /Old failing check|Expected text is missing/);
   assert.equal(s.verdict.status, "needs_review"); assert.equal(s.calls.retract, 0);
 });
@@ -356,7 +321,9 @@ test("failed verification closes a stagnant attempt; Stop before verification st
   const stagnant = setup(); contract(stagnant);
   stagnant.verdict.stagnating = true;
   assert.equal(await evaluateFinalAnswer(stagnant.deps, stagnant.round("Done.")), "break");
-  assert.equal(stagnant.calls.retract, 0); assert.equal(stagnant.verdict.status, "needs_review"); assert.equal(stagnant.verdict.closingStatus, "needs_review"); assert.match(stagnant.verdict.finalReason, /^Verification incomplete:/);
+  // A stagnating run starts no new action: the refused verification is the reason, and no room is left to continue.
+  assert.equal(stagnant.calls.retract, 0); assert.equal(stagnant.verdict.status, "needs_review"); assert.equal(stagnant.verdict.closingStatus, "needs_review");
+  assert.match(stagnant.verdict.finalReason, /^Verification did not reach a result: Stopped repeated inspections.*no time or requests are left/s);
   assert.equal(stagnant.rows().at(-1).state, "error");
   const halted = setup(); contract(halted);
   const stopped = new AbortController(); stopped.abort(new DOMException("Stopped by the user.", "AbortError")); halted.ctx.signal = stopped.signal;
@@ -367,7 +334,7 @@ test("failed verification closes a stagnant attempt; Stop before verification st
   const duringCheck = new AbortController(); interrupted.ctx.signal = duringCheck.signal;
   interrupted.ctx.emit = event => {
     interrupted.events.push(event);
-    if (event.id === "acceptance-0" && event.state === "active") duringCheck.abort(new DOMException("Stopped by the user.", "AbortError"));
+    if (event.id === "acceptance-c1" && event.state === "active") duringCheck.abort(new DOMException("Stopped by the user.", "AbortError"));
   };
   await assert.rejects(evaluateFinalAnswer(interrupted.deps, interrupted.round("Done.")), { name: "AbortError" });
   assert.deepEqual(interrupted.rows().map(row => [row.role, row.name, row.state]), [["assistant", "", "done"], ["tool", "verify_task", "stopped"]]);

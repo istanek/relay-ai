@@ -22,9 +22,10 @@ function setup() {
   addMessage(conv.id, "user", "Create report.txt containing verified result", { runId: entry.run.id });
   return { conv, entry, context: { conversationId: conv.id, runId: entry.run.id, workspace: root.path }, options: { endpoint: "test", model: "test-model", workspace: root.path, runId: entry.run.id } };
 }
-const contract = { objective: "Create verified report", scope: ["report.txt"], constraints: [], acceptance: ["Report contains verified result"],
-  checks: [{ kind: "file_contains", target: "report.txt", expected: "verified result", description: "Expected result is present" }], decisions: [], risks: [],
-  coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [0] }] };
+const contract = { objective: "Create verified report", requirements: [{ requirement: "Report contains verified result", kind: "artifact",
+  checks: [{ kind: "file_contains", target: "report.txt", expected: "verified result", description: "Expected result is present" }] }] };
+/** The same requirement, but no checks: after work started this can add nothing and remove nothing. */
+const withoutChecks = { ...contract, requirements: [{ ...contract.requirements[0], checks: [] }] };
 
 test("failed-model receipts export the terminal error even from an older saved record", async () => {
   const { entry } = setup();
@@ -49,7 +50,8 @@ test("deterministic completion gate annotates an unverified answer, repairs work
   }); cleanups.push(() => fake.close()); process.env.LLM_TEST_URL = fake.url;
   const events = []; const outcome = await runChat(conv.id, event => events.push(event), options);
   assert.equal(outcome.status, "completed"); assert.equal(getAgentState(conv.id).verification.passed, true);
-  assert.ok(events.some(event => event.type === "correction" && event.reason.startsWith("Verification incomplete:")));
+  // The harness ran verify_task itself; the note names the failed check, not a refusal to run.
+  assert.ok(events.some(event => event.type === "correction" && /^Failed checks: c1 Expected result is present:/.test(event.reason)), JSON.stringify(events.filter(event => event.type === "correction")));
   assert.ok(!events.some(event => event.type === "replace_reply"));
   assert.equal(listMessages(conv.id).find(row => row.content === "Everything is done.").state, "done");
   finishRun(entry.run.id, outcome.status, outcome.reason, outcome.stats);
@@ -57,11 +59,11 @@ test("deterministic completion gate annotates an unverified answer, repairs work
   assert.equal(receipt.changes[0].path, "report.txt"); assert.equal(receipt.verification.passed, true);
   assert.ok(JSON.parse(getRun(entry.run.id).receipt).changes[0].sha256);
   const originalContract = getAgentState(conv.id).contract;
-  await assert.rejects(executeTool("set_task_contract", { ...contract, checks: [] }, context), /no longer running/);
-  assert.deepEqual(getAgentState(conv.id).contract, originalContract, "A completed attempt cannot change the frozen contract");
+  await assert.rejects(executeTool("revise_checks", { add: [{ requirement: "r1", kind: "file_exists", target: "report.txt" }] }, context), /no longer running/);
+  assert.deepEqual(getAgentState(conv.id).contract, originalContract, "A completed attempt cannot change the contract");
 });
 
-test("alternating identical failed checks and blocker explanations stops after one recovery with criteria unchanged", async () => {
+test("alternating identical failed checks and blocker explanations stop once the same state was reported twice, criteria unchanged", async () => {
   const { conv, entry, context, options } = setup();
   writeFileSync(join(context.workspace, "report.txt"), "unfinished result");
   await executeTool("set_task_contract", contract, context);
@@ -72,11 +74,11 @@ test("alternating identical failed checks and blocker explanations stops after o
   cleanups.push(() => fake.close()); process.env.LLM_TEST_URL = fake.url;
   const events = [], outcome = await runChat(conv.id, event => events.push(event), options);
   assert.equal(outcome.status, "needs_review"); assert.match(outcome.reason, /Expected result is present.*Expected text is missing/);
-  assert.equal(fake.requests.length, 4, "Two model-requested checks and two explanations; no automatic repeat loop.");
-  assert.equal(listMessages(conv.id).filter(row => row.name === "verify_task").length, 2);
-  assert.equal(listMessages(conv.id).filter(row => row.content === blocker && row.state === "done").length, 2);
+  assert.equal(fake.requests.length, 6, "The same unfinished state is reported twice; the third time ends the run. No automatic repeat loop.");
+  assert.equal(listMessages(conv.id).filter(row => row.name === "verify_task").length, 3);
+  assert.equal(listMessages(conv.id).filter(row => row.content === blocker && row.state === "done").length, 3);
   assert.equal(events.filter(event => event.type === "replace_reply").length, 0);
-  assert.equal(events.filter(event => event.type === "correction" && event.reason.startsWith("Verification incomplete:")).length, 2);
+  assert.equal(events.filter(event => event.type === "correction" && event.reason.startsWith("Failed checks: c1 Expected result is present:")).length, 3);
   assert.equal(JSON.stringify(getAgentState(conv.id).contract), fixed); assert.equal(getAgentState(conv.id).verification.passed, false);
   finishRun(entry.run.id, outcome.status, outcome.reason, outcome.stats);
   assert.equal(buildReceipt(entry.run.id).verification.passed, false);
@@ -108,7 +110,8 @@ test("MCP mutations invalidate prior acceptance and cannot weaken the task contr
     assert.equal(registeredArtifacts(context.runId)[0].sha256, outcome.result.artifacts[0].sha256);
     addMessage(conv.id, "tool", JSON.stringify(outcome.result), { runId: context.runId, name: "mcp_call", state: "done" });
     const originalContract = getAgentState(conv.id).contract;
-    await assert.rejects(executeTool("set_task_contract", { ...contract, checks: [] }, context), /frozen/);
+    await assert.rejects(executeTool("set_task_contract", { ...contract, requirements: [{ requirement: "Any report exists", kind: "artifact" }] }, context), /requirements are fixed/);
+    assert.equal((await executeTool("set_task_contract", withoutChecks, context)).result.saved, false);
     assert.deepEqual(getAgentState(conv.id).contract, originalContract, "MCP mutations cannot weaken the frozen contract");
     assert.equal((await executeTool("verify_task", {}, context)).result.passed, false);
   } finally {

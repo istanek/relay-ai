@@ -68,7 +68,18 @@ export function runAnswer(rows: readonly MessageRow[], runId: string): string {
     } catch { break; }
     parts.unshift(prior.content); index -= 3;
   }
-  return parts.join("\n\n");
+  return withoutTextToolCalls(parts.join("\n\n"));
+}
+
+/**
+ * A tool call the model wrote as text (Qwen's <tool_call><function=...>, Hermes' <tool_call>{...}) ran nothing: local
+ * models do it in a closing turn that offers no tools. In a handback it reads like an action taken, so the parent
+ * gets the prose only. The stored message keeps every byte.
+ */
+export function withoutTextToolCalls(answer: string): string {
+  if (!answer.includes("<tool_call>")) return answer;
+  const prose = answer.replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/g, "").replace(/\n{3,}/g, "\n\n").trim();
+  return prose || answer;
 }
 
 /** Shared lifecycle for interactive chats, scheduled tasks and delegated work. */
@@ -131,7 +142,7 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       // commit a stale success after the last asynchronous boundary.
       const verifiedCurrent = terminal.status === "completed" && verificationFence
         ? await verificationWithSourcesIsCurrent(run.conversation_id, run.workspace, controller.signal).catch(() => false) : true;
-      const reviewChanged = terminal.status === "completed" && !isWorker() && getAgentState(run.conversation_id).contract?.finalReviews?.length
+      const reviewChanged = terminal.status === "completed" && !isWorker() && getAgentState(run.conversation_id).contract?.reviews.length
         && !finalReviewEvidence(run.id).complete;
       if (terminal.status === "completed" && (!verifiedCurrent || reviewChanged)) {
         terminal = { status: "needs_review", reason: reviewChanged

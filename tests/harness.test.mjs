@@ -261,7 +261,7 @@ test("verified log receipts are cached and preserve recoverable originals", asyn
   process.env.REDUCER_ENDPOINT = "test"; process.env.REDUCER_MODEL = "cheap-model";
   const conversation = createConversation("Reducer");
   addMessage(conversation.id, "user", "Fix the build");
-  const content = JSON.stringify({ exitCode: 2, stderr: "missing config.json\n".repeat(2000) });
+  const content = JSON.stringify({ exitCode: 2, stderr: "missing config.json\n".repeat(2600) });
   const archive = archiveIfLarge(conversation.id, "run_command", content, 1);
   const group = (id, name, result) => {
     addMessage(conversation.id, "assistant", "", { toolCalls: JSON.stringify([{ id, type: "function", function: { name, arguments: "{}" } }]) });
@@ -270,7 +270,7 @@ test("verified log receipts are cached and preserve recoverable originals", asyn
   group("build", "run_command", withHandle(content, archive.handle));
   group("listing", "list_files", '{"entries":["config.example.json"]}');
   addMessage(conversation.id, "user", "Add the missing config.");
-  // The log is whole until the history passes 90% of the budget; the compaction step that packs it reduces it once,
+  // The log is whole until the history passes 85% of the budget; the compaction step that packs it reduces it once,
   // before its response limit is planned and its packed view first sent, and the view stays the same bytes afterwards.
   const cfg = { endpoint: resolveEndpoint("test"), model: "test-model", maxTokens: 512, contextTokens: 24576, temperature: 0.3, enableThinking: false };
   assert.equal(await summarizeForCompaction(conversation.id, cfg, root), 1);

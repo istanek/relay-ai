@@ -1,18 +1,42 @@
 import { addAttachment, addMessage, createConversation, db, finishRun, getRun, listAttachments, listMessages } from "./db";
 import { beginRun } from "./runs";
 import { executeRun, runAnswer } from "./execution";
-import { asWorker, isWorker } from "./workerPolicy";
+import { asSpecialist, asWorker, isWorker } from "./workerPolicy";
+import { existsSync } from "node:fs";
+import { resolveInside } from "./workspace";
+import { quiesceRunResources } from "./runResources";
+import { releaseWorkspaceWriter } from "./toolOperations";
+import { recordRunArtifacts } from "./artifactRegistry";
 import type { ToolContext } from "./tools";
 import type { AgentRun, Attachment } from "./types";
 import { getBot } from "./bots";
 import { botIdentity, type BotProfile } from "./botTypes";
 import { localModelChanging } from "./localModels";
-import { resolveEndpoint } from "./provider";
+import { contextLimit, resolveEndpoint } from "./provider";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./googleWorkspacePolicy";
 import { attachmentImageEvidence, MAX_DELEGATED_IMAGES, readImageEvidence } from "./imageEvidence";
 import { NOT_VERIFIED, reviewReason, reviewRoute, reviewSummary, runReview } from "./reviewPresentation";
 
-export type DelegatedTask = { title: string; prompt: string; bot_id?: string; image_paths?: string[]; image_attachment_ids?: string[] };
+/** outputs: files the teammate is to create in its specialty; without them the teammate only reads and advises. */
+export type DelegatedTask = { title: string; prompt: string; bot_id?: string; image_paths?: string[]; image_attachment_ids?: string[]; outputs?: string[] };
+
+const MAX_OUTPUTS = 8;
+
+/** Assigned output files: workspace-relative, exact, and no two teammates writing the same file. */
+function assignedOutputs(tasks: DelegatedTask[], workspace: string): string[][] {
+  const claimed = new Map<string, string>();
+  return tasks.map(task => {
+    const outputs = (task.outputs ?? []).map(path => String(path).trim().replaceAll("\\", "/")).filter(Boolean);
+    if (outputs.length > MAX_OUTPUTS) throw new Error(`A teammate can be assigned at most ${MAX_OUTPUTS} output files.`);
+    for (const path of outputs) {
+      if (/[*?]/.test(path)) throw new Error(`${path}: name the exact file, not a pattern.`);
+      const key = resolveInside(path, workspace).toLowerCase();
+      if (claimed.has(key)) throw new Error(`${path} is assigned to two teammates ("${claimed.get(key)}" and "${task.title}"); each file has one author.`);
+      claimed.set(key, task.title);
+    }
+    return outputs;
+  });
+}
 
 async function taskImages(task: DelegatedTask, context: ToolContext, workspace: string): Promise<Attachment[]> {
   const paths = task.image_paths ?? [], requested = task.image_attachment_ids ?? [];
@@ -32,6 +56,38 @@ async function taskImages(task: DelegatedTask, context: ToolContext, workspace: 
     images.push((await attachmentImageEvidence(attachment, context.signal)).attachment);
   }
   return images;
+}
+
+/**
+ * How much of each worker's answer the parent reads in the tool result. A batch's answers together may take about a
+ * quarter of the parent's window (at 3 bytes per token), at most 18,000 characters each and at least 2,000: at 32k one
+ * worker returns up to 18,000, three return 8,192 each. The full answer stays in the worker's conversation.
+ */
+const ANSWER_WINDOW_SHARE = 0.25, MAX_ANSWER_CHARS = 18000, MIN_ANSWER_CHARS = 2000;
+export function answerAllowance(windowTokens: number, workers: number): number {
+  const share = Math.floor(windowTokens * 3 * ANSWER_WINDOW_SHARE / Math.max(1, workers));
+  return Math.max(MIN_ANSWER_CHARS, Math.min(MAX_ANSWER_CHARS, share));
+}
+
+/**
+ * The parent's view of a finished consultation: the answer first, then how it ended, then Jev's advisory reading of
+ * it, then identifiers. A review that reached no conclusion says so plainly; it is not a finding about the answer.
+ */
+function consultationResult(task: { title: string }, worker: BotProfile, run: AgentRun, answer: string, allowance: number) {
+  const review = runReview(run), route = review ? reviewRoute(review) : null;
+  const uncertain = run.status === "completed" && review?.status === "uncertain";
+  return {
+    title: task.title, answer: answer.slice(0, allowance), truncated: answer.length > allowance,
+    ...(answer.length > allowance ? { answerChars: answer.length } : {}),
+    status: run.status, error: run.error,
+    ...(uncertain ? {
+      review: route === "not_verified" ? "Jev's review reached no conclusion about this answer; judge it by its evidence."
+        : `The consultation completed and returned findings. Jev's uncertainty is advisory; assess the findings and recorded evidence against the owner's requirements. ${reviewReason(review)}`,
+      reviewAdvisory: { status: review.status, route, coverage: review.coverage, detail: reviewReason(review) },
+    } : {}),
+    bot: botIdentity(worker, false), runId: run.id, conversationId: run.conversation_id,
+    usage: run.stats ? workerUsage(run.stats) : null,
+  };
 }
 
 /** The worker's usage as the parent model sees it; speed telemetry is for Diagnostics, not the parent's prompt. */
@@ -66,14 +122,21 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
     assertGoogleConversationAccess(context.conversationId, target.id);
     prepared.push({ task, images: await taskImages(task, context, parent.workspace) });
   }
+  const outputsByTask = assignedOutputs(tasks, parent.workspace);
+  if (outputsByTask.some(outputs => outputs.length)) {
+    // A specialist writes files; the coordinator must not hold the workspace while it waits for them.
+    const resources = await quiesceRunResources(parent.id, new Error("Settling processes before a specialist writes."));
+    if (!resources.settled || !releaseWorkspaceWriter(parent.id)) throw new Error("A local process from an earlier step has not settled, so no specialist was started. Wait for it, then delegate again.");
+  }
   context.signal.throwIfAborted();
+  const allowance = answerAllowance(contextLimit(resolveEndpoint(context.endpoint || parent.endpoint)), tasks.length);
   // Reserve the complete batch synchronously, before any provider request.
-  const entries: { entry: ReturnType<typeof beginRun>; task: { title: string; prompt: string } }[] = [];
+  const entries: { entry: ReturnType<typeof beginRun>; task: { title: string; prompt: string }; outputs: string[] }[] = [];
   db().exec("BEGIN IMMEDIATE");
   try {
     assertGoogleConversationAccess(context.conversationId, sender.id);
     assertCapacity();
-    for (const { task, images } of prepared) {
+    for (const [index, { task, images }] of prepared.entries()) {
       const target = task.bot_id ? getBot(task.bot_id) : sender;
       if (target.id !== sender.id && !sender.teammates.includes(target.id)) throw new Error("This bot is not an allowed teammate. Check the team settings.");
       assertGoogleConversationAccess(context.conversationId, target.id);
@@ -85,7 +148,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       // Consultations inherit the configured deadline and shared task allowance,
       // including unlimited settings; read-only work has no separate hidden timer.
       const entry = beginRun(conversation.id, parent.workspace, endpoint.id, (task.bot_id ? target.model : "") || context.model || parent.model, undefined, { parentRunId: parent.id });
-      entries.push({ entry, task });
+      entries.push({ entry, task, outputs: outputsByTask[index] });
       db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, parent.id, task.title);
       const message = addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });
       for (const image of images) addAttachment(message.id, image);
@@ -94,7 +157,13 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
   } catch (error) {
     db().exec("ROLLBACK"); for (const { entry } of entries) entry.dispose(); throw error;
   }
-  return Promise.all(entries.map(async ({ entry, task }) => {
+  // Specialists write the shared workspace, so they take turns; read-only consultations run alongside them.
+  let writerTurn: Promise<unknown> = Promise.resolve();
+  return Promise.all(entries.map(async ({ entry, task, outputs }) => {
+    const specialist = outputs.length > 0;
+    const myTurn = specialist ? writerTurn : Promise.resolve();
+    let finishTurn = () => {};
+    if (specialist) writerTurn = new Promise<void>(resolve => { finishTurn = resolve; });
     const cancel = () => entry.controller.abort(context.signal!.reason);
     context.signal!.addEventListener("abort", cancel, { once: true });
     if (context.signal!.aborted) cancel();
@@ -102,28 +171,30 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       const worker = JSON.parse(entry.run.bot_snapshot!) as BotProfile;
       context.emit?.({ type: "stage", id: entry.run.id, label: `${worker.avatar} ${worker.name}: ${task.title}`, detail: `Delegated by ${sender.name}`, state: "active", icon: "list" });
       // A worker is part of its parent's task: a Reasoning change made while the task runs applies from the next message.
-      const result = await asWorker(() => executeRun(entry, () => {}, { modelReasoning: context.modelReasoning }));
+      await myTurn;
+      const run = () => executeRun(entry, () => {}, { modelReasoning: context.modelReasoning });
+      const result = await (specialist ? asSpecialist(outputs, run) : asWorker(run));
+      if (specialist) {
+        releaseWorkspaceWriter(entry.run.id);
+        const created = outputs.filter(path => existsSync(resolveInside(path, parent.workspace)));
+        recordRunArtifacts(parent.id, parent.workspace, created, "specialist");
+      }
       inheritGoogleSources(result.run.conversation_id, context.conversationId, sender.id);
       // Completed means the consultation returned findings, not that Jev verified
       // them. Preserve both ordinary abstentions and uncertain negative leans.
       const review = runReview(result.run), route = review ? reviewRoute(review) : null;
       const uncertain = result.run.status === "completed" && review?.status === "uncertain";
       context.emit?.({ type: "stage", id: entry.run.id, label: task.title, detail: `Worker ${result.run.status}${uncertain ? ` · ${reviewSummary(review)?.label ?? NOT_VERIFIED}` : ""}`, state: result.run.status === "completed" ? uncertain ? route === "needs_review" ? "warning" : "unverified" : "done" : "warning", icon: "list" });
-      return { title: task.title, bot: botIdentity(worker, false), runId: result.run.id, conversationId: result.run.conversation_id,
-        status: result.run.status, ...(uncertain ? {
-          review: route === "not_verified" ? "Jev could not verify this answer; not a concern, but unconfirmed."
-            : `The consultation completed and returned findings. Jev's uncertainty is advisory; assess the findings and recorded evidence against the owner's requirements. ${reviewReason(review)}`,
-          reviewAdvisory: { status: review.status, route, coverage: review.coverage, detail: reviewReason(review) },
-        } : {}), error: result.run.error, answer: result.answer.slice(0, 18000), truncated: result.answer.length > 18000,
-        usage: result.run.stats ? workerUsage(result.run.stats) : null };
+      return { ...consultationResult(task, worker, result.run, result.answer, allowance),
+        ...(specialist ? { outputs: outputs.map(path => ({ path, created: existsSync(resolveInside(path, parent.workspace)) })) } : {}) };
     } catch (error) {
       // Wait for every sibling even if persisting one worker failed; the parent
       // must not resume workspace mutations while another worker is still reading.
       const message = error instanceof Error ? error.message : String(error);
       try { if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "failed", message); } catch { /* Preserve the original error. */ }
       entry.dispose();
-      return { title: task.title, runId: entry.run.id, conversationId: entry.run.conversation_id, status: "failed", error: message, answer: "", truncated: false, usage: null };
-    } finally { context.signal!.removeEventListener("abort", cancel); }
+      return { title: task.title, answer: "", truncated: false, status: "failed", error: message, runId: entry.run.id, conversationId: entry.run.conversation_id, usage: null };
+    } finally { finishTurn(); context.signal!.removeEventListener("abort", cancel); }
   }));
 }
 

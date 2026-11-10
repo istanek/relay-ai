@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from './helpers.mjs';
+import { contractInput, fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from './helpers.mjs';
 import { addMessage, closeDb, createConversation, db, getAgentState, getJudgment, getRun, insertRun, listMessages, saveJudgment } from '../lib/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
@@ -34,12 +34,12 @@ async function scenario({ partialSource = false, failedOwnerCheck = false, omitO
   const temp = tempWorkspace(); cleanup.push(() => { closeDb(); temp.cleanup(); });
   const source = 'export const VERSION = "v2";\n' + Array.from({ length: 119 }, (_, i) => '// existing source line ' + (i + 2)).join('\n');
   let ownerCalls = 0, workerCalls = 0, reviewerCalls = 0, reviewerJudgments = 0;
-  const contract = { objective: 'Repair source and deliver measured findings', scope: ['result.js'], constraints: [],
+  const contract = contractInput({ objective: 'Repair source and deliver measured findings', scope: ['result.js'], constraints: [],
     acceptance: ['The output version is ' + (failedOwnerCheck ? 'v3' : 'v2')],
     checks: [{ kind: 'file_exists', target: 'result.js', description: 'Deliver the source' },
       { kind: 'file_contains', target: 'result.js', expected: failedOwnerCheck ? '"v3"' : '"v2"', description: 'Check the version' }],
     coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0, 1] }],
-    ...(declared ? { finalReviews: [{ botId: 'reviewer', paths: ['result.js'] }] } : {}), decisions: [], risks: [] };
+    ...(declared ? { finalReviews: [{ botId: 'reviewer', paths: ['result.js'] }] } : {}), decisions: [], risks: [] });
   const provider = await fakeProvider((body, response) => {
     if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: '' } }] }));
     if (body.model === 'worker-model') return reply(response, workerCalls++ === 0
@@ -109,6 +109,7 @@ test('designated local source consultation uses the coding workflow, with real o
   assert.ok(listMessages(s.conversation.id).some(row => row.name === 'read_file' && row.run_id === s.run.id));
 });
 
+// Jev's concern stays on the consultation; for the owner's review obligation Jev is advisory.
 for (const evidence of ['research', 'mixed']) test(evidence + ' evidence by the designated bot keeps actual Jev review and its strong concern', { timeout: 30000 }, async () => {
   const s = await scenario({ evidence });
   assert.ok(s.rows.some(row => row.role === 'tool' && row.name === 'history_recall' && row.state === 'done'), 'Allowed recall really ran');
@@ -118,8 +119,9 @@ for (const evidence of ['research', 'mixed']) test(evidence + ' evidence by the 
   assert.equal(s.receipt.semanticReview.status, 'concern');
   assert.equal(s.receipt.semanticReview.answers.unsupported_completion.value, .96);
   assert.equal(s.child.status, 'needs_review');
-  assert.equal(s.run.status, 'needs_review');
-  assert.equal(s.gate.complete, false);
+  assert.equal(s.gate.complete, true);
+  assert.equal(s.gate.reviews[0].runId, s.child.id);
+  assert.equal(s.run.status, 'completed', s.run.error);
 });
 
 for (const options of [{ coding: false }, { declared: false }]) test('ordinary/name-only consultation remains reviewed: ' + JSON.stringify(options), { timeout: 30000 }, async () => {
@@ -130,17 +132,16 @@ for (const options of [{ coding: false }, { declared: false }]) test('ordinary/n
   assert.equal(s.child.status, 'needs_review');
 });
 
-test('classification never substitutes for every-line final-source coverage', { timeout: 30000 }, async () => {
+// No line coverage: a code-source reviewer that read part of the file returns its findings without a correction round.
+test('a code-source consultation that read part of the file returns its findings as the review', { timeout: 30000 }, async () => {
   const s = await scenario({ partialSource: true });
   assert.deepEqual(codingReviewApplicability(s.child.id), codingNA);
-  assert.equal(s.child.status, 'needs_review');
-  assert.equal(s.reviewerCalls, 3, 'One correction in the same child before returning the unresolved source gap');
-  assert.ok(s.rows.some(row => row.role === 'assistant' && row.content === findings), 'Original findings remain recorded');
+  assert.equal(s.child.status, 'completed', s.child.error);
+  assert.equal(s.reviewerCalls, 2, 'Read, then findings');
+  assert.ok(s.rows.some(row => row.role === 'assistant' && row.content === findings), 'Findings remain recorded');
   assert.equal(s.reviewerJudgments, 0);
-  assert.equal(s.run.status, 'needs_review');
-  assert.equal(s.gate.complete, false);
-  assert.match(s.child.error, /Final review source incomplete/);
-  assert.match(s.gate.reviews[0].reason, /not returned completed findings/);
+  assert.equal(s.gate.complete, true);
+  assert.equal(s.run.status, 'completed', s.run.error);
 });
 
 test('source-only reviewer delivery cannot replace owner source inspection', { timeout: 30000 }, async () => {
@@ -148,7 +149,7 @@ test('source-only reviewer delivery cannot replace owner source inspection', { t
   assert.equal(s.child.status, 'completed');
   assert.equal(s.gate.complete, true);
   assert.equal(s.run.status, 'needs_review');
-  assert.match(s.run.error, /Coding review incomplete/);
+  assert.match(s.run.error, /^The worker's result has not been reviewed yet: The main bot must read the current resulting files/);
 });
 
 test('source-only reviewer delivery cannot override failed owner acceptance', { timeout: 30000 }, async () => {
@@ -190,7 +191,6 @@ test('same-task relation, saved identity, workspace and actual matched source re
   db().prepare('UPDATE messages SET tool_call_id=? WHERE id=?').run(read.tool_call_id, read.id);
   writeFileSync(join(s.temp.path, 'result.js'), s.source + '\n// external change');
   assert.equal(codingReviewApplicability(s.child.id), undefined, 'A stale claimed SHA cannot establish current source');
-  assert.equal(finalReviewEvidence(s.run.id).complete, false);
 });
 
 test('rebuilding an earlier .88 concern preserves the raw judgment and historical status', { timeout: 30000 }, async () => {

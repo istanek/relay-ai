@@ -2,6 +2,10 @@ import { createHash } from "node:crypto";
 import { posix, win32 } from "node:path";
 import { RECALL_PAGE_BYTES } from "./observations";
 
+/** Tools that record the agent's own plan or contract: neither evidence nor a stall. */
+const BOOKKEEPING_TOOLS = new Set(["update_plan", "set_task_contract", "revise_checks"]);
+const MAX_NEUTRAL_BOOKKEEPING = 2;
+
 export const INSPECTION_STALL_REASON = "Stopped repeated inspections after a bounded correction because they produced no new evidence or changed result. Report the verified findings and their coverage; any unverified or unfinished work remains unfinished.";
 
 type RecordValue = Record<string, any>;
@@ -103,6 +107,8 @@ export class RunProgress {
   private lines = new Map<string, string>();
   private sourceColumns = new Map<string, [number, number][]>();
   private stalled = 0;
+  /** Consecutive plan or contract saves without new evidence. */
+  private bookkeeping = 0;
   private warned = false;
   private correctedAt: number | null = null;
   private recent: string[] = [];
@@ -396,11 +402,9 @@ export class RunProgress {
       const { pid: _pid, ...commandResult } = result;
       const evidence = name === "run_command" ? { ...commandResult, stdout: diagnosticOutput(commandResult.stdout), stderr: diagnosticOutput(commandResult.stderr) } : verificationProgress(result);
       add(`check:${name}:${name === "run_command" ? String(args.command).trim() : ""}:${hash(stableResult(evidence))}`);
-    } else if (state === "done" && name === "set_task_contract") {
-      // Durable versions only change for changed criteria. A repeated save's
-      // acknowledgement, submitting run ID or recall pointer is not progress.
-      if (Number.isSafeInteger(result.contractVersion) && result.contractVersion > 0) add(`contract:${result.contractVersion}`);
-      else if (result.contract && typeof result.contract === "object") add(`contract:${hash(stableResult(result.contract))}`);
+    } else if (state === "done" && (name === "set_task_contract" || name === "revise_checks")) {
+      // A new contract version is progress; a save that changed nothing is not.
+      if (result.saved === true) add(`contract:${Number.isSafeInteger(result.version) ? result.version : hash(stableResult(result.contract))}`);
     } else if (state === "done" && ["handoff_to_bot", "delegate_tasks", "schedule_task"].includes(name)) {
       add(`control:${name}:${hash(stableResult(result))}`);
     } else if (state === "done") {
@@ -414,8 +418,13 @@ export class RunProgress {
       this.correctedAt = null;
       this.recovered.clear(); this.recoveryImages = 0; this.recoveryBytes = 0;
     }
-    this.stalled = fresh ? 0 : restored ? this.stalled : this.stalled + 1;
-    this.recent.push(`${name}${args.path ? ` ${String(args.path).slice(0, 120)}` : ""}: ${fresh ? "new evidence" : restored ? "restored evicted evidence" : "no new evidence"}`);
+    // Bookkeeping neither proves progress nor counts against it: a refused or unchanged contract save is the model
+    // fixing its own record, which the harness asks it to do. Only a few in a row, though: endless plan rewrites
+    // without new evidence are still a loop.
+    this.bookkeeping = fresh ? 0 : BOOKKEEPING_TOOLS.has(name) ? this.bookkeeping + 1 : 0;
+    const neutral = !fresh && BOOKKEEPING_TOOLS.has(name) && this.bookkeeping <= MAX_NEUTRAL_BOOKKEEPING;
+    this.stalled = fresh ? 0 : restored || neutral ? this.stalled : this.stalled + 1;
+    this.recent.push(`${name}${args.path ? ` ${String(args.path).slice(0, 120)}` : ""}: ${fresh ? "new evidence" : restored ? "restored evicted evidence" : neutral ? "bookkeeping" : "no new evidence"}`);
     this.recent = this.recent.slice(-5);
     const warning = !this.warned && this.stalled >= 4;
     if (warning) this.warned = true;

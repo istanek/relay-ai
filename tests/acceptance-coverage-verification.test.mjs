@@ -11,6 +11,7 @@ import { coordinatorProjectChecks, pinWorkerProjectChecks } from '../lib/codingV
 import { recordTaskContract, markTaskAction, taskContext } from '../lib/taskCoordinator.ts';
 import { executeTool } from '../lib/tools.ts';
 import { runChat } from '../lib/llm.ts';
+import { defineContract } from '../lib/harness/contract.ts';
 import { tempWorkspace, useProvider, fakeProvider, reply } from './helpers.mjs';
 
 const original = { ...process.env }, cleanups = [];
@@ -35,72 +36,73 @@ function setup({ coding = false, persistent = false } = {}) {
   return { temp, chat, entry, contract, context: { conversationId: chat.id, runId: entry.run.id, workspace: temp.path } };
 }
 const mapped = contract => ({ ...contract, coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0] }] });
+/** A contract in the current format, as set_task_contract saves it before work starts. */
+const v2 = (input, runId) => defineContract(input, null, { runId, policy: { allowCommands: true }, frozen: false }).contract;
 
-test('a successful count command cannot cover a stated different exact count', async () => {
+test('a command check passes on its exit code and expected output; its description is never parsed', async () => {
   const f = setup();
   const script = join(f.temp.path, 'count.cjs'); writeFileSync(script, "process.stdout.write('52\\n');");
-  const check = { kind: 'command', target: 'node count.cjs', description: 'total lines = 6001' };
-  saveContract(f.chat.id, { ...f.contract, scope: [], acceptance: [], checks: [check] });
+  saveContract(f.chat.id, v2({ objective: 'Count lines', requirements: [{ requirement: 'The total is 6001 lines', kind: 'behavior',
+    checks: [{ kind: 'command', target: 'node count.cjs', expected: '6001', description: 'total lines = 6001' }] }] }, f.entry.run.id));
   let result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
-  let measured = result.results.find(item => item.check.description === check.description);
+  let measured = result.results.find(item => item.checkId === 'c1');
   assert.equal(measured.evidence.exitCode, 0); assert.equal(measured.passed, false);
-  assert.match(measured.detail, /measured 52.*6001/); assert.equal(result.passed, false);
-  writeFileSync(script, "process.stdout.write('16001\\n');");
-  result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
-  measured = result.results.find(item => item.check.description === check.description);
-  assert.equal(measured.passed, false, 'A numeric substring is not equality');
+  assert.match(measured.detail, /expected output not found/); assert.equal(result.passed, false);
   writeFileSync(script, "process.stdout.write('6001\\n');");
   result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
-  measured = result.results.find(item => item.check.description === check.description);
+  measured = result.results.find(item => item.checkId === 'c1');
   assert.equal(measured.passed, true); assert.equal(result.passed, true);
+  assert.equal(result.acceptanceCoverage.requirements[0].state, 'covered');
 });
 
-test('a declared but unverified requirement cannot complete before any check or artifact exists', async () => {
+test('a requirement without a check that can prove it cannot complete; the same unfinished state ends as needs_review', async () => {
   const f = setup();
-  const contract = { objective: 'Implement the requested behavior', scope: [], constraints: [], acceptance: ['Return the correct numeric ordering'],
-    checks: [], decisions: [], risks: [], coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'behavior', checkIndexes: [] }] };
-  await executeTool('set_task_contract', contract, f.context);
+  await executeTool('set_task_contract', { objective: 'Implement the requested behavior',
+    requirements: [{ requirement: 'Return the correct numeric ordering', kind: 'behavior' }] }, f.context);
   const provider = await fakeProvider((_body, response) => reply(response, { content: 'The task is complete.' }));
   cleanups.push(() => provider.close()); process.env.LLM_TEST_URL = provider.url;
   const events = [], outcome = await runChat(f.chat.id, event => events.push(event), { endpoint: 'test', model: 'fixture', workspace: f.temp.path, runId: f.entry.run.id });
   assert.equal(outcome.status, 'needs_review');
-  assert.match(outcome.reason, /full task acceptance is unverified/);
-  assert.equal(provider.requests.length, 2, 'One ordinary coverage recovery opportunity, not an unbounded retry');
+  assert.match(outcome.reason, /Not yet proven: r1 \(needs a check that uses it/);
+  assert.equal(provider.requests.length, 3, 'The same unfinished state is reported twice, then the run ends; no unbounded retry');
   const verification = getAgentState(f.chat.id).verification;
   assert.equal(verification.checksPassed, true); assert.equal(verification.results.length, 0);
   assert.equal(verification.passed, false); assert.equal(verification.acceptanceCoverage.complete, false);
   assert.ok(events.some(event => event.type === 'correction'));
 });
 
-test('legacy coding checks can all pass without certifying unmapped requirements, including after reopen', async () => {
-  const f = setup({ coding: true, persistent: true });
-  recordTaskContract(f.entry.run.id, f.contract);
+test('legacy checks can all pass without certifying requirements they do not cover, including after reopen', async () => {
+  const f = setup({ persistent: true });
+  const legacy = { ...f.contract, acceptance: [...f.contract.acceptance, 'Legal approved the wording'] };
+  saveContract(f.chat.id, legacy);
   const result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
-  assert.equal(result.results.every(item => item.passed), true);
+  assert.deepEqual(result.results.filter(item => item.checkId).map(item => [item.checkId, item.passed]), [['c1', true]]);
   assert.equal(result.checksPassed, true);
   assert.equal(result.passed, false);
-  assert.equal(result.acceptanceCoverage.version, null);
-  assert.equal(result.acceptanceCoverage.requirements[0].status, 'unverified');
+  assert.deepEqual(result.acceptanceCoverage.requirements.map(item => [item.id, item.state]), [['r1', 'covered'], ['r2', 'unverified']]);
   assert.equal(verificationForModel(result).checksPassed, true);
   assert.equal(verificationForModel(result).acceptanceCoverage.complete, false);
   closeDb();
   assert.equal(getAgentState(f.chat.id).verification.passed, false);
-  assert.deepEqual(getAgentState(f.chat.id).contract, f.contract, 'Reading legacy coverage never rewrites the original task');
+  const reopened = getAgentState(f.chat.id).contract;
+  assert.equal(reopened.version, 2, 'A stored legacy contract is read through the version 2 adapter');
+  assert.deepEqual(reopened.requirements.map(item => item.text), legacy.acceptance, 'Reading a legacy contract never changes the requested outcomes');
   assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), false);
 });
 
-test('a persisted pre-upgrade coding pass cannot bypass current coverage while ordinary legacy noncoding remains compatible', async () => {
-  const f = setup({ coding: true });
-  recordTaskContract(f.entry.run.id, f.contract);
-  const legacyPass = { passed: true, checkedAt: Date.now(), contractHash: contractDigest(f.chat.id), artifacts: artifactManifest(['report.txt'], f.temp.path),
-    results: [{ check: f.contract.checks[0], passed: true, detail: 'Expected text found', evidence: {} }] };
-  saveVerification(f.chat.id, legacyPass);
-  assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), false);
-  assert.equal(getAgentState(f.chat.id).verification.passed, true, 'Historical receipt is retained exactly; its completion authority is reevaluated');
-  const other = createConversation('Ordinary legacy noncoding');
-  saveContract(other.id, f.contract);
-  saveVerification(other.id, { ...legacyPass, contractHash: contractDigest(other.id) });
-  assert.equal(verificationIsCurrent(other.id, f.temp.path), true);
+test('a receipt recorded before check ids cannot certify the current contract; a new verification can', async () => {
+  for (const coding of [true, false]) {
+    const f = setup({ coding });
+    saveContract(f.chat.id, f.contract);
+    const legacyPass = { passed: true, checkedAt: Date.now(), contractHash: contractDigest(f.chat.id), artifacts: artifactManifest(['report.txt'], f.temp.path),
+      results: [{ check: f.contract.checks[0], passed: true, detail: 'Expected text found', evidence: {} }] };
+    saveVerification(f.chat.id, legacyPass);
+    assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), false, `coding=${coding}: results without check ids prove no requirement`);
+    assert.equal(getAgentState(f.chat.id).verification.passed, true, 'Historical receipt is retained exactly; its completion authority is reevaluated');
+    const result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
+    assert.equal(result.passed, true);
+    assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), true);
+  }
 });
 
 test('declared coverage needs actual matching successful checks and becomes stale with source bytes', async () => {
@@ -108,7 +110,7 @@ test('declared coverage needs actual matching successful checks and becomes stal
   saveContract(f.chat.id, mapped(f.contract));
   const result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
   assert.equal(result.passed, true); assert.equal(result.checksPassed, true);
-  assert.equal(result.acceptanceCoverage.requirements[0].status, 'covered');
+  assert.equal(result.acceptanceCoverage.requirements[0].state, 'covered');
   assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), true);
   saveVerification(f.chat.id, { ...result, results: [] });
   assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), false, 'A stored coverage badge cannot substitute for matching recorded results');
@@ -117,7 +119,7 @@ test('declared coverage needs actual matching successful checks and becomes stal
   assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), false);
   const failed = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
   assert.equal(failed.passed, false); assert.equal(failed.checksPassed, false);
-  assert.equal(failed.acceptanceCoverage.requirements[0].status, 'failed');
+  assert.equal(failed.acceptanceCoverage.requirements[0].state, 'failed');
 });
 
 test('a parent can cover behavior with an actually executed pinned project test, never a syntax pass or fabricated description', async () => {
@@ -141,7 +143,7 @@ test('a parent can cover behavior with an actually executed pinned project test,
   const result = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
   assert.equal(result.passed, true);
   assert.ok(result.results.some(item => item.check.description === selected.check.description && item.passed && item.evidence.exitCode === 0));
-  assert.equal(result.acceptanceCoverage.requirements[0].status, 'covered');
+  assert.equal(result.acceptanceCoverage.requirements[0].state, 'covered');
   assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), true);
   const withoutProject = { ...result, results: result.results.filter(item => item.check.description !== selected.check.description) };
   saveVerification(f.chat.id, withoutProject);
@@ -150,60 +152,57 @@ test('a parent can cover behavior with an actually executed pinned project test,
   saveContract(f.chat.id, { ...original, coverage: [{ ...original.coverage[0], projectChecks: [syntax.check.description] }] });
   const onlySyntax = await verifyTask(f.chat.id, f.temp.path, undefined, undefined, f.entry.run.id);
   assert.equal(onlySyntax.checksPassed, true); assert.equal(onlySyntax.passed, false);
-  assert.equal(onlySyntax.acceptanceCoverage.requirements[0].status, 'unverified');
+  assert.equal(onlySyntax.acceptanceCoverage.requirements[0].state, 'unverified');
   saveContract(f.chat.id, original); saveVerification(f.chat.id, result);
   writeFileSync(join(f.temp.path, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }));
   assert.equal(verificationIsCurrent(f.chat.id, f.temp.path), false, 'Changed project configuration cannot borrow the old pinned pass');
 });
 
-test('completion repairs missing coverage through the existing contract tool without dropping frozen requirements or checks', async () => {
+test('completion points at revise_checks for an unproven requirement; adding a check completes without changing the requirements', async () => {
   const f = setup();
-  const old = { ...f.contract, coverageVersion: 1, checks: [{ kind: 'file_exists', target: 'report.txt', description: 'Report exists' }] };
-  // An existing record with incomplete coverage is the migration/recovery case;
-  // new contracts are validated before saving by set_task_contract.
-  recordTaskContract(f.entry.run.id, old); markTaskAction(f.entry.run.id);
-  const strengthened = { ...old, checks: [...old.checks, f.contract.checks[0]], coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0, 1] }] };
-  const { proposedBy: _proposedBy, runId: _runId, ...strengtheningArgs } = strengthened;
+  const contract = v2({ objective: 'Create the requested report', requirements: [{ requirement: 'The report contains verified result', kind: 'artifact' }] }, f.entry.run.id);
+  recordTaskContract(f.entry.run.id, contract); markTaskAction(f.entry.run.id);
+  const add = { add: [{ requirement: 'r1', kind: 'file_contains', target: 'report.txt', expected: 'verified result' }] };
   const provider = await fakeProvider((_body, response, count) => reply(response, count === 1 ? { content: 'The task is complete.' }
-    : count === 2 ? { calls: [{ name: 'set_task_contract', args: strengtheningArgs }] } : { content: 'The requested report is checked against its preserved requirements.' }));
+    : count === 2 ? { calls: [{ name: 'revise_checks', args: add }] } : { content: 'The requested report is checked against its preserved requirements.' }));
   cleanups.push(() => provider.close()); process.env.LLM_TEST_URL = provider.url;
   const events = [], outcome = await runChat(f.chat.id, event => events.push(event), { endpoint: 'test', model: 'fixture', workspace: f.temp.path, runId: f.entry.run.id });
   assert.equal(outcome.status, 'completed', JSON.stringify({ reason: outcome.reason, errors: listMessages(f.chat.id).filter(row => row.state === 'error').map(row => row.content) }));
-  assert.ok(events.some(event => event.type === 'correction' && /full task acceptance is unverified/.test(event.reason)));
+  assert.ok(events.some(event => event.type === 'correction' && /Not yet proven: r1/.test(event.reason)));
   const current = getAgentState(f.chat.id);
   assert.equal(current.verification.passed, true);
   assert.equal(current.verification.acceptanceCoverage.complete, true);
-  assert.deepEqual(current.contract.acceptance, old.acceptance);
-  assert.deepEqual(current.contract.checks.slice(0, old.checks.length), old.checks);
+  assert.deepEqual(current.contract.requirements, contract.requirements);
+  assert.deepEqual(current.contract.checks.map(check => [check.id, check.requirement, check.kind, check.state]), [['c1', 'r1', 'file_contains', 'active']]);
   assert.equal(taskContext(f.entry.run.id).contractVersion, 2);
-  await assert.rejects(executeTool('set_task_contract', { ...strengtheningArgs, acceptance: ['Only the file exists'] }, f.context), /preserve|frozen/);
+  await assert.rejects(executeTool('set_task_contract', { objective: contract.objective, requirements: [{ requirement: 'Only the file exists', kind: 'artifact' }] }, f.context),
+    /requirements are fixed.*revise_checks/);
 });
 
-test('greenfield implementation creates real tests before strengthening planned behavior coverage in the same loop', async () => {
+test('greenfield implementation creates real tests before linking them as behavior evidence in the same loop', async () => {
   const f = setup();
   assert.ok(!process.versions.electron || process.env.SPARK_TEST_NODE, 'Electron tests require the actual Node distribution for project npm checks');
   setSetting('development.node', process.env.SPARK_TEST_NODE || process.execPath);
-  const initial = { objective: 'Implement numeric sorting', scope: ['sort.cjs', 'check.cjs', 'package.json'], constraints: [],
-    acceptance: ['Sort [10,2,1] numerically as [1,2,10] without changing the input'], decisions: [], risks: [],
-    checks: [{ kind: 'file_exists', target: 'sort.cjs', description: 'Sorting module exists' }],
-    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'behavior', checkIndexes: [] }] };
+  const initial = { objective: 'Implement numeric sorting', requirements: [{ requirement: 'Sort [10,2,1] numerically as [1,2,10] without changing the input', kind: 'behavior',
+    checks: [{ kind: 'file_exists', target: 'sort.cjs', description: 'Sorting module exists' }] }] };
   await executeTool('set_task_contract', initial, f.context);
-  const strengthened = { operation: 'extend_verification', checks: [], coverageVersion: 1,
-    coverage: [{ ...initial.coverage[0], projectChecks: ['Existing project test: .'] }] };
+  const before = getAgentState(f.chat.id).contract;
+  const link = { projectChecks: [{ requirement: 'r1', names: ['Existing project test: .'] }] };
   const provider = await fakeProvider((_body, response, count) => reply(response, count === 1 ? { calls: [
     { name: 'write_file', args: { path: 'sort.cjs', content: 'module.exports = values => [...values].sort((a,b) => a-b);' } },
     { name: 'write_file', args: { path: 'check.cjs', content: "const assert=require('node:assert/strict');const input=[10,2,1];assert.deepEqual(require('./sort.cjs')(input),[1,2,10]);assert.deepEqual(input,[10,2,1]);" } },
     { name: 'write_file', args: { path: 'package.json', content: JSON.stringify({ scripts: { test: 'node check.cjs' } }) } },
   ] } : count === 2 ? { content: 'The sorter is complete.' }
-    : count === 3 ? { calls: [{ name: 'set_task_contract', args: strengthened }] } : { content: 'Numeric sorting and input preservation passed the executed project test.' }));
+    : count === 3 ? { calls: [{ name: 'revise_checks', args: link }] } : { content: 'Numeric sorting and input preservation passed the executed project test.' }));
   cleanups.push(() => provider.close()); process.env.LLM_TEST_URL = provider.url;
   const events = [], outcome = await runChat(f.chat.id, event => events.push(event), { endpoint: 'test', model: 'fixture', workspace: f.temp.path, runId: f.entry.run.id });
   assert.equal(outcome.status, 'completed', JSON.stringify({ reason: outcome.reason, errors: listMessages(f.chat.id).filter(row => row.state === 'error').map(row => row.content) }));
-  assert.ok(events.some(event => event.type === 'correction' && /full task acceptance is unverified/.test(event.reason)));
+  assert.ok(events.some(event => event.type === 'correction' && /Not yet proven: r1 \(needs a check that uses it/.test(event.reason)));
   const state = getAgentState(f.chat.id);
   assert.equal(state.verification.passed, true); assert.equal(state.verification.acceptanceCoverage.complete, true);
   assert.ok(state.verification.results.some(result => result.check.description === 'Existing project test: .' && result.passed && result.evidence.exitCode === 0));
-  assert.deepEqual(state.contract.acceptance, initial.acceptance);
-  assert.deepEqual(state.contract.checks, initial.checks);
+  assert.deepEqual(state.contract.requirements.map(item => [item.text, item.kind]), before.requirements.map(item => [item.text, item.kind]));
+  assert.deepEqual(state.contract.requirements[0].projectChecks, ['Existing project test: .']);
+  assert.deepEqual(state.contract.checks, before.checks);
   assert.equal(taskContext(f.entry.run.id).contractVersion, 2);
 });

@@ -243,7 +243,7 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   const computerAccess = assertComputerToolAccess(tool, context);
   const ask = tool === "control_shared_window" || Boolean(computerAccess) || harnessSettings().approvalMode === "ask";
   const checks = tool === "verify_task" ? Array.isArray(args.checks) ? args.checks as { target: string; script?: string }[]
-    : getAgentState(context.conversationId).contract?.checks.filter(check => check.kind === "command") ?? [] : [];
+    : getAgentState(context.conversationId).contract?.checks.filter(check => check.state === "active" && check.kind === "command") ?? [] : [];
   // Auto mode still pauses for a command that reaches beyond the task: ending other processes, deleting outside the
   // workspace, power, disks or registry, host tasks/services, the app's saved keys, or an encoded command; and for
   // runnable script writes that reach for keys or change host tasks/services.

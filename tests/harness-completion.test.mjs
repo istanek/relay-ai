@@ -1,0 +1,94 @@
+// The pure completion decision: one snapshot of evidence in, one outcome out, and a blocked state always says what to do.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { evaluateCompletion } from '../lib/harness/completion.ts';
+
+const snapshot = (overrides = {}) => ({
+  role: 'owner', artifactDuty: true, verificationRequired: true,
+  verification: { fresh: true, passed: true, failures: [], requirements: { requirements: [], complete: true, revisions: [] } },
+  inputsUnchangedSinceVerification: false, codingReview: null, pendingReviews: [],
+  unresolvedOperation: false, cleanupSettled: true, recordedOnly: false, ...overrides,
+});
+const failedVerification = (extra = {}) => ({ fresh: false, passed: false, failures: ['c2 No CDN: Forbidden text is present'],
+  requirements: { requirements: [{ id: 'r2', text: 'No CDN', kind: 'artifact', state: 'failed', detail: 'c2: Forbidden text is present' }], complete: false, revisions: [] }, ...extra });
+
+test('verified work with current reviews completes', () => {
+  assert.deepEqual(evaluateCompletion(snapshot()), { outcome: 'completed', notes: [] });
+});
+
+test('work that needs verification and has none fresh asks the harness to verify', () => {
+  assert.deepEqual(evaluateCompletion(snapshot({ verification: null })), { outcome: 'verify' });
+  assert.deepEqual(evaluateCompletion(snapshot({ verification: { fresh: false, passed: true, failures: [] } })), { outcome: 'verify' });
+});
+
+test('a failed verification on unchanged inputs is blocked with concrete actions, not re-run', () => {
+  const decision = evaluateCompletion(snapshot({ verification: failedVerification(), inputsUnchangedSinceVerification: true }));
+  assert.equal(decision.outcome, 'blocked');
+  assert.match(decision.reason, /c2 No CDN: Forbidden text is present/);
+  assert.ok(decision.actions.some(action => /revise_checks/.test(action)), 'a wrong check can be replaced');
+  assert.ok(decision.actions.length >= 2);
+});
+
+test('a failed verification after changes is verified again', () => {
+  assert.deepEqual(evaluateCompletion(snapshot({ verification: failedVerification() })), { outcome: 'verify' });
+});
+
+test('an unproven requirement points at revise_checks', () => {
+  const verification = { fresh: false, passed: false, failures: [], requirements: { complete: false, revisions: [],
+    requirements: [{ id: 'r1', text: 'Totals', kind: 'behavior', state: 'unverified', detail: 'needs a check that runs it (browser, command or project test); add one with revise_checks' }] } };
+  const decision = evaluateCompletion(snapshot({ verification, inputsUnchangedSinceVerification: true }));
+  assert.equal(decision.outcome, 'blocked');
+  assert.ok(decision.actions.some(action => /Add a check that can prove/.test(action)));
+});
+
+test('a pending requested review blocks the owner with the reviewer named', () => {
+  const decision = evaluateCompletion(snapshot({ pendingReviews: [{ reviewer: 'Einstein', reason: 'Einstein ran out of its output budget before answering; ask again with fewer or smaller files.' }] }));
+  assert.equal(decision.outcome, 'blocked');
+  assert.match(decision.reason, /Einstein/);
+  assert.ok(decision.actions.some(action => /Ask Einstein/.test(action)));
+});
+
+test('a coding worker hands back instead of being asked to repair', () => {
+  const decision = evaluateCompletion(snapshot({ role: 'implementation', verification: failedVerification(), inputsUnchangedSinceVerification: true }));
+  assert.equal(decision.outcome, 'stop');
+  assert.match(decision.reason, /^Worker handback:/);
+});
+
+test('a closing summary is judged on recorded evidence only', () => {
+  assert.equal(evaluateCompletion(snapshot({ recordedOnly: true })).outcome, 'completed');
+  assert.equal(evaluateCompletion(snapshot({ recordedOnly: true, verification: null })).outcome, 'stop');
+  assert.equal(evaluateCompletion(snapshot({ recordedOnly: true, verification: failedVerification(), inputsUnchangedSinceVerification: true })).outcome, 'stop');
+});
+
+test('unknown outcomes, unsettled processes and broken checkers stop with a reason', () => {
+  assert.equal(evaluateCompletion(snapshot({ unresolvedOperation: true })).outcome, 'stop');
+  assert.equal(evaluateCompletion(snapshot({ cleanupSettled: false })).outcome, 'stop');
+  const decision = evaluateCompletion(snapshot({ verification: { fresh: false, passed: false, failures: [], checkerProblem: 'the browser verifier is not installed' } }));
+  assert.deepEqual(decision, { outcome: 'stop', reason: 'The checks could not run: the browser verifier is not installed' });
+});
+
+test('work without a verification duty (research, advice) completes without checks', () => {
+  assert.equal(evaluateCompletion(snapshot({ artifactDuty: false, verification: null })).outcome, 'completed');
+  assert.equal(evaluateCompletion(snapshot({ verificationRequired: false, verification: null })).outcome, 'completed');
+});
+
+test('checks replaced along the way are reported with a completed result', () => {
+  const verification = { fresh: true, passed: true, failures: [], requirements: { requirements: [], complete: true,
+    revisions: [{ check: 'c7', replaces: 'c3', reason: 'The sites are a select, not cards.' }] } };
+  const decision = evaluateCompletion(snapshot({ verification }));
+  assert.equal(decision.outcome, 'completed');
+  assert.match(decision.notes[0], /c7 replaced c3/);
+});
+
+test('every blocked decision offers at least one action', () => {
+  const cases = [
+    snapshot({ verification: failedVerification(), inputsUnchangedSinceVerification: true }),
+    snapshot({ codingReview: { reason: 'the worker changed 3 files' } }),
+    snapshot({ pendingReviews: [{ reviewer: 'Einstein', reason: 'missing' }] }),
+  ];
+  for (const item of cases) {
+    const decision = evaluateCompletion(item);
+    assert.equal(decision.outcome, 'blocked');
+    assert.ok(decision.actions.length > 0);
+  }
+});

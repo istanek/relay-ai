@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { closeDb, createConversation, finishRun } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, finishRun } from "../lib/db.ts";
 import { mcpSetupPlan, mcpSetupCatalog, registerMcpFromAgent } from "../lib/mcpSetup.ts";
 import { disconnectMcp, mcpServers, publicMcpServers, saveMcpServer, listMcpTools } from "../lib/mcpServers.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
@@ -31,7 +31,11 @@ function run(root) {
 }
 
 test("An empty MCP registry exposes installation; Auto registers, connects and discovers without invoking tools", async () => {
-  const root = setup(); assert.ok(availableTools().some(tool => tool.function.name === "install_mcp_server")); assert.ok(!availableTools().some(tool => tool.function.name === "mcp_call"));
+  const root = setup(), asked = createConversation("Connect a service");
+  addMessage(asked.id, "user", "Connect the fixture MCP server.");
+  // Installation is offered once a conversation asks to connect or install something (lib/onDemandTools.ts).
+  assert.ok(!availableTools().some(tool => tool.function.name === "install_mcp_server"));
+  assert.ok(availableTools(undefined, asked.id).some(tool => tool.function.name === "install_mcp_server")); assert.ok(!availableTools().some(tool => tool.function.name === "mcp_call"));
   const result = await executeTool("install_mcp_server", config(), { conversationId: createConversation("Install").id, workspace: root });
   assert.equal(result.result.connected, true); assert.equal(result.result.tools[0].name, "echo"); assert.equal(mcpSetupCatalog()[0].status, "connected");
   assert.ok(availableTools().some(tool => tool.function.name === "mcp_call")); assert.equal(mcpServers()[0].sourceUrl, config().source_url);

@@ -1,5 +1,6 @@
 "use client";
 import WorkerResults from "./WorkerResults";
+import { readContract, readContractStatus } from "@/lib/harness/contract";
 import TaskOversight from "./TaskOversight";
 import StageAttachments from "./StageAttachments";
 import ReleaseWorkspace from "./ReleaseWorkspace";
@@ -31,9 +32,10 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
   const sources = useMemo(() => Array.from(new Map((receipt?.sources ?? []).map(source => [source.url, source])).values()), [receipt]);
   const commands = useMemo(() => (receipt?.commands ?? []).filter(command => typeof command?.command === "string"), [receipt]);
   const verification = receipt?.verification, notice = runNotice(run, error), review = receiptReviewSummary(receipt);
-  const coverage = verification?.acceptanceCoverage;
+  const coverage = readContractStatus(verification?.acceptanceCoverage);
+  const contract = readContract(receipt?.contract);
   const evidenceScope = verificationScope(verification);
-  const coveredRequirements = coverage?.requirements.filter(requirement => requirement.status === "covered").length ?? 0;
+  const coveredRequirements = coverage?.requirements.filter(requirement => requirement.state === "covered").length ?? 0;
   const codingWorkers = receipt?.codingWorkers ?? [];
   const workerChanges = codingWorkers.reduce((total, worker) => total + (worker.recordedChanges ?? 0), 0);
   const unknownWorkerChanges = codingWorkers.some(worker => worker.recordedChanges === null);
@@ -95,12 +97,12 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
         : <>{receipt.changes.length} file changes</>} · {verification?.results.length ? `${verification.results.filter(result => result.passed).length}/${verification.results.length} checks passed` : "No acceptance checks run"}{coverage && !coverage.complete && " · Requirement coverage incomplete"}</p>
     {receipt.task && <small>Recorded task {receipt.task.taskId} · attempt {receipt.task.attempt} · criteria version {receipt.task.contractVersion}</small>}
     {receipt.operations?.some(operation => ["executing", "outcome_unknown"].includes(operation.state)) && run && <ReleaseWorkspace runId={run.id} />}
-    {receipt.contract && <div className="sp-receipt-contract">
-      <strong>{receipt.contract.objective}</strong>
-      <p>Agent-proposed acceptance criteria:</p>
-      <ul>{receipt.contract.acceptance.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul>
-      {!!receipt.contract.constraints.length && <p>Constraints: {receipt.contract.constraints.join("; ")}</p>}
-      {!!receipt.contract.risks.length && <p>Open risks: {receipt.contract.risks.join("; ")}</p>}
+    {contract && <div className="sp-receipt-contract">
+      <strong>{contract.objective}</strong>
+      <p>Requirements, as the agent recorded them:</p>
+      <ul>{contract.requirements.map(requirement => <li key={requirement.id}>{requirement.text}</li>)}</ul>
+      {contract.checks.some(check => check.state === "superseded") && <p>Replaced checks: {contract.checks.filter(check => check.replaces)
+        .map(check => `${check.id} replaced ${check.replaces}: ${check.reason ?? ""}`).join("; ")}</p>}
     </div>}
     {receipt.changes.length > 0 && <ul>{receipt.changes.map((change, index) => <li key={index}><code>{change.path}</code> · SHA-256 {change.sha256.slice(0, 12)}</li>)}</ul>}
     {/* Receipts written before lib/receipts.ts skipped a failed call's error row hold entries without a command. */}
@@ -108,11 +110,10 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
     {evidenceScope && <p className="sp-modal-note" aria-label="Verification scope">{evidenceScope.detail}</p>}
     {verification && <ul>{verification.results.map((result, index) => <li key={index}>{result.passed ? "✓" : "✗"} {result.check.description}: {result.detail}</li>)}</ul>}
     {coverage && <details className="sp-verification-notes" open={!coverage.complete}>
-      <summary>Requirement checks · {coveredRequirements}/{coverage.requirements.length}{coverage.version === null && " · Not mapped"}</summary>
-      <ul>{coverage.requirements.map(requirement => <li key={requirement.acceptanceIndex}>
-        {requirement.status === "covered" ? "✓" : requirement.status === "failed" ? "✗" : "?"} {requirement.requirement}: {requirement.detail}
+      <summary>Requirement checks · {coveredRequirements}/{coverage.requirements.length}</summary>
+      <ul>{coverage.requirements.map(requirement => <li key={requirement.id}>
+        {requirement.state === "covered" ? "✓" : requirement.state === "failed" ? "✗" : "?"} {requirement.text}: {requirement.detail}
       </li>)}</ul>
-      {!!coverage.errors.length && <ul>{coverage.errors.map((message, index) => <li key={index}>{message}</li>)}</ul>}
     </details>}
     {!!verification?.projectChecks?.notes.length && <div className="sp-verification-notes"><strong>Verification limits</strong><ul>{verification.projectChecks.notes.map((note, index) => <li key={index}>{note}</li>)}</ul></div>}
     {receipt.semanticReview && <div className="sp-jev-review">

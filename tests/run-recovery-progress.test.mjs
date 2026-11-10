@@ -12,6 +12,7 @@ import { addMessage, closeDb, createConversation, finishRun, getAgentState, getR
 import { beginRun } from "../lib/runs.ts";
 import { runChat } from "../lib/llm.ts";
 import { executeTool } from "../lib/tools.ts";
+import { readContract } from "../lib/harness/contract.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const cleanups = [], original = { ...process.env };
@@ -354,13 +355,14 @@ test("Continue packet indexes original request, unchanged checks and previous fa
   const request = await executeTool('history_recall', { query: packet.recall.originalRequest }, context);
   assert.ok(request.result.text.endsWith(original.content));
   const criteria = await executeTool('history_recall', { query: packet.recall.contract }, context);
-  assert.deepEqual(JSON.parse(criteria.result.text.split('\n')[1]).contract, contract);
+  // Stored contracts of the old shape are read in the current shape (requirements and check ids), never rewritten.
+  assert.deepEqual(readContract(JSON.parse(criteria.result.text.split('\n')[1]).contract), readContract(contract));
   const failure = await executeTool('history_recall', { query: failed.id }, context);
   assert.match(failure.result.text, /Unexpected token/);
   assert.doesNotMatch(JSON.stringify(packet), /FOREIGN_CONTENT/);
   assert.match(recoveryInstruction(conversation.id, next.run.id), /bounded repair using current bytes/);
   assert.equal(JSON.stringify(listMessages(conversation.id)), before);
-  assert.deepEqual(getAgentState(conversation.id).contract, contract);
+  assert.deepEqual(getAgentState(conversation.id).contract, readContract(contract));
 });
 
 test("runtime interrupts varied no-progress inspections after correction instead of claiming completed", async () => {
@@ -461,7 +463,7 @@ test("Continue executes unchanged checks before first model request and supplies
   const result = await runChat(conversation.id, () => {}, { resume: true, runId: next.run.id, workspace: temp.path, endpoint: "test", model: "test-model" });
   assert.equal(result.status, "completed");
   assert.equal(getAgentState(conversation.id).verification?.passed, true);
-  assert.deepEqual(getAgentState(conversation.id).contract, contract);
+  assert.deepEqual(getAgentState(conversation.id).contract, readContract(contract));
   for (const original of before) assert.deepEqual(listMessages(conversation.id).find(row => row.id === original.id), original);
 });
 
@@ -478,10 +480,10 @@ test("a no-contract invalid HTML write cannot be marked completed by a confident
   assert.equal(getAgentState(conversation.id).verification?.passed, false);
   assert.match(JSON.stringify(getAgentState(conversation.id).verification), /invalid inline JSON/);
   assert.equal(events.filter(event => event.type === "replace_reply").length, 0);
-  assert.ok(events.some(event => event.type === "correction" && event.reason.startsWith("Verification incomplete:")));
+  assert.ok(events.some(event => event.type === "correction" && event.reason.startsWith("Failed checks:")));
   assert.ok(listMessages(conversation.id).some(row => row.role === "assistant" && row.content === "Everything is complete and working." && row.state === "done"));
   assert.equal(listMessages(conversation.id).filter(row => row.name === "verify_task" && row.state === "error").length, 1, "Unchanged invalid HTML is checked once before the bounded explanation opportunity.");
-  assert.match(outcome.reason, /Verification incomplete:.*invalid inline JSON/);
+  assert.match(outcome.reason, /^Failed checks: .*invalid inline JSON/);
 });
 
 test("a no-contract artifact can be repaired against independent failures and complete with fresh evidence", async () => {

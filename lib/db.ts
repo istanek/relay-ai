@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { readContract } from "./harness/contract";
 import { mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentRun, ConversationDelegation, PlanStep, RunStats, RunStatus, TaskContract, Verification, RunReceipt } from "./types";
@@ -923,7 +924,7 @@ export function getAgentState(conversationId: string): { plan: PlanStep[]; memor
   const row = db().prepare("SELECT * FROM agent_state WHERE conversation_id = ?").get(conversationId) as
     { plan: string; memory: string; omitted_ids: string; contract: string; verification: string; compaction: string; reasoning_from: string } | undefined;
   return row ? { plan: JSON.parse(row.plan), memory: row.memory, omittedIds: JSON.parse(row.omitted_ids),
-    contract: row.contract ? JSON.parse(row.contract) : null, verification: row.verification ? JSON.parse(row.verification) : null,
+    contract: row.contract ? readContract(JSON.parse(row.contract)) : null, verification: row.verification ? JSON.parse(row.verification) : null,
     compaction: row.compaction ? JSON.parse(row.compaction) : null, reasoningFrom: row.reasoning_from ?? "" }
     : { plan: [], memory: "", omittedIds: [], contract: null, verification: null, compaction: null, reasoningFrom: "" };
 }

@@ -26,13 +26,18 @@ export function readImageArtifact(path: string, root: string) {
   const bytes = readFileSync(file);
   return { bytes, ...imageType(bytes), sha256: createHash("sha256").update(bytes).digest("hex") };
 }
-export function saveImageArtifact(bytes: Buffer, root: string) {
+/**
+ * Saves a generated image. Without a requested path it gets a new name under images/. A requested path is used as given;
+ * replacing an existing file there is allowed only when the caller says so (a specialist's assigned output).
+ */
+export function saveImageArtifact(bytes: Buffer, root: string, requested?: { path: string; replace: boolean }) {
   if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error("Generated image exceeds 24 MiB or is empty.");
-  const type = imageType(bytes), path = `images/generated-${randomUUID()}.${type.extension}`;
+  const type = imageType(bytes), path = requested?.path ?? `images/generated-${randomUUID()}.${type.extension}`;
   const target = resolveInside(path, root);
+  if (requested && existsSync(target) && !requested.replace) throw new Error(`${requested.path} already exists. Choose a new path; an image is never written over an existing file.`);
   assertOperationMayCommit();
   mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, bytes, { flag: "wx" });
+  writeFileSync(target, bytes, { flag: requested?.replace ? "w" : "wx" });
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   if (readImageArtifact(path, root).sha256 !== sha256) throw new Error("Image changed immediately after saving.");
   return { path: displayPath(target, root), bytes: bytes.length, sha256, verified: true, replaced: false };

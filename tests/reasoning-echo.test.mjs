@@ -19,9 +19,7 @@ const clock = installReplayClock(); // before any app module reads the time
 const { addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages, listRuns, saveRunContextBlock } = await import("../lib/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
 const { sseData } = await import("../lib/sse.ts");
-const { prepareMessages } = await import("../lib/context.ts");
-const { compactionBudget } = await import("../lib/contextPolicy.ts");
-const { availableTools } = await import("../lib/tools.ts");
+const { prepareMessages, requestWindow } = await import("../lib/context.ts");
 const { resolveEndpoint } = await import("../lib/provider.ts");
 const { getBot } = await import("../lib/bots.ts");
 const { stopLocalServer } = await import("../lib/localModels.ts");
@@ -44,7 +42,7 @@ const config = (extra = {}) => ({ endpoint: local, model: "qwen", enableThinking
 const window = { limit: 131072, historyBudget: 100000 }, small = { limit: 65536, historyBudget: 40000 };
 const reasoned = (messages) => messages.filter(message => message.role === "assistant" && message.reasoning_content).map(message => message.reasoning_content);
 /** What a compaction step keeps of the current run's newest reasoning, for a speaker's catalog (lib/context.ts sizes it the same way). */
-const stepBytesFor = (cfg, bot) => reasoningEcho(cfg, { limit: cfg.contextTokens, historyBudget: compactionBudget(cfg.contextTokens, Math.ceil(Buffer.byteLength(JSON.stringify(availableTools(bot))) / 3), cfg.outputReserve) }, bot?.id).stepBytes;
+const stepBytesFor = (cfg, bot) => reasoningEcho(cfg, { limit: cfg.contextTokens, historyBudget: requestWindow(cfg, bot).budget.input }, bot?.id).stepBytes;
 
 test("the echo policy: none by default; forced, a local llama.cpp template that renders past reasoning and a thinking run, at any window", () => {
   useProvider("http://127.0.0.1:1/v1");

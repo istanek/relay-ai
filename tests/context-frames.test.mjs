@@ -4,6 +4,7 @@ import { join } from "node:path";
 import sharp from "sharp";
 import { addAttachment, addMessage, closeDb, createConversation } from "../lib/db.ts";
 import { estimateTokens, imageTokens, prepareMessages, requiredInputReserve } from "../lib/context.ts";
+import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
@@ -96,13 +97,13 @@ test("four 1536×1024 tool images fit a 32k desktop-sized prompt without droppin
     const row = addMessage(chat.id, "tool", JSON.stringify({ name: call.id, evidence: "Pixels attached separately." }), { toolCallId: call.id, name: "view_image", state: "done" });
     addAttachment(row.id, { kind: "image", name: `${call.id}.png`, mime: "image/webp", text: "", data: frame });
   }
-  const bounded = { ...cfg, maxTokens: 16384, outputReserve: 16384, agentMemory: "Synthetic retained workspace fact. ".repeat(800) };
+  const bounded = { ...cfg, maxTokens: 16384, outputReserve: 16384, agentMemory: "Synthetic retained workspace fact. ".repeat(1100) };
   const reserve = requiredInputReserve(chat.id, 1, bounded, root);
   bounded.maxTokens = Math.max(128, Math.min(bounded.maxTokens, 32768 - reserve));
   const prepared = await prepareMessages(chat.id, 1, bounded, root);
   assert.ok(bounded.maxTokens >= 1024, "the batch leaves a useful response allowance");
-  assert.ok(prepared.estimatedTokens + bounded.maxTokens + 1024 <= 32768);
-  assert.ok(prepared.estimatedTokens + 4 * (4096 - imageTokens(frame)) + 128 + 1024 > 32768, "this fixture reaches the original flat-image overflow");
+  assert.ok(prepared.estimatedTokens + bounded.maxTokens + MARGIN <= 32768);
+  assert.ok(prepared.estimatedTokens + 4 * (4096 - imageTokens(frame)) + 128 + MARGIN > 32768, "this fixture reaches the original flat-image overflow");
   const group = prepared.messages.findIndex(message => message.tool_calls?.length === 4);
   assert.deepEqual(prepared.messages[group].tool_calls, calls);
   assert.deepEqual(prepared.messages.slice(group + 1, group + 5).map(message => message.tool_call_id), calls.map(call => call.id));

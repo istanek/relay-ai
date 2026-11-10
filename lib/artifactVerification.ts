@@ -8,7 +8,7 @@ import { resolveInside } from "./workspace";
 import type { CheckResult, Verification } from "./types";
 import { isCodeArtifact, planProjectChecks, projectCheckInputsCurrent, type ProjectCheckPlan } from "./projectChecks";
 import { codingArtifactPaths, codingTask } from "./codingOrchestrationState";
-import { contractCoverage, requiresContractCoverage } from "./contractCoverage";
+import { activeChecks, contractDigest as digestContract, contractStatus, type Outcomes } from "./harness/contract";
 import { coordinatorProjectChecks } from "./codingVerification";
 import { deliverableArtifactPaths, registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
@@ -17,14 +17,25 @@ import { sourceReadEvidence } from "./sourceReadEvidence";
 
 export type ArtifactManifest = { path: string; sha256: string; bytes: number }[];
 const digest = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
-export const contractDigest = (conversationId: string) => digest(JSON.stringify(getAgentState(conversationId).contract));
-
-/** New contracts and legacy coding tasks must account for every requirement.
- * Existing noncoding legacy receipts retain their original scoped semantics. */
-export function taskAcceptanceCoverage(conversationId: string, results: readonly CheckResult[], runId?: string, projectResults: readonly CheckResult[] = []) {
+/** Identity of the conversation's current contract; a verification is only valid for the contract it ran against. */
+export const contractDigest = (conversationId: string) => {
   const contract = getAgentState(conversationId).contract;
-  if (!requiresContractCoverage(contract, Boolean(codingTask(runId ?? listRuns(conversationId).at(-1)?.id)))) return undefined;
-  return contractCoverage(contract, results, projectResults);
+  // Without a contract this stays the hash of "null", as receipts and website delivery have always expected.
+  return contract ? digestContract(contract) : digest(JSON.stringify(null));
+};
+
+/** Check results keyed the way the contract refers to them: contract checks by id, project checks by name. */
+export function checkOutcomes(results: readonly CheckResult[], projectResults: readonly CheckResult[] = []): Outcomes {
+  const checks: Outcomes["checks"] = {}, projectChecks: NonNullable<Outcomes["projectChecks"]> = {};
+  for (const result of results) if (result.checkId) checks[result.checkId] = { passed: result.passed, detail: result.detail };
+  for (const result of projectResults) projectChecks[result.check.description] = { passed: result.passed, detail: result.detail };
+  return { checks, projectChecks };
+}
+
+/** Which requirements the results prove. Undefined when the conversation has no contract. */
+export function taskAcceptanceCoverage(conversationId: string, results: readonly CheckResult[], _runId?: string, projectResults: readonly CheckResult[] = []) {
+  const contract = getAgentState(conversationId).contract;
+  return contract ? contractStatus(contract, checkOutcomes(results, projectResults)) : undefined;
 }
 
 /** Only checks selected by the harness's trusted current project plan qualify;
@@ -43,12 +54,16 @@ export function projectCoverageResults(results: readonly CheckResult[], plan: Pr
   });
 }
 
-/** Scope is explicit check targets and files actually returned by mutation tools.
- * It does not assert that arbitrary commands cannot affect other OS files. */
+/**
+ * The task's deliverables, the one list both verification and the coding review read: files the owner, its coding
+ * workers and specialists produced, and the files active checks name. Not deliverables: temporary helpers, browser
+ * captures (evidence of what a page showed, unless a check names one) and targets of replaced checks.
+ * It does not assert that arbitrary commands cannot affect other OS files.
+ */
 export function artifactPaths(conversationId: string, runId?: string, includeCheckOnly = true): string[] {
   const state = getAgentState(conversationId), paths = new Set<string>(codingArtifactPaths(runId ?? listRuns(conversationId).at(-1)?.id));
   const registryRun = runId ?? listRuns(conversationId).at(-1)?.id;
-  if (registryRun) for (const artifact of registeredArtifacts(registryRun, true)) paths.add(artifact.path);
+  if (registryRun) for (const artifact of registeredArtifacts(registryRun, true)) if (artifact.producer !== "browser") paths.add(artifact.path);
   const messages = listMessages(conversationId);
   const contractRun = state.contract?.runId;
   const start = contractRun ? messages.find(message => message.run_id === contractRun)?.created ?? 0 : 0;
@@ -67,8 +82,9 @@ export function artifactPaths(conversationId: string, runId?: string, includeChe
   }
   const deliverables = new Set(deliverableArtifactPaths(registryRun, [...paths]));
   // Contract/review targets are always required, even if wrongly labelled temporary.
-  for (const check of state.contract?.checks ?? []) if ((includeCheckOnly && ["file_exists", "file_contains"].includes(check.kind)) || check.kind === "browser") deliverables.add(check.target);
-  for (const review of state.contract?.finalReviews ?? []) for (const path of review.paths) deliverables.add(path);
+  // Review paths are not added: a reviewer reads existing files, and a missing one is reported by the review itself.
+  const checks = state.contract ? activeChecks(state.contract) : [];
+  for (const check of checks) if ((includeCheckOnly && ["file_exists", "file_contains", "file_not_contains"].includes(check.kind)) || check.kind === "browser") deliverables.add(check.target);
   return uniqueArtifactPaths([...deliverables]);
 }
 
@@ -81,6 +97,7 @@ export function hasVerifiableArtifacts(conversationId: string, runId?: string): 
 export function artifactManifest(paths: string[], root: string): ArtifactManifest {
   return uniqueArtifactPaths(paths, root).map(path => {
     const file = resolveInside(path, root), info = statSync(file);
+    if (info.isDirectory()) throw new Error(`Cannot verify ${path}: it is a folder, and deliverables and checks name files; expected a file.`);
     if (!info.isFile() || info.size > 64 * 1024 * 1024) throw new Error(`Cannot verify ${path}: expected a file of at most 64 MiB.`);
     const bytes = readFileSync(file);
     return { path, sha256: digest(bytes), bytes: bytes.length };
@@ -96,9 +113,9 @@ function verificationSnapshotIsCurrent(conversationId: string, root: string): bo
   if (verification.projectChecks && !projectCheckInputsCurrent(verification.projectChecks.configFiles, root)) return false;
   try {
     let projectResults: CheckResult[] = [];
-    if (state.contract?.coverage?.some(item => item.projectChecks?.length)) {
+    if (state.contract?.requirements.some(item => item.projectChecks?.length)) {
       const plan = codingTask(runId) ? coordinatorProjectChecks(runId!) : planProjectChecks(verification.artifacts.map(file => file.path), root,
-        state.contract.checks.filter(check => check.kind === "command").map(check => check.target));
+        activeChecks(state.contract).filter(check => check.kind === "command").map(check => check.target));
       if (!projectCheckInputsCurrent(plan.inputs, root)) return false;
       projectResults = projectCoverageResults(verification.results, plan);
     }
@@ -114,14 +131,16 @@ function verificationSnapshotIsCurrent(conversationId: string, root: string): bo
 /** Synchronous callers cannot certify a collection without checking its bytes.
  * Completion uses the cancellable async version below; no cached green badge. */
 export function verificationIsCurrent(conversationId: string, root: string): boolean {
-  return !getAgentState(conversationId).contract?.checks.some(check => check.kind === "source_read") && verificationSnapshotIsCurrent(conversationId, root);
+  const contract = getAgentState(conversationId).contract;
+  return !(contract && activeChecks(contract).some(check => check.kind === "source_read")) && verificationSnapshotIsCurrent(conversationId, root);
 }
 export async function verificationWithSourcesIsCurrent(conversationId: string, root: string, signal?: AbortSignal): Promise<boolean> {
   const saved = getAgentState(conversationId).verification;
   if (!verificationSnapshotIsCurrent(conversationId, root)) return false;
   const runId = listRuns(conversationId).at(-1)?.id;
-  for (const check of getAgentState(conversationId).contract?.checks.filter(item => item.kind === "source_read") ?? []) {
-    const result = saved!.results.find(item => JSON.stringify(item.check) === JSON.stringify(check));
+  const contract = getAgentState(conversationId).contract;
+  for (const check of contract ? activeChecks(contract).filter(item => item.kind === "source_read") : []) {
+    const result = saved!.results.find(item => item.checkId === check.id);
     if (!result?.passed) return false;
     signal?.throwIfAborted();
     const current = await sourceReadEvidence(result.check, root, runId, signal);

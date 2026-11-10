@@ -115,12 +115,12 @@ test('a corrected no-tool answer cannot loop automatic verification of unchanged
     ? reply(response, { calls: reads() }) : reply(response, { content: 'Everything is complete.' }));
   const result = await f.run();
   assert.equal(result.status, 'needs_review');
-  assert.equal(provider.requests.length, 3, 'One failed automatic verification, then one repair/explanation opportunity');
+  assert.equal(provider.requests.length, 4, 'One failed automatic verification; the same unfinished state may be explained twice, the third time ends the run');
   assert.ok(hasCorrection(provider.requests[1]) && canRepair(provider.requests[1]));
   assert.equal(f.messages().filter(row => row.name === 'verify_task').length, 1, 'Repeated prose cannot re-execute an unchanged failed checker');
   assert.equal(getAgentState(f.chat.id).verification?.passed, false);
   assert.equal(f.content(), source);
-  assert.match(result.reason, /Verification incomplete.*unfinished/);
+  assert.match(result.reason, /^Failed checks: c1 Original data check: Expected text is missing.*The task is unfinished: the same state was reported again/);
 });
 
 test('closing the existing plan before the answer cannot bypass failing artifact verification', async () => {
@@ -136,7 +136,7 @@ test('closing the existing plan before the answer cannot bypass failing artifact
   assert.equal(f.content(), source);
   assert.equal(getAgentState(f.chat.id).verification?.passed, false);
   assert.equal(f.messages().filter(row => row.name === 'verify_task').length, 1);
-  assert.match(result.reason, /Verification incomplete/);
+  assert.match(result.reason, /^Failed checks: c1 Original data check: Expected text is missing/);
 });
 
 test('Stop during the correction response remains terminal and prevents its proposed edit', async () => {

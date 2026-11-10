@@ -12,8 +12,8 @@ export function verificationScope(verification?: Pick<Verification, "results" | 
     if (result.check?.kind === "source_read") counts.sourceReads++;
     else if (result.check?.kind === "source_url") counts.sourceUrls++;
     // Includes automatic format/decode/load checks, not functional assertions.
-    else if (result.check?.kind === "file_exists") counts.fileChecks++;
-    else if (result.check?.kind === "file_contains") counts.textAssertions++;
+    else if (result.check?.kind === "file_exists" || result.check?.kind === "file_absent" || result.check?.kind === "file_unchanged") counts.fileChecks++;
+    else if (result.check?.kind === "file_contains" || result.check?.kind === "file_not_contains") counts.textAssertions++;
     else if (result.check?.kind === "command") {
       if (result.evidence && typeof result.evidence === "object" && "kind" in result.evidence && result.evidence.kind === "syntax") counts.syntaxChecks++;
       else counts.commands++;

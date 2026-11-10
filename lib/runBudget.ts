@@ -32,6 +32,7 @@ export const attemptLimitReason = (maxRounds: number) => `Reached this attempt's
 export function prepareClosing(cfg: TurnConfig, budget: OutputBudget): void {
   cfg.maxTokens = Math.min(cfg.maxTokens, budget.outputCeiling);
   cfg.skipAuxiliaryReduction = true;
+  cfg.withoutTools = true;
   reduceOutputReasoning(cfg);
 }
 

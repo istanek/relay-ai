@@ -49,9 +49,15 @@ test("Obsidian report preserves missing requirement evidence even when every exe
   db().prepare("UPDATE runs SET receipt=? WHERE id=?").run(JSON.stringify(receipt), run.id);
   const note = readFileSync(join(vault, exportObsidian({ kind: "report", runId: run.id }).path), "utf8");
   assert.match(note, /Passed: Page exists/);
-  assert.match(note, /0\/1 requirements have passing linked checks\. Requirement coverage is incomplete/);
-  assert.match(note, /Unverified: Checkout confirms an order/);
-  assert.match(note, /Acceptance 0 has no check coverage/);
+  assert.match(note, /0\/1 requirements have passing checks\. Requirement coverage is incomplete/);
+  assert.match(note, /Unverified: Checkout confirms an order — No coverage declared\./, 'A receipt written before version 2 is read through the adapter');
+  // A current receipt: requirements by id and state.
+  receipt.verification.acceptanceCoverage = { complete: false, revisions: [], requirements: [
+    { id: "r1", text: "Checkout confirms an order", kind: "behavior", state: "unverified", detail: "needs a check that runs it (browser, command or project test); add one with revise_checks" }] };
+  db().prepare("UPDATE runs SET receipt=? WHERE id=?").run(JSON.stringify(receipt), run.id);
+  const current = readFileSync(join(vault, exportObsidian({ kind: "report", runId: run.id }).path), "utf8");
+  assert.match(current, /0\/1 requirements have passing checks\. Requirement coverage is incomplete/);
+  assert.match(current, /Unverified: Checkout confirms an order — needs a check that runs it/);
 });
 
 test("Obsidian rejects traversal, changed roots, secret files, escaped destination junctions and CSRF", async () => {

@@ -8,6 +8,7 @@ import { codingChildren, pinCodingConfig, prepareCodingConfig, saveCodingOrchest
 import { runChat } from "../lib/llm.ts";
 import { OUTPUT_RECOVERY_HINT, PROSE_CONTINUATION_HINT } from "../lib/outputBudget.ts";
 import { beginRun } from "../lib/runs.ts";
+import { readContract } from "../lib/harness/contract.ts";
 import { recordTaskContract } from "../lib/taskCoordinator.ts";
 import { releaseWorkspaceWriter } from "../lib/toolOperations.ts";
 import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
@@ -91,7 +92,7 @@ for (const role of ["coordinator", "implementation", "consultation"]) for (const
     assert.equal(outcome.status, "completed", outcome.reason);
     assert.equal(ownRequests, role === "coordinator" ? 5 : 3);
     assert.equal(readFileSync(join(tmp.path, "result.txt"), "utf8"), role === "consultation" ? "broken sample data" : "repaired sample data");
-    assert.deepEqual(getAgentState(parentChat.id).contract, contract, "Recovery cannot relax the original criterion");
+    assert.deepEqual(getAgentState(parentChat.id).contract, readContract(contract), "Recovery cannot relax the original criterion");
     assert.equal(getAgentState(parentChat.id).verification?.passed ?? null, role === "coordinator" ? true : null);
     const tools = listMessages(conversation.id).filter(message => message.role === "tool");
     assert.equal(tools.filter(message => message.name === "recover_output").length, 1);

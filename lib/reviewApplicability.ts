@@ -1,11 +1,12 @@
 import { codingParentRun, codingTask } from "./codingOrchestrationState";
+import { readContract } from "./harness/contract";
 import { realpathSync } from "node:fs";
 import { db, getRun, listAttachments, listMessages } from "./db";
 import { taskContext } from "./taskCoordinator";
 import { splitHandle } from "./observations";
 import { readWorkspaceFile, resolveInside } from "./workspace";
 import { sourceReadCoverage } from "./sourceReadCoverage";
-import type { RunReceipt, TaskContract } from "./types";
+import type { RunReceipt } from "./types";
 
 const LOCAL_SOURCE_TOOLS = new Set(["list_files", "read_file", "search_files", "view_image"]);
 const canonicalPath = (path: string) => { const value = realpathSync(path); return process.platform === "win32" ? value.toLowerCase() : value; };
@@ -28,9 +29,9 @@ function finalCodeConsultation(runId: string): boolean {
     if (canonicalPath(run.workspace) !== canonicalPath(parent.workspace)) return false;
     const saved = db().prepare("SELECT payload FROM task_contracts WHERE task_id=? AND version=?")
       .get(task.taskId, task.contractVersion) as { payload: string } | undefined;
-    const contract = saved ? JSON.parse(saved.payload) as TaskContract : null;
+    const contract = saved ? readContract(JSON.parse(saved.payload)) : null;
     const botId = jsonObject(run.bot_snapshot ?? "").id;
-    const paths = contract?.finalReviews?.filter(review => review.botId === botId).flatMap(review => review.paths) ?? [];
+    const paths = contract?.reviews.filter(review => review.reviewer === botId).flatMap(review => review.paths) ?? [];
     if (!paths.length) return false;
     const rows = listMessages(run.conversation_id).filter(row => row.run_id === runId);
     const calls = new Map<string, { name: string; args: Record<string, unknown> } | null>();
@@ -78,7 +79,7 @@ export function codingReviewApplicability(runId?: string): RunReceipt["jevReview
 
 const SCREEN_TOOLS = new Set(["view_shared_screen", "read_chrome_tab", "control_shared_window"]);
 /** The run's own bookkeeping: rows no answer rests on. */
-const NO_EVIDENCE_TOOLS = new Set(["update_plan", "set_task_contract", "review_answer", "learn_run", "recover_output", "recover_stream"]);
+const NO_EVIDENCE_TOOLS = new Set(["update_plan", "set_task_contract", "revise_checks", "review_answer", "learn_run", "recover_output", "recover_stream"]);
 /**
  * Jev reads text only (lib/typesafe.ts, images_omitted). A run that worked from the shared screen or a Chrome tab, and
  * from nothing else, has its evidence in pixels Jev never receives: from 2026-10-16, 16 of 26 reviews had images

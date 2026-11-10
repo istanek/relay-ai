@@ -99,22 +99,17 @@ test("an empty path lists or searches the workspace root, but a path that names 
   await assert.rejects(executeTool("write_file", { path: "", content: "x" }, context), /write_file\.path must be a string/);
 });
 
-test("an empty check target rejects the whole contract without silently shifting requirement indexes", async () => {
+test("an empty check target is reported by its position and not saved; the valid checks keep their own ids", async () => {
   const root = setup();
   const { conv, context } = running(root);
-  const contract = { objective: "Ship the page", scope: ["index.html"], constraints: [], acceptance: ["The page exists"], decisions: [], risks: [],
-    checks: [{ kind: "command", target: "", description: "Builds" }, { kind: "file_exists", target: "index.html", description: "Page exists" }, { kind: "source_url", target: "   ", description: "Cited" }],
-    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: "artifact", checkIndexes: [1] }] };
-  await assert.rejects(executeTool("set_task_contract", contract, context), /checks(?:\.0|\[0?\])\.target/);
-  assert.equal(getAgentState(conv.id).contract, null);
-  assert.equal(contract.checks.length, 3, "Rejected input retains the original check indexes");
-  const clean = await executeTool("set_task_contract", { ...contract, checks: [contract.checks[1]], coverage: [{ ...contract.coverage[0], checkIndexes: [0] }] }, context);
-  assert.equal(clean.result.saved, true);
-  assert.equal(clean.result.requirements, 1);
-  assert.equal(clean.result.checks, 1);
-  assert.deepEqual(getAgentState(conv.id).contract.checks.map(check => check.target), ["index.html"]);
-  assert.deepEqual(getAgentState(conv.id).contract.coverage[0].checkIndexes, [0]);
-  await assert.rejects(executeTool("set_task_contract", { ...contract, checks: [{ kind: "command", description: "No target at all" }] }, context), /target is required/);
+  const contract = { objective: "Ship the page", requirements: [{ requirement: "The page exists", kind: "artifact", checks: [
+    { kind: "command", target: "", description: "Builds" }, { kind: "file_exists", target: "index.html", description: "Page exists" }, { kind: "source_url", target: "   ", description: "Cited" }] }] };
+  const { result } = await executeTool("set_task_contract", contract, context);
+  assert.equal(result.saved, true);
+  assert.deepEqual(result.notSaved.map(item => [item.at, item.problems[0]]), [["requirements[0].checks[0]", "target is required"], ["requirements[0].checks[2]", "target is required"]]);
+  assert.deepEqual(getAgentState(conv.id).contract.checks.map(check => [check.id, check.requirement, check.target]), [["c1", "r1", "index.html"]]);
+  assert.equal(contract.requirements[0].checks.length, 3, "The input is not modified");
+  await assert.rejects(executeTool("set_task_contract", { ...contract, requirements: [{ ...contract.requirements[0], checks: [{ kind: "command", description: "No target at all" }] }] }, context), /target is required/);
 });
 
 // --- (b) one writer per workspace, and the second chat waits ---------------------------------------------------

@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from './helpers.mjs';
+import { contractInput, fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from './helpers.mjs';
 import { addMessage, closeDb, createConversation, getAgentState, listMessages, saveVerification } from '../lib/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
@@ -31,10 +31,10 @@ afterEach(async () => {
 async function scenario(mode = 'complete') {
   const temp = tempWorkspace(); cleanup.push(() => { closeDb(); temp.cleanup(); });
   const source = 'export const VERSION = "v2";\n// Reviewed current implementation.\n';
-  const contract = { objective: 'Deliver the current source with measured checks and review', scope: ['result.js'], constraints: [],
+  const contract = contractInput({ objective: 'Deliver the current source with measured checks and review', scope: ['result.js'], constraints: [],
     acceptance: ['VERSION is v2'], checks: [{ kind: 'file_contains', target: 'result.js', expected: mode === 'failed' ? 'v3' : 'v2', description: 'Exact output version' }],
     coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0] }],
-    finalReviews: [{ botId: 'reviewer', paths: ['result.js'] }], decisions: [], risks: [] };
+    finalReviews: [{ botId: 'reviewer', paths: ['result.js'] }], decisions: [], risks: [] });
   let owner = 0, worker = 0, reviewer = 0, closing = 0, closingRows = [], remaining = Infinity, entry, conversation;
   let correctionSeen = false, reviewRequests = 0;
   const events = [];
@@ -75,8 +75,6 @@ async function scenario(mode = 'complete') {
       ...(mode === 'in-progress-plan' ? [{ name: 'update_plan', args: { steps: [{ step: 'Reconcile progress report with final verification', status: 'in_progress' }] } }] : []),
       { name: 'verify_task', args: {} },
     ] });
-    if (mode === 'in-progress-plan' && body.tools?.length === 1 && body.tools[0].function.name === 'update_plan')
-      return reply(response, { calls: [{ name: 'update_plan', args: { steps: [{ step: 'Reconcile progress report with final verification', status: 'in_progress' }], notes: 'Actual artifact checks passed; the closing report remains unfinished.' } }] });
     return reply(response, { calls: Array.from({ length: 9 }, () => ({ name: 'list_files', args: {} })) });
   }); cleanup.push(() => provider.close());
   useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, 'agent'), AGENT_AUTO_LEARN: 'false',
@@ -111,24 +109,36 @@ test('stagnation closing response passes ordinary current owner, verification an
   assert.equal(readFileSync(join(s.temp.path, 'result.js'), 'utf8'), s.source);
 });
 
-for (const mode of ['failed', 'missing-verification', 'stale', 'missing-review', 'partial-review', 'missing-owner-read', 'required-jev', 'steering', 'remote-unknown', 'empty', 'partial', 'tool-response', 'terminal-change', 'in-progress-plan']) {
+// The plan is informational, and a reviewer's answer after the last change is the review (no line coverage).
+for (const mode of ['partial-review', 'in-progress-plan']) test(`stagnation closing completes on recorded evidence: ${mode}`, { timeout: 30000 }, async () => {
+  const s = await scenario(mode);
+  assert.equal(s.run.status, 'completed', s.run.error);
+  assert.equal(s.current, true); assert.equal(s.finalReview.complete, true); assert.equal(s.ownerGap, null);
+  if (mode === 'in-progress-plan') assert.equal(getAgentState(s.conversation.id).plan[0].status, 'in_progress', 'The plan is not a completion gate');
+});
+
+test('a verified stagnation closing completes without a new Jev answer review (an uncertain Jev only warns on verified work)', { timeout: 30000 }, async () => {
+  const s = await scenario('required-jev');
+  assert.equal(s.run.status, 'completed', s.run.error);
+  assert.equal(s.reviewRequests, 1, 'Only the original consultant review ran; no closing answer review is dispatched');
+});
+
+for (const mode of ['failed', 'missing-verification', 'stale', 'missing-review', 'missing-owner-read', 'steering', 'remote-unknown', 'empty', 'partial', 'tool-response', 'terminal-change']) {
   test(`stagnation closing retains incomplete outcome: ${mode}`, { timeout: 30000 }, async () => {
     const s = await scenario(mode);
     assert.equal(s.run.status, 'needs_review', s.run.error);
     if (mode === 'failed') assert.equal(getAgentState(s.conversation.id).verification.passed, false);
-    if (mode === 'in-progress-plan') {
-      assert.equal(s.current, true, 'Successful current artifact checks cannot close a remaining obligation');
-      assert.equal(getAgentState(s.conversation.id).plan[0].status, 'in_progress');
-      assert.match(s.run.error, /1 unfinished step/);
-    }
     if (mode === 'steering') assert.ok(queuedMessages(s.conversation.id).some(item => item.content.includes('v3')));
     if (mode === 'remote-unknown') assert.ok(operationsForRun(s.run.id).some(operation => operation.state === 'remote_outcome_unknown'));
     if (mode === 'required-jev') assert.equal(s.reviewRequests, 1, 'Only the original consultant review ran; no closing answer review is dispatched');
     if (mode === 'partial') assert.ok(s.rows.some(row => row.state === 'error' && row.detail.includes('partial')));
   });
 }
-for (const mode of ['deadline', 'shared-limit', 'round-limit']) test(`a ${mode} cannot inherit stagnation-only completion eligibility`, { timeout: 30000 }, async () => {
-  const s = await scenario(mode); assert.equal(s.run.status, 'budget_exhausted', s.run.error);
+// Limit closings are judged on recorded evidence like stagnation closings: verified, reviewed work is not lost to a limit.
+for (const mode of ['deadline', 'shared-limit', 'round-limit']) test(`a ${mode} closing with verified and reviewed work completes on recorded evidence`, { timeout: 30000 }, async () => {
+  const s = await scenario(mode);
+  assert.equal(s.run.status, 'completed', s.run.error);
+  assert.equal(s.current, true); assert.equal(s.finalReview.complete, true);
 });
 test('Stop wins over a complete stagnation closing response', { timeout: 30000 }, async () => {
   const s = await scenario('stop'); assert.equal(s.run.status, 'stopped');

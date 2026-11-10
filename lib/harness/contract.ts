@@ -1,0 +1,424 @@
+/**
+ * Task contract: what the user asked for, and the checks that prove it.
+ *
+ * Pure module (no database, no Electron, no run loop). Storage, file hashing and check execution are injected
+ * by the caller, so another harness can use the same contract model.
+ *
+ * The model of integrity is simple:
+ *  1. Requirements are the user's request in the agent's words. Once work has started ("frozen"), their text
+ *     and kind never change. Only a new user message can change what is being asked.
+ *  2. Checks are the agent's tests of those requirements. They are a ledger: checks can be added at any time,
+ *     and a wrong check can be replaced with a stated reason. Nothing is ever deleted; a replaced check stays
+ *     as "superseded" next to its replacement, so every change of a test is visible.
+ *  3. Whether a check passes is never the model's claim: it is computed by running the check.
+ *  4. A requirement counts as covered only when it has at least one active check able to prove it, and every
+ *     active check for it passed.
+ *
+ * What used to be dozens of save-time rules (index mapping, exact-description joins, a narrow correct_check,
+ * append-only freezing) is replaced by ids and the ledger above.
+ */
+import { createHash } from "node:crypto";
+import { checkProblems, checkProves, normalizeCheck, type CheckPolicy, type CheckSpec, type RequirementKind } from "./checks";
+
+export type { CheckSpec, RequirementKind } from "./checks";
+
+export type Requirement = {
+  /** "r1", "r2", ... assigned by the harness in the order given. */
+  id: string;
+  text: string;
+  kind: RequirementKind;
+  /** Names of project checks (discovered build/test commands) that prove this requirement. */
+  projectChecks?: string[];
+};
+
+export type ContractCheck = CheckSpec & {
+  /** Always set: the model's label, or one derived from the check. */
+  description: string;
+  /** "c1", "c2", ... assigned by the harness, never reused. */
+  id: string;
+  /** The requirement this check proves. */
+  requirement: string;
+  state: "active" | "superseded";
+  /** On a replacement: the check it replaced, and why. */
+  replaces?: string;
+  reason?: string;
+  /** On a superseded check: its replacement. */
+  supersededBy?: string;
+  /** Set when the check was replaced after work started; such revisions are always shown in the result. */
+  revisedAfterFreeze?: true;
+  /** file_unchanged: the content digest captured when the check was added. */
+  baseline?: string;
+};
+
+export type ReviewObligation = {
+  /** Teammate (bot id) asked to review. */
+  reviewer: string;
+  /** Workspace files the reviewer must read. They must exist when the review runs; a reviewer cannot create them. */
+  paths: string[];
+};
+
+export type TaskContract = {
+  version: 2;
+  objective: string;
+  requirements: Requirement[];
+  checks: ContractCheck[];
+  reviews: ReviewObligation[];
+  proposedBy: "agent";
+  runId: string;
+};
+
+/** set_task_contract input, as the model writes it. */
+export type DefineInput = {
+  objective: string;
+  requirements: { requirement: string; kind: RequirementKind; checks?: CheckSpec[]; projectChecks?: string[] }[];
+  reviews?: ReviewObligation[];
+};
+
+/** revise_checks input. Requirements and checks are referenced by id ("r2", "c5"); exact requirement text also works. */
+export type ReviseInput = {
+  add?: (CheckSpec & { requirement: string })[];
+  replace?: (CheckSpec & { check: string; reason: string })[];
+  projectChecks?: { requirement: string; names: string[] }[];
+  reviews?: ReviewObligation[];
+};
+
+export type ContractContext = {
+  runId: string;
+  policy: CheckPolicy;
+  /** Work has started: requirements are fixed and check replacements are recorded as revisions. */
+  frozen: boolean;
+  /** Project checks that exist in this workspace; unknown names are rejected. Omit to accept any name. */
+  knownProjectChecks?: readonly string[];
+  /** Content digest of a workspace path (file or folder), for file_unchanged baselines. */
+  digest?: (target: string) => string;
+};
+
+/** A part of the input that was not saved, with what to change. The rest of the contract is saved. */
+export type Rejection = { at: string; problems: string[] };
+/** An added check that asserts the same thing as an active one, only after other setup steps: often a newer version of it. */
+export type Overlap = { added: string; existing: string };
+export type ContractUpdate = { contract: TaskContract; rejected: Rejection[]; changed: boolean; overlaps?: Overlap[] };
+
+/** An input error that prevents saving anything. Its message tells the model what to do instead. */
+export class ContractError extends Error {}
+
+const MAX_REQUIREMENTS = 64;
+const MAX_CHECKS = 200;
+const MAX_REVIEWS = 12;
+
+/**
+ * set_task_contract. Before work starts it defines (or fully redefines) the contract. After work started, the
+ * requirements are fixed: calling it again with the same requirements only adds new checks, and calling it with
+ * different requirements is refused with a pointer to revise_checks.
+ */
+export function defineContract(input: DefineInput, previous: TaskContract | null, ctx: ContractContext): ContractUpdate {
+  const objective = text(input?.objective, "objective", 1000);
+  const rows = Array.isArray(input?.requirements) ? input.requirements : [];
+  if (!rows.length) throw new ContractError("Give at least one requirement: what the user asked for, each with the checks that prove it.");
+  if (rows.length > MAX_REQUIREMENTS) throw new ContractError(`At most ${MAX_REQUIREMENTS} requirements.`);
+  const texts = rows.map((row, index) => text(row?.requirement, `requirements[${index}].requirement`, 300));
+  const duplicate = texts.find((value, index) => texts.indexOf(value) !== index);
+  if (duplicate) throw new ContractError(`Requirement ${JSON.stringify(duplicate)} appears twice; give it once with all its checks.`);
+  rows.forEach((row, index) => {
+    if (!["artifact", "behavior", "source"].includes(row.kind)) throw new ContractError(`requirements[${index}].kind must be artifact, behavior or source.`);
+  });
+
+  if (previous && ctx.frozen) return redefineFrozen(input, texts, previous, ctx);
+
+  const rejected: Rejection[] = [];
+  const requirements: Requirement[] = rows.map((row, index) => ({ id: `r${index + 1}`, text: texts[index], kind: row.kind }));
+  const contract: TaskContract = { version: 2, objective, requirements, checks: [], reviews: [], proposedBy: "agent", runId: ctx.runId };
+  rows.forEach((row, index) => {
+    const requirement = requirements[index];
+    for (const [checkIndex, spec] of (row.checks ?? []).entries()) {
+      const at = `requirements[${index}].checks[${checkIndex}]`;
+      const problems = checkProblems(spec, ctx.policy);
+      if (problems.length) rejected.push({ at, problems });
+      else contract.checks.push(newCheck(contract, spec, requirement.id, ctx));
+    }
+    const names = projectNames(row.projectChecks, `requirements[${index}].projectChecks`, ctx, rejected);
+    if (names.length) requirement.projectChecks = names;
+  });
+  contract.reviews = mergeReviews([], input.reviews ?? [], rejected);
+  if (contract.checks.length > MAX_CHECKS) throw new ContractError(`At most ${MAX_CHECKS} checks.`);
+  return { contract, rejected, changed: !previous || contractDigest(previous) !== contractDigest(contract) };
+}
+
+/** Same requirements after work started: keep everything, add the checks that are new. Different ones: refuse. */
+function redefineFrozen(input: DefineInput, texts: string[], previous: TaskContract, ctx: ContractContext): ContractUpdate {
+  const sameRequirements = texts.length === previous.requirements.length
+    && previous.requirements.every((requirement, index) => requirement.text === texts[index] && requirement.kind === input.requirements[index].kind);
+  if (!sameRequirements || input.objective.trim() !== previous.objective) {
+    throw new ContractError("Work has started, so the requirements are fixed (only a new user message can change them). "
+      + "To add or fix checks, call revise_checks with the requirement or check ids shown in the task state.");
+  }
+  const add = input.requirements.flatMap((row, index) => (row.checks ?? []).map(spec => ({ ...spec, requirement: previous.requirements[index].id })));
+  const projectChecks = input.requirements.map((row, index) => ({ requirement: previous.requirements[index].id, names: row.projectChecks ?? [] }));
+  return reviseChecks({ add, projectChecks, reviews: input.reviews }, previous, ctx);
+}
+
+/** revise_checks: add checks, replace wrong ones with a reason, link project checks, add reviews. */
+export function reviseChecks(input: ReviseInput, previous: TaskContract | null, ctx: ContractContext): ContractUpdate {
+  if (!previous) throw new ContractError("There is no task contract yet. Define it first with set_task_contract.");
+  const contract = structuredClone(previous);
+  const rejected: Rejection[] = [];
+  const overlaps: Overlap[] = [];
+
+  for (const [index, item] of (input?.add ?? []).entries()) {
+    const at = `add[${index}]`;
+    const requirement = findRequirement(contract, item?.requirement);
+    if (!requirement) { rejected.push({ at, problems: [unknownRequirement(contract, item?.requirement)] }); continue; }
+    const { requirement: _requirement, ...spec } = item;
+    const problems = checkProblems(spec, ctx.policy);
+    if (problems.length) { rejected.push({ at, problems }); continue; }
+    const normalized = normalizeCheck(spec);
+    // Adding the same check twice is a no-op, not a new version: retries must not look like progress.
+    if (contract.checks.some(check => check.state === "active" && check.requirement === requirement.id && sameSpec(check, normalized))) continue;
+    const existing = contract.checks.find(check => check.state === "active" && check.requirement === requirement.id && sameSubject(check, normalized));
+    const added = newCheck(contract, spec, requirement.id, ctx);
+    contract.checks.push(added);
+    if (existing) overlaps.push({ added: added.id, existing: existing.id });
+  }
+
+  for (const [index, item] of (input?.replace ?? []).entries()) {
+    const at = `replace[${index}]`;
+    const old = contract.checks.find(check => check.id === item?.check);
+    if (!old) { rejected.push({ at, problems: [`unknown check ${JSON.stringify(item?.check)}; active checks: ${activeIds(contract)}`] }); continue; }
+    if (old.state !== "active") { rejected.push({ at, problems: [`${old.id} was already replaced by ${old.supersededBy}; replace that one instead`] }); continue; }
+    const reason = typeof item.reason === "string" ? item.reason.trim() : "";
+    if (reason.length < 10) { rejected.push({ at, problems: ["say in reason why the old check was wrong (at least a short sentence)"] }); continue; }
+    const { check: _check, reason: _reason, ...spec } = item;
+    const problems = checkProblems(spec as CheckSpec, ctx.policy);
+    if (problems.length) { rejected.push({ at, problems }); continue; }
+    if (sameSpec(old, normalizeCheck(spec as CheckSpec))) { rejected.push({ at, problems: ["the replacement is identical to the current check"] }); continue; }
+    const replacement = newCheck(contract, spec as CheckSpec, old.requirement, ctx);
+    replacement.replaces = old.id;
+    replacement.reason = reason.slice(0, 1500);
+    if (ctx.frozen) replacement.revisedAfterFreeze = true;
+    old.state = "superseded";
+    old.supersededBy = replacement.id;
+    contract.checks.push(replacement);
+  }
+
+  for (const [index, item] of (input?.projectChecks ?? []).entries()) {
+    const requirement = findRequirement(contract, item?.requirement);
+    if (!requirement) { rejected.push({ at: `projectChecks[${index}]`, problems: [unknownRequirement(contract, item?.requirement)] }); continue; }
+    const names = projectNames(item.names, `projectChecks[${index}].names`, ctx, rejected);
+    if (names.length) requirement.projectChecks = [...new Set([...(requirement.projectChecks ?? []), ...names])];
+  }
+
+  contract.reviews = mergeReviews(contract.reviews, input?.reviews ?? [], rejected);
+  if (contract.checks.length > MAX_CHECKS) throw new ContractError(`At most ${MAX_CHECKS} checks, including replaced ones.`);
+  return { contract, rejected, changed: contractDigest(previous) !== contractDigest(contract), ...(overlaps.length ? { overlaps } : {}) };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Status: which requirements are proven by a set of check results.
+
+/** One check's computed outcome. Keyed by check id; project checks by their name. */
+export type CheckOutcome = { passed: boolean; detail: string };
+export type Outcomes = { checks: Record<string, CheckOutcome>; projectChecks?: Record<string, CheckOutcome> };
+
+export type RequirementStatus = {
+  id: string;
+  text: string;
+  kind: RequirementKind;
+  state: "covered" | "failed" | "unverified";
+  detail: string;
+};
+
+export type ContractStatus = {
+  requirements: RequirementStatus[];
+  /** Every requirement covered. */
+  complete: boolean;
+  /** Checks replaced after work started; always shown with the result. */
+  revisions: { check: string; replaces: string; reason: string }[];
+};
+
+/** Project checks named like tests run the project's behavior; builds and typechecks only prove it compiles. */
+export const projectCheckRunsBehavior = (name: string) => /\btest\b/i.test(name);
+
+export function contractStatus(contract: TaskContract, outcomes: Outcomes | null): ContractStatus {
+  const requirements = contract.requirements.map(requirement => requirementStatus(contract, requirement, outcomes));
+  const revisions = contract.checks
+    .filter(check => check.revisedAfterFreeze && check.replaces)
+    .map(check => ({ check: check.id, replaces: check.replaces!, reason: check.reason ?? "" }));
+  return { requirements, complete: requirements.every(item => item.state === "covered"), revisions };
+}
+
+function requirementStatus(contract: TaskContract, requirement: Requirement, outcomes: Outcomes | null): RequirementStatus {
+  const base = { id: requirement.id, text: requirement.text, kind: requirement.kind };
+  const checks = contract.checks.filter(check => check.state === "active" && check.requirement === requirement.id);
+  const projects = requirement.projectChecks ?? [];
+  const proves = checks.some(check => checkProves(requirement.kind, check))
+    || projects.some(name => requirement.kind === "artifact" || (requirement.kind === "behavior" && projectCheckRunsBehavior(name)));
+  if (!proves) {
+    const need = requirement.kind === "behavior" ? "a check that uses it (a browser check with a click, fill, select, press, focus or reload step, a command or a project test)"
+      : requirement.kind === "source" ? "a source_url or source_read check" : "a check";
+    return { ...base, state: "unverified", detail: `needs ${need}; add one with revise_checks` };
+  }
+  if (!outcomes) return { ...base, state: "unverified", detail: "not verified yet; run verify_task" };
+  const results = [
+    ...checks.map(check => ({ id: check.id, outcome: outcomes.checks[check.id] })),
+    ...projects.map(name => ({ id: name, outcome: outcomes.projectChecks?.[name] })),
+  ];
+  const failed = results.filter(item => item.outcome && !item.outcome.passed);
+  if (failed.length) return { ...base, state: "failed", detail: failed.map(item => `${item.id}: ${item.outcome!.detail}`).join("; ").slice(0, 600) };
+  const missing = results.filter(item => !item.outcome);
+  if (missing.length) return { ...base, state: "unverified", detail: `no result yet for ${missing.map(item => item.id).join(", ")}; run verify_task` };
+  return { ...base, state: "covered", detail: `${results.length} check${results.length === 1 ? "" : "s"} passed` };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Helpers shared with the app.
+
+export const activeChecks = (contract: TaskContract) => contract.checks.filter(check => check.state === "active");
+
+/** Stable digest of what is being verified: requirements, active checks and reviews. Run ids do not count. */
+export function contractDigest(contract: TaskContract): string {
+  const essence = { objective: contract.objective, requirements: contract.requirements, checks: contract.checks, reviews: contract.reviews };
+  return createHash("sha256").update(canonicalJson(essence)).digest("hex");
+}
+
+/** Compact text for the model's task state: ids it can reference, without superseded history. */
+export function contractForModel(contract: TaskContract, status?: ContractStatus): string {
+  const lines = [`Objective: ${contract.objective}`];
+  for (const requirement of contract.requirements) {
+    const state = status?.requirements.find(item => item.id === requirement.id);
+    lines.push(`${requirement.id} [${requirement.kind}${state ? `, ${state.state}` : ""}] ${requirement.text}${state && state.state !== "covered" ? ` — ${state.detail}` : ""}`);
+    for (const check of contract.checks.filter(item => item.state === "active" && item.requirement === requirement.id)) {
+      lines.push(`  ${check.id} ${check.description}${check.replaces ? ` (replaces ${check.replaces})` : ""}`);
+    }
+    if (requirement.projectChecks?.length) lines.push(`  project: ${requirement.projectChecks.join(", ")}`);
+  }
+  for (const review of contract.reviews) lines.push(`Review by ${review.reviewer}: ${review.paths.join(", ")}`);
+  return lines.join("\n");
+}
+
+/**
+ * Reads a stored contract of any age. Contracts saved before version 2 had numbered "acceptance" items, a flat
+ * check list and an optional index map ("coverage"); they are converted on read, so no migration is needed.
+ */
+export function readContract(value: unknown): TaskContract | null {
+  if (!value || typeof value !== "object") return null;
+  const stored = value as Record<string, unknown>;
+  if (stored.version === 2) return stored as TaskContract;
+  type LegacyCheck = CheckSpec & Record<string, unknown>;
+  const acceptance = Array.isArray(stored.acceptance) ? stored.acceptance.map(String) : [];
+  const legacyChecks = (Array.isArray(stored.checks) ? stored.checks : []) as LegacyCheck[];
+  const coverage = (Array.isArray(stored.coverage) ? stored.coverage : []) as { acceptanceIndex: number; kind: RequirementKind; checkIndexes: number[]; projectChecks?: string[] }[];
+  // The oldest contracts had no map. Their checks are kept under r1 and the other requirements stay unverified until
+  // the owner links checks with revise_checks: that fails closed instead of guessing which check proves what.
+  // A research contract whose checks are all source reads keeps its "source" meaning.
+  const sourceOnly = !coverage.length && legacyChecks.length > 0 && legacyChecks.every(spec => spec.kind === "source_url" || spec.kind === "source_read");
+  const requirements: Requirement[] = (acceptance.length ? acceptance : [String(stored.objective ?? "Task")]).map((textValue, index) => {
+    const entry = coverage.find(item => item.acceptanceIndex === index);
+    return { id: `r${index + 1}`, text: textValue, kind: entry?.kind ?? (sourceOnly ? "source" : "artifact"), ...(entry?.projectChecks?.length ? { projectChecks: entry.projectChecks } : {}) };
+  });
+  const checks: ContractCheck[] = [];
+  legacyChecks.forEach((spec, index) => {
+    const linked = coverage.filter(item => item.checkIndexes?.includes(index)).map(item => `r${item.acceptanceIndex + 1}`);
+    for (const [copy, requirement] of (linked.length ? linked : ["r1"]).entries()) {
+      checks.push({ ...normalizeCheck(spec), id: copy ? `c${index + 1}-${copy + 1}` : `c${index + 1}`, requirement, state: "active" });
+    }
+  });
+  const reviews = ((Array.isArray(stored.finalReviews) ? stored.finalReviews : []) as { botId: string; paths: string[] }[])
+    .map(review => ({ reviewer: review.botId, paths: [...review.paths] }));
+  return { version: 2, objective: String(stored.objective ?? ""), requirements, checks, reviews, proposedBy: "agent", runId: String(stored.runId ?? "") };
+}
+
+/** Reads a stored requirement status of any age (receipts written before version 2 used acceptanceIndex/status). */
+export function readContractStatus(value: unknown): ContractStatus | null {
+  if (!value || typeof value !== "object") return null;
+  const stored = value as { complete?: unknown; requirements?: unknown[]; revisions?: ContractStatus["revisions"] };
+  const requirements = (Array.isArray(stored.requirements) ? stored.requirements : []).map((item, index): RequirementStatus => {
+    const row = (item ?? {}) as Record<string, unknown>;
+    const state = String(row.state ?? row.status ?? "unverified");
+    return {
+      id: typeof row.id === "string" ? row.id : `r${Number(row.acceptanceIndex ?? index) + 1}`,
+      text: String(row.text ?? row.requirement ?? ""),
+      kind: (row.kind as RequirementKind) ?? "artifact",
+      state: state === "covered" || state === "failed" ? state : "unverified",
+      detail: String(row.detail ?? ""),
+    };
+  });
+  return { requirements, complete: stored.complete === true, revisions: Array.isArray(stored.revisions) ? stored.revisions : [] };
+}
+
+function newCheck(contract: TaskContract, spec: CheckSpec, requirement: string, ctx: ContractContext): ContractCheck {
+  const check: ContractCheck = { ...normalizeCheck(spec), id: nextCheckId(contract), requirement, state: "active" };
+  if (check.kind === "file_unchanged" && ctx.digest) check.baseline = ctx.digest(check.target);
+  return check;
+}
+
+function nextCheckId(contract: TaskContract): string {
+  const used = contract.checks.map(check => Number(/^c(\d+)/.exec(check.id)?.[1] ?? 0));
+  return `c${Math.max(0, ...used) + 1}`;
+}
+
+function findRequirement(contract: TaskContract, reference: unknown): Requirement | undefined {
+  if (typeof reference !== "string") return undefined;
+  const value = reference.trim();
+  return contract.requirements.find(requirement => requirement.id === value) ?? contract.requirements.find(requirement => requirement.text === value);
+}
+
+const unknownRequirement = (contract: TaskContract, reference: unknown) =>
+  `unknown requirement ${JSON.stringify(reference)}; use one of ${contract.requirements.map(requirement => requirement.id).join(", ")}`;
+
+const activeIds = (contract: TaskContract) => activeChecks(contract).map(check => check.id).join(", ") || "none";
+
+function projectNames(names: unknown, at: string, ctx: ContractContext, rejected: Rejection[]): string[] {
+  if (names === undefined) return [];
+  if (!Array.isArray(names) || names.some(name => typeof name !== "string" || !name.trim())) {
+    rejected.push({ at, problems: ["project checks are a list of names"] });
+    return [];
+  }
+  const unknown = ctx.knownProjectChecks ? names.filter(name => !ctx.knownProjectChecks!.includes(name)) : [];
+  if (unknown.length) {
+    const known = ctx.knownProjectChecks!.length ? ctx.knownProjectChecks!.join("; ") : "none in this workspace yet";
+    rejected.push({ at, problems: [`unknown project check ${unknown.map(name => JSON.stringify(name)).join(", ")}; available: ${known}`] });
+  }
+  return [...new Set(names.filter(name => !unknown.includes(name)))];
+}
+
+function mergeReviews(existing: ReviewObligation[], additions: ReviewObligation[], rejected: Rejection[]): ReviewObligation[] {
+  const reviews = structuredClone(existing);
+  for (const [index, review] of (Array.isArray(additions) ? additions : []).entries()) {
+    const at = `reviews[${index}]`;
+    const reviewer = typeof review?.reviewer === "string" ? review.reviewer.trim() : "";
+    const paths = Array.isArray(review?.paths) ? review.paths.map(path => String(path).trim().replaceAll("\\", "/")) : [];
+    const problems: string[] = [];
+    if (!reviewer || reviewer.length > 100) problems.push("reviewer is the teammate's id");
+    if (!paths.length || paths.length > 32) problems.push("paths lists 1-32 workspace files the reviewer must read");
+    for (const path of paths) {
+      if (/[*?]/.test(path)) problems.push(`${path}: list exact files, not patterns`);
+      else if (!path || path.length > 512 || path.includes("\0") || /^[a-z]:|^\//i.test(path) || path.split("/").some(part => part === ".."))
+        problems.push(`${path}: use a path relative to the workspace`);
+    }
+    if (problems.length) { rejected.push({ at, problems }); continue; }
+    const current = reviews.find(item => item.reviewer === reviewer);
+    if (current) current.paths = [...new Set([...current.paths, ...paths])];
+    else reviews.push({ reviewer, paths: [...new Set(paths)] });
+  }
+  if (reviews.length > MAX_REVIEWS) throw new ContractError(`At most ${MAX_REVIEWS} reviewers.`);
+  return reviews;
+}
+
+function text(value: unknown, field: string, max: number): string {
+  if (typeof value !== "string" || !value.trim()) throw new ContractError(`${field} is required.`);
+  if (value.length > max) throw new ContractError(`${field} is longer than ${max} characters.`);
+  return value.trim();
+}
+
+const SPEC_FIELDS = ["kind", "target", "expected", "exitCode", "assertion", "selector", "minCount", "animated", "steps"] as const;
+const sameSpec = (a: CheckSpec, b: CheckSpec) => SPEC_FIELDS.every(field => canonicalJson(a[field] ?? null) === canonicalJson(b[field] ?? null));
+/** The same assertion on the same thing; only the setup steps (or wait times) differ. */
+const sameSubject = (a: CheckSpec, b: CheckSpec) => SPEC_FIELDS.filter(field => field !== "steps").every(field => canonicalJson(a[field] ?? null) === canonicalJson(b[field] ?? null));
+
+export function canonicalJson(value: unknown): string {
+  const canonical = (item: unknown): unknown => Array.isArray(item) ? item.map(canonical)
+    : item && typeof item === "object"
+      ? Object.fromEntries(Object.entries(item).filter(([, entry]) => entry !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, canonical(entry)]))
+      : item;
+  return JSON.stringify(canonical(value));
+}

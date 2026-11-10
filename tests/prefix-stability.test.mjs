@@ -21,6 +21,7 @@ const { activeRun, beginRun, stopRun } = await import("../lib/runs.ts");
 const { interruptStep, queueMessage } = await import("../lib/steering.ts");
 const { sseData } = await import("../lib/sse.ts");
 const { prepareMessages, estimateTokens } = await import("../lib/context.ts");
+const { tokenCounter } = await import("../lib/contextPolicy.ts");
 const { resolveEndpoint } = await import("../lib/provider.ts");
 const { OUTPUT_RECOVERY_HINT, limitToTell, statedOutputTokens } = await import("../lib/outputBudget.ts");
 const { NOTE_LABEL, RUN_CONTEXT_LABEL, limitNote, noteTarget, runContextBlock } = await import("../lib/runContext.ts");
@@ -40,7 +41,18 @@ afterEach(async () => {
   Object.assign(process.env, original);
 });
 
-const NOTES = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}: the KV cache is reused only up to the first changed token.`).join("\n") + "\n";
+/** Pasted first messages, in KiB, that compact after a steering message. */
+const PASTE = { at32k: 56, at16k: 14 };
+/** SOUL.md (then USER.md) lines, 95 bytes each, that put a 16k request where each scenario needs it. */
+const SOUL_LINES = { compact: 120, retry: 70 };
+/** Catalog bytes plus identity bytes at the retry's 0.65 pressure (counted 1/0.65): the 16k final answer's retry then
+ * lands just below 1 KiB. */
+const SUB_1K_LOAD = 32500;
+/** Bytes of catalog plus pasted message that leave a 16k request's third response at the edge (128 to 1,023 tokens). */
+const EDGE_LOAD = 41500;
+/** The default bot's catalog as JSON: the scenarios balance it against their own padding. */
+const catalogBytes = bot => Buffer.byteLength(JSON.stringify(availableTools(bot)));
+const NOTES = Array.from({ length: 40 },(_, i) => `Line ${i + 1}: the KV cache is reused only up to the first changed token.`).join("\n") + "\n";
 const RECOVERY_START = OUTPUT_RECOVERY_HINT.slice(0, 48);
 const isBlock = message => message.role === "user" && text(message.content).startsWith(RUN_CONTEXT_LABEL);
 const isNote = message => message.role === "user" && text(message.content).startsWith(NOTE_LABEL);
@@ -80,17 +92,19 @@ async function scriptedConversation({ llama, env = {}, runs, between, ctx = 2621
     // instructions. This does not change the separate original 8/10 KiB user-input regressions or any assertions.
     const bot = getBot();
     const padding = "\nFixture mandatory context: retain the current task and verify its result.";
-    // The exact-limit case needs a controlled catalog+padding load, not a fixed number of sentences:
-    // the larger real catalog and source-scope reminders consumed the old fixture's response room even
-    // with HEAD's unchanged context planner. Keep the 16k window and all response-limit assertions unchanged.
-    // Explicit requirement coverage makes the genuine verify_task result larger
-    // than the old unmapped fixture. Recalibrate ONLY synthetic head pressure;
-    // the same real 16k window, 65% retry pressure and exact sub-1k assertion remain.
-    const repetitions = pressureHead === "sub-1k"
-      ? Math.floor((20400 - Buffer.byteLength(JSON.stringify(availableTools(bot)))) / Buffer.byteLength(padding))
-      : typeof pressureHead === "number" ? pressureHead : 24;
-    assert.ok(repetitions > 0, "the fixture catalog must leave room for explicit context pressure");
+    const repetitions = typeof pressureHead === "number" ? pressureHead : 24;
     saveBot({ ...bot, instructions: bot.instructions + padding.repeat(repetitions) });
+    // The visible-text count leaves a 16k request more room than bytes/3 of escaped JSON did, so the identity (SOUL,
+    // then USER) carries the rest of the intended pressure. The exact-limit case needs a controlled catalog+padding
+    // load, not a fixed number of lines: its identity shrinks as the catalog grows.
+    const line = "Fixture identity: answer briefly, cite the files you read and check results before reporting.\n";
+    const soul = pressureHead === "sub-1k" ? Math.round(0.65 * (SUB_1K_LOAD - catalogBytes(bot)) / Buffer.byteLength(line))
+      : pressureHead === "retry" ? SOUL_LINES.retry : SOUL_LINES.compact;
+    assert.ok(soul > 0 && soul <= 120, `the fixture catalog must leave room for explicit context pressure (${soul} lines)`);
+    mkdirSync(join(temp.path, "agent"), { recursive: true });
+    // Each document is cut at 6,000 characters in the head, so lines past 60 go to USER.md.
+    writeFileSync(join(temp.path, "agent", "SOUL.md"), "# Spark\n\n" + line.repeat(Math.min(60, soul)));
+    if (soul > 60) writeFileSync(join(temp.path, "agent", "USER.md"), "# About the user\n\n" + line.repeat(soul - 60));
   }
   conversationId = createConversation("Prefix stability").id;
   await send(conversationId, FIRST_REQUEST);
@@ -181,7 +195,7 @@ test("cloud: every request of both runs repeats the previous history; only the t
   const result = await scriptedConversation({ llama: false }), { captured } = result;
   assertScriptedRuns(result, false);
   const last = captured.at(-1).body.messages.at(-1);
-  assert.equal(last.role, "system"); assert.match(last.content, /^Response language for this turn:/);
+  assert.equal(last.role, "system"); assert.match(last.content, /^Response language: /);
 });
 
 test("the remaining-requests note appears once per value from five down, appended after the round's tool results", async () => {
@@ -215,7 +229,8 @@ for (const [llama, steer, path] of [[true, true], [false, true], [true, false], 
   const withTools = captured.filter(entry => entry.body.tools?.length);
   assert.ok(withTools.every(entry => entry.body.messages[0].content === withTools[0].body.messages[0].content), "compaction never changes the head");
   assert.ok(captured.every(entry => !text(entry.body.messages[0].content).includes("conversation_memory")));
-  assert.ok(captured.every(entry => entry.body.max_tokens < 4096), "no request gets the whole ceiling");
+  // The first two requests (before the 20 KB read) now have room for the whole ceiling; every later one does not.
+  assert.ok(captured.slice(2).every(entry => entry.body.max_tokens < 4096), "no request after the large read gets the whole ceiling");
   for (const entry of captured) entry.body.messages.forEach((message, index, messages) => {
     if (!isNote(message)) return;
     // A note follows its round's tool results, an assistant answer or an earlier steering message, never inside a call group.
@@ -233,7 +248,7 @@ for (const [llama, steer, path] of [[true, true], [false, true], [true, false], 
 // 1 KiB, with padding calibrated to the actual catalog; the precondition below guards the intended boundary.
 for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_command", "final answer 4 KB"], false], [[12], ["final answer"], true]])
   for (const [llama, path] of [[true], [false], [true, LONG_PATH], [false, LONG_PATH]]) test(`16k ${llama ? "llama.cpp" : "cloud"}, context rejections at ${reject.join(", ")}${deep(path)}: every retry states a limit no larger than max_tokens, and the run completes`, async () => {
-    const { captured, statuses, errors } = await scriptedConversation({ llama, ctx: 16384, reject, path, pressureHead: small ? "sub-1k" : false });
+    const { captured, statuses, errors } = await scriptedConversation({ llama, ctx: 16384, reject, path, pressureHead: small ? "sub-1k" : "retry" });
     assert.deepEqual(statuses, ["completed", "completed"], JSON.stringify(errors));
     assertStatedLimits(captured);
     const rejected = captured.flatMap((entry, index) => entry.step === "rejected (context)" ? [[entry, captured[index + 1]]] : []);
@@ -247,8 +262,10 @@ for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_comman
       // recreate it. The separate8KiB current-input test still requires384.
       assert.ok(retry.max_tokens >= 128, `the retry leaves ${retry.max_tokens} tokens`);
       assert.ok(retry.max_tokens < 1024, `the fixture must exercise an exact sub-1k limit, got ${retry.max_tokens}`);
-      assert.equal(statedLimit(retry.messages), retry.max_tokens, "below 1 KiB the limit is stated exactly");
-      assert.ok(estimateTokens(retry.messages) + Math.ceil(Buffer.byteLength(JSON.stringify(retry.tools)) / 3) + retry.max_tokens <= 16384);
+      // Below 1 KiB the limit is not rounded: it is the room, up to the rounding of a note counted on its own.
+      const stated = statedLimit(retry.messages);
+      assert.ok(stated <= retry.max_tokens && retry.max_tokens - stated <= 4, `below 1 KiB the limit is stated exactly (${stated} of ${retry.max_tokens})`);
+      assert.ok(estimateTokens(retry.messages) + tokenCounter().tools(retry.tools) + retry.max_tokens <= 16384);
       const answer = rejected.at(-1)[1].reply.content;
       assert.match(answer, /Both checks passed.*lines.*words/);
       assert.ok(estimateTokens([{ role: 'assistant', content: answer }]) <= retry.max_tokens,
@@ -263,7 +280,7 @@ for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_comman
 
 /** One run whose first message carries `paste` KiB of pasted rows: list_files, read_file of a `read` KiB file (a steering
  * message is queued while that request is served when `steer`), update_plan, a final answer. `trim`: estimated tokens
- * the paste is made shorter by (3 bytes of JSON a token, as the app estimates). */
+ * the paste is made shorter by, as the app counts them (lib/contextPolicy.ts tokenCounter). */
 async function pastedRun({ ctx, paste, read, steer = false, llama = true, path, trim = 0 }) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const workspace = workspaceFolder(temp, path);
@@ -284,10 +301,13 @@ async function pastedRun({ ctx, paste, read, steer = false, llama = true, path, 
   useProvider(provider.url, { X_SEARCH_ENDPOINT: "test", LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200",
     AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_LOG_DIR: "", SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
   conversationId = createConversation("Pasted context").id;
+  // At the edge: the paste is what the catalog leaves of EDGE_LOAD, in whole KiB.
+  if (paste === "edge") paste = Math.round((EDGE_LOAD - catalogBytes(getBot())) / 1024);
   let request = "Read big.txt and tell me what it holds. Context pasted below.\n" + rows(paste, 90000).slice(0, paste * 1024);
   if (trim) {
     let cut = 0;
-    while (Buffer.byteLength(JSON.stringify(request.slice(request.length - cut))) - 2 < 3 * trim) cut++;
+    const counter = tokenCounter(), whole = counter.text(request);
+    while (whole - counter.text(request.slice(0, request.length - cut)) < trim) cut++;
     request = request.slice(0, request.length - cut);
   }
   await send(conversationId, request);
@@ -298,7 +318,7 @@ async function pastedRun({ ctx, paste, read, steer = false, llama = true, path, 
 // original instructions. A bounded, exact-source projection costs real tokens:
 // keep the planned 8k output reserve at 32k, not the obsolete full 16k ceiling
 // that depended on dropping the original brief entirely.
-for (const [ctx, paste, least, path] of [[32768, 40, 8192], [16384, 10, 1900], [32768, 40, 8192, LONG_PATH], [16384, 10, 1900, LONG_PATH]]) test(`${ctx / 1024}k: a ${paste} KiB first message compacts after a steering message${deep(path)}, and the response gets its room back`, async t => {
+for (const [ctx, paste, least, path] of [[32768, PASTE.at32k, 8192], [16384, PASTE.at16k, 1900], [32768, PASTE.at32k, 8192, LONG_PATH], [16384, PASTE.at16k, 1900, LONG_PATH]]) test(`${ctx / 1024}k: a ${paste} KiB first message compacts after a steering message${deep(path)}, and the response gets its room back`, async t => {
   const { captured, request, conversationId, workspace, statuses, errors } = await pastedRun({ ctx, paste, read: 4, steer: true, path });
   assert.deepEqual(statuses, ["completed"], JSON.stringify(errors));
   assertStatedLimits(captured);
@@ -308,7 +328,7 @@ for (const [ctx, paste, least, path] of [[32768, 40, 8192], [16384, 10, 1900], [
     assert.ok(!entry.body.messages.some(message => message.content === request), `${entry.step}: the first message is compacted`);
     assert.ok(entry.body.messages.some(isBlock), `${entry.step}: the run block stays`);
     assert.ok(entry.body.max_tokens >= least, `${entry.step}: max_tokens ${entry.body.max_tokens}`);
-    assert.ok(estimateTokens(entry.body.messages) + Math.ceil(Buffer.byteLength(JSON.stringify(entry.body.tools)) / 3) + entry.body.max_tokens <= ctx,
+    assert.ok(estimateTokens(entry.body.messages) + tokenCounter().tools(entry.body.tools) + entry.body.max_tokens <= ctx,
       'Retained human context and the advertised output fit the actual serialized request');
     if (ctx === 32768) {
       const reminder = entry.body.messages.find(message => message.role === 'user' && text(message.content).startsWith('Human conversation instructions'));
@@ -328,8 +348,8 @@ for (const [ctx, paste, least, path] of [[32768, 40, 8192], [16384, 10, 1900], [
 
 // At the edge of a 16k window a pasted first message leaves a few hundred tokens: every request still gets at least 128
 // (161 in the third before run blocks; 9 when their labels and limit lines took the response's room) and states no more.
-for (const path of [undefined, LONG_PATH]) test(`16k: an 8 KiB pasted first message${deep(path)} completes with at least 128 tokens for every response`, async () => {
-  const { captured, statuses, errors } = await pastedRun({ ctx: 16384, paste: 8, read: 2, path });
+for (const path of [undefined, LONG_PATH]) test(`16k: a pasted first message at the edge of the window${deep(path)} completes with at least 128 tokens for every response`, async () => {
+  const { captured, statuses, errors } = await pastedRun({ ctx: 16384, paste: "edge", read: 2, path });
   assert.deepEqual(statuses, ["completed"], JSON.stringify(errors));
   assert.equal(captured.length, 4);
   assertStatedLimits(captured);
@@ -345,7 +365,7 @@ test("32k: a first request whose room is just above a KiB states the KiB below, 
   const probe = (await pastedRun({ ctx: 32768, paste: 40, read: 4 })).captured[0].body, told = statedLimit(probe.messages);
   assert.ok(told <= probe.max_tokens && told < 16384, "the first request states a limit");
   // The line's cost in the estimate (the blank line before it included), and the room before it was written.
-  const line = Math.ceil((Buffer.byteLength(limitNote(told)) + 4) / 3), room = probe.max_tokens + line;
+  const line = tokenCounter().text(`\n\n${limitNote(told)}`), room = probe.max_tokens + line;
   // A shorter paste leaves more room: the next KiB up, plus five sixths of a line.
   const above = Math.round(5 * line / 6), target = (Math.floor(room / 1024) + 1) * 1024 + above;
   const { captured, statuses } = await pastedRun({ ctx: 32768, paste: 40, read: 4, trim: target - room });

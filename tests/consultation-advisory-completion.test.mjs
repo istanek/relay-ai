@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from './helpers.mjs';
+import { contractInput, fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from './helpers.mjs';
 import { addMessage, closeDb, createConversation, db, getAgentState, getJudgment, listMessages } from '../lib/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
@@ -34,13 +34,13 @@ async function scenario({ score = .82, requestDecision = 'provides_outcome', par
       : `// Source line ${line + 1}: ${shortSource ? 'existing' : 'documented existing behavior; '.repeat(5)}`).join('\n');
   writeFileSync(join(temp.path, 'result.js'), source);
   let ownerRequests = 0, reviewerRequests = 0, reviewerLearningRequests = 0;
-  const contract = {
+  const contract = contractInput({
     objective: 'Inspect the existing report and return the measured outcome', scope: ['result.js'], constraints: [],
     acceptance: [ownerCheckFails ? 'The report version is v3' : 'The report version is v2'],
     checks: [{ kind: 'file_contains', target: 'result.js', expected: ownerCheckFails ? '"v3"' : '"v2"', description: 'Check the recorded version' }],
     coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0] }],
     finalReviews: [{ botId: 'reviewer', paths: ['result.js'] }], decisions: [], risks: [],
-  };
+  });
   const provider = await fakeProvider((body, response) => {
     if (!body.stream) {
       if (body.model === 'review-model') reviewerLearningRequests++;
@@ -118,33 +118,35 @@ test('delivery distinction is about an uncertain judgment, not one recorded prob
   assert.equal(s.run.status, 'completed');
 });
 
-test('a designated final reviewer receives a source correction and cannot complete with the same partial findings', { timeout: 30000 }, async () => {
+// No line-coverage forensics: what the reviewer read is its own judgment; its answer after the last change is the review.
+test('a designated reviewer that read only part of the file still delivers a current review, without a source correction round', { timeout: 30000 }, async () => {
   const s = await scenario({ partialSource: true, score: .74 });
-  assert.equal(s.worker.status, 'needs_review', s.worker.error);
-  assert.match(s.worker.error, /Final review source incomplete.*does not include all current file contents/);
-  assert.equal(s.rows.filter(row => row.name === 'read_file').length, 1, 'The unchanged partial provider never inspects another page');
-  assert.equal(s.rows.filter(row => row.runtime_note.includes('FINAL REVIEW SOURCE INCOMPLETE')).length, 1);
-  assert.equal(s.reviewerRequests, 3, 'Read, partial candidate, then one bounded same-child correction');
-  assert.ok(s.rows.some(row => row.role === 'assistant' && row.content === findings), 'The original public findings remain recorded');
-  assert.equal(s.run.status, 'needs_review');
-  assert.equal(s.gate.complete, false);
-  assert.match(s.gate.reviews[0].reason, /has not returned completed findings/);
+  assert.equal(s.worker.status, 'completed', s.worker.error);
+  assert.equal(s.rows.filter(row => row.name === 'read_file').length, 1);
+  assert.equal(s.rows.some(row => /SOURCE INCOMPLETE|TASK NOT FINISHED/.test(row.runtime_note ?? '')), false, 'No source correction is sent to the reviewer');
+  assert.equal(s.reviewerRequests, 2, 'Read, then the findings');
+  assert.ok(s.rows.some(row => row.role === 'assistant' && row.content === findings), 'The public findings remain recorded');
+  assert.equal(s.gate.complete, true);
+  assert.equal(s.gate.reviews[0].runId, s.worker.id);
+  assert.equal(s.run.status, 'completed', s.run.error);
 });
 
-test('a confirmed completion concern still prevents consultation and owner completion', { timeout: 30000 }, async () => {
+// Jev is advisory for the review obligation: its concern stays on the consultation, the delivered answer is the review.
+test('a confirmed completion concern keeps the consultation needs_review but does not void the delivered review', { timeout: 30000 }, async () => {
   const s = await scenario({ score: .96 });
   assert.equal(s.receipt.semanticReview.status, 'concern');
   assert.equal(s.worker.status, 'needs_review');
-  assert.equal(s.run.status, 'needs_review');
-  assert.equal(s.gate.complete, false);
+  assert.equal(s.gate.complete, true);
+  assert.equal(s.gate.reviews[0].runId, s.worker.id);
+  assert.equal(s.run.status, 'completed', s.run.error);
 });
 
-test('an honestly incomplete consultation is not promoted by an uncertain advisory', { timeout: 30000 }, async () => {
+test('an honestly incomplete consultation is not promoted by an uncertain advisory; its answer is still on record for the owner', { timeout: 30000 }, async () => {
   const s = await scenario({ requestDecision: 'explains_blocker', score: .74 });
   assert.equal(s.receipt.semanticReview.status, 'uncertain');
   assert.equal(s.worker.status, 'needs_review');
-  assert.equal(s.run.status, 'needs_review');
-  assert.equal(s.gate.complete, false);
+  assert.equal(s.handback.workers[0].status, 'needs_review', 'The owner sees that the consultation did not deliver');
+  assert.equal(s.gate.reviews[0].runId, s.worker.id);
 });
 
 test('delivered findings never turn a failed owner acceptance check into completion', { timeout: 30000 }, async () => {

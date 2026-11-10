@@ -5,14 +5,16 @@ import { join } from "node:path";
 import { call, scriptedProvider, statedLimit, text } from "./prefixReplayKit.mjs";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, listMessages } from "../lib/db.ts";
-import { compactionBudget, plannedOutputReserve } from "../lib/contextPolicy.ts";
-import { estimateTokens } from "../lib/context.ts";
+import { tokenCounter } from "../lib/contextPolicy.ts";
+import { estimateTokens, requestWindow } from "../lib/context.ts";
+import { resolveEndpoint } from "../lib/provider.ts";
+import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
 import { runChat } from "../lib/llm.ts";
 
 /**
- * Adaptive output reservation (lib/contextPolicy.ts): below 64k the history is planned against a quarter of the window
- * for the response instead of the whole output ceiling, each request still gets what its prompt leaves up to the
- * ceiling, and the optional compacted memory never takes the planned reserve.
+ * Output reservation by role (lib/harness/context.ts): the history is planned against the role's reserve (coordinator
+ * 4k, coding worker 6k, consultant 4k, closing 3k; less below 32k) instead of the whole output ceiling, each request
+ * still gets what its prompt leaves up to the ceiling, and the optional compacted memory never takes the planned reserve.
  */
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -22,17 +24,22 @@ afterEach(async () => {
   Object.assign(process.env, original);
 });
 
-test("the planned reserve is a quarter of a small window, at least 4 KiB, at most the ceiling and a third of what the tools leave; from 64k the ceiling", () => {
-  assert.equal(plannedOutputReserve(32768, 16384, 7000), 8192);
-  assert.equal(plannedOutputReserve(49152, 16384, 7000), 12288);
-  assert.equal(plannedOutputReserve(14336, 8192, 1000), 4096, "at least 4 KiB");
-  assert.equal(plannedOutputReserve(32768, 1200, 7000), 1200, "never more than the run's ceiling");
-  assert.equal(plannedOutputReserve(65536, 16384, 7000), 16384, "from 64k the whole ceiling, as before");
-  assert.equal(plannedOutputReserve(262144, 16384, 7000), 16384);
-  assert.equal(plannedOutputReserve(16384, 4096, 7090), 2756, "at 16k a third of what the catalog leaves, so a compaction step keeps some history");
-  assert.equal(plannedOutputReserve(32768, 16384, 9090), 7551, "a large catalog lowers it at 32k too");
-  assert.equal(compactionBudget(65536, 7090, 16384), 65536 - 7090 - 1024 - 16384, "64k keeps the budget it had");
-  assert.equal(compactionBudget(32768, 7090, 16384), 32768 - 7090 - 1024 - 8192, "at 32k about twice the 8,270 tokens the whole ceiling left");
+test("the planned reserve follows who answers; a closing answer plans without the catalog", () => {
+  useProvider("http://127.0.0.1:1/v1");
+  const cfg = (contextTokens, extra = {}) => ({ endpoint: resolveEndpoint("test"), model: "fixture", contextTokens, maxTokens: 16384, outputReserve: 16384,
+    temperature: 0, enableThinking: false, ...extra });
+  const owner = requestWindow(cfg(32768));
+  assert.equal(owner.budget.reserve, 4096);
+  assert.equal(owner.budget.input, 32768 - owner.tools - 4096 - owner.budget.margin);
+  assert.equal(asCodingWorker(() => requestWindow(cfg(32768)).budget.reserve), 6144);
+  assert.equal(asWorker(() => requestWindow(cfg(32768)).budget.reserve), 4096);
+  assert.equal(requestWindow(cfg(16384)).budget.reserve, 2048, "half the reserve at half the window");
+  assert.equal(requestWindow(cfg(262144)).budget.reserve, 4096, "a large window keeps the role's reserve");
+  assert.equal(requestWindow(cfg(32768, { outputReserve: 1200 })).budget.reserve, 1200, "never more than the run's ceiling");
+  const closing = requestWindow(cfg(32768, { withoutTools: true }));
+  assert.equal(closing.tools, 0);
+  assert.equal(closing.budget.reserve, 3072);
+  assert.equal(closing.budget.input, 32768 - 3072 - closing.budget.margin, "the closing answer regains the whole catalog");
 });
 
 const LINE = (name) => `${name}: measurement row with a value and a short status note, all within range.\n`;
@@ -77,7 +84,7 @@ test("32k: 20 current-source reads keep their last 8 results and a 4k implementa
   const run = await readRounds({ ctx: 32768, sizes });
   t.diagnostic(JSON.stringify({ compactions: run.steps.length, reserve: run.capacity.outputReserve,
     maxInput: Math.max(...run.captured.map(entry => estimateTokens(entry.body.messages))),
-    toolTokens: Math.ceil(Buffer.byteLength(JSON.stringify(run.captured[0].body.tools)) / 3),
+    toolTokens: tokenCounter().tools(run.captured[0].body.tools),
     minOutput: Math.min(...run.captured.map(entry => entry.body.max_tokens)) }));
   assert.equal(run.outcome.status, "completed");
   assert.equal(run.captured.length, 21);
@@ -91,7 +98,7 @@ test("32k: 20 current-source reads keep their last 8 results and a 4k implementa
       if (!large.has(round)) assert.ok(whole.includes(round), `request ${index + 1} sends round ${round}'s result whole`);
     }
     assert.ok(entry.body.max_tokens >= 4096, `request ${index + 1}: max_tokens ${entry.body.max_tokens} is below the source-retention reply floor`);
-    assert.ok(estimateTokens(messages) + Math.ceil(Buffer.byteLength(JSON.stringify(entry.body.tools)) / 3) + entry.body.max_tokens <= 32768,
+    assert.ok(estimateTokens(messages) + tokenCounter().tools(entry.body.tools) + entry.body.max_tokens <= 32768,
       `request ${index + 1}: actual serialized wire and reply must fit the physical context`);
     assert.ok(statedLimit(messages) <= entry.body.max_tokens, `request ${index + 1} states no more than max_tokens`);
     assert.equal(messages[0].content, run.captured[0].body.messages[0].content, "the head never changes");
@@ -101,7 +108,8 @@ test("32k: 20 current-source reads keep their last 8 results and a 4k implementa
 });
 
 test("32k: optional earlier-turn history really compacts and leaves the full planned reply reserve", async t => {
-  const sizes = Array.from({ length: 20 }, (_, index) => [2, 5].includes(index + 1) ? 12000 : 900);
+  // Twice the sizes of the batch above: with the visible-text count and a 4k reserve the first batch fits whole.
+  const sizes = Array.from({ length: 20 }, (_, index) => [2, 5].includes(index + 1) ? 24000 : 1800);
   const run = await readRounds({ ctx: 32768, sizes, followup: true });
   assert.equal(run.outcome.status, "completed"); assert.equal(run.followupOutcome.status, "completed");
   const previous = run.captured.slice(0, run.followupFrom), later = run.captured.slice(run.followupFrom);
@@ -112,7 +120,7 @@ test("32k: optional earlier-turn history really compacts and leaves the full pla
   for (const entry of later) {
     assert.ok(entry.body.max_tokens >= run.capacity.outputReserve, `optional history must yield to the planned ${run.capacity.outputReserve}-token reply`);
     assert.ok(statedLimit(entry.body.messages) <= entry.body.max_tokens);
-    assert.ok(estimateTokens(entry.body.messages) + Math.ceil(Buffer.byteLength(JSON.stringify(entry.body.tools)) / 3) + entry.body.max_tokens <= 32768);
+    assert.ok(estimateTokens(entry.body.messages) + tokenCounter().tools(entry.body.tools) + entry.body.max_tokens <= 32768);
     assert.equal(entry.body.messages[0].content, previous[0].body.messages[0].content, "compaction never rewrites the head");
   }
   for (let i = 0; i < 20; i++) assert.ok(run.reads[i].content.includes(`END-OF-f${i + 1}`), "exact original results remain in the journal");
@@ -122,9 +130,9 @@ test("32k: optional earlier-turn history really compacts and leaves the full pla
 // At 16k every request is near the edge: before the planned reserve, a rebuilt memory took the response's room and left
 // it about 1.7k tokens, told as 1,024. Now only the app's envelope labels (a few dozen tokens) may come out of it.
 test("16k: the compacted memory never takes the response's planned reserve", async () => {
-  const run = await readRounds({ ctx: 16384, sizes: Array.from({ length: 8 }, () => 1200) });
+  const run = await readRounds({ ctx: 16384, sizes: Array.from({ length: 10 }, () => 2400) });
   assert.equal(run.outcome.status, "completed");
-  assert.equal(run.reads.length, 8);
+  assert.equal(run.reads.length, 10);
   for (const [index, result] of run.reads.entries()) {
     assert.equal(result.state, "done", "Hypothetical future memory must not make physically fitting small reads fail");
     assert.ok(result.content.includes(`END-OF-f${index + 1}`), "Each small file is actually returned through its last line");

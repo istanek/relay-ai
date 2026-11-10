@@ -1,11 +1,12 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { addMessage, closeDb, createConversation, db, insertRun, listMessages, saveContract } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, getAgentState, insertRun, listMessages, saveContract } from '../lib/db.ts';
 import { bindRunToTask } from '../lib/taskCoordinator.ts';
 import { codingStore } from '../lib/codingOrchestrationState.ts';
 import { executeTool } from '../lib/tools.ts';
 import { requiredRunEvidence, runEvidenceIndex } from '../lib/runEvidenceContext.ts';
-import { tempWorkspace, useProvider } from './helpers.mjs';
+import { contractInput, tempWorkspace, useProvider } from './helpers.mjs';
+import { contractForModel, readContract } from '../lib/harness/contract.ts';
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(() => { closeDb(); for (const cleanup of cleanups.splice(0)) cleanup();
@@ -40,9 +41,11 @@ async function recallAll(query,context) {
 test('large saved contract has a compact acknowledgement, bounded run index and lossless separate contract view',async()=>{
   const {conversation,context,call}=setup(),contract=largeContract();
   assert.ok(JSON.stringify(contract).length>10000);
-  const saved=await executeTool('set_task_contract',contract,context);call('set_task_contract',contract,saved.result);
-  assert.equal(saved.result.saved,true);assert.equal(saved.result.contract,undefined);assert.equal(saved.result.requirements,18);
-  assert.equal(saved.result.recall,'contract:root');assert.ok(JSON.stringify(saved.result).length<1000);
+  const saved=await executeTool('set_task_contract',contractInput(contract),context);call('set_task_contract',contract,saved.result);
+  const stored=getAgentState(conversation.id).contract;
+  assert.equal(saved.result.saved,true);assert.equal(saved.result.version,1);
+  assert.equal(saved.result.contract,contractForModel(stored),'The result shows the ids revise_checks refers to, without exact check specs');
+  assert.doesNotMatch(saved.result.contract,/original output original output/);
   const source=call('read_file',{path:'index.html'},{path:'index.html',sha256:'a'.repeat(64),content:'SOURCE_BODY_NOT_AN_INDEX '.repeat(700)});
   for(let n=0;n<70;n++)call('history_recall',{query:'run:root'},{page:1,pages:99,text:'RECURSIVE_RECALL_PAYLOAD '.repeat(500)});
   const before=listMessages(conversation.id);
@@ -56,9 +59,9 @@ test('large saved contract has a compact acknowledgement, bounded run index and 
   call('history_recall',{query:'run:root'},result.result);
   const repeated=await executeTool('history_recall',{query:'run:root'},context);
   assert.deepEqual(repeated.result,result.result,'A recall cannot manufacture new evidence by indexing itself');
-  const exact=await recallAll(saved.result.recall,context);
+  const exact=await recallAll('contract:root',context);
   const parsed=JSON.parse(exact.slice(exact.indexOf('\n')+1).trim());
-  assert.deepEqual(parsed.contract,{...contract,proposedBy:'agent',runId:'root'});
+  assert.deepEqual(parsed.contract,stored,'The contract view is lossless, exact check specs included');
   assert.match(requiredRunEvidence(conversation.id,'root',true),/work summary and message index/);
   assert.match(requiredRunEvidence(conversation.id,'root',true),/contract:root/);
 });
@@ -172,21 +175,21 @@ test('late unlinked requirements survive brief compaction checkpoints and increm
   const contract=largeContract();
   contract.acceptance.push('Receipt Close and Escape both close the actual dialog.','Both dialogs stay unobscured at desktop and 360px widths.');
   contract.coverage.push({acceptanceIndex:18,kind:'artifact',checkIndexes:[]},{acceptanceIndex:19,kind:'artifact',checkIndexes:[]});
-  const saved=await executeTool('set_task_contract',contract,context);call('set_task_contract',contract,saved.result);
+  const saved=await executeTool('set_task_contract',contractInput(contract),context);call('set_task_contract',contract,saved.result);
   const before=listMessages(conversation.id);
+  const needs='needs a check; add one with revise_checks';
   const registration=runEvidenceIndex(conversation.id,'root').summary.contract.registration;
-  assert.deepEqual(registration,{missingCheckLinks:[{acceptanceIndex:18,requirement:contract.acceptance[18]},{acceptanceIndex:19,requirement:contract.acceptance[19]}],omitted:0});
+  assert.deepEqual(registration,{missingCheckLinks:[{requirement:'r19',text:contract.acceptance[18],needs},{requirement:'r20',text:contract.acceptance[19],needs}],omitted:0});
   for(const brief of [false,true]) {
     const text=requiredRunEvidence(conversation.id,'root',brief);
     assert.ok(text.includes(contract.acceptance[18]));assert.ok(text.includes(contract.acceptance[19]));
     assert.doesNotMatch(text,/Original requirement 0:/,'Already-linked early goals do not crowd out remaining registration work');
   }
   assert.deepEqual(listMessages(conversation.id),before,'Projection cannot write evidence');
-  const extension={operation:'extend_verification',checks:[{kind:'file_contains',target:'index.html',description:'Receipt controls implemented',expected:'receiptClose'}],coverageVersion:1,
-    coverage:[{acceptanceIndex:18,kind:'artifact',checkIndexes:[0]}]};
-  const updated=await executeTool('set_task_contract',extension,context);call('set_task_contract',extension,updated.result);
+  const extension={add:[{requirement:'r19',kind:'file_contains',target:'index.html',description:'Receipt controls implemented',expected:'receiptClose'}]};
+  const updated=await executeTool('revise_checks',extension,context);call('revise_checks',extension,updated.result);
   closeDb();
-  assert.deepEqual(runEvidenceIndex(conversation.id,'root').summary.contract.registration,{missingCheckLinks:[{acceptanceIndex:19,requirement:contract.acceptance[19]}],omitted:0});
+  assert.deepEqual(runEvidenceIndex(conversation.id,'root').summary.contract.registration,{missingCheckLinks:[{requirement:'r20',text:contract.acceptance[19],needs}],omitted:0});
   assert.match(requiredRunEvidence(conversation.id,'root',true),/not verification/);
   assert.equal(runEvidenceIndex(conversation.id,'root').summary.latestVerification,null,'A registered link is not a successful check');
   const stranger=createConversation('Different task');
@@ -197,26 +200,28 @@ test('unlinked-check projection stays bounded and reports omitted requirements w
   const {conversation,context}=setup();const contract=largeContract();
   contract.acceptance=Array.from({length:64},(_,index)=>`Requirement ${index}: `+'preserve behavior '.repeat(15));
   contract.coverage=contract.acceptance.map((_,acceptanceIndex)=>({acceptanceIndex,kind:'artifact',checkIndexes:[]}));
-  await executeTool('set_task_contract',contract,context);
+  await executeTool('set_task_contract',contractInput(contract),context);
   const registration=runEvidenceIndex(conversation.id,'root').summary.contract.registration;
   assert.equal(registration.missingCheckLinks.length,3);assert.equal(registration.omitted,61);
-  assert.ok(registration.missingCheckLinks.every(row=>row.requirement.length<=300));
-  assert.deepEqual(registration.missingCheckLinks.map(row=>row.requirement),contract.acceptance.slice(0,3), 'Nested extension needs the exact saved requirement text, including its tail');
+  assert.ok(registration.missingCheckLinks.every(row=>row.text.length<=300));
+  assert.deepEqual(registration.missingCheckLinks.map(row=>[row.requirement,row.text]),contract.acceptance.slice(0,3).map((text,index)=>[`r${index+1}`,text.trim()]), 'The exact saved requirement text, including its tail');
   assert.ok(requiredRunEvidence(conversation.id,'root',true).length<1400);
 });
 
-test('legacy contracts retain exact recall without inventing per-requirement coverage gaps', async()=>{
+test('legacy contracts are recalled through the version 2 adapter and report requirements no check covers', async()=>{
   const {conversation,context}=setup(true);
   const contract={...largeContract(),runId:'root'};delete contract.coverageVersion;delete contract.coverage;
   saveContract(conversation.id,contract);
   const before=listMessages(conversation.id);
-  assert.equal(runEvidenceIndex(conversation.id,'root').summary.contract.registration,undefined);
-  assert.doesNotMatch(requiredRunEvidence(conversation.id,'root',true),/missingCheckLinks|Original requirement/);
+  // Without coverage indexes every legacy check belongs to the first requirement; the others are open, never verified.
+  const registration=runEvidenceIndex(conversation.id,'root').summary.contract.registration;
+  assert.deepEqual(registration.missingCheckLinks.map(row=>row.requirement),['r2','r3','r4']);assert.equal(registration.omitted,14);
   const recalled=await recallAll('contract:root',context);
   const value=JSON.parse(recalled.slice(recalled.indexOf('\n')+1).trim());
-  assert.deepEqual(value.contract,contract);
+  assert.deepEqual(value.contract,readContract(contract));
+  assert.deepEqual(value.contract.requirements.map(row=>row.text),contract.acceptance,'No requested outcome is lost in the conversion');
   assert.deepEqual(listMessages(conversation.id),before);
   closeDb();
-  assert.equal(runEvidenceIndex(conversation.id,'root').summary.contract.registration,undefined);
+  assert.deepEqual(runEvidenceIndex(conversation.id,'root').summary.contract.registration,registration);
   assert.equal(runEvidenceIndex(conversation.id,'root').summary.latestVerification,null);
 });

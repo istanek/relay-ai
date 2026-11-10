@@ -1,11 +1,9 @@
-import { createHash } from "node:crypto";
 import { db, getAgentState, getConversation, getRun, listMessages, listRuns, newId, saveContract } from "./db";
 import { appendTaskEvent, taskTransaction } from "./taskSchema";
 import { harnessSettings } from "./harnessSettings";
 import type { PlanStep, TaskContract } from "./types";
 import { assertRunMayAct } from "./runLifecycle";
-import { assertContractStrengthening } from "./contractCoverage";
-import { assertCorrectionEvidence, type CheckCorrection } from "./contractCorrection";
+import { contractDigest, readContract } from "./harness/contract";
 
 type Binding = { run_id: string; task_id: string; work_key: string; attempt_no: number; previous_run_id: string | null; parent_run_id: string | null; resume_bound: number; state: string };
 type TaskRow = { id: string; conversation_id: string; owner_bot_id: string; objective: string; state: string; round_limit: number; request_limit_unlimited: number; rounds_used: number; action_started: number; contract_version: number; event_sequence: number };
@@ -24,13 +22,6 @@ export const isTaskBudgetError = (error: unknown): error is TaskBudgetError => e
 
 const binding = (runId: string) => db().prepare("SELECT * FROM task_attempts WHERE run_id=?").get(runId) as Binding | undefined;
 const task = (id: string) => db().prepare("SELECT * FROM agent_tasks WHERE id=?").get(id) as TaskRow;
-const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-// Tool normalization already fixes the contract's shape. Property insertion
-// order and the submitting attempt's ID do not create new acceptance criteria.
-// Array order and every actual criterion remain significant.
-const orderedContractValue = (value: unknown): unknown => Array.isArray(value) ? value.map(orderedContractValue) : value && typeof value === "object"
-  ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, orderedContractValue(item)])) : value;
-const sameContract = (left: TaskContract, right: TaskContract) => JSON.stringify(orderedContractValue({ ...left, runId: undefined })) === JSON.stringify(orderedContractValue({ ...right, runId: undefined }));
 const requestLimit = () => harnessSettings().maxTaskRequests;
 
 /** Creates only explicit relationships. Legacy history is attached only on an explicit Continue. */
@@ -78,7 +69,12 @@ export function bindRunToTask(runId: string, options: { resume?: boolean; parent
     appendTaskEvent(handle, taskId, run.id, "attempt_bound", { attempt: (last?.attempt_no ?? 0) + 1, previousRunId: previous?.id ?? null, parentRunId: options.parentRunId ?? null, legacy: run.status !== "running" });
     if (previous && !task(taskId).contract_version) {
       const saved = getAgentState(run.conversation_id).contract;
-      if (saved) storeContract(taskId, previous.id, saved);
+      // A contract saved before task records existed becomes the task's first version.
+      if (saved) {
+        handle.prepare("INSERT INTO task_contracts VALUES (?,?,?,?,?,?)").run(taskId, 1, contractDigest(saved), JSON.stringify(saved), previous.id, Date.now());
+        handle.prepare("UPDATE agent_tasks SET contract_version=1 WHERE id=?").run(taskId);
+        appendTaskEvent(handle, taskId, previous.id, "contract_recorded", { version: 1, imported: true });
+      }
       const acted = listMessages(run.conversation_id).some(row => row.run_id === previous.id && row.role === "tool" && ["write_file", "edit_file", "generate_image", "run_command", "mcp_call"].includes(row.name));
       if (acted) handle.prepare("UPDATE agent_tasks SET action_started=1 WHERE id=?").run(taskId);
     }
@@ -231,60 +227,42 @@ export function settleTaskUsage(id: string, usage: Pick<TaskUsage, "promptTokens
     .run(input, output, input, output, usage.reported ? "reported" : "estimated", usage.error ?? null, usage.error ?? null, id);
 }
 
-export function assertTaskContractMutable(runId?: string, next?: TaskContract, correction?: CheckCorrection) {
+/** The task's latest recorded contract, read through the version 2 adapter; null before one is recorded. */
+export function savedTaskContract(runId?: string): TaskContract | null {
   const context = taskContext(runId);
-  if (!context?.actionsStarted && !correction) return;
-  if (!context) throw new Error("Check correction requires a durable task.");
-  if (!next || !runId) throw new Error("The task's acceptance criteria are frozen after its first action, including across Continue. The owner may only append verification checks and coverage; changed scope requires a new user task.");
-  assertRunMayAct(db(), runId);
-  const owner = task(context.taskId), run = getRun(runId)!;
-  if (context.parentRunId || run.conversation_id !== owner.conversation_id || getConversation(run.conversation_id)?.bot_id !== owner.owner_bot_id)
-    throw new Error("The task's acceptance criteria are frozen. Only its active owner may strengthen verification; workers must return findings to the owner.");
-  const stored = db().prepare("SELECT payload FROM task_contracts WHERE task_id=? AND version=?").get(context.taskId, context.contractVersion) as { payload: string } | undefined;
-  // Older direct-owner tasks could execute before recording any criteria. An
-  // absent contract cannot be frozen: permit its first owner registration, but
-  // never replace a missing versioned record or an existing legacy contract.
-  // After registration the ordinary strengthening-only rule applies, including
-  // across Continue. This grants no verification or completion credit.
-  if (!stored && context.contractVersion === 0 && !correction && !getAgentState(run.conversation_id).contract) return;
-  if (!stored) throw new Error("The task's acceptance criteria are frozen and the original contract is unavailable; no replacement was saved.");
-  const previous: TaskContract = JSON.parse(stored.payload);
-  if (correction) assertCorrectionEvidence(previous, next, correction, getAgentState(run.conversation_id).verification, run.workspace);
-  else if (!sameContract(previous, next)) assertContractStrengthening(previous, next);
+  if (!context?.contractVersion) return null;
+  const row = db().prepare("SELECT payload FROM task_contracts WHERE task_id=? AND version=?").get(context.taskId, context.contractVersion) as { payload: string } | undefined;
+  return row ? readContract(JSON.parse(row.payload)) : null;
 }
 
-function storeContract(taskId: string, runId: string, contract: TaskContract, strengthened = false) {
-  const row = task(taskId), payload = JSON.stringify(contract), hash = digest({ ...contract, runId: undefined });
-  const previous = row.contract_version ? db().prepare("SELECT payload FROM task_contracts WHERE task_id=? AND version=?").get(taskId, row.contract_version) as { payload: string } | undefined : undefined;
-  if (previous && sameContract(JSON.parse(previous.payload), contract)) return { version: row.contract_version, unchanged: true };
-  const version = row.contract_version + 1;
-  db().prepare("INSERT INTO task_contracts VALUES (?,?,?,?,?,?)").run(taskId, version, hash, payload, runId, Date.now());
-  db().prepare("UPDATE agent_tasks SET contract_version=? WHERE id=?").run(version, taskId);
-  appendTaskEvent(db(), taskId, runId, strengthened ? "contract_strengthened" : "contract_recorded", { version, digest: hash, ...(strengthened ? { previousVersion: row.contract_version, originalCriteriaPreserved: true } : {}) });
-  return { version, unchanged: false };
-}
+/** Revisions recorded with a new contract version: checks replaced after work started, shown with the result. */
+export type ContractRevision = { check: string; replaces: string; reason: string };
 
-/** Both the immutable version and existing conversation projection commit together. */
-export function recordTaskContract(runId: string | undefined, contract: TaskContract, correction?: CheckCorrection) {
+/**
+ * Records a contract version. Only the task's active owner may do it; workers return findings instead.
+ * What may change is decided by lib/harness/contract.ts before this is called; a contract that did not change
+ * is not a new version, so retries never look like progress.
+ */
+export function recordTaskContract(runId: string | undefined, contract: TaskContract, revisions: ContractRevision[] = []) {
   const context = taskContext(runId);
   if (!context || !runId) return;
   return taskTransaction(db(), () => {
     assertRunMayAct(db(), runId);
     const owner = task(context.taskId), run = getRun(runId)!;
     if (context.parentRunId || run.conversation_id !== owner.conversation_id || getConversation(run.conversation_id)?.bot_id !== owner.owner_bot_id)
-      throw new Error("Only its active owner may record or strengthen the task's acceptance criteria; workers must return findings to the owner.");
-    assertTaskContractMutable(runId, contract, correction);
-    const prior = correction ? getAgentState(run.conversation_id) : null;
-    const strengthened = !correction && context.contractVersion > 0 && context.actionsStarted;
-    const stored = storeContract(context.taskId, runId, contract, strengthened);
-    if (correction) appendTaskEvent(db(), context.taskId, runId, "contract_check_corrected", {
-      version: stored.version, previousVersion: context.contractVersion, ...correction,
-      previousCheck: prior!.contract!.checks[correction.index], correctedCheck: contract.checks[correction.index],
-      verificationCheckedAt: prior!.verification!.checkedAt, failedContractHash: prior!.verification!.contractHash,
-      userRequirementsPreserved: true, requiresNewVerificationAndReview: true,
-    });
-    if (!stored.unchanged) saveContract(run.conversation_id, contract);
-    return { ...stored, strengthened: strengthened && !stored.unchanged };
+      throw new Error("Only the task's active owner may record or change its contract; workers return findings to the owner.");
+    const hash = contractDigest(contract);
+    const previous = owner.contract_version
+      ? db().prepare("SELECT digest FROM task_contracts WHERE task_id=? AND version=?").get(context.taskId, owner.contract_version) as { digest: string } | undefined
+      : undefined;
+    if (previous?.digest === hash) return { version: owner.contract_version, unchanged: true };
+    const version = owner.contract_version + 1;
+    db().prepare("INSERT INTO task_contracts VALUES (?,?,?,?,?,?)").run(context.taskId, version, hash, JSON.stringify(contract), runId, Date.now());
+    db().prepare("UPDATE agent_tasks SET contract_version=? WHERE id=?").run(version, context.taskId);
+    appendTaskEvent(db(), context.taskId, runId, revisions.length ? "checks_revised" : "contract_recorded",
+      { version, digest: hash, ...(owner.contract_version ? { previousVersion: owner.contract_version } : {}), ...(revisions.length ? { revisions } : {}) });
+    saveContract(run.conversation_id, contract);
+    return { version, unchanged: false };
   });
 }
 

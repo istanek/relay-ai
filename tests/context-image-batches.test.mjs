@@ -4,10 +4,13 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { addAttachment, addMessage, closeDb, createConversation, getAgentState, listAttachments, listMessages } from '../lib/db.ts';
 import { imageTokens, prepareMessages, requiredInputReserve } from '../lib/context.ts';
+import { CONTEXT_MARGIN_TOKENS as MARGIN } from '../lib/harness/context.ts';
 import { recallImage } from '../lib/observations.ts';
 import { resolveEndpoint } from '../lib/provider.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 
+/** Head memory padding: with it, eight 1536x1024 images cannot all fit a 32k window, six can. */
+const MEMORY_REPEAT = 650;
 const original = { ...process.env }, cleanups = [];
 afterEach(() => { closeDb(); for (const cleanup of cleanups.splice(0).reverse()) cleanup(); for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key]; Object.assign(process.env, original); });
 
@@ -36,13 +39,13 @@ for (const [count, echo] of [[6, false], [8, false], [8, true]]) test(`${count} 
   const f = await batch(count, echo);
   if (echo) process.env.SPARK_REASONING_ECHO = 'run';
   const cfg = { endpoint: resolveEndpoint('test'), model: 'fixture', maxTokens: 16384, outputReserve: 16384, contextTokens: 32768, temperature: 0, enableThinking: echo, ...(echo ? { pastReasoning: 'run' } : {}),
-    agentMemory: 'Synthetic retained workspace fact. '.repeat(300), runContext: { anchor: f.anchor.id, block: 'Current task and permission facts. '.repeat(274) } };
+    agentMemory: 'Synthetic retained workspace fact. '.repeat(MEMORY_REPEAT), runContext: { anchor: f.anchor.id, block: 'Current task and permission facts. '.repeat(274) } };
   const reserve = requiredInputReserve(f.chat.id, 1, cfg, f.root);
   cfg.maxTokens = Math.max(128, Math.min(4096, cfg.maxTokens, 32768 - reserve));
   const rows = listMessages(f.chat.id), originals = listAttachments(rows.map(row => row.id));
   const prepared = await prepareMessages(f.chat.id, 1, cfg, f.root);
   if (echo) assert.ok(prepared.messages.some(message => message.reasoning_content), 'The echoed reasoning rerender must be exercised');
-  assert.ok(prepared.estimatedTokens + cfg.maxTokens + 1024 <= 32768);
+  assert.ok(prepared.estimatedTokens + cfg.maxTokens + MARGIN <= 32768);
   const group = prepared.messages.findIndex(message => message.tool_calls?.length === count);
   assert.deepEqual(prepared.messages[group].tool_calls, f.calls);
   assert.deepEqual(prepared.messages.slice(group + 1, group + 1 + count).map(message => message.tool_call_id), f.calls.map(call => call.id));
@@ -94,7 +97,7 @@ test('paging never drops the current user image attachments to fit a tool batch'
 test('a larger context window restores all original pixels from a paged current batch', async () => {
   const f = await batch(8);
   const cfg = { endpoint: resolveEndpoint('test'), model: 'fixture', maxTokens: 128, outputReserve: 16384, contextTokens: 32768,
-    temperature: 0, enableThinking: false, agentMemory: 'Synthetic retained workspace fact. '.repeat(300),
+    temperature: 0, enableThinking: false, agentMemory: 'Synthetic retained workspace fact. '.repeat(MEMORY_REPEAT),
     runContext: { anchor: f.anchor.id, block: 'Current task and permission facts. '.repeat(274) } };
   const first = await prepareMessages(f.chat.id, 1, cfg, f.root);
   assert.ok(JSON.stringify(first.messages).includes('Pixels NOT supplied'));

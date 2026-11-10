@@ -1,0 +1,129 @@
+/**
+ * Completion: may this answer end the task, and if not, what can the agent still do?
+ *
+ * Pure module. The caller collects one snapshot of the recorded evidence (lib/runLoopCompletion.ts does it for
+ * this app) and gets exactly one decision back:
+ *
+ *   completed  the work is verified (or needs no verification) and every requested review is current
+ *   verify     verification is due and the harness should run verify_task itself now
+ *   blocked    something is missing that the agent can still fix; `actions` lists what (never empty)
+ *   stop       nothing the agent does can change the outcome now; the run ends as needs_review with the reason
+ *
+ * There is no "remind once, then fail" logic here. How often a blocked answer may be retried is the caller's
+ * policy (lib/runLoopCompletion.ts allows it while the evidence keeps changing).
+ */
+import type { ContractStatus } from "./contract";
+
+export type Role = "owner" | "implementation" | "consultation" | "specialist";
+
+export type CompletionSnapshot = {
+  role: Role;
+  /** The agent produces files or changes that verification has to cover (false for research or advice). */
+  artifactDuty: boolean;
+  /** A contract or a verifiable deliverable exists, so a passing verification is required to finish. */
+  verificationRequired: boolean;
+  /** The latest verification, if any. fresh: it ran on the current contract and current files. */
+  verification: null | {
+    fresh: boolean;
+    passed: boolean;
+    /** The checker itself could not run (missing verifier, broken environment). */
+    checkerProblem?: string;
+    /** Failed checks, short. */
+    failures: string[];
+    requirements?: ContractStatus;
+  };
+  /** Inputs did not change since the last verification, so running it again would repeat the same result. */
+  inputsUnchangedSinceVerification: boolean;
+  /** A coding coordinator has not yet inspected what its worker changed. */
+  codingReview: null | { reason: string; workerStillRunning?: boolean };
+  /** Reviews the user asked for that are not current yet. */
+  pendingReviews: { reviewer: string; reason: string }[];
+  /** specialist: assigned output files that do not exist yet. */
+  missingOutputs?: string[];
+  /** An action whose outcome is unknown (a command still running, a write not confirmed). */
+  unresolvedOperation: boolean;
+  /** Local processes started by this run have stopped, so files can no longer change under verification. */
+  cleanupSettled: boolean;
+  /** The answer is a closing summary: no further checks may run, only recorded evidence counts. */
+  recordedOnly: boolean;
+};
+
+export type Completion =
+  | { outcome: "completed"; notes: string[] }
+  | { outcome: "verify" }
+  | { outcome: "blocked"; reason: string; actions: string[] }
+  | { outcome: "stop"; reason: string };
+
+export function evaluateCompletion(s: CompletionSnapshot): Completion {
+  if (s.unresolvedOperation) return { outcome: "stop", reason: "An action's outcome is still unknown, so the result cannot be confirmed." };
+  if (!s.cleanupSettled) return { outcome: "stop", reason: "A local process from this run has not stopped, so verified files could still change." };
+
+  // A specialist is done when the files it was asked for exist; the coordinator verifies them.
+  if (s.role === "specialist" && s.missingOutputs?.length) {
+    const reason = `Not created yet: ${s.missingOutputs.join(", ")}.`;
+    return s.recordedOnly ? { outcome: "stop", reason }
+      : { outcome: "blocked", reason, actions: ["Create each missing file: generate_image with path for an image, write_file for a text.",
+        "If something truly cannot be done, say exactly what remains unfinished and why."] };
+  }
+  const blockers = s.artifactDuty ? workBlockers(s) : [];
+  if (blockers === "verify") return s.recordedOnly ? { outcome: "stop", reason: "The work has not been verified on its current version." } : { outcome: "verify" };
+  if (typeof blockers === "object" && "stop" in blockers) return { outcome: "stop", reason: blockers.stop };
+
+  const reviews = s.role === "owner" ? s.pendingReviews : [];
+  const reasons = [...(Array.isArray(blockers) ? blockers : [])];
+  const actions: string[] = [];
+  for (const blocker of reasons) actions.push(...blocker.actions);
+  for (const review of reviews) {
+    reasons.push({ reason: `Review by ${review.reviewer}: ${review.reason}`, actions: [] });
+    actions.push(`Ask ${review.reviewer} for the review with delegate_tasks, then read the answer and address real findings.`);
+  }
+  if (!reasons.length) return { outcome: "completed", notes: completionNotes(s) };
+
+  const reason = reasons.map(item => item.reason).join(" ");
+  // A coding worker does not repair outside its batch: it hands the actual results back to the coordinator.
+  if (s.role === "implementation") return { outcome: "stop", reason: `Worker handback: ${reason} The coordinator decides the next batch.` };
+  if (s.recordedOnly) return { outcome: "stop", reason };
+  actions.push("If something truly cannot be done, say exactly what remains unfinished and why.");
+  return { outcome: "blocked", reason, actions: [...new Set(actions)] };
+}
+
+type Blocker = { reason: string; actions: string[] };
+
+function workBlockers(s: CompletionSnapshot): Blocker[] | "verify" | { stop: string } {
+  if (s.codingReview) {
+    return [{ reason: `The worker's result has not been reviewed yet: ${s.codingReview.reason}`,
+      actions: s.codingReview.workerStillRunning ? ["Wait for the coding worker to hand back."]
+        : ["Read the files the worker changed (read_file), then run verify_task.", "Or dispatch the next coding batch for the missing parts."] }];
+  }
+  if (!s.verificationRequired) return [];
+  const verification = s.verification;
+  if (verification?.checkerProblem) return { stop: `The checks could not run: ${verification.checkerProblem}` };
+  if (!verification || !verification.fresh) {
+    // A failed verification on unchanged inputs would fail again; running it is not progress.
+    if (verification && !verification.passed && s.inputsUnchangedSinceVerification) return [failedVerification(verification)];
+    return "verify";
+  }
+  if (verification.passed && verification.requirements?.complete !== false) return [];
+  return [failedVerification(verification)];
+}
+
+function failedVerification(verification: NonNullable<CompletionSnapshot["verification"]>): Blocker {
+  const uncovered = verification.requirements?.requirements.filter(item => item.state !== "covered") ?? [];
+  const failures = verification.failures.slice(0, 4);
+  const parts = [
+    failures.length ? `Failed checks: ${failures.join(" | ")}${verification.failures.length > 4 ? ` (and ${verification.failures.length - 4} more)` : ""}.` : "",
+    uncovered.length ? `Not yet proven: ${uncovered.slice(0, 4).map(item => `${item.id} (${item.detail})`).join("; ")}.` : "",
+  ].filter(Boolean);
+  const actions = ["Fix the work where a check is right, then run verify_task."];
+  if (failures.length) actions.push("If a check itself is wrong (selector, expectation), replace it with revise_checks and a reason.");
+  if (uncovered.some(item => item.detail.startsWith("needs "))) actions.push("Add a check that can prove each unproven requirement with revise_checks.");
+  return { reason: parts.join(" ") || "The verification did not pass.", actions };
+}
+
+/** What the user must see with a completed result, such as checks the agent replaced along the way. */
+function completionNotes(s: CompletionSnapshot): string[] {
+  const revisions = s.verification?.requirements?.revisions ?? [];
+  return revisions.length
+    ? [`Checks replaced during the task: ${revisions.map(item => `${item.check} replaced ${item.replaces} (${item.reason})`).join("; ")}.`]
+    : [];
+}

@@ -39,8 +39,8 @@ import { assertExternalOperationReplayAllowed, recordExternalOperation } from ".
  * shared across handoffs and closed when the run ends (lib/execution.ts). Each
  * session's state also carries the live view's line, what the agent does now or
  * did last (lib/browserView.ts), and each open tells the chat to show the view.
- * Coding workers can use it under their bot's permissions; delegated read-only
- * research/review workers cannot (lib/workerPolicy.ts). Without the
+ * Every role can use it under its bot's permissions, delegated consultants and specialists
+ * included (lib/workerPolicy.ts). Without the
  * bridge (`npm run dev`, `app:dev`, node tests) the tool is not offered, so the
  * catalog stays the same there.
  */

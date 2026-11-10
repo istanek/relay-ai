@@ -7,7 +7,9 @@ import { once } from 'node:events';
 import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun, getRun, getConversation, getAgentState, listMessages, listRuns, recoverInterruptedRuns } from '../lib/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
-import { bindRunToTask, taskContext, reserveTaskRound, recordTaskContract, recordTaskHandoff, markTaskAction, assertTaskContractMutable, recordTaskUsage, taskEvents } from '../lib/taskCoordinator.ts';
+import { bindRunToTask, taskContext, reserveTaskRound, recordTaskContract, recordTaskHandoff, markTaskAction, recordTaskUsage, taskEvents } from '../lib/taskCoordinator.ts';
+import { defineContract } from '../lib/harness/contract.ts';
+import { executeTool } from '../lib/tools.ts';
 import { approveCodingAction, approveBotHandoff, decideApproval, pendingApprovals } from '../lib/toolApprovals.ts';
 import { harnessSettings, saveHarnessSettings } from '../lib/harnessSettings.ts';
 import { acquireWorkspaceWriter, runToolOperation, operationsForRun, releaseReviewedOperations } from '../lib/toolOperations.ts';
@@ -33,9 +35,10 @@ function start(conversation,workspace,options={}) {
   cleanups.push(()=>{if(getRun(entry.run.id)?.status==='running'){stopRun(entry.run.id);finishRun(entry.run.id,'stopped');}entry.dispose();});return entry;
 }
 function finish(entry,status='budget_exhausted'){finishRun(entry.run.id,status,'Original outcome');entry.dispose();}
-const contract=runId=>({objective:'Deliver the original file',scope:['one file'],constraints:[],acceptance:['Verified original text'],checks:[{kind:'file_contains',target:'page.txt',expected:'original',description:'Original text'}],decisions:[],risks:[],proposedBy:'agent',runId});
+const input={objective:'Deliver the original file',requirements:[{requirement:'Verified original text',kind:'artifact',checks:[{kind:'file_contains',target:'page.txt',expected:'original',description:'Original text'}]}]};
+const contract=runId=>defineContract(input,null,{runId,policy:{allowCommands:true},frozen:false}).contract;
 
-test('Continue retains root, immutable prior outcome and criteria; a new user task gets a separate budget',()=>{
+test('Continue retains root, immutable prior outcome and criteria; a new user task gets a separate budget',async()=>{
   const root=setup(),conversation=createConversation('One actual goal'),first=start(conversation,root);
   addMessage(conversation.id,'user','Deliver the original file',{runId:first.run.id});
   const before=listMessages(conversation.id),saved=contract(first.run.id);
@@ -43,8 +46,10 @@ test('Continue retains root, immutable prior outcome and criteria; a new user ta
   const originalTask=taskContext(first.run.id);finish(first);
   const second=start(conversation,root,{resume:true}),continued=taskContext(second.run.id);
   assert.equal(continued.taskId,originalTask.taskId);assert.equal(continued.attempt,2);assert.equal(continued.previousRunId,first.run.id);assert.equal(continued.roundsRemaining,2);
-  assert.throws(()=>assertTaskContractMutable(second.run.id),/frozen.*Continue/);
-  assert.throws(()=>recordTaskContract(second.run.id,{...saved,checks:[]}),/frozen/);
+  // Requirements stay fixed across Continue; the same requirements without checks remove nothing.
+  const context={conversationId:conversation.id,runId:second.run.id,workspace:root};
+  await assert.rejects(executeTool('set_task_contract',{...input,requirements:[{requirement:'A smaller goal',kind:'artifact'}]},context),/requirements are fixed/);
+  assert.equal((await executeTool('set_task_contract',{...input,requirements:[{...input.requirements[0],checks:[]}]},context)).result.saved,false);
   assert.deepEqual(getAgentState(conversation.id).contract,saved);
   assert.throws(()=>db().prepare("UPDATE task_contracts SET payload='{}' WHERE task_id=?").run(originalTask.taskId),/immutable/);
   finishRun(first.run.id,'completed','Late callback must not rewrite failure');assert.equal(getRun(first.run.id).status,'budget_exhausted');

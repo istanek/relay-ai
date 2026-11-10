@@ -22,13 +22,17 @@ afterEach(async () => {
   Object.assign(process.env, initial);
 });
 const criterion = "The complete answer reports the release code ORION-42 from reference.txt.";
+/** The saved contract with its checks replaced (current contract shape: ids, requirement link, state). */
+const withChecks = (contract, checks) => ({ ...contract, checks: checks.map((check, index) => ({ id: `c${index + 1}`, requirement: "r1", state: "active", ...check })) });
 async function setup(values = { criterion_1: "unmet" }, onReview = () => {}) {
   const temp = tempWorkspace(); cleanup.push(() => temp.cleanup());
   useProvider("http://127.0.0.1:1/v1", { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent") });
   const conversation = createConversation("Review recovery", "spark"), entry = beginRun(conversation.id, temp.path, "test", "test-model");
   cleanup.push(() => { finishRun(entry.run.id, "stopped"); entry.dispose(); });
   addMessage(conversation.id, "user", "Read reference.txt and report its release code.", { runId: entry.run.id });
-  saveContract(conversation.id, { objective: "Report the recorded release code", scope: [], constraints: [], acceptance: [criterion], checks: [], decisions: [], risks: [], proposedBy: "agent", runId: entry.run.id });
+  // The requirement has a check that proves it, so completion reaches the answer review.
+  saveContract(conversation.id, { objective: "Report the recorded release code", scope: [], constraints: [], acceptance: [criterion], decisions: [], risks: [], proposedBy: "agent", runId: entry.run.id,
+    checks: [{ kind: "file_contains", target: "reference.txt", expected: "ORION-42", description: "Reference records the code" }] });
   writeFileSync(join(temp.path, "reference.txt"), "Release code: ORION-42.\n");
   const events = [], calls = { retracted: 0, corrected: [], correctionMetadata: [], revisions: [] }, ctx = { conversationId: conversation.id, runId: entry.run.id, root: temp.path,
     signal: entry.controller.signal, emit: event => events.push(event), settings: readConfig(), roster: bots(), maxRounds: 20,
@@ -146,7 +150,7 @@ test("semantic recovery refuses external replay, arbitrary shell, approvals and 
 test("verify_task cannot smuggle saved command or discovered project execution into semantic recovery", async () => {
   const s = await setup(); await s.answer("ORION-99");
   const contract = getAgentState(s.conversation.id).contract;
-  saveContract(s.conversation.id, { ...contract, checks: [{ kind: "command", target: process.platform === "win32" ? "Set-Content replayed.txt unsafe" : "echo unsafe > replayed.txt", description: "Must not replay" }] });
+  saveContract(s.conversation.id, withChecks(contract, [{ kind: "command", target: process.platform === "win32" ? "Set-Content replayed.txt unsafe" : "echo unsafe > replayed.txt", description: "Must not replay" }]));
   await s.call("verify_task", {}, "refuse-command");
   assert.match(s.rows().at(-1).content, /Semantic recovery cannot replay command acceptance checks/);
   assert.equal(existsSync(join(s.temp.path, "replayed.txt")), false);
@@ -156,7 +160,7 @@ test("verify_task cannot smuggle saved command or discovered project execution i
   assert.match(s.rows().filter(row => row.name === "verify_task").at(-1).content, /Semantic recovery cannot replay/);
   writeFileSync(join(s.temp.path, "package.json"), JSON.stringify({ scripts: { test: "echo project replay > replayed.txt" } }));
   writeFileSync(join(s.temp.path, "index.js"), "export const code = 42;\n");
-  saveContract(s.conversation.id, { ...contract, checks: [{ kind: "file_exists", target: "index.js", description: "Recorded local artifact" }] });
+  saveContract(s.conversation.id, withChecks(contract, [{ kind: "file_exists", target: "index.js", description: "Recorded local artifact" }]));
   await s.call("verify_task", {}, "refuse-project");
   assert.match(s.rows().at(-1).content, /Semantic recovery cannot replay command acceptance checks or project runners/);
   assert.equal(existsSync(join(s.temp.path, "replayed.txt")), false);
@@ -165,8 +169,7 @@ test("verify_task cannot smuggle saved command or discovered project execution i
 test("harness-owned syntax checks still verify local repairs without executing their program", async () => {
   const s = await setup(); await s.answer("ORION-99");
   writeFileSync(join(s.temp.path, "index.cjs"), "require('node:fs').writeFileSync('executed.txt', 'unexpected');\n");
-  saveContract(s.conversation.id, { ...getAgentState(s.conversation.id).contract,
-    checks: [{ kind: "file_exists", target: "index.cjs", description: "Result file" }] });
+  saveContract(s.conversation.id, withChecks(getAgentState(s.conversation.id).contract, [{ kind: "file_exists", target: "index.cjs", description: "Result file" }]));
   await s.call("verify_task", {}, "syntax-only");
   const result = s.rows().at(-1);
   assert.equal(result.state, "done", result.content);

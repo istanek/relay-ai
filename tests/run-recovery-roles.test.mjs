@@ -10,6 +10,7 @@ import { recoveryInstruction, recoveryPacket } from '../lib/runRecovery.ts';
 import { PROGRESS_CORRECTION } from '../lib/runProgress.ts';
 import { bindRunToTask, recordTaskContract, taskContext } from '../lib/taskCoordinator.ts';
 import { executeTool } from '../lib/tools.ts';
+import { readContract } from '../lib/harness/contract.ts';
 import { asCodingWorker, asWorker } from '../lib/workerPolicy.ts';
 import { getBot } from '../lib/bots.ts';
 import { codingChildren, pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from '../lib/codingOrchestrationState.ts';
@@ -88,7 +89,8 @@ test('durable Continue packet stays bounded, follows explicit ancestry and recal
   const context = { conversationId: f.conversation.id, runId: current.run.id, workspace: f.root };
   assert.ok((await recallAll(packet.recall.originalRequest, context)).endsWith(longOriginal));
   const exact = await recallAll(packet.recall.contract, context);
-  assert.deepEqual(JSON.parse(exact.split('\n')[1]).contract, contract);
+  // Old-shape stored contracts are read in the current shape; the recalled record is the same contract.
+  assert.deepEqual(readContract(JSON.parse(exact.split('\n')[1]).contract), readContract(contract));
   const rawFailure = await recallAll(failed.id, context);
   assert.ok(rawFailure.includes('Huge canonical failure '.repeat(4000)));
   for (const row of JSON.parse(canonical)) assert.deepEqual({ ...listMessages(f.conversation.id).find(candidate => candidate.id === row.id) }, row);
@@ -154,7 +156,7 @@ test('resumed coding coordinator receives role-safe recovery and progress correc
   assert.ok(corrected); assert.equal(codingChildren(current.run.id).length, 1);
   assert.equal(readFileSync(join(f.root, 'page.txt'), 'utf8'), 'repaired sample data');
   assert.equal(getAgentState(f.conversation.id).verification?.passed, true);
-  assert.deepEqual(getAgentState(f.conversation.id).contract, f.contract);
+  assert.deepEqual(getAgentState(f.conversation.id).contract, readContract(f.contract));
   const own = listMessages(f.conversation.id).filter(row => row.run_id === current.run.id && row.role === 'tool');
   assert.ok(own.some(row => row.name === 'dispatch_coding_worker' && row.state === 'done'));
   assert.ok(!own.some(row => ['edit_file', 'write_file', 'run_command'].includes(row.name)));
@@ -191,7 +193,7 @@ for (const role of ['implementation', 'consultation']) test(`Continue ${role} ke
   assert.ok(captured); assert.equal(result.status, 'completed', result.reason);
   assert.equal(readFileSync(join(f.root, 'page.txt'), 'utf8'), role === 'implementation' ? 'repaired sample data' : 'broken sample data');
   assert.equal(getAgentState(f.conversation.id).verification, null, 'Worker completion does not certify the parent task');
-  assert.deepEqual(getAgentState(f.conversation.id).contract, f.contract);
+  assert.deepEqual(getAgentState(f.conversation.id).contract, readContract(f.contract));
   const own = listMessages(childChat.id).filter(row => row.run_id === current.run.id && row.role === 'tool');
   if (role === 'consultation') assert.ok(!own.some(row => ['verify_task', 'edit_file', 'write_file'].includes(row.name)));
   else assert.ok(own.some(row => row.name === 'verify_task' && row.state === 'done'));

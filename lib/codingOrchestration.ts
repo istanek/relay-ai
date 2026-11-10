@@ -8,7 +8,7 @@ import { operationsForRun, releaseWorkspaceWriter } from "./toolOperations";
 import { quiesceRunResources } from "./runResources";
 import { artifactManifest, artifactPaths, verificationIsCurrent, verificationWithSourcesIsCurrent } from "./artifactVerification";
 import { uniqueArtifactPaths } from "./artifactPaths";
-import { codingArtifactPaths, codingChildren, codingConnectionHash, codingStore, codingTask } from "./codingOrchestrationState";
+import { codingChildren, codingConnectionHash, codingContractRequirement, codingStore, codingTask } from "./codingOrchestrationState";
 import { markTaskAction, taskContext } from "./taskCoordinator";
 import { taskTransaction } from "./taskSchema";
 import { splitHandle } from "./observations";
@@ -18,13 +18,43 @@ import { resolveInside } from "./workspace";
 import { getFileChange, listFileChanges } from "./fileChanges";
 import { lineDiff } from "./lineDiff";
 import type { ToolContext } from "./tools";
-import { acceptanceCommandSyntax } from "./acceptanceCommandSyntax";
 import { invalidCheckerReason } from "./verificationFailure";
 import { codingParentReviewReserve } from "./codingReviewBudget";
 import { codingWorkerEvidence } from "./codingWorkerEvidence";
-import { codingContractRequirement } from "./codingContract";
 import { sourceReadCoverage } from "./sourceReadCoverage";
 import { codingAssignment } from "./codingAssignment";
+
+/** A worker batch that ended because its model did not answer (HTTP 5xx/429, refused or dropped connection, no output). */
+export function workerModelUnavailable(run: { status: string; error?: string | null }): boolean {
+  return run.status === "failed"
+    && /returned (?:429|5\d\d)\b|fetch failed|ECONNRE(?:SET|FUSED)|stopped producing output|produced no output|did not (?:answer|respond)/i.test(run.error ?? "");
+}
+
+/** How many of the latest worker batches in a row failed only because the worker's model was unavailable. */
+const MAX_UNAVAILABLE_BATCHES = 6;
+function unavailableStreak(children: { status: string; error?: string | null }[]): number {
+  let streak = 0;
+  for (const child of [...children].reverse()) { if (!workerModelUnavailable(child)) break; streak++; }
+  return streak;
+}
+
+/**
+ * A local model being restarted or still loading is not a coding failure. Instead of letting the coordinator
+ * burn batches against a model that does not answer, wait before the next batch (30 s, doubling, at most 5 min)
+ * and give up with a clear blocker after MAX_UNAVAILABLE_BATCHES in a row.
+ */
+async function waitForWorkerModel(children: { id: string; status: string; error?: string | null }[], context: ToolContext) {
+  const streak = unavailableStreak(children);
+  if (!streak) return;
+  if (streak >= MAX_UNAVAILABLE_BATCHES) throw new Error(`The coding worker's model has not answered for ${streak} batches in a row. No worker was started. Report this blocker: the worker's model server needs attention.`);
+  const waitMs = Math.min(300_000, 30_000 * 2 ** (streak - 1));
+  context.emit?.({ type: "stage", id: `worker_model_wait_${children.at(-1)?.id ?? ""}`, label: "Waiting for the worker's model", icon: "draft", state: "warning",
+    detail: `The last ${streak === 1 ? "batch" : `${streak} batches`} failed because the model did not answer. Retrying in ${Math.round(waitMs / 1000)} s.` });
+  await new Promise<void>((resolveWait, reject) => {
+    const timer = setTimeout(resolveWait, waitMs);
+    context.signal?.addEventListener("abort", () => { clearTimeout(timer); reject(context.signal!.reason); }, { once: true });
+  });
+}
 
 /** One synchronous reservation and an awaited child: the parent never executes tools alongside its writer. */
 export async function dispatchCodingWorker(input: { title: string; prompt: string }, context: ToolContext) {
@@ -34,20 +64,13 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   if (context.bot && context.bot.id !== config.orchestratorBotId) throw new Error("Only the selected orchestrator can dispatch this task.");
   if (!input.title.trim() || input.title.length > 100 || !input.prompt.trim() || input.prompt.length > 12000) throw new Error("Supply a bounded coding task title and prompt.");
   const contract = getAgentState(context.conversationId).contract;
-  const requirement = codingContractRequirement(contract, Boolean(codingArtifactPaths(parent.id).length));
+  const requirement = codingContractRequirement(contract);
   if (requirement || !contract) throw new Error(`${requirement} No worker was started.`);
   const checkerFailure = invalidCheckerReason(getAgentState(context.conversationId).verification);
   if (checkerFailure) throw new Error(`The saved checker could not run: ${checkerFailure}. No worker was started. Report this verification blocker; do not manufacture a replacement command or wrapper to turn it into a pass.`);
-  const invalidCheck = (await acceptanceCommandSyntax(contract.checks, context.signal, parent.workspace))[0];
-  if (invalidCheck) throw new Error(`The saved acceptance command in check ${invalidCheck.checkIndex + 1} is invalid: ${invalidCheck.message}. No worker was started. Do not create a replacement executable just to satisfy a placeholder check. If the contract is frozen, report the blocker and start a new task with an executable check.`);
-  if (!contract.checks.some(check => ["file_exists", "file_contains", "browser"].includes(check.kind) && check.target.trim()) && !codingArtifactPaths(parent.id).length) {
-    const frozen = taskContext(parent.id)?.actionsStarted;
-    throw new Error(frozen
-      ? "This coding task has no expected output file check or recorded worker artifact, and its acceptance criteria are already frozen. No worker was started. Start a new task with explicit file_exists/file_contains targets to establish reviewable scope."
-      : "Before dispatching the coding worker, add an expected output file as a file_exists or file_contains check. A scope label or command alone cannot define which resulting files the main bot must review. No worker was started and the criteria are still editable.");
-  }
   const children = codingChildren(parent.id);
   if (children.some(child => child.status === "running")) throw new Error("A coding worker is already running. Wait for it; parallel writers are not allowed.");
+  await waitForWorkerModel(children, context);
   if (config.repairPolicy !== "budget" && children.length >= 1 + config.maxRepairs) throw new Error("The task's coding repair limit is exhausted, including earlier attempts. Report the remaining failures; Continue cannot reset this limit.");
   const parentTask = taskContext(parent.id);
   const remainingRequests = parentTask ? parentTask.roundsRemaining : 0;
@@ -120,7 +143,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
       workerEvidence: codingWorkerEvidence(listMessages(child.run.conversation_id), child.run.id,
         getAgentState(child.run.conversation_id).verification, await verificationWithSourcesIsCurrent(child.run.conversation_id, parent.workspace, context.signal)),
       ...(config.repairPolicy === "budget" ? { repairPolicy: "orchestrator_decides_within_shared_budget", remainingRequests: taskContext(parent.id)?.roundsRemaining } : { remainingRepairs: config.maxRepairs - children.length }),
-      requiredNext: "Read current existing output files yourself, inspect recorded workerEvidence, then run verify_task. Required outputs that do not exist yet belong to the next unfinished batch: dispatch_coding_worker rather than repeatedly reading missing files. Partial check failures do not expand a worker's assigned scope or complete the task. Use the browser to cover gaps and check risky behavior; do not blindly repeat every worker step. Missing, excerpted or stale evidence is not proof. Verify before your final answer; worker completion is only a handback for your review." }, detail: `Coding worker returned ${result.run.status}; parent review and verification are required.` };
+      requiredNext: workerModelUnavailable(result.run) ? "The worker's model did not answer, so this batch did nothing. Dispatch the same batch again; the harness waits before starting it. If the model stays unavailable, report that as the blocker." : "Read current existing output files yourself, inspect recorded workerEvidence, then run verify_task. Required outputs that do not exist yet belong to the next unfinished batch: dispatch_coding_worker rather than repeatedly reading missing files. Partial check failures do not expand a worker's assigned scope or complete the task. Use the browser to cover gaps and check risky behavior; do not blindly repeat every worker step. Missing, excerpted or stale evidence is not proof. Verify before your final answer; worker completion is only a handback for your review." }, detail: `Coding worker returned ${result.run.status}; parent review and verification are required.` };
   } catch (error) {
     if (getRun(child.run.id)?.status === "running") finishRun(child.run.id, context.signal.aborted ? "stopped" : "failed", String(error));
     throw error;
@@ -206,8 +229,10 @@ export function codingReviewState(runId: string, requireVerification = false, ve
   if (!child) return gap("worker", "No coding worker has run. Define structured output criteria and dispatch the configured coding worker before claiming completion.");
   if (!child.ended || child.status === "running") return gap("blocked", "The coding worker has not finished.");
   if (children.some(run => operationsForRun(run.id).some(op => !op.local_settled && ["executing", "outcome_unknown"].includes(op.state)))) return gap("blocked", "A coding worker's local operation has not settled. Inspect its recorded result before continuing writes.");
+  // The same deliverables verification checks (lib/artifactVerification.ts artifactPaths): one list, so the review can
+  // never ask about a file verification no longer counts, such as the target of a replaced check (live ABYSS run, 2026-11-10).
   let paths: string[];
-  try { paths = uniqueArtifactPaths([...codingArtifactPaths(runId), ...(getAgentState(parent.conversation_id).contract?.checks ?? []).filter(check => ["file_exists", "file_contains", "browser"].includes(check.kind)).map(check => check.target)], parent.workspace); }
+  try { paths = uniqueArtifactPaths(artifactPaths(parent.conversation_id, runId), parent.workspace); }
   catch { return gap("blocked", "A resulting artifact path is outside the workspace or unavailable. Inspect the actual files before review."); }
   if (!paths.length) return gap("blocked", "No resulting artifact paths are recorded. Inspect and record the actual resulting files; worker prose alone is insufficient.");
   // The whole-task contract includes future batches. Missing outputs are work

@@ -1,0 +1,224 @@
+// The pure contract module: requirements fixed after work starts, checks as a visible ledger, status by check id.
+// These cases come from real failures: the ABYSS incident and the 2026-11-09 baseline (docs/BASELINE-2026-11-09.md).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ContractError, contractStatus, defineContract, readContract, reviseChecks } from '../lib/harness/contract.ts';
+import { checkProblems, checkProves } from '../lib/harness/checks.ts';
+
+const owner = { runId: 'run-1', policy: { allowCommands: true }, frozen: false };
+const frozen = { ...owner, frozen: true };
+const page = 'abyss-demo/index.html';
+
+const define = (input, previous = null, ctx = owner) => defineContract(input, previous, ctx);
+const base = () => define({
+  objective: 'Build the ABYSS page',
+  requirements: [
+    { requirement: 'Three dive sites are offered', kind: 'artifact', checks: [
+      { kind: 'browser', target: page, assertion: 'count', selector: '.site-card', expected: '3' },
+    ] },
+    { requirement: 'No runtime CDN dependencies', kind: 'artifact', checks: [
+      { kind: 'file_not_contains', target: page, expected: 'cdn.' },
+    ] },
+  ],
+}).contract;
+
+test('requirements and checks get stable ids; descriptions are filled in', () => {
+  const contract = base();
+  assert.deepEqual(contract.requirements.map(r => r.id), ['r1', 'r2']);
+  assert.deepEqual(contract.checks.map(c => [c.id, c.requirement, c.state]), [['c1', 'r1', 'active'], ['c2', 'r2', 'active']]);
+  assert.match(contract.checks[0].description, /count \.site-card "3"/);
+});
+
+test('a negative requirement is written as a negative check, never inverted (baseline launch #1)', () => {
+  const contract = define({ objective: 'Announcement', requirements: [
+    { requirement: 'The phrase lab-grade must not appear', kind: 'artifact', checks: [{ kind: 'file_not_contains', target: 'announcement.md', expected: 'lab-grade' }] },
+  ] }).contract;
+  assert.equal(contract.checks[0].kind, 'file_not_contains');
+});
+
+test('"tests must not change" is expressible without command checks (baseline invoice #2)', () => {
+  const ctx = { ...owner, policy: { allowCommands: false }, digest: target => `sha-of-${target}` };
+  const { contract, rejected } = define({ objective: 'Fix invoice', requirements: [
+    { requirement: 'invoice/test/ is not modified', kind: 'artifact', checks: [{ kind: 'file_unchanged', target: 'invoice/test' }] },
+  ] }, null, ctx);
+  assert.deepEqual(rejected, []);
+  assert.equal(contract.checks[0].baseline, 'sha-of-invoice/test');
+});
+
+test('invalid checks are reported field by field while the valid ones are saved', () => {
+  const { contract, rejected } = define({ objective: 'Page', requirements: [
+    { requirement: 'Has a title', kind: 'artifact', checks: [
+      { kind: 'browser', target: page, assertion: 'visible', selector: 'text=Begin descent' },
+      { kind: 'browser', target: page, assertion: 'visible', selector: 'h1' },
+    ] },
+  ] });
+  assert.equal(contract.checks.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0].at, 'requirements[0].checks[0]');
+  assert.match(rejected[0].problems.join(' '), /Playwright syntax; use plain CSS/);
+});
+
+test('after work starts the requirements are fixed; the same call only adds new checks', () => {
+  const contract = base();
+  assert.throws(() => define({ objective: 'Build the ABYSS page', requirements: [{ requirement: 'Something else', kind: 'artifact' }] }, contract, frozen),
+    error => error instanceof ContractError && /revise_checks/.test(error.message));
+  const again = define({
+    objective: 'Build the ABYSS page',
+    requirements: [
+      { requirement: 'Three dive sites are offered', kind: 'artifact', checks: [
+        { kind: 'browser', target: page, assertion: 'count', selector: '.site-card', expected: '3' },
+        { kind: 'browser', target: page, assertion: 'no_console_errors' },
+      ] },
+      { requirement: 'No runtime CDN dependencies', kind: 'artifact' },
+    ],
+  }, contract, frozen);
+  assert.deepEqual(again.contract.checks.map(c => c.id), ['c1', 'c2', 'c3']);
+  assert.equal(again.contract.checks[2].assertion, 'no_console_errors');
+});
+
+test('a wrong check can be replaced with a reason; the old one stays visible as superseded (ABYSS #3 deadlock)', () => {
+  const contract = base();
+  const { contract: next, rejected } = reviseChecks({ replace: [
+    { check: 'c1', reason: 'The page offers the sites in a <select>, not as cards.', kind: 'browser', target: page, assertion: 'count', selector: '#site-select option', expected: '3' },
+  ] }, contract, frozen);
+  assert.deepEqual(rejected, []);
+  assert.deepEqual(next.checks.map(c => [c.id, c.state]), [['c1', 'superseded'], ['c2', 'active'], ['c3', 'active']]);
+  assert.equal(next.checks[0].supersededBy, 'c3');
+  assert.equal(next.checks[2].replaces, 'c1');
+  const status = contractStatus(next, { checks: { c2: { passed: true, detail: 'ok' }, c3: { passed: true, detail: 'ok' } } });
+  assert.equal(status.complete, true, 'the superseded check no longer blocks the requirement');
+  assert.deepEqual(status.revisions, [{ check: 'c3', replaces: 'c1', reason: 'The page offers the sites in a <select>, not as cards.' }]);
+});
+
+test('a replacement needs a reason and must differ from the check it replaces', () => {
+  const contract = base();
+  const spec = { kind: 'browser', target: page, assertion: 'count', selector: '.site-card', expected: '3' };
+  assert.match(reviseChecks({ replace: [{ check: 'c1', reason: '', ...spec, expected: '4' }] }, contract, frozen).rejected[0].problems[0], /reason/);
+  assert.match(reviseChecks({ replace: [{ check: 'c1', reason: 'same thing again', ...spec }] }, contract, frozen).rejected[0].problems[0], /identical/);
+  assert.match(reviseChecks({ replace: [{ check: 'c9', reason: 'does not exist at all', ...spec }] }, contract, frozen).rejected[0].problems[0], /active checks: c1, c2/);
+});
+
+test('adding a check that already exists is a no-op, so retries do not look like progress', () => {
+  const contract = base();
+  const result = reviseChecks({ add: [{ requirement: 'r2', kind: 'file_not_contains', target: page, expected: 'cdn.' }] }, contract, frozen);
+  assert.equal(result.changed, false);
+  assert.equal(result.contract.checks.length, 2);
+});
+
+test('requirements may be referenced by id or exact text', () => {
+  const contract = base();
+  const byText = reviseChecks({ add: [{ requirement: 'No runtime CDN dependencies', kind: 'browser', target: page, assertion: 'no_external_requests' }] }, contract, frozen);
+  assert.equal(byText.contract.checks.at(-1).requirement, 'r2');
+  assert.match(reviseChecks({ add: [{ requirement: 'r7', kind: 'file_exists', target: page }] }, contract, frozen).rejected[0].problems[0], /use one of r1, r2/);
+});
+
+test('status: behavior needs a check that runs the thing; results are matched by check id', () => {
+  const contract = define({ objective: 'Fix invoice', requirements: [
+    { requirement: 'Totals are correct', kind: 'behavior', checks: [{ kind: 'file_exists', target: 'invoice/src/invoice.js' }] },
+  ] }).contract;
+  let status = contractStatus(contract, { checks: { c1: { passed: true, detail: 'exists' } } });
+  assert.equal(status.requirements[0].state, 'unverified');
+  assert.match(status.requirements[0].detail, /a browser check with a click, fill, select, press, focus or reload step, a command or a project test/);
+  const linked = reviseChecks({ projectChecks: [{ requirement: 'r1', names: ['Existing project test: invoice'] }] }, contract,
+    { ...frozen, knownProjectChecks: ['Existing project test: invoice'] }).contract;
+  status = contractStatus(linked, { checks: { c1: { passed: true, detail: 'exists' } }, projectChecks: { 'Existing project test: invoice': { passed: false, detail: '3 of 7 failed' } } });
+  assert.equal(status.requirements[0].state, 'failed');
+  assert.match(status.requirements[0].detail, /3 of 7 failed/);
+});
+
+test('unknown project check names are rejected with the available ones', () => {
+  const ctx = { ...owner, knownProjectChecks: ['Existing project test: .'] };
+  const { rejected } = define({ objective: 'x', requirements: [{ requirement: 'Tests pass', kind: 'behavior', projectChecks: ['npm test'] }] }, null, ctx);
+  assert.match(rejected[0].problems[0], /available: Existing project test: \./);
+});
+
+test('reviews name existing workspace files; patterns and absolute paths are refused with a reason', () => {
+  const { contract, rejected } = define({ objective: 'x', requirements: [{ requirement: 'Copy', kind: 'artifact', checks: [{ kind: 'file_exists', target: 'a.md' }] }],
+    reviews: [{ reviewer: 'einstein', paths: ['a.md'] }, { reviewer: 'hemmingway', paths: ['*.md'] }, { reviewer: 'x', paths: ['C:/secret.txt'] }] });
+  assert.deepEqual(contract.reviews, [{ reviewer: 'einstein', paths: ['a.md'] }]);
+  assert.equal(rejected.length, 2);
+});
+
+test('the role policy decides whether command checks are allowed', () => {
+  const spec = { kind: 'command', target: 'npm test' };
+  assert.deepEqual(checkProblems(spec, { allowCommands: true }), []);
+  assert.match(checkProblems(spec, { allowCommands: false })[0], /not available in this role/);
+  assert.equal(checkProves('behavior', spec), true);
+  assert.equal(checkProves('behavior', { kind: 'file_contains', target: 'a', expected: 'b' }), false);
+});
+
+test('browser vocabulary: waits, select, absent and page-level assertions validate; hidden is not absent', () => {
+  const ok = spec => checkProblems({ kind: 'browser', target: page, ...spec }, owner.policy);
+  assert.deepEqual(ok({ assertion: 'visible', selector: '.discovery-card', steps: [{ action: 'select', selector: '#site', value: 'Midnight Trench' }, { action: 'click', selector: '#begin' }, { action: 'wait_for', selector: '.discovery', ms: 8000 }] }), []);
+  assert.deepEqual(ok({ assertion: 'absent', selector: 'script[src^="http"]' }), []);
+  assert.deepEqual(ok({ assertion: 'no_console_errors' }), []);
+  assert.match(ok({ assertion: 'visible', selector: 'button:has-text("Go")' }).join(' '), /non-CSS pseudo-class/);
+  assert.match(ok({ assertion: 'visible', selector: 'h1', steps: [{ action: 'wait', ms: 60000 }] }).join(' '), /ms must be an integer from 1 to 10000/);
+  assert.match(ok({ assertion: 'count', selector: 'li' }).join(' '), /exact number of matches/);
+});
+
+// Live ABYSS run, 2026-11-10: ten "the page says X" checks were refused for a missing selector, costing a round.
+test('page text and overflow checks without a selector read the whole page, and are saved that way', () => {
+  const { contract, rejected } = define({ objective: 'Page', requirements: [
+    { requirement: 'A fictional disclaimer is shown', kind: 'behavior', checks: [{ kind: 'browser', target: page, assertion: 'text_contains', expected: 'fictional' }] },
+    { requirement: 'Fits a phone', kind: 'behavior', checks: [{ kind: 'browser', target: page, assertion: 'no_horizontal_overflow' }] },
+    { requirement: 'Cards appear', kind: 'behavior', checks: [{ kind: 'browser', target: page, assertion: 'visible' }] },
+  ] });
+  assert.deepEqual(contract.checks.map(check => check.selector), ['body', 'body']);
+  assert.match(contract.checks[0].description, /text_contains body "fictional"/);
+  assert.equal(rejected.length, 1, 'an element assertion still needs to say which element');
+  assert.match(rejected[0].problems.join(' '), /CSS selector is required/);
+});
+
+// Live ABYSS run, 2026-11-10: a corrected check was added beside the old one; the old stayed active and failed a later round.
+test('an added check that asserts the same as an active one after other steps is saved and reported as an overlap', () => {
+  const contract = base();
+  const result = reviseChecks({ add: [{ requirement: 'r1', kind: 'browser', target: page, assertion: 'count', selector: '.site-card', expected: '3',
+    steps: [{ action: 'wait', ms: 2000 }] }] }, contract, frozen);
+  assert.equal(result.changed, true);
+  assert.deepEqual(result.overlaps, [{ added: 'c3', existing: 'c1' }]);
+  const other = reviseChecks({ add: [{ requirement: 'r1', kind: 'browser', target: page, assertion: 'count', selector: '.site-card', expected: '4' }] }, contract, frozen);
+  assert.equal(other.overlaps, undefined, 'a different expectation is a different check');
+});
+
+// Live ABYSS run, 2026-11-10: "pause works" was proven by the button being visible and "survives a reload" by a heading.
+test('a behavior is proven by a check that uses the page, not by what the page shows when it opens', () => {
+  const browser = spec => ({ kind: 'browser', target: page, ...spec });
+  const proves = spec => checkProves('behavior', browser(spec));
+  assert.equal(proves({ assertion: 'visible', selector: "button[data-action='pause']" }), false, 'a visible button is not a working one');
+  assert.equal(proves({ assertion: 'text_contains', expected: 'Journal', steps: [{ action: 'viewport', width: 1280, height: 800 }, { action: 'wait', ms: 800 }] }), false,
+    'setting the scene is not using the page');
+  assert.equal(proves({ assertion: 'text_contains', expected: 'Paused', steps: [{ action: 'click', selector: '#pause' }] }), true);
+  assert.equal(proves({ assertion: 'count', selector: '.journal li', expected: '1', steps: [{ action: 'click', selector: '.discoverable' }, { action: 'reload' }] }), true);
+  assert.equal(proves({ assertion: 'no_console_errors' }), true, 'the page running without errors is behavior');
+  assert.equal(proves({ assertion: 'no_horizontal_overflow', steps: [{ action: 'viewport', width: 390, height: 844 }] }), true, 'layout at a set width');
+  assert.equal(proves({ assertion: 'no_horizontal_overflow' }), false, 'at the default width it says nothing about a narrow screen');
+  assert.equal(proves({ assertion: 'webgl_rendered', selector: 'canvas', animated: true }), true);
+  assert.equal(checkProves('artifact', browser({ assertion: 'text_contains', expected: 'fictional' })), true, 'what the page shows still proves an artifact');
+  const contract = define({ objective: 'Page', requirements: [{ requirement: 'Pause works', kind: 'behavior', checks: [
+    { kind: 'browser', target: page, assertion: 'visible', selector: "button[data-action='pause']" }] }] }).contract;
+  const status = contractStatus(contract, { checks: { c1: { passed: true, detail: 'visible' } } });
+  assert.equal(status.requirements[0].state, 'unverified');
+  assert.match(status.requirements[0].detail, /needs a check that uses it/);
+});
+
+test('a review the user asked for is recorded before its files exist', () => {
+  const { contract, rejected } = define({ objective: 'x', requirements: [{ requirement: 'Page', kind: 'artifact', checks: [{ kind: 'file_exists', target: page }] }],
+    reviews: [{ reviewer: 'reviewer', paths: [page] }] });
+  assert.deepEqual(rejected, []);
+  assert.deepEqual(contract.reviews, [{ reviewer: 'reviewer', paths: [page] }]);
+});
+
+test('contracts saved before version 2 are read without migration', () => {
+  const legacy = { objective: 'Old task', scope: [], constraints: [], decisions: [], risks: [], proposedBy: 'agent', runId: 'old',
+    acceptance: ['Page exists', 'Menu works'],
+    checks: [{ kind: 'file_exists', target: 'index.html', description: 'page' }, { kind: 'browser', target: 'index.html', description: 'menu', assertion: 'visible', selector: 'nav', steps: [{ action: 'click', selector: '#menu' }] }],
+    coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'artifact', checkIndexes: [0] }, { acceptanceIndex: 1, kind: 'behavior', checkIndexes: [1] }],
+    finalReviews: [{ botId: 'einstein', paths: ['index.html'] }] };
+  const contract = readContract(legacy);
+  assert.equal(contract.version, 2);
+  assert.deepEqual(contract.requirements.map(r => [r.id, r.kind]), [['r1', 'artifact'], ['r2', 'behavior']]);
+  assert.deepEqual(contract.checks.map(c => [c.id, c.requirement]), [['c1', 'r1'], ['c2', 'r2']]);
+  assert.deepEqual(contract.reviews, [{ reviewer: 'einstein', paths: ['index.html'] }]);
+  assert.equal(readContract(contract), contract);
+});
