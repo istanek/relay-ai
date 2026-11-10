@@ -15,7 +15,7 @@ const saveSettings = async request => settingsRoutePost(await withSettingsRevisi
 
 /**
  * One Settings switch, labelled "Review completed answers", turned off all of Jev: routing, clarification, skill
- * suggestions, content checks and search re-ranking went with the noisy final review (docs/JEV-AUDIT-2026-10-11.md
+ * suggestions, content checks and search re-ranking went with the noisy final review (docs/reports/JEV-AUDIT-2026-10-11.md
  * section 6, audit 2026-10-21). Each of the three jobs has its own switch now, under Jev itself.
  */
 const env = { ...process.env }, fetchOriginal = globalThis.fetch, cleanup = [];

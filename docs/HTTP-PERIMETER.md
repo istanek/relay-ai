@@ -99,7 +99,7 @@ markers: saved keys are in `config.secrets.json`, encrypted with `safeStorage`
 finds none. A key typed into an MCP server's address or arguments instead of
 its token or env is kept encrypted too since 2026-10-21, in
 `config.secrets.mcp.json`, with a `saved-secret-<id>` placeholder left in
-`config.env` (docs/ARCHITECTURE-DATA.md, "Keys at rest");
+`config.env` (docs/reports/ARCHITECTURE-DATA.md, "Keys at rest");
 one in a bare URL argument that no credential flag names is not recognised and
 stays plain text. A command still runs as the user, and DPAPI decrypts for any process
 of that user, so the store is not a boundary against it. `lib/commandSafety.ts`
@@ -117,7 +117,7 @@ That is a text heuristic, not a sandbox:
 names built at run time, other encodings, base64 decoded into a file a later
 command runs, a fetched script, a script saved under a non-script extension, a
 search of the whole home folder and `mcp_call` arguments (never judged) pass it
-(docs/ARCHITECTURE-DATA.md, "Keys at rest", lists them).
+(docs/reports/ARCHITECTURE-DATA.md, "Keys at rest", lists them).
 
 Processes only the user starts keep their own environment: the app's local
 llama-server, the hardware probes, and measurement scripts run by hand such as

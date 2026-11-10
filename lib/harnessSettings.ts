@@ -35,7 +35,7 @@ export type JevPart = "start" | "assist" | "review";
 /**
  * Whether one of Jev's jobs runs. One switch labelled "Review completed answers" used to turn off routing,
  * clarification, skill suggestions, content checks and search re-ranking as well, so keeping the useful early checks
- * meant keeping the noisy final review (docs/JEV-AUDIT-2026-10-11.md, audit 2026-10-21). typeSafeEnabled is Jev
+ * meant keeping the noisy final review (docs/reports/JEV-AUDIT-2026-10-11.md, audit 2026-10-21). typeSafeEnabled is Jev
  * itself, which needs its key; each part can be turned off under it.
  */
 export function jevEnabled(part: JevPart, settings: HarnessSettings = harnessSettings()): boolean {

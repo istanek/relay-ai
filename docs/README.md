@@ -1,77 +1,78 @@
 # Documentation map
 
-Two kinds of documents live here. **Living documents** describe how the
-application works now and are updated when the code changes. **Dated reports**
-record what was built, tested or fixed on a given day; they are evidence and
-history, not a description of current behavior, and they are not edited later.
-When a living document and a dated report disagree, the newer commit wins and
-the living document should be corrected.
+Two kinds of documents live here. **Living documents**, in this folder, describe how the application works now
+and change with the code. **Dated documents**, in [reports/](reports/) and [releases/](releases/), record what was
+built, tested, decided or released on a given day; they are evidence and history, not a description of current
+behavior, and they are not edited later. When a living document and a dated one disagree, the living document wins,
+and if it is wrong it gets corrected.
 
 ## Start here
 
-- [2.4.0 release](RELEASE-2.4.0.md): Team workspace, Spectre diagnostics, connection
-  and dark-theme fixes, Windows ARM64/x64 and separate macOS distribution.
-
-- [TECHNICAL-HANDOFF.md](TECHNICAL-HANDOFF.md): setup, code map, engineering
-  rules, current release status and open work. Read first on a new machine.
-- [FEATURES.md](FEATURES.md): what the app does, for someone using it rather than
-  building it. Bots, tools, approvals, memory, schedules, models, and the limits.
+- [ARCHITECTURE.md](ARCHITECTURE.md): how the system is built, the path of a request, where things live, how to add
+  a tool, provider, route or setting, and a glossary.
+- [DEVELOPMENT.md](DEVELOPMENT.md): setup, commands, tests, engineering rules and platform notes.
+- [FEATURES.md](FEATURES.md): what the app does, for someone using it rather than building it.
 - [TESTING.md](TESTING.md): tester guide for the installed desktop app.
 - [RELEASING.md](RELEASING.md): building and publishing installers.
+
+The current release is **2.5.0**: [release notes](releases/RELEASE-2.5.0.md),
+[repair update of 9 November 2026](releases/RELEASE-2.5.0-REPAIR-2026-11-09.md) and
+[tester guide](releases/TESTING-2.5.0.md).
 
 ## Living documents
 
 | Document | Covers |
 | --- | --- |
-| [ARCHITECTURE-REVIEW.md](ARCHITECTURE-REVIEW.md) | Overall architecture and vocabulary (Czech), with three appendices: [harness](ARCHITECTURE-HARNESS.md), [data and integrations](ARCHITECTURE-DATA.md), [desktop, UI and local inference](ARCHITECTURE-DESKTOP.md). The appendices are snapshots of 2026-09-21; status notes at their top list what changed since. |
-| [ARCHITECTURE-REVIEW-DECISIONS.md](ARCHITECTURE-REVIEW-DECISIONS.md) | Which review recommendations were accepted, deferred or rejected. |
 | [AUTONOMY.md](AUTONOMY.md) | Bots, handoffs, delegated workers, schedules, approval modes and their limits. |
-| [BROWSER.md](BROWSER.md) | The agent's built-in browser: sessions, request policy, approvals at the network, agent guidance, bots' toolsets and validation. |
+| [CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md) | The coding coordinator and worker: dispatch, review and handback. |
+| [CODING-VERIFICATION.md](CODING-VERIFICATION.md) | Automatic coding checks and project tests pinned at handoff. |
+| [BROWSER.md](BROWSER.md) | The agent's built-in browser: sessions, request policy, approvals at the network, guidance and validation. |
+| [CHROME-TAB-CONTROL.md](CHROME-TAB-CONTROL.md) | Pairing the user's Chrome and controlling its tab. |
 | [HTTP-PERIMETER.md](HTTP-PERIMETER.md) | Loopback session, per-route policy and browser origin rules. |
 | [COMMAND-LIFETIME.md](COMMAND-LIFETIME.md) | Windows Job Objects, termination proof and uncertain operations. |
 | [RUN-HEALTH.md](RUN-HEALTH.md) | Passive Spectre diagnostics, activity versus evidence, waits and limits. |
+| [SPECTRE-RECOVERY-BOUNDARY.md](SPECTRE-RECOVERY-BOUNDARY.md) | Where independent task recovery would begin and end (design, not implemented). |
+| [JEV-EVIDENCE-WORKFLOW.md](JEV-EVIDENCE-WORKFLOW.md) | How Jev's findings lead to evidence reads and revised answers. |
+| [JEV-OUTCOME-MEASUREMENT.md](JEV-OUTCOME-MEASUREMENT.md) | The layer that records Jev's decisions and their outcomes. |
 | [MODEL-COMPATIBILITY.md](MODEL-COMPATIBILITY.md) | Hardware fit checks, GGUF/runtime pairing, image projectors. |
-| [THINKING-BUDGET.md](THINKING-BUDGET.md) | Low and Medium as per-request thinking budgets on local llama.cpp, the probe and the Laguna-XS measurements of the budgets and of the closing message in rounds with a tool. |
+| [THINKING-BUDGET.md](THINKING-BUDGET.md) | Reasoning levels as per-request thinking budgets on local llama.cpp. |
+| [SHARED-PROJECT-KNOWLEDGE.md](SHARED-PROJECT-KNOWLEDGE.md) | User-managed knowledge shared by all bots. |
+| [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md) | The Team, Browser and Code & files side panel. |
 | [GOOGLE-WORKSPACE.md](GOOGLE-WORKSPACE.md) | Google account setup, grants and read tools. |
+| [TAILSCALE.md](TAILSCALE.md) | Remote models over Tailscale. |
+| [PORTABLE-FIXER.md](PORTABLE-FIXER.md) | The portable Fixer app on a USB drive. |
+| [LINUX-PREVIEW.md](LINUX-PREVIEW.md), [MACOS-PREVIEW.md](MACOS-PREVIEW.md) | Building and running on Linux and macOS. |
+| [WINDOWS-ARM64-RUNNER.md](WINDOWS-ARM64-RUNNER.md) | The Windows ARM64 CI runner. |
+| [AGENT-BENCHMARK.md](AGENT-BENCHMARK.md) | The small agent benchmark (`npm run test:harness`). |
 | [RESEARCH-NOTES.md](RESEARCH-NOTES.md) | Provenance of adapted research mechanisms versus paper claims. |
-| [HARNESS-REVIEW.md](HARNESS-REVIEW.md) | Implementation review of the agent loop and remaining differences to the reference design. |
-| [JEV-REVIEW-2026-09-23.md](JEV-REVIEW-2026-09-23.md) | How the optional Jev (TypeSafe) reviewer is used versus its documentation, twelve prioritized findings and a plan (Czech). |
 
 ## Proposals and reference material
 
-- [REMOTE-LINUX-ROADMAP.md](REMOTE-LINUX-ROADMAP.md): independent backend,
-  Linux ARM64/DGX Spark hosting, mobile web and optional messaging adapters.
-
-- [SPARK-ORCHESTRATOR-PROPOSAL.md](SPARK-ORCHESTRATOR-PROPOSAL.md): future
-  coordinator design; [ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md](ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md)
-  states which parts exist.
-- [GOOGLE-WORKSPACE-PROPOSAL.md](GOOGLE-WORKSPACE-PROPOSAL.md): the broader
-  Google design beyond the first implementation.
-- [REVIEW-BRIEF.md](REVIEW-BRIEF.md): questions for independent review.
+- [SPARK-ORCHESTRATOR-PROPOSAL.md](SPARK-ORCHESTRATOR-PROPOSAL.md): a coordinator design (Czech);
+  [the 22 September 2026 implementation state](reports/ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md) says which parts
+  existed then.
+- [GOOGLE-WORKSPACE-PROPOSAL.md](GOOGLE-WORKSPACE-PROPOSAL.md): the broader Google design beyond the first
+  implementation.
+- [REMOTE-LINUX-ROADMAP.md](REMOTE-LINUX-ROADMAP.md): an independent backend, Linux ARM64 hosting and mobile web.
 - [OPENBOT-NOTES.md](OPENBOT-NOTES.md): external notes, not implemented features.
 
-## Dated reports
+## Dated documents
 
-Latest: [2.2.0](RELEASE-2.2.0.md), [2.1.0](RELEASE-2.1.0.md),
-[2.0.0](RELEASE-2.0.0.md). The [2.2.0 preview](RELEASE-2.2.0-preview.1.md)
-records the earlier preview state; the stable 2.2.0 notes supersede it.
+- **[releases/](releases/)**: release notes and per-version tester guides, `RELEASE-<version>.md` and
+  `TESTING-<version>.md`.
+- **[reports/](reports/)**: reports, validations, audits, investigations and status logs, named
+  `<TOPIC>-<YYYY-MM-DD>.md`. Notable ones:
+  - [HARNESS-ARCHITECTURE-2026-11-10.md](reports/HARNESS-ARCHITECTURE-2026-11-10.md): the design record of the
+    current harness (contract, checks, completion), with the measurements and live runs behind each rule (Czech).
+    [HARNESS-SIMPLIFICATION-2026-11-09.md](reports/HARNESS-SIMPLIFICATION-2026-11-09.md) is its plan and
+    [BASELINE-2026-11-09.md](reports/BASELINE-2026-11-09.md) the real-model baseline before it.
+  - [TECHNICAL-HANDOFF-LOG.md](reports/TECHNICAL-HANDOFF-LOG.md): the development status log kept until
+    November 2026.
+  - Historical architecture snapshots of September and October 2026, superseded by
+    [ARCHITECTURE.md](ARCHITECTURE.md): [ARCHITECTURE-REVIEW.md](reports/ARCHITECTURE-REVIEW.md) (Czech) with its
+    appendices on [the harness](reports/ARCHITECTURE-HARNESS.md), [data and integrations](reports/ARCHITECTURE-DATA.md)
+    and [desktop and local inference](reports/ARCHITECTURE-DESKTOP.md), and
+    [the decisions taken on it](reports/ARCHITECTURE-REVIEW-DECISIONS.md).
 
-Earlier release notes: [1.0.0](RELEASE-1.0.0.md), [1.0.1](RELEASE-1.0.1.md),
-[1.0.2](RELEASE-1.0.2.md), [1.0.3](RELEASE-1.0.3.md),
-[1.0.4-rc.1](RELEASE-1.0.4-rc.1.md), [1.0.4](RELEASE-1.0.4.md),
-[1.0.5](RELEASE-1.0.5.md), [1.0.6](RELEASE-1.0.6.md), [1.1.0](RELEASE-1.1.0.md), [1.2.0](RELEASE-1.2.0.md), [1.3.0](RELEASE-1.3.0.md), [1.4.0](RELEASE-1.4.0.md), [1.4.1](RELEASE-1.4.1.md), [1.4.2](RELEASE-1.4.2.md), [1.5.0](RELEASE-1.5.0.md), [1.6.0](RELEASE-1.6.0.md).
-
-Validation and incident records, newest first:
-
-- [JEV-TARGETED-CHECKS.md](JEV-TARGETED-CHECKS.md): claim/source pairing, advisory decisions, limits and next improvements (11 October 2026).
-- [JEV-AUDIT-2026-10-11.md](JEV-AUDIT-2026-10-11.md): production metadata, review/evaluation defects, comparison with other evaluator designs, and the user's advisory-only decision.
-- [ARM64-INSTALLER-FIX-2026-09-22.md](ARM64-INSTALLER-FIX-2026-09-22.md)
-- [MIA-CONTEXT-FIX-2026-09-22.md](MIA-CONTEXT-FIX-2026-09-22.md)
-- [MAIL-AND-ACTIVITY-FIX-2026-09-22.md](MAIL-AND-ACTIVITY-FIX-2026-09-22.md)
-- [LOCAL-LAUNCHER-FIX-2026-09-22.md](LOCAL-LAUNCHER-FIX-2026-09-22.md)
-- [LIVE-VALIDATION-2026-09-22.md](LIVE-VALIDATION-2026-09-22.md)
-- [DESKTOP-VALIDATION-1.0.4-rc.1.md](DESKTOP-VALIDATION-1.0.4-rc.1.md)
-- [LIVE-VALIDATION-2026-09-21.md](LIVE-VALIDATION-2026-09-21.md)
-
-Raw proof files referenced by these reports live under the ignored `tests/.tmp`
-directory on the machine that produced them; they are not part of the repository.
+Raw proofs from validation runs (screenshots, JSON) stay in the ignored `tests/.tmp` folder of the machine that
+made them; reports quote them but cannot link them.

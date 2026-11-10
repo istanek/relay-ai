@@ -1,7 +1,7 @@
 # Návrh: Spark jako koordinátor všech úkolů
 
 Stav k 2026-09-21: **návrh k oponentuře, není implementovaný**.
-Popis existující aplikace je v [architektuře](ARCHITECTURE-REVIEW.md).
+Popis existující aplikace je v [architektuře](reports/ARCHITECTURE-REVIEW.md).
 Tento dokument neuděluje nová oprávnění, nemění nastavení botů a nepředepisuje
 automatické předávání citlivých dat jinému modelu.
 

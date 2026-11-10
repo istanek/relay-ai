@@ -1,5 +1,10 @@
 # Coding orchestration
 
+> The current module ownership and completion rules are in [ARCHITECTURE.md](ARCHITECTURE.md), sections 5 and 6:
+> route selection, dispatch, roles, contract, verification, the review gate and completion. The dated sections below
+> record how the design got there; where they disagree with ARCHITECTURE.md (for example on how often a blocked
+> answer is reminded), ARCHITECTURE.md and the code are right.
+
 ## Audit changes, 22 October 2026
 
 The coordinator now has a restricted tool capability: direct file edits, arbitrary
@@ -401,7 +406,7 @@ Jev answer judgment. The automatic-team preview passed the full regression suite
 focused recovery checks, TypeScript, lint, production build/bundle and the real-Electron
 workflow with local mock providers. That UI workflow includes preserved task/team
 identity across Continue, its preflight Ask approval and no repeated routing judgment.
-The leading [technical handoff](TECHNICAL-HANDOFF.md) records counts, proof paths and
+The leading [technical handoff](reports/TECHNICAL-HANDOFF-LOG.md) records counts, proof paths and
 the limits of these checks; they do not measure live Jev routing accuracy.
 
 

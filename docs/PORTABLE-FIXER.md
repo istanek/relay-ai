@@ -11,7 +11,7 @@ Portable Fixer is a separate Windows application with a compact interface for co
 Windows ARM64 is the primary target. A separate x64 folder can be built using the matching x64 runtime. An x64 check under Windows ARM emulation is not a test on a physical Intel/AMD computer.
 
 The main-app preview is started with `.release/Spustit-Relay-AI.cmd`. The current
-build and its test evidence are recorded in `docs/TECHNICAL-HANDOFF.md`. Use the
+build and its test evidence are recorded in `docs/reports/TECHNICAL-HANDOFF-LOG.md`. Use the
 complete export flow below to create a fresh Fixer folder. Older `.release/Fixer-ARM64-Final` and
 `.release/Fixer-x64-Final` folders remain compatible, but do not contain this
 latest application build.

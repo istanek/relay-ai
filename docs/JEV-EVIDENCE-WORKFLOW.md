@@ -157,5 +157,5 @@ Focused regression tests separately cover unavailable/missing evidence, repeated
 findings, cancellation, forbidden recovery actions and malformed measurements.
 Their controlled failure cases are not measurements of model accuracy. Genuine
 service evaluations on prepared candidates are labelled separately from
-autonomous user-task runs. See [the validation record](JEV-EVIDENCE-VALIDATION-2026-10-22.md) for executed
+autonomous user-task runs. See [the validation record](reports/JEV-EVIDENCE-VALIDATION-2026-10-22.md) for executed
 commands, source/build identity, failures and limitations.

@@ -13,7 +13,7 @@ import { resolveEndpoint } from "../lib/provider.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 /**
- * The prompt diet (docs/HARNESS-SIMPLIFICATION-2026-11-09.md 3.6): each rule is stated once, and a rule about a tool
+ * The prompt diet (docs/reports/HARNESS-SIMPLIFICATION-2026-11-09.md 3.6): each rule is stated once, and a rule about a tool
  * travels with the tool.
  */
 const original = { ...process.env }, cleanups = [];

@@ -5,7 +5,7 @@
  * package registry (package "sparkai", version = app version) and create the
  * release for the tag with one asset link per file.
  *
- *   node scripts/publish-gitlab-release.mjs [--dry] [--notes docs/RELEASE-<version>.md]
+ *   node scripts/publish-gitlab-release.mjs [--dry] [--notes docs/releases/RELEASE-<version>.md]
  *   node scripts/publish-gitlab-release.mjs --replace    rebuild of an already published version
  *
  * The files come from dist/<version>, as scripts/deliver-release.mjs left it and its delivery proof lists them;
@@ -36,7 +36,7 @@ const args = process.argv.slice(2), dry = args.includes("--dry"), replace = args
 const option = (name, fallback) => { const index = args.indexOf(name); return index >= 0 && args[index + 1] ? args[index + 1] : fallback; };
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const version = manifest.version, tag = `v${version}`;
-const notesPath = option("--notes", join(root, "docs", `RELEASE-${version}.md`));
+const notesPath = option("--notes", join(root, "docs", "releases", `RELEASE-${version}.md`));
 const remote = spawnSync("git", ["remote", "get-url", "origin"], { cwd: root, encoding: "utf8" }).stdout.trim();
 const url = new URL(remote), host = url.host, projectPath = url.pathname.replace(/^\//, "").replace(/\.git$/, "");
 const api = `https://${host}/api/v4/projects/${encodeURIComponent(projectPath)}`;

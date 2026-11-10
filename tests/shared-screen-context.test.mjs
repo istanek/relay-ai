@@ -169,7 +169,7 @@ test('the skill advice waits for the automatic Chrome read, whose result changes
 });
 
 test('a planned Chrome read keeps the checkable question after discovery even when a text-only model skips the read', async () => {
-  // docs/JEV-ASSISTANCE.md (review 2026-10-21): whether the read is made is known only after discovery, so a new chat's
+  // docs/reports/JEV-ASSISTANCE.md (review 2026-10-21): whether the read is made is known only after discovery, so a new chat's
   // current-page request gets no brief up front, and its checkable question waits for discovery and the read step.
   const fixture = await setup({ share: false, judge: true, vision: false, requestText: 'Precti tenhle web a zapis jeho hlavni body do souboru notes.md.' });
   const order = [], fixtureFetch = globalThis.fetch;

@@ -2,7 +2,7 @@
 
 A guide for someone who is going to *use* the app. It says what is there, what it will ask you
 before doing, and where the limits are. For installing and configuring it, read the
-[README](../README.md); for how it is built, the [technical handoff](TECHNICAL-HANDOFF.md).
+[README](../README.md); for how it is built, the [architecture](ARCHITECTURE.md).
 
 Nothing here is aspirational. Where something is limited, the limit is named.
 

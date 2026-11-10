@@ -11,7 +11,7 @@
     "largestImportCycle": 162,
     "dynamicRelativeImports": 37,
     "toolNameLists": 55,
-    "brokenDocLinks": 4
+    "brokenDocLinks": 0
   },
   "details": {
     "sourceFiles": 513,
@@ -394,11 +394,6 @@
       "lib/workerPolicy.ts:37 (3 tools)",
       "lib/workerPolicy.ts:38 (13 tools)"
     ],
-    "brokenDocLinks": [
-      "docs/ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md -> ../tests/.tmp/packaged-live-code-1790030591689/proof.json",
-      "docs/ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md -> ../tests/.tmp/packaged-live-code-1790030711079/oversight-final.png",
-      "docs/ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md -> ../tests/.tmp/packaged-live-code-1790030711079/oversight-running.png",
-      "docs/ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md -> ../tests/.tmp/packaged-live-code-1790030711079/proof.json"
-    ]
+    "brokenDocLinks": []
   }
 }

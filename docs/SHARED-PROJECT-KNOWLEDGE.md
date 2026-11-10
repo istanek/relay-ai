@@ -92,7 +92,7 @@ Obsidian files and rewritten SQLite backups. `tests/learning.test.mjs` guards
 against automatic retirement deleting explicit user shares.
 
 The real Electron/model driver and measurement boundaries are documented in
-[MEMORY-EVALUATION-2026-11-02.md](MEMORY-EVALUATION-2026-11-02.md).
+[MEMORY-EVALUATION-2026-11-02.md](reports/MEMORY-EVALUATION-2026-11-02.md).
 Native macOS and Windows ARM64 execution must be checked on those machines;
 Windows x64 results do not establish native execution elsewhere.
 

@@ -5,6 +5,8 @@ from the README. Do not package a copied developer profile or distribute the ent
 working directory. The checked release staging pipeline includes only runtime files.
 Do not remove the private-data/credential audit to make a build pass.
 
+Release notes live in `docs/releases/RELEASE-<version>.md`, next to the version's tester guide
+(`docs/releases/TESTING-<version>.md`); validation reports go to `docs/reports/`.
 After changing the version or its release notes, run
 `node scripts/bundle-feature-guide.mjs` before testing/building. This updates the
 notes embedded in Settings > About; the feature-guide tests enforce that they match.
@@ -104,7 +106,7 @@ NSIS decoder before compiling the installer. The registry-free probe extracts
 into an isolated folder and compares every file with the unpacked application,
 including the EXE and DLLs outside `resources/app`. Do not bypass this check:
 modern 7-Zip archive integrity alone missed the
-[1.0.4 ARM64 extraction failure](ARM64-INSTALLER-FIX-2026-09-22.md).
+[1.0.4 ARM64 extraction failure](reports/ARM64-INSTALLER-FIX-2026-09-22.md).
 
 - Confirm the payload audit, regression tests and packaged-app smoke pass.
 - Verify first launch with empty, isolated configuration and a fresh database.

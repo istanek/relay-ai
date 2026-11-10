@@ -12,7 +12,7 @@
  * devDependency now, and this is the one command that runs them. Only Playwright's `_electron` is used, so no
  * browser download is needed.
  *
- * SUITE is the group that passed together in the last full run (docs/NEXT-ROUND.md, 2026-10-10: 48 of 50; the two
+ * SUITE is the group that passed together in the last full run (docs/reports/NEXT-ROUND.md, 2026-10-10: 48 of 50; the two
  * red ones need a packaged EXE or a real configuration, and ui-packaged-live-code "passed" by doing nothing without
  * --run, so all three are in ELSEWHERE). BY_NAME came later and passed on its
  * own, but has not been through a group run yet: name it to run it, and move it to SUITE once a group run is green.

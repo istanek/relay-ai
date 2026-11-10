@@ -12,7 +12,7 @@ import { keepIfEqual } from "./deepEqual";
  * leaves a conversation: the run indicator, the plan, the contract, the
  * streamed turns, the preview panel. app/page.tsx used to keep them in fourteen
  * independent useState calls plus a ref, and every reset had to remember all of
- * them; docs/ARCHITECTURE-DESKTOP.md warned that one forgotten setter brings
+ * them; docs/reports/ARCHITECTURE-DESKTOP.md warned that one forgotten setter brings
  * back a ghost panel or plan. `detach` now returns EMPTY_CHAT_VIEW, and the type
  * checker refuses a new field without a reset value.
  *

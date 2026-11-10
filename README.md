@@ -16,10 +16,10 @@ What the app can do, for someone who is going to use it:
 [the feature guide](docs/FEATURES.md).
 
 Relay **2.5.0**, updated packages dated **9 November 2026**:
-[repair release notes](docs/RELEASE-2.5.0-REPAIR-2026-11-09.md),
-[original 2.5.0 notes](docs/RELEASE-2.5.0.md),
-[focused tester guide](docs/TESTING-2.5.0.md), and
-[repair validation](docs/REPAIR-VALIDATION-2026-11-09.md).
+[repair release notes](docs/releases/RELEASE-2.5.0-REPAIR-2026-11-09.md),
+[original 2.5.0 notes](docs/releases/RELEASE-2.5.0.md),
+[focused tester guide](docs/releases/TESTING-2.5.0.md), and
+[repair validation](docs/reports/REPAIR-VALIDATION-2026-11-09.md).
 Download Windows **ARM64** or **x64 (Intel/AMD)** installers, checksums and payload
 manifests, the **Linux ARM64 AppImage/tar.gz**, or **macOS ARM64 DMG/ZIP** for
 Apple Silicon from the
@@ -70,7 +70,7 @@ these repairs; use the runtime commit above or current `main` for repaired sourc
 - Linux's persistent profile keeps encrypted connections across app restarts.
   Native window controls and the Relay desktop icon are included.
 
-Read the [measured repair validation](docs/REPAIR-VALIDATION-2026-11-09.md)
+Read the [measured repair validation](docs/reports/REPAIR-VALIDATION-2026-11-09.md)
 for the exact builds, live tests and remaining platform limits. These packages
 still report **2.5.0**: install the dated replacement to receive the repairs.
 
@@ -127,8 +127,8 @@ Bounded context retention carries original requirements, current source evidence
 recorded failures and review checkpoints. **Jev remains advisory.**
 
 See [Spectre and its limits](docs/RUN-HEALTH.md),
-[local inference admission](docs/LOCAL-INFERENCE-BUDGET-2026-11-04.md),
-[context and verification changes](docs/CODING-INPUT-RETENTION-2026-11-05.md), and
+[local inference admission](docs/reports/LOCAL-INFERENCE-BUDGET-2026-11-04.md),
+[context and verification changes](docs/reports/CODING-INPUT-RETENTION-2026-11-05.md), and
 [diagram notes](docs/images/relay-ai-architecture-spectre-en.md).
 
 ### New in source after 2.4.0: bot memory and shared project knowledge
@@ -141,9 +141,9 @@ conventions for every bot working in the same folder or explicitly share a bot's
 workspace note. Personal bot notes remain separate. This source update does not
 change an already installed 2.4.0 application.
 
-See [persistent learning](docs/PERSISTENT-MEMORY-2026-11-01.md),
+See [persistent learning](docs/reports/PERSISTENT-MEMORY-2026-11-01.md),
 [shared knowledge and forgetting](docs/SHARED-PROJECT-KNOWLEDGE.md), and
-[real runtime evaluation](docs/MEMORY-EVALUATION-2026-11-02.md).
+[real runtime evaluation](docs/reports/MEMORY-EVALUATION-2026-11-02.md).
 
 ### Task limits
 
@@ -169,8 +169,8 @@ Fixer joins the default team with read-only computer diagnostics and individuall
 approved repairs. Task-transfer suggestions let you keep the current bot/model,
 and **Settings > Connections > Tailscale** connects to remote model servers.
 
-Continuing development on another computer: start with the
-[technical handoff](docs/TECHNICAL-HANDOFF.md) for setup, verification and remaining work.
+Continuing development on another computer: start with
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 Open **Settings → Connections** to configure your own model service and credentials.
 Choose a working folder at the bottom of the sidebar. New installations use
@@ -237,7 +237,7 @@ capacity permits, with complete incremental coding steps and bounded recovery.
 Workers can receive and view actual image pixels. Their live consultations appear
 under the receiving bot, with links back to the parent task. Recognized requests
 can suggest a suitable specialist before starting; the user confirms the switch
-or keeps the current bot. See the [release notes](docs/RELEASE-1.0.3.md).
+or keeps the current bot. See the [release notes](docs/releases/RELEASE-1.0.3.md).
 
 ### Desktop improvements in 1.0.2
 
@@ -252,13 +252,13 @@ Each bot has separate memory notes, an automatic-learning switch and a task
 journal. Optional Obsidian backups retain bot-specific history. Google-derived
 conversations keep source permissions and use metadata-only journals; their
 content is excluded from automatic memory and history backups. See the
-[release notes](docs/RELEASE-1.0.2.md) for the X search and packaging changes.
+[release notes](docs/releases/RELEASE-1.0.2.md) for the X search and packaging changes.
 
 The current development branch adds a collapsed **Memory** footer to each run,
 showing what each participating bot actually saved, including working procedures.
 Recall follows the current request; optional meaning-based selection, evidence
 checks, Archive/Restore and validation are described in
-[persistent bot memory](docs/PERSISTENT-MEMORY-2026-11-01.md).
+[persistent bot memory](docs/reports/PERSISTENT-MEMORY-2026-11-01.md).
 
 ### Local models
 
@@ -357,9 +357,9 @@ Keys, chats, memory, model weights, skill files and workspace files are excluded
 
 ## Develop
 
-Continuing on another computer or with another coding agent? Start with the
-[technical handoff](docs/TECHNICAL-HANDOFF.md) for the source/release status,
-code map, architecture-specific checks and engineering rules.
+Continuing on another computer or with another coding agent? Start with
+[AGENTS.md](AGENTS.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the code map and the
+request path, and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for setup and engineering rules.
 
 Use Node.js 22.13+ (Node 24 LTS recommended) and npm:
 

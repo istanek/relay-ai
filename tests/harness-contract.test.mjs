@@ -1,5 +1,5 @@
 // The pure contract module: requirements fixed after work starts, checks as a visible ledger, status by check id.
-// These cases come from real failures: the ABYSS incident and the 2026-11-09 baseline (docs/BASELINE-2026-11-09.md).
+// These cases come from real failures: the ABYSS incident and the 2026-11-09 baseline (docs/reports/BASELINE-2026-11-09.md).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ContractError, contractStatus, defineContract, readContract, reviseChecks } from '../lib/harness/contract.ts';

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * lib/ has no runtime import cycles (docs/TECHNICAL-HANDOFF.md). A cycle passes every unit test that loads the modules
+ * lib/ has no runtime import cycles (docs/reports/TECHNICAL-HANDOFF-LOG.md). A cycle passes every unit test that loads the modules
  * in a lucky order and fails where an entry point starts inside it: the merge of the agent browser had
  * browserTool -> localModelConnection -> localWindowMinimum -> tools -> browserTool, and the production build stopped
  * collecting /api/browser/frame on a binding read before it was initialized. Static imports only: type-only imports

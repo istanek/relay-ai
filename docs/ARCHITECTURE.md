@@ -1,0 +1,333 @@
+# Relay AI architecture
+
+How the system is built, where things live and how to change them safely. This is a living document: a change that
+moves code or changes a flow described here updates it in the same merge request. For setup, commands and engineering
+rules see [DEVELOPMENT.md](DEVELOPMENT.md); for what the product does, [FEATURES.md](FEATURES.md).
+
+## 1. What the system is
+
+Relay AI is a desktop agent app. One Electron process hosts everything:
+
+```
+Electron main (electron/main.js)
+  └─ Next.js standalone server, in the same process, on 127.0.0.1 (app/, app/api/*)
+       └─ the agent runtime (lib/): runs, tools, bots, models, harness
+            └─ SQLite profile database (node:sqlite, lib/db.ts)
+```
+
+- **Electron main** (`electron/main.js`) sets the profile folder, starts the Next.js standalone server by importing
+  its `server.js`, opens the window on the loopback URL, and owns native features: the built-in browser
+  (`electron/browser-sessions.js`), the HTML verifier (`electron/html-verifier.js`), screen sharing, the Chrome tab
+  bridge and the Spectre observer (`electron/spectre-supervisor.js`).
+- **The UI** is a Next.js App Router client (`app/page.tsx` and the components in `app/`). It talks to the server
+  only through `app/api/*` routes.
+- **The runtime** (`lib/`) is plain TypeScript run by the server: no framework, no global state outside the database
+  and a few process-wide registries.
+- **The profile** lives in Electron's user data folder (`%APPDATA%\spark-chat` on Windows): `spark-chat.db`,
+  `config.env` (connections), `config.secrets.json` (keys, encrypted by `lib/secretStore.ts`), `logs/`, and
+  `agent/` with local models and runtimes.
+
+## 2. Request lifecycle
+
+```mermaid
+sequenceDiagram
+  participant UI as UI (app/)
+  participant P as proxy.ts + lib/httpPerimeter.ts
+  participant R as app/api/chat/route.ts
+  participant E as lib/execution.ts executeRun
+  participant L as lib/llm.ts round loop
+  participant M as lib/provider.ts streamTurn
+  participant T as lib/tools.ts executeTool
+  UI->>P: POST /api/chat (lib/conversationClient.ts)
+  P->>R: loopback, authenticated session only
+  R->>R: beginRun (lib/runs.ts), addMessage, open SSE
+  R->>E: executeRun(entry, emit)
+  E->>L: runChat
+  loop each round
+    L->>L: prepareMessages (lib/context.ts) from SQLite
+    L->>M: streamTurn(messages, catalog)
+    M-->>L: text and tool calls
+    alt tool calls
+      L->>T: dispatchToolCall (lib/runLoopDispatch.ts)
+      T-->>L: result; dispatchToolCall saves the tool row
+    else final answer
+      L->>L: evaluateFinalAnswer (lib/runLoopCompletion.ts)
+    end
+  end
+  E->>E: settle processes, freshness fence, receipt, lessons
+  E-->>UI: SSE events throughout
+```
+
+1. **In the UI**, `send` in `app/page.tsx` first routes a new task: `POST /api/bots/suggest` runs
+   `automaticTaskRoute` (`lib/taskRouting.ts`), the user confirms a proposed bot, and `POST /api/conversations` binds
+   the chat and its coding route. Then `submitChatCommand` (`lib/conversationClient.ts`) posts to `/api/chat`, reads
+   the SSE stream with `sseData` (`lib/sse.ts`) and feeds each event to `chatViewReducer` (`lib/chatView.ts`). A
+   dropped stream does not stop the run: the client recovers it by the command id.
+2. `proxy.ts` runs `checkHttpRequest` (`lib/httpPerimeter.ts`) on every request, pages and APIs alike.
+3. `POST` in `app/api/chat/route.ts` validates the request (each command id runs once), applies the coding route
+   bound earlier, calls `beginRun` (`lib/runs.ts`) and stores the user message in one transaction, and streams events
+   (SSE) while `executeRun` works.
+4. `executeRun` (`lib/execution.ts`) is the one lifecycle for interactive, scheduled and delegated runs. Around
+   `runChat` it settles processes the run started (`quiesceRunResources`), applies the final verification freshness
+   check, writes the receipt (`lib/receipts.ts`) and starts background learning (`lib/runLearning.ts`).
+
+## 3. The agent loop
+
+`runChat` → `runChatWithAccounts` (`lib/llm.ts`) runs one run as a sequence of **rounds**:
+
+- **Run setup.** Build the prompt head (`lib/prompts.ts`, `lib/promptHead.ts`, `lib/runContext.ts`), discover the
+  model's capacity once, set budgets (`lib/runBudget.ts`, `lib/taskCoordinator.ts`).
+- **Round preparation.** `prepareMessages` (`lib/context.ts`) rebuilds the conversation from SQLite, including tool
+  rows, fits it into the token budget (`lib/harness/context.ts`, `lib/contextPolicy.ts`) and compacts old history
+  when needed.
+- **Model turn.** `streamTurn` (`lib/provider.ts`) sends the request (section 8) and streams text, reasoning and tool
+  calls back.
+- **Tool calls.** `dispatchToolCall` (`lib/runLoopDispatch.ts`) → `executeTool` (`lib/tools.ts`). The result is saved
+  as a tool row; the next round reads it back from the database.
+- **Final answer.** With no tool calls, `evaluateFinalAnswer` (`lib/runLoopCompletion.ts`) collects a snapshot of the
+  evidence and asks `evaluateCompletion` (`lib/harness/completion.ts`) whether the run may end (section 6).
+- **Closing.** At a limit (rounds, time, shared requests) or on stagnation the run gets one closing answer without
+  tools, judged on recorded evidence.
+
+**The prompt head is load-bearing.** llama.cpp and cloud prompt caches reuse only an unchanged prefix. The head
+(system prompt, persona, catalog) must stay byte-identical across a run's requests, and a change to prompt or tool
+text changes every cached prefix. Treat `lib/prompts.ts`, tool descriptions and personas as stable bytes.
+
+Steering (`lib/steering.ts`) delivers messages the user types during a run at the start of the next round, or
+interrupts the round ("Send now"). Turn rewind (`lib/turnRewind.ts`) takes back the latest exchange so it can be
+edited or regenerated. Continue resumes an unfinished task from its recorded evidence (`lib/continuePrompt.ts`,
+`lib/runRecovery.ts`).
+
+## 4. Tools
+
+- **Catalog.** `tools[]` in `lib/tools.ts` holds the definitions (`define(name, description, parameters)`), plus
+  `lib/googleWorkspaceTools.ts`, `lib/browserSchema.ts` and the contract tools in `lib/taskContractTools.ts`.
+  `availableTools(bot)` filters them for the bot, the role and what is configured (an absent integration offers no
+  tool). On-demand groups (`lib/onDemandTools.ts`) keep rarely used tools out of the catalog until asked for.
+- **Execution.** `executeTool` checks role permission (`workerToolAllowed`, `lib/workerPolicy.ts`), asks for approval
+  when needed (`lib/toolApprovals.ts`), then runs the `perform` switch. Workspace writes go through
+  `lib/toolOperations.ts` (one writer at a time, an operation journal for outcomes that may be unknown).
+- **Policy.** `TOOL_EXECUTION_POLICIES` (`lib/toolExecutionPolicy.ts`) gives each tool an effect (`read`, `write`,
+  `mixed`, `control`, `unknown`) and whether it tracks workspace operations or invalidates verification.
+  `lib/toolMetadata.ts` holds stage labels, icons and groups.
+- **Untrusted content.** Once a run has read text someone else wrote (a web page, an e-mail, an MCP result: the
+  `UNTRUSTED_RESULT_TOOLS` in `lib/untrustedContent.ts`), later actions that run code or reach the network ask for
+  approval, because that text may carry instructions the model could follow.
+- **Approvals.** `approveCodingAction` (`lib/toolApprovals.ts`) asks in Ask mode for the tools in its hand-kept list
+  (file writes, commands, MCP calls, installs, bot changes); Auto mode runs them but still asks for anything beyond
+  the task (`lib/commandSafety.ts`, `lib/toolApprovalPolicy.ts`). A new tool missing from that list runs without
+  asking (see section 13).
+
+Known debt: the same tool names are listed by hand in many modules (see section 13).
+
+## 5. Bots and teams
+
+- **Bots** (`lib/bots.ts`, defaults generated into `lib/defaultBots.ts`) have a persona, a model connection, an
+  allowed tool list and teammates. `personaInstruction` renders the team, one line per teammate.
+- **Routing** (`lib/botRouting.ts`, `lib/taskRouting.ts`) picks the bot for a new task; **handoff**
+  (`lib/runLoopHandoff.ts`, `lib/handoffContext.ts`) passes the whole task to a teammate after the user agrees.
+- **Delegation** (`delegate_tasks`, `lib/delegation.ts`) runs teammates as child runs under one role each
+  (`lib/workerPolicy.ts`):
+  - a **consultant** (no `outputs`) reads, researches and tries pages in the browser, and changes no file;
+    consultations run in parallel;
+  - a **specialist** (with `outputs`) creates exactly those files in its field (an image, a text) and nothing else;
+    specialists take turns, because the workspace writer lease covers the whole workspace.
+- **Coding orchestration.** With coding enabled, a coordinator bot plans, defines the contract and reviews, and a
+  coding worker implements (`dispatch_coding_worker`, `lib/codingOrchestration.ts`, child runs under
+  `asCodingWorker`). Ownership:
+
+  | Concern | Modules |
+  |---|---|
+  | Route selection | `automaticTaskRoute` (`lib/taskRouting.ts`) through `/api/bots/suggest`; candidates checked by `automaticCodingConfig` and bound by `bindCodingRoute` (`lib/codingRouting.ts`); read back with `lib/codingRouteContext.ts`. `lib/codingIntent.ts` answers only explicit `checkCoding` requests. |
+  | Applying the route to a message | `app/api/chat/route.ts` with `lib/codingRequest.ts`; the pinned team in `lib/codingOrchestrationState.ts` |
+  | Worker dispatch and evidence | `lib/codingOrchestration.ts`, `lib/codingAssignment.ts`, `lib/codingWorkerEvidence.ts` |
+  | Roles and limits | `lib/workerPolicy.ts` (allow-lists per role), `lib/codingCapabilities.ts` (what the coordinator may not do) |
+  | Contract and checks | `lib/harness/contract.ts`, `lib/harness/checks.ts`, through `lib/taskContractTools.ts`; no command checks for a coordinator |
+  | Verification | `lib/verification.ts`; project checks pinned at worker handback (`pinWorkerProjectChecks`, `lib/codingVerification.ts`) |
+  | Review gate before verification | `codingReviewState` in `lib/codingOrchestration.ts` |
+  | Completion | `lib/runLoopCompletion.ts` and `lib/harness/completion.ts`; a worker hands back, only the coordinator completes |
+  | Shared request budget | `lib/taskCoordinator.ts` |
+
+- **Scheduled tasks** (`lib/scheduledTasks.ts`, `lib/cronSchedule.ts`) start runs through the same `executeRun`.
+- **Memory** (`lib/agentMemory.ts`, `lib/memoryRecall.ts`) and lessons learned after runs (`lib/learning.ts`,
+  `lib/learnedProcedures.ts`) feed later prompts; shared project knowledge is user-managed (`lib/projectKnowledge.ts`).
+
+## 6. The harness core
+
+The rules that decide when work is finished live in pure modules in `lib/harness/`: no database, Electron or run
+loop, a small API, and a header that explains every outcome. Another harness can reuse them as they are.
+
+- **`checks.ts`: the check vocabulary.** Kinds: `file_exists`, `file_absent`, `file_contains`, `file_not_contains`,
+  `file_unchanged`, `command`, `browser` (steps, then one assertion), `source_url`, `source_read`. `checkProblems`
+  validates a check; error messages say what to change. `checkProves` decides which requirement a check can prove: a
+  **behavior** only by a check that uses it (a browser check with a click, fill, select, press, focus or reload step,
+  a command, a project test, or a page-runtime assertion), never by what a page shows when it opens.
+- **`contract.ts`: requirements and a check ledger.** `set_task_contract` records the user's request as requirements
+  (artifact, behavior, source), each with checks. Once work starts the requirements are fixed. Checks are never
+  deleted: `revise_checks` adds checks or replaces a wrong one with a stated reason, and the old one stays visible as
+  superseded. Decisions read only active checks (`activeChecks`). A teammate review the user asked for is recorded in
+  `reviews` at once and must be current before the task ends.
+- **`completion.ts`: one decision per final answer.** `evaluateCompletion(snapshot)` returns `completed`, `verify`
+  (run verification now), `blocked` with concrete actions, or `stop` (nothing the agent does can change the outcome;
+  the run ends as needs-review). Roles: owner, coding worker (hands back instead of repairing), consultant,
+  specialist (finished when its files exist).
+- **`context.ts`: token budgets.** Calibrates token estimates and splits the window between head, history and output.
+
+The app side: `lib/taskContractTools.ts` connects the tools to the contract; `lib/verification.ts` runs checks
+(browser checks in the Electron HTML verifier, batched per page); `lib/artifactVerification.ts` defines the task's
+**deliverables** (`artifactPaths`), the one list verification, worker handback and the coding review gate share;
+`lib/runLoopCompletion.ts` builds the completion snapshot and turns a decision into the next step.
+
+**Jev** (`lib/typesafe.ts` and `lib/jev*.ts`) is an optional external reviewer. It routes tasks, checks content and
+reviews the final answer against recorded evidence. It is advisory: on verified work an uncertain Jev is a warning,
+and only a confirmed concern blocks. It does not review coding-orchestration runs; their code is checked by the
+coordinator and tests.
+
+The full design record, with measurements and the live runs behind each rule, is
+[reports/HARNESS-ARCHITECTURE-2026-11-10.md](reports/HARNESS-ARCHITECTURE-2026-11-10.md) (Czech).
+
+## 7. Data and persistence
+
+- **SQLite** through `node:sqlite` (`lib/db.ts`): conversations, messages (including tool rows), runs, agent state
+  (contract, verification), settings, tasks (`lib/taskSchema.ts`), artifacts (`lib/artifactRegistry.ts`), the
+  operation journal (`lib/toolOperations.ts`) and more. Tests use an in-memory database.
+- **Settings.** Agent settings are a JSON row (`harnessSettings`, `lib/harnessSettings.ts`); connections and their
+  keys are in `config.env` and the encrypted secret store; UI preferences in `lib/uiPreferences.ts`.
+- **Backups and deletion.** `lib/dbBackup.ts`; deletions are recoverable for a while (`lib/undoableDelete.ts`,
+  `lib/deletionOutbox.ts`).
+- **Receipts and exports.** Every run ends with a receipt (`lib/receipts.ts`); `lib/runExport.ts` produces the JSON
+  run summary users share.
+
+Known debt: many modules run SQL themselves and some create tables lazily (section 13).
+
+## 8. Models, providers and local runtimes
+
+- **Connections** (`lib/connections.ts`, `readConfig` and `resolveEndpoint` in `lib/provider.ts`) are endpoints of
+  three types: `openai` (any OpenAI-compatible server, including llama.cpp and vLLM), `ollama` and `anthropic`.
+- **Requests.** `streamTurn` routes to `lib/anthropicChat.ts`, `lib/ollamaChat.ts` or the OpenAI-compatible path in
+  `lib/provider.ts`, with retries (`lib/providerRetry.ts`), a stream watchdog and per-server quirk fallbacks (system
+  message order, reasoning fields, grammar).
+- **Capacity.** The context window is the smaller of the agent setting and what the model or server reports
+  (`contextLimit` in `lib/provider.ts`, `lib/localWindow*.ts` for local servers); reasoning levels in
+  `lib/reasoning*.ts`.
+- **Local models.** `lib/localModels.ts` manages the bundled llama.cpp server: model files, launch, the server
+  context window (the local connection's setting overrides the agent setting), restore at start.
+  `lib/nativeRuntime.ts` and `lib/vllm*.ts` cover other local runtimes; `lib/modelFit.ts` estimates memory.
+
+## 9. The security perimeter
+
+Default deny; these modules may be moved, but changing what they allow needs the owner's sign-off:
+
+| Module | Guards |
+|---|---|
+| `lib/httpPerimeter.ts` (via `proxy.ts`) | Only the app's own loopback origin and session reach pages and APIs |
+| `lib/commandSafety.ts`, `lib/powershellChains.ts` | Which commands run without asking, and which always ask |
+| `lib/toolApprovals.ts`, `lib/toolApprovalPolicy.ts` | Approval requests and their scope |
+| `lib/secretStore.ts`, `lib/credentials.ts` | Keys encrypted at rest, never shown to models or logs |
+| `lib/untrustedContent.ts` | After outside content, actions that run code or reach the network ask first |
+| `lib/browserPolicy.ts`, `electron/browser-policy.js` | Requests a page may send to external sites; no secrets typed there |
+| `lib/workerPolicy.ts`, `lib/codingCapabilities.ts` | What each delegated role may do |
+| `lib/computerAccessPolicy.ts` | The Fixer bot's diagnostic access to this computer |
+| `lib/googleWorkspacePolicy.ts` | Google account data per conversation |
+
+## 10. Code map
+
+The modules to open first in each area; the rest of an area shares their name prefix.
+
+| Area | Modules |
+|---|---|
+| Desktop shell | `electron/main.js` (startup, server, windows), `browser-sessions.js`, `browser-page.js`, `browser-policy.js` (built-in browser), `html-verifier.js`, `html-verifier-probe.js`, `browser-acceptance-contract.js` (browser checks), `chrome-tab-bridge.js` (the user's Chrome), `screen-sharing.js`, `spectre-supervisor.js`, `portable-*.js` |
+| UI | `app/page.tsx` (the chat screen), `app/*Settings.tsx` (Settings sections), `app/LocalModelsPage.tsx` and `RunningModelCard.tsx`, `app/RunReceiptView.tsx` (Run details), `app/ScreenShare.tsx`, `app/portable/` |
+| API | `app/api/<name>/route.ts`, one folder per resource (`chat`, `conversations`, `runs`, `bots`, `local-models`, …) |
+| Runs and the loop | `lib/runs.ts`, `execution.ts`, `llm.ts`, `runLoopTurn.ts`, `runLoopDispatch.ts`, `runLoopCompletion.ts`, `runLoopHandoff.ts`, `runLoopState.ts`, `runBudget.ts`, `runProgress.ts`, `steering.ts`, `turnRewind.ts`, `continuePrompt.ts`, `runRecovery.ts` |
+| Prompt and context | `lib/prompts.ts`, `promptHead.ts`, `runContext.ts`, `context.ts` (history assembly, compaction), `contextPolicy.ts`, `outputBudget.ts`, `responseLanguage.ts` |
+| Tools | `lib/tools.ts`, `toolExecutionPolicy.ts`, `toolMetadata.ts`, `toolApprovals.ts`, `toolApprovalPolicy.ts`, `toolOperations.ts`, `onDemandTools.ts`, `untrustedContent.ts`, `backgroundCommands.ts`, `browserTool.ts`, `pageFetch.ts`, `search.ts`, `xSearch.ts`, `imageGeneration.ts`, `skills.ts` |
+| Team | `lib/bots.ts`, `defaultBots.ts` (generated), `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
+| Harness and verification | the pure `lib/harness/`; `lib/taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts` |
+| Review (Jev) | `lib/typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts` |
+| Memory and learning | `lib/agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |
+| Models | `lib/provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
+| Data | `lib/db.ts`, `taskSchema.ts`, `dbBackup.ts`, `deletionOutbox.ts`, `undoableDelete.ts`, `harnessSettings.ts`, `uiPreferences.ts`, `receipts.ts`, `runExport.ts` |
+| Security | `proxy.ts`, `lib/httpPerimeter.ts`, `commandSafety.ts`, `powershellChains.ts`, `secretStore.ts`, `credentials.ts`, `browserPolicy.ts`, `computerAccessPolicy.ts`, `googleWorkspacePolicy.ts` |
+| Integrations | `lib/googleWorkspace*.ts`, `mcp*.ts`, `obsidian.ts`, `chromeTab.ts`, `sharedScreen.ts`, `speech*.ts`, `transcribe.ts` |
+| Platform helpers | `lib/log.ts`, `limits.ts`, `http.ts`, `processOwner.ts`, `windowsJob.ts`, `replaceFile.ts`, `workspace.ts` |
+| Tests and scripts | `tests/*.test.mjs` with `tests/helpers.mjs` (fake provider, temp workspaces); `scripts/test.mjs` (runner), `agent-benchmark.mjs`, `ui-checks.mjs`, `release.mjs`, `architecture-metrics.mjs` |
+
+## 11. Recipes
+
+**Add a tool**
+1. `lib/tools.ts`: a `define()` entry in `tools[]` and a `case` in `perform`; filter it in `availableTools` if it
+   depends on configuration.
+2. `lib/toolExecutionPolicy.ts`: its effect (read, write, mixed, external).
+3. `lib/toolMetadata.ts`: stage label, icon and group. Parity tests (`tests/tool-execution-policy.test.mjs`,
+   `tests/bot-tools.test.mjs`) fail when one of these is missing.
+4. Go through the hand-kept lists; no test catches a missing entry, and two of them fail open:
+   - **approval**: a tool that writes or acts outside must be added to the list in `approveCodingAction`
+     (`lib/toolApprovals.ts`), or Ask mode runs it without asking;
+   - **coding coordinator**: a tool that writes must be added to `implementationTools` (`lib/codingCapabilities.ts`),
+     or the coordinator may use it;
+   - **roles**: the allow-lists in `lib/workerPolicy.ts` (closed by default) and `lib/computerAccessPolicy.ts`;
+   - **turn rewind**: a read-only tool goes in `READ_ONLY_TOOLS` (`lib/turnRewind.ts`);
+   - **untrusted content**: a tool that returns text from outside goes in `UNTRUSTED_RESULT_TOOLS`, one that runs
+     things in `RUNNERS` (`lib/untrustedContent.ts`).
+5. A rarely used tool belongs in an on-demand group (`lib/onDemandTools.ts`): every definition is part of the prompt
+   head, so a new tool changes the cached prefix and costs context on every request. Bots with an explicit tool list
+   do not see a new tool until it is added there. Add prompt guidance in `lib/prompts.ts` only if the description
+   cannot carry it.
+
+**Add a provider protocol**
+1. Add the type to `EndpointType` in `lib/provider.ts`, headers in `lib/providerProtocol.ts`.
+2. Write `lib/<name>Chat.ts` with a streaming function shaped like `streamAnthropic`, and route to it in `streamTurn`
+   (and the one-shot completion next to it).
+3. Let `lib/connections.ts` and the connection editor in `app/AgentSettings.tsx` accept the type.
+An OpenAI-compatible server needs none of this: add it as an `openai` connection.
+
+**Add an API route**
+1. `app/api/<name>/route.ts` exporting `GET`/`POST`. The perimeter in `proxy.ts` already covers it; never add an
+   exception there.
+2. Validate input at the route; keep logic in `lib/` so tests can call it directly.
+3. Call it from the UI with `fetch` the way neighbouring components do.
+
+**Add a setting**
+1. An agent setting: a field in `HarnessSettings` (`lib/harnessSettings.ts`) with its default and bounds, saved
+   through `app/api/agent-settings/route.ts`, shown in `app/AgentSettings.tsx`.
+2. A connection setting goes in `config.env` through `lib/connections.ts`; a key goes in the secret store, never in
+   `config.env`.
+
+## 12. Glossary
+
+- **Run**: one execution of a bot on a task, from the user message to the receipt (`lib/runs.ts`).
+- **Round**: one model request and the tool calls it makes. **Turn**: the user message and everything the run does
+  for it.
+- **Bot**: a persona with a model, tools and teammates. **Coordinator**: the bot that owns a task and its contract.
+  **Worker**: a child run doing part of it (coding worker, consultant, specialist).
+- **Handoff**: passing the whole task to another bot. **Consultation**: a read-only delegated question.
+  **Specialist**: a delegated teammate that creates assigned files.
+- **Contract**: the user's request as requirements and checks. **Requirement**: one thing the user asked for.
+  **Check**: one machine-verifiable test of a requirement. **Verification**: running the active checks
+  (`verify_task`). **Deliverable**: a file the task produces or a check names.
+- **Receipt**: the recorded summary of a run: changes, checks, failures, usage.
+- **Jev**: the optional external reviewer (section 6). **Spectre**: passive run diagnostics in Run details, plus an
+  independent observer process that records stalls; it never stops or replays work.
+- **Prompt head**: the system prompt, persona and tool catalog at the start of every request; byte-stable.
+
+## 13. Known structural debt
+
+Measured by `scripts/architecture-metrics.mjs`; `tests/architecture-budget.test.mjs` keeps every metric from getting
+worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseline.json).
+
+- **Flat `lib/`.** About 330 modules sit in the `lib/` root; only `lib/harness/` is a folder.
+- **Long functions.** `runChatWithAccounts` (`lib/llm.ts`) and `executeTool`/`perform` (`lib/tools.ts`) run to
+  hundreds of lines; `app/page.tsx` holds a very large component.
+- **Hand-maintained tool lists.** Tool names are repeated in dozens of lists (`lib/workerPolicy.ts`,
+  `lib/turnRewind.ts`, `lib/toolMetadata.ts`, …) that can disagree. Two of them fail open for a tool nobody added:
+  the approval list in `lib/toolApprovals.ts` and the coordinator's deny-list in `lib/codingCapabilities.ts`. The
+  plan: one registry from which every list is derived, where a missing property means the most restrictive value.
+- **SQL everywhere.** About 85 modules outside `lib/db.ts` run SQL; some create tables lazily.
+- **One large import cycle** (about 160 modules counting type-only imports), with dynamic imports used to break
+  initialization cycles.
+- **Ambiguous names.** Several unrelated modules are called "context" (`lib/context.ts` assembles prompts,
+  `lib/harness/context.ts` counts tokens).
+
+The order of work: a tool registry, splitting the two largest functions into pure decisions and thin adapters
+(the `lib/harness/` pattern), folders and names, a data layer, then automatic CI.

@@ -41,7 +41,7 @@ export function generated(markdown, notes = "") {
 export const GUIDE_SOURCE = join(root, "docs/FEATURES.md");
 export const GUIDE_MODULE = join(root, "lib/featureGuide.ts");
 /** This version's own notes: after an update the app said nothing about what had changed. */
-export const notesSource = () => join(root, "docs", `RELEASE-${JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version}.md`);
+export const notesSource = () => join(root, "docs", "releases", `RELEASE-${JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version}.md`);
 
 if (process.argv[1] && process.argv[1].endsWith("bundle-feature-guide.mjs")) {
   const markdown = readFileSync(GUIDE_SOURCE, "utf8");
