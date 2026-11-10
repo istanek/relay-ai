@@ -346,7 +346,13 @@ async function startServer() {
   // but the OS working directory must be a physical folder.
   process.chdir(portable && projectRoot.endsWith(".asar") ? portable.workspace : standalone);
 
-  await import(pathToFileURL(join(standalone, "server.js")).href);
+  try {
+    await import(pathToFileURL(join(standalone, "server.js")).href);
+  } finally {
+    // Next names its host process "next-server". It shares Electron's process,
+    // whose name macOS uses in the application menu, including on startup failure.
+    process.title = displayName;
+  }
 
   const url = `http://127.0.0.1:${port}`;
   if (!(await waitForServer(url))) {
