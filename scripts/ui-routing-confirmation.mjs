@@ -45,7 +45,7 @@ async function until(check, label, timeout = 15000) {
   const deadline = Date.now() + timeout;
   for (;;) { const value = await check(); if (value) return value; if (Date.now() >= deadline) throw new Error(`Timed out: ${label}`); await wait(50); }
 }
-const dialog = () => page.getByRole("dialog", { name: /^Confirm (?:task transfer|coding team)$/ });
+const dialog = () => page.getByRole("dialog", { name: /^(?:Confirm task transfer|Choose who writes the code)$/ });
 const textbox = () => page.getByRole("textbox", { name: "Message", exact: true });
 const sendButton = () => page.getByRole("button", { name: "Send message", exact: true });
 const activeBot = bot => page.getByRole("button", { name: `Choose bot: ${bot.name}`, exact: true });
@@ -195,7 +195,7 @@ try {
 
   await fresh(spark); proposal = "coding";
   const codingStay = await propose("Make a counter application."); await showModels(spark, mia, spark);
-  await dialog().getByRole("button", { name: "Continue with Spark only", exact: true }).click();
+  await dialog().getByRole("button", { name: "Spark writes it", exact: true }).click();
   request = await finished(3); assertSubmission(request, spark, codingStay.ticket, codingStay.prompt);
   assert.equal(request.keepCurrentBot, true); assert.equal(request.codingTask, undefined); assert.equal(created.at(-1).codingTask, undefined);
   proof.codingStay = { noDelegation: true, selectedModelPreserved: true };
@@ -203,7 +203,7 @@ try {
   await fresh(spark);
   const sparkTeam = await propose("Build a calculator with Mia and review it.");
   assert.match(await dialog().innerText(), /The chat stays with Spark/);
-  await dialog().getByRole("button", { name: "Use coding team", exact: true }).click();
+  await dialog().getByRole("button", { name: / writes it, .+ reviews$/ }).click();
   request = await finished(4); assertSubmission(request, spark, sparkTeam.ticket, sparkTeam.prompt);
   assert.equal(created.at(-1).bot_id, spark.id); assert.equal(created.at(-1).codingWorkerBotId, mia.id);
   assert.equal(await activeBot(spark).isVisible(), true);
@@ -218,7 +218,7 @@ try {
   await fresh(einstein);
   const coding = await propose("Build an offline counter application.", true); await showModels(einstein, mia, spark);
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; }); await capture("coding-team-dark.png");
-  await dialog().getByRole("button", { name: "Use coding team", exact: true }).click();
+  await dialog().getByRole("button", { name: / writes it, .+ reviews$/ }).click();
   request = await finished(5); assertSubmission(request, spark, coding.ticket, coding.prompt, true);
   assert.equal(request.codingTask, true); assert.equal(request.codingMode, "automatic");
   assert.equal(created.at(-1).bot_id, einstein.id); assert.equal(created.at(-1).codingWorkerBotId, mia.id); assert.equal(created.at(-1).codingTask, true);

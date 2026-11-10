@@ -66,8 +66,8 @@ async function send(mia, conversationId, prompt, name) {
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill(prompt);
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   const first = await until(async () => {
-    const coding = page.getByRole('dialog', { name: 'Confirm coding team' });
-    if (await coding.isVisible()) await coding.getByRole('button', { name: `Continue with ${mia.name} only`, exact: true }).click();
+    const coding = page.getByRole('dialog', { name: 'Choose who writes the code' });
+    if (await coding.isVisible()) await coding.getByRole('button', { name: `${mia.name} writes it`, exact: true }).click();
     const transfer = page.getByRole('dialog', { name: 'Confirm task transfer' });
     if (await transfer.isVisible()) await transfer.getByRole('button', { name: `Stay with ${mia.name}`, exact: true }).click();
     return query('SELECT id,conversation_id,status,error,started FROM runs ORDER BY started,rowid').find(run => !previous.has(run.id));

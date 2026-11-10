@@ -6,13 +6,15 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, finishRun, listMessages } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, finishRun, listMessages, setSetting } from "../lib/db.ts";
+import { getBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { delegateTasks } from "../lib/delegation.ts";
 import { registeredArtifacts } from "../lib/artifactRegistry.ts";
 import { executeTool } from "../lib/tools.ts";
 import { asSpecialist, asWorker, executionRole, workerToolAllowed, specialistOutputs } from "../lib/workerPolicy.ts";
 import { evaluateCompletion } from "../lib/harness/completion.ts";
+import { pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from "../lib/codingOrchestrationState.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -94,6 +96,20 @@ test("two teammates cannot be assigned the same file, and patterns are refused, 
     { title: "Hero again", prompt: "Draw it too.", outputs: ["img/HERO.png"] },
   ], context), /assigned to two teammates/);
   await assert.rejects(delegateTasks([{ title: "All", prompt: "Draw.", outputs: ["img/*.png"] }], context), /exact file, not a pattern/);
+});
+
+// Live ABYSS run, 2026-11-10: with a coding team set up, the coordinator handed the page to Mia as a specialist output,
+// so its first version skipped the coding review. Code belongs to the coding worker; images and texts to specialists.
+test("in a coding task a specialist is not given code to write, and nothing starts", async () => {
+  const { context, provider } = await setup((_body, response) => reply(response, { content: "unused" }));
+  setSetting("bot_profiles", JSON.stringify([{ ...getBot(), endpoint: "test", model: "main-model" }, { ...getBot("coder"), endpoint: "test", model: "worker-model" }]));
+  saveCodingOrchestrationConfig({ orchestratorBotId: "spark", workerBotId: "coder", maxRepairs: 1 });
+  pinCodingConfig(context.runId, prepareCodingConfig());
+  for (const path of ["abyss-demo/index.html", "abyss-demo/app.js", "abyss-demo/style.css"]) {
+    await assert.rejects(delegateTasks([{ title: "Build it", prompt: "Implement the page.", outputs: [path] }], context),
+      new RegExp(`${path.replaceAll(".", "\\.")} is code: in a coding task the coding worker writes it \\(dispatch_coding_worker\\)`));
+  }
+  assert.equal(provider.requests.length, 0, "the refusal comes before any teammate runs");
 });
 
 test("without outputs a delegated teammate stays a read-only consultant", async () => {

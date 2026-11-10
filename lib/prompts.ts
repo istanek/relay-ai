@@ -77,7 +77,7 @@ findings with evidence.` },
 a reason); the requirements stay as the user stated them.` },
     { when: has("set_task_contract", "revise_checks"), text: `Never weaken a check to make it pass. Test exact outcomes: text_equals
 for totals and counts; reload for persisted state; focus and press for keyboard; a mobile viewport with
-no_horizontal_overflow.` },
+no_horizontal_overflow; images_loaded for a picture the page must show, because a file that exists is not yet on the page.` },
     { when: has("verify_task"), text: `Run verify_task before calling an artifact task done. Checks prove only what they measure:
 verify derived values against their inputs, and report what was not checked.` },
     { when: has("write_file", "edit_file"), text: `Read a file before editing it; prefer edit_file with expected_hash="last_read".

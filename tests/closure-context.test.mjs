@@ -65,7 +65,7 @@ async function fixture({ reviewers = ['reviewer'] } = {}) {
 /** Repetitions in the two newest listings: large enough that the verbose checkpoint must go brief, small enough to fit
  * the window. The band between is narrow (about 150 repetitions) because brief mode lies between the budget and the
  * physical limit. */
-const LATEST_REPEAT = 1900;
+const LATEST_REPEAT = 1860; // passes from about 1840 to 1880 with the 2026-11-10 prompt (images_loaded guidance); the middle keeps room
 /** The reviewer fixture also carries 26 module reads, so its newest listings sit elsewhere in the window. */
 const REVIEWER_LATEST_REPEAT = 2320;
 /** The owner without reviewers carries a smaller checkpoint, so its band sits lower. */

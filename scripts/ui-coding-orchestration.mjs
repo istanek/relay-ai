@@ -313,7 +313,7 @@ async function newChat() {
   await page.getByRole("heading", { name: "New chat", exact: true }).waitFor();
   await until(() => page.getByRole("textbox", { name: "Message", exact: true }).isEditable(), "new chat has rendered an editable composer");
 }
-const transferDialog = () => page.getByRole("dialog", { name: /^Confirm (?:task transfer|coding team)$/ });
+const transferDialog = () => page.getByRole("dialog", { name: /^(?:Confirm task transfer|Choose who writes the code)$/ });
 async function send(text, coding = true, directBot = colleague, options = {}) {
   const transfer = Object.hasOwn(options, "transfer") ? options.transfer : coding ? worker : null;
   const decision = options.decision ?? "transfer";
@@ -336,8 +336,8 @@ async function send(text, coding = true, directBot = colleague, options = {}) {
       assert.equal(calls.length, before.calls, "No execution model is called while the routing choice is pending.");
       assert.ok((await dialog.textContent()).includes(transfer.model), "The proposed destination's model is visible before the user chooses.");
       if (coding) assert.ok((await dialog.textContent()).includes(main.model), "A coding route also identifies the reviewer's model.");
-      const team = await dialog.getByRole("button", { name: "Use coding team", exact: true }).count();
-      const name = decision === "stay" ? team ? `Continue with ${directBot.name} only` : `Stay with ${directBot.name}` : team ? "Use coding team" : `Transfer to ${transfer.name}`;
+      const team = await dialog.getByRole("button", { name: / writes it, .+ reviews$/ }).count();
+      const name = decision === "stay" ? team ? `${directBot.name} writes it` : `Stay with ${directBot.name}` : team ? / writes it, .+ reviews$/ : `Transfer to ${transfer.name}`;
       await dialog.getByRole("button", { name, exact: true }).click();
     })(),
   ]);

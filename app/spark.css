@@ -1082,6 +1082,9 @@ html[data-window-controls="true"] .pf-shell { margin-top: 36px; height: calc(100
   padding: 7px 12px;
   border: 1px solid var(--sp-line);
   text-align: left;
+  /* The turn wraps "anywhere", which also lets a column shrink below its longest word: a name column became
+     "Hemm|ingwa|y". break-word still breaks a word that cannot fit, but sizes columns by whole words. */
+  overflow-wrap: break-word;
 }
 
 .sp-reply th {

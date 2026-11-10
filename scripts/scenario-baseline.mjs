@@ -176,8 +176,8 @@ async function runOne(id, attempt) {
 const DIALOG_POLICY = 'coding team: use it (as in the incident); task transfer / specialist suggestion: stay with Spark; handoff and browser approvals: approve; schedules: decline; risky commands: reject';
 async function handleDialogs(page, result) {
   const click = async (scope, name, kind) => { const button = scope.getByRole('button', { name, exact: false }).first(); if (await button.isVisible().catch(() => false)) { await button.click().catch(() => {}); result.dialogs.push({ at: new Date().toISOString(), kind, choice: String(name) }); return true; } return false; };
-  const team = page.locator('dialog[aria-label="Confirm coding team"]');
-  if (await team.isVisible().catch(() => false)) return click(team, /^Use coding team$/, 'coding_team');
+  const team = page.locator('dialog[aria-label="Choose who writes the code"]');
+  if (await team.isVisible().catch(() => false)) return click(team, / writes it, .+ reviews$/, 'coding_team');
   const transfer = page.locator('dialog[aria-label="Confirm task transfer"]');
   if (await transfer.isVisible().catch(() => false)) return click(transfer, /^Stay with/, 'task_transfer');
   const specialist = page.getByRole('dialog', { name: 'Suggested specialist' });

@@ -131,7 +131,8 @@ Known debt: the same tool names are listed by hand in many modules (see section 
   - a **consultant** (no `outputs`) reads, researches and tries pages in the browser, and changes no file;
     consultations run in parallel;
   - a **specialist** (with `outputs`) creates exactly those files in its field (an image, a text) and nothing else;
-    specialists take turns, because the workspace writer lease covers the whole workspace.
+    specialists take turns, because the workspace writer lease covers the whole workspace. In a coding task code is
+    never a specialist output (`isCodeArtifact`): it goes to the coding worker.
 - **Coding orchestration.** With coding enabled, a coordinator bot plans, defines the contract and reviews, and a
   coding worker implements (`dispatch_coding_worker`, `lib/codingOrchestration.ts`, child runs under
   `asCodingWorker`). Ownership:

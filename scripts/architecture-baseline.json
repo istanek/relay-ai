@@ -5,7 +5,7 @@
     "functionsOver100Lines": 61,
     "functionsOver200Lines": 19,
     "longestFunctionLines": 1639,
-    "linesOver160Chars": 4164,
+    "linesOver160Chars": 4159,
     "dbFanIn": 137,
     "sqlModulesOutsideDataLayer": 86,
     "largestImportCycle": 162,

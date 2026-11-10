@@ -206,10 +206,10 @@ try { live: {
   const chatRequest = page.waitForRequest(request => request.url().endsWith('/api/chat') && request.method() === 'POST', { timeout: 90000 });
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill(prompt);
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Confirm coding team', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Choose who writes the code', exact: true });
   await dialog.waitFor();
   assert.equal((await api('/api/conversations')).conversations.length, 0, 'No new task before explicit transfer confirmation');
-  await dialog.getByRole('button', { name: 'Use coding team', exact: true }).click();
+  await dialog.getByRole('button', { name: / writes it, .+ reviews$/ }).click();
   const sent = (await chatRequest).postDataJSON(); assert.equal(sent.codingTask, true); assert.equal(sent.codingMode, 'automatic');
   }
   stage = 'actual-coding-worker-and-review';

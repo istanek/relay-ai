@@ -7,6 +7,8 @@ import { resolveInside } from "./workspace";
 import { quiesceRunResources } from "./runResources";
 import { releaseWorkspaceWriter } from "./toolOperations";
 import { recordRunArtifacts } from "./artifactRegistry";
+import { codingTask } from "./codingOrchestrationState";
+import { isCodeArtifact } from "./projectChecks";
 import type { ToolContext } from "./tools";
 import type { AgentRun, Attachment } from "./types";
 import { getBot } from "./bots";
@@ -23,13 +25,19 @@ export type DelegatedTask = { title: string; prompt: string; bot_id?: string; im
 const MAX_OUTPUTS = 8;
 
 /** Assigned output files: workspace-relative, exact, and no two teammates writing the same file. */
-function assignedOutputs(tasks: DelegatedTask[], workspace: string): string[][] {
+function assignedOutputs(tasks: DelegatedTask[], workspace: string, codingTeam: boolean): string[][] {
   const claimed = new Map<string, string>();
   return tasks.map(task => {
     const outputs = (task.outputs ?? []).map(path => String(path).trim().replaceAll("\\", "/")).filter(Boolean);
     if (outputs.length > MAX_OUTPUTS) throw new Error(`A teammate can be assigned at most ${MAX_OUTPUTS} output files.`);
     for (const path of outputs) {
       if (/[*?]/.test(path)) throw new Error(`${path}: name the exact file, not a pattern.`);
+      // With a coding team, code is the coding worker's: its batches are reviewed and verified before they count
+      // (live ABYSS run, 2026-11-10: the page went to a specialist and its first version skipped that review).
+      if (codingTeam && isCodeArtifact(path)) {
+        throw new Error(`${path} is code: in a coding task the coding worker writes it (dispatch_coding_worker). `
+          + "Give specialists the files of their field, such as images and texts. Nothing was started.");
+      }
       const key = resolveInside(path, workspace).toLowerCase();
       if (claimed.has(key)) throw new Error(`${path} is assigned to two teammates ("${claimed.get(key)}" and "${task.title}"); each file has one author.`);
       claimed.set(key, task.title);
@@ -122,7 +130,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
     assertGoogleConversationAccess(context.conversationId, target.id);
     prepared.push({ task, images: await taskImages(task, context, parent.workspace) });
   }
-  const outputsByTask = assignedOutputs(tasks, parent.workspace);
+  const outputsByTask = assignedOutputs(tasks, parent.workspace, Boolean(codingTask(parent.id)));
   if (outputsByTask.some(outputs => outputs.length)) {
     // A specialist writes files; the coordinator must not hold the workspace while it waits for them.
     const resources = await quiesceRunResources(parent.id, new Error("Settling processes before a specialist writes."));

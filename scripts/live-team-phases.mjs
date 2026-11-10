@@ -57,8 +57,8 @@ async function send(bot, conversationId, prompt) {
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill(prompt);
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   return until(async () => {
-    const confirmation = page.getByRole('dialog', { name: 'Confirm coding team' });
-    if (await confirmation.isVisible()) await confirmation.getByRole('button', { name: 'Use coding team', exact: true }).click();
+    const confirmation = page.getByRole('dialog', { name: 'Choose who writes the code' });
+    if (await confirmation.isVisible()) await confirmation.getByRole('button', { name: / writes it, .+ reviews$/ }).click();
     return query('SELECT id,conversation_id,status,error FROM runs ORDER BY started,rowid').find(row => !previous.has(row.id));
   }, 'real run starts');
 }

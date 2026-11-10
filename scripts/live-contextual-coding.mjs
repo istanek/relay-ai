@@ -74,10 +74,10 @@ try {
   await send(brief); const discussion = await finished(conversationId); assert.equal(discussion.status, 'completed'); assert.equal(existsSync(join(workspace, 'counter.html')), false);
   record('Actual planning turn preserved without implementation');
   await send('OK, zvol si tým a dej mi první prototyp.');
-  const dialog = page.getByRole('dialog', { name: 'Confirm coding team' }); await dialog.waitFor();
+  const dialog = page.getByRole('dialog', { name: 'Choose who writes the code' }); await dialog.waitFor();
   assert.match(await dialog.innerText(), /Mia/); assert.match(await dialog.innerText(), /keeps this conversation/);
   await page.screenshot({ path: join(output, 'team-confirmation.png') });
-  await dialog.getByRole('button', { name: 'Use coding team', exact: true }).click();
+  await dialog.getByRole('button', { name: / writes it, .+ reviews$/ }).click();
   const interrupted = await until(() => {
     const current = latest(conversationId);
     if (!current || current.id === discussion.id) return false;

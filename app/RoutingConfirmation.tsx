@@ -24,17 +24,28 @@ export default function RoutingConfirmation({ proposal, onDecide }: {
     <BotAvatar bot={person.bot} />
     <div><small>{label}</small><strong>{person.bot.name}</strong><span>{person.model || "No model selected"}</span>{person.connection && <span>{person.connection}</span>}</div>
   </div>;
-  return <dialog ref={dialog} className={styles.dialog} aria-label={proposal.reviewer ? "Confirm coding team" : "Confirm task transfer"} aria-describedby="routing-confirmation-description"
+  // The bots' own names, as each user named them; a coding proposal has a reviewer, a plain transfer does not.
+  const current = proposal.current.bot.name, target = proposal.target.bot.name, reviewer = proposal.reviewer?.bot.name;
+  const text = reviewer ? {
+    label: "Choose who writes the code", title: "Who writes the code?",
+    description: `${current} writes it alone, or ${target} writes it and ${reviewer} reviews and verifies it. `
+      + `Either way, other teammates can still help with images, texts and reviews. The chat stays with ${current}.`,
+    stay: `${current} writes it`, transfer: `${target} writes it, ${reviewer} reviews`, targetRole: "Coding teammate",
+  } : {
+    label: "Confirm task transfer", title: `Pass this task to ${target}?`, description: "Jev recommends this teammate for your request.",
+    stay: `Stay with ${current}`, transfer: `Transfer to ${target}`, targetRole: "Suggested bot",
+  };
+  return <dialog ref={dialog} className={styles.dialog} aria-label={text.label} aria-describedby="routing-confirmation-description"
     onCancel={event => { event.preventDefault(); onDecide("cancel"); }}>
-    <header><h2>{proposal.reviewer ? "Use this coding team?" : `Pass this task to ${proposal.target.bot.name}?`}</h2>
+    <header><h2>{text.title}</h2>
       <button type="button" className={styles.close} aria-label="Cancel transfer" onClick={() => onDecide("cancel")}>
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
       </button></header>
-    <p id="routing-confirmation-description">{proposal.reviewer ? `${proposal.target.bot.name} writes the code. ${proposal.reviewer.bot.name} reviews it. The chat stays with ${proposal.current.bot.name}.` : "Jev recommends this teammate for your request."}</p>
+    <p id="routing-confirmation-description">{text.description}</p>
     {proposal.existingContext && <p>The coordinator keeps this conversation and uses its context to brief the coding teammate.</p>}
-    <div className={styles.options}>{participant(proposal.current, "Current bot")}{participant(proposal.target, proposal.reviewer ? "Suggested coder" : "Suggested bot")}</div>
-    {proposal.reviewer && <div className={styles.reviewer}>{participant(proposal.reviewer, "Code review")}</div>}
-    <footer><button type="button" onClick={() => onDecide("stay")}>{proposal.reviewer ? `Continue with ${proposal.current.bot.name} only` : `Stay with ${proposal.current.bot.name}`}</button>
-      <button type="button" className={styles.transfer} onClick={() => onDecide("transfer")}>{proposal.reviewer ? "Use coding team" : `Transfer to ${proposal.target.bot.name}`}</button></footer>
+    <div className={styles.options}>{participant(proposal.current, "Current bot")}{participant(proposal.target, text.targetRole)}</div>
+    {proposal.reviewer && <div className={styles.reviewer}>{participant(proposal.reviewer, "Reviews the code")}</div>}
+    <footer><button type="button" onClick={() => onDecide("stay")}>{text.stay}</button>
+      <button type="button" className={styles.transfer} onClick={() => onDecide("transfer")}>{text.transfer}</button></footer>
   </dialog>;
 }

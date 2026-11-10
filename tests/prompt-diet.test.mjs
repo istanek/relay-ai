@@ -41,6 +41,7 @@ test("a rule about a tool is in the head only when the tool is offered", () => {
   assert.match(all, /record the\s+user's requirements and first checks with set_task_contract/);
   assert.match(all, /change checks only with revise_checks/);
   assert.match(all, /Run verify_task before calling an artifact task done/);
+  assert.match(all, /images_loaded for a picture the page must show/, "a generated image is proven on the page, not by the file existing");
   assert.match(all, /Workspace: \/w\./, "the workspace is always named");
   const legacy = systemPrompt("/w");
   for (const removed of [/correct_check/, /extend_verification/, /\boperation\b/, /finalReviews/]) assert.doesNotMatch(legacy, removed);
