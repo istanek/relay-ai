@@ -1,0 +1,7 @@
+.sp-remote-control fieldset { min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--sp-line); border-radius: 10px; }
+.sp-remote-control > fieldset { padding: 0; border: 0; }
+.sp-remote-control legend { padding: 0 6px; color: var(--sp-muted); font-size: 12px; }
+.sp-remote-control [role="group"] { display: flex; flex-wrap: wrap; gap: 12px; }
+.sp-remote-control details > div { margin-top: 14px; }
+.sp-remote-control input[type="checkbox"] { accent-color: var(--sp-accent); }
+.sp-remote-control button { margin: 4px 6px 4px 0; }

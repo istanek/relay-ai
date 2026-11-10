@@ -8,6 +8,7 @@ import { log } from "./log";
 import { codingParentRun } from "./codingOrchestrationState";
 import { cancelRunLearning, pendingRunLearning } from "./runLearning";
 import { assertRunMayAct, requestRunCancellation } from "./runLifecycle";
+import { remoteModelPolicy, withRemoteConversationPolicy } from "./remoteModelPolicy";
 
 type ActiveRun = { run: AgentRun; controller: AbortController; dispose: () => void; pauseTimeout: () => () => void; remainingMs: () => number };
 const shared = globalThis as typeof globalThis & { sparkChatRuns?: Map<string, ActiveRun> };
@@ -19,6 +20,7 @@ export function activeRun(conversationId: string): AgentRun | undefined {
 }
 
 export function beginRun(conversationId: string, workspace: string, endpoint: string, model: string, maxSeconds?: number, taskOptions: { resume?: boolean; parentRunId?: string; botId?: string } = {}): ActiveRun {
+  return withRemoteConversationPolicy(conversationId, () => {
   db();
   if (activeRun(conversationId)) throw new Error("This conversation already has a running agent.");
   if (taskOptions.parentRunId) assertRunMayAct(db(), taskOptions.parentRunId);
@@ -26,10 +28,12 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
     throw new Error("Delegated worker chats are read-only. Continue the parent task instead.");
   }
   repairInterruptedCalls(conversationId);
+  const bot = getBot(taskOptions.botId ?? (taskOptions.resume ? resumeTaskOwner(conversationId) : undefined) ?? getConversation(conversationId)?.bot_id);
+  if (remoteModelPolicy()) { endpoint = bot.endpoint; model = bot.model; }
   const run: AgentRun = {
     id: newId(), conversation_id: conversationId, workspace, endpoint, model,
     status: "running", started: Date.now(), ended: null, error: "", stats: "",
-    bot_snapshot: JSON.stringify(getBot(taskOptions.botId ?? (taskOptions.resume ? resumeTaskOwner(conversationId) : undefined) ?? getConversation(conversationId)?.bot_id)),
+    bot_snapshot: JSON.stringify(bot),
   };
   const controller = new AbortController();
   const configuredSeconds = harnessSettings().maxRunSeconds;
@@ -57,6 +61,7 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
   // A new user request takes priority over optional learning from an earlier completed turn.
   cancelRunLearning({ conversationId });
   return entry;
+  });
 }
 
 /** A session grant still requires a live attempt in this process and chat. */
@@ -109,6 +114,7 @@ async function shutdown() {
   const quitting = Date.now();
   log("info", "app.shutdown", { activeRuns: active().size });
   (globalThis as typeof globalThis & { __sparkStopScheduler?: () => void }).__sparkStopScheduler?.();
+  await (globalThis as typeof globalThis & { __sparkStopRemoteControl?: () => Promise<void> }).__sparkStopRemoteControl?.();
   stopAllRuns();
   const { stopModelDownloads } = await import("./modelLibrary");
   await stopModelDownloads();

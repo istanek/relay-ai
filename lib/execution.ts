@@ -29,6 +29,7 @@ import { finalReviewEvidence } from "./finalReviewEvidence";
 import { PROSE_CONTINUATION_HINT } from "./outputBudget";
 import { recoverStalledCodingContinuation } from "./codingOrchestrationState";
 import type { MessageRow } from "./db";
+import { withRemoteConversationPolicy } from "./remoteModelPolicy";
 
 /** How the run's last Jev review routed it (reviewRoute); null when no review ran. */
 function lastReviewRoute(runId: string): ReviewRoute | null {
@@ -86,7 +87,7 @@ export function withoutTextToolCalls(answer: string): string {
 export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit = () => {}, options: {
   resume?: boolean; maxRounds?: number; beforeFinish?: () => Promise<void>; scheduled?: ScheduledRunInfo; modelReasoning?: readonly ModelReasoning[];
 } = {}) {
-  return withTaskUsageContext(entry.run.id, async () => {
+  return withRemoteConversationPolicy(entry.run.conversation_id, () => withTaskUsageContext(entry.run.id, async () => {
   const { run, controller, dispose } = entry;
   const releaseResources = bindRunResources(run.id, controller.signal);
   const activity = startRunActivity(run.id);
@@ -202,5 +203,5 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
   emit({ type: "done" });
   void drainQueuedContinuations(run.conversation_id).catch(error => log("warn", "run.continuation_failed", { runId: run.id, ...describeError(error) }));
   return { run: getRun(run.id)!, answer: runAnswer(listMessages(run.conversation_id), run.id) };
-  });
+  }));
 }
