@@ -75,3 +75,22 @@ test("Editing uses the run's pinned workspace and refuses to race a live coding 
   assert.equal((await PATCH(request(body))).status, 200); assert.equal(readFileSync(join(root, "main.py"), "utf8"), "print(2)");
   assert.equal((await PATCH(request({ ...body, runId: "missing" }))).status, 404);
 });
+
+// Live ABYSS run, 2026-11-10: the coding worker wrote a 25 kB page in one call for 113 s and its step in the chat said nothing.
+test("a child's file draft shows on its step in the parent's chat, at most once a second, and clears when the draft ends", async () => {
+  const { childWriteProgress } = await import("../lib/codeProgress.ts");
+  const events = [], step = { id: "child-run", label: "Mia: Build the page", icon: "draft" };
+  const report = childWriteProgress(event => events.push(event), step, "Coding worker 1");
+  const preview = (content, phase = "generating") => ({ type: "code_preview", preview: { id: "t_0", runId: "child-run", root: "/w", path: "abyss-demo/index.html", content, phase, operation: "write" } });
+  report(preview("<html>"));
+  report(preview("<html><body>"));
+  assert.equal(events.length, 1, "a second update inside one second is skipped");
+  assert.deepEqual(events[0], { type: "stage", ...step, state: "active", detail: "Writing abyss-demo/index.html · 6 B" });
+  report(preview("x".repeat(18 * 1024), "saved"));
+  assert.equal(events.at(-1).detail, "Coding worker 1", "the usual detail returns once the file is saved");
+  report(preview("y".repeat(18 * 1024)));
+  assert.equal(events.at(-1).detail, "Writing abyss-demo/index.html · 18 kB", "the next draft reports at once");
+  report({ type: "delta", text: "ignored" });
+  assert.equal(events.length, 3);
+  assert.doesNotThrow(() => childWriteProgress(undefined, step, "x")(preview("a")), "a parent without a live chat is fine");
+});

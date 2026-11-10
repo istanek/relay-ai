@@ -15,6 +15,7 @@ import { splitHandle } from "./observations";
 import { readFileSync, realpathSync } from "node:fs";
 import { extname, relative, resolve } from "node:path";
 import { resolveInside } from "./workspace";
+import { childWriteProgress } from "./codeProgress";
 import { getFileChange, listFileChanges } from "./fileChanges";
 import { lineDiff } from "./lineDiff";
 import type { ToolContext } from "./tools";
@@ -109,12 +110,15 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   const cancel = () => child.controller.abort(context.signal!.reason);
   context.signal.addEventListener("abort", cancel, { once: true });
   if (context.signal.aborted) cancel();
-  context.emit?.({ type: "stage", id: child.run.id, label: `${worker.name}: ${input.title}`, icon: "draft", state: "active", detail: `Coding worker ${children.length + 1}${config.repairPolicy === "budget" ? "" : `/${1 + config.maxRepairs}`}; ${getBot(config.orchestratorBotId).name} remains responsible.` });
+  const step = { id: child.run.id, label: `${worker.name}: ${input.title}`, icon: "draft" };
+  const stepDetail = `Coding worker ${children.length + 1}${config.repairPolicy === "budget" ? "" : `/${1 + config.maxRepairs}`}; ${getBot(config.orchestratorBotId).name} remains responsible.`;
+  context.emit?.({ type: "stage", ...step, state: "active", detail: stepDetail });
+  const writeProgress = childWriteProgress(context.emit, step, stepDetail);
   try {
     // Loaded only after the loop/catalog have initialized; completion also imports the evidence gate below.
     const { executeRun } = await import("./execution");
     const result = await asCodingWorker(() => executeRun(child, event => {
-      if (event.type === "code_preview") context.emit?.(event);
+      if (event.type === "code_preview") { context.emit?.(event); writeProgress(event); }
       if (event.type === "browser_view" && event.runId === child.run.id && event.conversationId === child.run.conversation_id) {
         context.emit?.({ type: "browser_view", conversationId: child.run.conversation_id, runId: child.run.id,
           parent: { conversationId: parent.conversation_id, runId: parent.id } });

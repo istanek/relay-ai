@@ -8,6 +8,7 @@ import { quiesceRunResources } from "./runResources";
 import { releaseWorkspaceWriter } from "./toolOperations";
 import { recordRunArtifacts } from "./artifactRegistry";
 import { codingTask } from "./codingOrchestrationState";
+import { childWriteProgress } from "./codeProgress";
 import { isCodeArtifact } from "./projectChecks";
 import type { ToolContext } from "./tools";
 import type { AgentRun, Attachment } from "./types";
@@ -177,10 +178,11 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
     if (context.signal!.aborted) cancel();
     try {
       const worker = JSON.parse(entry.run.bot_snapshot!) as BotProfile;
-      context.emit?.({ type: "stage", id: entry.run.id, label: `${worker.avatar} ${worker.name}: ${task.title}`, detail: `Delegated by ${sender.name}`, state: "active", icon: "list" });
+      const step = { id: entry.run.id, label: `${worker.avatar} ${worker.name}: ${task.title}`, icon: "list" }, stepDetail = `Delegated by ${sender.name}`;
+      context.emit?.({ type: "stage", ...step, detail: stepDetail, state: "active" });
       // A worker is part of its parent's task: a Reasoning change made while the task runs applies from the next message.
       await myTurn;
-      const run = () => executeRun(entry, () => {}, { modelReasoning: context.modelReasoning });
+      const run = () => executeRun(entry, childWriteProgress(context.emit, step, stepDetail), { modelReasoning: context.modelReasoning });
       const result = await (specialist ? asSpecialist(outputs, run) : asWorker(run));
       if (specialist) {
         releaseWorkspaceWriter(entry.run.id);

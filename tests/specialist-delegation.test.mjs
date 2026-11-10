@@ -80,7 +80,10 @@ test("the coordinator assigns a file to a specialist, which creates it; the pare
     return wrote ? reply(response, { content: "Wrote the announcement to copy/announcement.md." })
       : reply(response, { calls: [{ name: "write_file", args: { path: "copy/announcement.md", content: "Tidewell measures your water." } }] });
   });
-  const [worker] = await delegateTasks([{ title: "Write the announcement", prompt: "Write a short launch announcement.", outputs: ["copy/announcement.md"] }], context);
+  const stages = [];
+  const [worker] = await delegateTasks([{ title: "Write the announcement", prompt: "Write a short launch announcement.", outputs: ["copy/announcement.md"] }],
+    { ...context, emit: event => { if (event.type === "stage") stages.push(event.detail); } });
+  assert.ok(stages.some(detail => /^Writing copy[\\/]announcement\.md · \d+ B$/.test(detail)), "the parent chat sees what the specialist is writing");
   assert.equal(worker.status, "completed", worker.error);
   assert.deepEqual(worker.outputs, [{ path: "copy/announcement.md", created: true }]);
   assert.equal(readFileSync(join(temp.path, "copy/announcement.md"), "utf8"), "Tidewell measures your water.");
