@@ -132,3 +132,18 @@ test("the finished-reply cache returns the same tree for the same text and stays
   cache.get(long);
   assert.ok(cache.chars <= 100, "Text longer than the whole limit is rendered but not cached.");
 });
+
+// Live ABYSS run, 2026-11-10: a local worker's closing turn (no tools offered) wrote "<tool_call> <function=update_plan>
+// ..." as text, and the chat showed the raw markup as if it were the answer. It ran nothing: the view folds it away.
+test("a tool call written as text is folded out of the reply and labelled as not run; the stored text is unchanged", async () => {
+  const { foldTextToolCalls, TEXT_TOOL_CALL_LANGUAGE } = await import("../lib/markdownRender.ts");
+  const reply = "Let me update the plan and hand back.\n\n<tool_call> <function=update_plan> <parameter=notes> Fixed ```x``` </parameter> </function> </tool_call>";
+  const folded = foldTextToolCalls(reply);
+  assert.match(folded, /^Let me update the plan and hand back\./);
+  assert.match(folded, new RegExp("\n````" + TEXT_TOOL_CALL_LANGUAGE + "\n<tool_call>"), "the fence is longer than any backtick run inside the call");
+  const html = renderToStaticMarkup(renderMarkdown(reply, { pre: ({ children }) => createElement("details", null, children) }));
+  assert.match(html, /<details><code class="[^"]*language-text-tool-call">/);
+  assert.doesNotMatch(html.split("<details>")[0], /tool_call/, "the prose before it no longer shows the markup");
+  assert.equal(foldTextToolCalls("Plain answer with no call."), "Plain answer with no call.");
+  assert.match(foldTextToolCalls("Done.\n<tool_call>\n{\"name\": \"update_plan\""), /```text-tool-call\n<tool_call>\n\{"name": "update_plan"\n```/, "an unclosed call is folded too");
+});

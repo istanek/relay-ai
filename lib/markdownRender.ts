@@ -2,6 +2,7 @@ import Markdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import type { ReactElement } from "react";
+import { textToolCalls } from "./answerRevision";
 
 /**
  * Chat replies as React trees, built as rarely as possible.
@@ -23,7 +24,22 @@ export const REMARK_PLUGINS = [remarkGfm];
 export const REHYPE_PLUGINS = [() => highlight];
 
 export function renderMarkdown(content: string, components: Components): ReactElement {
-  return Markdown({ children: content, remarkPlugins: REMARK_PLUGINS, rehypePlugins: REHYPE_PLUGINS, components });
+  return Markdown({ children: foldTextToolCalls(content), remarkPlugins: REMARK_PLUGINS, rehypePlugins: REHYPE_PLUGINS, components });
+}
+
+/** The fence language a reply's text tool call is shown under; CodeBlock folds it and says that it did not run. */
+export const TEXT_TOOL_CALL_LANGUAGE = "text-tool-call";
+
+/**
+ * A tool call written as text is not prose: it is fenced so the chat folds it away (CodeBlock) instead of showing raw
+ * markup in the answer. The stored message keeps every byte; only the view changes.
+ */
+export function foldTextToolCalls(content: string): string {
+  if (!content.includes("<tool_call>")) return content;
+  return content.replace(textToolCalls(), call => {
+    const fence = "`".repeat(Math.max(3, ...[...call.matchAll(/`+/g)].map(run => run[0].length + 1)));
+    return `\n\n${fence}${TEXT_TOOL_CALL_LANGUAGE}\n${call.trim()}\n${fence}\n\n`;
+  });
 }
 
 /**

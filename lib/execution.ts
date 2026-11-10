@@ -27,6 +27,7 @@ import { bindRunResources, quiesceRunResources } from "./runResources";
 import { drainQueuedContinuations } from "./queuedContinuations";
 import { finalReviewEvidence } from "./finalReviewEvidence";
 import { PROSE_CONTINUATION_HINT } from "./outputBudget";
+import { textToolCalls } from "./answerRevision";
 import { recoverStalledCodingContinuation } from "./codingOrchestrationState";
 import type { MessageRow } from "./db";
 
@@ -78,7 +79,7 @@ export function runAnswer(rows: readonly MessageRow[], runId: string): string {
  */
 export function withoutTextToolCalls(answer: string): string {
   if (!answer.includes("<tool_call>")) return answer;
-  const prose = answer.replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/g, "").replace(/\n{3,}/g, "\n\n").trim();
+  const prose = answer.replace(textToolCalls(), "").replace(/\n{3,}/g, "\n\n").trim();
   return prose || answer;
 }
 

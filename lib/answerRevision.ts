@@ -35,3 +35,10 @@ export function decodeAnswerDetail(raw: string | undefined, legacyReviewed = fal
 }
 
 export const reviewRevisionLabel = (revision: ReviewCorrection) => revision.action === "repair" ? "Correction after Jev review" : "Revised after Jev review";
+
+/**
+ * A tool call the model wrote as text instead of calling the tool (Qwen's <tool_call><function=...>, Hermes'
+ * <tool_call>{...}), up to its closing tag or the end of the text: nothing ran. Local models write it in a closing turn
+ * that offers no tools. A new expression on every call, because a global one keeps its position between uses.
+ */
+export const textToolCalls = () => /<tool_call>[\s\S]*?(?:<\/tool_call>|$)/g;

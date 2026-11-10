@@ -1069,6 +1069,22 @@ html[data-window-controls="true"] .pf-shell { margin-top: 36px; height: calc(100
   .sp-code button { opacity: 1; }
 }
 
+/* A tool call the model wrote as text: folded, quiet, and labelled as not run (app/CodeBlock.tsx). */
+.sp-text-tool-call {
+  margin: 8px 0 12px;
+  color: var(--sp-muted);
+  font-size: 12px;
+}
+
+.sp-text-tool-call summary {
+  cursor: pointer;
+}
+
+.sp-text-tool-call pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* --- tables (remark-gfm) -------------------------------------------------- */
 
 .sp-reply table {

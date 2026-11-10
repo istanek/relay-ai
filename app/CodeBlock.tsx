@@ -2,6 +2,7 @@
 
 import { Children, isValidElement, useContext, useRef } from "react";
 import { CodeReviewContext, CopyCodeButton } from "./CodeReview";
+import { TEXT_TOOL_CALL_LANGUAGE } from "@/lib/markdownRender";
 
 export default function CodeBlock({ children, node: _node, ...rest }: React.ComponentPropsWithoutRef<"pre"> & { node?: unknown }) {
   const ref = useRef<HTMLPreElement>(null);
@@ -12,6 +13,10 @@ export default function CodeBlock({ children, node: _node, ...rest }: React.Comp
   };
   const code = Children.toArray(children).find(child => isValidElement<{ className?: string }>(child));
   const language = isValidElement<{ className?: string }>(code) ? /(?:^|\s)language-([^\s]+)/.exec(code.props.className || "")?.[1] || "" : "";
+  // A tool call the model wrote as text ran nothing: folded, and labelled so it does not read as an action taken.
+  if (language === TEXT_TOOL_CALL_LANGUAGE) return <details className="sp-text-tool-call">
+    <summary>Tool call written as text · not run</summary><pre {...rest}>{children}</pre>
+  </details>;
   // Untagged fences and explicit prose/text blocks are often emails or notes.
   // Only a declared code language offers the code review action.
   const reviewable = Boolean(language && !/^(?:text|txt|plaintext|plain|prose|none|markdown|md)$/i.test(language));
