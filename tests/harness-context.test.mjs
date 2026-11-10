@@ -104,7 +104,7 @@ test("small windows scale the reserve down; it never exceeds the model's output 
 });
 
 test("compaction starts above the trigger and aims for the target; after a step that missed it, it waits for a full budget", () => {
-  assert.deepEqual(COMPACTION, { trigger: 0.85, target: 0.55 });
+  assert.deepEqual(COMPACTION, { trigger: 0.85, target: 0.55, sameBudget: 0.02 });
   assert.equal(compactionTarget(20000), 11000);
   assert.equal(shouldCompact(17000, 20000), false);
   assert.equal(shouldCompact(17001, 20000), true);
@@ -113,6 +113,9 @@ test("compaction starts above the trigger and aims for the target; after a step 
   assert.equal(shouldCompact(20001, 20000, missed), true);
   assert.equal(shouldCompact(17001, 20000, reached), true);
   assert.equal(shouldCompact(17001, 20000, { budget: 25000, afterTokens: 24000 }), true, "a step at another budget does not count");
+  // Live run 2026-11-10 (worker at 32k): budgets 23649, 23648, 23634 ... as calibration moved; every request compacted.
+  assert.equal(shouldCompact(22894, 23648, { budget: 23649, afterTokens: 22763 }), false, "a budget a few tokens away is the same window");
+  assert.equal(shouldCompact(23700, 23648, { budget: 23649, afterTokens: 22763 }), true, "a full budget still compacts");
 });
 
 test("the app adapter: closing requests plan without the catalog, roles follow the execution role, reports calibrate per model", () => {

@@ -222,7 +222,11 @@ export const MIN_OUTPUT_RESERVE = 1024;
 export const CONTEXT_MARGIN_TOKENS = 512;
 
 /** Compaction hysteresis, as shares of the input budget: start a step above `trigger`, take it down to `target`. */
-export const COMPACTION = { trigger: 0.85, target: 0.55 } as const;
+export const COMPACTION = {
+  trigger: 0.85, target: 0.55,
+  /** Two budgets closer than this share are the same window: the catalog's planned tokens move with calibration. */
+  sameBudget: 0.02,
+} as const;
 
 export type BudgetRequest = {
   /** The model's window in tokens. */
@@ -278,9 +282,14 @@ export type CompactionRecord = { budget: number; afterTokens: number };
  * Normally above COMPACTION.trigger. After a step that could not get down to its target (on a small window the head,
  * the tools and the newest exchange can take most of the budget), the next step waits until the budget itself is
  * full; otherwise nearly every request after it would compact again and rewrite the cached prefix each time.
+ *
+ * "The same budget" allows for drift: the budget subtracts the catalog's planned tokens, and those follow the token
+ * calibration, which learns from every request. Compared exactly, the budget differed by a few tokens each round, the
+ * wait never applied, and a 32k worker compacted on 16 of 17 requests, freeing under 3% each time (live run, 2026-11-10).
  */
 export function shouldCompact(tokens: number, budget: number, previous?: CompactionRecord | null): boolean {
-  const tight = Boolean(previous && previous.budget === budget && previous.afterTokens > COMPACTION.target * budget);
+  const sameWindow = Boolean(previous && Math.abs(previous.budget - budget) <= COMPACTION.sameBudget * budget);
+  const tight = sameWindow && previous!.afterTokens > COMPACTION.target * budget;
   return tokens > (tight ? budget : COMPACTION.trigger * budget);
 }
 
