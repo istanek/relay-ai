@@ -1,3 +1,4 @@
+import { browserCallSteps } from "./browserTypes";
 import { db } from "./db";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { userNamedHost } from "./pageFetch";
@@ -34,11 +35,14 @@ export const UNTRUSTED_RESULT_TOOLS = ["fetch_page", "browser", "read_chrome_tab
 const RUNNERS = new Set(["run_command", "install_mcp_server", "install_skill", "ensure_runtime", "mcp_call"]);
 const GOOGLE = "Gmail, Drive or Calendar content";
 
-/** The web address a call would send a request to, when the model chose it. */
-function webTarget(tool: string, args: Record<string, unknown>): URL | null {
-  const raw = tool === "fetch_page" ? args.url : tool === "browser" && args.action === "open" ? args.url : undefined;
-  if (typeof raw !== "string") return null;
-  try { const url = new URL(raw.trim()); return /^https?:$/.test(url.protocol) ? url : null; } catch { return null; }
+/** The web addresses a call would send a request to, when the model chose them: a browser call's every `open` (lib/browserTypes.ts). */
+function webTargets(tool: string, args: Record<string, unknown>): URL[] {
+  const opened = () => browserCallSteps(args).filter(step => step.action === "open").map(step => step.url);
+  const raw = tool === "fetch_page" ? [args.url] : tool === "browser" ? opened() : [];
+  return raw.flatMap(value => {
+    if (typeof value !== "string") return [];
+    try { const url = new URL(value.trim()); return /^https?:$/.test(url.protocol) ? [url] : []; } catch { return []; }
+  });
 }
 
 /** The run, or the run its delegated or coding worker belongs to, was started by a schedule rather than a person. */
@@ -81,8 +85,8 @@ export function untrustedResultInRun(runId?: string): string | null {
 export function untrustedContentRisk(tool: string, args: Record<string, unknown>, context: { conversationId: string; runId?: string }, commands: readonly string[] = []): CommandRisk | null {
   const google = hasGoogleSources(context.conversationId);
   if (google) {
-    const target = webTarget(tool, args);
-    if (target && !userNamedHost(context.conversationId, target.hostname)) {
+    const target = webTargets(tool, args).find(url => !userNamedHost(context.conversationId, url.hostname));
+    if (target) {
       return { kind: "untrusted-content", match: target.host, reason: `This chat holds ${GOOGLE}, and ${target.host} is not an address you named. A request there could carry that content out in its address.` };
     }
     if (tool === "mcp_call") return { kind: "untrusted-content", match: `${String(args.server)} / ${String(args.tool)}`, reason: `This chat holds ${GOOGLE}, and an MCP tool can send what it is given anywhere.` };

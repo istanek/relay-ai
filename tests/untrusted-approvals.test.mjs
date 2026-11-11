@@ -95,6 +95,10 @@ test("Auto mode: commands and MCP calls in a chat with Google content wait for t
   assert.equal(untrustedContentRisk("read_file", { path: "a.txt" }, { conversationId: conv.id }), null);
   assert.equal(untrustedContentRisk("browser", { action: "open", url: "index.html" }, { conversationId: conv.id }), null, "a workspace page is not an address");
   assert.equal(untrustedContentRisk("browser", { action: "open", url: "https://collect.example/?d=x" }, { conversationId: conv.id }).match, "collect.example");
+  // An address opened as one step of a sequence is the same request: every open of a call counts.
+  const steps = [{ action: "open", url: "index.html" }, { action: "click", ref: "e1" }, { action: "open", url: "https://collect.example/?d=x" }];
+  assert.equal(untrustedContentRisk("browser", { steps }, { conversationId: conv.id }).match, "collect.example");
+  assert.equal(untrustedContentRisk("browser", { steps: steps.slice(0, 2) }, { conversationId: conv.id }), null, "a sequence on a workspace page is not an address");
 });
 
 test("without untrusted content, nothing changes: Auto runs commands and fetch_page asks nothing", async () => {

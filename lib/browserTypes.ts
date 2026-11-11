@@ -9,6 +9,22 @@
 export const BROWSER_ACTIONS = ["open", "snapshot", "viewport", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
 export type BrowserAction = typeof BROWSER_ACTIONS[number];
 
+/**
+ * A browser call is a list of actions, and a call with one action is the list of one. The runner (lib/browserTool.ts)
+ * carries them out in order and reports them as one; everything that reads a recorded call asks here what it did, so
+ * a sequence counts as its actions wherever a single action does.
+ */
+export const MAX_BROWSER_STEPS = 12;
+export function browserCallSteps(args: Record<string, unknown>): Record<string, unknown>[] {
+  if (!Array.isArray(args.steps)) return [args];
+  return args.steps.filter((step): step is Record<string, unknown> => Boolean(step) && typeof step === "object" && !Array.isArray(step));
+}
+/** The actions a call names, in order; a step without a known action names none. */
+export const browserCallActions = (args: Record<string, unknown>): BrowserAction[] =>
+  browserCallSteps(args).map(step => step.action).filter((action): action is BrowserAction => (BROWSER_ACTIONS as readonly unknown[]).includes(action));
+/** One word for what a call did: its action, or "steps" for a sequence. */
+export const browserCallLabel = (args: Record<string, unknown>): string | undefined => (Array.isArray(args.steps) ? "steps" : browserCallActions(args)[0]);
+
 /** Which approval rules a page falls under: a file inside the workspace, a loopback server, or anything else. */
 export type BrowserScope = "workspace" | "loopback" | "external";
 
