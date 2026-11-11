@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { checkHttpRequest, responseSecurityHeaders } from "./lib/httpPerimeter";
+import { checkHttpRequest, responseSecurityHeaders } from "./lib/security/httpPerimeter";
 
 /** Intentionally covers pages, static resources and every API, not selected routes. */
 export function proxy(request: NextRequest) {

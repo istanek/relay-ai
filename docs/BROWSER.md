@@ -774,7 +774,7 @@ of scope.
   the user's approval is declined with it, so no card is left for a page that
   is gone. The run's declines stay. The agent may still open again, and the
   view follows the new session.
-- **Routes** (`lib/browserView.ts`; policies in `lib/httpPerimeter.ts`). They
+- **Routes** (`lib/browserView.ts`; policies in `lib/security/httpPerimeter.ts`). They
   take the app session like every API, read the session the conversation used
   last (its run's, or `conv:<id>` without a run), and never act on the page.
   With `runId`, they read only that run's session. The panel always sends it,
@@ -1011,7 +1011,7 @@ pins the classes and both decisions.
 ## What this is not
 
 This is a policy over URLs, paths, elements and request methods. It is not an
-OS or network sandbox, in the same sense as `lib/commandSafety.ts` for commands.
+OS or network sandbox, in the same sense as `lib/security/commandSafety.ts` for commands.
 
 - **Other local services.** Workspace and loopback pages can reach loopback
   services other than the app and the model servers (a dev server, a local

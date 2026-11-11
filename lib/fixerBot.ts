@@ -1,7 +1,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import type { BotProfile, ComputerAccess } from "./botTypes";
-import { parseComputerAccess } from "./computerAccessPolicy";
+import { parseComputerAccess } from "./security/computerAccessPolicy";
 
 export const FIXER_BOT: BotProfile = {
   id: "fixer", name: "Fixer", avatar: "🔧", color: "#38bdf8",

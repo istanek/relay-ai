@@ -5,8 +5,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { environmentReport } from "./fixtures/env-report.mjs";
-import { commandEnvironment } from "../lib/commandEnvironment.ts";
-import { saveConfigValues } from "../lib/credentials.ts";
+import { commandEnvironment } from "../lib/security/commandEnvironment.ts";
+import { saveConfigValues } from "../lib/security/credentials.ts";
 import { closeDb, createConversation, finishRun, getRun } from "../lib/db.ts";
 import { runDevelopmentHelper } from "../lib/developmentRuntime.ts";
 import { callMcpTool, disconnectMcp, saveMcpServer } from "../lib/mcpServers.ts";
@@ -16,7 +16,7 @@ import { releaseWorkspaceWriter } from "../lib/toolOperations.ts";
 import { stopBackgroundCommands } from "../lib/backgroundCommands.ts";
 
 /*
- * A model's processes get the user's environment without the app's configuration and secrets (lib/commandEnvironment.ts).
+ * A model's processes get the user's environment without the app's configuration and secrets (lib/security/commandEnvironment.ts).
  * Each test plays a desktop launch with a temporary config.env of fake keys. Every value the app must keep to itself
  * carries "app-<marker>", the user's own ones "user-<marker>"; a process reports only names and marked values
  * (fixtures/env-report.mjs), so no real environment value is read into an assertion or printed.

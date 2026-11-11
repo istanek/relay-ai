@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, sep } from "node:path";
-import { commandEnvironment } from "./commandEnvironment";
+import { commandEnvironment } from "./security/commandEnvironment";
 import { getSetting, setSetting } from "./db";
-import { saveConfigValues, validateApiKey } from "./credentials";
+import { saveConfigValues, validateApiKey } from "./security/credentials";
 import { log } from "./platform/log";
 import { speechHome } from "./speechInstall";
 import { MAX_SPOKEN } from "./speechChunks";
@@ -44,8 +44,8 @@ const PROVIDER = "speech.voiceProvider", COMMAND = "speech.voiceCommand", ARGS =
 
 /**
  * The key lives where every other key does: encrypted in the profile's store with a marker in config.env
- * (lib/secretStore.ts), never in SQLite, never returned to the browser, and kept out of what a model's commands can
- * read (lib/commandEnvironment.ts). One name per service, so switching between them does not throw the other away.
+ * (lib/security/secretStore.ts), never in SQLite, never returned to the browser, and kept out of what a model's commands can
+ * read (lib/security/commandEnvironment.ts). One name per service, so switching between them does not throw the other away.
  */
 const KEY_NAMES: Record<string, string> = { openai: "SPEECH_OPENAI_KEY", elevenlabs: "SPEECH_ELEVENLABS_KEY" };
 export const voiceKeyName = (provider: string) => KEY_NAMES[provider] ?? "";

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { attachmentImageEvidence } from "./imageEvidence";
 import { log } from "./platform/log";
-import { destructiveCommand } from "./commandSafety";
+import { destructiveCommand } from "./security/commandSafety";
 
 export type ScreenPicker = { availability?(): Promise<{ available: boolean; reason?: string }>; restorableWindows?(): { token: string; name: string; application: string }[]; restore?(token: string): Promise<unknown>; sources(): Promise<{ id: string; name: string }[]>; select(id: string): void | Promise<void>; reset(): void; active(): boolean; target?(): { id: string; name: string } | null; monitorExcludesApp?: boolean };
 export type ScreenAction = { action: "scroll" | "click" | "type" | "fill" | "key"; frame_id: string; x?: number; y?: number; steps?: number; text?: string; key?: string };

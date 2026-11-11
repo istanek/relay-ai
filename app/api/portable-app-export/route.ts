@@ -1,4 +1,4 @@
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { isPortableFixer } from "@/lib/portableFixer";
 import { createPortableExportProfile, PortableExportBodyTooLarge, readPortableExportBody,
   validPortableExportSelection } from "@/lib/portableExportConnection";

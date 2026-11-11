@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 test("the bot bundler adds Fixer and strips machine grants without widening exported tool lists", () => {
   const temp = tempWorkspace();
   try {
-    for (const file of ["scripts/bundle-bots.mjs", "lib/outputConventions.ts", "lib/toolMetadata.ts", "lib/fixerBot.ts", "lib/computerAccessPolicy.ts", "tests/register.mjs", "tests/resolve.mjs"]) {
+    for (const file of ["scripts/bundle-bots.mjs", "lib/outputConventions.ts", "lib/toolMetadata.ts", "lib/fixerBot.ts", "lib/security/computerAccessPolicy.ts", "tests/register.mjs", "tests/resolve.mjs"]) {
       const target = join(temp.path, file); mkdirSync(dirname(target), { recursive: true }); copyFileSync(join(root, file), target);
     }
     const source = join(temp.path, "source.json"), target = join(temp.path, "lib/defaultBots.ts");

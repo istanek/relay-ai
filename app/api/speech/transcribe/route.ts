@@ -8,7 +8,7 @@ export const maxDuration = 600;
 
 /**
  * The recording goes up as a multipart field rather than a raw body because that is a shape the perimeter already
- * knows how to police (lib/httpPerimeter.ts), and it keeps the content type out of the guessing game: what arrives is
+ * knows how to police (lib/security/httpPerimeter.ts), and it keeps the content type out of the guessing game: what arrives is
  * a file, and lib/transcribe.ts reads its header rather than believing the label on it.
  *
  * Nothing of the audio is kept. It is written beside the runtime for the length of one call because whisper.cpp reads

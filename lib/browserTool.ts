@@ -12,7 +12,7 @@ import { browserAvailable, browserBridge } from "./browserGuidance";
 import { publishCodeProgress } from "./codeProgress";
 import { getSetting } from "./db";
 import { harnessSettings } from "./harnessSettings";
-import { httpSession } from "./httpPerimeter";
+import { httpSession } from "./security/httpPerimeter";
 import { readImageEvidence } from "./imageEvidence";
 import { llamaBaseUrl } from "./localModelConnection";
 import { ownServerGeneration } from "./localModels";

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DEFAULT_BOT, type BotProfile } from "@/lib/botTypes";
 import { TOOL_GROUPS } from "@/lib/toolMetadata";
-import { computerToolAllowed } from "@/lib/computerAccessPolicy";
+import { computerToolAllowed } from "@/lib/security/computerAccessPolicy";
 import type { EndpointModels } from "@/lib/types";
 import BotAvatar from "./BotAvatar";
 import BotIconEditor from "./BotIconEditor";

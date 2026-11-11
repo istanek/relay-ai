@@ -1,4 +1,4 @@
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { obsidianVault, saveObsidianVault, exportObsidian, OBSIDIAN_FOLDERS, obsidianAutoBackup, setObsidianAutoBackup, obsidianBackupStatus } from "@/lib/obsidian";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

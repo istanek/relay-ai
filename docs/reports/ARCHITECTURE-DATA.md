@@ -128,7 +128,7 @@ model/runtime preferences, `google_workspace.v1`,
 ## 3. Configuration and secret handling
 
 [`lib/connections.ts`](../../lib/connections.ts),
-[`lib/credentials.ts`](../../lib/credentials.ts),
+[`lib/credentials.ts`](../../lib/security/credentials.ts),
 [`lib/provider.ts`](../../lib/provider.ts) and
 [`app/api/agent-settings/route.ts`](../../app/api/agent-settings/route.ts) own the
 model/search configuration path. API responses expose configured flags rather
@@ -145,7 +145,7 @@ configured ACL.
 
 ### Keys at rest
 
-[`lib/secretStore.ts`](../../lib/secretStore.ts) keeps saved key values out of
+[`lib/secretStore.ts`](../../lib/security/secretStore.ts) keeps saved key values out of
 `config.env` (owner decision 2026-10-01):
 
 - **What counts as a key:** a config name ending in `_KEY`, `_TOKEN`,
@@ -324,7 +324,7 @@ configured ACL.
   backup, and reading `config.env` as text (a model's `Get-Content`). DPAPI is
   per user, not per app: any process running as the same Windows user can
   decrypt the store (and read the app's memory). It is not a sandbox.
-  [`lib/commandSafety.ts`](../../lib/commandSafety.ts) therefore pauses a model's
+  [`lib/commandSafety.ts`](../../lib/security/commandSafety.ts) therefore pauses a model's
   action even in Auto mode when its text reaches for the profile: the folder
   `spark-chat` right after an application-data reference (`%APPDATA%`,
   `$env:APPDATA`, `AppData\Roaming`, a `Roaming` segment however it was
@@ -392,7 +392,7 @@ configured ACL.
 - **Leaving the process:** the log, Diagnostics, downloaded receipts, bot
   exports, Obsidian chat and report exports, Obsidian run snapshots and Jev
   evidence remove every known key by value
-  ([`lib/secretValues.ts`](../../lib/secretValues.ts)) on top of the pattern
+  ([`lib/secretValues.ts`](../../lib/security/secretValues.ts)) on top of the pattern
   scrub. A bot export carries `keyRequired` per connection, never a key, and
   the import lists each connection whose key must be entered again.
 

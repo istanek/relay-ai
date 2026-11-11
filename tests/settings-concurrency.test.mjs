@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { tempWorkspace } from './helpers.mjs';
 import { db, closeDb, getSetting, setSetting } from '../lib/db.ts';
 import { harnessSettings, saveHarnessSettings } from '../lib/harnessSettings.ts';
-import { saveConfigValues } from '../lib/credentials.ts';
+import { saveConfigValues } from '../lib/security/credentials.ts';
 import { recoverConfigTransaction } from '../lib/configTransaction.ts';
 import { mergeSettingsDraft } from '../lib/settingsDraft.ts';
 import { GET, POST } from '../app/api/agent-settings/route.ts';

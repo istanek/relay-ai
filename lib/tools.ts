@@ -1,9 +1,9 @@
 import { executionPolicy, executionRole, specialistOutputs, workerToolAllowed, workerToolRefusal } from "./workerPolicy";
-import { computerToolAllowed } from "./computerAccessPolicy";
+import { computerToolAllowed } from "./security/computerAccessPolicy";
 import { hasSelectedSharedScreen, hasScreenControl, prepareScreenAction, readSharedScreen, type ScreenAction } from "./sharedScreen";
 import { canStartChromeRead, readChromeTab, blockChromeReadAfterInput } from "./chromeAuto";
 import { acceptanceCheckLaunch, assertBrowserTarget, assertNoSubstituteBrowser, browserDriverServer, browserLaunch, hasSelectedBrowserTarget, pinBrowserTarget, SEPARATE_COPY_NOTE } from "./browserTarget";
-import { assertComputerToolAccess } from "./computerAccess";
+import { assertComputerToolAccess } from "./security/computerAccess";
 import { computerInfo, computerFiles } from "./computerDiagnostics";
 import { assertWritableArgument } from "./historicalArguments";
 import { botToolText } from "./botImage";

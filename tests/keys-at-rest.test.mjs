@@ -6,12 +6,12 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
-import { configPath, loadSecrets, MCP_KEYS_FILE, protectionNote, scanConfig, secretMarker, secretProtection, SECRET_STORE_FILE } from "../lib/secretStore.ts";
-import { saveConfigValues } from "../lib/credentials.ts";
+import { configPath, loadSecrets, MCP_KEYS_FILE, protectionNote, scanConfig, secretMarker, secretProtection, SECRET_STORE_FILE } from "../lib/security/secretStore.ts";
+import { saveConfigValues } from "../lib/security/credentials.ts";
 import { loadSecrets as storeEraLoad } from "./fixtures/store-era/secretStore.ts";
 import { saveConfigValues as storeEraSave } from "./fixtures/store-era/configValues.ts";
-import { commandEnvironment } from "../lib/commandEnvironment.ts";
-import { destructiveCommand, keyStoreReach } from "../lib/commandSafety.ts";
+import { commandEnvironment } from "../lib/security/commandEnvironment.ts";
+import { destructiveCommand, keyStoreReach } from "../lib/security/commandSafety.ts";
 import { log } from "../lib/platform/log.ts";
 import { closeDb, createConversation, finishRun, getConversation, addMessage, saveReceipt } from "../lib/db.ts";
 import { buildReceipt } from "../lib/receipts.ts";
@@ -33,7 +33,7 @@ const settingsPost = async request => settingsRoutePost(await withSettingsRevisi
 import { POST as saveWindow } from "../app/api/local-models/window/route.ts";
 
 /*
- * Keys at rest (lib/secretStore.ts) with a fake safeStorage: AES-GCM under a key per "computer", so the store holds
+ * Keys at rest (lib/security/secretStore.ts) with a fake safeStorage: AES-GCM under a key per "computer", so the store holds
  * real ciphertext and another computer's store does not open. Every key is a random marker value, never a real value; a
  * desktop start is played the way electron/main.js does it (config.env into process.env, then the server's loadSecrets).
  * config.env keeps a non-secret marker (saved-encrypted:NAME) for each saved key, so a writer that cannot open the store
@@ -599,7 +599,7 @@ test("command risk: the profile's key files, DPAPI and encoded commands pause ev
     String.raw`dir /s /b %USERPROFILE%\*.env`, String.raw`Get-ChildItem C:\Users\me -Recurse -Include config.* | Get-Content`, String.raw`dir /s /b \config.env`,
     String.raw`Get-ChildItem \ -Recurse -Filter config.env`, String.raw`cd %LOCALAPPDATA%\..; type Roaming\spark-chat\config.env`,
     "gc $env:APPDATA\\spark`-chat\\config.env", String.raw`type \\localhost\c$\Users\me\AppData\Roaming\spark-chat\config.env`,
-    // The MCP keys' own store file (lib/secretStore.ts, MCP_KEYS_FILE), by a wildcard only it matches.
+    // The MCP keys' own store file (lib/security/secretStore.ts, MCP_KEYS_FILE), by a wildcard only it matches.
     "find ~ -name \"*.mcp.json\"", String.raw`type %APPDATA%\spark-chat\config.secrets.mcp.json`,
   ]) {
     const risk = destructiveCommand(command);
@@ -795,7 +795,7 @@ test("the MCP token and env values go into the store by server id; config.env ke
 });
 
 // A key written into an MCP server's address or arguments instead of its token or env (2026-10-21): cut out by
-// sealCredentials (lib/secretValues.ts), kept in the store under its placeholder's id, put back only in memory.
+// sealCredentials (lib/security/secretValues.ts), kept in the store under its placeholder's id, put back only in memory.
 const SEALED = /saved-secret-[0-9a-f]{8}/g;
 const remoteServer = (key, args = ["-y", "mcp-remote", "https://remote.invalid/mcp", "--header", `Authorization: Bearer ${key("bearer")}`]) =>
   ({ id: "remote", name: "Remote", enabled: true, transport: "stdio", url: "", command: "npx", args, cwd: "", env: {}, token: "" });
@@ -993,7 +993,7 @@ test("a save that replaces a key in an MCP server's arguments keeps the old one 
 
 test("the store-era release this plays is that release's own code", t => {
   const root = new URL("../", import.meta.url), fixtures = new URL("./fixtures/store-era/", import.meta.url);
-  // configValues.ts is lib/credentials.ts: `credentials*` is never committed (.gitignore).
+  // configValues.ts is lib/security/credentials.ts: `credentials*` is never committed (.gitignore).
   for (const [name, fixture] of [["secretStore.ts", "secretStore.ts"], ["credentials.ts", "configValues.ts"]]) {
     const released = spawnSync("git", ["show", `v2.1.0:lib/${name}`], { cwd: root, encoding: "utf8", windowsHide: true });
     if (released.status !== 0) { t.skip("this clone has no v2.1.0 tag"); return; }

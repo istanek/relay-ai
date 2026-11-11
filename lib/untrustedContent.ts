@@ -27,7 +27,7 @@ import type { CommandRisk } from "./types";
  *
  * Not covered, and said so in the docs: web_search and x_search queries (they go to the configured search provider,
  * not to an address the content chose), a link the browser follows by a click, and commands in an interactive Auto run
- * after reading the web, where the existing destructive-command checks (lib/commandSafety.ts) still apply.
+ * after reading the web, where the existing destructive-command checks (lib/security/commandSafety.ts) still apply.
  */
 
 /** Tools whose results are text from outside the conversation. Google tools count through their recorded provenance. */

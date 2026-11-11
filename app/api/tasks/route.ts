@@ -1,7 +1,7 @@
 import { pendingApprovals } from "@/lib/toolApprovals";
 import { changeTask, createTask, updateTask, scheduledTasks, startScheduler, taskHistory } from "@/lib/scheduledTasks";
 import { cronDates } from "@/lib/cronSchedule";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET() {

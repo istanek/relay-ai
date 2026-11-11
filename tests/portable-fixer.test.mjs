@@ -22,9 +22,9 @@ import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts"
 import { availableTools, executeTool } from "../lib/tools.ts";
 import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
 import { runChat } from "../lib/llm.ts";
-import { commandEnvironment } from "../lib/commandEnvironment.ts";
-import { maskKnownSecrets } from "../lib/secretValues.ts";
-import { API_POLICIES, checkHttpRequest, SESSION_HEADER } from "../lib/httpPerimeter.ts";
+import { commandEnvironment } from "../lib/security/commandEnvironment.ts";
+import { maskKnownSecrets } from "../lib/security/secretValues.ts";
+import { API_POLICIES, checkHttpRequest, SESSION_HEADER } from "../lib/security/httpPerimeter.ts";
 
 const original = { ...process.env }, cleanups = [];
 const httpSession = { origin: "http://127.0.0.1:3219", token: "a".repeat(64) };

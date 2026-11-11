@@ -1,6 +1,6 @@
 import { resolveConnectionDraft } from "@/lib/connections";
 import { listModels } from "@/lib/modelDiscovery";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function POST(request: Request) {

@@ -15,11 +15,11 @@ import { getBot } from "./bots";
 import { resolveEndpoint } from "./provider";
 import { assertGoogleConversationAccess, googleAccountsForBot } from "./googleWorkspacePolicy";
 import { resolveInside, MAX_READ_BYTES, readWorkspaceFile, previewTextEdit, previewLineEdit } from "./workspace";
-import { destructiveCommand, hostPersistenceRisk, keyStoreReach, mcpServerReach } from "./commandSafety";
+import { destructiveCommand, hostPersistenceRisk, keyStoreReach, mcpServerReach } from "./security/commandSafety";
 import type { CommandRisk } from "./types";
 import { log } from "./platform/log";
 import { codingParentRun } from "./codingOrchestrationState";
-import { assertComputerToolAccess } from "./computerAccess";
+import { assertComputerToolAccess } from "./security/computerAccess";
 import { assertProjectCheckInputs, type ProjectCheckPlan } from "./projectChecks";
 import { unattendedRun, untrustedContentRisk } from "./untrustedContent";
 import { isCodingWorker, isWorker } from "./workerPolicy";
@@ -147,8 +147,8 @@ function actionCommands(tool: string, args: Record<string, unknown>, checks: { t
 
 /**
  * install_mcp_server starts a stdio server the model chose: its command, arguments and folder are judged like
- * run_command's, and a folder it is given that holds the profile too (lib/commandSafety.ts); commandEnvironment counts
- * such servers among the processes the model controls (lib/commandEnvironment.ts).
+ * run_command's, and a folder it is given that holds the profile too (lib/security/commandSafety.ts); commandEnvironment counts
+ * such servers among the processes the model controls (lib/security/commandEnvironment.ts).
  */
 function serverRisk(tool: string, args: Record<string, unknown>, workspace: string): CommandRisk | null {
   if (tool !== "install_mcp_server" || typeof args.command !== "string" || !args.command) return null;

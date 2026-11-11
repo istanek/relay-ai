@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { agentHome } from "./agentMemory";
 import { setSetting } from "./db";
 import { resolveInside } from "./workspace";
-import { saveConfigValues, validateApiKey } from "./credentials";
+import { saveConfigValues, validateApiKey } from "./security/credentials";
 import { ensureLlamaRuntime, llamaExecutable, nativeRuntimeStatus, runtimeSupport } from "./nativeRuntime";
 import { modelHardware } from "./modelHardware";
 import { assessModelFit } from "./modelFit";

@@ -1,4 +1,4 @@
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { exportBotBundle, importBotBundle, previewBotImport, transferDestinations } from "@/lib/botTransfer";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

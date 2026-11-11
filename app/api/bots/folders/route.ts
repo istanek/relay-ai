@@ -1,5 +1,5 @@
 import { validateComputerAccess } from "@/lib/fixerBot";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { workspaceRoot } from "@/lib/workspace";
 
 export const runtime = "nodejs";

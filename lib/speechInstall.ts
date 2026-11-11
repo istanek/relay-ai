@@ -5,7 +5,7 @@ import { open, unlink } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { agentHome } from "./agentMemory";
-import { commandEnvironment } from "./commandEnvironment";
+import { commandEnvironment } from "./security/commandEnvironment";
 import { getSetting, setSetting } from "./db";
 import { log } from "./platform/log";
 import { assertNativePE, binaryInUse, cudaVersion, extractRuntimeZip, nativeArchitecture, officialFetch, saveVerifiedRuntime } from "./nativeRuntime";

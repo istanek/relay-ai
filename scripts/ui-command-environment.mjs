@@ -7,7 +7,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 
 /**
- * A model's command in the real app (lib/commandEnvironment.ts). The profile's config.env holds the connection and Jev
+ * A model's command in the real app (lib/security/commandEnvironment.ts). The profile's config.env holds the connection and Jev
  * keys, as Settings saves them: electron/main.js loads them, the app's own requests to the mock provider carry the
  * connection key, and the run_command the model asks for sees neither key, no configured or internal name and nothing
  * the server set, while the user's own variable and PATH arrive. The command reports names only; every fixture value
@@ -48,7 +48,7 @@ try {
   Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: buildDirectory(root, ".next-check"), SPARK_CHAT_PROFILE: profile, SPARK_DEFAULT_TEAM: "presets",
     SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: workspace, LLAMA_MODEL_DIRS: join(temp.path, "external"),
     LLAMA_PORT: String(await freePort()), OLLAMA_LAN_DISCOVERY: "false", AGENT_AUTO_LEARN: "false", FIXTURE_TOOL_HOME: tool });
-  // Electron itself would run as plain Node with it; lib/commandEnvironment.ts drops it too (tests/command-environment.test.mjs).
+  // Electron itself would run as plain Node with it; lib/security/commandEnvironment.ts drops it too (tests/command-environment.test.mjs).
   // PORT and HOSTNAME are probed as what main.js sets, so the launch must not bring its own.
   for (const name of ["ELECTRON_RUN_AS_NODE", "PORT", "HOSTNAME"]) delete env[name];
   const launcher = join(temp.path, "launch.cjs");

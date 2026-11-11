@@ -1,6 +1,6 @@
 import { readConfig, envKey, type Endpoint } from "./provider";
-import { validateApiKey } from "./credentials";
-import { savedKeyUnopened } from "./secretStore";
+import { validateApiKey } from "./security/credentials";
+import { savedKeyUnopened } from "./security/secretStore";
 import type { ConnectionSettings } from "./types";
 import { imageGenerationPath } from "./imageGeneration";
 import { isReasoningChoice, type ReasoningChoice } from "./reasoning";
@@ -59,7 +59,7 @@ export function resolveConnectionDraft(value: unknown): Endpoint & { contextToke
   const previous = readConfig().endpoints.find(endpoint => endpoint.id === id);
   const key = draft.apiKey === undefined ? "" : validateApiKey(draft.apiKey);
   if (key && draft.removeKey === true) throw new Error("Choose either replacing or removing the key.");
-  // A saved key this start could not open (lib/secretStore.ts) is kept by a save, so it must not follow the connection to another server either.
+  // A saved key this start could not open (lib/security/secretStore.ts) is kept by a save, so it must not follow the connection to another server either.
   const unopened = savedKeyUnopened(envKey(id, "KEY"));
   if (previous && (hasKey(previous.apiKey) || unopened) && new URL(previous.baseUrl).origin !== new URL(url).origin && !key && draft.removeKey !== true) {
     throw new Error(unopened ? "The server address changed, and this connection's saved key could not be opened at this start. Enter the key again, or change the address after a start that opens it."
@@ -85,7 +85,7 @@ export function resolveOllamaSearchKey(draft: Pick<ConnectionSettings, "ollamaSe
 /**
  * Validate the complete draft before touching either the file or running config. `cleared` collects the keys the user
  * removed (Remove saved key, a removed connection), so saveConfigValues blanks those and only those when a saved key
- * could not be opened at this start (lib/secretStore.ts).
+ * could not be opened at this start (lib/security/secretStore.ts).
  */
 export function connectionConfigValues(value: unknown, cleared?: Set<string>): Record<string, string> {
   if (!value || typeof value !== "object") throw new Error("Invalid connections settings.");

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { connectionSettings } from "./connections";
 import { harnessSettings } from "./harnessSettings";
-import { configPath, isSecretName, MCP_KEYS_FILE, SECRET_STORE_FILE } from "./secretStore";
+import { configPath, isSecretName, MCP_KEYS_FILE, SECRET_STORE_FILE } from "./security/secretStore";
 
 export { requireSettingsRevision, SettingsConflict } from "./settingsConcurrency";
 import { settingsDigest } from "./settingsConcurrency";

@@ -36,7 +36,7 @@ import { beginSession, endSession } from "./session-record.js";
  */
 
 // Before config.env is loaded and the server sets its own variables: a model's commands start from this, not from
-// process.env (lib/commandEnvironment.ts).
+// process.env (lib/security/commandEnvironment.ts).
 const here = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(here, "..");
 // One-use launcher receipt; never expose its path to the server/model's command
@@ -166,7 +166,7 @@ app.on("second-instance", () => {
 
 /**
  * Main-process-only vault; never expose decrypt or OAuth tokens through IPC. One bridge over safeStorage (DPAPI on
- * Windows, the Keychain on macOS) serves Google accounts and the app's saved keys (lib/secretStore.ts).
+ * Windows, the Keychain on macOS) serves Google accounts and the app's saved keys (lib/security/secretStore.ts).
  */
 function installSecureStorage() {
   const available = () => safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || !["basic_text", "unknown"].includes(safeStorage.getSelectedStorageBackend()));
@@ -215,14 +215,14 @@ function freePort() {
  * app: changing which model answers should not mean reinstalling. A file
  * shipped with the build is the fallback. The keys themselves are encrypted in
  * config.secrets.json beside config.env; the server moves any plain ones there
- * and decrypts them into memory when it starts (lib/secretStore.ts).
+ * and decrypts them into memory when it starts (lib/security/secretStore.ts).
  */
 function loadConfig() {
   const candidates = [
     join(app.getPath("userData"), "config.env"),
     ...(!app.isPackaged ? [join(projectRoot, ".env.local")] : []),
   ];
-  // Paths only: every name these files define stays out of a model's commands (lib/commandEnvironment.ts).
+  // Paths only: every name these files define stays out of a model's commands (lib/security/commandEnvironment.ts).
   globalThis.__sparkChatConfigFiles = Object.freeze(candidates);
   // Only the profile's own config.env gives its keys to the encrypted store; .env.local and another
   // SPARK_CHAT_CONFIG_FILE stay plain inputs.

@@ -75,7 +75,7 @@ exits, so a long-running PowerShell script's own errors appear at its end.
 
 `run_command` with `background: true` (`lib/backgroundCommands.ts`) is for a dev
 server or a watcher the agent tests against. It takes the same path as a
-foreground command: Ask and Auto approvals with `lib/commandSafety.ts` first,
+foreground command: Ask and Auto approvals with `lib/security/commandSafety.ts` first,
 the `&&`/`||` rewrite, the same job (or Unix process group) and the workspace
 writer. The call returns with the command's pid (the launcher reports it on its
 stderr channel right after resuming the process) and its first output: at once

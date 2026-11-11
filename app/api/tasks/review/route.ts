@@ -1,4 +1,4 @@
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { reviewTask, TaskReviewError } from "@/lib/taskReview";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

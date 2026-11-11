@@ -1,4 +1,4 @@
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { usesVllm, vllmSettings } from "@/lib/vllmSettings";
 import { updateVllmSettings, vllmLog, vllmServerState } from "@/lib/vllmRuntime";
 import { vllmParserSuggestions } from "@/lib/vllmLibrary";

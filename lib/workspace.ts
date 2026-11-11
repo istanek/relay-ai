@@ -9,7 +9,7 @@ import { notStarted } from "./failures";
 import { boundedNumber } from "./platform/limits";
 import { developmentEnvironment } from "./runtimePaths";
 import { runWindowsCommand } from "./platform/windowsJob";
-import { rewriteChains } from "./powershellChains";
+import { rewriteChains } from "./security/powershellChains";
 import { replaceFile } from "./platform/replaceFile";
 import { assertOperationMayCommit, recordOperationResource, type OperationResource } from "./operationEffects";
 import { processBirth } from "./platform/processOwner";

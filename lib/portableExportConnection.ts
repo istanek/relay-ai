@@ -1,6 +1,6 @@
 import { encryptPortableConnection, validatePortableConnection } from "./portableConnection";
 import { envKey, readConfig, type Endpoint } from "./provider";
-import { isSecretMarker, savedKeyUnopened } from "./secretStore";
+import { isSecretMarker, savedKeyUnopened } from "./security/secretStore";
 
 /** Shared by the connection-file download and the complete desktop export. */
 export function availablePortableKey(endpoint: Endpoint) {

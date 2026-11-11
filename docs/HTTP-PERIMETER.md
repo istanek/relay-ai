@@ -1,7 +1,7 @@
 # Local HTTP session and native HTML verification
 
 The desktop app authenticates all pages, static resources and API requests through
-the root `proxy.ts`. `lib/httpPerimeter.ts` owns the route/method/body inventory,
+the root `proxy.ts`. `lib/security/httpPerimeter.ts` owns the route/method/body inventory,
 Host/Origin checks and session validation. Adding an API also requires adding its
 central policy; `tests/http-perimeter.test.mjs` detects missing methods/routes.
 
@@ -85,7 +85,7 @@ in-memory main secret for direct negative boundary checks, without logging it.
 
 Every process a model controls (run_command and background commands, the
 development runtimes, and stdio MCP servers, which add only their own configured
-env) starts from `commandEnvironment()` in `lib/commandEnvironment.ts`: the
+env) starts from `commandEnvironment()` in `lib/security/commandEnvironment.ts`: the
 environment the app was launched with, without any name defined in config.env or
 .env.local or held in the encrypted key store, the app's internal and session
 variables (`SPARK_HTTP_TOKEN`, `ELECTRON_RUN_AS_NODE`, `NODE_ENV`, Next.js
@@ -102,7 +102,7 @@ its token or env is kept encrypted too since 2026-10-21, in
 `config.env` (docs/reports/ARCHITECTURE-DATA.md, "Keys at rest");
 one in a bare URL argument that no credential flag names is not recognised and
 stays plain text. A command still runs as the user, and DPAPI decrypts for any process
-of that user, so the store is not a boundary against it. `lib/commandSafety.ts`
+of that user, so the store is not a boundary against it. `lib/security/commandSafety.ts`
 pauses for the owner even in Auto mode when a command, a stdio server
 `install_mcp_server` would start (or a folder it would be given that holds the
 profile), or a script `write_file`/`edit_file` would save reaches for the

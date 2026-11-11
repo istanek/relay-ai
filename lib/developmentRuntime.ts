@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, renameSync, statfsSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { agentHome } from "./agentMemory";
-import { commandEnvironment } from "./commandEnvironment";
+import { commandEnvironment } from "./security/commandEnvironment";
 import { setSetting } from "./db";
 import { assertNativePE, extractRuntimeZip, nativeArchitecture, saveVerifiedRuntime } from "./nativeRuntime";
 import { removeTreeSync } from "./platform/removeTree";

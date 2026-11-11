@@ -3,7 +3,7 @@ import { requireSettingsRevision, SettingsConflict } from "@/lib/settingsConcurr
 import { z } from "zod";
 import { bots } from "@/lib/bots";
 import { db } from "@/lib/db";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { googleResponseError } from "@/lib/googleWorkspaceErrors";
 import {
   cancelGoogleAuthorization, disconnectGoogleAccount, getGoogleAccount, googleAccessRevision, getGoogleWorkspaceSummary, googleApiRequest,

@@ -1,6 +1,6 @@
 import { isPortableFixer, portableStatus } from "./portableFixer";
 import { getConversation } from "./db";
-import { sameOriginJson } from "./http";
+import { sameOriginJson } from "./security/http";
 import { modelContext } from "./modelContext";
 import { resolveEndpoint, contextLimit } from "./provider";
 import { chromeTabBridge, chromeScope, beginChromePair, cancelChromePair, chromePairStatus, assertChromePair } from "./chromeTab";

@@ -1,7 +1,7 @@
 import { cancelDownload, checkModelDownload, checkModelImageSupport, prepareModelImageSupport, ModelFitWarning, hubManifest, librarySettings, listDownloads, saveLibrarySettings, searchHubModels, startModelDownload } from "@/lib/modelLibrary";
 import { changeLocalModel, importLocalModel, listLocalModels } from "@/lib/localModels";
 import { deleteOfflineModel, setExternalModelVisible } from "@/lib/offlineModels";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { cancelRuntimeSetup, runtimeUpdateStatus, startRuntimeSetup, startRuntimeUpdate } from "@/lib/nativeRuntime";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

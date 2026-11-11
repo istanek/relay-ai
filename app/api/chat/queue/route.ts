@@ -1,5 +1,5 @@
 import { claimLeftovers, interruptStep, queueMessage, queuedMessages, removeQueuedMessage } from "@/lib/steering";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { getUserCommand } from "@/lib/userCommands";
 import { drainQueuedContinuations } from "@/lib/queuedContinuations";
 export const runtime = "nodejs";

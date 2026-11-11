@@ -1,4 +1,4 @@
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { imageGenerationConfigured } from "@/lib/imageGeneration";
 import { generateBotIcon } from "@/lib/botIconGeneration";
 import { imageGenerationFailure } from "@/lib/imageGenerationError";

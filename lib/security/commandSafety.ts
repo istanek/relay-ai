@@ -1,4 +1,4 @@
-import type { CommandRisk } from "./types";
+import type { CommandRisk } from "../types";
 
 /**
  * Commands that end other processes, delete outside the workspace, change the machine, reach for the app's saved keys or
@@ -110,7 +110,7 @@ const RULES: { kind: CommandRisk["kind"]; pattern: RegExp; reason: string; outsi
     pattern: rule(String.raw`(?<![\w-])rimraf(?=\s|$)|(?<![\w-])(?:rm|rmdir)\s(?:[^\n|]*?\s)?-(?:[a-z]*r[a-z]*\b|-recursive\b)|(?<![\w-])(?:remove-item|ri|del|erase|rd|rmdir)\b[^\n|]*?(?:\s-recurse\b|\s\/s\b)`) },
 ];
 
-// ---- Reaching for the app's saved keys (lib/secretStore.ts). They are encrypted at rest, but DPAPI and the Keychain
+// ---- Reaching for the app's saved keys (lib/security/secretStore.ts). They are encrypted at rest, but DPAPI and the Keychain
 // decrypt for any process of the same user, so a command that reaches the profile's key files or that decryption is
 // where the protection ends: it waits for the owner. Judged over the whole text, not per statement: a `cd` to the
 // profile and a bare read are two statements, and a path may be joined from parts (Join-Path, os.path.join). The body

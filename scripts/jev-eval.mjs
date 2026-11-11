@@ -10,7 +10,7 @@
  * database exactly as a run would leave it (request, tool calls and results,
  * contract, checks), then reviewAnswer() sends the same request the app sends.
  * A live run needs TYPESAFE_API_KEY in the environment: the desktop app keeps
- * saved keys encrypted (lib/secretStore.ts), so the profile's config.env holds
+ * saved keys encrypted (lib/security/secretStore.ts), so the profile's config.env holds
  * only a marker, which this script never sends. An explicitly selected
  * SPARK_CHAT_CONFIG_FILE with an unmigrated plain key also counts; the installed
  * profile is never searched implicitly. The key stays in this process and is
@@ -101,7 +101,7 @@ async function runFrontEval() {
   console.log(lines.slice(4, 9).join("\n") + "\nReport: " + join(outDir, "front.md"));
 }
 
-const { isSecretMarker } = await import("../lib/secretStore.ts");
+const { isSecretMarker } = await import("../lib/security/secretStore.ts");
 const db = await import("../lib/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
 if (front) { await runFrontEval(); process.exit(0); }
@@ -123,7 +123,7 @@ if (from) {
   const source = dry ? "dry" : loadKey();
   if (source === "marker" || source === "none") {
     console.error(source === "marker"
-      ? "The profile's config.env says TYPESAFE_API_KEY is saved encrypted (lib/secretStore.ts); only the desktop app opens it. Set TYPESAFE_API_KEY in the environment for a live run."
+      ? "The profile's config.env says TYPESAFE_API_KEY is saved encrypted (lib/security/secretStore.ts); only the desktop app opens it. Set TYPESAFE_API_KEY in the environment for a live run."
       : "No TYPESAFE_API_KEY in the environment or the profile config.env. Set TYPESAFE_API_KEY in the environment for a live run.");
     process.exit(2);
   }

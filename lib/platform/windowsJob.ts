@@ -159,7 +159,7 @@ foreach ($name in @('Microsoft.PowerShell.Management','Microsoft.PowerShell.Util
 `;
 let hostPromise: Promise<string> | undefined;
 
-/** Compiled with the environment of the first command that needs it (lib/commandEnvironment.ts): it needs no key. */
+/** Compiled with the environment of the first command that needs it (lib/security/commandEnvironment.ts): it needs no key. */
 function commandHost(env: NodeJS.ProcessEnv): Promise<string> {
   return hostPromise ??= new Promise((done, fail) => {
     const directory = mkdtempSync(join(tmpdir(), "spark-command-job-"));

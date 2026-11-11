@@ -282,7 +282,7 @@ Auto mode makes no sense). Everything else is the same in both modes:
   modes.
 
 The browser starts no process, so the Auto-mode command guard
-(`lib/commandSafety.ts`, below) does not apply to it. A bot that reaches for a
+(`lib/security/commandSafety.ts`, below) does not apply to it. A bot that reaches for a
 browser CLI is steered to the tool (a note on browser skills, one hint per run
 after a browser command line), but the skill and the command are never
 blocked. This is a policy over URLs, elements and request methods in an
@@ -299,7 +299,7 @@ Interrupted or unsuccessful tasks pause for inspection rather than replaying
 possibly completed side effects. Existing Ask approvals remain in force.
 
 Auto mode is not unconditional. Before a `run_command`, a fused verification
-command or a contract's command check runs, `lib/commandSafety.ts` inspects the
+command or a contract's command check runs, `lib/security/commandSafety.ts` inspects the
 command text. Process termination (`Stop-Process` and its `kill`/`spps`
 aliases, `taskkill`, `pkill`, `xargs kill`, `.Kill()`, WMI terminate), power
 actions, disk/partition changes, registry writes and deletions, history-rewriting

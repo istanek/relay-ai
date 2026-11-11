@@ -6,7 +6,7 @@ import { beginRun } from "../lib/runs.ts";
 import { conversationMemories, putAgentMemory } from "../lib/agentMemory.ts";
 import { deleteHeldChats, holdDeletion } from "../lib/heldDeletions.ts";
 import { UNDO_DELETE_MS } from "../lib/undoableDelete.ts";
-import { checkHttpRequest, SESSION_HEADER } from "../lib/httpPerimeter.ts";
+import { checkHttpRequest, SESSION_HEADER } from "../lib/security/httpPerimeter.ts";
 import { DELETE } from "../app/api/conversations/[id]/route.ts";
 import { DELETE as UNDO, POST as HOLD } from "../app/api/conversations/[id]/hold/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";

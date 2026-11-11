@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { rewriteChains } from "../lib/powershellChains.ts";
+import { rewriteChains } from "../lib/security/powershellChains.ts";
 import { runWorkspaceCommand } from "../lib/workspace.ts";
 import { tempWorkspace } from "./helpers.mjs";
 

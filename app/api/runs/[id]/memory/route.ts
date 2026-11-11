@@ -1,7 +1,7 @@
 import { getRun } from "@/lib/db";
 import { runMemoryActivity } from "@/lib/memoryRecall";
 import { pendingRunLearning } from "@/lib/runLearning";
-import { maskKnownSecrets } from "@/lib/secretValues";
+import { maskKnownSecrets } from "@/lib/security/secretValues";
 import { getBot } from "@/lib/bots";
 import { runFamilyIds } from "@/lib/runFamily";
 export const runtime = "nodejs";

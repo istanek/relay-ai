@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
-import { commandEnvironment } from "./commandEnvironment";
+import { commandEnvironment } from "./security/commandEnvironment";
 import { getSetting } from "./db";
 
 export type DevelopmentRuntime = "python" | "node";
@@ -41,7 +41,7 @@ export function prependPath(env: NodeJS.ProcessEnv, directories: string[]): Node
   env.PATH = [...directories, oldPath].filter(Boolean).join(delimiter);
   return env;
 }
-/** A model's command: the user's environment without the app's secrets (lib/commandEnvironment.ts), managed runtimes and the project's venv first. */
+/** A model's command: the user's environment without the app's secrets (lib/security/commandEnvironment.ts), managed runtimes and the project's venv first. */
 export function developmentEnvironment(root: string): NodeJS.ProcessEnv {
   const env = commandEnvironment(), paths: string[] = [];
   for (const runtime of ["node", "python"] as const) {

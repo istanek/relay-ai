@@ -7,7 +7,7 @@ import { botToolText } from "./botImage";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { runReviewSummary } from "./reviewPresentation";
 import { replaceFile } from "./platform/replaceFile";
-import { maskKnownSecrets } from "./secretValues";
+import { maskKnownSecrets } from "./security/secretValues";
 import { rankMemory } from "./memoryRanking";
 
 const defaults = {

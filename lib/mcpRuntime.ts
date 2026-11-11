@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentHome } from "./agentMemory";
-import { commandEnvironment } from "./commandEnvironment";
+import { commandEnvironment } from "./security/commandEnvironment";
 import { ensureDevelopmentRuntime, runDevelopmentHelper } from "./developmentRuntime";
 import type { McpServerConfig } from "./mcpServers";
 import { prependPath } from "./runtimePaths";
@@ -10,7 +10,7 @@ export function mcpRuntimeKind(command: string) {
   return /^(npx|npx\.cmd)$/i.test(command) ? "node" : /^(uvx|uvx\.exe)$/i.test(command) ? "python" : null;
 }
 /** Explicit server setup/Connect authorizes these bounded package launchers. A server gets the user's environment
- * without the app's secrets (lib/commandEnvironment.ts) and only its own configured env on top. */
+ * without the app's secrets (lib/security/commandEnvironment.ts) and only its own configured env on top. */
 export async function prepareMcpLaunch(server: McpServerConfig, signal: AbortSignal) {
   const kind = mcpRuntimeKind(server.command);
   if (!kind) return { command: server.command === "node" ? process.execPath : server.command, args: server.args,

@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { log } from "./platform/log";
+import { log } from "../platform/log";
 import { credentialFragments, openSealed, sealCredentials, sealedIds, sealedMark, sealedValues } from "./secretValues";
 
 /**
@@ -12,9 +12,9 @@ import { credentialFragments, openSealed, sealCredentials, sealedIds, sealedMark
  * so does config.secrets.mcp.json, which holds the keys cut out of MCP addresses and arguments (MCP_KEYS_FILE below).
  * config.env keeps a marker in place of each key (`NAME=saved-encrypted:NAME`) and the MCP servers' configuration with
  * markers in place of their token and env values and a `saved-secret-<id>` placeholder where a key stood in an address
- * or an argument (lib/secretValues.ts, 2026-10-21).
+ * or an argument (lib/security/secretValues.ts, 2026-10-21).
  * Decrypted keys live in this process's memory, in process.env where every reader has always found them; a model's
- * commands never get them (lib/commandEnvironment.ts).
+ * commands never get them (lib/security/commandEnvironment.ts).
  *
  * Why markers: every Settings save rewrites all connection and search keys from memory, here and in 1.0.6. A writer that
  * cannot open the store (1.0.6, a start without the OS store, a locked file) copies the marker back instead of writing
@@ -25,7 +25,7 @@ import { credentialFragments, openSealed, sealCredentials, sealedIds, sealedMark
  *
  * What it protects against: a copy of the profile or of a backup, and reading the file as text, such as a model's
  * command that prints config.env. What it does not: DPAPI is per user, not per app, so any process running as the same
- * user can ask the OS to decrypt the store. It is not a sandbox; lib/commandSafety.ts asks the owner when a model's
+ * user can ask the OS to decrypt the store. It is not a sandbox; lib/security/commandSafety.ts asks the owner when a model's
  * command reaches for the profile or DPAPI. The price, approved by the owner on 2026-10-01: keys do not survive copying
  * the profile to another computer, deleting the profile's `Local State` (safeStorage's key) makes them unreadable, and
  * 1.0.6 and older cannot read them.
@@ -673,7 +673,7 @@ export function secretWrites(values: Record<string, string>, cleared: Iterable<s
 /** A key this start could not open but config.env marks as saved: settings treat it as present, readers do not have it. */
 export const savedKeyUnopened = (name: string) => (host.__sparkChatSecrets?.unopened ?? []).includes(name);
 
-/** Names only, for lib/commandEnvironment.ts: a stored key's name stays out of a model's commands like a config.env name. */
+/** Names only, for lib/security/commandEnvironment.ts: a stored key's name stays out of a model's commands like a config.env name. */
 export const storedSecretNames = (): readonly string[] => [...new Set([...(host.__sparkChatSecrets?.names ?? []), ...(host.__sparkChatSecrets?.unopened ?? [])])];
 
 export function secretProtection(): SecretProtection {

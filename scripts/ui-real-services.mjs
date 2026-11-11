@@ -29,7 +29,7 @@ for (const [name, value] of Object.entries(source)) {
   if (name.startsWith("IMAGE_GENERATOR_") || cloudIds.some(id => name.startsWith(key(id, "")))) config[name] = value;
 }
 // Once the desktop app has started on the installed profile, its config.env holds `NAME=saved-encrypted:NAME` in place
-// of each key, which is no key (lib/secretStore.ts). This check does not open that store: such a key comes from this
+// of each key, which is no key (lib/security/secretStore.ts). This check does not open that store: such a key comes from this
 // script's environment, goes to the app's launch environment only, and the check stops here, naming the variables, when
 // one is missing, rather than send every cloud request without its key.
 const fromEnvironment = Object.keys(config).filter(name => /^saved-encrypted:[A-Z][A-Z0-9_]*$/.test(config[name].trim()));

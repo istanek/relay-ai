@@ -1,5 +1,5 @@
 import { bots, getBot, saveBot } from "@/lib/bots";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET() { return Response.json({ bots: bots() }, { headers: { "cache-control": "no-store" } }); }

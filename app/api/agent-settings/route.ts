@@ -7,17 +7,17 @@ import { clearModelContextCache } from "@/lib/modelContext";
 import { clearSearchKeyRejections } from "@/lib/search";
 import { log } from "@/lib/platform/log";
 import type { HarnessSettings } from "@/lib/types";
-import { typeSafeKeyConfigured, saveConfigValues, validateApiKey } from "@/lib/credentials";
+import { typeSafeKeyConfigured, saveConfigValues, validateApiKey } from "@/lib/security/credentials";
 import { connectionSettings, connectionConfigValues } from "@/lib/connections";
 import { db } from "@/lib/db";
 import { updatePendingTaskRequestLimits } from "@/lib/taskCoordinator";
-import { sameOriginJson } from "@/lib/http";
-import { protectionNote, savedKeyUnopened, secretProtection } from "@/lib/secretStore";
+import { sameOriginJson } from "@/lib/security/http";
+import { protectionNote, savedKeyUnopened, secretProtection } from "@/lib/security/secretStore";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 /**
  * How keys are kept, and the Diagnostics sentence when saved ones did not open at this start or the OS store failed to
- * save them, so keys went to config.env as plain text (lib/secretStore.ts).
+ * save them, so keys went to config.env as plain text (lib/security/secretStore.ts).
  */
 function keys() {
   const state = secretProtection();
@@ -45,7 +45,7 @@ export async function POST(request: Request) {
     const reducerEndpoint = String(body.reducerEndpoint ?? "");
     const reducerModel = String(body.reducerModel ?? "");
     if (Boolean(reducerEndpoint) !== Boolean(reducerModel)) throw new Error("Select both a summarizer endpoint and model, or disable it.");
-    // The keys the user removed: only their blanks remove a saved key this start could not open (lib/secretStore.ts).
+    // The keys the user removed: only their blanks remove a saved key this start could not open (lib/security/secretStore.ts).
     const cleared = new Set<string>();
     const values = body.connections === undefined ? {} : connectionConfigValues(body.connections, cleared);
     // The local server window only needs the tools and a short reply: the response limit shrinks with the window.

@@ -1,5 +1,5 @@
 import { browserViewStatus, endBrowserView, idParam } from "@/lib/browserView";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 

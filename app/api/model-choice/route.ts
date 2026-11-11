@@ -1,5 +1,5 @@
 import { saveModelChoice } from "@/lib/modelChoice";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 

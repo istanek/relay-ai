@@ -24,7 +24,7 @@ Electron main (electron/main.js)
 - **The runtime** (`lib/`) is plain TypeScript run by the server: no framework, no global state outside the database
   and a few process-wide registries.
 - **The profile** lives in Electron's user data folder (`%APPDATA%\spark-chat` on Windows): `spark-chat.db`,
-  `config.env` (connections), `config.secrets.json` (keys, encrypted by `lib/secretStore.ts`), `logs/`, and
+  `config.env` (connections), `config.secrets.json` (keys, encrypted by `lib/security/secretStore.ts`), `logs/`, and
   `agent/` with local models and runtimes.
 
 ## 2. Request lifecycle
@@ -32,7 +32,7 @@ Electron main (electron/main.js)
 ```mermaid
 sequenceDiagram
   participant UI as UI (app/)
-  participant P as proxy.ts + lib/httpPerimeter.ts
+  participant P as proxy.ts + lib/security/httpPerimeter.ts
   participant R as app/api/chat/route.ts
   participant E as lib/execution.ts executeRun
   participant L as lib/llm.ts round loop
@@ -63,7 +63,7 @@ sequenceDiagram
    the chat and its coding route. Then `submitChatCommand` (`lib/conversationClient.ts`) posts to `/api/chat`, reads
    the SSE stream with `sseData` (`lib/platform/sse.ts`) and feeds each event to `chatViewReducer` (`lib/chatView.ts`). A
    dropped stream does not stop the run: the client recovers it by the command id.
-2. `proxy.ts` runs `checkHttpRequest` (`lib/httpPerimeter.ts`) on every request, pages and APIs alike.
+2. `proxy.ts` runs `checkHttpRequest` (`lib/security/httpPerimeter.ts`) on every request, pages and APIs alike.
 3. `POST` in `app/api/chat/route.ts` validates the request (each command id runs once), applies the coding route
    bound earlier, calls `beginRun` (`lib/runs.ts`) and stores the user message in one transaction, and streams events
    (SSE) while `executeRun` works.
@@ -115,7 +115,7 @@ edited or regenerated. Continue resumes an unfinished task from its recorded evi
   approval, because that text may carry instructions the model could follow.
 - **Approvals.** `approveCodingAction` (`lib/toolApprovals.ts`) asks in Ask mode for the tools in its hand-kept list
   (file writes, commands, MCP calls, installs, bot changes); Auto mode runs them but still asks for anything beyond
-  the task (`lib/commandSafety.ts`, `lib/toolApprovalPolicy.ts`). A new tool missing from that list runs without
+  the task (`lib/security/commandSafety.ts`, `lib/toolApprovalPolicy.ts`). A new tool missing from that list runs without
   asking (see section 13).
 
 Known debt: the same tool names are listed by hand in many modules (see section 13).
@@ -221,14 +221,14 @@ Default deny; these modules may be moved, but changing what they allow needs the
 
 | Module | Guards |
 |---|---|
-| `lib/httpPerimeter.ts` (via `proxy.ts`) | Only the app's own loopback origin and session reach pages and APIs |
-| `lib/commandSafety.ts`, `lib/powershellChains.ts` | Which commands run without asking, and which always ask |
+| `lib/security/httpPerimeter.ts` (via `proxy.ts`) | Only the app's own loopback origin and session reach pages and APIs |
+| `lib/security/commandSafety.ts`, `lib/security/powershellChains.ts` | Which commands run without asking, and which always ask |
 | `lib/toolApprovals.ts`, `lib/toolApprovalPolicy.ts` | Approval requests and their scope |
-| `lib/secretStore.ts`, `lib/credentials.ts` | Keys encrypted at rest, never shown to models or logs |
+| `lib/security/secretStore.ts`, `lib/security/credentials.ts` | Keys encrypted at rest, never shown to models or logs |
 | `lib/untrustedContent.ts` | After outside content, actions that run code or reach the network ask first |
 | `lib/browserPolicy.ts`, `electron/browser-policy.js` | Requests a page may send to external sites; no secrets typed there |
 | `lib/workerPolicy.ts`, `lib/codingCapabilities.ts` | What each delegated role may do |
-| `lib/computerAccessPolicy.ts` | The Fixer bot's diagnostic access to this computer |
+| `lib/security/computerAccessPolicy.ts` | The Fixer bot's diagnostic access to this computer |
 | `lib/googleWorkspacePolicy.ts` | Google account data per conversation |
 
 ## 10. Code map
@@ -249,7 +249,7 @@ The modules to open first in each area; the rest of an area shares their name pr
 | Memory and learning | `lib/agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |
 | Models | `lib/provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
 | Data | `lib/db.ts`, `taskSchema.ts`, `dbBackup.ts`, `deletionOutbox.ts`, `undoableDelete.ts`, `harnessSettings.ts`, `uiPreferences.ts`, `receipts.ts`, `runExport.ts` |
-| Security | `proxy.ts`, `lib/httpPerimeter.ts`, `commandSafety.ts`, `powershellChains.ts`, `secretStore.ts`, `credentials.ts`, `browserPolicy.ts`, `computerAccessPolicy.ts`, `googleWorkspacePolicy.ts` |
+| Security | `proxy.ts`, `lib/security/httpPerimeter.ts`, `commandSafety.ts`, `powershellChains.ts`, `secretStore.ts`, `credentials.ts`, `browserPolicy.ts`, `computerAccessPolicy.ts`, `googleWorkspacePolicy.ts` |
 | Integrations | `lib/googleWorkspace*.ts`, `mcp*.ts`, `obsidian.ts`, `chromeTab.ts`, `sharedScreen.ts`, `speech*.ts`, `transcribe.ts` |
 | Platform helpers | `lib/platform/log.ts`, `limits.ts`, `http.ts`, `processOwner.ts`, `windowsJob.ts`, `replaceFile.ts`, `workspace.ts` |
 | Tests and scripts | `tests/*.test.mjs` with `tests/helpers.mjs` (fake provider, temp workspaces); `scripts/test.mjs` (runner), `agent-benchmark.mjs`, `ui-checks.mjs`, `release.mjs`, `architecture-metrics.mjs` |
@@ -267,7 +267,7 @@ The modules to open first in each area; the rest of an area shares their name pr
      (`lib/toolApprovals.ts`), or Ask mode runs it without asking;
    - **coding coordinator**: a tool that writes must be added to `implementationTools` (`lib/codingCapabilities.ts`),
      or the coordinator may use it;
-   - **roles**: the allow-lists in `lib/workerPolicy.ts` (closed by default) and `lib/computerAccessPolicy.ts`;
+   - **roles**: the allow-lists in `lib/workerPolicy.ts` (closed by default) and `lib/security/computerAccessPolicy.ts`;
    - **turn rewind**: a read-only tool goes in `READ_ONLY_TOOLS` (`lib/turnRewind.ts`);
    - **untrusted content**: a tool that returns text from outside goes in `UNTRUSTED_RESULT_TOOLS`, one that runs
      things in `RUNNERS` (`lib/untrustedContent.ts`).

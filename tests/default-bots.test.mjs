@@ -9,7 +9,7 @@ const original = { ...process.env };
 afterEach(() => { closeDb(); for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key]; Object.assign(process.env, original); });
 import file from "../lib/defaultBots.ts";
 import { FIXER_BOT } from "../lib/fixerBot.ts";
-import { computerToolAllowed } from "../lib/computerAccessPolicy.ts";
+import { computerToolAllowed } from "../lib/security/computerAccessPolicy.ts";
 
 test("the bundled team is a valid, credential-free default: unique ids, the coordinator, resolvable teammates, empty connections and valid avatars", () => {
   assert.ok(Array.isArray(file) && file.length >= 1 && file.length <= 20);

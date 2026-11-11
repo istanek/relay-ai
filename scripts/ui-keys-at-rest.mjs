@@ -7,7 +7,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 
 /**
- * Keys at rest in the real app (lib/secretStore.ts), with the real safeStorage (DPAPI on Windows) on a temporary
+ * Keys at rest in the real app (lib/security/secretStore.ts), with the real safeStorage (DPAPI on Windows) on a temporary
  * profile. The profile starts with a Jev key in plain text in config.env, as 1.0.6 left it: the first start moves it
  * into config.secrets.json and leaves every other byte. A connection key entered in Settings goes into the store, not
  * config.env; the store holds ciphertext that only the main process's bridge decrypts; the mock provider receives the

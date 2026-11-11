@@ -10,7 +10,7 @@ import { portableStatus, portableEndpoint, portableBot, savePortableSettings, up
 import { GET, POST } from "../app/api/portable/route.ts";
 import { closeDb, createConversation, finishRun } from "../lib/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
-import { maskKnownSecrets } from "../lib/secretValues.ts";
+import { maskKnownSecrets } from "../lib/security/secretValues.ts";
 
 const original = { ...process.env }, cleanups = [];
 const origin = "http://127.0.0.1:3219";

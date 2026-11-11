@@ -4,7 +4,7 @@ import { isIP } from "node:net";
 import { auth, extractWWWAuthenticateParams, type OAuthClientProvider, type OAuthDiscoveryState } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { getSetting, setSetting } from "./db";
-import type { SecureStorage } from "./secretStore";
+import type { SecureStorage } from "./security/secretStore";
 
 /**
  * OAuth 2.1 sign-in for remote MCP servers (the MCP authorization spec): the server's protected-resource metadata
@@ -14,7 +14,7 @@ import type { SecureStorage } from "./secretStore";
  * this module supplies what it keeps and refuses what it must not do.
  *
  * The client registration, tokens and discovered endpoints of a server are one record, encrypted with the operating
- * system's key store through the same bridge as the app's saved keys (lib/secretStore.ts) and bound to the exact MCP
+ * system's key store through the same bridge as the app's saved keys (lib/security/secretStore.ts) and bound to the exact MCP
  * URL it was made for. Without that store (next dev, a start without it) there is no sign-in: a refresh token is not
  * left as plain text. Tokens never leave this process; Settings sees "signed in" and nothing else.
  *

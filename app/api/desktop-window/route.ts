@@ -1,4 +1,4 @@
-import { sameOriginJson } from '@/lib/http';
+import { sameOriginJson } from '@/lib/security/http';
 type WindowState = { available: boolean; name: string; maximized: boolean; minimizeHides: boolean };
 const bridge = () => (globalThis as typeof globalThis & { __relayWindowControls?: {
   state: () => WindowState; action: (action: string) => WindowState;

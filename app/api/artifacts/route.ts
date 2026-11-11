@@ -1,7 +1,7 @@
 import { getRun } from "@/lib/db";
 import { workspaceRoot } from "@/lib/workspace";
 import { openableArtifactPath, readImageArtifact, readPdfArtifact } from "@/lib/artifacts";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 export const runtime = "nodejs";

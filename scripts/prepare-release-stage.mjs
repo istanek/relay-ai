@@ -77,7 +77,7 @@ export function prepareStage({ root, name, allowDirty = false, log = console.log
   const secrets = secretNeedles(root).map(value => Buffer.from(value));
   const files = [];
   for (const path of paths) {
-    if (path !== "lib/credentials.ts" && PRIVATE.test(path)) throw new Error(`Private source path refused: ${path}`);
+    if (path !== "lib/security/credentials.ts" && PRIVATE.test(path)) throw new Error(`Private source path refused: ${path}`);
     const source = join(root, path), target = resolve(dest, path);
     if (!target.startsWith(dest + sep)) throw new Error(`Source path escaped the stage: ${path}`);
     if (!existsSync(source)) continue; // deleted, not yet committed

@@ -1,6 +1,6 @@
 import { agentDocument, agentHome, exportAgentMemories, forgetAgentMemory, listAgentJournal, listAgentMemories, memoryBotId, putAgentMemory, saveAgentDocument, searchSessions, type AgentDocument } from "@/lib/agentMemory";
 import { learningEnabled, setLearningEnabled } from "@/lib/learning";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { workspaceRoot } from "@/lib/workspace";
 import { isAbsolute, resolve } from "node:path";
 import { listLearnedProcedures, reviseLearnedProcedure } from "@/lib/learnedProcedures";

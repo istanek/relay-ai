@@ -1,13 +1,13 @@
 import { connectionConfigValues, connectionSettings } from "@/lib/connections";
-import { saveConfigValues } from "@/lib/credentials";
+import { saveConfigValues } from "@/lib/security/credentials";
 import { db } from "@/lib/db";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { ensureLocalModelConnection, legacyRequested, llamaBaseUrl, localServerConnection } from "@/lib/localModelConnection";
 import { localWindowFacts } from "@/lib/localWindowFacts";
 import { minimumLocalWindow } from "@/lib/localWindowMinimum";
 import { log } from "@/lib/platform/log";
 import { readConfig } from "@/lib/provider";
-import { isSecretName } from "@/lib/secretStore";
+import { isSecretName } from "@/lib/security/secretStore";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -51,7 +51,7 @@ export async function POST(request: Request) {
   try {
     const current = connectionSettings();
     const values = connectionConfigValues({ ...current, endpoints: current.endpoints.map(endpoint => endpoint.id === id ? { ...endpoint, contextTokens: value as number | null } : endpoint) });
-    // The window changes no key, so its save leaves every key as it is saved (lib/secretStore.ts): no blank, which could
+    // The window changes no key, so its save leaves every key as it is saved (lib/security/secretStore.ts): no blank, which could
     // remove a key this start could not open, and no unchanged key, which would re-encrypt the store for nothing and
     // refuse the window while another program holds that store. Only a key that moves under a new name, when the
     // single-endpoint form becomes a connection list, is written, as Save settings does.

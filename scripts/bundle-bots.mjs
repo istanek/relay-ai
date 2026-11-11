@@ -24,7 +24,7 @@ if (!process.execArgv.some(flag => flag.includes("strip-types"))) {
 }
 const { toolsInGroups, ALL_TOOL_NAMES } = await import("../lib/toolMetadata.ts");
 const { FIXER_BOT } = await import("../lib/fixerBot.ts");
-const { parseComputerAccess } = await import("../lib/computerAccessPolicy.ts");
+const { parseComputerAccess } = await import("../lib/security/computerAccessPolicy.ts");
 /**
  * Tool groups per bundled bot. Specialists see a subset: shorter requests, and a
  * research bot that cannot start editing files. The coordinator and the coder

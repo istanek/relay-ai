@@ -1,6 +1,6 @@
-import { getBot } from "./bots";
-import type { BotProfile, ComputerAccess } from "./botTypes";
-import { getConversation } from "./db";
+import { getBot } from "../bots";
+import type { BotProfile, ComputerAccess } from "../botTypes";
+import { getConversation } from "../db";
 import { computerToolAllowed } from "./computerAccessPolicy";
 
 /** Check the active actor and the live settings, including calls without a supplied snapshot.

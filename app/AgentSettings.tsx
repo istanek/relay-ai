@@ -93,11 +93,11 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
   const [typeSafeKey, setTypeSafeKey] = useState("");
   const [removeTypeSafeKey, setRemoveTypeSafeKey] = useState(false);
   const [keyConfigured, setKeyConfigured] = useState(false);
-  // "os": saved keys are encrypted with the operating system's key store (lib/secretStore.ts).
+  // "os": saved keys are encrypted with the operating system's key store (lib/security/secretStore.ts).
   const [keyProtection, setKeyProtection] = useState<"os" | "plaintext">("plaintext");
   // Saved keys this start could not open (kept, and a save keeps them) or an OS store that failed to save: Diagnostics' sentence.
   const [keyNotice, setKeyNotice] = useState("");
-  // A save after which the OS key store failed (lib/secretStore.ts): saved, but its keys stay plain text for now.
+  // A save after which the OS key store failed (lib/security/secretStore.ts): saved, but its keys stay plain text for now.
   const [savedNotice, setSavedNotice] = useState("");
   const [testResults, setTestResults] = useState<Record<string, string>>({});
   const [testing, setTesting] = useState("");

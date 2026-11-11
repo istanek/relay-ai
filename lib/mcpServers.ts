@@ -3,13 +3,13 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
-import { saveConfigValues } from "./credentials";
+import { saveConfigValues } from "./security/credentials";
 import { combinedSignal } from "./platform/limits";
 import { prepareMcpLaunch } from "./mcpRuntime";
 import { cancelMcpAuthorization, mcpOAuthAuthorization, mcpOAuthFetch, mcpOAuthProvider, mcpOAuthRefreshable, mcpOAuthSecrets, mcpOAuthSignedIn, refuseMcpSignIn, signOutMcp, startMcpAuthorization } from "./mcpOAuth";
 import { hasRunningRun } from "./db";
-import { isSecretMarker } from "./secretStore";
-import { credentialFragments, openSealed, sealCredentials, sealedIds } from "./secretValues";
+import { isSecretMarker } from "./security/secretStore";
+import { credentialFragments, openSealed, sealCredentials, sealedIds } from "./security/secretValues";
 import { builtInMcpServers, EVERY_BUILT_IN_HIDDEN, hiddenBuiltInMcpServers, isBuiltInMcpServer } from "./mcpBuiltIn";
 import { savePictures, type McpPicture } from "./mcpImages";
 import { assertOperationMayCommit, operationEffects, operationId, operationLocalWriteStarted, operationRunId, withOperationEffects, type OperationEffects } from "./operationEffects";
@@ -39,7 +39,7 @@ export function mcpServers(): McpServerConfig[] {
 }
 /**
  * A server as it can be used now: a token or env value still marked as saved in the encrypted store (a start that could
- * not open it, lib/secretStore.ts) is no credential, so it is neither sent nor counted. The raw configuration keeps the
+ * not open it, lib/security/secretStore.ts) is no credential, so it is neither sent nor counted. The raw configuration keeps the
  * marker, so a save carries it back. A placeholder for a key in the address or arguments that did not open stays where
  * it is and counts as missing (mcpRequirements).
  */
@@ -48,7 +48,7 @@ function usable(server: McpServerConfig): McpServerConfig {
 }
 /** Never let a configured secret reach a message, wherever the text came from - an exception or the server's own output. */
 function redact(text: string) {
-  // A key typed into the address or the arguments too (lib/secretValues.ts): a server echoes its command line on a failed start.
+  // A key typed into the address or the arguments too (lib/security/secretValues.ts): a server echoes its command line on a failed start.
   const servers = mcpServers();
   // Both as found and as written there (percent-encoded in an address, say), longest first.
   const values = servers.flatMap(server => [server.token, ...Object.values(server.env), ...credentialFragments(server.url, server.args), ...Object.values(shown(server).values)]);
@@ -57,7 +57,7 @@ function redact(text: string) {
   return text;
 }
 /**
- * Settings is shown a key written into the address or arguments as a placeholder (lib/secretValues.ts), never the key,
+ * Settings is shown a key written into the address or arguments as a placeholder (lib/security/secretValues.ts), never the key,
  * and a placeholder it sends back stands for the key it replaced (saveMcpServer). The ids come from the value under a
  * key this process picked, so they need no storage, and a form left open while the key changed no longer matches: it
  * is refused rather than putting one key where another was.

@@ -1,4 +1,4 @@
-import { configTransaction } from "./configTransaction";
+import { configTransaction } from "../configTransaction";
 import { readFileSync } from "node:fs";
 import { configPath, replaceFile, secretWrites } from "./secretStore";
 
@@ -18,7 +18,7 @@ export function saveTypeSafeKey(value: string) {
 
 /**
  * Update all supplied settings in one rename; blank entries override fallback files. `cleared` names the keys the user
- * removed (a key, its connection): only those blanks remove a saved key this start could not open (lib/secretStore.ts).
+ * removed (a key, its connection): only those blanks remove a saved key this start could not open (lib/security/secretStore.ts).
  */
 export function saveConfigValues(values: Record<string, string>, cleared: Iterable<string> = [], commitSettings?: () => void, validateRevision?: () => void) {
   return configTransaction(Object.keys(values), () => { validateRevision?.(); if (Object.keys(values).length) applyConfigValues(values, cleared); commitSettings?.(); });
@@ -28,7 +28,7 @@ function applyConfigValues(values: Record<string, string>, cleared: Iterable<str
     if (!/^[A-Z][A-Z0-9_]*$/.test(name) || /[\r\n\0#$'"`\\]/.test(value)) throw new Error("Configuration contains unsupported characters.");
   }
   const path = configPath();
-  // Keys go into the OS-encrypted store first when the desktop app has one (lib/secretStore.ts); config.env then keeps a
+  // Keys go into the OS-encrypted store first when the desktop app has one (lib/security/secretStore.ts); config.env then keeps a
   // marker for them, or the blank a removal writes. Without the store they stay here as plain text, as before. A blank
   // for a key this start could not open keeps its marker line (null): that writer did not know the key.
   const { file, env } = secretWrites(values, cleared);

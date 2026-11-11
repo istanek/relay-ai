@@ -1,5 +1,5 @@
 import { getRun } from "@/lib/db";
-import { maskKnownSecrets } from "@/lib/secretValues";
+import { maskKnownSecrets } from "@/lib/security/secretValues";
 import { recoverWorkspaceWriters } from "@/lib/toolOperations";
 import { buildRunExport } from "@/lib/runExport";
 export const runtime = "nodejs";

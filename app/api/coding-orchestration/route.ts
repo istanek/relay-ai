@@ -1,5 +1,5 @@
 import { codingOrchestrationConfig, saveCodingOrchestrationConfig } from "@/lib/codingOrchestrationState";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export function GET() { return Response.json(codingOrchestrationConfig(), { headers: { "cache-control": "no-store" } }); }

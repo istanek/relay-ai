@@ -3,8 +3,8 @@ import { REVIEW_THRESHOLDS, decideAnswer, noulDecision, openQuestions, reviewCri
 import { EVIDENCE_GAPS, blockingGaps, evidenceCoverage, reviewGaps } from "./reviewCoverage";
 import { log, scrub } from "./platform/log";
 import { mcpServers } from "./mcpServers";
-import { knownSecretValues } from "./secretValues";
-import { isSecretMarker } from "./secretStore";
+import { knownSecretValues } from "./security/secretValues";
+import { isSecretMarker } from "./security/secretStore";
 import { getAgentState, getJudgment, listMessages, listAttachments, imageAttachmentCounts, saveJudgment } from "./db";
 import { harnessSettings, jevEnabled, type JevPart } from "./harnessSettings";
 import { combinedSignal, excerpt, wait, boundedNumber } from "./platform/limits";
@@ -473,7 +473,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   // A follow-up that recounts earlier work has few results of its own: earlier runs' tool calls and results (lib/reviewEvidence.ts).
   const earlierRows = messages.slice(0, Math.max(0, firstRow)).filter(row => row.run_id);
   const task = getAgentState(conversationId);
-  // Every key the app knows by value (lib/secretValues.ts: the decrypted store and the MCP tokens), plus, for this stricter
+  // Every key the app knows by value (lib/security/secretValues.ts: the decrypted store and the MCP tokens), plus, for this stricter
   // pass, every MCP token and env value from 4 characters, whatever its name. Longest first, so a key inside another goes whole.
   const secrets = [...new Set([...knownSecretValues(), ...mcpServers().flatMap(server => [server.token, ...Object.values(server.env || {})])
     .filter(value => value && value.length >= 4 && !isSecretMarker(value))])].sort((a, b) => b.length - a.length);

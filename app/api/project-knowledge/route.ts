@@ -1,4 +1,4 @@
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { workspaceRoot } from "@/lib/workspace";
 import { deleteProjectKnowledge, listProjectKnowledge, ProjectKnowledgeError, projectKnowledgeWorkspace, saveProjectKnowledge, shareProjectKnowledge } from "@/lib/projectKnowledge";
 

@@ -12,8 +12,8 @@ import type { ReviewWeek, RunSpeed, RunStats } from "./types";
 import { describeLocalWindow, type LocalWindowFacts, type WindowLimit } from "./localWindow";
 import { reviewSummary } from "./reviewPresentation";
 import { reviewWeek } from "./reviewWeek";
-import { configPath, protectionNote, secretProtection } from "./secretStore";
-import { knownSecretValues } from "./secretValues";
+import { configPath, protectionNote, secretProtection } from "./security/secretStore";
+import { knownSecretValues } from "./security/secretValues";
 import { catalogBreakdown } from "./localWindowMinimum";
 import { jevUsageWeek } from "./jevUsage";
 import { runtimeHealthSnapshot, type RuntimeHealth } from "./platform/runtimeHealth";
@@ -28,7 +28,7 @@ import { runtimeHealthSnapshot, type RuntimeHealth } from "./platform/runtimeHea
 export type DiagnosticsReport = {
   app: { version: string; buildDir: string; development: boolean; node: string; platform: string; arch: string; pid: number; uptimeSeconds: number };
   profile: { database: string; databaseBytes: number; pages: number; journalMode: string; configFile: string; configPresent: boolean; logDirectory: string | null; logFile: string | null; workspace: string };
-  /** How saved keys are kept (lib/secretStore.ts): names and counts only, said once in note. */
+  /** How saved keys are kept (lib/security/secretStore.ts): names and counts only, said once in note. */
   keys: { protection: "os" | "plaintext"; reason: string | null; store: string | null; saved: number; movedAtStart: number; recovered: number; notOpened: string[]; unreadable: boolean; inertLines: string[]; note: string };
   /** notVerified: completed runs whose answer Jev could not verify (an uncertain review that did not route to needs_review). */
   counts: { conversations: number; messages: number; runs: Record<string, number>; notVerified: number; bots: number; tasks: { enabled: number; paused: number }; judgments: number; memories: number };

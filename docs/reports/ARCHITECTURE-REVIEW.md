@@ -108,13 +108,13 @@ existující mechanismy by přidalo další vrstvu rozporů.
   konfiguraci. Obnovení aplikace není automatickým souhlasem k opakování akce.
 - Produkční HTTP vstup už má session autentizaci, loopback/Host/Origin
   kontroly a přehled povolených routes. Starší tvrzení „localhost bez auth“
-  by dnes bylo nepravdivé: [httpPerimeter.ts](../../lib/httpPerimeter.ts), [proxy.ts](../../proxy.ts).
+  by dnes bylo nepravdivé: [httpPerimeter.ts](../../lib/security/httpPerimeter.ts), [proxy.ts](../../proxy.ts).
 - Google má per-bot i parent omezení, provenance odvozených dat a aktuální
   kontrolu přístupu. Obecná paměť neukládá obsah chráněné Google historie:
   [googleWorkspacePolicy.ts](../../lib/googleWorkspacePolicy.ts), [agentMemory.ts](../../lib/agentMemory.ts).
 - Desktop používá OS úložiště klíčů a renderer nedostává dešifrovací bridge.
   Diagnostika rozlišuje nedostupné šifrování; shell nadále pracuje s
-  oprávněními uživatele, nikoli v univerzálním sandboxu: [secretStore.ts](../../lib/secretStore.ts).
+  oprávněními uživatele, nikoli v univerzálním sandboxu: [secretStore.ts](../../lib/security/secretStore.ts).
 - Konfliktní zápisy používají kontrolu aktuálního obsahu; HTML má cestu pro
   vytvoření verze vedle originálu. Neřešit tyto konflikty slepým přepsáním.
 - Nová image cancellation správně odděluje ukončenou lokální práci od

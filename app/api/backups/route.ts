@@ -1,6 +1,6 @@
 import { BACKUP_REMOVAL_BUSY, backupDatabase, backupRemovalPending, backupRemovalStatus, lastBackupAt, listBackups, restoreDatabase } from "@/lib/dbBackup";
 import { hasRunningRun } from "@/lib/db";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

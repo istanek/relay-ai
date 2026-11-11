@@ -8,7 +8,7 @@ type Server = { id: string; name: string; enabled: boolean; transport: "stdio" |
 const SIGN_IN_STATE: Record<string, string> = { pending: "Waiting for you to finish signing in in your browser…", exchanging: "Finishing sign-in…", connected: "Signed in.", cancelled: "Sign-in was cancelled.", expired: "Sign-in expired. Choose Sign in to try again." };
 type Skill = { id: string; name: string; description: string; path: string; enabled: boolean; error: string; compatibility: SkillCompatibility | null; canDeleteFiles?: boolean };
 type Data = { servers: Server[]; skills: Skill[]; skillsHome: string; canBrowse: boolean };
-// lib/secretValues.ts: where a saved key stands in a server's URL or arguments; the key itself never reaches this page.
+// lib/security/secretValues.ts: where a saved key stands in a server's URL or arguments; the key itself never reaches this page.
 const SAVED_KEY = /saved-secret-[0-9a-f]{8}/, SAVED_KEY_NOTE = "saved-secret-… stands for a key saved for this server. Leave it where it is to keep the key, or type the key over it to replace it.";
 const emptyServer = (): Server => ({ id: `mcp_${Date.now().toString(36)}`, name: "", enabled: true, transport: "http", url: "", command: "", args: [], cwd: "" });
 

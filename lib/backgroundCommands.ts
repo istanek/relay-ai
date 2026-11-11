@@ -7,7 +7,7 @@ import { registerRunResource } from "./runResources";
 
 /**
  * run_command with `background`: a dev server or a watcher keeps running while the agent tests against it.
- * Same path as a foreground command (approvals and lib/commandSafety.ts before it, the && rewrite, the Windows job
+ * Same path as a foreground command (approvals and lib/security/commandSafety.ts before it, the && rewrite, the Windows job
  * or the process group), but the call returns with the pid and the first output, and the process belongs to its
  * run: lib/execution.ts stops it when the run ends. It does not outlive the app either: the app's shutdown stops it,
  * an exit hook kills it, and on Windows even a killed app ends the job (lib/platform/windowsJob.ts); lib/db.ts then settles

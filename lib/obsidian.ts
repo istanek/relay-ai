@@ -8,7 +8,7 @@ import { agentJournalMetadata, listAgentMemories, memoryBotId, memorySafeText } 
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { resolveInside, workspaceRoot } from "./workspace";
 import { receiptReviewSummary } from "./reviewPresentation";
-import { maskKnownSecrets } from "./secretValues";
+import { maskKnownSecrets } from "./security/secretValues";
 import type { RunReceipt } from "./types";
 import { listLearnedProcedures } from "./learnedProcedures";
 import { listProjectKnowledge } from "./projectKnowledge";
@@ -42,7 +42,7 @@ export function backupAgentRun(runId: string) {
         `### ${item.title}\n\n${item.content}\n\nRevision: ${item.revision}\nSource bot: ${item.sourceBotId || "user settings"}\nSource conversation: ${item.sourceConversationId || "user settings or deleted source"}\n`).join("\n")}` : "";
       const procedureBackup = procedures.length ? `\n## Learned procedures at task completion\n\n${procedures.map(item =>
         `### ${item.title}\n\nRevision: ${item.revision} · ${item.status} · ${item.platform}/${item.arch}\nSource run: ${item.sourceRunId || "removed"}\n\nWhen: ${item.when}\n\n${item.steps.map((step, i) => `${i + 1}. ${step}`).join("\n")}\n\nChecks: ${item.checks.join("; ")}\nEvidence: ${item.evidence.map(value => `${value.sourceId}: ${value.quote}`).join("; ")}\n`).join("\n")}` : "";
-      // memorySafeText masks key-named variables; maskKnownSecrets adds the MCP tokens and env values (lib/secretValues.ts).
+      // memorySafeText masks key-named variables; maskKnownSecrets adds the MCP tokens and env values (lib/security/secretValues.ts).
       const content = restricted ? agentJournalMetadata(runId, botId) : maskKnownSecrets(memorySafeText(`---\nsource: Relay AI\ntype: agent-history\nbot_id: ${JSON.stringify(botId)}\nrun_id: ${JSON.stringify(runId)}\nstatus: ${JSON.stringify(run.status)}\n---\n\n${journal.content}\n## Bot memory at task completion\n\n${notes.map(note => `### ${note.key}\n\n${note.value}\n\nScope: ${note.scope}\nSource conversation: ${note.source_conversation_id || "user settings"}\n`).join("\n") || "No saved notes."}\n`));
       const snapshot = content + maskKnownSecrets(memorySafeText(procedureBackup + projectBackup));
       const digest = createHash("sha256").update(snapshot).digest("hex").slice(0, 16);
@@ -116,7 +116,7 @@ export function exportObsidian(input: { kind: "chat" | "report" | "file"; conver
       return [`## ${message.role === "user" ? "You" : "Spark"} · ${new Date(message.created).toISOString()}\n\n${message.content}${attachments.length ? `\n\nAttachments (names only): ${attachments.map(item => safeText(item.name)).join(", ")}` : ""}`];
     }).join("\n\n---\n\n");
     // A known key that reached the visible transcript (a user pasted it, a model echoed it) is removed by value, as in
-    // receipts and Diagnostics (lib/secretValues.ts): an exported note leaves the app.
+    // receipts and Diagnostics (lib/security/secretValues.ts): an exported note leaves the app.
     files.push({ path: chatPath, content: maskKnownSecrets(header("chat", conversation.title) + "Visible conversation text. Internal reasoning and raw tool payloads are excluded.\n\n" + transcript) });
   }
   let mainPath = chatPath;

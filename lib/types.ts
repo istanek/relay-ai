@@ -152,7 +152,7 @@ export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxR
    * request checks before work starts, suggestions and content checks during it, and the final answer review.
    */
   jevStartChecks: boolean; jevAssistance: boolean; jevAnswerReview: boolean };
-/** Why Auto mode paused for a command anyway; see lib/commandSafety.ts. */
+/** Why Auto mode paused for a command anyway; see lib/security/commandSafety.ts. */
 export type CommandRisk = { kind: "process-termination" | "deletion-outside-workspace" | "system-power" | "disk-or-registry" | "history-destroying-git" | "key-store-access" | "obfuscated-command" | "host-persistence" | "untrusted-content"; match: string; reason: string };
 /** What the user confirms before a bot's schedule_task creates the task: the owner, the timing and the complete prompt. */
 export type ScheduledTaskPreview = { bot: BotIdentity; requestedBy: BotIdentity; name: string; prompt: string; timing: string; firstRun: number; model: string; endpoint: string };

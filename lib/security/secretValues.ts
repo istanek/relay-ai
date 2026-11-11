@@ -2,7 +2,7 @@
  * The values of the keys this process holds, so they can be removed wherever text leaves it: the log, Diagnostics,
  * receipts and exports. A value counts when its name looks like a key (the rule the app has always masked by) and it
  * has at least 8 characters, plus each MCP server's whole configuration, its token and the env values it requires or
- * whose names look secret. Decrypted keys live in process.env (lib/secretStore.ts), so this sees them too. Exact
+ * whose names look secret. Decrypted keys live in process.env (lib/security/secretStore.ts), so this sees them too. Exact
  * values only: a key a model reformatted is not found. No imports, so lib/platform/log.ts can use it without a cycle.
  */
 const SECRET_NAME = /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL/i;
@@ -23,7 +23,7 @@ const keyLike = (value: string) => value.length >= 20 && /^[A-Za-z0-9_-]+$/.test
 /**
  * `saved-secret-<id>` stands where a key was cut out of an MCP server's address or arguments (2026-10-21). In the
  * desktop app config.env keeps the address and arguments with these in place and the encrypted store keeps each key
- * under its id (lib/secretStore.ts); Settings is shown the same kind of placeholder, and one it sends back stands for
+ * under its id (lib/security/secretStore.ts); Settings is shown the same kind of placeholder, and one it sends back stands for
  * the key it replaced (lib/mcpServers.ts). An id is only ever given to one value, so a placeholder that was moved,
  * copied or left over from an older configuration puts back exactly the text it replaced, or nothing.
  */
@@ -125,7 +125,7 @@ export function sealedValues(sealed: string, real: string): Record<string, strin
   const match = new RegExp(`^${pattern}$`).exec(real);
   return match ? Object.fromEntries(ids.map(id => [id, match.groups![`s${id}`]])) : null;
 }
-// lib/secretStore.ts's marker for a key saved encrypted: no key, and masking it would hide where a key is kept.
+// lib/security/secretStore.ts's marker for a key saved encrypted: no key, and masking it would hide where a key is kept.
 const isMarker = (value: string) => value.startsWith("saved-encrypted:");
 let mcp: { raw: string; values: string[] } | null = null;
 

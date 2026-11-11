@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { destructiveCommand, hostPersistenceRisk } from "../lib/commandSafety.ts";
+import { destructiveCommand, hostPersistenceRisk } from "../lib/security/commandSafety.ts";
 
 test("ordinary build, test and in-workspace cleanup commands need no approval in Auto mode", () => {
   for (const command of [

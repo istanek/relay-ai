@@ -1,6 +1,6 @@
 import { FileChangeConflict, getFileChange, listFileChanges, undoFileChange } from "@/lib/fileChanges";
 import { getRun } from "@/lib/db";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { apiPolicy, checkHttpRequest, httpSession, localOrigin, SESSION_HEADER } from "../lib/httpPerimeter.ts";
+import { apiPolicy, checkHttpRequest, httpSession, localOrigin, SESSION_HEADER } from "../lib/security/httpPerimeter.ts";
 
 const session = { origin: "http://127.0.0.1:3219", token: "a".repeat(64) };
 function request(path = "/api/conversations", method = "GET", headers = {}) {

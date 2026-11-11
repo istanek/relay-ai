@@ -12,7 +12,7 @@ import { acquireWorkspaceWriter, settleOperation } from "../lib/toolOperations.t
 import { backupDatabase, backupDatabaseIfDue, backupFolder, backupRemovalStatus, listBackups, restoreDatabase, resumeBackupRemoval, settleBackupRemoval } from "../lib/dbBackup.ts";
 import { startScheduler, stopScheduler } from "../lib/scheduledTasks.ts";
 import { deleteHeldChats } from "../lib/heldDeletions.ts";
-import { checkHttpRequest, SESSION_HEADER } from "../lib/httpPerimeter.ts";
+import { checkHttpRequest, SESSION_HEADER } from "../lib/security/httpPerimeter.ts";
 import { DELETE } from "../app/api/conversations/[id]/route.ts";
 import { POST as HOLD } from "../app/api/conversations/[id]/hold/route.ts";
 import { GET as BACKUPS, POST as BACKUPS_ACTION } from "../app/api/backups/route.ts";

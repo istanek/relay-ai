@@ -6,7 +6,7 @@ import { tempWorkspace } from "./helpers.mjs";
 import { closeDb } from "../lib/db.ts";
 import { disconnectMcp, listMcpTools, mcpServers, publicMcpServers, saveMcpServer } from "../lib/mcpServers.ts";
 import { mcpSetupPlan } from "../lib/mcpSetup.ts";
-import { credentialFragments, knownSecretValues, maskKnownSecrets, openSealed, sealCredentials, sealedValues } from "../lib/secretValues.ts";
+import { credentialFragments, knownSecretValues, maskKnownSecrets, openSealed, sealCredentials, sealedValues } from "../lib/security/secretValues.ts";
 
 /**
  * A key typed into an MCP server's address or arguments rather than its token or env (2026-10-21). Those values are

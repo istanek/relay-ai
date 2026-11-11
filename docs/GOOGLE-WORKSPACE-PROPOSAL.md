@@ -70,7 +70,7 @@ grant alone must not authorize a bot to send mail or modify documents.
 | Settings | `app/AgentSettings.tsx`, `app/IntegrationsSettings.tsx` | Add an Accounts & apps section and a dedicated account component |
 | Bot access | `lib/botTypes.ts`, `lib/bots.ts`, `app/BotSettings.tsx` | Persist and validate account/capability grants |
 | Desktop account setup | `electron/main.js` | Own browser sign-in, callback lifecycle and encrypted credential access |
-| Persistence | `lib/db.ts`, `lib/credentials.ts` | Store public account metadata separately from a new credential vault |
+| Persistence | `lib/db.ts`, `lib/security/credentials.ts` | Store public account metadata separately from a new credential vault |
 | Tool definitions/execution | `lib/tools.ts`, `lib/toolMetadata.ts` | Add typed Google tools; check grants both when advertising and executing tools |
 | Model adapters | `lib/provider.ts`, `lib/anthropicChat.ts`, `lib/ollamaChat.ts` | Pass active bot/run context to tool selection |
 | Actions | `lib/toolApprovals.ts` | Extend existing Ask/Auto handling to connector actions and exact action previews |

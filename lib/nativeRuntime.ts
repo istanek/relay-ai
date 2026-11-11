@@ -5,7 +5,7 @@ import { open, unlink } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { agentHome } from "./agentMemory";
-import { commandEnvironment } from "./commandEnvironment";
+import { commandEnvironment } from "./security/commandEnvironment";
 import { getSetting, setSetting } from "./db";
 import { log } from "./platform/log";
 import { removeTreeSync } from "./platform/removeTree";
@@ -143,7 +143,10 @@ try {
   }
 } finally { $archive.Dispose() }
 `;
-/** Unpacking needs no key, so this PowerShell, which also unpacks the development runtimes, gets a model command's environment (lib/commandEnvironment.ts). */
+/**
+ * Unpacking needs no key, so this PowerShell, which also unpacks the development runtimes, gets a model command's
+ * environment (lib/security/commandEnvironment.ts).
+ */
 export async function extractRuntimeZip(archive: string, stage: string, signal: AbortSignal) {
   await command(powerShell(), ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(extractScript, "utf16le").toString("base64")], signal, { ...commandEnvironment(), SPARK_RUNTIME_ARCHIVE: archive, SPARK_RUNTIME_STAGE: stage }, 120000);
 }

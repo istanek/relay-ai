@@ -1,4 +1,4 @@
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 import { isPortableFixer } from "@/lib/portableFixer";
 import { validatePortableConnection } from "@/lib/portableConnection";
 import { readConfig, type Endpoint } from "@/lib/provider";

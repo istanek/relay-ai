@@ -97,7 +97,7 @@ async function inspect(bundle: BotBundle, options: TransferOptions, signal?: Abo
       : local ? "Download/import and load the model in Settings > Local models or in your local server, then select its served name and check again."
       : "Check Settings > Connections, API credentials and account access. Choose an available model and check again. Some services do not expose every model in their catalog.");
   }
-  // Keys never travel in an export (lib/secretStore.ts): each connection that had one asks for it here, where it maps to.
+  // Keys never travel in an export (lib/security/secretStore.ts): each connection that had one asks for it here, where it maps to.
   const keysNeeded = new Map<string, string>();
   for (const binding of bindings) {
     if (!bundle.connections.find(c => c.id === binding.sourceEndpoint)?.keyRequired || keysNeeded.has(binding.endpoint)) continue;

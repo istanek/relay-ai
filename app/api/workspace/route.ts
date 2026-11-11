@@ -1,7 +1,7 @@
 import { listWorkspace, readWorkspaceFile, setWorkspaceRoot, workspaceRoot, workspaceWeight, writeWorkspaceFile, resolveInside } from "@/lib/workspace";
 import { getRun, listMessages, saveVerification } from "@/lib/db";
 import { FileChangeConflict, withIdleWorkspace } from "@/lib/fileChanges";
-import { sameOriginJson } from "@/lib/http";
+import { sameOriginJson } from "@/lib/security/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
