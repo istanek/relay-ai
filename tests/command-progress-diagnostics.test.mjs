@@ -151,3 +151,13 @@ test('a refused check is not an outcome, and a duration is not a difference', ()
   const other = output({ note: 'plain output' }, { stdout: 'FAIL sort.test.js\n  1 failed, 6 passed\nTime: 2.1 s', exitCode: 1 });
   assert.equal(observe(tracker, other).fresh, true, 'a different result is new');
 });
+
+test('a call the user cut short is neither new evidence nor a repeat without any', async () => {
+  const { observeProgress } = await import('../lib/runLoopDispatch.ts');
+  const observed = [];
+  const ctx = { conversationId: 'none', emit: () => {}, progress: { observe: (...call) => { observed.push(call); return { fresh: false, stalled: 1 }; } } };
+  observeProgress(ctx, 'read_file', { path: 'a.txt' }, { error: 'Interrupted by the user', cancelled: true }, 'stopped', 'call-1');
+  assert.deepEqual(observed, []);
+  observeProgress(ctx, 'read_file', { path: 'a.txt' }, { error: 'missing' }, 'error', 'call-2');
+  assert.equal(observed.length, 1);
+});

@@ -33,6 +33,8 @@ export function parseArguments(raw: string): Record<string, unknown> {
 
 /** Feed the measured-progress tracker; a recalled archive of this conversation is registered so paging it is not mistaken for new evidence. */
 export function observeProgress(ctx: RunContext, name: string, args: Record<string, unknown>, result: unknown, state: string, id: string): void {
+  // A call cut short by the user ("Send now", Stop) measured nothing: it is neither new evidence nor a repeat without any.
+  if (state === "stopped") return;
   if (name === "obs_recall" && typeof args.handle === "string") {
     // A tool receipt alias resolves to the same archive; it must not create a
     // second progress identity or a fresh recovery allowance.
