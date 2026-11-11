@@ -149,20 +149,60 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
     try { artifacts = artifactManifest(artifactPaths(context.conversationId, parent.id), parent.workspace); }
     catch (error) { evidenceError = error instanceof Error ? error.message : String(error); }
     context.emit?.({ type: "stage", id: child.run.id, label: input.title, icon: "draft", state: result.run.status === "completed" ? "done" : "warning", detail: `Worker ${result.run.status}; main bot must read artifacts and verify.` });
+    const review = handbackReview(parent.id);
     return { result: { runId: child.run.id, conversationId: child.run.conversation_id, workerBotId: worker.id, status: result.run.status,
       // A settled worker's failed checks are delivered evidence, not a failed
       // dispatch. Keep its status/reason while allowing the parent to review
       // the actual changes and decide the next batch. Thrown dispatch/cleanup
       // errors still follow the ordinary tool-error path below.
       workerError: result.run.error, answer: result.answer.slice(0, 4000), truncated: result.answer.length > 4000, artifacts, evidenceError,
+      ...(review?.sourceToRead.length ? { sourceToRead: review.sourceToRead } : {}),
+      ...(review?.imagesToView.length ? { imagesToView: review.imagesToView } : {}),
       workerEvidence: codingWorkerEvidence(listMessages(child.run.conversation_id), child.run.id,
         getAgentState(child.run.conversation_id).verification, await verificationWithSourcesIsCurrent(child.run.conversation_id, parent.workspace, context.signal)),
       ...(config.repairPolicy === "budget" ? { repairPolicy: "orchestrator_decides_within_shared_budget", remainingRequests: taskContext(parent.id)?.roundsRemaining } : { remainingRepairs: 1 + config.maxRepairs - repairAttempts([...children, result.run]).length }),
-      requiredNext: workerModelUnavailable(result.run) ? "The worker's model did not answer, so this batch did nothing. Dispatch the same batch again; the harness waits before starting it. If the model stays unavailable, report that as the blocker." : "Read current existing output files yourself, inspect recorded workerEvidence, then run verify_task. Required outputs that do not exist yet belong to the next unfinished batch: dispatch_coding_worker rather than repeatedly reading missing files. Partial check failures do not expand a worker's assigned scope or complete the task. Use the browser to cover gaps and check risky behavior; do not blindly repeat every worker step. Missing, excerpted or stale evidence is not proof. Verify before your final answer; worker completion is only a handback for your review." }, detail: `Coding worker returned ${result.run.status}; parent review and verification are required.` };
+      requiredNext: workerModelUnavailable(result.run) ? "The worker's model did not answer, so this batch did nothing. Dispatch the same batch again; the harness waits before starting it. If the model stays unavailable, report that as the blocker." : `${reviewFirst(review)} ${HANDBACK_NEXT}` }, detail: `Coding worker returned ${result.run.status}; parent review and verification are required.` };
   } catch (error) {
     if (getRun(child.run.id)?.status === "running") finishRun(child.run.id, context.signal.aborted ? "stopped" : "failed", String(error));
     throw error;
   } finally { context.signal.removeEventListener("abort", cancel); releaseWorkspaceWriter(child.run.id); child.dispose(); }
+}
+
+/** What every handback tells the main bot after the sentence about its source (reviewFirst). */
+const HANDBACK_NEXT = "Required outputs that do not exist yet belong to the next unfinished batch: dispatch_coding_worker rather than repeatedly reading missing files. "
+  + "Partial check failures do not expand a worker's assigned scope or complete the task. Use the browser to cover gaps and check risky behavior; "
+  + "do not blindly repeat every worker step. Missing, excerpted or stale evidence is not proof. Verify before your final answer; "
+  + "worker completion is only a handback for your review.";
+
+type HandbackReview = { sourceToRead: { path: string; start_line?: number; max_lines?: number }[]; imagesToView: string[] };
+
+/**
+ * What the review needs, said with the handback: the main bot used to learn the lines from a refused verify_task, one
+ * refusal after another (12 of 27 of its rounds in a live run, audit 2026-11-11, D4). The answer is the gate's own
+ * (reviewNeeds), so what the handback names is exactly what the gate will accept; the gate itself is unchanged, and the
+ * main bot still reads the source. Each entry of `sourceToRead` is the arguments of one read_file call. null: it cannot
+ * be told now, and the handback says what it always said.
+ */
+function handbackReview(parentId: string): HandbackReview | null {
+  const parent = getRun(parentId), children = codingChildren(parentId), child = children.at(-1);
+  const needs = parent && child ? reviewNeeds(parentId, parent, children, child) : null;
+  if (!needs || "blocked" in needs) return null;
+  // read_file returns at most 2,000 lines a call: a longer range is several entries.
+  const calls = (path: string, { first, last }: LineRange) => Array.from({ length: Math.ceil((last - first + 1) / 2000) }, (_, index) =>
+    ({ path, start_line: first + index * 2000, max_lines: Math.min(2000, last - first + 1 - index * 2000) }));
+  const sourceToRead = needs.unread.flatMap(({ path, lines }) => (lines === "all" ? [{ path }] : lines.flatMap(range => calls(path, range))));
+  return { sourceToRead, imagesToView: needs.unviewed };
+}
+
+/** The handback's first instruction: what to do about the source, given what the review needs of it. */
+function reviewFirst(review: HandbackReview | null): string {
+  if (!review) return "Read current existing output files yourself, inspect recorded workerEvidence, then run verify_task.";
+  const images = review.imagesToView.length ? " Before verify_task, view the images named in imagesToView with view_image." : "";
+  const read = review.sourceToRead.length
+    ? "Read the source the review needs yourself: each entry of sourceToRead is one read_file call, and they can all go in one round. "
+      + "Then inspect recorded workerEvidence and run verify_task."
+    : "The source is as you last saw it, so there is nothing to read again: inspect recorded workerEvidence, then run verify_task.";
+  return read + images;
 }
 
 export type CodingReviewState = { phase: CodingPhase; childRunId?: string; reason: string };

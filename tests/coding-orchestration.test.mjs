@@ -937,6 +937,35 @@ test("a large artifact the main bot has seen is reviewed where the worker change
   assert.match(codingReviewState(p.entry.run.id).reason, /with read_file: sort\.cjs\. Read all missing lines/);
 });
 
+test("the handback names what the review needs as read_file calls, and reading exactly those is the review", async () => {
+  // Audit 2026-11-11 (D4): the main bot learned the lines from a refused verify_task, one refusal after another.
+  const lines = Array.from({ length: 1000 }, (_, index) => `// line ${index + 1}`);
+  lines[0] = "module.exports = values => [...values].sort((a,b) => a-b);";
+  let w = 0;
+  const s = await setup((_body, response) => reply(response, [
+    { calls: [{ name: "edit_file", args: { path: "sort.cjs", old_text: "// line 500\n", new_text: "// line 500, reviewed\n" } }] }, { content: "Edited one comment." },
+    { content: "Nothing to change." },
+  ][w++]));
+  writeFileSync(join(s.root, "sort.cjs"), `${lines.join("\n")}\n`);
+  const p = parent(s);
+  const read = (start, count) => addMessage(p.conv.id, "tool", JSON.stringify(readWorkspaceFile("sort.cjs", s.root, start, count)), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  read(1, 2000);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const handback = (await dispatchCodingWorker(task, p.context)).result;
+  assert.deepEqual(handback.sourceToRead, [{ path: "sort.cjs", start_line: 469, max_lines: 62 }], "the changed line and 30 on either side, as the gate would ask");
+  assert.match(handback.requiredNext, /^Read the source the review needs yourself: each entry of sourceToRead is one read_file call, and they can all go in one round\. Then inspect recorded workerEvidence and run verify_task\. Required outputs that do not exist yet/);
+  assert.equal(handback.imagesToView, undefined);
+  assert.equal(codingReviewState(p.entry.run.id).phase, "read", "naming the lines is not reading them: the gate is unchanged");
+  for (const call of handback.sourceToRead) read(call.start_line, call.max_lines);
+  assert.equal(codingReviewState(p.entry.run.id), null, "exactly the named reads are the review");
+  // A second batch that changes nothing the main bot has not read: nothing to read again, and the handback says so.
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const again = (await dispatchCodingWorker({ title: "Look again", prompt: "Check sort.cjs once more." }, p.context)).result;
+  assert.equal(again.sourceToRead, undefined);
+  assert.match(again.requiredNext, /^The source is as you last saw it, so there is nothing to read again: inspect recorded workerEvidence, then run verify_task\. Required outputs/);
+  assert.equal(codingReviewState(p.entry.run.id), null);
+});
+
 test("a repair worker's one-line edit does not stand in for an earlier worker's rewrite the main bot only glanced at", async () => {
   // Review 2026-10-21: forty lines read to diagnose made the first worker's version "seen", so only the repair was reviewed.
   const lines = Array.from({ length: 1000 }, (_, index) => `// line ${index + 1}`);
