@@ -21,6 +21,7 @@ import { installAgentBrowser } from "./browser-sessions.js";
 import { lockPortableSession, preparePortableMode } from "./portable-mode.js";
 import { createPortableAppExport } from "./portable-export.js";
 import { startSpectreSupervisor } from "./spectre-supervisor.js";
+import { beginSession, endSession } from "./session-record.js";
 
 /**
  * The window, and the server under it.
@@ -116,6 +117,26 @@ function desktopLog(level, event, fields = {}) {
     // Logging must never take the window down.
   }
 }
+
+/**
+ * How this session ends, in the log (electron/session-record.js). The exit line covers every exit the engine performs;
+ * a session that was killed or crashed natively is reported by the next start. A lost child process and an uncaught
+ * error are logged as they happen, without changing what the app does about them.
+ */
+function recordSessionStart() {
+  const profile = app.getPath("userData");
+  const previous = beginSession(profile, { pid: process.pid, started: new Date().toISOString() });
+  if (previous) desktopLog("warn", "app.previous_session_not_ended", { previousPid: previous.pid ?? null, previousStarted: previous.started ?? null });
+  process.on("exit", code => { desktopLog("info", "app.exit", { code }); endSession(profile, process.pid); });
+}
+process.on("uncaughtExceptionMonitor", error => desktopLog("error", "app.uncaught_error", { error: String(error?.stack ?? error).slice(0, 800) }));
+app.on("child-process-gone", (_event, details) => {
+  if (details.reason === "clean-exit") return;
+  desktopLog("warn", "app.child_process_gone", { type: details.type, reason: details.reason, exitCode: details.exitCode, name: details.name ?? null });
+});
+app.on("render-process-gone", (_event, _contents, details) => {
+  if (details.reason !== "clean-exit") desktopLog("warn", "app.render_process_gone", { reason: details.reason, exitCode: details.exitCode });
+});
 
 /** In development the Next dev server is already running; just point at it. */
 const devUrl = process.env.SPARK_CHAT_DEV_URL;
@@ -606,6 +627,7 @@ void app.whenReady().then(async () => {
     const url = serverUrl = await startServer();
     tellSplash(splash, 70, "Opening the workspace…");
     desktopLog("info", "app.started", { url, version: app.getVersion(), packaged: app.isPackaged, arch: process.arch, electron: process.versions.electron, buildDir: process.env.SPARK_BUILD_DIR || ".next", buildId: runtimeBuildId() });
+    recordSessionStart();
     const window = createWindow(url);
     if (!portable && !devUrl) spectreSupervisor = startSpectreSupervisor({
       logPath: join(app.getPath("userData"), "logs", "spectre-supervisor.log"),
