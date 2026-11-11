@@ -139,7 +139,9 @@ export async function runContractTool(name: string, args: Record<string, unknown
   const contract = update.contract, rejected = [...update.rejected];
   rejected.push(...dropInvalidReviews(contract, previous, context));
 
-  const revisions = contract.checks.filter(check => check.revisedAfterFreeze && check.replaces && !previous?.checks.some(old => old.id === check.id))
+  // New in this call: a new check that replaces one, or an existing check that now does (lib/harness/contract.ts, reviseChecks).
+  const replacedBefore = (check: TaskContract["checks"][number]) => previous?.checks.some(old => old.id === check.id && old.replaces === check.replaces);
+  const revisions = contract.checks.filter(check => check.revisedAfterFreeze && check.replaces && !replacedBefore(check))
     .map(check => ({ check: check.id, replaces: check.replaces!, reason: check.reason ?? "" }));
   const recorded = update.changed ? context.runId ? recordTaskContract(context.runId, contract, revisions) : saveContract(context.conversationId, contract) : undefined;
   if (update.changed) context.emit?.({ type: "contract", contract });

@@ -181,6 +181,30 @@ test('an added check that asserts the same as an active one after other steps is
   assert.equal(other.overlaps, undefined, 'a different expectation is a different check');
 });
 
+// Live ABYSS run, 2026-11-11: the corrected checks were added, then the wrong ones were replaced by the same text.
+// Six scenarios ran twice on every verification after that.
+test('replacing a check with one that is already there makes the existing check the replacement, not a second copy', () => {
+  const corrected = { kind: 'browser', target: page, assertion: 'count', selector: '.site-card', expected: '3', steps: [{ action: 'click', selector: '#sites' }] };
+  const added = reviseChecks({ add: [{ requirement: 'r1', ...corrected }] }, base(), frozen).contract;
+  assert.deepEqual(added.checks.map(c => [c.id, c.state]), [['c1', 'active'], ['c2', 'active'], ['c3', 'active']]);
+  const result = reviseChecks({ replace: [{ check: 'c1', reason: 'The cards only exist after the site list is opened.', ...corrected }] }, added, frozen);
+  assert.equal(result.changed, true); assert.deepEqual(result.rejected, []);
+  assert.deepEqual(result.contract.checks.map(c => [c.id, c.state]), [['c1', 'superseded'], ['c2', 'active'], ['c3', 'active']], 'no c4');
+  const [old, , kept] = result.contract.checks;
+  assert.equal(old.supersededBy, 'c3'); assert.equal(kept.replaces, 'c1'); assert.equal(kept.revisedAfterFreeze, true);
+  assert.match(kept.reason, /only exist after the site list is opened/);
+  assert.deepEqual(contractStatus(result.contract, null).revisions, [{ check: 'c3', replaces: 'c1', reason: 'The cards only exist after the site list is opened.' }], 'the replacement is still shown with the result');
+  // In one call, in either order: the add is there when the replace looks.
+  const together = reviseChecks({ add: [{ requirement: 'r1', ...corrected }], replace: [{ check: 'c1', reason: 'The cards only exist after the site list is opened.', ...corrected }] }, base(), frozen);
+  assert.deepEqual(together.contract.checks.map(c => [c.id, c.state, c.replaces]), [['c1', 'superseded', undefined], ['c2', 'active', undefined], ['c3', 'active', 'c1']]);
+  // A check that already replaces another keeps that link: a second wrong check replaced by the same text gets its own.
+  const two = define({ objective: 'Cards', requirements: [{ requirement: 'Three dive sites are offered', kind: 'artifact', checks: [
+    { kind: 'browser', target: page, assertion: 'count', selector: '.site-card', expected: '3' }, { kind: 'browser', target: page, assertion: 'count', selector: '.card', expected: '3' }] }] }).contract;
+  const first = reviseChecks({ replace: [{ check: 'c1', reason: 'The cards only exist after the site list is opened.', ...corrected }] }, two, frozen).contract;
+  const second = reviseChecks({ replace: [{ check: 'c2', reason: 'The class is site-card, and the list must be open.', ...corrected }] }, first, frozen).contract;
+  assert.deepEqual(second.checks.map(c => [c.id, c.state, c.replaces]), [['c1', 'superseded', undefined], ['c2', 'superseded', undefined], ['c3', 'active', 'c1'], ['c4', 'active', 'c2']]);
+});
+
 // Live ABYSS run, 2026-11-10: "pause works" was proven by the button being visible and "survives a reload" by a heading.
 test('a behavior is proven by a check that uses the page, not by what the page shows when it opens', () => {
   const browser = spec => ({ kind: 'browser', target: page, ...spec });

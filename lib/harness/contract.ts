@@ -195,14 +195,20 @@ export function reviseChecks(input: ReviseInput, previous: TaskContract | null, 
     const { check: _check, reason: _reason, ...spec } = item;
     const problems = checkProblems(spec as CheckSpec, ctx.policy);
     if (problems.length) { rejected.push({ at, problems }); continue; }
-    if (sameSpec(old, normalizeCheck(spec as CheckSpec))) { rejected.push({ at, problems: ["the replacement is identical to the current check"] }); continue; }
-    const replacement = newCheck(contract, spec as CheckSpec, old.requirement, ctx);
+    const normalized = normalizeCheck(spec as CheckSpec);
+    if (sameSpec(old, normalized)) { rejected.push({ at, problems: ["the replacement is identical to the current check"] }); continue; }
+    // The corrected check is often there already: added first, and only then is the wrong one replaced by the same
+    // text. A second copy would run every scenario twice on each verification (6 of 26 in a live run, 2026-11-11), so
+    // the check that exists becomes the replacement. One that already replaces another check keeps that link.
+    const twin = contract.checks.find(check => check.state === "active" && check.requirement === old.requirement && !check.replaces
+      && sameSpec(check, normalized));
+    const replacement = twin ?? newCheck(contract, spec as CheckSpec, old.requirement, ctx);
     replacement.replaces = old.id;
     replacement.reason = reason.slice(0, 1500);
     if (ctx.frozen) replacement.revisedAfterFreeze = true;
     old.state = "superseded";
     old.supersededBy = replacement.id;
-    contract.checks.push(replacement);
+    if (!twin) contract.checks.push(replacement);
   }
 
   for (const [index, item] of (input?.projectChecks ?? []).entries()) {
