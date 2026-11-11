@@ -378,6 +378,24 @@ function validate(value: unknown, schema: Schema, at: string): void {
 const received = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "a list" : `a ${typeof value}`;
 
 /**
+ * A list or object that arrived as its JSON text ("[{...}]") is the list: local models encode a nested argument twice,
+ * and refusing it cost a whole round to learn nothing (32 s in a live run, 2026-11-11). Only where the schema wants a
+ * list or object and the text parses to one; anything else reaches validate as it came.
+ */
+function structured(value: unknown, schema: Schema): unknown {
+  if (schema.type !== "array" && schema.type !== "object") return value;
+  if (typeof value === "string" && /^\s*[[{]/.test(value)) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (schema.type === "array" ? Array.isArray(parsed) : Boolean(parsed) && typeof parsed === "object" && !Array.isArray(parsed)) value = parsed;
+    } catch { /* Not JSON: validate says what was expected. */ }
+  }
+  if (Array.isArray(value)) return schema.type === "array" && schema.items ? value.map(item => structured(item, schema.items!)) : value;
+  if (!value || typeof value !== "object" || schema.type !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, schema.properties?.[key] ? structured(item, schema.properties[key]) : item]));
+}
+
+/**
  * Small local models send "" for "the default": list_files with path "" cost a round on 2026-09-25. Only
  * optional path fields of tools that only read are listed; there an empty value means the field's default
  * (the workspace root, SKILL.md). A path that names what to change is never guessed.
@@ -407,6 +425,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     args.reason = `${args.reason.slice(0, reasonLimit - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`;
   }
   for (const key of EMPTY_MEANS_DEFAULT[name] ?? []) if (blank(args[key])) delete args[key];
+  for (const [key, schema] of Object.entries(definition.function.parameters.properties ?? {})) if (key in args) args[key] = structured(args[key], schema);
   validate(args, definition.function.parameters, name);
   if (name === "run_command" && args.stop === true && (args.background !== true || (Array.isArray(args.outputs) && args.outputs.length)))
     throw notStarted(new Error("stop:true requires background:true and cannot declare file outputs. It only stops an existing command owned by this run."));

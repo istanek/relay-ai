@@ -32,3 +32,16 @@ test("an over-long handoff reason is shortened to the display limit instead of c
   assert.equal(outcome.result.approved, true); assert.equal(outcome.result.active_bot_id, "forge");
   assert.equal(outcome.result.handoff.reason, received, "The recorded reason is the shortened text actually shown to the user.");
 });
+
+test("a list sent as its JSON text is taken as the list; text that is not one is still refused", async () => {
+  const thirteen = JSON.stringify(new Array(13).fill({ step: "s", status: "pending" }));
+  await assert.rejects(executeTool("update_plan", { steps: thirteen }, context), /update_plan\.steps must be an array with at most 12 items; received 13 items\./);
+  await assert.rejects(executeTool("update_plan", { steps: "[first, second" }, context), /update_plan\.steps must be an array with at most 12 items; received a string\./);
+  await assert.rejects(executeTool("update_plan", { steps: '{"step":"s"}' }, context), /received a string\./, "an object is not a list");
+  await assert.rejects(executeTool("read_file", { path: '["a.txt"]' }, { conversationId: "unused", workspace: tempDir() }), /ENOENT|not found|does not exist|No such/i, "a text field keeps its text");
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider("http://127.0.0.1:1/v1");
+  const conversation = createConversation("Plan as text");
+  const outcome = await executeTool("update_plan", { steps: JSON.stringify([{ step: "Write the page", status: "in_progress" }]) }, { conversationId: conversation.id, workspace: temp.path });
+  assert.deepEqual(outcome.result.steps, [{ step: "Write the page", status: "in_progress" }]);
+});
+function tempDir() { const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); return temp.path; }

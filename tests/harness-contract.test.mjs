@@ -302,3 +302,14 @@ test('browser checks that could never mean anything are refused: empty text to l
   assert.equal(problems({ assertion: 'visible', selector: 'h1', steps: Array.from({ length: 7 }, () => step) }), '');
   assert.match(problems({ assertion: 'visible', selector: 'h1', steps: Array.from({ length: 8 }, () => step) }), /The steps wait up to 80 s in total; one page check has 75 s of waiting\. Shorten the waits or split the check\./);
 });
+
+test('one check outside the workspace is rejected by itself; the rest of the call is saved', () => {
+  const ctx = { ...owner, policy: { allowCommands: true, insideWorkspace: target => !target.startsWith('..') },
+    digest: target => { if (target.startsWith('..')) throw new Error('outside the workspace'); return `sha-of-${target}`; } };
+  const { contract, rejected } = define({ objective: 'Fix invoice', requirements: [
+    { requirement: 'Tests are not modified', kind: 'artifact', checks: [{ kind: 'file_unchanged', target: '../shared/test' }, { kind: 'file_unchanged', target: 'invoice/test' }] },
+  ] }, null, ctx);
+  assert.deepEqual(contract.checks.map(check => [check.target, check.baseline]), [['invoice/test', 'sha-of-invoice/test']]);
+  assert.equal(rejected.length, 1);
+  assert.match(rejected[0].problems.join(' '), /\.\.\/shared\/test is outside the workspace/);
+});
