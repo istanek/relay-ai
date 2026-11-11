@@ -167,7 +167,10 @@ const unresolvedOperation = (runId?: string) => Boolean(runId)
 const roleOf = (): Role => executionRole() === "owner" ? "owner" : executionRole();
 /** The specialist's assigned files that do not exist yet. */
 /** Assigned files this specialist run has not written yet. An older file it never touched is not its work. */
-const missingSpecialistOutputs = (runId?: string) => { const written = new Set(writtenByRun(runId, specialistOutputs())); return specialistOutputs().filter(path => !written.has(path)); };
+const missingSpecialistOutputs = (runId?: string) => {
+  const written = new Set(writtenByRun(runId, specialistOutputs()));
+  return specialistOutputs().filter(path => !written.has(path));
+};
 
 /** One snapshot of the recorded evidence, for lib/harness/completion.ts. Settles owned processes first. */
 async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound): Promise<CompletionSnapshot> {

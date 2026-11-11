@@ -146,3 +146,20 @@ test("a Jev concern retains the original answer and raw review without an automa
   const calls = listMessages(conv.id).filter(row => row.role === "assistant" && row.tool_calls).flatMap(row => JSON.parse(row.tool_calls));
   for (const call of calls) assert.ok(listMessages(conv.id).some(row => row.tool_call_id === call.id));
 });
+
+// Audit 2026-11-11, confirmed by running: a file the task wrote and later renamed stayed a required output, so every
+// verify_task ended with a raw ENOENT and nothing the agent was offered could change that.
+test("a file the task wrote and then removed is named with both ways out, and a file_absent check settles it", async () => {
+  const { context } = setup(), root = context.workspace;
+  await executeTool("set_task_contract", contract, context);
+  await executeTool("write_file", { path: "draft.txt", content: "verified result" }, context);
+  await executeTool("write_file", { path: "report.txt", content: "verified result" }, context);
+  const { rmSync } = await import("node:fs");
+  rmSync(join(root, "draft.txt"));
+  const stuck = (await executeTool("verify_task", {}, context)).result;
+  assert.equal(stuck.passed, false);
+  const evidence = stuck.results.find(item => item.check.description === "Stable artifact evidence");
+  assert.match(evidence.detail, /^draft\.txt was written earlier in this task and no longer exists\. Create it again, or, if it was removed or renamed on purpose, record that with a file_absent check/);
+  await executeTool("revise_checks", { add: [{ requirement: "r1", kind: "file_absent", target: "draft.txt" }] }, context);
+  assert.equal((await executeTool("verify_task", {}, context)).result.passed, true);
+});

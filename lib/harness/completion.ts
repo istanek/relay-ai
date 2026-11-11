@@ -108,7 +108,8 @@ function workBlockers(s: CompletionSnapshot): Blocker[] | "verify" | { stop: str
   if (s.codingReview) {
     const { phase, reason } = s.codingReview;
     // Only a handed-back result can be "not reviewed yet"; before a worker has run there is nothing to review.
-    return [{ reason: phase === "read" || phase === "verification" ? `The worker's result has not been reviewed yet: ${reason}` : reason, actions: CODING_ACTIONS[phase] }];
+    const handedBack = phase === "read" || phase === "verification";
+    return [{ reason: handedBack ? `The worker's result has not been reviewed yet: ${reason}` : reason, actions: CODING_ACTIONS[phase] }];
   }
   if (!s.verificationRequired) return [];
   const verification = s.verification;

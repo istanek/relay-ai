@@ -118,6 +118,17 @@ try {
     return { cancelled: result.cancelled, passed: result.passed, settled: result.terminationProof?.viewDestroyed, windows: BrowserWindow.getAllWindows().length };
   }, { file: unstableFile, root: workspace, steps: [{ action: 'click', selector: '#moving' }], assertions: [] });
   assert.deepEqual(actionCleanup, { cancelled: true, passed: false, settled: true, windows: 0 }); proof.cases.push({ name: 'Stop interrupts target stability wait', cleanup: actionCleanup });
+  // Whole-page text: what a visitor can read, on a page whose <body> has no height of its own (audit 2026-11-11).
+  const sceneFile = join(workspace, 'scene.html');
+  writeFileSync(sceneFile, `<!doctype html><meta charset="utf-8"><style>html,body{margin:0}canvas{position:fixed;inset:0;width:100%;height:100%}#hud{position:fixed;top:8px;left:8px}</style>
+<canvas id="ocean"></canvas><div id="hud">Depth 0 m</div><p style="display:none">Secret hidden words</p><span style="visibility:hidden">Invisible words</span>
+<script>const label = "OnlyInScript"; const bad = Number("x"); /* NaN undefined */</script>`);
+  const body = (assertion, expected) => ({ assertion, selector: 'body', expected });
+  await run('whole-page text is found although body has no height', [], body('text_contains', 'Depth 0 m'), true, sceneFile);
+  await run('a word that only stands in a script is not on the page', [], body('text_contains', 'OnlyInScript'), false, sceneFile);
+  await run('text hidden with display:none is not on the page', [], body('text_contains', 'Secret hidden words'), false, sceneFile);
+  await run('text hidden with visibility:hidden is not on the page', [], body('text_contains', 'Invisible words'), false, sceneFile);
+  await run('script source does not make a forbidden word appear', [], body('text_not_contains', 'NaN'), true, sceneFile);
   // The same native observations also pass through the actual saved contract,
   // verifyTask, per-scenario cache and artifact-version evidence path.
   Object.assign(process.env, { SPARK_CHAT_DB: join(profile, 'acceptance.db'), AGENT_WORKSPACE: workspace,
@@ -134,8 +145,8 @@ try {
       { kind: 'browser', target: 'index.html', assertion: 'visible', selector: '#cart', steps: actions, description: 'Reopened cart visible' },
       { kind: 'browser', target: 'index.html', assertion: 'hidden', selector: '#cart', description: 'Fresh page starts closed' },
     ];
-    await executeTool('set_task_contract', { objective: 'Verify actual cart persistence', scope: ['index.html'], constraints: [], acceptance: ['Four increments survive reload and reopening'], checks, decisions: [], risks: [],
-      coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'behavior', checkIndexes: [0, 1, 2] }] },
+    await executeTool('set_task_contract', { objective: 'Verify actual cart persistence',
+      requirements: [{ requirement: 'Four increments survive reload and reopening', kind: 'behavior', checks }] },
       { conversationId: conversation.id, runId: entry.run.id, workspace, signal: entry.controller.signal });
     const result = await verifyTask(conversation.id, workspace, entry.controller.signal, undefined, entry.run.id);
     assert.equal(result.passed, true, JSON.stringify(result.results.filter(item => !item.passed)));
@@ -144,7 +155,7 @@ try {
     assert.equal(result.results[2].evidence.execution.setupActions, 0);
     proof.cases.push({ name: 'saved contract/native verifier/versioned evidence', verifierCalls, result });
     db.closeDb();
-    assert.deepEqual(db.getAgentState(conversation.id).contract.checks, checks, 'scenario survives real SQLite reopen');
+    assert.deepEqual(db.getAgentState(conversation.id).contract.checks.map(check => check.steps ?? []), checks.map(check => check.steps ?? []), 'scenario survives real SQLite reopen');
     proof.cases.push({ name: 'contract survives SQLite reopen', passed: true });
   } finally { db.finishRun(entry.run.id, 'stopped'); entry.dispose(); db.closeDb(); delete globalThis.__sparkChatVerifyHtml; }
   proof.passed = true;

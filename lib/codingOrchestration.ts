@@ -112,7 +112,8 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   context.signal.addEventListener("abort", cancel, { once: true });
   if (context.signal.aborted) cancel();
   const step = { id: child.run.id, label: `${worker.name}: ${input.title}`, icon: "draft" };
-  const stepDetail = `Coding worker ${children.length + 1}${config.repairPolicy === "budget" ? "" : `/${1 + config.maxRepairs}`}; ${getBot(config.orchestratorBotId).name} remains responsible.`;
+  const batch = `${children.length + 1}${config.repairPolicy === "budget" ? "" : `/${1 + config.maxRepairs}`}`;
+  const stepDetail = `Coding worker ${batch}; ${getBot(config.orchestratorBotId).name} remains responsible.`;
   context.emit?.({ type: "stage", ...step, state: "active", detail: stepDetail });
   const writeProgress = childWriteProgress(context.emit, step, stepDetail);
   try {

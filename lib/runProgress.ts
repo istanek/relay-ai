@@ -51,6 +51,21 @@ function withoutTimings(text: unknown): unknown {
   return typeof text === "string"
     ? text.replace(/\bduration_ms:? [\d.]+/g, "duration_ms [time]").replace(/\b\d+(?:[.,]\d+)?\s?(?:ms|s|sec|secs|seconds|min)\b/g, "[time]") : text;
 }
+/**
+ * The evidence key of a verify_task or run_command call, or null when the call ran nothing. Only a check that ran has
+ * an outcome: a refused call is recorded as { error } without results or an exit code, and its wording changes with
+ * what it lists (the review gate names the lines still to read), so ten refused verify_task calls each looked like new
+ * evidence (live run 2026-11-10; audit 2026-11-11).
+ */
+function checkOutcomeKey(name: string, args: RecordValue, result: RecordValue): string | null {
+  const ran = name === "verify_task" ? Array.isArray(result.results) : "exitCode" in result;
+  if (typeof result.error === "string" && !ran) return null;
+  const { pid: _pid, ...command } = result;
+  const evidence = name === "run_command"
+    ? { ...command, stdout: withoutTimings(diagnosticOutput(command.stdout)), stderr: withoutTimings(diagnosticOutput(command.stderr)) }
+    : verificationProgress(result);
+  return `check:${name}:${name === "run_command" ? String(args.command).trim() : ""}:${hash(stableResult(evidence))}`;
+}
 /** Compare typed verification outcomes, not diagnostic delivery details.
  * Command reports share the ordinary command projection; successful versioned
  * browser assertions exclude samples only. Failures and ordinary browser text stay literal. */
@@ -407,17 +422,8 @@ export class RunProgress {
         if (Object.keys(facts).length) add(`worker-browser:${hash(facts)}`);
       }
     } else if (["verify_task", "run_command"].includes(name)) {
-      // Only a check that ran has an outcome. A refused call ran nothing, and its wording changes with what it lists (the
-      // review gate names the lines still to read), so ten refused verify_task calls each looked like new evidence
-      // (live run 2026-11-10; audit 2026-11-11).
-      // A call that threw is recorded as { error }: it has no results and no exit code.
-      const refused = typeof result.error === "string" && !(name === "verify_task" ? Array.isArray(result.results) : "exitCode" in result);
-      if (!refused) {
-        const { pid: _pid, ...commandResult } = result;
-        const evidence = name === "run_command"
-          ? { ...commandResult, stdout: withoutTimings(diagnosticOutput(commandResult.stdout)), stderr: withoutTimings(diagnosticOutput(commandResult.stderr)) } : verificationProgress(result);
-        add(`check:${name}:${name === "run_command" ? String(args.command).trim() : ""}:${hash(stableResult(evidence))}`);
-      }
+      const key = checkOutcomeKey(name, args, result);
+      if (key) add(key);
     } else if (state === "done" && (name === "set_task_contract" || name === "revise_checks")) {
       // A new contract version is progress; a save that changed nothing is not.
       if (result.saved === true) add(`contract:${Number.isSafeInteger(result.version) ? result.version : hash(stableResult(result.contract))}`);

@@ -107,7 +107,8 @@ const MAX_REQUIREMENTS = 64;
 const MAX_CHECKS = 200;
 /** The whole ledger, replaced checks included: a storage bound, far above what a task reaches. */
 const MAX_LEDGER = 2000;
-const overLimit = (contract: TaskContract) => contract.checks.filter(check => check.state === "active").length > MAX_CHECKS || contract.checks.length > MAX_LEDGER;
+const overLimit = (contract: TaskContract) =>
+  contract.checks.filter(check => check.state === "active").length > MAX_CHECKS || contract.checks.length > MAX_LEDGER;
 const MAX_REVIEWS = 12;
 
 /**
@@ -311,7 +312,8 @@ export function readContract(value: unknown): TaskContract | null {
   const stored = value as Record<string, unknown>;
   if (stored.version === 2) {
     const complete = ["requirements", "checks", "reviews"].every(key => Array.isArray(stored[key]));
-    return (complete ? stored : { ...stored, requirements: listOf(stored.requirements), checks: listOf(stored.checks), reviews: listOf(stored.reviews) }) as TaskContract;
+    if (complete) return stored as TaskContract;
+    return { ...stored, requirements: listOf(stored.requirements), checks: listOf(stored.checks), reviews: listOf(stored.reviews) } as TaskContract;
   }
   type LegacyCheck = CheckSpec & Record<string, unknown>;
   const acceptance = Array.isArray(stored.acceptance) ? stored.acceptance.map(String) : [];
@@ -348,7 +350,8 @@ function storedCheck(spec: CheckSpec): CheckSpec & { description: string } {
   try { return normalizeCheck(spec); }
   catch {
     const kept = Object.fromEntries(SPEC_FIELDS.filter(field => spec[field] !== undefined).map(field => [field, spec[field]])) as CheckSpec;
-    return { ...kept, description: typeof spec.description === "string" && spec.description.trim() ? spec.description.trim() : `${spec.kind} ${spec.target}`.slice(0, 160) };
+    const described = typeof spec.description === "string" && spec.description.trim();
+    return { ...kept, description: described ? spec.description!.trim() : `${spec.kind} ${spec.target}`.slice(0, 160) };
   }
 }
 

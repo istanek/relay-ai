@@ -37,13 +37,31 @@ function installProbe(key, requestedChecks) {
   const style = window.getComputedStyle.bind(window), now = performance.now.bind(performance);
   const getContext = HTMLCanvasElement.prototype.getContext;
   const visible = element => {
-    const box = rect.call(element);
+    // The page as a whole is as large as its window: with only fixed or absolute content (a full-screen canvas and a
+    // HUD), <body> itself is 0 px high and every whole-page check failed as "no visible layout" (audit 2026-11-11).
+    const page = element === document.body || element === document.documentElement;
+    const box = page ? { width: clientWidth.call(document.documentElement), height: clientHeight.call(document.documentElement) } : rect.call(element);
     if (box.width <= 0 || box.height <= 0) return false;
     for (let node = element; node instanceof Element; node = node.parentElement) {
       const css = style(node);
       if (css.display === "none" || ["hidden", "collapse"].includes(css.visibility) || Number(css.opacity) === 0) return false;
     }
     return true;
+  };
+  // What a visitor can read in an element: text outside scripts, styles and templates, and outside anything CSS hides.
+  // textContent also returned script source and hidden text, so "the page says Paused" passed when the word only stood
+  // in a <script>, and "no NaN on the page" failed for ever because a script contained the token (audit 2026-11-11).
+  const UNREAD = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
+  const shownText = (element, limit) => {
+    let text = "";
+    const walk = node => {
+      if (text.length > limit) return;
+      if (node.nodeType === 3) { if (style(node.parentElement).visibility === "visible") text += node.nodeValue; return; }
+      if (node.nodeType !== 1 || UNREAD.has(node.tagName) || style(node).display === "none") return;
+      for (let child = node.firstChild; child; child = child.nextSibling) walk(child);
+    };
+    walk(element);
+    return text;
   };
   const inView = element => {
     const box = rect.call(element), width = clientWidth.call(document.documentElement), height = clientHeight.call(document.documentElement);
@@ -148,7 +166,10 @@ function installProbe(key, requestedChecks) {
       const elements = Array.from(matches).slice(0, 32).map(element => {
         const seen = visible(element), result = { tag: element.tagName.toLowerCase(), visible: seen };
         if (assertion.assertion === "in_view") return { ...result, ...inView(element) };
-        if (assertion.assertion === "text_contains" || assertion.assertion === "text_not_contains") return { ...result, text: (element.textContent ?? "").slice(0, 16000) };
+        if (assertion.assertion === "text_contains" || assertion.assertion === "text_not_contains") {
+          const text = shownText(element, 16000);
+          return { ...result, text: text.slice(0, 16000), textTruncated: text.length > 16000 };
+        }
         if (assertion.assertion === "text_equals") {
           const text = exactText.call(element);
           return { ...result, text: text.slice(0, 16000), textTruncated: text.length > 16000 };
@@ -262,13 +283,19 @@ export function assessBrowserAssertions(assertions, before, after) {
     if (matched > 32) problems.push("Selector matches more than the bounded 32 elements; narrow it");
     for (const [i, element] of (last?.elements ?? []).entries()) {
       if (assertion.assertion === "hidden") { if (element.visible) problems.push(`Element ${i + 1} is still visible`); continue; }
-      if (assertion.assertion === "text_not_contains") { if (element.text?.includes(assertion.expected)) problems.push(`Element ${i + 1} contains the forbidden text`); continue; }
+      if (assertion.assertion === "text_not_contains") {
+        if (element.text?.includes(assertion.expected)) problems.push(`Element ${i + 1} contains the forbidden text`);
+        // Absence cannot be shown from a part of the text.
+        else if (element.textTruncated) problems.push(`Element ${i + 1} has more than 16000 characters of text; use a narrower selector`);
+        continue;
+      }
       if (!element.visible) problems.push(`Element ${i + 1} has no visible layout`);
       if (assertion.assertion === "in_view") {
         if (element.inViewport !== true) problems.push(`Element ${i + 1} is clipped by the viewport`);
         else if (element.unobscured !== true) problems.push(`Element ${i + 1} is covered at a sampled hit-test point`);
       }
-      if (assertion.assertion === "text_contains" && !element.text?.includes(assertion.expected)) problems.push(`Element ${i + 1} lacks expected text`);
+      if (assertion.assertion === "text_contains" && !element.text?.includes(assertion.expected))
+        problems.push(`Element ${i + 1} lacks expected text${element.textTruncated ? " in its first 16000 characters; use a narrower selector" : ""}`);
       if (assertion.assertion === "text_equals" && (typeof element.text !== "string" || element.textTruncated
         || element.text.replace(/\s+/g, " ").trim() !== assertion.expected.replace(/\s+/g, " ").trim())) problems.push(`Element ${i + 1} does not have the exact expected rendered text`);
       if (assertion.assertion === "focused" && element.focused !== true) problems.push(`Element ${i + 1} does not have keyboard focus`);

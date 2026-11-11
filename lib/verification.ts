@@ -252,7 +252,12 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
       || JSON.stringify(plan.versions) !== JSON.stringify(htmlVersionEvidence(conversationId, root, runId))) throw new Error("Artifacts, version targets or criteria changed during verification. Verify the current version again.");
   } catch (error) {
     signal?.throwIfAborted();
-    results.push({ check: { kind: "file_exists", target: ".", description: "Stable artifact evidence" }, passed: false, detail: String(error), evidence: {} });
+    // A deliverable that no longer exists: say which one and both ways out, not a raw ENOENT.
+    const exists = (path: string) => { try { return existsSync(resolveInside(path, root)); } catch { return true; } };
+    const gone = (error as NodeJS.ErrnoException)?.code === "ENOENT" ? paths.find(path => !exists(path)) : undefined;
+    results.push({ check: { kind: "file_exists", target: gone ?? ".", description: "Stable artifact evidence" }, passed: false, evidence: {},
+      detail: gone ? `${gone} was written earlier in this task and no longer exists. Create it again, or, if it was removed or renamed on purpose, `
+        + "record that with a file_absent check (revise_checks)." : String(error) });
   }
   if (signal?.aborted) return stopped();
   const checksPassed = results.every(result => result.passed), acceptanceCoverage = taskAcceptanceCoverage(conversationId, results, runId, projectCoverageResults(project.results, projectPlan));

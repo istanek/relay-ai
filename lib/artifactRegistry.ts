@@ -254,7 +254,8 @@ export function registeredArtifacts(runId: string, includeTask = false): Registe
 /** The files among `paths` that this run itself wrote (its write_file, edit_file and generate_image results); a file that merely exists is not one. */
 export function writtenByRun(runId: string | undefined, paths: readonly string[]): string[] {
   if (!runId) return [];
-  const written = new Set(registeredArtifacts(runId).filter(row => !["browser", "declared_output"].includes(row.producer)).map(row => artifactPathKey(row.path)));
+  const own = registeredArtifacts(runId).filter(row => !["browser", "declared_output"].includes(row.producer));
+  const written = new Set(own.map(row => artifactPathKey(row.path)));
   return paths.filter(path => written.has(artifactPathKey(path)));
 }
 

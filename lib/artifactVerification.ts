@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import { extname } from "node:path";
+import { extname, posix } from "node:path";
 import { Script } from "node:vm";
 import { db, getAgentState, listMessages, listRuns } from "./db";
 import { splitHandle } from "./observations";
@@ -10,7 +10,7 @@ import { isCodeArtifact, planProjectChecks, projectCheckInputsCurrent, type Proj
 import { codingArtifactPaths, codingTask } from "./codingOrchestrationState";
 import { activeChecks, contractDigest as digestContract, contractStatus, type Outcomes } from "./harness/contract";
 import { coordinatorProjectChecks } from "./codingVerification";
-import { deliverableArtifactPaths, registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
+import { artifactPathKey, deliverableArtifactPaths, registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
 import { sourceReadEvidence } from "./sourceReadEvidence";
@@ -85,7 +85,11 @@ export function artifactPaths(conversationId: string, runId?: string, includeChe
   // Review paths are not added: a reviewer reads existing files, and a missing one is reported by the review itself.
   const checks = state.contract ? activeChecks(state.contract) : [];
   for (const check of checks) if ((includeCheckOnly && ["file_exists", "file_contains", "file_not_contains"].includes(check.kind)) || check.kind === "browser") deliverables.add(check.target);
-  return uniqueArtifactPaths([...deliverables]);
+  // A file the task wrote and then removed or renamed on purpose is no deliverable: an active file_absent check says so.
+  // Without this it stayed a required output for ever and verification could not pass (audit 2026-11-11).
+  const key = (path: string) => artifactPathKey(posix.normalize(path.replaceAll("\\", "/")));
+  const removed = new Set(checks.filter(check => check.kind === "file_absent").map(check => key(check.target)));
+  return uniqueArtifactPaths([...deliverables]).filter(path => !removed.has(key(path)));
 }
 
 const supportedArtifact = (path: string) => [".json", ".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extname(path).toLowerCase());
