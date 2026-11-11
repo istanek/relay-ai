@@ -1,6 +1,6 @@
 import { resolveEndpoint } from "./provider";
 import { combinedSignal } from "./limits";
-import { MAX_IMAGE_BYTES, imageType, saveImageArtifact } from "./artifacts";
+import { MAX_IMAGE_BYTES, imagePathFormat, imageType, saveImageArtifact } from "./artifacts";
 import { downloadPublicImage } from "./publicDownload";
 import sharp from "sharp";
 import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
@@ -92,9 +92,9 @@ export async function generateImage(prompt: string, root: string, signal?: Abort
     const metadata = await sharp(bytes, { limitInputPixels: 40_000_000 }).metadata();
     const rotated = [5, 6, 7, 8].includes(metadata.orientation || 1);
     signal?.throwIfAborted();
-    const wanted = requested && /.(png|jpe?g|webp)$/i.exec(requested.path)?.[1].toLowerCase().replace("jpg", "jpeg");
+    const wanted = requested && imagePathFormat(requested.path);
     if (requested && !wanted) throw new Error("An image path must end in .png, .jpg, .jpeg or .webp.");
-    if (wanted && metadata.format !== wanted) bytes = await sharp(bytes).toFormat(wanted as "png" | "jpeg" | "webp").toBuffer();
+    if (wanted && metadata.format !== wanted) bytes = await sharp(bytes).toFormat(wanted).toBuffer();
     stage = "saving";
     return { ...saveImageArtifact(bytes, root, requested), width: rotated ? metadata.height : metadata.width,
       height: rotated ? metadata.width : metadata.height, model, provider };

@@ -169,3 +169,22 @@ test("public failure extraction supports duplicated module copies without trusti
   assert.equal(result.code, "authentication"); assert.match(result.message, /HTTP 401/);
   assert.ok(!JSON.stringify(result).includes(secret)); assert.equal(result.networkCode, undefined);
 });
+
+// Audit 2026-11-11, confirmed by running: a path the image could never be saved at was found only after the paid
+// generation, reported as a save or service failure, and left the operation's outcome "unknown".
+test("an image path that cannot be used is refused before anything is generated", async () => {
+  const { imageTargetProblem, imagePathFormat } = await import("../lib/artifacts.ts");
+  const { executeTool } = await import("../lib/tools.ts");
+  const { createConversation } = await import("../lib/db.ts");
+  const s = setup(success);
+  writeFileSync(join(s.root, "hero.png"), png);
+  const context = { conversationId: createConversation("Images").id, workspace: s.root };
+  await assert.rejects(executeTool("generate_image", { prompt: "a reef", path: "hero.png" }, context), /hero\.png already exists\. .*No image was generated\./);
+  await assert.rejects(executeTool("generate_image", { prompt: "a reef", path: "diagram.svg" }, context), /must end in \.png, \.jpg, \.jpeg or \.webp\. No image was generated\./);
+  await assert.rejects(executeTool("generate_image", { prompt: "a reef", path: "../outside.png" }, context), /No image was generated\./);
+  assert.equal(s.requests.length, 0, "the image service was never called");
+  assert.equal(imageTargetProblem({ path: "hero.png", replace: true }, s.root), null, "an assigned output may be regenerated");
+  assert.equal(imagePathFormat("photo.JPG"), "jpeg"); assert.equal(imagePathFormat("herowebp"), null, "the extension needs its dot");
+  const made = (await executeTool("generate_image", { prompt: "a reef", path: "images/new.png" }, context)).result;
+  assert.equal(made.replaced, false); assert.equal(s.requests.length, 1);
+});

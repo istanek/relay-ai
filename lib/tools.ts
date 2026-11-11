@@ -22,6 +22,7 @@ import { testFailureGuidance } from "./testFailureGuidance";
 import { codingCoordinatorToolAllowed } from "./codingCapabilities";
 import { acknowledgeArtifactScope, assertOutputArtifactRoles, assertTemporaryArtifact, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "./artifactRegistry";
 import { notStarted } from "./failures";
+import { imageTargetProblem } from "./artifacts";
 import type { BotProfile, BotHandoff } from "./botTypes";
 import { RECALL_PAGE_BYTES, imageFrameHandle, messageObservationHandle, recall, recallImage, splitHandle } from "./observations";
 import { db, getAgentState, getObservation, getRun, listAttachments, listMessages, listObservations, savePlan, saveVerification } from "./db";
@@ -621,11 +622,14 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     case "generate_image": {
       const requestedPath = typeof args.path === "string" && args.path.trim() ? args.path.trim() : undefined;
       // A specialist may regenerate its own assigned image; anyone else never writes an image over an existing file.
-      const file = await generateImage(args.prompt as string, root, context.signal,
-        requestedPath ? { path: requestedPath, replace: executionRole() === "specialist" } : undefined);
+      const requested = requestedPath ? { path: requestedPath, replace: executionRole() === "specialist" } : undefined;
+      // Refused before anything is generated: nothing was sent, nothing is uncertain.
+      const problem = requested && imageTargetProblem(requested, root);
+      if (problem) throw notStarted(new Error(`${problem} No image was generated.`));
+      const file = await generateImage(args.prompt as string, root, context.signal, requested);
       if (context.runId && context.emit) publishCodeProgress({ id: `${context.runId}:${file.path}`, runId: context.runId,
         root, path: file.path, content: "", phase: "saved", operation: "write", sha256: file.sha256 }, context.emit);
-      return { result: file, detail: `Created ${file.path}` };
+      return { result: file, detail: `${file.replaced ? "Replaced" : "Created"} ${file.path}` };
     }
     case "set_task_contract":
     case "revise_checks":

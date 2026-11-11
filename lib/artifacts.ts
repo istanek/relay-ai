@@ -30,17 +30,36 @@ export function readImageArtifact(path: string, root: string) {
  * Saves a generated image. Without a requested path it gets a new name under images/. A requested path is used as given;
  * replacing an existing file there is allowed only when the caller says so (a specialist's assigned output).
  */
+/** The format a requested image path asks for, or null when it is not one an image can be saved as. */
+export const imagePathFormat = (path: string): "png" | "jpeg" | "webp" | null =>
+  (/\.(png|jpe?g|webp)$/i.exec(path)?.[1].toLowerCase().replace("jpg", "jpeg") as "png" | "jpeg" | "webp" | undefined) ?? null;
+
+/**
+ * Why an image cannot be saved at a requested path, or null. Asked before the image is generated: the service is slow
+ * and paid, and a path it can never be saved at used to be found only afterwards (audit 2026-11-11).
+ */
+export function imageTargetProblem(requested: { path: string; replace: boolean }, root: string): string | null {
+  if (!imagePathFormat(requested.path)) return "An image path must end in .png, .jpg, .jpeg or .webp.";
+  let target: string;
+  try { target = resolveInside(requested.path, root); } catch (error) { return error instanceof Error ? error.message : String(error); }
+  if (!existsSync(target)) return null;
+  if (statSync(target).isDirectory()) return `${requested.path} is a folder. Name the image file.`;
+  return requested.replace ? null : `${requested.path} already exists. Choose a new path; an image is never written over an existing file.`;
+}
+
 export function saveImageArtifact(bytes: Buffer, root: string, requested?: { path: string; replace: boolean }) {
   if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error("Generated image exceeds 24 MiB or is empty.");
   const type = imageType(bytes), path = requested?.path ?? `images/generated-${randomUUID()}.${type.extension}`;
   const target = resolveInside(path, root);
-  if (requested && existsSync(target) && !requested.replace) throw new Error(`${requested.path} already exists. Choose a new path; an image is never written over an existing file.`);
+  const problem = requested && imageTargetProblem(requested, root);
+  if (problem) throw new Error(problem);
+  const replaced = existsSync(target);
   assertOperationMayCommit();
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, bytes, { flag: requested?.replace ? "w" : "wx" });
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   if (readImageArtifact(path, root).sha256 !== sha256) throw new Error("Image changed immediately after saving.");
-  return { path: displayPath(target, root), bytes: bytes.length, sha256, verified: true, replaced: false };
+  return { path: displayPath(target, root), bytes: bytes.length, sha256, verified: true, replaced };
 }
 /**
  * The built-in browser's screenshot, named by its content: the same picture
