@@ -806,6 +806,23 @@ test("verification and review read one list of deliverables: a replaced check co
   assert.match(JSON.stringify(existing.notSaved), /name the file, not the folder assets/, "an existing folder is refused without a trailing slash too");
 });
 
+// Audit 2026-11-11: a sound file among the deliverables had to be "read with read_file", which refuses binary files, so
+// verify_task stayed refused and the run ended as needs_review however many times it was continued.
+test("the review asks for reads only of files read_file can show", async () => {
+  const s = await setup(goodWorker()), p = parent(s, { checks: false });
+  recordTaskContract(p.entry.run.id, contract(p.entry.run.id, [sortCheck,
+    { kind: "file_exists", target: "click.wav", description: "Click sound" }, { kind: "file_exists", target: "legacy.txt", description: "Legacy notes" }]));
+  writeFileSync(join(s.root, "click.wav"), Buffer.from([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x01, 0x00]));
+  writeFileSync(join(s.root, "legacy.txt"), Buffer.from([0x50, 0xf8, 0xed, 0x6c, 0x69, 0x9a]));
+  await dispatchCodingWorker(task, p.context);
+  const asked = codingReviewState(p.entry.run.id).reason;
+  assert.match(asked, /read_file: sort\.cjs\. /, "only the readable source is asked for");
+  assert.doesNotMatch(asked, /click\.wav|legacy\.txt/);
+  addMessage(p.conv.id, "tool", JSON.stringify(readWorkspaceFile("sort.cjs", s.root)), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  assert.equal(codingReviewState(p.entry.run.id), null);
+  assert.equal((await executeTool("verify_task", {}, p.context)).result.passed, true);
+});
+
 test("a stopped owner cannot rewrite legacy output declarations", async () => {
   const s = await setup(goodWorker()), p = parent(s);
   mkdirSync(join(s.root, "assets")); writeFileSync(join(s.root, "assets", "notes.txt"), "Asset\n");

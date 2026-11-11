@@ -14,7 +14,7 @@ import { taskTransaction } from "./taskSchema";
 import { splitHandle } from "./observations";
 import { readFileSync, realpathSync } from "node:fs";
 import { extname, relative, resolve } from "node:path";
-import { resolveInside } from "./workspace";
+import { readableAsText, resolveInside } from "./workspace";
 import { childWriteProgress } from "./codeProgress";
 import type { CodingPhase } from "./harness/completion";
 import { getFileChange, listFileChanges } from "./fileChanges";
@@ -320,7 +320,9 @@ export function codingReviewState(runId: string, requireVerification = false, ve
     if (change.state === "completed" && change.after.sha256 && (change.operation === "write_file" || (change.before.sha256 && known.has(change.before.sha256)))) known.add(change.after.sha256);
   }
   const unread = paths.flatMap((path, index) => {
-    if (imagePath(path)) return [];
+    // Source review is for what read_file can show. A binary or legacy-encoded deliverable is covered by its hash and
+    // its checks; demanding a read of it left verify_task refused for good (audit 2026-11-11).
+    if (imagePath(path) || !readableAsText(path, parent.workspace)) return [];
     const identity = canonical(path), ranges = (inspected.get(identity) ?? []).sort((a, b) => a.first - b.first), total = totalLines.get(identity);
     const scope = reviewScope(path, parent.workspace, current[index].sha256, known, [runId, ...children.map(run => run.id)]);
     if (scope === "all" && total === undefined) return [path];

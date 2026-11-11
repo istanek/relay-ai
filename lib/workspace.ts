@@ -122,6 +122,19 @@ export function writeWorkspaceFile(path: string, content: string, root = workspa
   return { path: displayPath(target, root), bytes: Buffer.byteLength(content), replaced, sha256, verified: true };
 }
 
+/**
+ * Whether read_file can show this file as it is: within the size limit, no NUL byte, valid UTF-8. A sound, a font, a
+ * PDF or a text in another encoding is not, and nothing may demand that such a file be read.
+ */
+export function readableAsText(path: string, root = workspaceRoot()): boolean {
+  try {
+    const target = resolveInside(path, root), info = statSync(target);
+    if (!info.isFile() || info.size > MAX_READ_BYTES) return false;
+    const bytes = readFileSync(target);
+    return !bytes.includes(0) && Buffer.from(bytes.toString("utf8"), "utf8").equals(bytes);
+  } catch { return false; }
+}
+
 export function readWorkspaceFile(path: string, root = workspaceRoot(), startLine = 1, maxLines?: number) {
   const target = resolveInside(path, root);
   const info = statSync(target);
