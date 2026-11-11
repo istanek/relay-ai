@@ -535,6 +535,31 @@ function errorReply(reply: BrowserReply, state: RunState, root: string, error: s
   return { result, detail };
 }
 
+// ---- Findings ------------------------------------------------------------------------------------------------
+
+/**
+ * What one action found, before it is put into words: the whole page, what changed on it, a failure, or a result that
+ * is complete in itself (a screenshot, a closed session). The call puts its finding into words once (render), against
+ * the page the model saw before the call.
+ */
+type Finding =
+  | { kind: "page"; reply: BrowserReply; head: string; options?: Parameters<typeof fullReply>[4] }
+  | { kind: "change"; reply: BrowserReply; head: string; options?: Parameters<typeof deltaReply>[4] }
+  | { kind: "failure"; reply: BrowserReply; error: string; options?: Parameters<typeof errorReply>[4] }
+  | { kind: "complete"; built: Built };
+
+function render(finding: Finding, state: RunState, root: string): Built {
+  switch (finding.kind) {
+    case "page": return fullReply(finding.reply, state, root, finding.head, finding.options);
+    case "change": return deltaReply(finding.reply, state, root, finding.head, finding.options);
+    case "failure": return errorReply(finding.reply, state, root, finding.error, finding.options);
+    case "complete": return finding.built;
+  }
+}
+
+const failed = (finding: Finding) => finding.kind === "failure"
+  || Boolean(finding.kind === "complete" ? finding.built.result.error : finding.options?.extra?.error);
+
 // ---- Actions and the requests they cause ---------------------------------------------------------------------
 
 type Target = { ref?: string; role: string; name: string };
@@ -554,7 +579,7 @@ type Interaction = { action: "click" | "type" | "press"; args: Args };
  * `asked` when the user approved it, not when it went in Auto mode.
  */
 type RequestOutcome = { label: string; ids: number[]; result: "sent" | "declined" | "not asked" | "refused" | "gone" | "cancelled"; reason?: string; asked?: boolean };
-type Interacted = { reply?: BrowserReply; built?: Built; outcome?: "refused"; element?: ElementFacts; requests: RequestOutcome[]; refused: RefusedRequest[]; firstError?: string; sentMore?: number };
+type Interacted = { reply?: BrowserReply; failure?: Finding; outcome?: "refused"; element?: ElementFacts; requests: RequestOutcome[]; refused: RefusedRequest[]; firstError?: string; sentMore?: number };
 
 const approvalMode = () => harnessSettings().approvalMode === "ask" ? "ask" : "auto";
 /**
@@ -590,12 +615,13 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
     // Main refuses here what it would refuse when typing (disabled, a file input, a line break in a one-line field...).
     const inspected = await act(bridge, { ...request, phase: "inspect" }, context.signal);
     adopt(state, inspected); count(inspected);
-    if (inspected.error || !inspected.element || !inspected.fingerprint) return { built: errorReply(inspected, state, root, inspected.error ?? "the page did not describe the element; take a snapshot"), requests: [], refused: [] };
+    if (inspected.error || !inspected.element || !inspected.fingerprint) return { failure: { kind: "failure", reply: inspected, error: inspected.error ?? "the page did not describe the element; take a snapshot" }, requests: [], refused: [] };
     const element = inspected.element, scope = urlScope(inspected.url, root);
     const classification = classifyAction({ action, element, key: args.key, pageUrl: inspected.url }), decision = decide(scope, classification.class);
     if (decision.verdict === "refuse") {
       const target: Target = { ref: element.ref, role: element.role, name: element.name }, why = classification.class === "blocked" ? classification.reason : `${decision.reason} (${classification.reason})`;
-      return { built: errorReply(inspected, state, root, `Refused ${actionPhrase(action, target, keyName)}: ${why}. ${action === "type" ? "Nothing was typed." : "No key was pressed."}`), outcome: "refused", requests: [], refused: [] };
+      const error = `Refused ${actionPhrase(action, target, keyName)}: ${why}. ${action === "type" ? "Nothing was typed." : "No key was pressed."}`;
+      return { failure: { kind: "failure", reply: inspected, error }, outcome: "refused", requests: [], refused: [] };
     }
     // A secret typed on the user's own page (a dummy login) may never reach an external site: main remembers it.
     secret = classification.class === "credential";
@@ -822,18 +848,26 @@ export async function runBrowser(args: Record<string, unknown>, context: ToolCon
   const bridge = browserBridge();
   if (!bridge) throw new Error(DESKTOP_ONLY);
   const parsed = browserArguments(args), root = resolve(workspace), state = stateFor(sessionKey(context), context, root);
+  const built = render(await runAction(bridge, parsed, context, state, root), state, root);
+  doing(state, "idle", built.detail);
+  return { result: built.result, detail: built.detail, ...(built.images ? { images: built.images } : {}) };
+}
+
+/** One action, with its line in the live view and in the log. */
+async function runAction(bridge: BrowserBridge, args: Args, context: ToolContext, state: RunState, root: string): Promise<Finding> {
   const logged = { ms: 0, navigated: false, errors: 0, failed: 0, blocked: 0, outcome: "ok" as Outcome };
-  doing(state, parsed.action === "open" || parsed.action === "back" ? "loading" : "acting", startingLine(parsed, state));
+  doing(state, args.action === "open" || args.action === "back" ? "loading" : "acting", startingLine(args, state));
   // Counted before formatting, which advances what counts as new.
   const count = (reply: BrowserReply) => {
     const found = reported(reply, state, false);
     Object.assign(logged, { ms: reply.ms, navigated: reply.navigated, errors: found.errorTotal, failed: found.failed.length, blocked: found.blocked.length + found.popups.length });
   };
   try {
-    const built = await perform(bridge, parsed, context, state, root, count, outcome => { logged.outcome = outcome; });
-    if (logged.outcome === "ok" && built.result.error) logged.outcome = "error";
-    doing(state, "idle", built.detail);
-    return { result: built.result, detail: built.detail, ...(built.images ? { images: built.images } : {}) };
+    const finding = await perform(bridge, args, context, state, root, count, outcome => { logged.outcome = outcome; });
+    if (logged.outcome === "ok" && failed(finding)) logged.outcome = "error";
+    // Where the session is now, for the log line; what the model was shown changes when the finding is rendered.
+    if (finding.kind !== "complete" && finding.reply.url) { state.url = finding.reply.url; state.scope = urlScope(finding.reply.url, root); }
+    return finding;
   } catch (error) {
     logged.outcome = context.signal?.aborted ? "stopped" : "failed";
     if (error instanceof Error && !context.signal?.aborted) error.message = withoutQueries(error.message);
@@ -841,24 +875,25 @@ export async function runBrowser(args: Record<string, unknown>, context: ToolCon
     throw error;
   } finally {
     // Structured fields only: no URL, no typed text, no page content.
-    log("info", "browser.action", { runId: context.runId ?? null, action: parsed.action, scope: state.scope, ms: logged.ms, navigated: logged.navigated, errors: logged.errors, failed: logged.failed, blocked: logged.blocked, outcome: logged.outcome });
+    const { ms, navigated, errors, failed: failedRequests, blocked, outcome } = logged;
+    log("info", "browser.action", { runId: context.runId ?? null, action: args.action, scope: state.scope, ms, navigated, errors, failed: failedRequests, blocked, outcome });
   }
 }
 
-async function perform(bridge: BrowserBridge, args: Args, context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void, mark: (outcome: Outcome) => void): Promise<Built> {
+async function perform(bridge: BrowserBridge, args: Args, context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void, mark: (outcome: Outcome) => void): Promise<Finding> {
   try { return await performAction(bridge, args, context, state, root, count, mark); }
   catch (error) {
     // Main stopped answering: act() closed the session; the model gets a plain error and may open the page again.
     if (!(error instanceof BridgeTimeout)) throw error;
     mark("error");
-    return { result: { summary: error.message, error: error.message }, detail: cut(error.message, 120) };
+    return { kind: "complete", built: { result: { summary: error.message, error: error.message }, detail: cut(error.message, 120) } };
   }
 }
 
-async function performAction(bridge: BrowserBridge, args: Args, context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void, mark: (outcome: Outcome) => void): Promise<Built> {
+async function performAction(bridge: BrowserBridge, args: Args, context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void, mark: (outcome: Outcome) => void): Promise<Finding> {
   const key = state.key;
   const call = async (request: BrowserRequest) => { const reply = await act(bridge, request, context.signal); adopt(state, reply); count(reply); return reply; };
-  const failed = (reply: BrowserReply, fallback: string) => errorReply(reply, state, root, reply.error ?? fallback);
+  const failure = (reply: BrowserReply, fallback: string): Finding => ({ kind: "failure", reply, error: reply.error ?? fallback });
   // Another document, or main saw a navigation: main's wait does not report one, and a page may also move by itself.
   const moved = (reply: BrowserReply) => reply.navigated || Boolean(state.url && reply.url && withoutHash(reply.url) !== withoutHash(state.url));
   switch (args.action) {
@@ -871,28 +906,28 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       // panel for this run (lib/chatView.ts); the same view again changes nothing there.
       if (context.runId) context.emit?.({ type: "browser_view", conversationId: context.conversationId, runId: context.runId });
       const reply = await call({ session: key, action: "open", url: target.url, root, blockedOrigins });
-      if (reply.error || !reply.page) return failed(reply, `${target.display} did not load`);
-      return fullReply(reply, state, root, `Loaded ${displayUrl(reply.url, root)}`);
+      if (reply.error || !reply.page) return failure(reply, `${target.display} did not load`);
+      return { kind: "page", reply, head: `Loaded ${displayUrl(reply.url, root)}` };
     }
     case "snapshot": {
       const filter = args.text || undefined;
       const reply = await call({ session: key, action: "snapshot", ...(filter ? { filter } : {}) });
-      if (reply.error || !reply.page) return failed(reply, "the page returned no snapshot");
-      return fullReply(reply, state, root, displayUrl(reply.url, root), { current: true, filter });
+      if (reply.error || !reply.page) return failure(reply, "the page returned no snapshot");
+      return { kind: "page", reply, head: displayUrl(reply.url, root), options: { current: true, filter } };
     }
     case "viewport": {
       const reply = await call({ session: key, action: "viewport", width: args.width, height: args.height });
-      if (reply.error || !reply.page) return failed(reply, "the page returned no snapshot after resizing");
+      if (reply.error || !reply.page) return failure(reply, "the page returned no snapshot after resizing");
       forgetPage(state);
-      return fullReply(reply, state, root, `Viewport ${reply.page.viewport.width} × ${reply.page.viewport.height} CSS pixels`, {
+      return { kind: "page", reply, head: `Viewport ${reply.page.viewport.width} × ${reply.page.viewport.height} CSS pixels`, options: {
         current: true,
         extra: { viewport: reply.page.viewport, responsiveCheck: "Viewport resized in the same private session; use the fresh refs. Check layout and controls at this width. This does not emulate a mobile device or touch input." },
-      });
+      } };
     }
     case "click": case "type": case "press": {
       const interaction = await interact(bridge, { action: args.action, args }, context, state, root, count);
       if (interaction.outcome) mark(interaction.outcome);
-      if (interaction.built) return interaction.built;
+      if (interaction.failure) return interaction.failure;
       const reply = interaction.reply!, element = reply.element ?? interaction.element;
       const target: Target = element ? { ref: element.ref, role: element.role, name: element.name } : { ref: args.ref, role: "element", name: "" };
       const keyName = args.key === undefined ? undefined : keyLabel(args.key);
@@ -902,45 +937,47 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       const error = interaction.firstError ?? report.error, extra = { ...report.fields, ...(error ? { error } : {}) };
       if (reply.error || !reply.page) {
         // The decision that continued the action is main's own step: the model knows the action it took.
-        const failure = error ?? reply.error?.replace(/^decide\b/, args.action) ?? "the page returned no snapshot", sent = report.fields.sent as string[] | undefined;
-        return errorReply(reply, state, root, sent ? alreadySent(sent, phrase, failure) : failure, { extra: report.fields, ...(report.head ? { head: report.head } : {}) });
+        const reason = error ?? reply.error?.replace(/^decide\b/, args.action) ?? "the page returned no snapshot";
+        const sent = report.fields.sent as string[] | undefined, options = { extra: report.fields, ...(report.head ? { head: report.head } : {}) };
+        return { kind: "failure", reply, error: sent ? alreadySent(sent, phrase, reason) : reason, options };
       }
       const head = report.head ?? (args.action === "click" ? `Clicked ${described(target)}`
         : args.action === "type" ? (element?.tag === "select" ? `Chose '${cut(args.text ?? "", 60)}' in ${described(target)}` : `Typed ${plural([...(args.text ?? "")].length, "character")} into ${described(target)}${keyName ? ` and pressed ${keyName}` : ""}`)
         : `Pressed ${keyName}${keyTarget(target) ? ` on ${described(target)}` : ""}`);
-      if (moved(reply)) return fullReply(reply, state, root, `${head} · opened ${displayUrl(reply.url, root)}`, { navigated: true, parts: report.parts, extra });
-      return deltaReply(reply, state, root, head, { parts: report.parts, extra });
+      const options = { parts: report.parts, extra };
+      if (moved(reply)) return { kind: "page", reply, head: `${head} · opened ${displayUrl(reply.url, root)}`, options: { navigated: true, ...options } };
+      return { kind: "change", reply, head, options };
     }
     case "scroll": {
       const reply = await call({ session: key, action: "scroll", ...(args.ref ? { ref: args.ref } : args.amount !== undefined ? { amount: args.amount } : {}) });
-      if (reply.error || !reply.page) return failed(reply, "the page returned no snapshot");
-      if (moved(reply)) return fullReply(reply, state, root, `Scrolled · opened ${displayUrl(reply.url, root)}`, { navigated: true });
-      return deltaReply(reply, state, root, args.ref ? `Scrolled to ${args.ref}` : "Scrolled", { scrolled: true,
-        extra: { scroll: { ...reply.page.scroll } } });
+      if (reply.error || !reply.page) return failure(reply, "the page returned no snapshot");
+      if (moved(reply)) return { kind: "page", reply, head: `Scrolled · opened ${displayUrl(reply.url, root)}`, options: { navigated: true } };
+      const options = { scrolled: true, extra: { scroll: { ...reply.page.scroll } } };
+      return { kind: "change", reply, head: args.ref ? `Scrolled to ${args.ref}` : "Scrolled", options };
     }
     case "wait": {
       const text = args.text || undefined;
       const reply = await call({ session: key, action: "wait", ...(text ? { text } : {}), ...(args.ms !== undefined ? { ms: args.ms } : {}) });
-      if (!reply.page) return failed(reply, "the page returned no snapshot");
+      if (!reply.page) return failure(reply, "the page returned no snapshot");
       const head = text ? (reply.found ? `'${cut(text, 60)}' appeared` : reply.error ?? `'${cut(text, 60)}' did not appear`) : `Waited ${seconds(args.ms ?? 0)}`;
       // Text that never came is an error with the page as it is now: a red stage, and the model sees what is there instead.
       const extra = { ...(text ? { found: Boolean(reply.found) } : {}), ...(reply.error ? { error: reply.error } : {}) };
-      if (moved(reply)) return fullReply(reply, state, root, `${head} · opened ${displayUrl(reply.url, root)}`, { navigated: true });
-      return deltaReply(reply, state, root, head, { extra });
+      if (moved(reply)) return { kind: "page", reply, head: `${head} · opened ${displayUrl(reply.url, root)}`, options: { navigated: true } };
+      return { kind: "change", reply, head, options: { extra } };
     }
-    case "screenshot": return screenshot(bridge, context, state, root, count);
+    case "screenshot": return { kind: "complete", built: await screenshot(bridge, context, state, root, count) };
     case "back": {
       const reply = await call({ session: key, action: "back" });
-      if (reply.error || !reply.page) return failed(reply, "the page returned no snapshot");
-      if (moved(reply)) return fullReply(reply, state, root, `Back to ${displayUrl(reply.url, root)}`, { navigated: true });
-      return deltaReply(reply, state, root, "Went back within the page");
+      if (reply.error || !reply.page) return failure(reply, "the page returned no snapshot");
+      if (moved(reply)) return { kind: "page", reply, head: `Back to ${displayUrl(reply.url, root)}`, options: { navigated: true } };
+      return { kind: "change", reply, head: "Went back within the page" };
     }
     case "close": {
       const reply = await call({ session: key, action: "close" });
       // Approvals and declines stay for the rest of the run; the page does not.
       state.instance = undefined; state.url = ""; state.scope = "none"; state.seen = 0; state.pageSince = 0; forgetPage(state);
       const summary = reply.notes[0]?.startsWith("No browser session") ? "No browser session was open" : "Closed the browser session";
-      return { result: { summary }, detail: summary };
+      return { kind: "complete", built: { result: { summary }, detail: summary } };
     }
     default: throw new Error(`Unknown browser action ${String(args.action).slice(0, 20)}.`);
   }
