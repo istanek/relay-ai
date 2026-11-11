@@ -161,7 +161,8 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
         // The result could not be confirmed, but the run still ends: one left "running" holds its chat until a restart.
         log("error", "run.finish_failed", { runId: run.id, ...describeError(error) });
         if (terminal.status === "completed") {
-          terminal = { status: "needs_review", reason: "Finishing this run failed before its result could be confirmed. Inspect the result before relying on it." };
+          terminal = { status: "needs_review",
+            reason: "Finishing this run failed before its result could be confirmed. Inspect the result before relying on it." };
           learn = false;
         }
       }
