@@ -80,10 +80,21 @@ test('checks replaced along the way are reported with a completed result', () =>
   assert.match(decision.notes[0], /c7 replaced c3/);
 });
 
+// Audit 2026-11-11: before any worker had run, the coordinator was told to wait for one.
+test('a coding coordinator is told the next step of its phase', () => {
+  const told = phase => evaluateCompletion(snapshot({ codingReview: { reason: 'R.', phase } }));
+  assert.match(told('worker').actions[0], /dispatch_coding_worker/);
+  assert.equal(told('worker').reason, 'R.', 'nothing to review before a worker has run');
+  assert.match(told('read').actions[0], /Read the files the worker changed/);
+  assert.match(told('read').reason, /^The worker's result has not been reviewed yet: R./);
+  assert.match(told('verification').actions[0], /^Run verify_task/);
+  assert.match(told('implementation').actions[0], /next coding batch/);
+});
+
 test('every blocked decision offers at least one action', () => {
   const cases = [
     snapshot({ verification: failedVerification(), inputsUnchangedSinceVerification: true }),
-    snapshot({ codingReview: { reason: 'the worker changed 3 files' } }),
+    ...['worker', 'implementation', 'read', 'verification', 'blocked'].map(phase => snapshot({ codingReview: { reason: 'the state of the coding work', phase } })),
     snapshot({ pendingReviews: [{ reviewer: 'Einstein', reason: 'missing' }] }),
   ];
   for (const item of cases) {

@@ -14,6 +14,21 @@
  */
 import type { ContractStatus } from "./contract";
 
+/**
+ * Where a coding task stands for its coordinator: no worker has run yet, a batch is still to be assigned, the
+ * worker's files are to be read, they are to be verified, or something outside these steps is in the way.
+ */
+export type CodingPhase = "worker" | "implementation" | "read" | "verification" | "blocked";
+
+/** The next step of each phase, as the coordinator is told it. */
+const CODING_ACTIONS: Record<CodingPhase, string[]> = {
+  worker: ["Record the task contract (set_task_contract) if it is missing, then give the work to the coding worker (dispatch_coding_worker)."],
+  implementation: ["Parts are still missing: dispatch the next coding batch for them (dispatch_coding_worker)."],
+  read: ["Read the files the worker changed (read_file), then run verify_task."],
+  verification: ["Run verify_task."],
+  blocked: ["Do what the reason names. If that is not in your hands, say exactly what remains unfinished and why."],
+};
+
 export type Role = "owner" | "implementation" | "consultation" | "specialist";
 
 export type CompletionSnapshot = {
@@ -34,8 +49,8 @@ export type CompletionSnapshot = {
   };
   /** Inputs did not change since the last verification, so running it again would repeat the same result. */
   inputsUnchangedSinceVerification: boolean;
-  /** A coding coordinator has not yet inspected what its worker changed. */
-  codingReview: null | { reason: string; workerStillRunning?: boolean };
+  /** A coding coordinator's work is not yet in a reviewable, verified state; `phase` says which step is next. */
+  codingReview: null | { reason: string; phase: CodingPhase };
   /** Reviews the user asked for that are not current yet. */
   pendingReviews: { reviewer: string; reason: string }[];
   /** specialist: assigned output files this run has not written yet. */
@@ -91,9 +106,9 @@ type Blocker = { reason: string; actions: string[] };
 
 function workBlockers(s: CompletionSnapshot): Blocker[] | "verify" | { stop: string } {
   if (s.codingReview) {
-    return [{ reason: `The worker's result has not been reviewed yet: ${s.codingReview.reason}`,
-      actions: s.codingReview.workerStillRunning ? ["Wait for the coding worker to hand back."]
-        : ["Read the files the worker changed (read_file), then run verify_task.", "Or dispatch the next coding batch for the missing parts."] }];
+    const { phase, reason } = s.codingReview;
+    // Only a handed-back result can be "not reviewed yet"; before a worker has run there is nothing to review.
+    return [{ reason: phase === "read" || phase === "verification" ? `The worker's result has not been reviewed yet: ${reason}` : reason, actions: CODING_ACTIONS[phase] }];
   }
   if (!s.verificationRequired) return [];
   const verification = s.verification;

@@ -194,7 +194,7 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
       ...(saved.acceptanceCoverage ? { requirements: saved.acceptanceCoverage } : {}),
     } : null,
     inputsUnchangedSinceVerification: inputs.currentFailure,
-    codingReview: codingGap ? { reason: codingGap.reason, workerStillRunning: codingGap.phase === "worker" } : null,
+    codingReview: codingGap ? { reason: codingGap.reason, phase: codingGap.phase } : null,
     pendingReviews: reviews.map(review => ({ reviewer: name(review.reviewer), reason: review.reason })),
     missingOutputs: missingSpecialistOutputs(ctx.runId),
     unresolvedOperation: unresolvedOperation(ctx.runId),

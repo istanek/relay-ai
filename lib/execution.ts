@@ -113,6 +113,9 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       signal: controller.signal, remainingMs: entry.remainingMs, resume: options.resume, maxRounds: options.maxRounds, bot: run.bot_snapshot ? JSON.parse(run.bot_snapshot) : undefined, scheduled: options.scheduled,
       modelReasoning: options.modelReasoning }).finally(() => { activity.recorder.finish(); });
     controller.signal.throwIfAborted();
+    // The loop returned its outcome inside the limit. What follows is bookkeeping: a limit firing during the title or
+    // the cleanup used to turn a judged, verified result into "time limit" or a false "files changed" (audit 2026-11-11).
+    entry.stopClock();
     verificationFence = outcome.status === "completed"
       && requiresArtifactVerification(run.bot_snapshot ? JSON.parse(run.bot_snapshot) : getBot())
       && getAgentState(run.conversation_id).verification?.passed === true;

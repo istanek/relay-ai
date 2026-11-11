@@ -9,7 +9,10 @@ import { codingParentRun } from "./codingOrchestrationState";
 import { cancelRunLearning, pendingRunLearning } from "./runLearning";
 import { assertRunMayAct, requestRunCancellation } from "./runLifecycle";
 
-type ActiveRun = { run: AgentRun; controller: AbortController; dispose: () => void; pauseTimeout: () => () => void; remainingMs: () => number };
+type ActiveRun = { run: AgentRun; controller: AbortController; dispose: () => void; pauseTimeout: () => () => void; remainingMs: () => number;
+  /** The time limit is for the agent's work. Once its loop has returned an outcome, finishing up (title, cleanup, the
+   *  final freshness check) must not be cut off by it; Stop still aborts the controller. */
+  stopClock: () => void };
 const shared = globalThis as typeof globalThis & { sparkChatRuns?: Map<string, ActiveRun> };
 const active = () => shared.sparkChatRuns ??= new Map();
 
@@ -45,6 +48,7 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
   let timer = Number.isFinite(remaining) ? setTimeout(expire, remaining) : undefined;
   const entry: ActiveRun = { run, controller, dispose: () => { clearTimeout(timer); active().delete(run.id); },
     remainingMs: () => Math.max(0, paused ? remaining : deadline - Date.now()),
+    stopClock: () => { clearTimeout(timer); timer = undefined; },
     pauseTimeout: () => {
       if (paused) throw new Error("This run is already waiting for approval.");
       paused = true; remaining = Math.max(1, deadline - Date.now()); clearTimeout(timer);

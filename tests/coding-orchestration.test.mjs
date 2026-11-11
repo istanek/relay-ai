@@ -716,7 +716,7 @@ test("need-worker reminder does not consume parent source-review recovery after 
   assert.equal(checks[0].state, "error"); assert.match(checks[0].content, /Coding review incomplete:.*read_file/);
   assert.equal(checks[1].state, "done");
   assert.equal(events.filter(event => event.type === "replace_reply").length, 0);
-  assert.deepEqual(events.filter(event => event.type === "correction").map(event => event.reason.match(/^The worker's result has not been reviewed yet: (No coding worker has run|The main bot must read)/)?.[1]),
+  assert.deepEqual(events.filter(event => event.type === "correction").map(event => event.reason.match(/^(?:The worker's result has not been reviewed yet: )?(No coding worker has run|The main bot must read)/)?.[1]),
     ["No coding worker has run", "The main bot must read"], "Each distinct unfinished state is pointed out on its own");
   assert.equal(rows.filter(row => row.role === "assistant" && row.state === "rejected").length, 0);
   assert.ok(result.answer.endsWith(rows.filter(row => row.role === "assistant" && row.state === "done" && row.content).at(-1).content));
@@ -962,7 +962,9 @@ test("each unfinished coding review state is pointed out with concrete actions, 
     { round: round++, storedId: stored.id, content: stored.content, retractCandidate: () => retracted++, markCorrected: () => annotated++ }); };
   const note = () => listMessages(p.conv.id).find(row => row.id === stored.id).runtime_note;
   assert.equal(codingReviewState(p.entry.run.id).phase, "worker"); assert.equal(await evaluate(), "continue");
-  assert.match(note(), /^TASK NOT FINISHED\. The worker's result has not been reviewed yet: No coding worker has run.*What you can do:\n- /s);
+  // Audit 2026-11-11: before any worker has run there is no result to review, and the step is to dispatch, not to wait.
+  assert.match(note(), /^TASK NOT FINISHED\. No coding worker has run.*What you can do:\n- Record the task contract .*dispatch_coding_worker/s);
+  assert.doesNotMatch(note(), /Wait for the coding worker|has not been reviewed yet/);
   const first = await dispatchCodingWorker(task, p.context);
   assert.equal(codingReviewState(p.entry.run.id).phase, "read"); assert.equal(await evaluate(), "continue");
   assert.match(note(), /must read .*sort\.cjs.*What you can do:\n- Read the files the worker changed \(read_file\), then run verify_task\./s);

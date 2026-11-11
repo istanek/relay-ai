@@ -16,6 +16,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { extname, relative, resolve } from "node:path";
 import { resolveInside } from "./workspace";
 import { childWriteProgress } from "./codeProgress";
+import type { CodingPhase } from "./harness/completion";
 import { getFileChange, listFileChanges } from "./fileChanges";
 import { lineDiff } from "./lineDiff";
 import type { ToolContext } from "./tools";
@@ -154,7 +155,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   } finally { context.signal.removeEventListener("abort", cancel); releaseWorkspaceWriter(child.run.id); child.dispose(); }
 }
 
-export type CodingReviewState = { phase: "worker" | "implementation" | "read" | "verification" | "blocked"; childRunId?: string; reason: string };
+export type CodingReviewState = { phase: CodingPhase; childRunId?: string; reason: string };
 
 /** Lines read around each change, and the size under which an artifact is simply read whole. */
 const REVIEW_MARGIN = 30, SMALL_ARTIFACT_LINES = 300;
