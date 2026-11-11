@@ -46,11 +46,11 @@ workera během čekání, specialisté souběžně (zámek jen kolem uložení o
 
 | # | Nález | Ověření | Stav |
 |---|---|---|---|
-| B1 | Časový limit běhu zůstává aktivní po návratu smyčky (`lib/execution.ts:115-151`, `lib/runs.ts:42`): generování názvu nebo úklid po dokončení shodí hotový běh na `budget_exhausted`, nebo plot čerstvosti vrátí „soubory se změnily“ kvůli přerušení | čtením | otevřené |
+| B1 | Časový limit běhu zůstává aktivní po návratu smyčky (`lib/execution.ts:115-151`, `lib/runs.ts:42`): generování názvu nebo úklid po dokončení shodí hotový běh na `budget_exhausted`, nebo plot čerstvosti vrátí „soubory se změnily“ kvůli přerušení | čtením | **opraveno** |
 | B2 | Odpověď uvnitř časové rezervy: vlastní závěrečné `verify_task` harnessu se odmítne (`runLoopDispatch.ts:83`), usazení procesů má 1 ms (`runLoopCompletion.ts:177`) | čtením | otevřené |
-| B3 | Chyby nástrojů se počítají jako nový důkaz (`runProgress.ts:401`): odmítnutí `verify_task` s měnícím se textem a opakovaně selhávající příkaz s měnícím se časem nejsou stagnace | spuštěno | otevřené |
+| B3 | Chyby nástrojů se počítají jako nový důkaz (`runProgress.ts:401`): odmítnutí `verify_task` s měnícím se textem a opakovaně selhávající příkaz s měnícím se časem nejsou stagnace | spuštěno | **opraveno** |
 | B4 | Po vyčerpané obnově streamu další prázdná/přerušená odpověď shodí běh na `failed`; závěrečné kolo nemá obnovu žádnou (`llm.ts:569-610`) | čtením | otevřené |
-| B5 | `workerStillRunning` z nesprávné fáze: „No coding worker has run“ dostane akci „Wait for the coding worker“ (`runLoopCompletion.ts:197`) | spuštěno | otevřené |
+| B5 | `workerStillRunning` z nesprávné fáze: „No coding worker has run“ dostane akci „Wait for the coding worker“ (`runLoopCompletion.ts:197`) | spuštěno | **opraveno** |
 | B6 | Konzultant/specialista nemůže na sdíleném limitu požadavků poslat závěrečnou odpověď (`taskCoordinator.ts:121`) | spuštěno | otevřené |
 | B7 | Kolo, které je jen textové volání nástroje, se přijme jako odpověď; `withoutTextToolCalls` vrací syrový text, když nic jiného nezbude | čtením + spuštěno | otevřené |
 | B8 | Počítadlo stejného bloku platí celý běh a klíčuje se volným textem; chybějící výstup znovu spouští celé ověření | čtením | otevřené |
@@ -68,20 +68,20 @@ bez platného ověření, stagnace, Jev.
 
 | # | Nález | Ověření | Stav |
 |---|---|---|---|
-| C1 | Hlídač revize chce `read_file` i u souborů, které přečíst nejdou (binární, nad 2 MiB, ne-UTF-8: hash textu ≠ hash bajtů); `verify_task` zůstane odmítnuté (`codingOrchestration.ts:275-325`) | spuštěno | otevřené |
-| C2 | Žádosti o schválení od specialistů a konzultantů se v chatu rodiče neukážou a čas rodiče běží (`toolApprovals.ts:94`, `runs.ts:79`) | spuštěno | otevřené (bezpečnostně citlivý modul) |
+| C1 | Hlídač revize chce `read_file` i u souborů, které přečíst nejdou (binární, nad 2 MiB, ne-UTF-8: hash textu ≠ hash bajtů); `verify_task` zůstane odmítnuté (`codingOrchestration.ts:275-325`) | spuštěno | **opraveno** |
+| C2 | Žádosti o schválení od specialistů a konzultantů se v chatu rodiče neukážou a čas rodiče běží (`toolApprovals.ts:94`, `runs.ts:79`) | spuštěno | **opraveno**: mění jen, kde je žádost vidět, a pauzu hodin rodiče; co je povoleno, se nemění (citlivý modul, ke kontrole vlastníkem) |
 | C3 | Nový soubor specialisty nezneplatní dřívější ověření rodiče | spuštěno | **opraveno** |
 | C4 | Složka jde přidělit jako výstup specialisty a stane se neověřitelným výstupem | spuštěno | **opraveno** |
-| C5 | Po šesti nedostupných dávkách už úkol nejde nikdy spustit; čekání ignoruje uplynulý čas (`codingOrchestration.ts:35-57`) | čtením | otevřené |
+| C5 | Po šesti nedostupných dávkách už úkol nejde nikdy spustit; čekání ignoruje uplynulý čas (`codingOrchestration.ts:35-57`) | čtením | **opraveno** |
 | C6 | Dávky bez práce (model neodpověděl, „Send now“) ukrajují z limitu oprav; čekání běží před odmítnutím | čtením | otevřené |
-| C7 | `generate_image` kontroluje cestu až po placeném generování, hlásí nepravdivý důvod a běh pak nejde dokončit | spuštěno | otevřené |
+| C7 | `generate_image` kontroluje cestu až po placeném generování, hlásí nepravdivý důvod a běh pak nejde dokončit | spuštěno | **opraveno** |
 | C8 | Existující soubor se počítá jako vytvořený a specialista jako hotový bez zápisu | spuštěno | **opraveno** |
 | C9 | Zastaralý hash u HTML výstupu specialisty zapíše sourozenecký soubor mimo přidělení (`tools.ts:766`) | spuštěno | **opraveno** |
 | C10 | „Kód není výstup specialisty“ kryje jen 22 přípon (`.ps1`, `.sh`, `.php`, `.json`, `.svg` projdou) | spuštěno | rozhodnutí |
-| C11 | Totéž co B5 | čtením | otevřené |
-| C12 | `generate_image` specialisty přepíše cizí soubor bez schválení a záznamu, hlásí `replaced: false` | spuštěno | otevřené |
+| C11 | Totéž co B5 | čtením | **opraveno** |
+| C12 | `generate_image` specialisty přepíše cizí soubor bez schválení a záznamu, hlásí `replaced: false` | spuštěno | **opraveno** |
 | C13 | Tři relace prohlížeče pro tři konzultanty a vedoucího: čtvrtý `open` vyhodí čekajícího (`browser-sessions.js:39`) | čtením | rozhodnutí |
-| C14 | `workerModelUnavailable` nepozná timeouty spojení a chytí hlášku prohlížeče | spuštěno | otevřené |
+| C14 | `workerModelUnavailable` nepozná timeouty spojení a chytí hlášku prohlížeče | spuštěno | **opraveno** |
 | C15 | Nepravdivé texty odmítnutí pro roli/příčinu (`tools.ts:430`, `delegation.ts:137,153`) | čtením | otevřené |
 
 Ověřeno jako správné: pořadí bran v `executeTool`, uzavření specialisty do jeho cest (`..`, velikost písmen,
@@ -91,14 +91,14 @@ symlinky), konzultant bez zápisu, zámek zápisu, souběh, rozpočet dětí, fr
 
 | # | Nález | Ověření | Stav |
 |---|---|---|---|
-| A1 | Soubor, který úkol zapsal a pak smazal/přejmenoval, zůstává povinným výstupem; ověření nemůže projít (`artifactVerification.ts:63-89`) | spuštěno | otevřené |
-| A2 | Textové aserce bez selektoru čtou `textContent` těla: zdroják skriptů a skrytý text (falešný průchod, falešné selhání), ořez na 16 000 znaků, tělo s nulovou výškou „není vidět“ (`html-verifier-probe.js:151`) | čtením + DOM v Edge | otevřené |
+| A1 | Soubor, který úkol zapsal a pak smazal/přejmenoval, zůstává povinným výstupem; ověření nemůže projít (`artifactVerification.ts:63-89`) | spuštěno | **opraveno** |
+| A2 | Textové aserce bez selektoru čtou `textContent` těla: zdroják skriptů a skrytý text (falešný průchod, falešné selhání), ořez na 16 000 znaků, tělo s nulovou výškou „není vidět“ (`html-verifier-probe.js:151`) | čtením + DOM v Edge | **opraveno** |
 | A3 | Propojená projektová kontrola, kterou plán ověření vynechá, blokuje požadavek navždy („no result yet“) | spuštěno | otevřené |
-| A4 | `readContract` vyhodí výjimku na starém kontraktu (Playwright selektor v kroku, review bez `paths`): stav konverzace nejde načíst (`contract.ts:319`) | spuštěno | otevřené |
-| A5 | MAX_CHECKS 200 počítá i nahrazené kontroly: na stropu nejde přidat ani nahradit | spuštěno | otevřené |
+| A4 | `readContract` vyhodí výjimku na starém kontraktu (Playwright selektor v kroku, review bez `paths`): stav konverzace nejde načíst (`contract.ts:319`) | spuštěno | **opraveno** |
+| A5 | MAX_CHECKS 200 počítá i nahrazené kontroly: na stropu nejde přidat ani nahradit | spuštěno | **opraveno** |
 | A6 | `checkProblems` přijme cíle, které ověřovač neumí: mimo workspace (shodí celé `verify_task`), URL končící `.html`, čekání nad rozpočet 90 s | spuštěno | otevřené |
 | A7 | `source_read` se počítá jako důkaz chování i artefaktu (`checks.ts:116`) | spuštěno | rozhodnutí |
-| A8 | `projectCheckRunsBehavior` hledá „test“ i v názvu složky (`contract.ts:239`) | spuštěno | otevřené |
+| A8 | `projectCheckRunsBehavior` hledá „test“ i v názvu složky (`contract.ts:239`) | spuštěno | **opraveno** |
 | A9 | Nahrazení `file_unchanged` jiným zápisem cesty znovu zachytí baseline (obejde „testy se nesmí změnit“) | spuštěno | otevřené |
 | A10 | Totéž co C3 | čtením | **opraveno** |
 | A11 | Aktuálnost review: přepis příkazem po review ji nezneplatní; pozdější běh téhož bota jako specialisty platné review zahodí (`finalReviewEvidence.ts:99-128`) | čtením | otevřené |
