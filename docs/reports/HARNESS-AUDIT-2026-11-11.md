@@ -26,11 +26,12 @@ Kam mizí čas a tokeny:
 
 | # | Návrh | Odhad přínosu | Povaha | Stav |
 |---|---|---|---|---|
-| D1 | `browser` přijme seznam kroků ve stejném slovníku jako kontroly (selektory i ref) | −300 kol, 10–15 % času, 35–45 % prompt tokenů | zjednodušení | rozhodnutí |
+| D1 | `browser` přijme seznam kroků ve stejném slovníku jako kontroly (selektory i ref) | −300 kol, 10–15 % času, 35–45 % prompt tokenů | zjednodušení | **opraveno** `a2b61c0` (struktura), `0a1915b` (`untrustedContent`), `bcc953c`: volání je seznam akcí, `steps` až 12, `selector` u click/type/scroll; přínos na živém běhu ještě neměřen |
 | D2 | Neúspěšné `verify_task` neukončí dávku workera (konec: úspěch, odpověď, 64 kol) | 5–10 % času | odebrání pravidla | rozhodnutí |
 | D3 | Komprimace: krok po kroku, který nedosáhl cíle, má čekat na plný rozpočet; rozpočet se ale posouval o jednotky tokenů a čekání nikdy neplatilo | ~200 s v běhu 1; rozhoduje o použitelnosti 32k | chyba | **opraveno** `25b9c08` |
-| D4 | Výsledek `dispatch_coding_worker` rovnou obsahuje změněné úseky (počítají se jako přečtené) | ~10 kol na běh | zjednodušení | rozhodnutí |
+| D4 | Výsledek `dispatch_coding_worker` rovnou obsahuje změněné úseky (počítají se jako přečtené) | ~10 kol na běh | zjednodušení | částečně `51d6676` (struktura), `8974ba8`: předávka jmenuje přesně to, co brána bude chtít (`sourceToRead` jako argumenty `read_file`), takže odmítnutí `verify_task` odpadá; brána se nemění. „Počítat jako přečtené“ zůstává rozhodnutí: sedm testů výslovně hlídá, že vlastník čte zdroj sám |
 | D5 | Kroky kontroly se jednou spustí už při uložení kontroly, když stránka existuje | ~1 opravný cyklus na běh | přidaná validace | rozhodnutí |
+| D11 | Síla kontrol (z běhu 11. 11.: 3 ze 16 kontrol by prošly i na rozbité stránce) | správnost, ne čas | měření | **opraveno** `66d2f51`: kontrola s kroky, která platí už na čerstvé stránce, projde a ve výsledku to o sobě řekne (jen poznámka, nikdy selhání). Měřeno ověřovačem, ne posuzováno modelem; kontroly bez kroků (např. `file_contains` pro viditelný text) to nezachytí |
 | D6 | Nižší rozpočet uvažování u kol workera (1024 → 512) | do 7 % času | nastavení | rozhodnutí, nejdřív změřit |
 | D7 | Zeštíhlit předávku a ozvěnu kontraktu (`workerError` opakuje neúspěchy; `revise_checks` vrací celý kontrakt) | 8–10 k tokenů koordinátora na běh | zjednodušení | otevřené |
 | D8 | Závěrečný požadavek se stejným prefixem (katalog + `tool_choice: none`) | 6–8 s na dávku | zjednodušení | rozhodnutí, neověřeno na llama.cpp |
@@ -49,11 +50,11 @@ workera během čekání, specialisté souběžně (zámek jen kolem uložení o
 | B1 | Časový limit běhu zůstává aktivní po návratu smyčky (`lib/execution.ts:115-151`, `lib/runs.ts:42`): generování názvu nebo úklid po dokončení shodí hotový běh na `budget_exhausted`, nebo plot čerstvosti vrátí „soubory se změnily“ kvůli přerušení | čtením | **opraveno** |
 | B2 | Odpověď uvnitř časové rezervy: vlastní závěrečné `verify_task` harnessu se odmítne (`runLoopDispatch.ts:83`), usazení procesů má 1 ms (`runLoopCompletion.ts:177`) | čtením | otevřené: projeví se jen při nastaveném limitu času nebo požadavků |
 | B3 | Chyby nástrojů se počítají jako nový důkaz (`runProgress.ts:401`): odmítnutí `verify_task` s měnícím se textem a opakovaně selhávající příkaz s měnícím se časem nejsou stagnace | spuštěno | **opraveno** |
-| B4 | Po vyčerpané obnově streamu další prázdná/přerušená odpověď shodí běh na `failed`; závěrečné kolo nemá obnovu žádnou (`llm.ts:569-610`) | čtením | rozhodnutí: jedna obnova na epizodu pokroku je záměrná mez a drží ji test; víc pokusů nebo jiný konec než `failed` je volba vlastníka |
+| B4 | Po vyčerpané obnově streamu další prázdná/přerušená odpověď shodí běh na `failed`; závěrečné kolo nemá obnovu žádnou (`llm.ts:569-610`) | čtením | ponecháno: jedna obnova na epizodu pokroku je záměrná mez a drží ji test. V logu aplikace od 21. 10. není jediná obnova streamu a žádný běh takto neskončil (tři `failed`: 2× rozpočet kontextu, 1× `ECONNREFUSED` na lokální llama.cpp). Měnit mez bez případu by ji jen uvolnilo; ten třetí případ (nedostupný server modelu u vlastníka) je jiná položka |
 | B5 | `workerStillRunning` z nesprávné fáze: „No coding worker has run“ dostane akci „Wait for the coding worker“ (`runLoopCompletion.ts:197`) | spuštěno | **opraveno** |
 | B6 | Konzultant/specialista nemůže na sdíleném limitu požadavků poslat závěrečnou odpověď (`taskCoordinator.ts:121`) | spuštěno | otevřené: projeví se jen při nastaveném limitu času nebo požadavků |
 | B7 | Kolo, které je jen textové volání nástroje, se přijme jako odpověď; `withoutTextToolCalls` vrací syrový text, když nic jiného nezbude | čtením + spuštěno | **opraveno** |
-| B8 | Počítadlo stejného bloku platí celý běh a klíčuje se volným textem; chybějící výstup znovu spouští celé ověření | čtením | rozhodnutí: počítat jen opakování bez nového důkazu by uvolnilo pojistku proti nekonečnému opakování (úprava souboru → stejné selhání); test drží dnešní chování |
+| B8 | Počítadlo stejného bloku platí celý běh a klíčuje se volným textem; chybějící výstup znovu spouští celé ověření | čtením | ponecháno: počítat jen opakování bez nového důkazu by uvolnilo pojistku proti nekonečnému opakování (úprava souboru → stejné selhání); test drží dnešní chování. V logu zasáhla `completion-blocked` dvakrát a žádný běh kvůli ní neskončil chybně |
 | B9 | Přerušené výsledky („Send now“) se počítají jako stagnace | spuštěno | **opraveno** |
 | B10 | Závěrečné kolo zahájené pozdě je přerušitelné a cesta přerušení nekontroluje `final` | čtením | otevřené: projeví se jen při nastaveném limitu času nebo požadavků |
 | B11 | Dvě rozhodnutí „pokračuj“ ignorují sdílený limit požadavků (`llm.ts:730`, `runLoopCompletion.ts:378`) | čtením | otevřené: projeví se jen při nastaveném limitu času nebo požadavků |
@@ -82,7 +83,7 @@ bez platného ověření, stagnace, Jev.
 | C12 | `generate_image` specialisty přepíše cizí soubor bez schválení a záznamu, hlásí `replaced: false` | spuštěno | **opraveno** |
 | C13 | Tři relace prohlížeče pro tři konzultanty a vedoucího: čtvrtý `open` vyhodí čekajícího (`browser-sessions.js:39`) | čtením | rozhodnutí |
 | C14 | `workerModelUnavailable` nepozná timeouty spojení a chytí hlášku prohlížeče | spuštěno | **opraveno** |
-| C15 | Nepravdivé texty odmítnutí pro roli/příčinu (`tools.ts:430`, `delegation.ts:137,153`) | čtením | otevřené |
+| C15 | Nepravdivé texty odmítnutí pro roli/příčinu (`tools.ts:430`, `delegation.ts:137,153`) | čtením | částečně `4883ea7`: odmítnutý nástroj dostane větu své role (coding worker už nečte „may only read and search“); texty v `delegation.ts` neprověřeny |
 
 Ověřeno jako správné: pořadí bran v `executeTool`, uzavření specialisty do jeho cest (`..`, velikost písmen,
 symlinky), konzultant bez zápisu, zámek zápisu, souběh, rozpočet dětí, fronta lokálního modelu, rozsah revize.
@@ -102,9 +103,9 @@ symlinky), konzultant bez zápisu, zámek zápisu, souběh, rozpočet dětí, fr
 | A9 | Nahrazení `file_unchanged` jiným zápisem cesty znovu zachytí baseline (obejde „testy se nesmí změnit“) | spuštěno | **opraveno** |
 | A10 | Totéž co C3 | čtením | **opraveno** |
 | A11 | Aktuálnost review: přepis příkazem po review ji nezneplatní; pozdější běh téhož bota jako specialisty platné review zahodí (`finalReviewEvidence.ts:99-128`) | čtením | otevřené |
-| A12 | Odpovědi nástroje kontraktu: „Nothing changed“ při samých odmítnutích; neznámý reviewer nebo `file_unchanged` mimo workspace zahodí celé volání; popis pro koordinátora mluví o příkazech, které nemá | spuštěno / čtením | částečně: kontrola mimo workspace už neshodí celé volání (viz A6); zbytek otevřený |
+| A12 | Odpovědi nástroje kontraktu: „Nothing changed“ při samých odmítnutích; neznámý reviewer nebo `file_unchanged` mimo workspace zahodí celé volání; popis pro koordinátora mluví o příkazech, které nemá | spuštěno / čtením | **opraveno** `ad97f35`: samá odmítnutí už nehlásí „Nothing changed“, neznámý recenzent je jedno odmítnuté review místo ztráty celého kontraktu, koordinátor bez příkazových kontrol o nich v popisu nečte |
 | A13 | Prázdný `expected` u `text_contains` projde vždy; prázdný selektor `""` se odmítne, i když „vynech pro celou stránku“ | spuštěno | **opraveno** |
-| A14 | Zpětná vazba bez `checkId` (jen index) v omezeném výpisu; chybí důvod u timeoutu; jedna chybná aserce hlášena dvakrát | čtením | částečně: neúspěšná kontrola nese id kontraktu i v omezeném výpisu; důvod u timeoutu a dvojí hlášení otevřené |
+| A14 | Zpětná vazba bez `checkId` (jen index) v omezeném výpisu; chybí důvod u timeoutu; jedna chybná aserce hlášena dvakrát | čtením | **opraveno** `0f52191`, `40e27fd`: neúspěšná kontrola nese id kontraktu, nezodpovězená kontrola říká důvod (timeout a jeho fáze), detail aserce jde modelu jednou |
 | A15 | `fill` odmítá `<input type="number">` | čtením | **opraveno** |
 
 Zdvojená pravidla (riziko rozjetí): množina kontrol mířících na soubor (4 místa), prefix `"needs "` jako protokol
@@ -128,6 +129,10 @@ Proto teď každý konec zanechá stopu (`electron/session-record.js`, `electron
 - `app.previous_session_not_ended` při dalším startu, když předchozí relace svůj konec nezapsala,
 - `app.child_process_gone`, `app.render_process_gone`, `app.uncaught_error` ve chvíli, kdy nastanou (jen záznam,
   chování aplikace se nemění).
+
+Ověřeno v nainstalované aplikaci (11. 11., build `8_i695Q3XeLFN_Q0EgIzp`): běžné zavření okna zapsalo `app.quit`,
+`app.shutdown` a `app.exit` s kódem 0 a značka relace zmizela; po násilném ukončení stromu procesů zapsal další start
+`app.previous_session_not_ended` s číslem a časem startu předchozího procesu.
 
 Lokální výpisy pádů (`crashReporter`) zapnuté nejsou: výpis paměti může obsahovat rozšifrované klíče, což je
 rozhodnutí vlastníka.
