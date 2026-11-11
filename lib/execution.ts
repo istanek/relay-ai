@@ -135,26 +135,35 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
     try {
       // Keep the durable run running during asynchronous resource cleanup. Once completed is visible to a
       // polling client, its evidence and ownership must also be settled, with no later await reopening this gap.
-      const cleanup = await quiesceRunResources(run.id, controller.signal.reason ?? new Error("Run finished; settle owned resources."));
-      if (!cleanup.settled) {
-        terminal = { status: "needs_review", reason: "Local process cleanup is not yet confirmed. Its writer ownership remains held; inspect the run before starting another write." };
-        learn = false;
-      }
-      try { await closeBrowserSession(run.id); } catch { /* Main closes an idle session after 10 minutes anyway. */ }
-      // Owned writers were quiesced before final checks in the normal loop. An
-      // external edit during title/cleanup can still invalidate the result; never
-      // commit a stale success after the last asynchronous boundary.
-      const verifiedCurrent = terminal.status === "completed" && verificationFence
-        ? await verificationWithSourcesIsCurrent(run.conversation_id, run.workspace, controller.signal).catch(() => false) : true;
-      const reviewChanged = terminal.status === "completed" && !isWorker() && getAgentState(run.conversation_id).contract?.reviews.length
-        && !finalReviewEvidence(run.id).complete;
-      if (terminal.status === "completed" && (!verifiedCurrent || reviewChanged)) {
-        terminal = { status: "needs_review", reason: reviewChanged
-          ? "The final reviewed files or review evidence changed before completion was committed. The required teammate must inspect the current version before this task is complete."
-          : "The verified files or check inputs changed before completion was committed. The earlier checks do not verify the current output. Continue to inspect and verify the changed version." };
-        learn = false;
-        const answer = listMessages(run.conversation_id).reverse().find(row => row.run_id === run.id && row.role === "assistant" && row.state === "done" && row.content);
-        if (answer) updateMessage(answer.id, answer.content, answer.reasoning, answer.tool_calls, "corrected", terminal.reason);
+      try {
+        const cleanup = await quiesceRunResources(run.id, controller.signal.reason ?? new Error("Run finished; settle owned resources."));
+        if (!cleanup.settled) {
+          terminal = { status: "needs_review", reason: "Local process cleanup is not yet confirmed. Its writer ownership remains held; inspect the run before starting another write." };
+          learn = false;
+        }
+        try { await closeBrowserSession(run.id); } catch { /* Main closes an idle session after 10 minutes anyway. */ }
+        // Owned writers were quiesced before final checks in the normal loop. An
+        // external edit during title/cleanup can still invalidate the result; never
+        // commit a stale success after the last asynchronous boundary.
+        const verifiedCurrent = terminal.status === "completed" && verificationFence
+          ? await verificationWithSourcesIsCurrent(run.conversation_id, run.workspace, controller.signal).catch(() => false) : true;
+        const reviewChanged = terminal.status === "completed" && !isWorker() && getAgentState(run.conversation_id).contract?.reviews.length
+          && !finalReviewEvidence(run.id).complete;
+        if (terminal.status === "completed" && (!verifiedCurrent || reviewChanged)) {
+          terminal = { status: "needs_review", reason: reviewChanged
+            ? "The final reviewed files or review evidence changed before completion was committed. The required teammate must inspect the current version before this task is complete."
+            : "The verified files or check inputs changed before completion was committed. The earlier checks do not verify the current output. Continue to inspect and verify the changed version." };
+          learn = false;
+          const answer = listMessages(run.conversation_id).reverse().find(row => row.run_id === run.id && row.role === "assistant" && row.state === "done" && row.content);
+          if (answer) updateMessage(answer.id, answer.content, answer.reasoning, answer.tool_calls, "corrected", terminal.reason);
+        }
+      } catch (error) {
+        // The result could not be confirmed, but the run still ends: one left "running" holds its chat until a restart.
+        log("error", "run.finish_failed", { runId: run.id, ...describeError(error) });
+        if (terminal.status === "completed") {
+          terminal = { status: "needs_review", reason: "Finishing this run failed before its result could be confirmed. Inspect the result before relying on it." };
+          learn = false;
+        }
       }
       // A Stop accepted during cleanup wins over a result computed earlier. The
       // database repeats this decision inside its terminal CAS transaction.
