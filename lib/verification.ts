@@ -17,7 +17,7 @@ import { codingTask } from "./codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
 import { artifactScopeAcknowledged, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
-import { browserAssertion, htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
+import { browserAssertion, HELD_BEFORE_STEPS, htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
 import { assertReviewRecoveryVerification } from "./reviewRecoveryScope";
 import { activeChecks, type ContractCheck } from "./harness/contract";
 import { pathDigest } from "./pathDigest";
@@ -199,6 +199,7 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
         passed = !runtime.cancelled && stepsDone && observed?.passed === true;
         detail = observed?.detail ?? "The browser did not return evidence for this assertion.";
         if (!stepsDone) detail += `; setup stopped after ${runtime.completedSteps ?? 0}/${check.steps!.length} steps: ${(runtime.errors ?? []).slice(0, 2).join("; ").slice(0, 600)}`;
+        if (passed && observed?.heldBeforeSteps) detail += `; ${HELD_BEFORE_STEPS}`;
         evidence = { path: batch.page, ...(batch.page !== check.target ? { declaredTarget: check.target } : {}), assertion: observed ?? null,
           ...(runtime.cancelled ? { cancelled: true, terminationProof: runtime.terminationProof } : {}),
           execution: { mode: check.steps?.length ? "isolated_scenario" : "fresh_page", setupActions: runtime.completedSteps ?? 0, interactiveSessionReused: false },

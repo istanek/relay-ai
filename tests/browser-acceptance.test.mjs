@@ -8,7 +8,8 @@ import { executeTool } from '../lib/tools.ts';
 import { artifactManifest, artifactPaths, independentArtifactChecks, verificationIsCurrent } from '../lib/artifactVerification.ts';
 import { prepareVerificationPlan, verifyTask } from '../lib/verification.ts';
 import { releaseWorkspaceWriter } from '../lib/toolOperations.ts';
-import { browserAssertion } from '../lib/browserAcceptance.ts';
+import { browserAssertion, HELD_BEFORE_STEPS } from '../lib/browserAcceptance.ts';
+import { comparableBeforeSteps } from '../electron/browser-acceptance-contract.js';
 import { readWorkspaceFile } from '../lib/workspace.ts';
 import { assessBrowserAssertions } from '../electron/html-verifier-probe.js';
 import { checkProblems } from '../lib/harness/checks.ts';
@@ -105,6 +106,28 @@ test('grouped browser checks reuse one page and retain individual pass/fail evid
   assert.deepEqual(browser[1].evidence.execution, { mode: 'fresh_page', setupActions: 0, interactiveSessionReused: false });
   assert.equal(browser[1].detail, 'No WebGL framebuffer change', 'each assertion keeps its own evidence; page errors are not appended to every result');
   assert.equal(verificationIsCurrent(context.conversationId, root), false);
+});
+
+test('a passing check that was already true before its steps stays a pass and says what it does not prove', async () => {
+  const { context, root } = setup();
+  const steps = [{ action: 'click', selector: '#descend' }];
+  const weak = { kind: 'browser', target: 'index.html', assertion: 'text_contains', selector: 'body', expected: 'm', description: 'Descending changes the depth', steps };
+  const strong = { ...weak, selector: '#depth', expected: '10 m', description: 'One descent reaches 10 m' };
+  globalThis.__sparkChatVerifyHtml = async input => ({ passed: true, pagePassed: true, errors: [], completedSteps: input.steps.length,
+    assertions: input.assertions.map(assertion => ({ assertion, passed: true, matched: 1, detail: 'Expected text found', elements: [], ...(assertion.expected === 'm' ? { heldBeforeSteps: true } : {}) })) });
+  await executeTool('set_task_contract', contract([weak, strong]), context);
+  const verified = await verifyTask(context.conversationId, root, context.signal, undefined, context.runId);
+  const [first, second] = verified.results.filter(result => result.check.kind === 'browser');
+  assert.equal(first.passed, true, 'a warning, never a failure');
+  assert.equal(first.detail, `Expected text found; ${HELD_BEFORE_STEPS}`);
+  assert.match(first.detail, /already true before the steps ran, so a page whose controls do nothing would pass too\. The task owner can replace the check with revise_checks/);
+  assert.equal(second.detail, 'Expected text found');
+  // Which assertions are compared at all: the steps use the page's controls, and the assertion reads the page.
+  assert.equal(comparableBeforeSteps({ assertion: 'text_contains' }, steps), true);
+  assert.equal(comparableBeforeSteps({ assertion: 'text_contains' }, []), false, 'no steps, nothing to compare with');
+  assert.equal(comparableBeforeSteps({ assertion: 'visible' }, [{ action: 'viewport', width: 400, height: 700 }, { action: 'reload' }, { action: 'wait', ms: 100 }]), false, 'the verifier\'s own steps');
+  assert.equal(comparableBeforeSteps({ assertion: 'no_console_errors' }, steps), false, 'nothing went wrong during the steps is the point');
+  assert.equal(comparableBeforeSteps({ assertion: 'webgl_rendered', animated: true }, steps), false, 'motion over time');
 });
 
 test('missing assertion evidence fails closed even if a runtime returns passed', async () => {

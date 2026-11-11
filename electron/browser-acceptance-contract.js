@@ -150,6 +150,19 @@ export function normalizeBrowserSteps(steps = []) {
   return normalized;
 }
 
+/** Steps the page's own controls answer. The rest (reload, viewport, wait, wait_for) the verifier carries out itself. */
+const PAGE_INTERACTIONS = ["click", "fill", "select", "focus", "press"];
+
+/**
+ * Whether an assertion says something about its steps only when it was not already true before them. That holds when
+ * the steps use the page's controls, and the assertion reads the page: not the session's record (page-level, where
+ * "nothing went wrong during the steps" is the point) and not motion over time (animated). A check that is true on the
+ * fresh page as well passes on a page whose controls do nothing; the verifier says so on the result
+ * (electron/html-verifier.js), and it stays a pass.
+ */
+export const comparableBeforeSteps = (assertion, steps = []) => steps.some(step => PAGE_INTERACTIONS.includes(step.action))
+  && !PAGE_ASSERTIONS.includes(assertion.assertion) && !assertion.animated;
+
 const PAGE_BUDGET_MS = 90000, STEPS_BASE_MS = 15000;
 const pageTimeMs = steps => (steps.length ? STEPS_BASE_MS : 5000)
   + steps.reduce((sum, step) => sum + (step.action === "wait" || step.action === "wait_for" ? step.ms ?? 5000 : 0), 0);

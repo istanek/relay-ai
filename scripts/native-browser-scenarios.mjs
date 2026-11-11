@@ -71,6 +71,19 @@ try {
   const actions = [{ action: 'click', selector: '#open' }, ...Array.from({ length: 4 }, () => ({ action: 'click', selector: '#increment' })), { action: 'reload' }, { action: 'click', selector: '#open' }];
   const counted = await run('four actual increments survive reload', actions, { assertion: 'text_contains', selector: '#count', expected: '4' }, true);
   assert.equal(counted.completedSteps, 7);
+  assert.equal(counted.assertions[0].heldBeforeSteps, undefined, 'the count was not 4 before the steps');
+  // A check that is true on the fresh page too passes, and says that it proves nothing about its steps.
+  const weak = await run('a passing check that was already true before its steps says so', [{ action: 'click', selector: '#open' }, { action: 'click', selector: '#increment' }],
+    { assertion: 'text_contains', selector: 'body', expected: 'Save' }, true);
+  assert.equal(weak.assertions[0].heldBeforeSteps, true);
+  const strong = await run('the same steps with an assertion only they make true', [{ action: 'click', selector: '#open' }, { action: 'click', selector: '#increment' }],
+    { assertion: 'text_contains', selector: '#count', expected: '1' }, true);
+  assert.equal(strong.assertions[0].heldBeforeSteps, undefined);
+  // Steps the verifier carries out itself, and what the session records, are not compared with the fresh page.
+  const resized = await run('a viewport step is the verifier\'s own', [{ action: 'viewport', width: 400, height: 700 }], { assertion: 'visible', selector: '#open' }, true);
+  assert.equal(resized.assertions[0].heldBeforeSteps, undefined);
+  const quiet = await run('no console errors during the steps is the point of that check', [{ action: 'click', selector: '#open' }], { assertion: 'no_console_errors' }, true);
+  assert.equal(quiet.assertions[0].heldBeforeSteps, undefined);
   await run('separate check gets empty storage', [{ action: 'click', selector: '#open' }], { assertion: 'text_contains', selector: '#count', expected: '0' }, true);
   await run('typed value survives save and reload', [{ action: 'fill', selector: '#name', value: 'Night shift' }, { action: 'click', selector: '#save' }, { action: 'reload' }], { assertion: 'text_contains', selector: '#saved', expected: 'Night shift' }, true);
   await run('actual input value', [{ action: 'fill', selector: '#name', value: 'Relay' }], { assertion: 'value', selector: '#name', expected: 'Relay' }, true);

@@ -4,7 +4,7 @@ import { realpathSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { displayUrl, inside, subresourceAllowed } from "./browser-policy.js";
 import { assessBrowserAssertions, browserProbeSource } from "./html-verifier-probe.js";
-import { browserCheckTimeoutMs, normalizeBrowserAssertion, normalizeBrowserSteps, PAGE_ASSERTIONS } from "./browser-acceptance-contract.js";
+import { browserCheckTimeoutMs, comparableBeforeSteps, normalizeBrowserAssertion, normalizeBrowserSteps, PAGE_ASSERTIONS } from "./browser-acceptance-contract.js";
 
 const MAX_LISTED = 10, MAX_EXTERNAL = 20;
 
@@ -31,7 +31,8 @@ export async function verifyHtml(input, signal) {
   isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   isolated.on("will-download", event => event.preventDefault());
   const errors = [], failed = [], blocked = [], selectorResults = [], external = new Set(), denied = new Set();
-  let assertionResults = [], completedSteps = 0;
+  let assertionResults = [], completedSteps = 0, heldBefore = [];
+  const comparable = assertions.map(assertion => comparableBeforeSteps(assertion, steps));
   const blockedOrigins = globalThis.__sparkChatHttpSession?.origin ? [globalThis.__sparkChatHttpSession.origin] : [];
   let blockedRequests = 0, finished = false, initializing = assertions.length > 0 || steps.length > 0;
   const target = pathToFileURL(file).href;
@@ -93,6 +94,13 @@ export async function verifyHtml(input, signal) {
       phase = "page load";
       await view.loadURL(target);
       await new Promise(resolveWait => setTimeout(resolveWait, 250));
+      const observe = (armAnimation = false) => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}](${JSON.stringify(assertions)},${armAnimation})`);
+      // The fresh page, before any step: an assertion that already holds here says nothing about what the steps did.
+      if (comparable.some(Boolean)) {
+        phase = "observation before the steps";
+        const fresh = await observe();
+        heldBefore = assessBrowserAssertions(assertions, fresh, fresh).map((result, index) => comparable[index] && result.passed);
+      }
       for (const step of steps) {
         signal?.throwIfAborted();
         phase = `setup ${completedSteps + 1}: ${step.action}`;
@@ -149,7 +157,6 @@ export async function verifyHtml(input, signal) {
       selectorResults.push(...values);
       if (assertions.length) {
         phase = "browser observations";
-        const observe = (armAnimation = false) => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}](${JSON.stringify(assertions)},${armAnimation})`);
         const first = await observe(assertions.some(assertion => assertion.animated));
         if (assertions.some(assertion => assertion.animated)) await new Promise(resolveWait => setTimeout(resolveWait, 750));
         const last = assertions.some(assertion => assertion.animated) ? await observe() : first;
@@ -191,7 +198,7 @@ export async function verifyHtml(input, signal) {
     if (!PAGE_ASSERTIONS.includes(result.assertion.assertion)) return result;
     const problems = result.assertion.assertion === "no_console_errors" ? [...errors, ...failed] : [...external].map(url => `external request: ${url}`);
     return { ...result, passed: !problems.length, detail: problems.length ? problems.slice(0, 5).join("; ") : `no ${result.assertion.assertion === "no_console_errors" ? "console errors" : "external requests"}` };
-  });
+  }).map((result, index) => (result.passed && heldBefore[index] ? { ...result, heldBeforeSteps: true } : result));
   const reasons = [...pageErrors, ...missing];
   const pagePassed = !reasons.length;
   if (assertionResults.length !== assertions.length) reasons.push("Browser assertion observations were incomplete");
