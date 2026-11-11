@@ -41,6 +41,8 @@ export type BrowserRequest = {
   blockedOrigins?: string[];
   /** click, type, scroll: a ref such as e3 from the latest snapshot. */
   ref?: string;
+  /** click, type, scroll: instead of ref, plain CSS that names exactly one element (the rule a check's step follows). */
+  selector?: string;
   /** type: the new value (replaces the field's); wait: the text to wait for. */
   text?: string;
   /** press, or after type: Enter, Tab, Escape, ArrowDown, Control+A. */

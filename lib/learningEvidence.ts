@@ -1,5 +1,6 @@
 import type { MessageRow } from "./db";
 import { splitHandle } from "./observations";
+import { browserCallLabel } from "./browserTypes";
 
 /** App-derived provenance, not a classification supplied by the extraction model. */
 export type LearningEvidenceScope = {
@@ -30,8 +31,7 @@ export function learningEvidenceScope(row: Pick<MessageRow, "name" | "content" |
     let action: string | undefined;
     if (call?.name === "browser") {
       try {
-        const requested = JSON.parse(call.arguments).action;
-        if (typeof requested === "string" && /^[a-z_]{1,24}$/.test(requested)) action = requested;
+        action = browserCallLabel(JSON.parse(call.arguments));
       } catch { /* Keep an unclassified browser observation. */ }
     }
     return { kind: "browser", ...(action ? { action } : {}) };

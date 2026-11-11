@@ -400,6 +400,14 @@ test('browser provenance retains distinct actual control observations with sessi
   call('browser',{action:'click'},{summary:'Clicked e1 (button: Open cart)',changed:'Cart'});
   const groups=facts().ownBrowserSessions;
   assert.equal(groups[0].beforeLaterMutation,true); assert.equal(groups[1].beforeLaterMutation,false);
+  // A call with steps counts as its actions and is named once; typed values stay out as for a single action.
+  const before={...groups[1].actions};
+  const sequence=call('browser',{steps:[{action:'click',ref:'e1'},{action:'click',selector:'#add'},{action:'wait',ms:200}]},{summary:'3 steps, last: Waited 0.2 s · 1 new line',changed:'3'});
+  call('browser',{steps:[{action:'type',ref:'e4',text:'PRIVATE TYPED'},{action:'click',ref:'e5'}]},{summary:'2 steps, last: Clicked e5 (button: Save)',changed:'PRIVATE TYPED'});
+  const latest=facts().ownBrowserSessions.at(-1);
+  assert.equal(latest.actions.click,before.click+3); assert.equal(latest.actions.wait,1); assert.equal(latest.actions.type,1);
+  assert.ok(latest.observations.some(o=>o.messageId===sequence.tool.id && o.action==='steps' && o.changed==='3'));
+  assert.doesNotMatch(JSON.stringify(latest),/PRIVATE TYPED/);
 });
 
 test('compact observations exclude remote page text, typed values, sensitive text and unbounded image payloads', () => {

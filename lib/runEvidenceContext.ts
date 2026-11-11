@@ -10,6 +10,7 @@ import type { TaskContract } from "./types";
 import { recordedCommandOutcomes } from "./codingWorkerEvidence";
 import { posix } from "node:path";
 import { executionRole } from "./workerPolicy";
+import { browserCallActions, browserCallLabel } from "./browserTypes";
 
 type Row = Pick<MessageRow, "id" | "run_id" | "role" | "name" | "tool_calls" | "tool_call_id" | "content" | "state">;
 const object = (text: string): Record<string, unknown> => {
@@ -18,7 +19,6 @@ const object = (text: string): Record<string, unknown> => {
 };
 const short = (value: unknown, max = 100) => typeof value === "string" ? value.slice(0, max) : undefined;
 const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-const browserActions = new Set(["open", "snapshot", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close", "viewport"]);
 const MAX_BROWSER_OBSERVATIONS = 12;
 type BrowserObservation = { messageId: string; action: string; state: string; summary?: string; changed?: string; after?: string };
 type BrowserEvidence = { sessionId: string; actions: Record<string, number>; failedActions: number; latestMessageId: string;
@@ -135,7 +135,9 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
         ...(index < lastContractChange ? { beforeLaterContractChange: true as const } : {}),
         ...(failedChecks.length ? { failedChecks } : {}), ...(failures.length > 3 ? { omittedFailures: failures.length - 3 } : {}) };
     }
-    if (row.name !== "browser" || typeof call.args.action !== "string" || !browserActions.has(call.args.action)) return;
+    // A call is one action or a sequence of them (lib/browserTypes.ts): each counts, and the call is named once.
+    const actions = row.name === "browser" ? browserCallActions(call.args) : [], action = browserCallLabel(call.args);
+    if (!actions.length || !action) return;
     const info = value.browserSession as { id?: unknown } | undefined;
     if (short(info?.id) && sessionId !== short(info?.id)) { sessionId = short(info?.id)!; localPage = false; lastInteraction = undefined; }
     if (typeof value.url === "string") localPage = workspacePage(value.url);
@@ -146,7 +148,7 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
         ...(mutationId ? { afterMutationMessageId: mutationId } : {}), viewports: [], observations: [] };
       browser.push(entry);
     }
-    if (ok) entry.actions[call.args.action] = (entry.actions[call.args.action] || 0) + 1;
+    if (ok) for (const done of actions) entry.actions[done] = (entry.actions[done] || 0) + 1;
     else entry.failedActions++;
     entry.latestMessageId = row.id;
     // This line is emitted by the browser formatter, not inferred from CSS or requested dimensions.
@@ -155,15 +157,15 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
     entry.viewports = entry.viewports.slice(-3);
     // Input actions can echo typed private values in their summary. Their counts
     // remain available, but never their text. Remote pages get no text excerpts.
-    if (localPage && sessionId !== "unrecorded" && !["type", "press"].includes(call.args.action)) {
+    if (localPage && sessionId !== "unrecorded" && !actions.includes("type") && !actions.includes("press")) {
       const summary = observationText(value.summary ?? value.error, 140);
       const changed = observationText(value.changed, 100);
-      if (summary || changed) keepObservation(entry, { messageId: row.id, action: call.args.action, state: ok ? "done" : "error",
+      if (summary || changed) keepObservation(entry, { messageId: row.id, action, state: ok ? "done" : "error",
         ...(summary ? { summary } : {}), ...(changed ? { changed } : {}),
-        ...(call.args.action === "screenshot" && lastInteraction ? { after: lastInteraction } : {}) });
+        ...(actions.at(-1) === "screenshot" && lastInteraction ? { after: lastInteraction } : {}) });
     }
-    if (["click", "open", "back"].includes(call.args.action) && ok) lastInteraction = row.id;
-    if (call.args.action === "close" && ok) { sessionId = "unrecorded"; localPage = false; lastInteraction = undefined; }
+    if (ok && actions.some(done => done === "click" || done === "open" || done === "back")) lastInteraction = row.id;
+    if (actions.at(-1) === "close" && ok) { sessionId = "unrecorded"; localPage = false; lastInteraction = undefined; }
   });
   // Navigation through a long input collection must survive compaction even
   // before the first artifact exists. These are historical calls/paths, not

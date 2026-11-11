@@ -35,6 +35,8 @@ import { carriesSecret, displayUrl, externalEffect, redirectRefusal, requestDige
  * session. The live view's `view` and `frame` answer as main does; a test
  * paints a session's frames itself.
  *
+ * An element's `css` is the selector that names it: a request with `selector` acts on the one element that carries it.
+ *
  * A page: { title, text, elements, total?, status?, canvases?, facts?: { ref: facts }, covered?: { ref: what covers it },
  *   console?: entries logged on load, passwords?: values in its password fields, background?: sends on load,
  *   focused?: ref of the element keys go to, or focusedFacts: facts of one no snapshot lists (main's `inside`, `opaque`),
@@ -212,6 +214,13 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
     send(session, session.later.splice(0), null);
     // ...and when the server moved on without deciding, main cancels what is held first.
     if (request.action !== "decide" && session.pending.size) cancelPending(session, "no decision came before the next action");
+    // An element named by a CSS selector gets its ref first, as in main: exactly one element of the page carries it (`css`).
+    if (request.selector !== undefined) {
+      const found = (session.page?.elements ?? []).filter(item => item.css === request.selector);
+      if (found.length !== 1) return reply(session, { error: found.length ? `selector ${request.selector} matches ${found.length} elements; it must match exactly one`
+        : `selector ${request.selector} matches no element on the current page; take a snapshot, or wait if it appears later` });
+      request = { ...request, ref: found[0].ref };
+    }
     switch (request.action) {
       case "open": {
         if (!load(session, request.url)) return reply(session, { error: `failed to load ${request.url.replace(/[?#].*$/, "")} (net::ERR_FILE_NOT_FOUND)` });

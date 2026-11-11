@@ -309,6 +309,16 @@ export function pageAgent(command, args) {
       return { viewport: { width: vw, height: vh }, scroll: { x: Math.round(scrollX), y: Math.round(scrollY), width: Math.max(root?.scrollWidth ?? 0, document.body?.scrollWidth ?? 0), height: Math.max(root?.scrollHeight ?? 0, document.body?.scrollHeight ?? 0) },
         elements, total: matching.length, text: text.slice(0, maxText), textTruncated: text.length > maxText, moduleScripts: document.querySelectorAll("script[type=module]").length, canvases, title: document.title, next: S.next };
     }
+    // An element named by a CSS selector instead of a ref gets its ref here, under the rule a check's step follows
+    // (electron/html-verifier-probe.js): the selector names exactly one element.
+    case "locate": {
+      const selector = clean(args.selector, 120);
+      let found;
+      try { found = document.querySelectorAll(String(args.selector)); } catch { return { error: `selector ${selector} is not valid CSS`, next: S.next }; }
+      if (found.length !== 1) return { next: S.next, error: found.length ? `selector ${selector} matches ${found.length} elements; it must match exactly one`
+        : `selector ${selector} matches no element on the current page; take a snapshot, or wait if it appears later` };
+      return { ref: refOf(found[0]), next: S.next };
+    }
     case "resolve": {
       const el = lookup(args.ref);
       if (!el) return { error: `ref ${clean(args.ref, 12)} is not on the current page; take a snapshot` };

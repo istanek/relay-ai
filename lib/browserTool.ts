@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { displayUrl, urlScope } from "../electron/browser-policy.js";
 import { keyLabel, parseKey } from "../electron/browser-page.js";
+import { cssSelectorProblem } from "../electron/browser-acceptance-contract.js";
 import { saveBrowserScreenshot } from "./artifacts";
 import { blockedOriginsFor, classifyAction, decide, decideRequest, normalizeTarget, requestLabel, requestReason, sendsWithoutAsking } from "./browserPolicy";
 import { type BrowserAction, type BrowserActed, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CancelledEntry, type CanvasFigure, type ConsoleEntry, type ElementFacts, type HeldRequest, type PageSnapshot, type RefusedRequest, type RequestEntry, type SnapshotElement } from "./browserTypes";
@@ -123,16 +124,16 @@ function doing(state: RunState, status: RunState["status"], activity: string) {
 
 /** What the agent is doing, before main answers: element names from the last page, never typed text. */
 function startingLine(args: Args, state: RunState): string {
-  const named = (ref?: string) => (ref && state.names.get(ref)) || ref || "the page";
+  const target = args.ref ?? args.selector, named = (state.names.get(target ?? "") ?? cut(target ?? "", 60)) || "the page";
   const key = args.key === undefined ? "" : (() => { try { return keyLabel(args.key!); } catch { return cut(args.key!, 20); } })();
   switch (args.action) {
     case "open": return "Opening a page";
     case "snapshot": return "Reading the page";
     case "viewport": return `Resizing the private browser to ${args.width} × ${args.height}`;
-    case "click": return `Clicking ${named(args.ref)}`;
-    case "type": return `Typing into ${named(args.ref)}${key ? ` and pressing ${key}` : ""}`;
+    case "click": return `Clicking ${named}`;
+    case "type": return `Typing into ${named}${key ? ` and pressing ${key}` : ""}`;
     case "press": return `Pressing ${key}`;
-    case "scroll": return args.ref ? `Scrolling to ${named(args.ref)}` : "Scrolling";
+    case "scroll": return target ? `Scrolling to ${named}` : "Scrolling";
     case "wait": return args.text ? `Waiting for '${cut(args.text, 60)}'` : `Waiting ${seconds(args.ms ?? 0)}`;
     case "screenshot": return "Taking a screenshot";
     case "back": return "Going back";
@@ -208,14 +209,27 @@ export function knownModelServers(): string[] {
 
 // ---- Arguments ----------------------------------------------------------------------------------------------
 
-type Args = { action: BrowserAction; url?: string; ref?: string; text?: string; key?: string; amount?: number; ms?: number; width?: number; height?: number };
+type Args = { action: BrowserAction; url?: string; ref?: string; selector?: string; text?: string; key?: string;
+  amount?: number; ms?: number; width?: number; height?: number };
 const REF = /^e\d{1,9}$/i;
+/** Actions that name an element: by ref from a snapshot, or by a CSS selector that matches exactly one. */
+const ELEMENT_ACTIONS = new Set<BrowserAction>(["click", "type", "scroll"]);
+/** Actions whose result is complete in itself (a picture, a closed session): in a sequence only the last step. */
+const LAST_ONLY = new Set<BrowserAction>(["screenshot", "close"]);
 
 /** Per-action checks after the schema's: each names what is missing, so the model fixes it in one round. */
 function browserArguments(args: Record<string, unknown>): Args {
   const value = args as Args, action = value.action;
+  if (value.selector !== undefined) {
+    if (!ELEMENT_ACTIONS.has(action)) throw new Error(`browser ${action} does not take selector; it names the element for click, type and scroll.`);
+    if (value.ref !== undefined) throw new Error(`browser ${action} takes ref or selector, not both.`);
+    const problem = cssSelectorProblem(value.selector);
+    if (problem) throw new Error(`browser ${action} selector: ${problem}.`);
+  }
   const ref = () => {
-    if (value.ref === undefined) throw new Error(`browser ${action} needs ref from the latest snapshot, such as e3.`);
+    if (value.selector !== undefined) return;
+    const missing = `browser ${action} needs ref from the latest snapshot, such as e3, or selector: plain CSS for exactly one element.`;
+    if (value.ref === undefined) throw new Error(missing);
     if (!REF.test(value.ref)) throw new Error(`browser ref must be an element ref such as e3 from the latest open or snapshot result; received '${value.ref.slice(0, 12)}'. Use snapshot with text to find an element.`);
   };
   const key = () => { try { parseKey(value.key!); } catch (error) { throw new Error(`browser key: ${(error as Error).message}`); } };
@@ -237,6 +251,27 @@ function browserArguments(args: Record<string, unknown>): Args {
     case "wait": if (!value.text && value.ms === undefined) throw new Error("browser wait needs text or ms."); break;
   }
   return value;
+}
+
+/**
+ * The call's actions in order: its `steps`, or the call itself as the only one. Every step is checked before any runs,
+ * so a sequence that could not finish does not start.
+ */
+function browserSteps(args: Record<string, unknown>): Args[] {
+  if (args.steps === undefined) {
+    if (args.action === undefined) throw new Error("browser needs action, or steps: several actions in one call.");
+    return [browserArguments(args)];
+  }
+  const steps = args.steps as Record<string, unknown>[], beside = Object.keys(args).filter(name => name !== "steps");
+  if (beside.length) throw new Error(`browser takes one action or steps, not both; put ${beside.join(", ")} into a step.`);
+  if (!steps.length) throw new Error("browser steps needs at least one action.");
+  return steps.map((step, index) => {
+    try {
+      const parsed = browserArguments(step);
+      if (LAST_ONLY.has(parsed.action) && index < steps.length - 1) throw new Error(`browser ${parsed.action} ends a sequence; make it the last step.`);
+      return parsed;
+    } catch (error) { throw new Error(`Step ${index + 1}: ${(error as Error).message}`); }
+  });
 }
 
 // ---- Bridge calls -------------------------------------------------------------------------------------------
@@ -539,12 +574,13 @@ function errorReply(reply: BrowserReply, state: RunState, root: string, error: s
 
 /**
  * What one action found, before it is put into words: the whole page, what changed on it, a failure, or a result that
- * is complete in itself (a screenshot, a closed session). The call puts its finding into words once (render), against
- * the page the model saw before the call.
+ * is complete in itself (a screenshot, a closed session). A call puts its finding into words once (render), against
+ * the page the model saw before the call; a sequence first folds its steps' findings into one (sequence). `ends`: the
+ * steps after this one do not run, because the model has to look first (an error, a request sent or held back).
  */
 type Finding =
-  | { kind: "page"; reply: BrowserReply; head: string; options?: Parameters<typeof fullReply>[4] }
-  | { kind: "change"; reply: BrowserReply; head: string; options?: Parameters<typeof deltaReply>[4] }
+  | { kind: "page"; reply: BrowserReply; head: string; options?: Parameters<typeof fullReply>[4]; ends?: boolean }
+  | { kind: "change"; reply: BrowserReply; head: string; options?: Parameters<typeof deltaReply>[4]; ends?: boolean }
   | { kind: "failure"; reply: BrowserReply; error: string; options?: Parameters<typeof errorReply>[4] }
   | { kind: "complete"; built: Built };
 
@@ -557,8 +593,43 @@ function render(finding: Finding, state: RunState, root: string): Built {
   }
 }
 
+const endsSequence = (finding: Finding) => finding.kind === "failure" || finding.kind === "complete" || Boolean(finding.ends);
 const failed = (finding: Finding) => finding.kind === "failure"
   || Boolean(finding.kind === "complete" ? finding.built.result.error : finding.options?.extra?.error);
+/** A step's line in the sequence's result: what it did, or why it did not. */
+function stepLine(finding: Finding): string {
+  if (finding.kind === "failure") return cut(finding.options?.head ?? finding.error, 160);
+  return cut(finding.kind === "complete" ? String(finding.built.result.summary ?? "") : finding.head, 160);
+}
+
+/**
+ * The steps of one call as one finding: the last step's, with a line per step. The model saw the page before the call,
+ * so the change is reported against that page; where a step loaded or re-read the page, the whole page is. A step
+ * that ended the sequence early says so first, and how many steps did not run.
+ */
+function sequence(done: Finding[], planned: Args[]): Finding {
+  const last = done.at(-1)!;
+  if (planned.length === 1) return last;
+  const at = done.length, notRun = planned.length - at, action = planned[at - 1].action;
+  const steps = done.map((finding, index) => `${index + 1}. ${stepLine(finding)}`);
+  const extra = { steps, ...(notRun ? { notRun: `${plural(notRun, "step")} after step ${at} did not run` } : {}) };
+  if (last.kind === "complete") return { kind: "complete", built: { ...last.built, result: { ...last.built.result, ...extra } } };
+  if (last.kind === "failure") {
+    const around = at > 1 ? ` The steps before it ran${notRun ? "; the steps after it did not" : ""}.` : notRun ? " The steps after it did not run." : "";
+    const error = `Step ${at} of ${planned.length} (${action}) failed: ${last.error.replace(/[.\s]+$/, "")}.${around}`;
+    const head = `Stopped at step ${at} of ${planned.length}: ${last.options?.head ?? last.error}`;
+    return { ...last, error, options: { ...last.options, head, extra: { ...last.options?.extra, ...extra } } };
+  }
+  const head = notRun ? `Stopped after step ${at} of ${planned.length}: ${last.head}` : `${plural(at, "step")}, last: ${last.head}`;
+  const whole = done.some(finding => finding.kind === "page");
+  if (!whole && last.kind === "change") {
+    // "Came into view" describes a call that only scrolled.
+    const scrolled = done.every(finding => finding.kind === "change" && finding.options?.scrolled);
+    return { ...last, head, options: { ...last.options, scrolled, extra: { ...last.options?.extra, ...extra } } };
+  }
+  const options = last.kind === "page" ? last.options : { parts: last.options?.parts };
+  return { kind: "page", reply: last.reply, head, ends: last.ends, options: { ...options, extra: { ...last.options?.extra, ...extra } } };
+}
 
 // ---- Actions and the requests they cause ---------------------------------------------------------------------
 
@@ -574,6 +645,10 @@ function actionPhrase(action: "click" | "type" | "press", target: Target, key?: 
 }
 
 type Interaction = { action: "click" | "type" | "press"; args: Args };
+/** The element an action names, as main takes it: a ref, or a selector main turns into one. */
+const elementOf = (args: Args): Pick<BrowserRequest, "ref" | "selector"> => (args.ref ? { ref: args.ref } : args.selector ? { selector: args.selector } : {});
+/** The target's words when main described no element: what the call named it by. */
+const namedTarget = (args: Args): Target => ({ ref: args.ref ?? args.selector, role: "element", name: "" });
 /**
  * What became of a request the action caused (identical ones in one batch count once), as the reply tells the model;
  * `asked` when the user approved it, not when it went in Auto mode.
@@ -608,7 +683,7 @@ const MAIN_CHANGED = / after it was checked; (nothing was \w+)$/;
  * and settleHeld asks the user about each and answers main. Passwords, beacons and the rest are refused in both.
  */
 async function interact(bridge: BrowserBridge, { action, args }: Interaction, context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void): Promise<Interacted> {
-  const request: BrowserRequest = { session: state.key, action, ...(args.ref ? { ref: args.ref } : {}), ...(args.text !== undefined && action === "type" ? { text: args.text } : {}), ...(args.key ? { key: args.key } : {}) };
+  const request: BrowserRequest = { session: state.key, action, ...elementOf(args), ...(args.text !== undefined && action === "type" ? { text: args.text } : {}), ...(args.key ? { key: args.key } : {}) };
   const keyName = args.key === undefined ? undefined : keyLabel(args.key);
   let checked: Partial<BrowserRequest> = {}, inspectedElement: ElementFacts | undefined, secret = false;
   if (action !== "click") {
@@ -629,7 +704,7 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
     inspectedElement = element;
   }
   const mode = approvalMode(), requests: RequestOutcome[] = [], refused: RefusedRequest[] = [];
-  const intent = { url: state.url, action, target: inspectedElement ? { role: inspectedElement.role, name: inspectedElement.name } : args.ref, text: args.text, key: args.key };
+  const intent = { url: state.url, action, target: inspectedElement ? { role: inspectedElement.role, name: inspectedElement.name } : args.ref ?? args.selector, text: args.text, key: args.key };
   assertExternalOperationReplayAllowed(root, "browser", intent);
   let element = inspectedElement, sentMore = 0;
   try {
@@ -648,7 +723,7 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
   } catch (error) {
     const acted = actedOf(error);
     element ??= acted?.element;
-    const target: Target = element ? { ref: element.ref, role: element.role, name: element.name } : { ref: args.ref, role: "element", name: "" };
+    const target: Target = element ? { ref: element.ref, role: element.role, name: element.name } : namedTarget(args);
     throw sentBeforeInterrupt(error, context, root, intent, [...requests, ...sentAtOnce(acted ?? {})], sentMore + (acted?.sentMore ?? 0), actionPhrase(action, target, keyName));
   }
 }
@@ -843,18 +918,28 @@ async function screenshot(bridge: BrowserBridge, context: ToolContext, state: Ru
 
 type Outcome = "ok" | "error" | "refused" | "declined" | "stopped" | "failed";
 
-/** Runs one browser action for executeTool. Throws for bad arguments and targets; failures on the page come back in the result's error field. */
+/**
+ * Runs a browser call for executeTool: its actions in order, reported as one. A step that fails, or one after which
+ * the model has to look first, ends the sequence. Throws for bad arguments and targets; failures on the page come back
+ * in the result's error field.
+ */
 export async function runBrowser(args: Record<string, unknown>, context: ToolContext, workspace: string): Promise<ToolOutcome> {
   const bridge = browserBridge();
   if (!bridge) throw new Error(DESKTOP_ONLY);
-  const parsed = browserArguments(args), root = resolve(workspace), state = stateFor(sessionKey(context), context, root);
-  const built = render(await runAction(bridge, parsed, context, state, root), state, root);
+  const steps = browserSteps(args), root = resolve(workspace), state = stateFor(sessionKey(context), context, root), done: Finding[] = [];
+  for (const [index, step] of steps.entries()) {
+    const finding = await runStep(bridge, step, steps.length > 1 ? { step: index + 1, of: steps.length } : {}, context, state, root);
+    done.push(finding);
+    if (endsSequence(finding)) break;
+  }
+  const built = render(sequence(done, steps), state, root);
   doing(state, "idle", built.detail);
   return { result: built.result, detail: built.detail, ...(built.images ? { images: built.images } : {}) };
 }
 
-/** One action, with its line in the live view and in the log. */
-async function runAction(bridge: BrowserBridge, args: Args, context: ToolContext, state: RunState, root: string): Promise<Finding> {
+/** One action, with its line in the live view and in the log. `place` is the step's number in a sequence. */
+async function runStep(bridge: BrowserBridge, args: Args, place: { step?: number; of?: number }, context: ToolContext, state: RunState, root: string,
+): Promise<Finding> {
   const logged = { ms: 0, navigated: false, errors: 0, failed: 0, blocked: 0, outcome: "ok" as Outcome };
   doing(state, args.action === "open" || args.action === "back" ? "loading" : "acting", startingLine(args, state));
   // Counted before formatting, which advances what counts as new.
@@ -865,18 +950,22 @@ async function runAction(bridge: BrowserBridge, args: Args, context: ToolContext
   try {
     const finding = await perform(bridge, args, context, state, root, count, outcome => { logged.outcome = outcome; });
     if (logged.outcome === "ok" && failed(finding)) logged.outcome = "error";
-    // Where the session is now, for the log line; what the model was shown changes when the finding is rendered.
+    // Where the session is now: the next step's checks read it. What the model was shown changes when the call is rendered.
     if (finding.kind !== "complete" && finding.reply.url) { state.url = finding.reply.url; state.scope = urlScope(finding.reply.url, root); }
     return finding;
   } catch (error) {
     logged.outcome = context.signal?.aborted ? "stopped" : "failed";
-    if (error instanceof Error && !context.signal?.aborted) error.message = withoutQueries(error.message);
+    if (error instanceof Error && !context.signal?.aborted) {
+      // A step of a sequence that threw: the model reads which one, and that the steps before it had run.
+      const message = withoutQueries(error.message), before = place.step && place.step > 1 ? " The steps before it ran." : "";
+      error.message = place.step ? `Step ${place.step} of ${place.of} (${args.action}): ${message}${before}` : message;
+    }
     doing(state, "idle", context.signal?.aborted ? (interruptedStep(context.signal.reason) ? "Interrupted by your message" : "Stopped") : error instanceof Error ? error.message : "The browser action failed");
     throw error;
   } finally {
     // Structured fields only: no URL, no typed text, no page content.
     const { ms, navigated, errors, failed: failedRequests, blocked, outcome } = logged;
-    log("info", "browser.action", { runId: context.runId ?? null, action: args.action, scope: state.scope, ms, navigated, errors, failed: failedRequests, blocked, outcome });
+    log("info", "browser.action", { runId: context.runId ?? null, action: args.action, ...place, scope: state.scope, ms, navigated, errors, failed: failedRequests, blocked, outcome });
   }
 }
 
@@ -929,7 +1018,7 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       if (interaction.outcome) mark(interaction.outcome);
       if (interaction.failure) return interaction.failure;
       const reply = interaction.reply!, element = reply.element ?? interaction.element;
-      const target: Target = element ? { ref: element.ref, role: element.role, name: element.name } : { ref: args.ref, role: "element", name: "" };
+      const target: Target = element ? { ref: element.ref, role: element.role, name: element.name } : namedTarget(args);
       const keyName = args.key === undefined ? undefined : keyLabel(args.key);
       // What became of the requests the action caused, and whether its effect happened at all.
       const phrase = actionPhrase(args.action, target, keyName), report = requestReport(interaction, phrase);
@@ -944,16 +1033,19 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       const head = report.head ?? (args.action === "click" ? `Clicked ${described(target)}`
         : args.action === "type" ? (element?.tag === "select" ? `Chose '${cut(args.text ?? "", 60)}' in ${described(target)}` : `Typed ${plural([...(args.text ?? "")].length, "character")} into ${described(target)}${keyName ? ` and pressed ${keyName}` : ""}`)
         : `Pressed ${keyName}${keyTarget(target) ? ` on ${described(target)}` : ""}`);
+      // A request that went out or was held back is something to look at before the next step.
+      const ends = Boolean(error) || Object.keys(report.fields).length > 0;
       const options = { parts: report.parts, extra };
-      if (moved(reply)) return { kind: "page", reply, head: `${head} · opened ${displayUrl(reply.url, root)}`, options: { navigated: true, ...options } };
-      return { kind: "change", reply, head, options };
+      if (moved(reply)) return { kind: "page", reply, head: `${head} · opened ${displayUrl(reply.url, root)}`, ends, options: { navigated: true, ...options } };
+      return { kind: "change", reply, head, ends, options };
     }
     case "scroll": {
-      const reply = await call({ session: key, action: "scroll", ...(args.ref ? { ref: args.ref } : args.amount !== undefined ? { amount: args.amount } : {}) });
+      const named = args.ref ?? args.selector;
+      const reply = await call({ session: key, action: "scroll", ...(named ? elementOf(args) : args.amount !== undefined ? { amount: args.amount } : {}) });
       if (reply.error || !reply.page) return failure(reply, "the page returned no snapshot");
       if (moved(reply)) return { kind: "page", reply, head: `Scrolled · opened ${displayUrl(reply.url, root)}`, options: { navigated: true } };
       const options = { scrolled: true, extra: { scroll: { ...reply.page.scroll } } };
-      return { kind: "change", reply, head: args.ref ? `Scrolled to ${args.ref}` : "Scrolled", options };
+      return { kind: "change", reply, head: named ? `Scrolled to ${named}` : "Scrolled", options };
     }
     case "wait": {
       const text = args.text || undefined;
@@ -961,9 +1053,9 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       if (!reply.page) return failure(reply, "the page returned no snapshot");
       const head = text ? (reply.found ? `'${cut(text, 60)}' appeared` : reply.error ?? `'${cut(text, 60)}' did not appear`) : `Waited ${seconds(args.ms ?? 0)}`;
       // Text that never came is an error with the page as it is now: a red stage, and the model sees what is there instead.
-      const extra = { ...(text ? { found: Boolean(reply.found) } : {}), ...(reply.error ? { error: reply.error } : {}) };
-      if (moved(reply)) return { kind: "page", reply, head: `${head} · opened ${displayUrl(reply.url, root)}`, options: { navigated: true } };
-      return { kind: "change", reply, head, options: { extra } };
+      const extra = { ...(text ? { found: Boolean(reply.found) } : {}), ...(reply.error ? { error: reply.error } : {}) }, ends = Boolean(reply.error);
+      if (moved(reply)) return { kind: "page", reply, head: `${head} · opened ${displayUrl(reply.url, root)}`, ends, options: { navigated: true } };
+      return { kind: "change", reply, head, ends, options: { extra } };
     }
     case "screenshot": return { kind: "complete", built: await screenshot(bridge, context, state, root, count) };
     case "back": {

@@ -1,6 +1,7 @@
 import type { MessageRow } from "./db";
 import type { Verification } from "./types";
 import { splitHandle } from "./observations";
+import { browserCallLabel } from "./browserTypes";
 
 /** The same bounded command receipts serve handback and in-run compaction.
  * They quote recorded streams; a successful command is not an acceptance verdict. */
@@ -46,7 +47,7 @@ export function codingWorkerEvidence(rows: MessageRow[], runId: string, verifica
     try {
       for (const call of JSON.parse(row.tool_calls || "[]")) if (call.function?.name === "browser") {
         const args = JSON.parse(call.function.arguments);
-        calls.set(call.id, { action: typeof args.action === "string" ? args.action.slice(0, 40) : undefined });
+        calls.set(call.id, { action: browserCallLabel(args) });
       }
     } catch { /* No fabricated arguments for incomplete calls. */ }
   }

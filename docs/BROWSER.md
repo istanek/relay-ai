@@ -493,7 +493,8 @@ they say so and formats each reply. It never formats in main and never acts
 without main.
 
 - **Availability.** The tool is in the catalog right after `fetch_page`
-  (1,433 bytes of schema, about 478 estimated tokens, one tool with an `action`
+  (2,553 bytes of schema since 2026-11-11, when `steps` and `selector` came;
+  1,433 bytes and about 478 estimated tokens before; one tool with an `action`
   enum). The schema is `lib/browserSchema.ts`, which imports nothing that
   reaches back to the catalog; `lib/tools.ts` loads the runner on the first
   call, because `lib/browserTool.ts` reaches the local model modules and they
@@ -517,6 +518,35 @@ without main.
   `wait` needs `text` or `ms`. Refs must look like `e3`; keys are parsed as main
   parses them. Targets go through `normalizeTarget` before anything reaches main.
   Thrown messages never carry a query string.
+- **Naming an element.** `click`, `type` and `scroll` take `ref` from a
+  snapshot, or `selector`: plain CSS that matches exactly one element, the rule
+  a check's step follows (`electron/browser-acceptance-contract.js`,
+  `cssSelectorProblem`). Main turns the selector into a ref first
+  (`perform` in `electron/browser-sessions.js`, the page script's `locate`), so
+  everything after that, the typing checks and the approval boundary included,
+  works on refs as before. A selector that matches nothing, several elements or
+  is not CSS comes back as the action's error. An element the page made in an
+  earlier step has no ref the model has seen; a selector names it.
+- **Several actions in one call.** A call is a list of actions, and a call with
+  one `action` is the list of one. `steps` holds up to 12 actions, each with
+  the fields a single action takes (`lib/browserSchema.ts` builds both from one
+  list). Every step is checked before any runs. They run in order through the
+  same path as a single action, so policy, approvals and the log line
+  (`browser.action`, with `step` and `of`) are per action. The sequence ends at
+  the first step that fails, and at a step after which the model has to look
+  first: text that did not appear, a request that went to an external site or
+  was held back. `screenshot` and `close` can only be the last step. The reply
+  is one: `steps` with a line per step, `notRun` when it ended early, and the
+  last step's reply put into words against the page the model saw before the
+  call (each action returns a finding; `render` words it once, `sequence` folds
+  a call's findings into one). So three clicks report the net change of all
+  three, and a call that loaded a page reports the whole page. A failed step's
+  error says which step it was and that the steps before it ran. Measured on
+  four ABYSS runs of 2026-11-10: 425 of 732 rounds were a single browser action
+  (docs/reports/HARNESS-AUDIT-2026-11-11.md, D1). Everything that reads a
+  recorded call asks `browserCallSteps` (`lib/browserTypes.ts`) what it did:
+  the run's evidence, the worker's handback, learning, and the untrusted-content
+  pause, which looks at every `open` of a call.
 - **Replies.** At most 6 KB of JSON, summary first, so a reply is never
   archived (10 KB). Caps step down until the reply fits. If even the smallest
   caps do not fit (a page whose script takes three bytes a character, long

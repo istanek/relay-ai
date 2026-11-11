@@ -118,7 +118,8 @@ function validate(request) {
   };
   text("url", 4096, request.action === "open"); text("root", 4096, request.action === "open");
   if (request.action === "open" && !isAbsolute(request.root)) throw new TypeError("browser open needs the absolute workspace root.");
-  text("ref", 12, request.action === "click" || request.action === "type"); text("text", 4000, request.action === "type");
+  text("selector", 300);
+  text("ref", 12, (request.action === "click" || request.action === "type") && request.selector === undefined); text("text", 4000, request.action === "type");
   text("key", 40, request.action === "press"); text("filter", 200); text("expect", 64);
   if (request.action === "wait" && request.text === undefined && request.ms === undefined) throw new TypeError("browser wait needs text or ms.");
   integer("amount", -20000, 20000); integer("ms", 100, 10000); integer("timeoutMs", 1000, CEILING_MS);
@@ -894,8 +895,16 @@ class BrowserSession {
     return result;
   }
 
-  /** `stop` ends with the action (an abort or its time limit): no input reaches the page after it. */
-  perform(request, stop) {
+  /**
+   * `stop` ends with the action (an abort or its time limit): no input reaches the page after it. An element named by
+   * a CSS selector gets its ref first, so every action below works on refs alone.
+   */
+  async perform(request, stop) {
+    if (request.selector !== undefined) {
+      const found = await this.isolated("locate", { selector: request.selector }, 3000);
+      if (!found?.ref) return { error: found?.error ?? "the page did not answer for the selector; take a snapshot" };
+      request = { ...request, ref: found.ref };
+    }
     switch (request.action) {
       case "open": return this.open(request);
       case "snapshot": return this.snapshot(request, { canvases: true });

@@ -216,10 +216,100 @@ test("each action names what it is missing, and the schema's bounds use the shar
     [{ action: "wait" }, /browser wait needs text or ms/], [{ action: "wait", text: "" }, /browser wait needs text or ms/], [{ action: "snapshot", text: "x".repeat(201) }, /at most 200 characters/],
     [{ action: "wait", ms: 50 }, /browser\.ms must be an integer from 100 to 10000; received 50\./], [{ action: "scroll", amount: 30000 }, /browser\.amount must be an integer from -20000 to 20000; received 30000\./],
     [{ action: "fly" }, /browser\.action must be one of open, snapshot, viewport, click, type, press, scroll, wait, screenshot, back, close; received "fly"\./],
-    [{ action: "open", url: "a.html", selector: "#x" }, /browser\.selector is unknown/],
+    [{ action: "open", url: "a.html", xpath: "//x" }, /browser\.xpath is unknown/],
+    // A selector names the element of click, type and scroll, in the plain CSS a check's step takes.
+    [{ action: "open", url: "a.html", selector: "#x" }, /browser open does not take selector; it names the element for click, type and scroll/],
+    [{ action: "click", ref: "e1", selector: "#x" }, /browser click takes ref or selector, not both/],
+    [{ action: "click", selector: "text=Save" }, /browser click selector: "text=Save" is Playwright syntax; use plain CSS/],
+    // A call is one action or steps, and every step is checked before any runs.
+    [{}, /browser needs action, or steps/], [{ steps: [] }, /browser steps needs at least one action/],
+    [{ action: "open", url: "a.html", steps: [{ action: "snapshot" }] }, /browser takes one action or steps, not both; put action, url into a step/],
+    [{ steps: [{ action: "open", url: "a.html" }, { action: "click" }] }, /Step 2: browser click needs ref from the latest snapshot/],
+    [{ steps: [{ action: "screenshot" }, { action: "snapshot" }] }, /Step 1: browser screenshot ends a sequence; make it the last step/],
+    [{ steps: [{ action: "wait", ms: 50 }] }, /browser\.steps\[\]\.ms must be an integer from 100 to 10000; received 50\./],
+    [{ steps: [{ url: "a.html" }] }, /browser\.steps\[\]\.action is required/],
+    [{ steps: new Array(13).fill({ action: "snapshot" }) }, /browser\.steps must be an array with at most 12 items; received 13 items\./],
   ];
   for (const [args, message] of cases) await assert.rejects(browse(args), message, json(args));
   assert.equal(browser.calls.length, 0);
+});
+
+// A counter: Descend adds one to the depth, and from depth 2 on a Surface button exists. Two buttons share a class.
+const counterPages = () => ({
+  "counter.html": { title: "Counter", text: "Depth 0\nReady",
+    elements: [el("e1", "button", "Descend", { css: "#descend" }), el("e2", "button", "Twin", { css: ".twin" }), el("e3", "button", "Twin", { css: ".twin" }), el("e4", "link", "About", { css: "a.about", href: "file:///about.html" })],
+    effects: {
+      e1: session => {
+        const depth = Number(/Depth (\d+)/.exec(session.page.text)[1]) + 1;
+        session.page.text = session.page.text.replace(/Depth \d+/, `Depth ${depth}`);
+        if (depth === 2) session.page.elements.push(el("e7", "button", "Surface", { css: "#surface" }));
+      },
+      e7: session => { session.page.text = session.page.text.replace(/Depth \d+/, "Depth 0"); },
+      e4: () => ({ navigate: "about.html" }),
+    } },
+  "about.html": { title: "About", text: "About this counter", elements: [el("e5", "link", "Back", { href: "file:///counter.html" })] },
+});
+
+test("steps run in order in one call and are reported as one: a line each, then the page against what the model saw before", async () => {
+  const { root, browser, browse } = setup({ pages: counterPages() });
+  writeFileSync(join(root, "counter.html"), "<p>counter</p>"); writeFileSync(join(root, "about.html"), "<p>about</p>");
+  // A call that loads the page reports the whole page, as it is after the last step.
+  const first = (await browse({ steps: [{ action: "open", url: "counter.html" }, { action: "click", ref: "e1" }, { action: "click", selector: "#descend" }] })).result;
+  assert.equal(Object.keys(first)[0], "summary");
+  assert.match(first.summary, /^3 steps, last: Clicked e1 \(button: Descend\) · 0 console errors/);
+  assert.deepEqual(first.steps, ["1. Loaded counter.html", "2. Clicked e1 (button: Descend)", "3. Clicked e1 (button: Descend)"]);
+  assert.match(first.page, /\[e7\] button: Surface/); assert.match(first.page, /text:\nDepth 2\nReady/);
+  assert.equal(first.notRun, undefined);
+  assert.deepEqual(browser.actions().map(call => [call.action, call.ref ?? call.selector ?? call.url.replace(/^.*\//, "")]), [["open", "counter.html"], ["click", "e1"], ["click", "#descend"]]);
+  // On the same page: the net change of the whole call, not only of its last step. An element the page made in an
+  // earlier step is named by selector, since no snapshot has given the model its ref.
+  const second = (await browse({ steps: [{ action: "click", selector: "#surface" }, { action: "click", ref: "e1" }, { action: "wait", ms: 100 }] })).result;
+  assert.match(second.summary, /^3 steps, last: Waited 0\.1 s · 1 new line, 1 removed/);
+  assert.equal(second.navigated, false); assert.equal(second.changed, "Depth 1"); assert.equal(second.removedLines, 1);
+  assert.deepEqual(second.steps, ["1. Clicked e7 (button: Surface)", "2. Clicked e1 (button: Descend)", "3. Waited 0.1 s"]);
+  // The next single action starts from what that call showed.
+  const third = (await browse({ action: "click", ref: "e1" })).result;
+  assert.equal(third.changed, "Depth 2"); assert.equal(third.steps, undefined, "one action is reported as it always was");
+  // A step that follows a link: the whole new page, and the steps before it in their lines.
+  const moved = (await browse({ steps: [{ action: "click", ref: "e1" }, { action: "click", selector: "a.about" }] })).result;
+  assert.match(moved.summary, /^2 steps, last: Clicked e4 \(link: About\) · opened about\.html/);
+  assert.equal(moved.navigated, true); assert.match(moved.page, /About this counter/);
+});
+
+test("a step that fails ends the sequence: the result names it, what ran before it, and what did not run", async () => {
+  const { root, browser, browse } = setup({ pages: counterPages() });
+  writeFileSync(join(root, "counter.html"), "<p>counter</p>");
+  await browse({ action: "open", url: "counter.html" });
+  const before = browser.actions().length;
+  const result = (await browse({ steps: [{ action: "click", ref: "e1" }, { action: "click", selector: ".twin" }, { action: "click", ref: "e1" }, { action: "snapshot" }] })).result;
+  assert.equal(result.summary, "Stopped at step 2 of 4: selector .twin matches 2 elements; it must match exactly one");
+  assert.equal(result.error, "Step 2 of 4 (click) failed: selector .twin matches 2 elements; it must match exactly one. The steps before it ran; the steps after it did not.");
+  assert.deepEqual(result.steps, ["1. Clicked e1 (button: Descend)", "2. selector .twin matches 2 elements; it must match exactly one"]);
+  assert.equal(result.notRun, "2 steps after step 2 did not run");
+  assert.equal(browser.actions().length - before, 2, "nothing after the failed step reached the page");
+  // What the first step changed was not shown yet: the next result reports it.
+  const next = (await browse({ action: "wait", ms: 100 })).result;
+  assert.equal(next.changed, "Depth 1");
+  // Text that never comes ends the sequence with the page as it is.
+  const waited = (await browse({ steps: [{ action: "click", ref: "e1" }, { action: "wait", text: "Depth 9", ms: 100 }, { action: "click", ref: "e1" }] })).result;
+  assert.match(waited.summary, /^Stopped after step 2 of 3: 'Depth 9' did not appear within 0\.1 s/);
+  assert.equal(waited.changed, "Depth 2"); assert.equal(waited.found, false); assert.equal(waited.notRun, "1 step after step 2 did not run");
+  // A selector that names nothing, as the only step and as a single action: the same words.
+  const none = (await browse({ action: "click", selector: "#missing" })).result;
+  assert.equal(none.error, "selector #missing matches no element on the current page; take a snapshot, or wait if it appears later");
+});
+
+test("a sequence ends with a screenshot or a close: the picture's result with the steps before it", async () => {
+  const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 10, g: 80, b: 160 } } }).png().toBuffer();
+  const { root, browse } = setup({ pages: counterPages(), screenshot: { png, width: 8, height: 8 } });
+  writeFileSync(join(root, "counter.html"), "<p>counter</p>");
+  const shot = (await browse({ steps: [{ action: "open", url: "counter.html" }, { action: "click", selector: "#descend" }, { action: "screenshot" }] })).result;
+  assert.match(shot.path, /^screenshots\/browser-[0-9a-f]+\.png$/); assert.equal(shot.verified, true);
+  assert.deepEqual(shot.steps.slice(0, 2), ["1. Loaded counter.html", "2. Clicked e1 (button: Descend)"]);
+  assert.match(shot.steps[2], /^3\. Saved screenshots\/browser-/);
+  const closed = (await browse({ steps: [{ action: "click", ref: "e1" }, { action: "close" }] })).result;
+  assert.equal(closed.summary, "Closed the browser session");
+  assert.deepEqual(closed.steps, ["1. Clicked e1 (button: Descend)", "2. Closed the browser session"]);
 });
 
 test("open, actions and snapshot: verdict first, deltas after actions, the whole page after a navigation, errors once and per page", async () => {
@@ -603,9 +693,14 @@ test("the stage label, icon and the Browser tool group", async () => {
   assert.deepEqual(TOOL_GROUPS.find(group => group.id === "browser").tools, ["browser"]);
   assert.deepEqual(toolsInGroups(["browser"]), ["browser"]);
   assert.ok(!toolsInGroups(["research"]).includes("browser"));
-  // One compact entry, including responsive viewport control, with no boolean the validator could not check.
+  // One compact entry, including responsive viewport control, with no boolean the validator could not check. `steps`
+  // repeats the action's fields without their descriptions: several actions in one call cost one request, not one each.
   const definition = tools.find(tool => tool.function.name === "browser");
-  assert.ok(Buffer.byteLength(json(definition)) < 1800, `${Buffer.byteLength(json(definition))} bytes`);
-  assert.ok(Object.values(definition.function.parameters.properties).every(schema => ["string", "integer"].includes(schema.type)));
+  assert.ok(Buffer.byteLength(json(definition)) < 2600, `${Buffer.byteLength(json(definition))} bytes`);
+  const { steps, ...fields } = definition.function.parameters.properties;
+  assert.ok(Object.values(fields).every(schema => ["string", "integer"].includes(schema.type)));
+  assert.deepEqual(Object.keys(steps.items.properties), Object.keys(fields), "a step takes exactly what a single action takes");
+  assert.ok(Object.values(steps.items.properties).every(schema => schema.description === undefined), "said once, on the call's own fields");
+  for (const [name, { description: _said, ...bounds }] of Object.entries(fields)) assert.deepEqual(steps.items.properties[name], bounds, `${name}: the same bounds`);
   assert.equal(tools.findIndex(tool => tool.function.name === "browser"), tools.findIndex(tool => tool.function.name === "fetch_page") + 1, "right after fetch_page");
 });
