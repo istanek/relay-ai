@@ -402,7 +402,8 @@ test('repeated local stream interruption without evidence still stops even with 
   const provider=await fakeProvider((_body,response)=>reply(response,{content:'Still interrupted',finish:''}));
   cleanups.push(()=>provider.close());process.env.LLM_TEST_URL=provider.url;process.env.LLM_MAX_ROUNDS='0';
   await assert.rejects(runChat(conversation.id,()=>{},{runId:entry.run.id,workspace:temp.path,endpoint:'test',model:'test-model'}),InterruptedModelStreamError);
-  assert.equal(provider.requests.length,2);assert.equal(listMessages(conversation.id).filter(row=>row.name==='recover_stream').length,1);
+  // Owner decision 2026-11-11 (audit B4): after the one recovery the run asks once more, for a closing turn without tools. Interrupted there too, it stops: still bounded, at three requests.
+  assert.equal(provider.requests.length,3);assert.equal(listMessages(conversation.id).filter(row=>row.name==='recover_stream').length,1);
 });
 
 test("runtime uses the correction to edit and freshly verify rather than treating all repeated reads as a failure", async () => {

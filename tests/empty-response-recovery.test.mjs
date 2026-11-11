@@ -49,11 +49,34 @@ test('a normal stop with reasoning but no answer recovers from completed work wi
   assert.equal(process.env.LLM_ENABLE_THINKING, 'true', 'The saved/user configuration is unchanged.');
 });
 
-test('consecutive empty normal stops share the existing bounded recovery allowance', async () => {
+// Owner decision 2026-11-11 (audit B4), after a live run ended `failed` on its second empty response with its evidence
+// already collected: the one recovery per episode stays, and what follows it is a closing turn, not an error.
+test('consecutive empty normal stops share the one recovery; then the run closes on what is recorded instead of failing', async () => {
   const f = await setup((_body, response) => reply(response, { content:' \n', finish:'stop' }));
-  await assert.rejects(f.run(), /ended its response without an answer or a tool call/);
-  assert.equal(f.provider.requests.length, 2);
-  assert.equal(listMessages(f.conversation.id).filter(row => row.name === 'recover_stream').length, 1);
+  const result = await f.run();
+  assert.equal(result.status, 'needs_review', 'a model that says nothing three times leaves work to look at, not a crashed run');
+  assert.match(result.reason, /^The model ended its response without an answer or a tool call\. No further recovery is available in this attempt, so it stopped asking the model to act and closes with a summary of what is recorded\./);
+  assert.equal(f.provider.requests.length, 3, 'the response, its one recovery, and one closing turn');
+  assert.equal(listMessages(f.conversation.id).filter(row => row.name === 'recover_stream').length, 1, 'still one recovery per episode');
+  assert.equal(f.provider.requests[2].tools, undefined, 'the closing turn has no tools to call');
+});
+
+test('after an unusable response and its recovery, the closing turn reports the work that was done', async () => {
+  const f = await setup((body, response, count) => {
+    if (count === 1) return reply(response, { calls:[{name:'write_file',args:{path:'sample.txt',content:'saved',expected_hash:''}}] });
+    if (count === 2 || count === 3) return reply(response, { content:'', finish:'stop' });
+    assert.equal(body.tools, undefined, 'a different request than the two that got nothing: no tools, and the reason it is closing');
+    assert.ok(body.messages.some(row => typeof row.content === 'string' && /No further recovery is available in this attempt.*Tool execution is now disabled for this closing answer/s.test(row.content)));
+    assert.ok(body.messages.some(row => row.role === 'tool' && row.name === 'write_file'), 'the completed write is still in context');
+    reply(response, { content:'I wrote sample.txt with the word saved. I did not read it back; that step is still open.' });
+  });
+  const result = await f.run();
+  assert.equal(f.provider.requests.length, 4);
+  assert.notEqual(result.status, 'failed');
+  const rows = listMessages(f.conversation.id);
+  assert.match(rows.filter(row => row.role === 'assistant' && row.content.trim()).at(-1).content, /I did not read it back; that step is still open/);
+  assert.equal(rows.filter(row => row.name === 'write_file').length, 1, 'nothing is replayed');
+  assert.equal(readFileSync(join(f.temp.path, 'sample.txt'), 'utf8'), 'saved');
 });
 
 test('empty provider filtering is not converted to a retry', async () => {

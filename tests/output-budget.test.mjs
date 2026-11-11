@@ -104,7 +104,8 @@ test("repeated oversized tool batches are bounded without executing any of the r
   const { root, provider } = await setup((_body, response) => reply(response, { calls: Array.from({ length: 33 }, (_, i) => ({ name: "write_file", args: { path: `unsafe-${i}.txt`, content: "must not execute", expected_hash: "" } })) }));
   const conversation = createConversation("Repeated large batches"); addMessage(conversation.id, "user", "Create a file.");
   await assert.rejects(runChat(conversation.id, () => {}, { endpoint: "test", model: "test-model", workspace: root }), /more than 32 tool calls/);
-  assert.equal(provider.requests.length, 2);
+  // Owner decision 2026-11-11 (audit B4): after the one recovery the run asks once more, for a closing turn without tools. A model that answers that with 33 calls as well still fails, and still runs none of them.
+  assert.equal(provider.requests.length, 3);
   for (let i = 0; i < 33; i++) assert.equal(existsSync(join(root, `unsafe-${i}.txt`)), false);
 });
 

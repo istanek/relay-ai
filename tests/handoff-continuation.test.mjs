@@ -188,7 +188,8 @@ test("repeated incomplete streams stop after one recovery with the approved reci
     response.writeHead(200, { "content-type": "text/event-stream" }); response.end('data: {"choices":[{"delta":{"reasoning_content":"cut"}}]}\n\n');
   });
   const work = executeRun(entry); await approve(entry); await work;
-  assert.equal(getRun(entry.run.id).status, "failed"); assert.equal(recipient.requests.length, 2);
+  // Owner decision 2026-11-11 (audit B4): after the one recovery the run asks once more, for a closing turn without tools. A connection that drops that too still ends the run failed.
+  assert.equal(getRun(entry.run.id).status, "failed"); assert.equal(recipient.requests.length, 3);
   assert.equal(getConversation(conversation.id).bot_id, "coder");
   assert.match(getRun(entry.run.id).error, /completion marker/);
   assert.equal(listMessages(conversation.id).filter(row => row.name === "recover_stream").length, 1);

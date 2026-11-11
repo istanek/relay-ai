@@ -34,8 +34,9 @@ import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./ste
 import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "./artifactVerification";
 import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
-import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
+import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, unusableResponseReason, prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
 import { runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
+import { closesAfterUnusable } from "./runLoopTurn";
 import { isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery, outputCutoff } from "./runLoopTurn";
 import { InterruptedModelStreamError } from "./interruptedStream";
 import { encodeAnswerDetail, onlyTextToolCalls, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
@@ -595,6 +596,16 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           recoveryEpisode.used("stream", progress.revision(), round);
           const reasoningChange = error.causeKind === "empty" && reasoning.trim() ? reduceOutputReasoning(cfg) : "";
           recordStreamRecovery(error, ctx, { storedId: stored.id, content, reasoning, earlierProse }, speaker, ledger, counters, reasoningChange);
+          continue;
+        }
+        // Unusable again with the recovery used: close on what is recorded, as a run that stopped making progress does.
+        const requestsLeft = () => taskRequestAllowance(options.runId)?.usableRequests ?? Infinity;
+        if (closesAfterUnusable(error, { aborted: Boolean(options.signal?.aborted), final, round, maxRounds, roundsRemaining: requestsLeft })) {
+          updateMessage(stored.id, content, reasoning, "", "rejected");
+          verdict.stagnating = true; verdict.closingCause = "stagnation"; verdict.closingStatus = "needs_review";
+          verdict.finalReason = unusableResponseReason(error.message);
+          log("warn", "run.guard", { runId: options.runId, guard: "unusable-response", cause: error.causeKind, round });
+          record({ outcome: "error", turn: error.result });
           continue;
         }
         if (isTaskBudgetError(error) && error.closingReserved && !final && !content && !reasoning) {

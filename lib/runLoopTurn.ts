@@ -24,7 +24,21 @@ export function canRecoverStream(error: unknown, gate: { aborted: boolean; final
     && gate.round + 1 < gate.maxRounds && !gate.summaryTimeReached() && gate.roundsRemaining() > 1;
 }
 
-const DISCARDED = "text and tool calls were discarded. Continuing once from the last completed action; earlier actions will not be replayed.";
+/**
+ * An unusable response when this episode's one recovery is already used. Nothing in it ran, and asking a third time in
+ * the same words gets the same answer: a live run returned the same six tokens twice on a fully cached prompt and
+ * ended `failed` with its evidence already collected (2026-11-11). While a request is left, the run closes instead
+ * the way a run that stopped making progress closes (lib/llm.ts): one closing turn without tools, judged on the
+ * recorded evidence. A tool call written as text is not here; its text stands as the answer. Without a request left,
+ * or in the closing turn itself, the error ends the run as before.
+ */
+export function closesAfterUnusable(error: unknown, gate: { aborted: boolean; final: boolean; round: number; maxRounds: number; roundsRemaining: () => number },
+): error is InterruptedModelStreamError {
+  return error instanceof InterruptedModelStreamError && error.causeKind !== "text_call" && !gate.aborted && !gate.final
+    && gate.round < gate.maxRounds && gate.roundsRemaining() >= 1;
+}
+
+const DISCARDED ="text and tool calls were discarded. Continuing once from the last completed action; earlier actions will not be replayed.";
 const PROVIDER_INTERRUPTED = { label: "Recovering interrupted response", flags: { interrupted: true }, replaced: "Replaced: the provider interrupted this response.",
   instruction: "Continue the original task. Use completed tool results already in history. Generate any unfinished tool call again in full; no action from the interrupted response was executed." };
 /** What each kind of unusable response is called on screen, and what the model is told to do next. One row per cause. */
