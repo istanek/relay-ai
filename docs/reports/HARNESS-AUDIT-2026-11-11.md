@@ -35,7 +35,7 @@ Kam mizí čas a tokeny:
 | D7 | Zeštíhlit předávku a ozvěnu kontraktu (`workerError` opakuje neúspěchy; `revise_checks` vrací celý kontrakt) | 8–10 k tokenů koordinátora na běh | zjednodušení | otevřené |
 | D8 | Závěrečný požadavek se stejným prefixem (katalog + `tool_choice: none`) | 6–8 s na dávku | zjednodušení | rozhodnutí, neověřeno na llama.cpp |
 | D9 | Znovu použít účtenku ověření se stejným `evidenceVersion` | 24–39 s na předávku | přidané pravidlo | rozhodnutí |
-| D10 | Validátor přijme JSON řetězec tam, kde schéma chce pole/objekt | jedno kolo (32 s v běhu 4) | obecné | otevřené |
+| D10 | Validátor přijme JSON řetězec tam, kde schéma chce pole/objekt | jedno kolo (32 s v běhu 4) | obecné | **opraveno** |
 
 Další nápady auditorů: delší okno pro „usazení“ kladných asercí (místo pevných čekání), 2–3 scénáře prohlížeče
 souběžně, po `revise_checks` znovu spustit jen nové kontroly, menší účtenky s `checkId`, sonda `/health` modelu
@@ -52,13 +52,13 @@ workera během čekání, specialisté souběžně (zámek jen kolem uložení o
 | B4 | Po vyčerpané obnově streamu další prázdná/přerušená odpověď shodí běh na `failed`; závěrečné kolo nemá obnovu žádnou (`llm.ts:569-610`) | čtením | otevřené |
 | B5 | `workerStillRunning` z nesprávné fáze: „No coding worker has run“ dostane akci „Wait for the coding worker“ (`runLoopCompletion.ts:197`) | spuštěno | **opraveno** |
 | B6 | Konzultant/specialista nemůže na sdíleném limitu požadavků poslat závěrečnou odpověď (`taskCoordinator.ts:121`) | spuštěno | otevřené |
-| B7 | Kolo, které je jen textové volání nástroje, se přijme jako odpověď; `withoutTextToolCalls` vrací syrový text, když nic jiného nezbude | čtením + spuštěno | otevřené |
+| B7 | Kolo, které je jen textové volání nástroje, se přijme jako odpověď; `withoutTextToolCalls` vrací syrový text, když nic jiného nezbude | čtením + spuštěno | **opraveno** |
 | B8 | Počítadlo stejného bloku platí celý běh a klíčuje se volným textem; chybějící výstup znovu spouští celé ověření | čtením | otevřené |
-| B9 | Přerušené výsledky („Send now“) se počítají jako stagnace | spuštěno | otevřené |
+| B9 | Přerušené výsledky („Send now“) se počítají jako stagnace | spuštěno | **opraveno** |
 | B10 | Závěrečné kolo zahájené pozdě je přerušitelné a cesta přerušení nekontroluje `final` | čtením | otevřené |
 | B11 | Dvě rozhodnutí „pokračuj“ ignorují sdílený limit požadavků (`llm.ts:730`, `runLoopCompletion.ts:378`) | čtením | otevřené |
 | B12 | Po pokračování oříznuté odpovědi posuzuje Jev jen její konec | čtením | otevřené |
-| B13 | Výjimka mezi úklidem a `finishRun` nechá běh „running“ (`execution.ts:132-160`) | věrohodné | otevřené |
+| B13 | Výjimka mezi úklidem a `finishRun` nechá běh „running“ (`execution.ts:132-160`) | věrohodné | otevřené: bez reprodukce, v nejcitlivější části dokončení běhu jsem bez testu neměnil |
 
 Ověřeno jako správné: meze kol, rozpočet požadavků vlastníka a coding workera, 64kolový checkpoint, stavy řádků
 zpráv, jeden výsledek na volání nástroje, Stop, pořadí steeringu, `handleBlocked` (dvě poznámky), žádné „completed“
@@ -93,19 +93,19 @@ symlinky), konzultant bez zápisu, zámek zápisu, souběh, rozpočet dětí, fr
 |---|---|---|---|
 | A1 | Soubor, který úkol zapsal a pak smazal/přejmenoval, zůstává povinným výstupem; ověření nemůže projít (`artifactVerification.ts:63-89`) | spuštěno | **opraveno** |
 | A2 | Textové aserce bez selektoru čtou `textContent` těla: zdroják skriptů a skrytý text (falešný průchod, falešné selhání), ořez na 16 000 znaků, tělo s nulovou výškou „není vidět“ (`html-verifier-probe.js:151`) | čtením + DOM v Edge | **opraveno** |
-| A3 | Propojená projektová kontrola, kterou plán ověření vynechá, blokuje požadavek navždy („no result yet“) | spuštěno | otevřené |
+| A3 | Propojená projektová kontrola, kterou plán ověření vynechá, blokuje požadavek navždy („no result yet“) | spuštěno | **opraveno** |
 | A4 | `readContract` vyhodí výjimku na starém kontraktu (Playwright selektor v kroku, review bez `paths`): stav konverzace nejde načíst (`contract.ts:319`) | spuštěno | **opraveno** |
 | A5 | MAX_CHECKS 200 počítá i nahrazené kontroly: na stropu nejde přidat ani nahradit | spuštěno | **opraveno** |
-| A6 | `checkProblems` přijme cíle, které ověřovač neumí: mimo workspace (shodí celé `verify_task`), URL končící `.html`, čekání nad rozpočet 90 s | spuštěno | otevřené |
+| A6 | `checkProblems` přijme cíle, které ověřovač neumí: mimo workspace (shodí celé `verify_task`), URL končící `.html`, čekání nad rozpočet 90 s | spuštěno | **opraveno** |
 | A7 | `source_read` se počítá jako důkaz chování i artefaktu (`checks.ts:116`) | spuštěno | rozhodnutí |
 | A8 | `projectCheckRunsBehavior` hledá „test“ i v názvu složky (`contract.ts:239`) | spuštěno | **opraveno** |
-| A9 | Nahrazení `file_unchanged` jiným zápisem cesty znovu zachytí baseline (obejde „testy se nesmí změnit“) | spuštěno | otevřené |
+| A9 | Nahrazení `file_unchanged` jiným zápisem cesty znovu zachytí baseline (obejde „testy se nesmí změnit“) | spuštěno | **opraveno** |
 | A10 | Totéž co C3 | čtením | **opraveno** |
 | A11 | Aktuálnost review: přepis příkazem po review ji nezneplatní; pozdější běh téhož bota jako specialisty platné review zahodí (`finalReviewEvidence.ts:99-128`) | čtením | otevřené |
-| A12 | Odpovědi nástroje kontraktu: „Nothing changed“ při samých odmítnutích; neznámý reviewer nebo `file_unchanged` mimo workspace zahodí celé volání; popis pro koordinátora mluví o příkazech, které nemá | spuštěno / čtením | otevřené |
-| A13 | Prázdný `expected` u `text_contains` projde vždy; prázdný selektor `""` se odmítne, i když „vynech pro celou stránku“ | spuštěno | otevřené |
+| A12 | Odpovědi nástroje kontraktu: „Nothing changed“ při samých odmítnutích; neznámý reviewer nebo `file_unchanged` mimo workspace zahodí celé volání; popis pro koordinátora mluví o příkazech, které nemá | spuštěno / čtením | částečně: kontrola mimo workspace už neshodí celé volání (viz A6); zbytek otevřený |
+| A13 | Prázdný `expected` u `text_contains` projde vždy; prázdný selektor `""` se odmítne, i když „vynech pro celou stránku“ | spuštěno | **opraveno** |
 | A14 | Zpětná vazba bez `checkId` (jen index) v omezeném výpisu; chybí důvod u timeoutu; jedna chybná aserce hlášena dvakrát | čtením | otevřené |
-| A15 | `fill` odmítá `<input type="number">` | čtením | otevřené |
+| A15 | `fill` odmítá `<input type="number">` | čtením | **opraveno** |
 
 Zdvojená pravidla (riziko rozjetí): množina kontrol mířících na soubor (4 místa), prefix `"needs "` jako protokol
 (3 místa), účel projektové kontroly (3 místa), text „co dokazuje chování“, text „co dělat po neúspěšném ověření“
