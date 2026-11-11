@@ -23,7 +23,8 @@ const MAX_BROWSER_OBSERVATIONS = 12;
 type BrowserObservation = { messageId: string; action: string; state: string; summary?: string; changed?: string; after?: string };
 type BrowserEvidence = { sessionId: string; actions: Record<string, number>; failedActions: number; latestMessageId: string;
   beforeLaterMutation: boolean; afterMutationMessageId?: string; viewports: string[]; observations: BrowserObservation[]; omittedObservations?: number };
-type FailedCheck = { description?: string; target?: string; selector?: string; detail?: string };
+/** id is the contract's check id: what revise_checks needs to replace the check, and what remains when the description is cut for space. */
+type FailedCheck = { id?: string; description?: string; target?: string; selector?: string; detail?: string };
 type VerificationEvidence = { messageId: string; passed: boolean; checks: number; beforeLaterMutation: boolean; beforeLaterContractChange?: true; failedChecks?: FailedCheck[]; omittedFailures?: number };
 
 // Only short observations from the run's own workspace page are retained below.
@@ -127,7 +128,8 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
     if (row.name === "verify_task" && ["done", "error"].includes(row.state) && typeof value.passed === "boolean" && Array.isArray(value.results)
       && (value.passed === false || ok)) {
       const failures = value.results.filter(item => item && typeof item === "object" && item.passed === false);
-      const failedChecks = failures.slice(0, 3).map(item => ({ description: observationText(item.check?.description, 100),
+      const failedChecks = failures.slice(0, 3).map(item => ({ ...(typeof item.checkId === "string" ? { id: item.checkId.slice(0, 12) } : {}),
+        description: observationText(item.check?.description, 100),
         target: observationText(item.check?.target, 100), selector: observationText(item.check?.selector, 100), detail: observationText(item.detail, 180) }));
       verification = { messageId: row.id, passed: value.passed, checks: value.results.length, beforeLaterMutation: index < lastMutation,
         ...(index < lastContractChange ? { beforeLaterContractChange: true as const } : {}),

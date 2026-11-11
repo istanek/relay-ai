@@ -359,7 +359,7 @@ test('failed acceptance results survive error state with bounded real check deta
   const { call, facts, conversation } = setup();
   call('verify_task', {}, { passed:true, results:[{}] });
   const failed = call('verify_task', {}, { passed:false, results:[
-    {passed:false,check:{description:'Cart drawer opens via cart button',target:'index.html',selector:'.drawer.open'},detail:'Expected at least 1 matches, observed 0'},
+    {passed:false,checkId:'c7',check:{description:'Cart drawer opens via cart button',target:'index.html',selector:'.drawer.open'},detail:'Expected at least 1 matches, observed 0'},
     {passed:true,check:{description:'Images load'}},
     ...Array.from({length:8},()=>({passed:false,check:{description:'Another failed check'},detail:'Recorded failure'})),
   ],error:'Acceptance checks failed'}, {state:'error'});
@@ -368,6 +368,8 @@ test('failed acceptance results survive error state with bounded real check deta
   assert.equal(result.messageId,failed.tool.id); assert.equal(result.passed,false);
   assert.equal(result.failedChecks.length,3); assert.equal(result.omittedFailures,6);
   assert.equal(result.failedChecks[0].selector,'.drawer.open');
+  assert.equal(result.failedChecks[0].id,'c7','the id revise_checks needs travels with the failure');
+  assert.equal('id' in result.failedChecks[1],false,'a result without a contract check has none');
   assert.match(runEvidenceInstruction(conversation.id,'current'),/Expected at least 1 matches, observed 0/);
   call('edit_file',{}, {error:'Unconfirmed mutation'}, {state:'error'});
   assert.equal(facts().latestOwnVerification.beforeLaterMutation,true);
