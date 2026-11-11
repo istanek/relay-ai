@@ -136,3 +136,18 @@ test('nested verification retains changed failures, criteria, coverage, source v
     assert.deepEqual(next, exact);
   }
 });
+
+// Audit 2026-11-11, measured: refusals whose text changes, and a failing suite whose only difference is its printed
+// duration, each counted as new evidence, so neither loop was ever seen as a stall.
+test('a refused check is not an outcome, and a duration is not a difference', () => {
+  const tracker = new RunProgress();
+  const refusal = lines => ({ error: `Coding review incomplete: The main bot must read the current resulting files after the worker with read_file: index.html (missing lines ${lines}).` });
+  for (const lines of ['1-400', '120-400', '300-400']) {
+    assert.equal(tracker.observe('verify_task', {}, refusal(lines), 'error').fresh, false, 'a refusal ran no check');
+  }
+  const failing = time => output({ note: 'plain output' }, { stdout: `FAIL sort.test.js\n  2 failed, 5 passed\nTime: ${time} s\nduration_ms ${time}`, exitCode: 1 });
+  assert.equal(observe(tracker, failing('2.134')).fresh, true, 'the first failing run is an outcome');
+  assert.equal(observe(tracker, failing('2.187')).fresh, false, 'the same failure with another duration is the same outcome');
+  const other = output({ note: 'plain output' }, { stdout: 'FAIL sort.test.js\n  1 failed, 6 passed\nTime: 2.1 s', exitCode: 1 });
+  assert.equal(observe(tracker, other).fresh, true, 'a different result is new');
+});
