@@ -16,7 +16,7 @@ const ACTION_FIELDS: Record<string, Schema> = {
   action: { type: "string", enum: [...BROWSER_ACTIONS] },
   url: { ...str("open: workspace path, file:// or http(s)."), maxLength: 2048 },
   ref: { ...str("click/type/scroll ref, e.g. e3."), maxLength: 12 },
-  selector: { ...str("click/type/scroll: instead of ref, plain CSS for exactly one element."), maxLength: 300 },
+  selector: { ...str("click/type/scroll: plain CSS for one element, not ref."), maxLength: 300 },
   text: { ...str("type: replace value; wait: await text; snapshot: filter lines.", true), maxLength: 4000 },
   key: { ...str("press/after type: e.g. Enter, Tab, Escape, Control+A."), maxLength: 40 },
   amount: integer("scroll pixels; negative up; default one screen down.", -20000, 20000),
@@ -24,8 +24,14 @@ const ACTION_FIELDS: Record<string, Schema> = {
   width: integer("viewport CSS width; requires height.", 240, 2560),
   height: integer("viewport CSS height; keeps storage, refreshes refs.", 240, 1600),
 };
-/** The same fields without their descriptions: a step repeats the call's fields, and the catalog says each once. */
-const stepFields = Object.fromEntries(Object.entries(ACTION_FIELDS).map(([name, { description: _said, ...field }]) => [name, field]));
+/**
+ * A step's fields in the catalog: names, types and the action list. What each means and its bounds are said once, on
+ * the call's own fields; the runner checks every step against those, whole (browserStepSchema). Saying them twice cost
+ * a 14k window the room for its answer (tests/head-memory-budget.test.mjs).
+ */
+const stepFields = Object.fromEntries(Object.entries(ACTION_FIELDS).map(([name, field]) => [name, { type: field.type, ...(field.enum ? { enum: field.enum } : {}) }]));
+/** What a step is checked against before any step runs: the fields of a single action, with their bounds. */
+export const browserStepSchema: Schema = { type: "object", properties: ACTION_FIELDS, required: ["action"] };
 
 /** One tool with an action enum keeps the catalog small. */
 export const browserToolDefinition: ToolDefinition = { type: "function", function: { name: "browser",
@@ -33,6 +39,6 @@ export const browserToolDefinition: ToolDefinition = { type: "function", functio
   parameters: { type: "object", properties: {
     ...ACTION_FIELDS,
     steps: { type: "array", maxItems: MAX_BROWSER_STEPS,
-      description: "Instead of action: several actions in one call, in order, each with action and its fields. Stops at the first that fails; one result for all.",
+      description: "Instead of action: actions run in order until one fails; one result.",
       items: { type: "object", properties: stepFields, required: ["action"] } },
   } } } };

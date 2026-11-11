@@ -493,9 +493,13 @@ they say so and formats each reply. It never formats in main and never acts
 without main.
 
 - **Availability.** The tool is in the catalog right after `fetch_page`
-  (2,553 bytes of schema since 2026-11-11, when `steps` and `selector` came;
+  (2,194 bytes of schema since 2026-11-11, when `steps` and `selector` came;
   1,433 bytes and about 478 estimated tokens before; one tool with an `action`
-  enum). The schema is `lib/browserSchema.ts`, which imports nothing that
+  enum). A first version repeated every field's bounds inside `steps` and took
+  2,553 bytes: a 14,336-token window with an 8 KiB request then had 291 tokens
+  left for its answer, under the 384 that `tests/head-memory-budget.test.mjs`
+  holds. The schema is at that edge now, so the next field added to this tool
+  has to take its bytes from somewhere. The schema is `lib/browserSchema.ts`, which imports nothing that
   reaches back to the catalog; `lib/tools.ts` loads the runner on the first
   call, because `lib/browserTool.ts` reaches the local model modules and they
   reach the catalog (`lib/localWindowMinimum.ts`).
@@ -530,7 +534,10 @@ without main.
 - **Several actions in one call.** A call is a list of actions, and a call with
   one `action` is the list of one. `steps` holds up to 12 actions, each with
   the fields a single action takes (`lib/browserSchema.ts` builds both from one
-  list). Every step is checked before any runs. They run in order through the
+  list). In the catalog a step's fields carry their names and types only; what
+  each means and its bounds are said once, on the call's own fields, and the
+  runner holds every step to them with the validator every tool call goes
+  through (`lib/harness/arguments.ts`). Every step is checked before any runs. They run in order through the
   same path as a single action, so policy, approvals and the log line
   (`browser.action`, with `step` and `of`) are per action. The sequence ends at
   the first step that fails, and at a step after which the model has to look

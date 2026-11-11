@@ -2,6 +2,8 @@ import { resolve } from "node:path";
 import { displayUrl, urlScope } from "../electron/browser-policy.js";
 import { keyLabel, parseKey } from "../electron/browser-page.js";
 import { cssSelectorProblem } from "../electron/browser-acceptance-contract.js";
+import { browserStepSchema } from "./browserSchema";
+import { validate } from "./harness/arguments";
 import { saveBrowserScreenshot } from "./artifacts";
 import { blockedOriginsFor, classifyAction, decide, decideRequest, normalizeTarget, requestLabel, requestReason, sendsWithoutAsking } from "./browserPolicy";
 import { type BrowserAction, type BrowserActed, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CancelledEntry, type CanvasFigure, type ConsoleEntry, type ElementFacts, type HeldRequest, type PageSnapshot, type RefusedRequest, type RequestEntry, type SnapshotElement } from "./browserTypes";
@@ -265,6 +267,8 @@ function browserSteps(args: Record<string, unknown>): Args[] {
   const steps = args.steps as Record<string, unknown>[], beside = Object.keys(args).filter(name => name !== "steps");
   if (beside.length) throw new Error(`browser takes one action or steps, not both; put ${beside.join(", ")} into a step.`);
   if (!steps.length) throw new Error("browser steps needs at least one action.");
+  // The catalog gives a step's fields by type only; here each step meets the bounds of a single action, in the same words.
+  for (const step of steps) validate(step, browserStepSchema, "browser.steps[]");
   return steps.map((step, index) => {
     try {
       const parsed = browserArguments(step);

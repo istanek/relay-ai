@@ -694,13 +694,13 @@ test("the stage label, icon and the Browser tool group", async () => {
   assert.deepEqual(toolsInGroups(["browser"]), ["browser"]);
   assert.ok(!toolsInGroups(["research"]).includes("browser"));
   // One compact entry, including responsive viewport control, with no boolean the validator could not check. `steps`
-  // repeats the action's fields without their descriptions: several actions in one call cost one request, not one each.
+  // repeats the action's fields by name and type only: what each means and its bounds are said once, on the call's own
+  // fields, and the runner holds every step to them (the bounds cases above). Several actions then cost one request.
   const definition = tools.find(tool => tool.function.name === "browser");
-  assert.ok(Buffer.byteLength(json(definition)) < 2600, `${Buffer.byteLength(json(definition))} bytes`);
+  assert.ok(Buffer.byteLength(json(definition)) < 2250, `${Buffer.byteLength(json(definition))} bytes`);
   const { steps, ...fields } = definition.function.parameters.properties;
   assert.ok(Object.values(fields).every(schema => ["string", "integer"].includes(schema.type)));
   assert.deepEqual(Object.keys(steps.items.properties), Object.keys(fields), "a step takes exactly what a single action takes");
-  assert.ok(Object.values(steps.items.properties).every(schema => schema.description === undefined), "said once, on the call's own fields");
-  for (const [name, { description: _said, ...bounds }] of Object.entries(fields)) assert.deepEqual(steps.items.properties[name], bounds, `${name}: the same bounds`);
+  for (const [name, field] of Object.entries(fields)) assert.deepEqual(steps.items.properties[name], { type: field.type, ...(field.enum ? { enum: field.enum } : {}) }, `${name}: its type, said once`);
   assert.equal(tools.findIndex(tool => tool.function.name === "browser"), tools.findIndex(tool => tool.function.name === "fetch_page") + 1, "right after fetch_page");
 });
