@@ -13,6 +13,7 @@ import { asWorker, asCodingWorker, CODING_WORKER_BATCH_TURNS } from "../lib/work
 import { codingArtifactPaths, codingChildren, codingStore, codingTask, codingOrchestrationConfig, prepareCodingConfig, pinCodingConfig, saveCodingOrchestrationConfig } from "../lib/codingOrchestrationState.ts";
 import { declareRunArtifacts, recordRunArtifacts, registeredArtifacts } from "../lib/artifactRegistry.ts";
 import { dispatchCodingWorker, codingReviewGap, codingReviewState } from "../lib/codingOrchestration.ts";
+import { listFileChanges, trackedFileMutation } from "../lib/fileChanges.ts";
 import { acquireWorkspaceWriter, operationsForRun, releaseWorkspaceWriter, runToolOperation } from "../lib/toolOperations.ts";
 import { taskContext, markTaskAction, recordTaskContract, reserveTaskRound } from "../lib/taskCoordinator.ts";
 import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
@@ -964,6 +965,28 @@ test("the handback names what the review needs as read_file calls, and reading e
   assert.equal(again.sourceToRead, undefined);
   assert.match(again.requiredNext, /^The source is as you last saw it, so there is nothing to read again: inspect recorded workerEvidence, then run verify_task\. Required outputs/);
   assert.equal(codingReviewState(p.entry.run.id), null);
+});
+
+test("a worker's edit that failed does not widen the review: the completed edits still account for every change", async () => {
+  // Live run 2026-11-11: one refused edit_file made the gate ask for the whole page instead of the three changed places.
+  const lines = Array.from({ length: 1000 }, (_, index) => `// line ${index + 1}`);
+  lines[0] = "module.exports = values => [...values].sort((a,b) => a-b);";
+  let w = 0;
+  const s = await setup((_body, response) => reply(response, ++w === 1 ? { calls: [{ name: "edit_file", args: { path: "sort.cjs", old_text: "// line 500\n", new_text: "// line 500, reviewed\n" } }] } : { content: "Edited one comment." }));
+  writeFileSync(join(s.root, "sort.cjs"), `${lines.join("\n")}\n`);
+  const p = parent(s);
+  const read = (start, count) => addMessage(p.conv.id, "tool", JSON.stringify(readWorkspaceFile("sort.cjs", s.root, start, count)), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  read(1, 2000);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await dispatchCodingWorker(task, p.context);
+  const child = codingChildren(p.entry.run.id).at(-1), owner = { conversationId: child.conversation_id, runId: child.id, workspace: s.root };
+  // An operation of that worker that threw before it wrote anything, as a refused edit does.
+  assert.throws(() => trackedFileMutation("sort.cjs", "edit_file", owner, () => { throw new Error("Cannot overwrite sort.cjs. No file changed."); }), /No file changed/);
+  assert.equal(listFileChanges(child.id, "sort.cjs").changes.some(change => change.state === "failed"), true);
+  assert.match(codingReviewState(p.entry.run.id).reason, /sort\.cjs \(missing lines 469-530\)/, "still the changed line and 30 on either side");
+  // A change nothing recorded accounts for breaks the chain as before, failed operation or not: the whole file again.
+  writeFileSync(join(s.root, "sort.cjs"), readFileSync(join(s.root, "sort.cjs"), "utf8").replace("// line 10\n", "// line ten\n"));
+  assert.match(codingReviewState(p.entry.run.id).reason, /with read_file: sort\.cjs\. Read all missing lines/);
 });
 
 test("a repair worker's one-line edit does not stand in for an earlier worker's rewrite the main bot only glanced at", async () => {

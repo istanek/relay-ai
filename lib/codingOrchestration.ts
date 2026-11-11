@@ -253,6 +253,11 @@ function reviewScope(path: string, workspace: string, sha256: string, known: Set
   changes.sort((a, b) => b.createdAt - a.createdAt);
   let version = sha256, base: string | null = null;
   for (const change of changes) {
+    // An operation that failed is not a link in the chain. If it wrote nothing, the completed changes still join hash to
+    // hash from the current file back to a version the main bot saw, and that proves nothing else changed; if it did
+    // write something, they do not join, and the whole file is read. One refused edit used to ask for all 739 lines
+    // of a page whose worker had changed three places (live run, 2026-11-11).
+    if (change.state === "failed") continue;
     if (change.state !== "completed" || !change.available || change.after.sha256 !== version || !change.before.exists || !change.before.sha256) return "all";
     version = change.before.sha256;
     if (known.has(version)) { base = getFileChange(change.id)?.before.content ?? null; break; }
