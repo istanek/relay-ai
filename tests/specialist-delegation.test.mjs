@@ -3,10 +3,10 @@
 // Picaso was asked for an image but could only describe it.)
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, finishRun, listMessages, setSetting } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages, saveVerification, setSetting } from "../lib/db.ts";
 import { getBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { delegateTasks } from "../lib/delegation.ts";
@@ -66,7 +66,7 @@ test("completion: a specialist is finished when its files exist, and is told whi
     codingReview: null, pendingReviews: [], unresolvedOperation: false, cleanupSettled: true, recordedOnly: false };
   const blocked = evaluateCompletion({ ...base, missingOutputs: ["abyss-demo/images/hero.png"] });
   assert.equal(blocked.outcome, "blocked");
-  assert.match(blocked.reason, /Not created yet: abyss-demo\/images\/hero\.png/);
+  assert.match(blocked.reason, /Not written yet: abyss-demo\/images\/hero\.png/);
   assert.ok(blocked.actions.some(action => /generate_image with path/.test(action)));
   assert.equal(evaluateCompletion({ ...base, missingOutputs: ["a.png"], recordedOnly: true }).outcome, "stop");
   assert.equal(evaluateCompletion({ ...base, missingOutputs: [] }).outcome, "completed");
@@ -125,4 +125,32 @@ test("without outputs a delegated teammate stays a read-only consultant", async 
   const [worker] = await delegateTasks([{ title: "Advise", prompt: "Advise on the brief." }], context);
   assert.equal(worker.outputs, undefined);
   assert.equal(existsSync(join(temp.path, "notes.md")), false, "a consultant cannot write");
+});
+
+// Audit 2026-11-11: an older file counted as "created", a folder was accepted as an output, and a specialist's new
+// file left the parent's earlier passing verification in place.
+test("a specialist's work is what it wrote: an untouched older file is not created, and writing invalidates the parent's verification", async () => {
+  const { temp, context } = await setup((body, response) => {
+    const wrote = body.messages.some(message => message.role === "tool");
+    // Each teammate works in its own conversation; its assignment is that conversation's first user message.
+    const assignment = body.messages.find(message => message.role === "user")?.content ?? "";
+    if (/Leave it as it is/.test(assignment)) return reply(response, { content: "I could not improve it." });
+    return wrote ? reply(response, { content: "Wrote notes.md." }) : reply(response, { calls: [{ name: "write_file", args: { path: "notes.md", content: "New notes." } }] });
+  });
+  writeFileSync(join(temp.path, "README.md"), "Existing text.\n");
+  const [untouched] = await delegateTasks([{ title: "Leave it", prompt: "Leave it as it is.", outputs: ["README.md"] }], context);
+  assert.deepEqual(untouched.outputs, [{ path: "README.md", created: false, existedUnchanged: true }]);
+  assert.notEqual(untouched.status, "completed", "a specialist that wrote nothing has not finished its assignment");
+  assert.ok(!registeredArtifacts(context.runId).some(item => item.path === "README.md"), "nothing is recorded as the specialist's work");
+  saveVerification(context.conversationId, { passed: true, checksPassed: true, checkedAt: Date.now(), contractHash: "x", artifacts: [], results: [] });
+  const [writer] = await delegateTasks([{ title: "Write notes", prompt: "Write the notes.", outputs: ["notes.md"] }], context);
+  assert.deepEqual(writer.outputs, [{ path: "notes.md", created: true }]);
+  assert.equal(getAgentState(context.conversationId).verification, null, "new deliverable bytes need a new verification");
+});
+
+test("a folder is not an assignable output", async () => {
+  const { temp, context } = await setup((_body, response) => reply(response, { content: "unused" }));
+  mkdirSync(join(temp.path, "assets"));
+  await assert.rejects(delegateTasks([{ title: "Assets", prompt: "Make them.", outputs: ["assets/"] }], context), /name the file to create, not a folder/);
+  await assert.rejects(delegateTasks([{ title: "Assets", prompt: "Make them.", outputs: ["assets"] }], context), /assets is a directory/);
 });

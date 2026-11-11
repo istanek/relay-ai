@@ -20,8 +20,7 @@ import { addTime } from "./runTelemetry";
 import { activateReviewRecovery, currentReviewRecovery, decideReviewRecovery, reviewRecoveryInstruction, reviewRecoveryIntent } from "./reviewRecovery";
 import { hasQueuedMessages } from "./steering";
 import { CODING_WORKER_BATCH_TURNS, executionPolicy, executionRole, requiresArtifactVerification, specialistOutputs } from "./workerPolicy";
-import { existsSync } from "node:fs";
-import { resolveInside } from "./workspace";
+import { writtenByRun } from "./artifactRegistry";
 import { quiesceRunResources } from "./runResources";
 import { finalReviewEvidence } from "./finalReviewEvidence";
 import { operationsForRun } from "./toolOperations";
@@ -167,7 +166,8 @@ const unresolvedOperation = (runId?: string) => Boolean(runId)
 
 const roleOf = (): Role => executionRole() === "owner" ? "owner" : executionRole();
 /** The specialist's assigned files that do not exist yet. */
-const missingSpecialistOutputs = (root: string) => specialistOutputs().filter(path => { try { return !existsSync(resolveInside(path, root)); } catch { return true; } });
+/** Assigned files this specialist run has not written yet. An older file it never touched is not its work. */
+const missingSpecialistOutputs = (runId?: string) => { const written = new Set(writtenByRun(runId, specialistOutputs())); return specialistOutputs().filter(path => !written.has(path)); };
 
 /** One snapshot of the recorded evidence, for lib/harness/completion.ts. Settles owned processes first. */
 async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound): Promise<CompletionSnapshot> {
@@ -196,7 +196,7 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
     inputsUnchangedSinceVerification: inputs.currentFailure,
     codingReview: codingGap ? { reason: codingGap.reason, workerStillRunning: codingGap.phase === "worker" } : null,
     pendingReviews: reviews.map(review => ({ reviewer: name(review.reviewer), reason: review.reason })),
-    missingOutputs: missingSpecialistOutputs(ctx.root),
+    missingOutputs: missingSpecialistOutputs(ctx.runId),
     unresolvedOperation: unresolvedOperation(ctx.runId),
     cleanupSettled: cleanup.settled,
     recordedOnly: Boolean(round.recordedOnly),
@@ -344,7 +344,7 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
     // warning (the user's decision, 2026-11-10). A confirmed concern still holds the answer back.
     const saved = getAgentState(ctx.conversationId).verification;
     // A specialist's work is the files it delivered; the coordinator verifies them against the contract.
-    const delivered = executionRole() === "specialist" && specialistOutputs().length > 0 && !missingSpecialistOutputs(ctx.root).length;
+    const delivered = executionRole() === "specialist" && specialistOutputs().length > 0 && !missingSpecialistOutputs(ctx.runId).length;
     const verifiedWork = delivered || Boolean(saved?.passed && saved.results.length && await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, ctx.signal));
     if (round.recordedOnly) {
       if (verifiedWork) {

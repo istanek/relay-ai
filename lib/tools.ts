@@ -770,6 +770,8 @@ export const executeTool: ToolRunner = async (name, args, context) => {
         for (let attempt = 0; attempt < 3; attempt++) {
           const path = nextHtmlVersion(conflict.originalPath, root);
           const replacement = { path, content: args.content, expected_hash: "" };
+          // A new sibling is another file: a specialist may write only its assigned ones.
+          assertSpecialistWrite("write_file", replacement, root);
           await approveCodingAction("write_file", replacement, context, root);
           context.signal?.throwIfAborted();
           context.progress?.(`Cannot overwrite ${conflict.originalPath}; creating a new version beside it: ${path}.`);

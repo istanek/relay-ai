@@ -1,4 +1,4 @@
-import { addAttachment, addMessage, createConversation, db, finishRun, getRun, listAttachments, listMessages } from "./db";
+import { addAttachment, addMessage, createConversation, db, finishRun, getRun, listAttachments, listMessages, saveVerification } from "./db";
 import { beginRun } from "./runs";
 import { executeRun, runAnswer } from "./execution";
 import { asSpecialist, asWorker, isWorker } from "./workerPolicy";
@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { resolveInside } from "./workspace";
 import { quiesceRunResources } from "./runResources";
 import { releaseWorkspaceWriter } from "./toolOperations";
-import { recordRunArtifacts } from "./artifactRegistry";
+import { declaredArtifactPaths, recordRunArtifacts, writtenByRun } from "./artifactRegistry";
 import { codingTask } from "./codingOrchestrationState";
 import { childWriteProgress } from "./codeProgress";
 import { isCodeArtifact } from "./projectChecks";
@@ -29,10 +29,15 @@ const MAX_OUTPUTS = 8;
 function assignedOutputs(tasks: DelegatedTask[], workspace: string, codingTeam: boolean): string[][] {
   const claimed = new Map<string, string>();
   return tasks.map(task => {
-    const outputs = (task.outputs ?? []).map(path => String(path).trim().replaceAll("\\", "/")).filter(Boolean);
-    if (outputs.length > MAX_OUTPUTS) throw new Error(`A teammate can be assigned at most ${MAX_OUTPUTS} output files.`);
-    for (const path of outputs) {
+    const requested = (task.outputs ?? []).map(path => String(path).trim().replaceAll("\\", "/")).filter(Boolean);
+    if (requested.length > MAX_OUTPUTS) throw new Error(`A teammate can be assigned at most ${MAX_OUTPUTS} output files.`);
+    for (const path of requested) {
       if (/[*?]/.test(path)) throw new Error(`${path}: name the exact file, not a pattern.`);
+      if (path.endsWith("/")) throw new Error(`${path}: name the file to create, not a folder.`);
+    }
+    // The same validation as every declared output: inside the workspace, not an existing folder, one spelling.
+    const outputs = declaredArtifactPaths(requested, workspace);
+    for (const path of outputs) {
       // With a coding team, code is the coding worker's: its batches are reviewed and verified before they count
       // (live ABYSS run, 2026-11-10: the page went to a specialist and its first version skipped that review).
       if (codingTeam && isCodeArtifact(path)) {
@@ -45,6 +50,13 @@ function assignedOutputs(tasks: DelegatedTask[], workspace: string, codingTeam: 
     }
     return outputs;
   });
+}
+
+/** Per assigned file: whether this specialist wrote it; an older file it left untouched is reported as such. */
+function specialistOutputReport(runId: string, outputs: string[], workspace: string) {
+  const written = new Set(writtenByRun(runId, outputs));
+  return outputs.map(path => ({ path, created: written.has(path),
+    ...(!written.has(path) && existsSync(resolveInside(path, workspace)) ? { existedUnchanged: true } : {}) }));
 }
 
 async function taskImages(task: DelegatedTask, context: ToolContext, workspace: string): Promise<Attachment[]> {
@@ -186,8 +198,11 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       const result = await (specialist ? asSpecialist(outputs, run) : asWorker(run));
       if (specialist) {
         releaseWorkspaceWriter(entry.run.id);
-        const created = outputs.filter(path => existsSync(resolveInside(path, parent.workspace)));
-        recordRunArtifacts(parent.id, parent.workspace, created, "specialist");
+        // What the specialist wrote, not what happens to exist: an untouched older file is not its work.
+        const written = writtenByRun(entry.run.id, outputs);
+        recordRunArtifacts(parent.id, parent.workspace, written, "specialist");
+        // New bytes among the deliverables: the parent's earlier verification no longer covers them.
+        if (written.length) saveVerification(context.conversationId, null);
       }
       inheritGoogleSources(result.run.conversation_id, context.conversationId, sender.id);
       // Completed means the consultation returned findings, not that Jev verified
@@ -196,7 +211,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       const uncertain = result.run.status === "completed" && review?.status === "uncertain";
       context.emit?.({ type: "stage", id: entry.run.id, label: task.title, detail: `Worker ${result.run.status}${uncertain ? ` · ${reviewSummary(review)?.label ?? NOT_VERIFIED}` : ""}`, state: result.run.status === "completed" ? uncertain ? route === "needs_review" ? "warning" : "unverified" : "done" : "warning", icon: "list" });
       return { ...consultationResult(task, worker, result.run, result.answer, allowance),
-        ...(specialist ? { outputs: outputs.map(path => ({ path, created: existsSync(resolveInside(path, parent.workspace)) })) } : {}) };
+        ...(specialist ? { outputs: specialistOutputReport(entry.run.id, outputs, parent.workspace) } : {}) };
     } catch (error) {
       // Wait for every sibling even if persisting one worker failed; the parent
       // must not resume workspace mutations while another worker is still reading.

@@ -38,7 +38,7 @@ export type CompletionSnapshot = {
   codingReview: null | { reason: string; workerStillRunning?: boolean };
   /** Reviews the user asked for that are not current yet. */
   pendingReviews: { reviewer: string; reason: string }[];
-  /** specialist: assigned output files that do not exist yet. */
+  /** specialist: assigned output files this run has not written yet. */
   missingOutputs?: string[];
   /** An action whose outcome is unknown (a command still running, a write not confirmed). */
   unresolvedOperation: boolean;
@@ -60,7 +60,7 @@ export function evaluateCompletion(s: CompletionSnapshot): Completion {
 
   // A specialist is done when the files it was asked for exist; the coordinator verifies them.
   if (s.role === "specialist" && s.missingOutputs?.length) {
-    const reason = `Not created yet: ${s.missingOutputs.join(", ")}.`;
+    const reason = `Not written yet: ${s.missingOutputs.join(", ")}.`;
     return s.recordedOnly ? { outcome: "stop", reason }
       : { outcome: "blocked", reason, actions: ["Create each missing file: generate_image with path for an image, write_file for a text.",
         "If something truly cannot be done, say exactly what remains unfinished and why."] };
