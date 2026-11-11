@@ -50,7 +50,7 @@ workera během čekání, specialisté souběžně (zámek jen kolem uložení o
 | B1 | Časový limit běhu zůstává aktivní po návratu smyčky (`lib/execution.ts:115-151`, `lib/runs.ts:42`): generování názvu nebo úklid po dokončení shodí hotový běh na `budget_exhausted`, nebo plot čerstvosti vrátí „soubory se změnily“ kvůli přerušení | čtením | **opraveno** |
 | B2 | Odpověď uvnitř časové rezervy: vlastní závěrečné `verify_task` harnessu se odmítne (`runLoopDispatch.ts:83`), usazení procesů má 1 ms (`runLoopCompletion.ts:177`) | čtením | otevřené: projeví se jen při nastaveném limitu času nebo požadavků |
 | B3 | Chyby nástrojů se počítají jako nový důkaz (`runProgress.ts:401`): odmítnutí `verify_task` s měnícím se textem a opakovaně selhávající příkaz s měnícím se časem nejsou stagnace | spuštěno | **opraveno** |
-| B4 | Po vyčerpané obnově streamu další prázdná/přerušená odpověď shodí běh na `failed`; závěrečné kolo nemá obnovu žádnou (`llm.ts:569-610`) | čtením | ponecháno: jedna obnova na epizodu pokroku je záměrná mez a drží ji test. V logu aplikace od 21. 10. není jediná obnova streamu a žádný běh takto neskončil (tři `failed`: 2× rozpočet kontextu, 1× `ECONNREFUSED` na lokální llama.cpp). Měnit mez bez případu by ji jen uvolnilo; ten třetí případ (nedostupný server modelu u vlastníka) je jiná položka |
+| B4 | Po vyčerpané obnově streamu další prázdná/přerušená odpověď shodí běh na `failed`; závěrečné kolo nemá obnovu žádnou (`llm.ts:569-610`) | čtením | **opraveno** `f054a0d`: jedna obnova na epizodu pokroku zůstává; po ní už běh neselže, ale dostane jedno závěrečné kolo bez nástrojů, posouzené podle zaznamenaných důkazů (hotová ověřená práce skončí `completed`, jinak `needs_review` s důvodem). Odpoledne tu stálo, že takový běh v logu není; večer 11. 11. jeden takto skončil `failed` (viz dodatek níže) |
 | B5 | `workerStillRunning` z nesprávné fáze: „No coding worker has run“ dostane akci „Wait for the coding worker“ (`runLoopCompletion.ts:197`) | spuštěno | **opraveno** |
 | B6 | Konzultant/specialista nemůže na sdíleném limitu požadavků poslat závěrečnou odpověď (`taskCoordinator.ts:121`) | spuštěno | otevřené: projeví se jen při nastaveném limitu času nebo požadavků |
 | B7 | Kolo, které je jen textové volání nástroje, se přijme jako odpověď; `withoutTextToolCalls` vrací syrový text, když nic jiného nezbude | čtením + spuštěno | **opraveno** |
@@ -115,6 +115,42 @@ Zdvojená pravidla (riziko rozjetí): množina kontrol mířících na soubor (4
 Ověřeno jako správné: účetní kniha kontrol (id, nahrazování, zmrazení), čtení jen aktivních kontrol,
 `contractStatus` selhává bezpečně, `completion.ts`, zneplatňování ověření, dávkování asercí, hranice validace
 prohlížečových kontrol, limity.
+
+## Dodatek: večerní běhy 11. 11. (build `8KwqHCmiccpSKlAgbvuS3`)
+
+Tři záznamy běhů téhož úkolu (ABYSS) po opravách čtvrtého kola.
+
+| | dopoledne | večer |
+|---|---|---|
+| Celý běh | 26 min | 21 min |
+| Kola workera | 102 | 64 |
+| Volání prohlížeče u workera | 75 (každé jedna akce) | 35 (73 akcí) |
+| Prompt tokeny koordinátora | 1,17 M | 0,72 M |
+| Odmítnutí `verify_task` bránou revize | 3 | 2 |
+| Kontroly / požadavky | 16 / 11 | 26 / 13 |
+
+- **D1 se používá**, ale ne hned: první dávka workera poslala 20 jednotlivých akcí a jednu sekvenci, druhá a třetí
+  12 sekvencí se 47 kroky (druhá se selektory). Jednou model poslal `"action":"steps"` a v dalším kole to opravil.
+- **D11 měří správně a nestačí.** Poznámka „already true before the steps ran“ se objevila u kontroly, která jediná
+  kryla požadavek na animovaný sestup (`text_contains body "m"`), a u dvou kontrol prezentačního režimu. Koordinátor na
+  ni nereagoval. Ponorka přitom na obrazovce stoupala: stála na místě a částice kolem ní padaly dolů. Směr pohybu žádný
+  typ kontroly nepozoruje a recenzent si ho nevšiml. U prezentačního režimu je poznámka přísnější, než by měla (kontrola
+  tlačítko rozliší, jen platí i na úvodní obrazovce), takže tvrdá brána z ní být nemůže.
+- **D4:** po první a třetí dávce koordinátor přečetl přesně to, co předávka jmenovala, a ověření prošlo napoprvé. Po
+  druhé nejdřív upravoval kontroly, čtení přeskočil a brána ho dvakrát odmítla.
+
+Co běhy ukázaly a je opraveno:
+
+| Nález | Oprava |
+|---|---|
+| Jedna neúspěšná editace workera („No file changed“) rozšířila povinné čtení ze tří změněných míst na celý soubor (739 řádků) | `c4a1254`: neúspěšná operace se v řetězu změn přeskočí; návaznost hashů dokončených změn sama dokazuje, že se nic jiného nezměnilo |
+| Koordinátor přidal opravené kontroly a pak stejným textem nahradil původní: šest scénářů běželo při každém ověření dvakrát | `1ce63f5`: náhradou se stane kontrola, která už existuje |
+| Následný běh („ukaž důkaz“) pořídil dva snímky, model pak dvakrát po sobě vrátil prázdnou odpověď (šest tokenů, prompt celý z cache) a běh skončil `failed` | `f054a0d` (B4): závěrečné kolo místo selhání |
+
+Co opraveno není: Jev poslal hotovou opravu animace k revizi (výhrada „tvrzení bez důkazu“, 0,86). Zvažovaná změna –
+nepovažovat výhradu za nález, když Jev nedostal snímky obrazovky – se **neprovedla**: `tests/review-tool-images.test.mjs`
+hlídá opačný případ (neúspěšná akce a tvrzení o úspěchu musí zůstat nálezem i s obrázky) a odpověď agenta tehdy
+opravdu tvrdila víc, než měla podložené („zero console errors“, „all other behavior untouched“).
 
 ## Dodatek: aplikace zmizela uprostřed běhu (11. 11. dopoledne)
 
