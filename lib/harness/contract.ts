@@ -103,7 +103,11 @@ export type ContractUpdate = { contract: TaskContract; rejected: Rejection[]; ch
 export class ContractError extends Error {}
 
 const MAX_REQUIREMENTS = 64;
+/** Checks in force. Replacing a check keeps this number, so a full contract can still be corrected. */
 const MAX_CHECKS = 200;
+/** The whole ledger, replaced checks included: a storage bound, far above what a task reaches. */
+const MAX_LEDGER = 2000;
+const overLimit = (contract: TaskContract) => contract.checks.filter(check => check.state === "active").length > MAX_CHECKS || contract.checks.length > MAX_LEDGER;
 const MAX_REVIEWS = 12;
 
 /**
@@ -140,7 +144,7 @@ export function defineContract(input: DefineInput, previous: TaskContract | null
     if (names.length) requirement.projectChecks = names;
   });
   contract.reviews = mergeReviews([], input.reviews ?? [], rejected);
-  if (contract.checks.length > MAX_CHECKS) throw new ContractError(`At most ${MAX_CHECKS} checks.`);
+  if (overLimit(contract)) throw new ContractError(`At most ${MAX_CHECKS} checks.`);
   return { contract, rejected, changed: !previous || contractDigest(previous) !== contractDigest(contract) };
 }
 
@@ -208,7 +212,7 @@ export function reviseChecks(input: ReviseInput, previous: TaskContract | null, 
   }
 
   contract.reviews = mergeReviews(contract.reviews, input?.reviews ?? [], rejected);
-  if (contract.checks.length > MAX_CHECKS) throw new ContractError(`At most ${MAX_CHECKS} checks, including replaced ones.`);
+  if (overLimit(contract)) throw new ContractError(`At most ${MAX_CHECKS} active checks. Replace a check instead of adding one.`);
   return { contract, rejected, changed: contractDigest(previous) !== contractDigest(contract), ...(overlaps.length ? { overlaps } : {}) };
 }
 
@@ -235,8 +239,11 @@ export type ContractStatus = {
   revisions: { check: string; replaces: string; reason: string }[];
 };
 
-/** Project checks named like tests run the project's behavior; builds and typechecks only prove it compiles. */
-export const projectCheckRunsBehavior = (name: string) => /\btest\b/i.test(name);
+/**
+ * A project test runs the project's behavior; a build or typecheck only proves that it compiles. The name is the label
+ * lib/projectChecks.ts generates ("Existing project test: <folder>"): the word "test" in a folder name does not count.
+ */
+export const projectCheckRunsBehavior = (name: string) => /^Existing project test: /.test(name);
 
 export function contractStatus(contract: TaskContract, outcomes: Outcomes | null): ContractStatus {
   const requirements = contract.requirements.map(requirement => requirementStatus(contract, requirement, outcomes));
@@ -302,10 +309,13 @@ export function contractForModel(contract: TaskContract, status?: ContractStatus
 export function readContract(value: unknown): TaskContract | null {
   if (!value || typeof value !== "object") return null;
   const stored = value as Record<string, unknown>;
-  if (stored.version === 2) return stored as TaskContract;
+  if (stored.version === 2) {
+    const complete = ["requirements", "checks", "reviews"].every(key => Array.isArray(stored[key]));
+    return (complete ? stored : { ...stored, requirements: listOf(stored.requirements), checks: listOf(stored.checks), reviews: listOf(stored.reviews) }) as TaskContract;
+  }
   type LegacyCheck = CheckSpec & Record<string, unknown>;
   const acceptance = Array.isArray(stored.acceptance) ? stored.acceptance.map(String) : [];
-  const legacyChecks = (Array.isArray(stored.checks) ? stored.checks : []) as LegacyCheck[];
+  const legacyChecks = listOf(stored.checks).filter(spec => spec && typeof spec === "object") as LegacyCheck[];
   const coverage = (Array.isArray(stored.coverage) ? stored.coverage : []) as { acceptanceIndex: number; kind: RequirementKind; checkIndexes: number[]; projectChecks?: string[] }[];
   // The oldest contracts had no map. Their checks are kept under r1 and the other requirements stay unverified until
   // the owner links checks with revise_checks: that fails closed instead of guessing which check proves what.
@@ -319,12 +329,27 @@ export function readContract(value: unknown): TaskContract | null {
   legacyChecks.forEach((spec, index) => {
     const linked = coverage.filter(item => item.checkIndexes?.includes(index)).map(item => `r${item.acceptanceIndex + 1}`);
     for (const [copy, requirement] of (linked.length ? linked : ["r1"]).entries()) {
-      checks.push({ ...normalizeCheck(spec), id: copy ? `c${index + 1}-${copy + 1}` : `c${index + 1}`, requirement, state: "active" });
+      checks.push({ ...storedCheck(spec), id: copy ? `c${index + 1}-${copy + 1}` : `c${index + 1}`, requirement, state: "active" });
     }
   });
-  const reviews = ((Array.isArray(stored.finalReviews) ? stored.finalReviews : []) as { botId: string; paths: string[] }[])
-    .map(review => ({ reviewer: review.botId, paths: [...review.paths] }));
+  const reviews = (listOf(stored.finalReviews) as { botId?: unknown; paths?: unknown }[]).filter(review => review && typeof review.botId === "string")
+    .map(review => ({ reviewer: review.botId as string, paths: listOf(review.paths).map(String) }));
   return { version: 2, objective: String(stored.objective ?? ""), requirements, checks, reviews, proposedBy: "agent", runId: String(stored.runId ?? "") };
+}
+
+const listOf = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
+
+/**
+ * A check as an older build stored it. Reading never fails: a check today's vocabulary would refuse (a Playwright
+ * selector in a step) is kept as written, fails when verified with the verifier's own message, and can be replaced.
+ * Throwing here made the whole conversation's state unreadable (audit 2026-11-11).
+ */
+function storedCheck(spec: CheckSpec): CheckSpec & { description: string } {
+  try { return normalizeCheck(spec); }
+  catch {
+    const kept = Object.fromEntries(SPEC_FIELDS.filter(field => spec[field] !== undefined).map(field => [field, spec[field]])) as CheckSpec;
+    return { ...kept, description: typeof spec.description === "string" && spec.description.trim() ? spec.description.trim() : `${spec.kind} ${spec.target}`.slice(0, 160) };
+  }
 }
 
 /** Reads a stored requirement status of any age (receipts written before version 2 used acceptanceIndex/status). */

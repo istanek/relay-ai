@@ -222,3 +222,35 @@ test('contracts saved before version 2 are read without migration', () => {
   assert.deepEqual(contract.reviews, [{ reviewer: 'einstein', paths: ['index.html'] }]);
   assert.equal(readContract(contract), contract);
 });
+
+// Audit 2026-11-11, all three confirmed by running.
+test('reading a stored contract never throws: a check today\'s vocabulary refuses is kept as written', () => {
+  const legacy = readContract({ objective: 'Old page', acceptance: ['Start works'], runId: 'old',
+    checks: [{ kind: 'browser', target: 'index.html', assertion: 'visible', selector: 'h1', steps: [{ action: 'click', selector: 'text=Start' }] }, null],
+    finalReviews: [{ botId: 'reviewer' }, null] });
+  assert.equal(legacy.checks.length, 1);
+  assert.deepEqual(legacy.checks[0].steps, [{ action: 'click', selector: 'text=Start' }], 'kept, to fail at verification and be replaced');
+  assert.equal(legacy.checks[0].state, 'active');
+  assert.deepEqual(legacy.reviews, [{ reviewer: 'reviewer', paths: [] }]);
+  const bare = readContract({ version: 2, objective: 'x', requirements: [{ id: 'r1', text: 'x', kind: 'artifact' }], proposedBy: 'agent', runId: 'r' });
+  assert.deepEqual([bare.checks, bare.reviews], [[], []]);
+});
+
+test('a project check proves behavior by being a test, not by a folder called test', () => {
+  const contract = define({ objective: 'x', requirements: [{ requirement: 'Totals are right', kind: 'behavior', projectChecks: ['Existing project build: test'] }] }).contract;
+  const status = contractStatus(contract, { checks: {}, projectChecks: { 'Existing project build: test': { passed: true, detail: 'built' } } });
+  assert.equal(status.requirements[0].state, 'unverified');
+  const tested = define({ objective: 'x', requirements: [{ requirement: 'Totals are right', kind: 'behavior', projectChecks: ['Existing project test: packages/app'] }] }).contract;
+  assert.equal(contractStatus(tested, { checks: {}, projectChecks: { 'Existing project test: packages/app': { passed: true, detail: 'ok' } } }).requirements[0].state, 'covered');
+});
+
+test('the check limit counts checks in force, so a full contract can still be corrected', () => {
+  const checks = Array.from({ length: 200 }, (_, index) => ({ kind: 'file_exists', target: `out/file-${index}.txt` }));
+  const requirements = Array.from({ length: 10 }, (_, index) => ({ requirement: `Part ${index}`, kind: 'artifact', checks: checks.slice(index * 20, index * 20 + 20) }));
+  const full = define({ objective: 'Many files', requirements }).contract;
+  assert.equal(full.checks.length, 200);
+  const replaced = reviseChecks({ replace: [{ check: 'c1', reason: 'The file is named differently.', kind: 'file_exists', target: 'out/renamed.txt' }] }, full, frozen);
+  assert.equal(replaced.contract.checks.length, 201);
+  assert.equal(replaced.contract.checks.filter(check => check.state === 'active').length, 200);
+  assert.throws(() => reviseChecks({ add: [{ requirement: 'r1', kind: 'file_exists', target: 'out/one-more.txt' }] }, full, frozen), /At most 200 active checks/);
+});
