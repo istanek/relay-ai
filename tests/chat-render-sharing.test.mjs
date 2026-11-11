@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import Markdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
-import { deepEqual, keepIfEqual } from "../lib/deepEqual.ts";
+import { deepEqual, keepIfEqual } from "../lib/platform/deepEqual.ts";
 import { newTurn, reconcileTurns } from "../lib/chatTurns.ts";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/chatView.ts";
 import { botConversationTurns } from "../lib/botConversationView.ts";

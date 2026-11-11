@@ -17,7 +17,7 @@ import { assertGoogleConversationAccess, googleAccountsForBot } from "./googleWo
 import { resolveInside, MAX_READ_BYTES, readWorkspaceFile, previewTextEdit, previewLineEdit } from "./workspace";
 import { destructiveCommand, hostPersistenceRisk, keyStoreReach, mcpServerReach } from "./commandSafety";
 import type { CommandRisk } from "./types";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { codingParentRun } from "./codingOrchestrationState";
 import { assertComputerToolAccess } from "./computerAccess";
 import { assertProjectCheckInputs, type ProjectCheckPlan } from "./projectChecks";

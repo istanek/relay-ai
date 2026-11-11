@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { agentHome } from "./agentMemory";
 import { commandEnvironment } from "./commandEnvironment";
 import { getSetting, setSetting } from "./db";
-import { log } from "./log";
-import { removeTreeSync } from "./removeTree";
+import { log } from "./platform/log";
+import { removeTreeSync } from "./platform/removeTree";
 
 export type Asset = { name: string; size: number; digest: string; browser_download_url: string };
 export type Release = { tag_name: string; draft?: boolean; prerelease?: boolean; assets: Asset[] };

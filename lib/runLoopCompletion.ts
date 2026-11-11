@@ -15,7 +15,7 @@ import { reviewAnswers, reviewReason, reviewRoute } from "./reviewPresentation";
 import { codingReviewApplicability, screenReviewApplicability } from "./reviewApplicability";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { dispatchToolCall, type RecordedToolOutcome } from "./runLoopDispatch";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { addTime } from "./runTelemetry";
 import { activateReviewRecovery, currentReviewRecovery, decideReviewRecovery, reviewRecoveryInstruction, reviewRecoveryIntent } from "./reviewRecovery";
 import { hasQueuedMessages } from "./steering";

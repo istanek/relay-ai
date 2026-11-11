@@ -5,7 +5,7 @@ import { writeFileSync, mkdirSync } from "node:fs";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { closeDb, createConversation, db, finishRun, insertRun, setSetting } from "../lib/db.ts";
 import { ggufHeader, qwen3next } from "./ggufFixture.mjs";
-import { log } from "../lib/log.ts";
+import { log } from "../lib/platform/log.ts";
 import { diagnosticsReport, recentLogEntries } from "../lib/diagnostics.ts";
 import { GET } from "../app/api/diagnostics/route.ts";
 

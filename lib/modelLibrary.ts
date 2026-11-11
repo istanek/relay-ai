@@ -16,8 +16,8 @@ import { usesVllm, vllmSettings } from "./vllmSettings";
 import { requestedWindow } from "./localWindow";
 import type { HardwareSnapshot, ModelFit, ModelMemoryMetadata } from "./modelFitTypes";
 import { isModelWeightFile } from "./modelFiles";
-import { replaceFile } from "./replaceFile";
-import { wait } from "./limits";
+import { replaceFile } from "./platform/replaceFile";
+import { wait } from "./platform/limits";
 import { managedModelSnapshot, modelPathInside, modelRelativePath, selectImageProjector, snapshotProjector, verifyModelFile, type ModelSnapshot } from "./modelVision";
 export { llamaExecutable } from "./nativeRuntime";
 

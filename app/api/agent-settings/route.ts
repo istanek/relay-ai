@@ -5,7 +5,7 @@ import { legacyRequested, localServerConnection } from "@/lib/localModelConnecti
 import { minimumLocalWindow, reservedInputTokens } from "@/lib/localWindowMinimum";
 import { clearModelContextCache } from "@/lib/modelContext";
 import { clearSearchKeyRejections } from "@/lib/search";
-import { log } from "@/lib/log";
+import { log } from "@/lib/platform/log";
 import type { HarnessSettings } from "@/lib/types";
 import { typeSafeKeyConfigured, saveConfigValues, validateApiKey } from "@/lib/credentials";
 import { connectionSettings, connectionConfigValues } from "@/lib/connections";

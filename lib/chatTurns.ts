@@ -3,7 +3,7 @@ import { DEFAULT_BOT, type BotIdentity, type BotHandoff } from "./botTypes";
 import { runHasOnlyPartialReview } from "./reviewPresentation";
 import type { ResponsePart, ResponseStep } from "./responsePresentation";
 import { decodeAnswerDetail } from "./answerRevision";
-import { deepEqual } from "./deepEqual";
+import { deepEqual } from "./platform/deepEqual";
 import type { AgentRun, Attachment, BrowserViewTarget, ChatMessage, CodeProgress, Conversation, PlanStep, ReviewFile, ReviewTarget, RunReceipt, RunStats, TaskContract } from "./types";
 
 /**

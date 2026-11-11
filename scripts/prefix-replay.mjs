@@ -103,7 +103,7 @@ const { closeDb, createConversation, getAgentState, listMessages, listRuns, save
 const { activeRun } = await import("../lib/runs.ts");
 const { queueMessage } = await import("../lib/steering.ts");
 const { systemMessagesFirst } = await import("../lib/messageOrder.ts");
-const { sseData } = await import("../lib/sse.ts");
+const { sseData } = await import("../lib/platform/sse.ts");
 const { saveUiPreferences } = await import("../lib/uiPreferences.ts");
 const { POST: chat } = await import("../app/api/chat/route.ts");
 

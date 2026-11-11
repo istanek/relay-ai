@@ -1,11 +1,11 @@
 import { resolveEndpoint } from "./provider";
-import { combinedSignal } from "./limits";
+import { combinedSignal } from "./platform/limits";
 import { MAX_IMAGE_BYTES, imagePathFormat, imageType, saveImageArtifact } from "./artifacts";
 import { downloadPublicImage } from "./publicDownload";
 import sharp from "sharp";
 import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 import { isTaskBudgetError } from "./taskCoordinator";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { ImageGenerationError, classifyImageGenerationError, imageGenerationHttpError, type ImageGenerationStage } from "./imageGenerationError";
 import { withOperationEffects, type OperationEffects } from "./operationEffects";
 

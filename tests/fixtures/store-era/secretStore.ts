@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { log } from "../../../lib/log";
+import { log } from "../../../lib/platform/log";
 
 /**
  * Keys at rest. The keys the app saves (connection keys LLM_<ID>_KEY, Jev, search, Hugging Face, and each MCP server's

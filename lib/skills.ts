@@ -7,7 +7,7 @@ import { BROWSER_SKILL_NOTE, browserAvailable, isBrowserSkill } from "./browserG
 import { getSetting, setSetting } from "./db";
 import { resolveInside } from "./workspace";
 import { inspectSkill } from "./skillCompatibility";
-import { removeTreeSync } from "./removeTree";
+import { removeTreeSync } from "./platform/removeTree";
 
 type Skill = { id: string; path: string; enabled: boolean };
 const key = "agent.skills";

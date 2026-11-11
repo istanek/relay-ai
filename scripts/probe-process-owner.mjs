@@ -2,7 +2,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { performance } from 'node:perf_hooks';
-import { processBirth } from '../lib/processOwner.ts';
+import { processBirth } from '../lib/platform/processOwner.ts';
 
 const report = { platform: process.platform, arch: process.arch, node: process.version, probes: [] };
 const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore', windowsHide: true });

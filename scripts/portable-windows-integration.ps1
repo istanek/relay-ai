@@ -78,7 +78,7 @@ function Temp-Json($Value) {
 # Defender or the indexer opening a file the moment it is written makes Replace/Move fail with "Unable to remove
 # the file to be replaced" or "being used by another process": registration aborted and uninstall showed its Retry
 # dialog on a recipient's PC, where nobody can help (full test runs, 19 Oct 2026). The handle is gone within
-# milliseconds, so a few short waits turn that into an ordinary write; lib/replaceFile.ts retries the same race.
+# milliseconds, so a few short waits turn that into an ordinary write; lib/platform/replaceFile.ts retries the same race.
 # A file held for longer still fails after about 300 ms, as before.
 function Retry-Busy([scriptblock]$Operation) {
     $waits = @(20,40,60,80,100)

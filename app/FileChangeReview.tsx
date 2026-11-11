@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FileChange, FileChangeSummary } from "@/lib/fileChanges";
 import type { ReviewFile } from "@/lib/types";
-import { lineDiff } from "@/lib/lineDiff";
+import { lineDiff } from "@/lib/platform/lineDiff";
 
 const pathKey = (value: string) => value.replaceAll("\\", "/");
 const rootKey = (value: string) => /^[a-z]:[\\/]/i.test(value) ? pathKey(value).replace(/\/$/, "").toLowerCase() : value.replace(/\/$/, "");

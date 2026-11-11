@@ -11,7 +11,7 @@ import { acquireWorkspaceWriter, operationsForRun, releaseWorkspaceWriter, runTo
 import { markTaskAction, reserveTaskRound, taskContext } from '../lib/taskCoordinator.ts';
 import { withTaskUsageContext } from '../lib/taskUsageContext.ts';
 import { requestRunCancellation } from '../lib/runLifecycle.ts';
-import { processBirth, runOwnerAlive, warmProcessOwner } from '../lib/processOwner.ts';
+import { processBirth, runOwnerAlive, warmProcessOwner } from '../lib/platform/processOwner.ts';
 import { saveHarnessSettings } from '../lib/harnessSettings.ts';
 import { approveCodingAction, approveBotHandoff, pendingApprovals, expirePendingApprovals, UNATTENDED_APPROVAL_MS } from '../lib/toolApprovals.ts';
 import { getBot } from '../lib/bots.ts';

@@ -1,6 +1,6 @@
 import { getBot } from "./bots";
 import { completeText, resolveEndpoint } from "./provider";
-import { combinedSignal } from "./limits";
+import { combinedSignal } from "./platform/limits";
 import type { TaskReview, TaskReviewDraft } from "./taskReviewTypes";
 
 export class TaskReviewError extends Error {

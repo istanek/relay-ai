@@ -2,8 +2,8 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
-import { resetNetwork, startWakeWatchdog } from "../lib/networkReset.ts";
-import { describeError, errorCode } from "../lib/log.ts";
+import { resetNetwork, startWakeWatchdog } from "../lib/platform/networkReset.ts";
+import { describeError, errorCode } from "../lib/platform/log.ts";
 import { listModels } from "../lib/modelDiscovery.ts";
 
 const cleanups = [];

@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 test("native event-loop monitor records a real block, resets after a minute and never keeps its process alive", { timeout: 75_000 }, async () => {
-  const moduleUrl = new URL("../lib/runtimeHealth.ts", import.meta.url).href;
+  const moduleUrl = new URL("../lib/platform/runtimeHealth.ts", import.meta.url).href;
   const source = `
     import assert from 'node:assert/strict';
     import { performance } from 'node:perf_hooks';

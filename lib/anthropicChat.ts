@@ -1,9 +1,9 @@
 import type { Endpoint, Message, ToolCall, TurnConfig, TurnResult, StreamCallbacks } from "./provider";
 import { providerHeaders } from "./providerProtocol";
 import type { ToolDefinition } from "./toolTypes";
-import { wait } from "./limits";
+import { wait } from "./platform/limits";
 import { providerRetry, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
-import { sseData } from "./sse";
+import { sseData } from "./platform/sse";
 import { OutputLimitError } from "./outputBudget";
 import { ModelEndpointError } from "./modelEndpointError";
 import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";

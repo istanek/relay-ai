@@ -6,7 +6,7 @@ import { addMessage, closeDb, createConversation, listMessages, listRuns } from 
 import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
 import { RECOMMENDED_OUTPUT_TOKENS } from "../lib/outputBudget.ts";
 import { runChat } from "../lib/llm.ts";
-import { sseData } from "../lib/sse.ts";
+import { sseData } from "../lib/platform/sse.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";
 import { withSettingsRevision } from "./settings-request.mjs";

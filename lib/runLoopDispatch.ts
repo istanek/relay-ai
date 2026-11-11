@@ -4,7 +4,7 @@ import { STAGE_ICONS, STAGE_LABELS, availableTools, executeTool } from "./tools"
 import { classifyFailure } from "./failures";
 import { botIdentity, type BotHandoff } from "./botTypes";
 import { SUMMARY_TIME_REASON } from "./runBudget";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { BROWSER_COMMAND_HINT, isBrowserCommand } from "./browserGuidance";
 import type { ToolCall } from "./provider";
 import type { Attachment, RunTaskPhase } from "./types";

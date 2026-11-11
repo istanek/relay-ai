@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { credentialFragments, openSealed, sealCredentials, sealedIds, sealedMark, sealedValues } from "./secretValues";
 
 /**

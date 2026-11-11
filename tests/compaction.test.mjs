@@ -14,7 +14,7 @@ import { executeTool } from "../lib/tools.ts";
 import { activeRun } from "../lib/runs.ts";
 import { queueMessage } from "../lib/steering.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
-import { sseData } from "../lib/sse.ts";
+import { sseData } from "../lib/platform/sse.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 
 /**

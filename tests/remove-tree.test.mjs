@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { join } from "node:path";
-import { removeTree, removeTreeSync } from "../lib/removeTree.ts";
+import { removeTree, removeTreeSync } from "../lib/platform/removeTree.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 /**
@@ -123,7 +123,7 @@ test("the stale-workspace sweep leaves the target of a junction inside a stale w
   } finally { live.cleanup(); }
 });
 
-test("shipped code removes trees only through lib/removeTree.ts", () => {
+test("shipped code removes trees only through lib/platform/removeTree.ts", () => {
   // The audit of 21 Oct 2026 moved every recursive rm, rmSync and rmdir in lib/, electron/ and app/ onto removeTree.
   // One written later would pass every test on Node 22 and delete through junctions in the installed app.
   const offenders = [];
@@ -136,5 +136,5 @@ test("shipped code removes trees only through lib/removeTree.ts", () => {
       });
     }
   }
-  assert.deepEqual(offenders, [], "use removeTree/removeTreeSync from lib/removeTree.ts");
+  assert.deepEqual(offenders, [], "use removeTree/removeTreeSync from lib/platform/removeTree.ts");
 });

@@ -1,7 +1,7 @@
 import { existsSync, openSync, readSync, closeSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { db, dbPath } from "./db";
-import { logDirectory, scrub } from "./log";
+import { logDirectory, scrub } from "./platform/log";
 import { envKey, readConfig } from "./provider";
 import { harnessSettings } from "./harnessSettings";
 import { workspaceRoot } from "./workspace";
@@ -16,7 +16,7 @@ import { configPath, protectionNote, secretProtection } from "./secretStore";
 import { knownSecretValues } from "./secretValues";
 import { catalogBreakdown } from "./localWindowMinimum";
 import { jevUsageWeek } from "./jevUsage";
-import { runtimeHealthSnapshot, type RuntimeHealth } from "./runtimeHealth";
+import { runtimeHealthSnapshot, type RuntimeHealth } from "./platform/runtimeHealth";
 
 /**
  * What a support conversation needs first: where this app keeps its data,

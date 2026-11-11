@@ -5,7 +5,7 @@ import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCo
 import { availableTools } from "./tools";
 import { toolExecutionPolicy } from "./toolExecutionPolicy";
 import { codingInstruction, codingIntakeInstruction } from "./codingOrchestrationState";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./provider";
 import { modelContext, reportedContextLimit } from "./modelContext";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "./promptHead";

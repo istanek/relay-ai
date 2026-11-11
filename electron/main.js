@@ -98,7 +98,7 @@ app.on("select-client-certificate", (event, _contents, _url, _list, callback) =>
 });
 
 /**
- * The same JSON-lines file the server writes through lib/log.ts, for the few
+ * The same JSON-lines file the server writes through lib/platform/log.ts, for the few
  * events that happen before or after the server exists: startup, a failed
  * start, quitting. Electron on Windows has no stdout, so this is the trace.
  * It honors SPARK_LOG_LEVEL like the server writer; its only free-text field is
@@ -713,7 +713,7 @@ app.on("before-quit", (event) => {
 });
 
 app.on("window-all-closed", () => { if (!startupInProgress) app.quit(); });
-// After sleep the server's fetch transport still holds connections from before the network changed (lib/networkReset.ts).
+// After sleep the server's fetch transport still holds connections from before the network changed (lib/platform/networkReset.ts).
 void app.whenReady().then(() => {
   powerMonitor.on("suspend", () => { spectreSupervisor?.pause(); desktopLog("info", "app.suspend"); });
   for (const event of ["resume", "unlock-screen"]) powerMonitor.on(event, () => {

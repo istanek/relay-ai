@@ -4,14 +4,14 @@ import { sep } from "node:path";
 import { BACKGROUND_OPERATION, db, getConversation, getRun } from "./db";
 import { ActionNotStarted, NO_ACCEPTANCE_CHECKS } from "./failures";
 import { toolExecutionPolicy } from "./toolExecutionPolicy";
-import { boundedNumber } from "./limits";
-import { log } from "./log";
+import { boundedNumber } from "./platform/limits";
+import { log } from "./platform/log";
 import { ensureWorkspace } from "./workspace";
 import { settledCancelledImageOperations } from "./cancelledImageOperations";
 import { assertRunMayAct } from "./runLifecycle";
 import { taskTransaction } from "./taskSchema";
 import { operationEffects, withOperationCommitScope, type OperationResource } from "./operationEffects";
-import { runOwnerAlive } from "./processOwner";
+import { runOwnerAlive } from "./platform/processOwner";
 
 /** Durable exclusion is deliberately conservative after an uncertain side effect.
  * This coordinates this application's writers; a shell is not an OS sandbox. */

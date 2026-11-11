@@ -11,7 +11,7 @@ import { resumeTaskOwner } from "@/lib/taskCoordinator";
 import { assertGoogleConversationAccess } from "@/lib/googleWorkspacePolicy";
 import { discardPendingUploads, isUploadId, ORIGINAL_NOT_KEPT, saveUploads, type AttachmentFileResult } from "@/lib/attachmentFiles";
 import { harnessSettings } from "@/lib/harnessSettings";
-import { log } from "@/lib/log";
+import { log } from "@/lib/platform/log";
 import { codingTask, pinCodingConfig, prepareCodingConfig } from "@/lib/codingOrchestrationState";
 import { assertCodingConversation, automaticCodingConfig, bindCodingRoute } from "@/lib/codingRouting";
 import { codingRoute } from "@/lib/codingRouteContext";

@@ -1,5 +1,5 @@
 import { getSetting, setSetting } from "./db";
-import { boundedNumber } from "./limits";
+import { boundedNumber } from "./platform/limits";
 import type { HarnessSettings } from "./types";
 import { RECOMMENDED_OUTPUT_TOKENS } from "./outputBudget";
 

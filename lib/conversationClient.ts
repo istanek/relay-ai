@@ -1,4 +1,4 @@
-import { sseData } from "./sse";
+import { sseData } from "./platform/sse";
 import type { StreamEvent } from "./types";
 
 export type ChatCommand = { id: string; conversationId: string; body: string; cancelRequested?: true };

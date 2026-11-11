@@ -7,7 +7,7 @@ import { googleConversationSources, recordGoogleSource } from "../lib/googleWork
 import { GOOGLE_SERVICE_SCOPES } from "../lib/googleWorkspaceTypes.ts";
 import { POST as create } from "../app/api/conversations/route.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
-import { sseData } from "../lib/sse.ts";
+import { sseData } from "../lib/platform/sse.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanup = [];

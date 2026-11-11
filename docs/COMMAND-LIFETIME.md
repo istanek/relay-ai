@@ -1,7 +1,7 @@
 # Workspace command lifetime on Windows
 
 `runWorkspaceCommand` in `lib/workspace.ts` delegates Windows commands to
-`lib/windowsJob.ts`. A command has a bounded lifetime: ordinary descendants are
+`lib/platform/windowsJob.ts`. A command has a bounded lifetime: ordinary descendants are
 terminated when the primary shell finishes, is cancelled, or reaches its timeout.
 Starting a background server from a command does not keep that server alive after
 the command returns; only `run_command` with `background` does, until its run
@@ -65,7 +65,7 @@ command) writes its own streams to a redirected stderr as CLIXML: a
 record ("Preparing modules for first use.") on every run and error, warning,
 verbose and debug text with `_x000D__x000A_` for line breaks. That was about
 1.3 KB of every command result, and errors the model had to decode.
-`plainStderr` in `lib/windowsJob.ts` turns the records into the text a console
+`plainStderr` in `lib/platform/windowsJob.ts` turns the records into the text a console
 shows (`WARNING: `, `VERBOSE: ` and `DEBUG: ` prefixes; progress and
 information records, which also reach stdout, are left out). Native programs'
 stderr passes through unchanged. PowerShell writes the records only when it

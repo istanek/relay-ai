@@ -40,7 +40,7 @@ test('accepted steering survives abrupt death of a real native process and SQLit
     import {createConversation} from ${JSON.stringify(module('lib/db.ts'))};
     import {beginRun} from ${JSON.stringify(module('lib/runs.ts'))};
     import {queueMessage} from ${JSON.stringify(module('lib/steering.ts'))};
-    import {warmProcessOwner} from ${JSON.stringify(module('lib/processOwner.ts'))};
+    import {warmProcessOwner} from ${JSON.stringify(module('lib/platform/processOwner.ts'))};
     await warmProcessOwner();
     const conversation=createConversation('Crash recovery fixture');
     const entry=beginRun(conversation.id,${JSON.stringify(temp.path)},'test','unused');

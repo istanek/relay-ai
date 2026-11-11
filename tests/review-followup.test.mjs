@@ -9,7 +9,7 @@ import { EARLIER_ROWS, FEW_TOOL_ROWS, reviewEvidence } from "../lib/reviewEviden
 import { REVIEW_LOG_BYTES, reviewLogFields } from "../lib/reviewLog.ts";
 import { GAP_ORDER, blockingGaps } from "../lib/reviewCoverage.ts";
 import { LEAN_MASS, PROBLEM_LEAN, REVIEW_THRESHOLDS, choiceDecision, negativeLeans, noulDecision, reviewGapNotes } from "../lib/reviewPresentation.ts";
-import { scrub } from "../lib/log.ts";
+import { scrub } from "../lib/platform/log.ts";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 
 /**

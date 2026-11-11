@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { imageType, MAX_IMAGE_BYTES, saveImageArtifact } from "./artifacts";
-import { combinedSignal } from "./limits";
+import { combinedSignal } from "./platform/limits";
 import { assertOperationMayCommit } from "./operationEffects";
 
 /**

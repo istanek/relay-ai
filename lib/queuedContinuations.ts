@@ -1,6 +1,6 @@
 import { commandDigest, commandStore, CommandConflict, type UserCommand } from "./userCommands";
 import { taskTransaction } from "./taskSchema";
-import { log } from "./log";
+import { log } from "./platform/log";
 
 const shared = globalThis as typeof globalThis & { relayQueueDraining?: Set<string>; relayQueueStopped?: boolean };
 type Source = { id: string; conversation_id: string; status: string; cancel_requested: number | null };

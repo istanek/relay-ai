@@ -1,4 +1,4 @@
-import { errorCode } from "./log";
+import { errorCode } from "./platform/log";
 import type { Endpoint } from "./provider";
 import type { EndpointModels } from "./types";
 import { providerHeaders } from "./providerProtocol";

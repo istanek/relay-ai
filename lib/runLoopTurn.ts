@@ -4,7 +4,7 @@ import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, OUTPUT_RECOVERY_STRICT_HIN
 import { InterruptedModelStreamError } from "./interruptedStream";
 import { providerWords } from "./modelEndpointError";
 import { botIdentity } from "./botTypes";
-import { log } from "./log";
+import { log } from "./platform/log";
 import type { TurnConfig } from "./provider";
 import type { OutputBudget, RecoveryCounters, RunContext, RunLedger, Speaker } from "./runLoopState";
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
-import { log, logDirectory, scrub } from "../lib/log.ts";
+import { log, logDirectory, scrub } from "../lib/platform/log.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(() => {

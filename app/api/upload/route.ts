@@ -1,7 +1,7 @@
 import { extract } from "@/lib/extract";
 import { saveFailure, stashUpload, uploadName } from "@/lib/attachmentFiles";
 import { harnessSettings } from "@/lib/harnessSettings";
-import { log } from "@/lib/log";
+import { log } from "@/lib/platform/log";
 import type { Attachment } from "@/lib/types";
 import { isPortableFixer } from "@/lib/portableFixer";
 

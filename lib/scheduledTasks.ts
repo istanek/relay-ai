@@ -11,7 +11,7 @@ import type { ScheduledRunInfo, ScheduledTask } from "./taskTypes";
 import { getBot } from "./bots";
 import { nextCron } from "./cronSchedule";
 import { pinGoogleTaskAccounts, bindGoogleTaskConversation } from "./googleWorkspacePolicy";
-import { describeError, log } from "./log";
+import { describeError, log } from "./platform/log";
 import { expirePendingApprovals } from "./toolApprovals";
 
 export function scheduledTasks(): ScheduledTask[] {

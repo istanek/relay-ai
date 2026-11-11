@@ -1,4 +1,4 @@
-import { excerpt } from "./limits";
+import { excerpt } from "./platform/limits";
 import { readContractStatus } from "./harness/contract";
 
 /** A bounded view of a saved verifier receipt, not a new verdict. Large test

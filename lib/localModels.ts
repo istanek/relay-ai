@@ -14,7 +14,7 @@ import { isModelWeightFile } from "./modelFiles";
 import { modelImageSupport, modelPathInside, preparedProjector, type ImageSupport } from "./modelVision";
 import { hiddenExternalModels, isExternalModel, modelPathKey } from "./localModelVisibility";
 import { forgetBuild, rememberBuild } from "./reasoning";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { usesVllm } from "./vllmSettings";
 import { vllmChanging, vllmServerState, stopVllm, restoreVllm } from "./vllmRuntime";
 export { llamaBaseUrl, llamaPort } from "./localModelConnection";

@@ -6,13 +6,13 @@ import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
 import { getSetting, setSetting } from "./db";
 import { notStarted } from "./failures";
-import { boundedNumber } from "./limits";
+import { boundedNumber } from "./platform/limits";
 import { developmentEnvironment } from "./runtimePaths";
-import { runWindowsCommand } from "./windowsJob";
+import { runWindowsCommand } from "./platform/windowsJob";
 import { rewriteChains } from "./powershellChains";
-import { replaceFile } from "./replaceFile";
+import { replaceFile } from "./platform/replaceFile";
 import { assertOperationMayCommit, recordOperationResource, type OperationResource } from "./operationEffects";
-import { processBirth } from "./processOwner";
+import { processBirth } from "./platform/processOwner";
 
 export const WORKSPACE_SETTING = "workspace.root";
 export const MAX_READ_BYTES = 2 * 1024 * 1024;

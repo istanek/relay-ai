@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { streamTurn, resolveEndpoint } from "../lib/provider.ts";
-import { sseData } from "../lib/sse.ts";
+import { sseData } from "../lib/platform/sse.ts";
 import { fakeProvider, useProvider } from "./helpers.mjs";
 
 // Stop has to end a model stream that has gone silent (a long prefill, a stalled server). Measured on Node 22: once garbage
 // collection has run, aborting the fetch's signal no longer ends a body that is already streaming, so the stream readers
-// cancel themselves on abort (cancelOnAbort in lib/sse.ts). The collection is forced here; without it the old code passed.
+// cancel themselves on abort (cancelOnAbort in lib/platform/sse.ts). The collection is forced here; without it the old code passed.
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc");
 const cleanups = [];

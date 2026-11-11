@@ -6,7 +6,7 @@ import type { AgentMemoryEntry } from "./types";
 import { botToolText } from "./botImage";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { runReviewSummary } from "./reviewPresentation";
-import { replaceFile } from "./replaceFile";
+import { replaceFile } from "./platform/replaceFile";
 import { maskKnownSecrets } from "./secretValues";
 import { rankMemory } from "./memoryRanking";
 

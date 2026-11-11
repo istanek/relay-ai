@@ -4,7 +4,7 @@ import { posix } from "node:path";
 import { getAgentState, listMessages, saveVerification } from "./db";
 import { splitHandle } from "./observations";
 import { readWorkspaceFile, resolveInside, runWorkspaceCommand } from "./workspace";
-import { excerpt } from "./limits";
+import { excerpt } from "./platform/limits";
 import type { CheckResult, Emit, Verification } from "./types";
 import { artifactPaths, artifactManifest, contractDigest, independentArtifactChecks, retainVerificationEvidence, hasVerifiableArtifacts, taskAcceptanceCoverage, projectCoverageResults } from "./artifactVerification";
 import { assertProjectCheckInputs, planProjectChecks, runProjectChecks } from "./projectChecks";

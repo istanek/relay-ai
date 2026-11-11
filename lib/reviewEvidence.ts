@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { excerpt } from "./limits";
+import { excerpt } from "./platform/limits";
 import { splitHandle } from "./observations";
 import { botToolText } from "./botImage";
 import { reviewGaps } from "./reviewCoverage";

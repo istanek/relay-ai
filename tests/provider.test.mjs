@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { streamTurn, resolveEndpoint, backendQuirks } from "../lib/provider.ts";
-import { sseData } from "../lib/sse.ts";
+import { sseData } from "../lib/platform/sse.ts";
 import { fakeProvider, reply, useProvider } from "./helpers.mjs";
 import { modelContext, reportedContextLimit } from "../lib/modelContext.ts";
 import { isContextRejection } from "../lib/runLoopTurn.ts";

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { join, relative, resolve } from "node:path";
 import { addObservation, getObservation, getAgentState, listAttachments, listMessages, listRuns, markObservationsPacked, newestMessageId, restoreCompaction, runContextBlocks, saveCompaction, saveObservationSummary, saveReasoningFrom, type CompactionRecord, type MessageRow } from "./db";
-import { excerpt } from "./limits";
+import { excerpt } from "./platform/limits";
 import { promptCost } from "./promptCost";
 import { imageFrameHandle, messageObservationHandle, packedView, project, splitHandle } from "./observations";
 import { completeText, contextLimit, resolveEndpoint, type Message, type ToolCall, type TurnConfig } from "./provider";
@@ -22,7 +22,7 @@ import { compactionTarget, requestBudget, sendsTools, shouldCompact, tokenCounte
 import { COMPACTION, inputRoom, type ContextBudget } from "./harness/context";
 import { contractForModel } from "./harness/contract";
 import { echoedTurns, reasoningEcho, stepHorizon, type ReasoningEcho } from "./reasoningEcho";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { DEFERRED_HEAD_MEMORY, projectedMemoryLimit, saveMemoryProjection } from "./promptHead";
 import { createPlanningEvidence } from "./runEvidenceContext";
 import { humanConversationContext, humanConversationRenderer, type HumanConversationContext } from "./humanConversationContext";

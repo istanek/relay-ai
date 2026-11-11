@@ -58,7 +58,7 @@ Before you hand work back: `npm run typecheck`, `npm run lint`, `npm test` and `
 
 - Windows is the main development platform. Use `git mv` for moves; `.gitattributes` keeps LF everywhere except
   `.cmd` and `.bat`.
-- A file another process still holds cannot be renamed over on Windows; use `lib/replaceFile.ts` for atomic writes.
+- A file another process still holds cannot be renamed over on Windows; use `lib/platform/replaceFile.ts` for atomic writes.
   A test that fails once with `EPERM` on a rename in `tests/.tmp` is usually that: rerun it before you debug.
 - Shell commands in tools and checks run in PowerShell on Windows; `lib/commandSafety.ts` and
   `lib/powershellChains.ts` decide what may run without asking.

@@ -9,7 +9,7 @@ import { executeTool } from "../lib/tools.ts";
 import { prepareMessages, summarizeForCompaction } from "../lib/context.ts";
 import { resolveEndpoint } from "../lib/provider.ts";
 import { beginRun } from "../lib/runs.ts";
-import { sseData } from "../lib/sse.ts";
+import { sseData } from "../lib/platform/sse.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { POST as stop } from "../app/api/runs/[id]/stop/route.ts";
 import { GET as browseWorkspace } from "../app/api/workspace/route.ts";

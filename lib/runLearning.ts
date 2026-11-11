@@ -3,7 +3,7 @@ import { recordAgentJournal } from "./agentMemory";
 import { backupAgentRun } from "./obsidian";
 import { learnFromSnapshot, type LearningSnapshot } from "./learning";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
-import { describeError, log } from "./log";
+import { describeError, log } from "./platform/log";
 import { runFamilyIds } from "./runFamily";
 
 type Job = { conversationId: string; controller: AbortController; done: Promise<void> };

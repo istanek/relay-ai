@@ -3,7 +3,7 @@ import { applicableProcedure, listLearnedProcedures } from "./learnedProcedures"
 import { rankMemory } from "./memoryRanking";
 import { db, getRun, getSetting, listMessages } from "./db";
 import { completeText, type Endpoint } from "./provider";
-import { combinedSignal } from "./limits";
+import { combinedSignal } from "./platform/limits";
 import { withTaskUsagePhase } from "./taskUsageContext";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { listProjectKnowledge, projectKnowledgeReference } from "./projectKnowledge";

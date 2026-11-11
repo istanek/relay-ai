@@ -3,7 +3,7 @@
 import { memo, useEffect, useState } from "react";
 import type { AgentRun } from "@/lib/types";
 import { DEFAULT_BOT, type BotIdentity } from "@/lib/botTypes";
-import { keepIfEqual } from "@/lib/deepEqual";
+import { keepIfEqual } from "@/lib/platform/deepEqual";
 import type { WorkerResponse } from "@/lib/workerResponsePresentation";
 import type { ResponsePart } from "@/lib/responsePresentation";
 import { codingWorkerAnchor, codingWorkerPhase } from "@/lib/codingTranscript";

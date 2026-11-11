@@ -5,7 +5,7 @@ import { isAbsolute, join, sep } from "node:path";
 import { commandEnvironment } from "./commandEnvironment";
 import { getSetting, setSetting } from "./db";
 import { saveConfigValues, validateApiKey } from "./credentials";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { speechHome } from "./speechInstall";
 import { MAX_SPOKEN } from "./speechChunks";
 

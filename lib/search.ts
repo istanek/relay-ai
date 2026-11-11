@@ -7,7 +7,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { combinedSignal } from "./limits";
+import { combinedSignal } from "./platform/limits";
 import { fetchPublicPage, MAX_PAGE_BYTES, PageAddressError, PageAdmissionError, assertPageReadAllowed, type PageResponse, type PageFetchOptions } from "./pageFetch";
 import { sourcePageIssue, type SourcePageIssue } from "./sourcePageQuality";
 

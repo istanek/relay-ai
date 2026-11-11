@@ -16,7 +16,7 @@ import { BACKGROUND_PER_RUN, startBackgroundCommand, stopBackgroundCommands } fr
 import { RunProgress } from "../lib/runProgress.ts";
 import { buildReceipt } from "../lib/receipts.ts";
 import { runWorkspaceCommand } from "../lib/workspace.ts";
-import { plainStderr } from "../lib/windowsJob.ts";
+import { plainStderr } from "../lib/platform/windowsJob.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
 import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
 import { INTERRUPTED_BY_USER, interruptStep, queueMessage } from "../lib/steering.ts";

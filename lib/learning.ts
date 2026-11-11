@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { db, getRun, getSetting, setSetting } from "./db";
 import { forgetAgentMemory, listAgentMemories, putAgentMemory, memorySafeText, memoryBotId, messagesForMemoryBot, runMemoryBot } from "./agentMemory";
 import { completeText, type Endpoint } from "./provider";
-import { combinedSignal } from "./limits";
+import { combinedSignal } from "./platform/limits";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import type { AgentMemoryEntry } from "./types";
 import { saveLearnedProcedure } from "./learnedProcedures";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { learningEvidenceScope, learningRequestIndex, scopedLearningContent, type LearningEvidenceScope } from "./learningEvidence";
 
 export function learningEnabled(botId = "spark") { return (getSetting(`memory.automaticLearning.${memoryBotId(botId)}`) ?? getSetting("memory.automaticLearning") ?? process.env.AGENT_AUTO_LEARN ?? "true") === "true"; }

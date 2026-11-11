@@ -12,7 +12,7 @@ import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts"
 import { runChat } from "../lib/llm.ts";
 import { beginRun } from "../lib/runs.ts";
 import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
-import { sseData } from "../lib/sse.ts";
+import { sseData } from "../lib/platform/sse.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 

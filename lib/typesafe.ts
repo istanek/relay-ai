@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { REVIEW_THRESHOLDS, decideAnswer, noulDecision, openQuestions, reviewCriterionLabel } from "./reviewPresentation";
 import { EVIDENCE_GAPS, blockingGaps, evidenceCoverage, reviewGaps } from "./reviewCoverage";
-import { log, scrub } from "./log";
+import { log, scrub } from "./platform/log";
 import { mcpServers } from "./mcpServers";
 import { knownSecretValues } from "./secretValues";
 import { isSecretMarker } from "./secretStore";
 import { getAgentState, getJudgment, listMessages, listAttachments, imageAttachmentCounts, saveJudgment } from "./db";
 import { harnessSettings, jevEnabled, type JevPart } from "./harnessSettings";
-import { combinedSignal, excerpt, wait, boundedNumber } from "./limits";
+import { combinedSignal, excerpt, wait, boundedNumber } from "./platform/limits";
 import { reviewEvidence, researchEvidence, RESEARCH_TOOLS } from "./reviewEvidence";
 import { prepareResearchChecks } from "./researchChecks";
 import { reviewLogFields } from "./reviewLog";

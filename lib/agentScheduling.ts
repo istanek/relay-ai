@@ -5,7 +5,7 @@ import { createTask, startScheduler } from "./scheduledTasks";
 import { approveScheduledTask } from "./toolApprovals";
 import type { ToolContext, ToolOutcome } from "./tools";
 import type { ScheduledTaskPreview } from "./types";
-import { log } from "./log";
+import { log } from "./platform/log";
 
 /**
  * A bot creates a scheduled task for itself or an allowed teammate. The user

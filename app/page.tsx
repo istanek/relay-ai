@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, use
 import { ICONS, type IconName } from "@/lib/icons";
 import { cancelChatCommand, chatCommand, ChatCommandRejected, createPendingChatCommands, observeConversation, recoverChatCommand, recoverQueuedCommand, submitChatCommand } from "@/lib/conversationClient";
 import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot, type Stage, type Turn } from "@/lib/chatTurns";
-import { keepIfEqual } from "@/lib/deepEqual";
+import { keepIfEqual } from "@/lib/platform/deepEqual";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
 import { needsRoutingConfirmation, routingDecisionGate, type RoutingDecision } from "@/lib/routingConfirmation";
 import { isTaskContinuationRequest } from "@/lib/taskContinuationRequest";

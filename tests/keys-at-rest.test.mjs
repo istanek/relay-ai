@@ -12,7 +12,7 @@ import { loadSecrets as storeEraLoad } from "./fixtures/store-era/secretStore.ts
 import { saveConfigValues as storeEraSave } from "./fixtures/store-era/configValues.ts";
 import { commandEnvironment } from "../lib/commandEnvironment.ts";
 import { destructiveCommand, keyStoreReach } from "../lib/commandSafety.ts";
-import { log } from "../lib/log.ts";
+import { log } from "../lib/platform/log.ts";
 import { closeDb, createConversation, finishRun, getConversation, addMessage, saveReceipt } from "../lib/db.ts";
 import { buildReceipt } from "../lib/receipts.ts";
 import { GET as exportReceipt } from "../app/api/runs/[id]/receipt/route.ts";
@@ -998,7 +998,7 @@ test("the store-era release this plays is that release's own code", t => {
     const released = spawnSync("git", ["show", `v2.1.0:lib/${name}`], { cwd: root, encoding: "utf8", windowsHide: true });
     if (released.status !== 0) { t.skip("this clone has no v2.1.0 tag"); return; }
     // Only the header (lines starting with //) and the log import's path differ.
-    const copy = readFileSync(new URL(fixture, fixtures), "utf8").replace(/^(?:\/\/.*\n)+/, "").replace(`from "../../../lib/log";`, `from "./log";`);
+    const copy = readFileSync(new URL(fixture, fixtures), "utf8").replace(/^(?:\/\/.*\n)+/, "").replace(`from "../../../lib/platform/log";`, `from "./log";`);
     assert.equal(copy, released.stdout.replace(/\r\n/g, "\n"), name);
   }
 });

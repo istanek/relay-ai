@@ -15,7 +15,7 @@ import type { Emit, RunStats, RunStatus } from "./types";
 import type { ModelReasoning } from "./uiPreferenceTypes";
 import { bindRunToTask, isTaskBudgetError } from "./taskCoordinator";
 import { withTaskUsageContext } from "./taskUsageContext";
-import { describeError, log } from "./log";
+import { describeError, log } from "./platform/log";
 import { runFinishedFields } from "./runTelemetry";
 import { closeBrowserSession } from "./browserTool";
 import { maskKnownSecrets } from "./secretValues";

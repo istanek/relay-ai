@@ -3,8 +3,8 @@ import { fileURLToPath } from "node:url";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import { createServer } from "node:http";
 // Tests put junctions in their workspaces, some into another test's workspace. On Electron's Node, rmSync({ recursive })
-// would empty that other workspace while its test is still running (lib/removeTree.ts).
-import { removeTreeSync } from "../lib/removeTree.ts";
+// would empty that other workspace while its test is still running (lib/platform/removeTree.ts).
+import { removeTreeSync } from "../lib/platform/removeTree.ts";
 
 const PREFIX = "spark-harness-test-";
 const DAY = 24 * 60 * 60 * 1000;

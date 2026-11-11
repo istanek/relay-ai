@@ -61,7 +61,7 @@ sequenceDiagram
 1. **In the UI**, `send` in `app/page.tsx` first routes a new task: `POST /api/bots/suggest` runs
    `automaticTaskRoute` (`lib/taskRouting.ts`), the user confirms a proposed bot, and `POST /api/conversations` binds
    the chat and its coding route. Then `submitChatCommand` (`lib/conversationClient.ts`) posts to `/api/chat`, reads
-   the SSE stream with `sseData` (`lib/sse.ts`) and feeds each event to `chatViewReducer` (`lib/chatView.ts`). A
+   the SSE stream with `sseData` (`lib/platform/sse.ts`) and feeds each event to `chatViewReducer` (`lib/chatView.ts`). A
    dropped stream does not stop the run: the client recovers it by the command id.
 2. `proxy.ts` runs `checkHttpRequest` (`lib/httpPerimeter.ts`) on every request, pages and APIs alike.
 3. `POST` in `app/api/chat/route.ts` validates the request (each command id runs once), applies the coding route
@@ -251,7 +251,7 @@ The modules to open first in each area; the rest of an area shares their name pr
 | Data | `lib/db.ts`, `taskSchema.ts`, `dbBackup.ts`, `deletionOutbox.ts`, `undoableDelete.ts`, `harnessSettings.ts`, `uiPreferences.ts`, `receipts.ts`, `runExport.ts` |
 | Security | `proxy.ts`, `lib/httpPerimeter.ts`, `commandSafety.ts`, `powershellChains.ts`, `secretStore.ts`, `credentials.ts`, `browserPolicy.ts`, `computerAccessPolicy.ts`, `googleWorkspacePolicy.ts` |
 | Integrations | `lib/googleWorkspace*.ts`, `mcp*.ts`, `obsidian.ts`, `chromeTab.ts`, `sharedScreen.ts`, `speech*.ts`, `transcribe.ts` |
-| Platform helpers | `lib/log.ts`, `limits.ts`, `http.ts`, `processOwner.ts`, `windowsJob.ts`, `replaceFile.ts`, `workspace.ts` |
+| Platform helpers | `lib/platform/log.ts`, `limits.ts`, `http.ts`, `processOwner.ts`, `windowsJob.ts`, `replaceFile.ts`, `workspace.ts` |
 | Tests and scripts | `tests/*.test.mjs` with `tests/helpers.mjs` (fake provider, temp workspaces); `scripts/test.mjs` (runner), `agent-benchmark.mjs`, `ui-checks.mjs`, `release.mjs`, `architecture-metrics.mjs` |
 
 ## 11. Recipes

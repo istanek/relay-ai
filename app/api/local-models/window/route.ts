@@ -5,7 +5,7 @@ import { sameOriginJson } from "@/lib/http";
 import { ensureLocalModelConnection, legacyRequested, llamaBaseUrl, localServerConnection } from "@/lib/localModelConnection";
 import { localWindowFacts } from "@/lib/localWindowFacts";
 import { minimumLocalWindow } from "@/lib/localWindowMinimum";
-import { log } from "@/lib/log";
+import { log } from "@/lib/platform/log";
 import { readConfig } from "@/lib/provider";
 import { isSecretName } from "@/lib/secretStore";
 

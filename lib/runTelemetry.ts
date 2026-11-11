@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { contextLimit, sendsSystemFirst, type Message, type ToolCall, type TurnConfig, type TurnResult } from "./provider";
 import { harnessSettings } from "./harnessSettings";
 import { systemMessagesFirst } from "./messageOrder";
@@ -16,7 +16,7 @@ import type { RunSpeed, RunStats } from "./types";
  * window), one `run.round` line per request, and the RunStats.speed aggregate.
  * Read-only: it never changes a request, an event or the loop's flow, and every
  * entry point swallows its own errors. Lines carry numbers and ids only; field
- * names avoid a singular "token", "key" or "secret", which lib/log.ts scrubs.
+ * names avoid a singular "token", "key" or "secret", which lib/platform/log.ts scrubs.
  */
 export type RoundKind = "tool" | "answer" | "closing" | "cutoff";
 /** A request that did not complete a round. */

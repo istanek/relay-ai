@@ -16,7 +16,7 @@ import { httpSession } from "./httpPerimeter";
 import { readImageEvidence } from "./imageEvidence";
 import { llamaBaseUrl } from "./localModelConnection";
 import { ownServerGeneration } from "./localModels";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { modelContext } from "./modelContext";
 import { contextLimit, readConfig, resolveEndpoint } from "./provider";
 import { approveBrowserAction, decideApproval, pendingApprovals } from "./toolApprovals";

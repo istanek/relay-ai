@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { addSkill, listSkills, skillsHome } from "./skills";
 import { commandEnvironment } from "./commandEnvironment";
 import { ensureDevelopmentRuntime, runDevelopmentHelper } from "./developmentRuntime";
-import { removeTreeSync } from "./removeTree";
+import { removeTreeSync } from "./platform/removeTree";
 import { assertOperationMayCommit, operationEffects, settledOperationFailure } from "./operationEffects";
 
 export const SKILLS_CLI_VERSION = "1.7.0";

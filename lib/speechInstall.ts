@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { agentHome } from "./agentMemory";
 import { commandEnvironment } from "./commandEnvironment";
 import { getSetting, setSetting } from "./db";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { assertNativePE, binaryInUse, cudaVersion, extractRuntimeZip, nativeArchitecture, officialFetch, saveVerifiedRuntime } from "./nativeRuntime";
-import { removeTreeSync } from "./removeTree";
+import { removeTreeSync } from "./platform/removeTree";
 import { chooseWhisperAssets, isWhisperModel, WHISPER_MODELS, WHISPER_VAD, whisperSupport, type WhisperModelName } from "./speechRuntime";
 
 /**

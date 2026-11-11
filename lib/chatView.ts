@@ -3,7 +3,7 @@ import { EMPTY_TASK_PANEL, observeTaskPanel, previewTaskPanel, startTaskPanel, t
 import type { BotIdentity } from "./botTypes";
 import { isBrowserScreenshot } from "./browserTypes";
 import { findActiveRun, newTurn, reconcileTurns, type ConversationSnapshot, type Stage, type Turn } from "./chatTurns";
-import { keepIfEqual } from "./deepEqual";
+import { keepIfEqual } from "./platform/deepEqual";
 
 /**
  * The per-conversation view state of the chat page, as one pure reducer.

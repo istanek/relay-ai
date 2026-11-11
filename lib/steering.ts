@@ -1,5 +1,5 @@
 import { addMessage, getRun } from "./db";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { commandDigest, commandId, commandStore, existingCommand, type UserCommand } from "./userCommands";
 import { taskTransaction } from "./taskSchema";
 import { retainUncontinuableMessages } from "./queuedContinuations";

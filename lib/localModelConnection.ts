@@ -1,7 +1,7 @@
 import { saveConfigValues } from "./credentials";
 import { envKey, readConfig, type Endpoint } from "./provider";
 import { harnessSettings } from "./harnessSettings";
-import { boundedNumber } from "./limits";
+import { boundedNumber } from "./platform/limits";
 import { minimumLocalWindow } from "./localWindowMinimum";
 
 export const llamaPort = () => Number(process.env.LLAMA_PORT ?? 8080);

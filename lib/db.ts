@@ -4,8 +4,8 @@ import { mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentRun, ConversationDelegation, PlanStep, RunStats, RunStatus, TaskContract, Verification, RunReceipt } from "./types";
 import { migrateTaskSchema, finishTaskAttempt, taskTransaction } from "./taskSchema";
-import { log } from "./log";
-import { currentProcessOwner, runOwnerAlive } from "./processOwner";
+import { log } from "./platform/log";
+import { currentProcessOwner, runOwnerAlive } from "./platform/processOwner";
 import { finalRunOutcome } from "./runLifecycle";
 import { deletionJournals, enqueueDeletionProjection, migrateDeletionOutbox } from "./deletionOutboxSchema";
 
@@ -445,7 +445,7 @@ export const BACKGROUND_OPERATION = "Background process running";
 /**
  * Every owned process is journaled by the common launcher. A crash cannot run
  * its normal settlement callback. On Windows the process tree ended with the app: it runs in a kill-on-close job that its launcher
- * ends when the app's pipe closes (lib/windowsJob.ts). Elsewhere the operation is settled once its process group is gone.
+ * ends when the app's pipe closes (lib/platform/windowsJob.ts). Elsewhere the operation is settled once its process group is gone.
  * A foreground command cut off by a crash keeps its unknown outcome: what it did before it ended is not known.
  */
 function settleOrphanedProcesses(handle: DatabaseSync) {

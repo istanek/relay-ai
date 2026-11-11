@@ -6,7 +6,7 @@ import { listLocalModels, localServerState, type LocalModel } from "./localModel
 import { modelHome, listDownloads } from "./modelLibrary";
 import { resolveInside } from "./workspace";
 import { setExternalModelsHidden } from "./localModelVisibility";
-import { removeTree } from "./removeTree";
+import { removeTree } from "./platform/removeTree";
 import { listSafetensorsModels, managedSnapshot, readSnapshotJson } from "./offlineModelInventory";
 
 export type OfflineModel = LocalModel & {

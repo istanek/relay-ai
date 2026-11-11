@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { maskKnownSecrets } from "./secretValues";
+import { maskKnownSecrets } from "../secretValues";
 
 /**
  * Profile-local JSON lines beside the database: `<profile>/logs/spark-chat.log`.

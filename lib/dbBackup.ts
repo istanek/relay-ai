@@ -3,8 +3,8 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { closeDb, conversationFamily, conversationRowDeletes, db, dbPath, getSetting, setSetting, type SqlStatement } from "./db";
-import { log } from "./log";
-import { replaceFile } from "./replaceFile";
+import { log } from "./platform/log";
+import { replaceFile } from "./platform/replaceFile";
 import { BACKUP_REMOVAL_PENDING } from "./deletionOutboxSchema";
 
 /**

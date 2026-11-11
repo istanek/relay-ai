@@ -1,8 +1,8 @@
-import { boundedNumber, combinedSignal, wait } from "./limits";
-import { sseData } from "./sse";
+import { boundedNumber, combinedSignal, wait } from "./platform/limits";
+import { sseData } from "./platform/sse";
 import type { ToolDefinition } from "./toolTypes";
 import type { RunContextRef } from "./runContext";
-import { log, describeError } from "./log";
+import { log, describeError } from "./platform/log";
 import { harnessSettings } from "./harnessSettings";
 import { discoveredEndpoint } from "./ollamaDiscovery";
 import { streamOllama } from "./ollamaChat";

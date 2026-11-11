@@ -5,7 +5,7 @@ import { agentHome } from "./agentMemory";
 import { commandEnvironment } from "./commandEnvironment";
 import { setSetting } from "./db";
 import { assertNativePE, extractRuntimeZip, nativeArchitecture, saveVerifiedRuntime } from "./nativeRuntime";
-import { removeTreeSync } from "./removeTree";
+import { removeTreeSync } from "./platform/removeTree";
 import { developmentEnvironment, findDevelopmentExecutable, findNpmCli, managedExecutable, type DevelopmentRuntime } from "./runtimePaths";
 import { resolveInside, startWorkspaceCommand } from "./workspace";
 import { assertOperationMayCommit, operationEffects, settledOperationFailure, withOperationEffects } from "./operationEffects";

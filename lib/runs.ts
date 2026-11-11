@@ -4,7 +4,7 @@ import { harnessSettings } from "./harnessSettings";
 import type { AgentRun } from "./types";
 import { bindRunToTask, resumeTaskOwner } from "./taskCoordinator";
 import { taskTransaction } from "./taskSchema";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { cancelRunLearning, pendingRunLearning } from "./runLearning";
 import { assertRunMayAct, requestRunCancellation } from "./runLifecycle";
 

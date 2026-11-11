@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { agentHome } from "./agentMemory";
 import { resolveInside } from "./workspace";
-import { log } from "./log";
+import { log } from "./platform/log";
 
 /**
  * Chat attachments as workspace files. The upload route keeps each original, byte for byte, until its message is

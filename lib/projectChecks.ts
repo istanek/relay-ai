@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import { resolveInside, startWorkspaceCommand } from "./workspace";
 import { findDevelopmentExecutable, findNpmCli } from "./runtimePaths";
-import { excerpt } from "./limits";
+import { excerpt } from "./platform/limits";
 import type { AcceptanceCheck, CheckResult, Emit } from "./types";
 
 export type ProjectCheckInput = { path: string; sha256: string; bytes: number; missing?: true };

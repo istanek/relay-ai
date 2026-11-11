@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { join, parse, relative } from "node:path";
 import { ensureWorkspace, readWorkspaceFile, writeWorkspaceFile, editWorkspaceFile, resolveInside, listWorkspace, searchWorkspace, runWorkspaceCommand, workspaceWeight } from "../lib/workspace.ts";
-import { replaceFile } from "../lib/replaceFile.ts";
+import { replaceFile } from "../lib/platform/replaceFile.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const cleanups = [];

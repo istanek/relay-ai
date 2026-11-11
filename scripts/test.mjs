@@ -13,7 +13,7 @@
  * temporary workspace: about 100 seconds for the whole suite instead of about 320. SPARK_TEST_CONCURRENCY
  * sets a different number. Running them one at a time was never a requirement - the shared database the
  * old comment here blamed is per-process - and the one thing parallelism did break was a real bug on
- * Windows, where renaming over a file another process still had open failed (lib/replaceFile.ts).
+ * Windows, where renaming over a file another process still had open failed (lib/platform/replaceFile.ts).
  *
  * The app's server runs on Electron's Node (24.21 in Electron 44.4), the suite on whatever `node` is installed
  * (22 on this machine). They differ where it matters: on 24, fs.rmSync({ recursive }) deletes what a junction

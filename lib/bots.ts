@@ -3,7 +3,7 @@ import { BOT_PRESETS, DEFAULT_BOT, type BotProfile } from "./botTypes";
 import { resolveEndpoint } from "./provider";
 import { validBotImage } from "./botImage";
 import { ALL_TOOL_NAMES } from "./toolMetadata";
-import { log } from "./log";
+import { log } from "./platform/log";
 import bundled from "./defaultBots";
 import { FIXER_BOT, validateComputerAccess } from "./fixerBot";
 import { parseComputerAccess } from "./computerAccessPolicy";

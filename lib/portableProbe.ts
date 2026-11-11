@@ -1,7 +1,7 @@
 import { portableEndpoint } from "./portableFixer";
 import { hostedProtocol, isOllamaEndpoint, providerHeaders } from "./providerProtocol";
 import { maskKnownSecrets } from "./secretValues";
-import { cancelOnAbort } from "./sse";
+import { cancelOnAbort } from "./platform/sse";
 
 export type PortableProbeStatus = "ok" | "invalid_key" | "unavailable" | "model_missing"
   | "timeout" | "invalid_response" | "rejected" | "cancelled";

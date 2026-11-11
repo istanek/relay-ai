@@ -8,7 +8,7 @@ import { diagnosticsReport } from "../lib/diagnostics.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { asWorker } from "../lib/workerPolicy.ts";
-import { scrub } from "../lib/log.ts";
+import { scrub } from "../lib/platform/log.ts";
 import { interruptStep, queueMessage } from "../lib/steering.ts";
 import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
 import { newSpeedLedger, recordRound } from "../lib/runTelemetry.ts";

@@ -1,5 +1,5 @@
-import { wait } from "./limits";
-import { log } from "./log";
+import { wait } from "./platform/limits";
+import { log } from "./platform/log";
 
 export type ProviderRetry = { status: number; retry: number; delayMs: number; source: "retry-after" | "rate-window" | "backoff" };
 export type ProviderRetryObserver = (retry: ProviderRetry | null) => void;

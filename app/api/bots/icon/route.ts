@@ -2,7 +2,7 @@ import { sameOriginJson } from "@/lib/http";
 import { imageGenerationConfigured } from "@/lib/imageGeneration";
 import { generateBotIcon } from "@/lib/botIconGeneration";
 import { imageGenerationFailure } from "@/lib/imageGenerationError";
-import { log } from "@/lib/log";
+import { log } from "@/lib/platform/log";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const shared = globalThis as typeof globalThis & { sparkBotIconBusy?: boolean };

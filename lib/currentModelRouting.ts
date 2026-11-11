@@ -2,7 +2,7 @@ import { getConversation } from "./db";
 import { getBot } from "./bots";
 import type { BotRoutingRequest } from "./botRouting";
 import { completeText, readConfig, resolveEndpoint } from "./provider";
-import { combinedSignal } from "./limits";
+import { combinedSignal } from "./platform/limits";
 import { withRoutingModelDecision } from "./routingModelUsage";
 
 // One startup decision, including an optional Jev attempt, shares this allowance. The selected

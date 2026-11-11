@@ -1,7 +1,7 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { logDirectory, scrub } from './log';
+import { logDirectory, scrub } from './platform/log';
 import { maskKnownSecrets } from './secretValues';
 
 // Separate from the application log: runtime diagnostics only. Request/output

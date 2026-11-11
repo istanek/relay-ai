@@ -4,7 +4,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { saveConfigValues } from "./credentials";
-import { combinedSignal } from "./limits";
+import { combinedSignal } from "./platform/limits";
 import { prepareMcpLaunch } from "./mcpRuntime";
 import { cancelMcpAuthorization, mcpOAuthAuthorization, mcpOAuthFetch, mcpOAuthProvider, mcpOAuthRefreshable, mcpOAuthSecrets, mcpOAuthSignedIn, refuseMcpSignIn, signOutMcp, startMcpAuthorization } from "./mcpOAuth";
 import { hasRunningRun } from "./db";

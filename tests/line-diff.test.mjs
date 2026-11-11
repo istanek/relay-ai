@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lineDiff } from '../lib/lineDiff.ts';
+import { lineDiff } from '../lib/platform/lineDiff.ts';
 
 const original = diff => diff.lines.filter(line => line.kind !== 'added').map(line => line.text).join('\n');
 const revised = diff => diff.lines.filter(line => line.kind !== 'removed').map(line => line.text).join('\n');

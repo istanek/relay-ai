@@ -5,7 +5,7 @@ import { availableParallelism } from "node:os";
 import { join, sep } from "node:path";
 import { commandEnvironment } from "./commandEnvironment";
 import { getSetting } from "./db";
-import { log } from "./log";
+import { log } from "./platform/log";
 import { installedWhisper, speechHome } from "./speechInstall";
 
 /**

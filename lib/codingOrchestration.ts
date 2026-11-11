@@ -18,7 +18,7 @@ import { readableAsText, resolveInside } from "./workspace";
 import { childWriteProgress } from "./codeProgress";
 import type { CodingPhase } from "./harness/completion";
 import { getFileChange, listFileChanges } from "./fileChanges";
-import { lineDiff } from "./lineDiff";
+import { lineDiff } from "./platform/lineDiff";
 import type { ToolContext } from "./tools";
 import { invalidCheckerReason } from "./verificationFailure";
 import { codingParentReviewReserve } from "./codingReviewBudget";
