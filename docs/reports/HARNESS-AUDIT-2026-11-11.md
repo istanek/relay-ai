@@ -47,18 +47,18 @@ workera během čekání, specialisté souběžně (zámek jen kolem uložení o
 | # | Nález | Ověření | Stav |
 |---|---|---|---|
 | B1 | Časový limit běhu zůstává aktivní po návratu smyčky (`lib/execution.ts:115-151`, `lib/runs.ts:42`): generování názvu nebo úklid po dokončení shodí hotový běh na `budget_exhausted`, nebo plot čerstvosti vrátí „soubory se změnily“ kvůli přerušení | čtením | **opraveno** |
-| B2 | Odpověď uvnitř časové rezervy: vlastní závěrečné `verify_task` harnessu se odmítne (`runLoopDispatch.ts:83`), usazení procesů má 1 ms (`runLoopCompletion.ts:177`) | čtením | otevřené |
+| B2 | Odpověď uvnitř časové rezervy: vlastní závěrečné `verify_task` harnessu se odmítne (`runLoopDispatch.ts:83`), usazení procesů má 1 ms (`runLoopCompletion.ts:177`) | čtením | otevřené: projeví se jen při nastaveném limitu času nebo požadavků |
 | B3 | Chyby nástrojů se počítají jako nový důkaz (`runProgress.ts:401`): odmítnutí `verify_task` s měnícím se textem a opakovaně selhávající příkaz s měnícím se časem nejsou stagnace | spuštěno | **opraveno** |
-| B4 | Po vyčerpané obnově streamu další prázdná/přerušená odpověď shodí běh na `failed`; závěrečné kolo nemá obnovu žádnou (`llm.ts:569-610`) | čtením | otevřené |
+| B4 | Po vyčerpané obnově streamu další prázdná/přerušená odpověď shodí běh na `failed`; závěrečné kolo nemá obnovu žádnou (`llm.ts:569-610`) | čtením | rozhodnutí: jedna obnova na epizodu pokroku je záměrná mez a drží ji test; víc pokusů nebo jiný konec než `failed` je volba vlastníka |
 | B5 | `workerStillRunning` z nesprávné fáze: „No coding worker has run“ dostane akci „Wait for the coding worker“ (`runLoopCompletion.ts:197`) | spuštěno | **opraveno** |
-| B6 | Konzultant/specialista nemůže na sdíleném limitu požadavků poslat závěrečnou odpověď (`taskCoordinator.ts:121`) | spuštěno | otevřené |
+| B6 | Konzultant/specialista nemůže na sdíleném limitu požadavků poslat závěrečnou odpověď (`taskCoordinator.ts:121`) | spuštěno | otevřené: projeví se jen při nastaveném limitu času nebo požadavků |
 | B7 | Kolo, které je jen textové volání nástroje, se přijme jako odpověď; `withoutTextToolCalls` vrací syrový text, když nic jiného nezbude | čtením + spuštěno | **opraveno** |
-| B8 | Počítadlo stejného bloku platí celý běh a klíčuje se volným textem; chybějící výstup znovu spouští celé ověření | čtením | otevřené |
+| B8 | Počítadlo stejného bloku platí celý běh a klíčuje se volným textem; chybějící výstup znovu spouští celé ověření | čtením | rozhodnutí: počítat jen opakování bez nového důkazu by uvolnilo pojistku proti nekonečnému opakování (úprava souboru → stejné selhání); test drží dnešní chování |
 | B9 | Přerušené výsledky („Send now“) se počítají jako stagnace | spuštěno | **opraveno** |
-| B10 | Závěrečné kolo zahájené pozdě je přerušitelné a cesta přerušení nekontroluje `final` | čtením | otevřené |
-| B11 | Dvě rozhodnutí „pokračuj“ ignorují sdílený limit požadavků (`llm.ts:730`, `runLoopCompletion.ts:378`) | čtením | otevřené |
+| B10 | Závěrečné kolo zahájené pozdě je přerušitelné a cesta přerušení nekontroluje `final` | čtením | otevřené: projeví se jen při nastaveném limitu času nebo požadavků |
+| B11 | Dvě rozhodnutí „pokračuj“ ignorují sdílený limit požadavků (`llm.ts:730`, `runLoopCompletion.ts:378`) | čtením | otevřené: projeví se jen při nastaveném limitu času nebo požadavků |
 | B12 | Po pokračování oříznuté odpovědi posuzuje Jev jen její konec | čtením | otevřené |
-| B13 | Výjimka mezi úklidem a `finishRun` nechá běh „running“ (`execution.ts:132-160`) | věrohodné | otevřené: bez reprodukce, v nejcitlivější části dokončení běhu jsem bez testu neměnil |
+| B13 | Výjimka mezi úklidem a `finishRun` nechá běh „running“ (`execution.ts:132-160`) | věrohodné | **opraveno**: reprodukováno testem (nečitelný stav konverzace při dokončování) |
 
 Ověřeno jako správné: meze kol, rozpočet požadavků vlastníka a coding workera, 64kolový checkpoint, stavy řádků
 zpráv, jeden výsledek na volání nástroje, Stop, pořadí steeringu, `handleBlocked` (dvě poznámky), žádné „completed“
@@ -73,7 +73,7 @@ bez platného ověření, stagnace, Jev.
 | C3 | Nový soubor specialisty nezneplatní dřívější ověření rodiče | spuštěno | **opraveno** |
 | C4 | Složka jde přidělit jako výstup specialisty a stane se neověřitelným výstupem | spuštěno | **opraveno** |
 | C5 | Po šesti nedostupných dávkách už úkol nejde nikdy spustit; čekání ignoruje uplynulý čas (`codingOrchestration.ts:35-57`) | čtením | **opraveno** |
-| C6 | Dávky bez práce (model neodpověděl, „Send now“) ukrajují z limitu oprav; čekání běží před odmítnutím | čtením | otevřené |
+| C6 | Dávky bez práce (model neodpověděl, „Send now“) ukrajují z limitu oprav; čekání běží před odmítnutím | čtením | **opraveno**: dávka, ve které model neodpověděl, se nepočítá jako pokus; limit se kontroluje před čekáním. „Send now“ se dál počítá |
 | C7 | `generate_image` kontroluje cestu až po placeném generování, hlásí nepravdivý důvod a běh pak nejde dokončit | spuštěno | **opraveno** |
 | C8 | Existující soubor se počítá jako vytvořený a specialista jako hotový bez zápisu | spuštěno | **opraveno** |
 | C9 | Zastaralý hash u HTML výstupu specialisty zapíše sourozenecký soubor mimo přidělení (`tools.ts:766`) | spuštěno | **opraveno** |
@@ -104,7 +104,7 @@ symlinky), konzultant bez zápisu, zámek zápisu, souběh, rozpočet dětí, fr
 | A11 | Aktuálnost review: přepis příkazem po review ji nezneplatní; pozdější běh téhož bota jako specialisty platné review zahodí (`finalReviewEvidence.ts:99-128`) | čtením | otevřené |
 | A12 | Odpovědi nástroje kontraktu: „Nothing changed“ při samých odmítnutích; neznámý reviewer nebo `file_unchanged` mimo workspace zahodí celé volání; popis pro koordinátora mluví o příkazech, které nemá | spuštěno / čtením | částečně: kontrola mimo workspace už neshodí celé volání (viz A6); zbytek otevřený |
 | A13 | Prázdný `expected` u `text_contains` projde vždy; prázdný selektor `""` se odmítne, i když „vynech pro celou stránku“ | spuštěno | **opraveno** |
-| A14 | Zpětná vazba bez `checkId` (jen index) v omezeném výpisu; chybí důvod u timeoutu; jedna chybná aserce hlášena dvakrát | čtením | otevřené |
+| A14 | Zpětná vazba bez `checkId` (jen index) v omezeném výpisu; chybí důvod u timeoutu; jedna chybná aserce hlášena dvakrát | čtením | částečně: neúspěšná kontrola nese id kontraktu i v omezeném výpisu; důvod u timeoutu a dvojí hlášení otevřené |
 | A15 | `fill` odmítá `<input type="number">` | čtením | **opraveno** |
 
 Zdvojená pravidla (riziko rozjetí): množina kontrol mířících na soubor (4 místa), prefix `"needs "` jako protokol
@@ -114,3 +114,20 @@ Zdvojená pravidla (riziko rozjetí): množina kontrol mířících na soubor (4
 Ověřeno jako správné: účetní kniha kontrol (id, nahrazování, zmrazení), čtení jen aktivních kontrol,
 `contractStatus` selhává bezpečně, `completion.ts`, zneplatňování ověření, dávkování asercí, hranice validace
 prohlížečových kontrol, limity.
+
+## Dodatek: aplikace zmizela uprostřed běhu (11. 11. dopoledne)
+
+Proces aplikace skončil mezi dvěma kroky koordinátora. V logu nebyla chyba ani `app.quit`, které se při každém
+běžném zavření okna zapisuje; hlídací proces Spectre nezapsal `parent_disconnected`. Oba procesy tedy skončily
+najednou a bez záznamu: ukončení celého stromu procesů zvenku, nebo pád, který nic nezapíše. Příčinu z toho určit
+nejde.
+
+Proto teď každý konec zanechá stopu (`electron/session-record.js`, `electron/main.js`):
+
+- `app.exit` s návratovým kódem při každém ukončení, které provádí sám engine,
+- `app.previous_session_not_ended` při dalším startu, když předchozí relace svůj konec nezapsala,
+- `app.child_process_gone`, `app.render_process_gone`, `app.uncaught_error` ve chvíli, kdy nastanou (jen záznam,
+  chování aplikace se nemění).
+
+Lokální výpisy pádů (`crashReporter`) zapnuté nejsou: výpis paměti může obsahovat rozšifrované klíče, což je
+rozhodnutí vlastníka.
