@@ -1351,8 +1351,10 @@ test("changed source cannot execute stale handoff checks and children cannot wea
   const before = getAgentState(p.conv.id).contract;
   for (const [name, args] of [["set_task_contract", contractArgs([])],
     ["revise_checks", { replace: [{ check: "c1", reason: "A worker trying to swap the inherited check for an easier one.", kind: "file_exists", target: "check.cjs" }] }]]) {
-    await assert.rejects(asCodingWorker(() => executeTool(name, args, p.context)), /unknown|read and search/, name);
+    // The refusal names the coding worker's own tools; it used to quote the consultant's "may only read and search" (audit 2026-11-11, C15).
+    await assert.rejects(asCodingWorker(() => executeTool(name, args, p.context)), /unknown|A coding worker may read, write and edit files, run commands, use the browser and run verify_task\. Hand anything else back to the parent; no action was executed/, name);
   }
+  await assert.rejects(asWorker(() => executeTool("revise_checks", { replace: [] }, p.context)), /Delegated workers may only read and search/, "a consultant keeps its own words");
   assert.equal((await executeTool("set_task_contract", contractArgs([]), p.context)).result.saved, false, "Omitting checks after work started never deletes them");
   await assert.rejects(executeTool("set_task_contract", contractArgs([sortCheck], [{ requirement: "Also sort strings", kind: "behavior" }]), p.context), /requirements are fixed.*revise_checks/s);
   assert.deepEqual(getAgentState(p.conv.id).contract, before);

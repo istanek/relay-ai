@@ -1,4 +1,4 @@
-import { executionPolicy, executionRole, specialistOutputs, workerToolAllowed } from "./workerPolicy";
+import { executionPolicy, executionRole, specialistOutputs, workerToolAllowed, workerToolRefusal } from "./workerPolicy";
 import { computerToolAllowed } from "./computerAccessPolicy";
 import { hasSelectedSharedScreen, hasScreenControl, prepareScreenAction, readSharedScreen, type ScreenAction } from "./sharedScreen";
 import { canStartChromeRead, readChromeTab, blockChromeReadAfterInput } from "./chromeAuto";
@@ -445,9 +445,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   if (substitute) assertNoSubstituteBrowser(substitute, context.conversationId, context.bot?.id, canStartChromeRead(context.conversationId, context.bot?.id));
   const computerAccess = assertComputerToolAccess(name, context);
   if (computerAccess && name === "run_command" && args.background === true) throw new Error("Computer repair commands run in the foreground with approval for each action. Background commands are unavailable in this mode.");
-  if (!workerToolAllowed(name)) throw new Error(executionRole() === "specialist"
-    ? "A specialist may read, use the browser, generate images and write its assigned files only. No action was executed."
-    : "Delegated workers may only read and search, pages in the browser included. Return findings to the parent; no action was executed.");
+  if (!workerToolAllowed(name)) throw new Error(workerToolRefusal());
   assertSpecialistWrite(name, args, context.workspace ?? workspaceRoot());
   const parentCoding = codingTask(context.runId);
   if (parentCoding && !codingCoordinatorToolAllowed(name)) throw notStarted(new Error("The coding coordinator cannot execute implementation, arbitrary shell or MCP/setup actions. Use dispatch_coding_worker for implementation and verify_task for pinned verification; no action was started."));
