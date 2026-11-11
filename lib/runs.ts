@@ -1,18 +1,20 @@
-import { db, getRun, getConversation, insertRun, listRuns, newId, repairInterruptedCalls } from "./db";
+import { db, delegatedParentRun, getRun, getConversation, insertRun, listRuns, newId, repairInterruptedCalls } from "./db";
 import { getBot } from "./bots";
 import { harnessSettings } from "./harnessSettings";
 import type { AgentRun } from "./types";
 import { bindRunToTask, resumeTaskOwner } from "./taskCoordinator";
 import { taskTransaction } from "./taskSchema";
 import { log } from "./log";
-import { codingParentRun } from "./codingOrchestrationState";
 import { cancelRunLearning, pendingRunLearning } from "./runLearning";
 import { assertRunMayAct, requestRunCancellation } from "./runLifecycle";
 
 type ActiveRun = { run: AgentRun; controller: AbortController; dispose: () => void; pauseTimeout: () => () => void; remainingMs: () => number;
   /** The time limit is for the agent's work. Once its loop has returned an outcome, finishing up (title, cleanup, the
    *  final freshness check) must not be cut off by it; Stop still aborts the controller. */
-  stopClock: () => void };
+  stopClock: () => void;
+  /** Rests this run's clock while a run it delegated waits for the user. Parallel teammates may ask at once: the clock
+   *  starts again when the last of them has its answer. */
+  restForTeammate: () => () => void };
 const shared = globalThis as typeof globalThis & { sparkChatRuns?: Map<string, ActiveRun> };
 const active = () => shared.sparkChatRuns ??= new Map();
 
@@ -46,9 +48,16 @@ export function beginRun(conversationId: string, workspace: string, endpoint: st
   let remaining = seconds * 1000, deadline = Date.now() + remaining, paused = false;
   // Never pass Infinity to setTimeout: Node would turn it into a 1 ms timer.
   let timer = Number.isFinite(remaining) ? setTimeout(expire, remaining) : undefined;
+  let teammatesWaiting = 0, resumeAfterTeammates = () => {};
   const entry: ActiveRun = { run, controller, dispose: () => { clearTimeout(timer); active().delete(run.id); },
     remainingMs: () => Math.max(0, paused ? remaining : deadline - Date.now()),
     stopClock: () => { clearTimeout(timer); timer = undefined; },
+    restForTeammate: () => {
+      if (!teammatesWaiting) resumeAfterTeammates = entry.pauseTimeout();
+      teammatesWaiting++;
+      let answered = false;
+      return () => { if (answered) return; answered = true; if (!--teammatesWaiting) resumeAfterTeammates(); };
+    },
     pauseTimeout: () => {
       if (paused) throw new Error("This run is already waiting for approval.");
       paused = true; remaining = Math.max(1, deadline - Date.now()); clearTimeout(timer);
@@ -75,15 +84,14 @@ export function activeRunSignal(id: string | undefined, conversationId: string):
   return entry.controller.signal;
 }
 
-/** User review time does not consume the agent's execution budget. */
+/** User review time does not consume the agent's execution budget, nor that of the run that delegated it. */
 export function pauseRunForApproval(id: string): { signal: AbortSignal; resume: () => void } {
   const entry = active().get(id);
   if (!entry || entry.controller.signal.aborted) throw new Error("This run cannot request approval because it is no longer active.");
   assertRunMayAct(db(), id);
-  const parentId = codingParentRun(id), parent = parentId ? active().get(parentId) : undefined;
   const resume = entry.pauseTimeout();
   let resumeParent: (() => void) | undefined;
-  try { resumeParent = parent?.pauseTimeout(); } catch (error) { resume(); throw error; }
+  try { resumeParent = active().get(delegatedParentRun(id) ?? "")?.restForTeammate(); } catch (error) { resume(); throw error; }
   return { signal: entry.controller.signal, resume: () => { resume(); resumeParent?.(); } };
 }
 

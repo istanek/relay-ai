@@ -523,6 +523,11 @@ export const newId = () =>
 
 // --- conversations ----------------------------------------------------------
 
+/** The run that delegated this one (a consultant, a specialist or a coding worker), if any. */
+export function delegatedParentRun(childRunId: string): string | undefined {
+  return (db().prepare("SELECT parent_run_id FROM delegated_runs WHERE run_id=?").get(childRunId) as { parent_run_id: string } | undefined)?.parent_run_id;
+}
+
 function conversationDelegations(conversationId?: string) {
   const query = `SELECT child.conversation_id, parent.conversation_id AS parentConversationId,
     parent.id AS parentRunId, c.title AS parentTitle FROM delegated_runs d

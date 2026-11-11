@@ -161,8 +161,10 @@ export type ToolApprovalRequest = { id: string; conversationId: string; runId: s
   requiredReason?: string;
   /** A request the built-in browser holds for an external site (lib/browserTool.ts); declining it is an answer, not a stop. */
   browser?: BrowserApprovalPreview;
-  /** Server-verified coding child relation, for displaying its approval in the responsible parent's chat. */
-  parentRunId?: string };
+  /** Server-verified relation to the run that delegated this one, for displaying its approval in the responsible parent's chat. */
+  parentRunId?: string;
+  /** The delegated run is a consultant or specialist rather than the coding worker. */
+  teammate?: boolean };
 export type CodeProgress = { id: string; runId: string; root: string; path: string; content: string; phase: "generating" | "saved" | "not-saved"; operation: "write" | "edit"; sha256?: string };
 /** What the review panel shows: a workspace file, a pasted snippet, a draft still being generated or a run's live browser view. */
 export type ReviewFile = { kind: "file"; path: string; root: string; runId?: string; sha256?: string; changeId?: string; view?: "changes" | "current" };

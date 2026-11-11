@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { AsyncResource } from "node:async_hooks";
-import { db, getAgentState, getRun } from "./db";
+import { db, delegatedParentRun, getAgentState, getRun } from "./db";
 import { harnessSettings, saveHarnessSettings } from "./harnessSettings";
 import { canStopAskingForApproval } from "./toolApprovalPolicy";
 import { pauseRunForApproval, stopRun } from "./runs";
@@ -93,8 +93,11 @@ function expireApproval(id: string, reason: string) {
 
 export function pendingApprovals(conversationId: string) {
   return [...pending().values()].map(entry => {
-    const parentRunId = codingParentRun(entry.request.runId);
-    return parentRunId ? { ...entry.request, parentRunId } : entry.request;
+    // A teammate's own chat is hidden while it works. Its request belongs in the chat of the run that delegated it:
+    // a specialist's or consultant's used to wait there unseen, with the parent's clock running (audit 2026-11-11).
+    const parentRunId = delegatedParentRun(entry.request.runId);
+    if (!parentRunId) return entry.request;
+    return { ...entry.request, parentRunId, ...(codingParentRun(entry.request.runId) ? {} : { teammate: true }) };
   }).filter(request => getRun(request.runId)?.status === "running" &&
     (request.conversationId === conversationId || getRun(request.parentRunId ?? "")?.conversation_id === conversationId));
 }

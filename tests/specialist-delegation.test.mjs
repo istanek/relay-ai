@@ -15,6 +15,8 @@ import { executeTool } from "../lib/tools.ts";
 import { asSpecialist, asWorker, executionRole, workerToolAllowed, specialistOutputs } from "../lib/workerPolicy.ts";
 import { evaluateCompletion } from "../lib/harness/completion.ts";
 import { pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from "../lib/codingOrchestrationState.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -153,4 +155,40 @@ test("a folder is not an assignable output", async () => {
   mkdirSync(join(temp.path, "assets"));
   await assert.rejects(delegateTasks([{ title: "Assets", prompt: "Make them.", outputs: ["assets/"] }], context), /name the file to create, not a folder/);
   await assert.rejects(delegateTasks([{ title: "Assets", prompt: "Make them.", outputs: ["assets"] }], context), /assets is a directory/);
+});
+
+test("a teammate's approval request appears in the chat that delegated it, and that run's clock rests meanwhile", async () => {
+  const { temp, entry, context } = await setup((body, response) => {
+    if (!body.messages.some(message => typeof message.content === "string" && message.content.includes("delegated specialist"))) return reply(response, { content: "unused" });
+    if (body.messages.some(message => message.role === "tool")) return reply(response, { content: "Written." });
+    return reply(response, { calls: [{ name: "write_file", args: { path: "copy/announcement.md", content: "Tidewell measures your water." } }] });
+  });
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "ask" });
+  const work = delegateTasks([{ title: "Write the announcement", prompt: "Write a short launch announcement.", outputs: ["copy/announcement.md"] }],
+    { ...context, emit: () => {} });
+  let asked = [];
+  for (let i = 0; i < 400 && !asked.length; i++) { asked = pendingApprovals(context.conversationId); await new Promise(resolve => setTimeout(resolve, 25)); }
+  assert.equal(asked.length, 1, "the request is shown in the parent chat, not only in the teammate's hidden one");
+  const [request] = asked;
+  assert.equal(request.parentRunId, context.runId); assert.equal(request.teammate, true); assert.notEqual(request.conversationId, context.conversationId);
+  assert.equal(request.tool, "write_file"); assert.ok(!existsSync(join(temp.path, "copy/announcement.md")), "nothing is written before the answer");
+  assert.throws(() => entry.pauseTimeout(), /already waiting/, "the parent's clock rests while its teammate waits for the user");
+  decideApproval(request.id, request.runId, true);
+  const [worker] = await work;
+  assert.equal(worker.status, "completed", worker.error);
+  assert.equal(readFileSync(join(temp.path, "copy/announcement.md"), "utf8"), "Tidewell measures your water.");
+  entry.pauseTimeout()();
+  assert.equal(pendingApprovals(context.conversationId).length, 0);
+});
+
+test("the delegating run's clock starts again only when the last waiting teammate is answered", async () => {
+  const { entry } = await setup((_body, response) => reply(response, { content: "unused" }));
+  const first = entry.restForTeammate(), second = entry.restForTeammate();
+  assert.throws(() => entry.pauseTimeout(), /already waiting/);
+  first(); first();
+  assert.throws(() => entry.pauseTimeout(), /already waiting/, "one teammate still waits; answering the first twice does not count for the second");
+  second();
+  entry.pauseTimeout()();
+  entry.restForTeammate()();
+  entry.pauseTimeout()();
 });
