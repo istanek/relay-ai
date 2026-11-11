@@ -26,30 +26,34 @@ import { codingWorkerEvidence } from "./codingWorkerEvidence";
 import { sourceReadCoverage } from "./sourceReadCoverage";
 import { codingAssignment } from "./codingAssignment";
 
-/** A worker batch that ended because its model did not answer (HTTP 5xx/429, refused or dropped connection, no output). */
+/** A worker batch that ended because its model did not answer (HTTP 5xx/429, a connection that failed or dropped, no output). */
 export function workerModelUnavailable(run: { status: string; error?: string | null }): boolean {
   return run.status === "failed"
-    && /returned (?:429|5\d\d)\b|fetch failed|ECONNRE(?:SET|FUSED)|stopped producing output|produced no output|did not (?:answer|respond)/i.test(run.error ?? "");
+    && /returned (?:429|5\d\d)\b|fetch failed|ECONNRE(?:SET|FUSED)|Could not reach the model connection|stopped producing output|produced no output/i.test(run.error ?? "");
 }
 
-/** How many of the latest worker batches in a row failed only because the worker's model was unavailable. */
 const MAX_UNAVAILABLE_BATCHES = 6;
-function unavailableStreak(children: { status: string; error?: string | null }[]): number {
-  let streak = 0;
-  for (const child of [...children].reverse()) { if (!workerModelUnavailable(child)) break; streak++; }
-  return streak;
-}
+type EndedBatch = { id: string; status: string; error?: string | null; ended?: number | null };
 
 /**
- * A local model being restarted or still loading is not a coding failure. Instead of letting the coordinator
- * burn batches against a model that does not answer, wait before the next batch (30 s, doubling, at most 5 min)
- * and give up with a clear blocker after MAX_UNAVAILABLE_BATCHES in a row.
+ * What to do before the next batch when the latest ones failed only because the worker's model did not answer: how
+ * long to wait still (30 s, doubling, at most 5 min, counted from when the last batch ended) and whether to give up.
+ * A local model being restarted or still loading is not a coding failure, so the coordinator neither burns batches
+ * against it nor is locked out: once the wait has passed, for instance after the server was fixed and the task
+ * continued, the next batch starts at once, however many failed before (audit 2026-11-11).
  */
-async function waitForWorkerModel(children: { id: string; status: string; error?: string | null }[], context: ToolContext) {
-  const streak = unavailableStreak(children);
-  if (!streak) return;
-  if (streak >= MAX_UNAVAILABLE_BATCHES) throw new Error(`The coding worker's model has not answered for ${streak} batches in a row. No worker was started. Report this blocker: the worker's model server needs attention.`);
-  const waitMs = Math.min(300_000, 30_000 * 2 ** (streak - 1));
+export function workerModelWait(children: EndedBatch[], now = Date.now()): { streak: number; waitMs: number; giveUp: boolean } {
+  let streak = 0;
+  for (const child of [...children].reverse()) { if (!workerModelUnavailable(child)) break; streak++; }
+  if (!streak) return { streak, waitMs: 0, giveUp: false };
+  const waitMs = Math.max(0, Math.min(300_000, 30_000 * 2 ** Math.min(streak - 1, 8)) - (now - (children.at(-1)!.ended ?? now)));
+  return { streak, waitMs, giveUp: streak >= MAX_UNAVAILABLE_BATCHES && waitMs > 0 };
+}
+
+async function waitForWorkerModel(children: EndedBatch[], context: ToolContext) {
+  const { streak, waitMs, giveUp } = workerModelWait(children);
+  if (giveUp) throw new Error(`The coding worker's model has not answered for ${streak} batches in a row. No worker was started. Report this blocker: the worker's model server needs attention.`);
+  if (!waitMs) return;
   context.emit?.({ type: "stage", id: `worker_model_wait_${children.at(-1)?.id ?? ""}`, label: "Waiting for the worker's model", icon: "draft", state: "warning",
     detail: `The last ${streak === 1 ? "batch" : `${streak} batches`} failed because the model did not answer. Retrying in ${Math.round(waitMs / 1000)} s.` });
   await new Promise<void>((resolveWait, reject) => {

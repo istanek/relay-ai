@@ -1465,3 +1465,21 @@ test("settings endpoint validates same origin and chat rejects mode changes and 
   assert.equal(response.status, 400); assert.match((await response.json()).error, /preserves the original mode/);
   assert.equal(s.provider.requests.length, 0);
 });
+
+// Audit 2026-11-11: after six batches lost to a model that did not answer, the task could never dispatch again, even
+// once the server was back; and a Continue the next morning still waited the full five minutes.
+test("waiting for the worker's model counts from the last failure, and gives up only while the failures are recent", async () => {
+  const { workerModelWait, workerModelUnavailable } = await import("../lib/codingOrchestration.ts");
+  const down = ended => ({ id: `w${ended}`, status: "failed", error: 'Model endpoint "Local" returned 503.', ended });
+  const now = 1_000_000;
+  assert.deepEqual(workerModelWait([], now), { streak: 0, waitMs: 0, giveUp: false });
+  assert.deepEqual(workerModelWait([down(now - 5_000)], now), { streak: 1, waitMs: 25_000, giveUp: false });
+  assert.deepEqual(workerModelWait([down(now - 40_000)], now), { streak: 1, waitMs: 0, giveUp: false }, "the wait already passed");
+  const six = Array.from({ length: 6 }, (_, index) => down(now - 600_000 + index * 60_000));
+  assert.deepEqual(workerModelWait(six, now - 200_000), { streak: 6, waitMs: 200_000, giveUp: true }, "six in a row, the last one a minute ago");
+  assert.deepEqual(workerModelWait(six, now + 3_600_000), { streak: 6, waitMs: 0, giveUp: false }, "an hour later the next batch may try again");
+  assert.equal(workerModelWait([down(now - 1_000), { id: "ok", status: "needs_review", error: "Worker handback", ended: now }], now).streak, 0);
+  for (const error of ['Could not reach the model connection "Remote" (UND_ERR_CONNECT_TIMEOUT).', "fetch failed", "The model stopped producing output."])
+    assert.equal(workerModelUnavailable({ status: "failed", error }), true, error);
+  assert.equal(workerModelUnavailable({ status: "failed", error: "The browser did not answer within 30 s." }), false, "a browser timeout is not the model");
+});
