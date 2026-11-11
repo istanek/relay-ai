@@ -8,7 +8,7 @@
  */
 import { BROWSER_ASSERTIONS, BROWSER_STEP_ACTIONS } from "../electron/browser-acceptance-contract.js";
 import { getAgentState, getRun, listMessages, saveContract } from "./db";
-import { getBot } from "./bots";
+import { bots, getBot } from "./bots";
 import { CHECK_KINDS, type CheckSpec } from "./harness/checks";
 import { ContractError, contractForModel, contractStatus, defineContract, reviseChecks, type ContractUpdate, type DefineInput, type ReviseInput, type TaskContract } from "./harness/contract";
 import { pathDigest } from "./pathDigest";
@@ -65,9 +65,11 @@ export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[
     { type: "function", function: { name: "set_task_contract",
       description: "Record what the user asked for and how each part will be checked, before changing anything. "
         + "requirements: the user's request in short items (behavior = a program or page that must work when run; artifact = a file or its content, including its length or wording; "
-        + "source = cited web sources), each with checks that prove it. A behavior is proven only by a check that uses it: a browser check with a click, fill, select, press, focus or reload step, a command or a project test. "
+        + "source = cited web sources), each with checks that prove it. A behavior is proven only by a check that uses it: a browser check with a click, fill, select, press, focus or reload step, "
+        // A role without command checks is not told about them (audit 2026-11-11, A12): the coding coordinator has none.
+        + `${allowCommands ? "a command or a project test" : "or a project test"}. `
         + "Negative wishes use negative checks (file_not_contains, absent). A teammate review the user asked for goes in reviews now. "
-        + "A command check may run a script you write: keep that script in the workspace, it is part of the check. "
+        + (allowCommands ? "A command check may run a script you write: keep that script in the workspace, it is part of the check. " : "")
         + "After work starts the requirements are fixed; use revise_checks to add or correct checks.",
       parameters: { type: "object", properties: {
         objective: text("The goal in one sentence.", 1000),
@@ -146,7 +148,9 @@ export async function runContractTool(name: string, args: Record<string, unknown
   const needsChecks = status.requirements.filter(item => item.detail.startsWith("needs "));
   const overlap = update.overlaps?.length
     ? ` ${update.overlaps.map(item => `${item.added} asserts the same as ${item.existing} after other steps`).join("; ")}: both stay active, so if the older one is outdated, replace it instead.` : "";
-  const note = !update.changed ? "Nothing changed: the contract already says this."
+  // Unchanged because it already said this, or because every change was refused: two different things to do next.
+  const refused = "Nothing was saved: every change in this call was refused. notSaved says why for each; correct them and send them again.";
+  const note = !update.changed ? (rejected.length ? refused : "Nothing changed: the contract already says this.")
     : (needsChecks.length ? `Saved. ${needsChecks.map(item => item.id).join(", ")} still need a check that can prove them; add one with revise_checks.`
       : "Saved. Run verify_task once the work is ready; it runs every active check.") + overlap;
   return {
@@ -202,9 +206,11 @@ function dropInvalidReviews(contract: TaskContract, previous: TaskContract | nul
   for (const review of added) {
     const problems: string[] = [];
     if (sender.tools && !sender.tools.includes("delegate_tasks")) problems.push(`${sender.name} cannot ask teammates for reviews (no delegate_tasks)`);
-    const reviewer = getBot(review.reviewer);
-    if (reviewer.id === sender.id || !sender.teammates.includes(reviewer.id)) problems.push(`${review.reviewer} is not one of ${sender.name}'s teammates (${sender.teammates.join(", ") || "none"})`);
-    try { assertGoogleConversationAccess(context.conversationId, reviewer.id); } catch (error) { problems.push(error instanceof Error ? error.message : String(error)); }
+    // An id no bot has is one refused review, like any other problem with it: looking it up used to throw "This bot no
+    // longer exists" and the whole contract went with it (audit 2026-11-11, A12).
+    const reviewer = bots().find(bot => bot.id === review.reviewer);
+    if (!reviewer || reviewer.id === sender.id || !sender.teammates.includes(reviewer.id)) problems.push(`${review.reviewer} is not one of ${sender.name}'s teammates (${sender.teammates.join(", ") || "none"})`);
+    if (reviewer) try { assertGoogleConversationAccess(context.conversationId, reviewer.id); } catch (error) { problems.push(error instanceof Error ? error.message : String(error)); }
     for (const path of review.paths) {
       try { resolveInside(path, context.root); } catch { problems.push(`${path} is outside the workspace`); }
     }
