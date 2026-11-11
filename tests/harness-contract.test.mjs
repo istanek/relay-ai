@@ -254,3 +254,51 @@ test('the check limit counts checks in force, so a full contract can still be co
   assert.equal(replaced.contract.checks.filter(check => check.state === 'active').length, 200);
   assert.throws(() => reviseChecks({ add: [{ requirement: 'r1', kind: 'file_exists', target: 'out/one-more.txt' }] }, full, frozen), /At most 200 active checks/);
 });
+
+test('"unchanged" is measured from the first baseline: replacing the check under another spelling of the path does not record the edited file', () => {
+  let content = 'original';
+  const ctx = { ...owner, digest: () => `sha-of-${content}` };
+  const contract = define({ objective: 'Fix invoice', requirements: [
+    { requirement: 'invoice/test/ is not modified', kind: 'artifact', checks: [{ kind: 'file_unchanged', target: 'invoice/test' }] },
+  ] }, null, ctx).contract;
+  content = 'edited';
+  const replaced = reviseChecks({ replace: [{ check: 'c1', reason: 'Name the folder with a slash.', kind: 'file_unchanged', target: './invoice/Test/' }] },
+    contract, { ...ctx, frozen: true }).contract;
+  assert.deepEqual(replaced.checks.map(check => [check.id, check.state, check.baseline]), [['c1', 'superseded', 'sha-of-original'], ['c2', 'active', 'sha-of-original']]);
+  const other = reviseChecks({ add: [{ requirement: 'r1', kind: 'file_unchanged', target: 'invoice/fixtures' }] }, contract, { ...ctx, frozen: true }).contract;
+  assert.equal(other.checks.at(-1).baseline, 'sha-of-edited', 'another path gets its own baseline');
+});
+
+test('a linked project check that did not run is named as gone, not as waiting for verify_task', () => {
+  const name = 'Existing project test: invoice';
+  const contract = define({ objective: 'Fix invoice', requirements: [
+    { requirement: 'Totals are correct', kind: 'behavior', checks: [{ kind: 'command', target: 'node check.js' }], projectChecks: [name] },
+  ] }, null, { ...owner, knownProjectChecks: [name] }).contract;
+  assert.match(contractStatus(contract, null).requirements[0].detail, /not verified yet; run verify_task/);
+  const ran = contractStatus(contract, { checks: { c1: { passed: true, detail: 'Exit 0' } }, projectChecks: {} }).requirements[0];
+  assert.equal(ran.state, 'unverified');
+  assert.match(ran.detail, /^Existing project test: invoice did not run in the last verification: .*Link a project check that runs, or add a command check, with revise_checks$/);
+  const partial = contractStatus(contract, { checks: {}, projectChecks: { [name]: { passed: true, detail: 'ok' } } }).requirements[0];
+  assert.match(partial.detail, /^no result yet for c1; run verify_task$/);
+});
+
+test('a target the verifier cannot open is refused when the check is written: a URL, or a path outside the workspace', () => {
+  const policy = { allowCommands: true, insideWorkspace: target => !target.startsWith('..') };
+  assert.match(checkProblems({ kind: 'browser', target: 'http://localhost:3000/index.html', assertion: 'visible', selector: 'h1' }, policy).join(' '), /reads a file in the workspace; http:\/\/localhost:3000\/index\.html is a URL/);
+  assert.match(checkProblems({ kind: 'file_exists', target: 'https://example.com/a.txt' }, policy).join(' '), /is a URL/);
+  assert.match(checkProblems({ kind: 'file_contains', target: '../secrets.txt', expected: 'x' }, policy).join(' '), /^\.\.\/secrets\.txt is outside the workspace; a check reads files inside it$/);
+  assert.deepEqual(checkProblems({ kind: 'file_exists', target: 'out/a.txt' }, policy), []);
+  assert.deepEqual(checkProblems({ kind: 'source_url', target: 'https://example.com/a' }, policy), []);
+  assert.deepEqual(checkProblems({ kind: 'command', target: 'curl http://localhost:3000/' }, policy), []);
+});
+
+test('browser checks that could never mean anything are refused: empty text to look for, waits longer than the page gets', () => {
+  const step = { action: 'wait', ms: 10000 };
+  const problems = spec => checkProblems({ kind: 'browser', target: page, ...spec }, owner.policy).join(' ');
+  assert.match(problems({ assertion: 'text_contains', expected: ' ' }), /needs the text to look for in "expected"; it is empty/);
+  assert.match(problems({ assertion: 'text_not_contains', selector: 'main', expected: '' }), /needs the text to look for/);
+  assert.equal(problems({ assertion: 'text_equals', selector: '#status', expected: '' }), '', 'an element may be required to be empty');
+  assert.equal(problems({ assertion: 'text_contains', selector: '', expected: 'Depth' }), '', 'an empty selector means the whole page, like a missing one');
+  assert.equal(problems({ assertion: 'visible', selector: 'h1', steps: Array.from({ length: 7 }, () => step) }), '');
+  assert.match(problems({ assertion: 'visible', selector: 'h1', steps: Array.from({ length: 8 }, () => step) }), /The steps wait up to 80 s in total; one page check has 75 s of waiting\. Shorten the waits or split the check\./);
+});

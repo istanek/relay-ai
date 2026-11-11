@@ -121,7 +121,8 @@ export async function runContractTool(name: string, args: Record<string, unknown
   const projectNames = referencesProjectChecks(args) ? knownProjectChecks(context, coding, [...(previous?.checks ?? []), ...contractInputChecks(name, args)]) : undefined;
   const ctx = {
     runId: context.runId ?? "",
-    policy: { allowCommands: !coding, isFolder: (target: string) => isFolder(target, context.root) },
+    policy: { allowCommands: !coding, isFolder: (target: string) => isFolder(target, context.root),
+      insideWorkspace: (target: string) => { try { resolveInside(target, context.root); return true; } catch { return false; } } },
     frozen: workStarted(context),
     ...(projectNames ? { knownProjectChecks: projectNames } : {}),
     digest: (target: string) => pathDigest(target, context.root),

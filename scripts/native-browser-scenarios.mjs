@@ -15,7 +15,7 @@ mkdirSync(workspace, { recursive: true }); mkdirSync(profile);
 const file = join(workspace, 'index.html');
 writeFileSync(file, `<!doctype html><meta charset="utf-8"><style>body{font:18px sans-serif}button,input{padding:14px}#box{position:relative;display:inline-block}#overlay{position:absolute;inset:0;background:red}</style>
 <button id="open">Open</button><section id="cart" hidden><button id="increment">Add</button><output id="count"></output><button id="close">Close</button></section>
-<input id="name" value="old"><button id="save">Save</button><p id="saved"></p>
+<input id="name" value="old"><input id="depth" type="number" value="5"><button id="save">Save</button><p id="saved"></p>
 <span id="box"><button id="covered">Covered</button><span id="overlay"></span></span><div inert><button id="inert">Inert</button></div><button id="hidden" hidden>Hidden</button>
 <script>let n=Number(localStorage.getItem('count')||0);count.textContent=n;saved.textContent=localStorage.getItem('name')||'';
 document.getElementById('open').onclick=()=>cart.hidden=false;document.getElementById('close').onclick=()=>cart.hidden=true;
@@ -74,6 +74,7 @@ try {
   await run('separate check gets empty storage', [{ action: 'click', selector: '#open' }], { assertion: 'text_contains', selector: '#count', expected: '0' }, true);
   await run('typed value survives save and reload', [{ action: 'fill', selector: '#name', value: 'Night shift' }, { action: 'click', selector: '#save' }, { action: 'reload' }], { assertion: 'text_contains', selector: '#saved', expected: 'Night shift' }, true);
   await run('actual input value', [{ action: 'fill', selector: '#name', value: 'Relay' }], { assertion: 'value', selector: '#name', expected: 'Relay' }, true);
+  await run('a number input is filled like a text one', [{ action: 'fill', selector: '#depth', value: '120' }], { assertion: 'value', selector: '#depth', expected: '120' }, true);
   await run('close hides previously open drawer', [{ action: 'click', selector: '#open' }, { action: 'click', selector: '#close' }], { assertion: 'hidden', selector: '#cart' }, true);
   for (let attempt = 0; attempt < 8; attempt++) {
     const motion = await run(`animated drawer receives exactly two settled clicks ${attempt + 1}`,

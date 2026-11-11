@@ -53,13 +53,15 @@ export type RequirementKind = "artifact" | "behavior" | "source";
 
 /**
  * What the actor writing the check may use (a coding coordinator, for example, may not author commands), and what the
- * host knows about the workspace: whether a path is an existing folder.
+ * host knows about the workspace: whether a path is an existing folder, and whether it lies inside the workspace at all.
  */
-export type CheckPolicy = { allowCommands: boolean; isFolder?: (target: string) => boolean };
+export type CheckPolicy = { allowCommands: boolean; isFolder?: (target: string) => boolean; insideWorkspace?: (target: string) => boolean };
 
 const BROWSER_ONLY_FIELDS = ["assertion", "selector", "minCount", "animated", "steps"] as const;
 /** Kinds whose target must be a single file (file_unchanged and file_absent may name a folder). */
 const ONE_FILE_KINDS = new Set<CheckKind>(["file_exists", "file_contains", "file_not_contains"]);
+/** Kinds whose target is a path the verifier opens in the workspace. A target it cannot open could never pass. */
+const WORKSPACE_KINDS = new Set<CheckKind>(CHECK_KINDS.filter(kind => kind !== "command" && kind !== "source_url"));
 
 /** Returns every problem with one check, or [] when it is valid. */
 export function checkProblems(spec: CheckSpec, policy: CheckPolicy): string[] {
@@ -68,7 +70,11 @@ export function checkProblems(spec: CheckSpec, policy: CheckPolicy): string[] {
   if (!CHECK_KINDS.includes(spec.kind)) return [`unknown kind ${JSON.stringify(spec.kind)}; use one of ${CHECK_KINDS.join(", ")}`];
   if (typeof spec.target !== "string" || !spec.target.trim()) problems.push("target is required");
   else if (spec.target.length > 2000) problems.push("target is longer than 2000 characters");
-  else if (ONE_FILE_KINDS.has(spec.kind) && (/[\\/]\s*$/.test(spec.target) || policy.isFolder?.(spec.target.trim())))
+  else if (WORKSPACE_KINDS.has(spec.kind) && /^[a-z][a-z0-9+.-]*:\/\//i.test(spec.target.trim()))
+    problems.push(`${spec.kind} reads a file in the workspace; ${spec.target.trim().slice(0, 80)} is a URL`);
+  else if (WORKSPACE_KINDS.has(spec.kind) && policy.insideWorkspace?.(spec.target.trim()) === false)
+    problems.push(`${spec.target.trim().slice(0, 120)} is outside the workspace; a check reads files inside it`);
+  else if (ONE_FILE_KINDS.has(spec.kind) &&(/[\\/]\s*$/.test(spec.target) || policy.isFolder?.(spec.target.trim())))
     problems.push(`${spec.kind} checks one file; name the file, not the folder ${spec.target.trim()}`);
   if (spec.description !== undefined && (typeof spec.description !== "string" || spec.description.length > 160)) problems.push("description must be text up to 160 characters");
   if (spec.expected !== undefined && (typeof spec.expected !== "string" || spec.expected.length > 1000)) problems.push("expected must be text up to 1000 characters");

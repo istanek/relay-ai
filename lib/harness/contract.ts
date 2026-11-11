@@ -273,6 +273,11 @@ function requirementStatus(contract: TaskContract, requirement: Requirement, out
   const failed = results.filter(item => item.outcome && !item.outcome.passed);
   if (failed.length) return { ...base, state: "failed", detail: failed.map(item => `${item.id}: ${item.outcome!.detail}`).join("; ").slice(0, 600) };
   const missing = results.filter(item => !item.outcome);
+  // A verification that ran reports every check of the contract, but only the project checks the project still has.
+  // "Run verify_task" for one that is gone sent the model round in circles (audit 2026-11-11).
+  const gone = missing.filter(item => projects.includes(item.id));
+  if (gone.length) return { ...base, state: "unverified", detail: `${gone.map(item => item.id).join(", ")} did not run in the last verification: `
+    + "the project no longer has it, or it was left out. Link a project check that runs, or add a command check, with revise_checks" };
   if (missing.length) return { ...base, state: "unverified", detail: `no result yet for ${missing.map(item => item.id).join(", ")}; run verify_task` };
   return { ...base, state: "covered", detail: `${results.length} check${results.length === 1 ? "" : "s"} passed` };
 }
@@ -375,9 +380,16 @@ export function readContractStatus(value: unknown): ContractStatus | null {
 
 function newCheck(contract: TaskContract, spec: CheckSpec, requirement: string, ctx: ContractContext): ContractCheck {
   const check: ContractCheck = { ...normalizeCheck(spec), id: nextCheckId(contract), requirement, state: "active" };
-  if (check.kind === "file_unchanged" && ctx.digest) check.baseline = ctx.digest(check.target);
+  // "Unchanged" means since the task first said so. A check for the same path, however it is spelled, keeps the first
+  // baseline: replacing the check after editing the file would otherwise record the edited file as the original.
+  if (check.kind === "file_unchanged" && ctx.digest)
+    check.baseline = contract.checks.find(earlier => earlier.kind === "file_unchanged" && earlier.baseline && samePath(earlier.target, check.target))?.baseline
+      ?? ctx.digest(check.target);
   return check;
 }
+
+const pathSpelling = (path: string) => String(path).trim().replaceAll("\\", "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "").toLowerCase();
+const samePath = (a: string, b: string) => pathSpelling(a) === pathSpelling(b);
 
 function nextCheckId(contract: TaskContract): string {
   const used = contract.checks.map(check => Number(/^c(\d+)/.exec(check.id)?.[1] ?? 0));

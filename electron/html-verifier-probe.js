@@ -221,7 +221,9 @@ function installProbe(key, requestedChecks) {
     }
     if (fill) {
       if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) || element.readOnly
-        || element instanceof HTMLInputElement && !["text", "search", "email", "url", "tel", "password"].includes(element.type)) return { error: "fill requires an editable text input or textarea" };
+        || element instanceof HTMLInputElement && !["text", "search", "email", "url", "tel", "password", "number"].includes(element.type)) {
+        return { error: "fill requires an editable text or number input, or a textarea" };
+      }
       focus.call(element);
       element.select();
     }

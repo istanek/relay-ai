@@ -57,7 +57,9 @@ export function normalizeBrowserAssertion(value) {
   if (!value || !BROWSER_ASSERTIONS.includes(value.assertion))
     throw new Error(`Unknown browser assertion ${JSON.stringify(value?.assertion)}. Use one of: ${BROWSER_ASSERTIONS.join(", ")}.`);
   const pageLevel = PAGE_ASSERTIONS.includes(value.assertion);
-  const selector = value.selector ?? (pageLevel ? "html" : BODY_BY_DEFAULT.includes(value.assertion) ? "body" : undefined);
+  // A model that means "the whole page" sends "" as often as it leaves the field out; both are the default.
+  const named = typeof value.selector === "string" && !value.selector.trim() ? undefined : value.selector;
+  const selector = named ?? (pageLevel ? "html" : BODY_BY_DEFAULT.includes(value.assertion) ? "body" : undefined);
   const selectorProblem = cssSelectorProblem(selector);
   if (selectorProblem) throw new Error(`Browser ${value.assertion} check: ${selectorProblem}.`);
   if (value.minCount !== undefined && (!Number.isInteger(value.minCount) || value.minCount < 1 || value.minCount > 32))
@@ -67,7 +69,10 @@ export function normalizeBrowserAssertion(value) {
   const needsText = TEXT_ASSERTIONS.includes(value.assertion);
   if (needsText && (typeof value.expected !== "string" || value.expected.length > 1000))
     throw new Error(`Browser ${value.assertion} check for ${selector} needs the expected text in "expected" (up to 1000 characters).`);
-  if (value.assertion === "count" && !/^\d{1,2}$/.test(String(value.expected ?? "")))
+  // Every text contains "", so such a check passes on any page and its opposite fails on any page.
+  if (["text_contains", "text_not_contains"].includes(value.assertion) && !value.expected.trim())
+    throw new Error(`Browser ${value.assertion} check for ${selector} needs the text to look for in "expected"; it is empty.`);
+  if (value.assertion === "count" &&!/^\d{1,2}$/.test(String(value.expected ?? "")))
     throw new Error(`Browser count check for ${selector} needs "expected" as the exact number of matches, e.g. "3".`);
   if (!needsText && value.assertion !== "count" && value.expected !== undefined)
     throw new Error(`Browser ${value.assertion} check for ${selector} does not use "expected"; remove it.`);
@@ -88,7 +93,7 @@ const STEP_KEYS = ["action", "selector", "value", "width", "height", "key", "ms"
 /** Normalizes setup steps or throws. No executable expressions, navigation, scripts or desktop input. */
 export function normalizeBrowserSteps(steps = []) {
   if (!Array.isArray(steps) || steps.length > 24) throw new Error("Browser checks allow up to 24 setup steps.");
-  return steps.map((step, index) => {
+  const normalized = steps.map((step, index) => {
     const at = `Step ${index + 1}`;
     if (!step || typeof step !== "object" || !BROWSER_STEP_ACTIONS.includes(step.action))
       throw new Error(`${at}: unknown action ${JSON.stringify(step?.action)}. Use one of: ${BROWSER_STEP_ACTIONS.join(", ")}.`);
@@ -137,10 +142,19 @@ export function normalizeBrowserSteps(steps = []) {
         return { action: step.action, selector: selector() };
     }
   });
+  // The page is closed at its budget, so waits that add up to more could never finish: the check would fail on time
+  // alone, whatever the page does.
+  const needed = pageTimeMs(normalized);
+  if (needed > PAGE_BUDGET_MS) throw new Error(`The steps wait up to ${Math.ceil((needed - STEPS_BASE_MS) / 1000)} s in total; one page check has `
+    + `${(PAGE_BUDGET_MS - STEPS_BASE_MS) / 1000} s of waiting. Shorten the waits or split the check.`);
+  return normalized;
 }
+
+const PAGE_BUDGET_MS = 90000, STEPS_BASE_MS = 15000;
+const pageTimeMs = steps => (steps.length ? STEPS_BASE_MS : 5000)
+  + steps.reduce((sum, step) => sum + (step.action === "wait" || step.action === "wait_for" ? step.ms ?? 5000 : 0), 0);
 
 /** How long one page may take: a base budget plus every explicit wait. */
 export function browserCheckTimeoutMs(steps = []) {
-  const waits = steps.reduce((sum, step) => sum + (step.action === "wait" || step.action === "wait_for" ? step.ms ?? 5000 : 0), 0);
-  return Math.min(90000, (steps.length ? 15000 : 5000) + waits);
+  return Math.min(PAGE_BUDGET_MS, pageTimeMs(steps));
 }
