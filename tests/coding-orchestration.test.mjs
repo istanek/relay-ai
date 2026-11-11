@@ -1483,3 +1483,11 @@ test("waiting for the worker's model counts from the last failure, and gives up 
     assert.equal(workerModelUnavailable({ status: "failed", error }), true, error);
   assert.equal(workerModelUnavailable({ status: "failed", error: "The browser did not answer within 30 s." }), false, "a browser timeout is not the model");
 });
+
+test("a batch whose model never answered is not a repair attempt; one that ran and failed is", async () => {
+  const { repairAttempts } = await import("../lib/codingOrchestration.ts");
+  const worked = { status: "needs_review", error: "" }, silent = { status: "failed", error: "Could not reach the model connection (fetch failed)." };
+  assert.deepEqual(repairAttempts([worked, silent, silent]), [worked]);
+  assert.equal(repairAttempts([{ status: "failed", error: "The worker's checks failed." }, { status: "stopped", error: "" }]).length, 2);
+  assert.equal(repairAttempts([]).length, 0);
+});

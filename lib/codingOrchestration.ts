@@ -50,6 +50,10 @@ export function workerModelWait(children: EndedBatch[], now = Date.now()): { str
   return { streak, waitMs, giveUp: streak >= MAX_UNAVAILABLE_BATCHES && waitMs > 0 };
 }
 
+/** Batches that count against the repair limit: one whose model never answered did no work, so it is not an attempt. */
+export const repairAttempts = <Batch extends { status: string; error?: string | null }>(children: readonly Batch[]) =>
+  children.filter(child => !workerModelUnavailable(child));
+
 async function waitForWorkerModel(children: EndedBatch[], context: ToolContext) {
   const { streak, waitMs, giveUp } = workerModelWait(children);
   if (giveUp) throw new Error(`The coding worker's model has not answered for ${streak} batches in a row. No worker was started. Report this blocker: the worker's model server needs attention.`);
@@ -76,8 +80,9 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   if (checkerFailure) throw new Error(`The saved checker could not run: ${checkerFailure}. No worker was started. Report this verification blocker; do not manufacture a replacement command or wrapper to turn it into a pass.`);
   const children = codingChildren(parent.id);
   if (children.some(child => child.status === "running")) throw new Error("A coding worker is already running. Wait for it; parallel writers are not allowed.");
+  // Refuse before waiting: a call that cannot start a worker should not first sit out the model's back-off.
+  if (config.repairPolicy !== "budget" && repairAttempts(children).length >= 1 + config.maxRepairs) throw new Error("The task's coding repair limit is exhausted, including earlier attempts. Report the remaining failures; Continue cannot reset this limit.");
   await waitForWorkerModel(children, context);
-  if (config.repairPolicy !== "budget" && children.length >= 1 + config.maxRepairs) throw new Error("The task's coding repair limit is exhausted, including earlier attempts. Report the remaining failures; Continue cannot reset this limit.");
   const parentTask = taskContext(parent.id);
   const remainingRequests = parentTask ? parentTask.roundsRemaining : 0;
   if (remainingRequests !== null && remainingRequests < 5) throw new Error("Insufficient shared requests for a worker and parent review; at least five are required and no worker was started.");
@@ -97,7 +102,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   try {
     taskTransaction(db(), () => {
       const current = codingChildren(parent.id);
-      if (current.some(child => child.status === "running") || config.repairPolicy !== "budget" && current.length >= 1 + config.maxRepairs) throw new Error("The serial coding worker allowance is already reserved.");
+      if (current.some(child => child.status === "running") || config.repairPolicy !== "budget" && repairAttempts(current).length >= 1 + config.maxRepairs) throw new Error("The serial coding worker allowance is already reserved.");
       markTaskAction(parent.id); // Freeze original criteria before a child can change any files.
       const conversation = createConversation(`Coding worker: ${input.title}`, worker.id);
       bindGoogleWorkerConversation(conversation.id);
@@ -116,7 +121,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   context.signal.addEventListener("abort", cancel, { once: true });
   if (context.signal.aborted) cancel();
   const step = { id: child.run.id, label: `${worker.name}: ${input.title}`, icon: "draft" };
-  const batch = `${children.length + 1}${config.repairPolicy === "budget" ? "" : `/${1 + config.maxRepairs}`}`;
+  const batch = `${repairAttempts(children).length + 1}${config.repairPolicy === "budget" ? "" : `/${1 + config.maxRepairs}`}`;
   const stepDetail = `Coding worker ${batch}; ${getBot(config.orchestratorBotId).name} remains responsible.`;
   context.emit?.({ type: "stage", ...step, state: "active", detail: stepDetail });
   const writeProgress = childWriteProgress(context.emit, step, stepDetail);
@@ -152,7 +157,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
       workerError: result.run.error, answer: result.answer.slice(0, 4000), truncated: result.answer.length > 4000, artifacts, evidenceError,
       workerEvidence: codingWorkerEvidence(listMessages(child.run.conversation_id), child.run.id,
         getAgentState(child.run.conversation_id).verification, await verificationWithSourcesIsCurrent(child.run.conversation_id, parent.workspace, context.signal)),
-      ...(config.repairPolicy === "budget" ? { repairPolicy: "orchestrator_decides_within_shared_budget", remainingRequests: taskContext(parent.id)?.roundsRemaining } : { remainingRepairs: config.maxRepairs - children.length }),
+      ...(config.repairPolicy === "budget" ? { repairPolicy: "orchestrator_decides_within_shared_budget", remainingRequests: taskContext(parent.id)?.roundsRemaining } : { remainingRepairs: 1 + config.maxRepairs - repairAttempts([...children, result.run]).length }),
       requiredNext: workerModelUnavailable(result.run) ? "The worker's model did not answer, so this batch did nothing. Dispatch the same batch again; the harness waits before starting it. If the model stays unavailable, report that as the blocker." : "Read current existing output files yourself, inspect recorded workerEvidence, then run verify_task. Required outputs that do not exist yet belong to the next unfinished batch: dispatch_coding_worker rather than repeatedly reading missing files. Partial check failures do not expand a worker's assigned scope or complete the task. Use the browser to cover gaps and check risky behavior; do not blindly repeat every worker step. Missing, excerpted or stale evidence is not proof. Verify before your final answer; worker completion is only a handback for your review." }, detail: `Coding worker returned ${result.run.status}; parent review and verification are required.` };
   } catch (error) {
     if (getRun(child.run.id)?.status === "running") finishRun(child.run.id, context.signal.aborted ? "stopped" : "failed", String(error));
