@@ -38,7 +38,7 @@ import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESE
 import { runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
 import { isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery, outputCutoff } from "./runLoopTurn";
 import { InterruptedModelStreamError } from "./interruptedStream";
-import { encodeAnswerDetail, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
+import { encodeAnswerDetail, onlyTextToolCalls, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { dispatchToolCall, type RecordedToolOutcome } from "./runLoopDispatch";
 import { checkpointCodingWorker, closeVerifiedWorkerBatch, evaluateFinalAnswer, runResumeVerification, runInspectedCodingVerification } from "./runLoopCompletion";
@@ -569,6 +569,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (!final && turn.finishReason === "stop" && !turn.content.trim() && !turn.toolCalls.length) {
           throw new InterruptedModelStreamError(turn, "empty");
         }
+        // A tool call written as text ran nothing and says nothing: accepting it as the answer ended the work there.
+        if (!final && turn.finishReason === "stop" && !turn.toolCalls.length && onlyTextToolCalls(turn.content)) {
+          throw new InterruptedModelStreamError(turn, "text_call");
+        }
         // Do not commit a whole batch when even a small useful source result
         // cannot fit beside its call list. No call in this response has run;
         // the bounded recovery asks the model for one read instead.
@@ -603,6 +607,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         }
         if (error instanceof OutputLimitError && !options.signal?.aborted) {
           turn = error.result; cutOffTool = true; cutOff = error.cutOff;
+        } else if (error instanceof InterruptedModelStreamError && error.causeKind === "text_call" && !options.signal?.aborted) {
+          // The one recovery of this episode is used: the text stands as the answer, and the completion check judges it.
+          turn = error.result;
         } else {
           updateMessage(stored.id, content, reasoning, "", options.signal?.aborted ? "stopped" : "error");
           record({ outcome: options.signal?.aborted ? "stopped" : "error" });

@@ -33,6 +33,11 @@ const STREAM_RECOVERY: Record<InterruptedModelStreamError["causeKind"], { label:
   empty: { label: "Recovering empty response", flags: { interrupted: false, empty: true }, replaced: "Replaced: the model ended without an answer or action.",
     detail: reasoningChange => `The model ended without an answer or tool call. Continuing once from the last completed action${reasoningChange}; earlier actions will not be replayed.`,
     instruction: "The previous response ended with no answer or action. Continue the original task from completed results, with brief reasoning and one small complete next action allowed by your role, or a final answer if the work is verified. Do not repeat completed actions, restart the task or expand its scope." },
+  text_call: { label: "Recovering a tool call written as text", flags: { interrupted: false, textToolCall: true },
+    replaced: "Replaced: the model wrote a tool call as text, so nothing ran.",
+    detail: () => "The model wrote a tool call as text instead of calling the tool, so nothing ran. Continuing once from the last completed action; earlier actions will not be replayed.",
+    instruction: "The previous response wrote a tool call as text (<tool_call>), so nothing ran. Call the tool itself instead of writing the call in the answer, "
+      + "or give a final answer if the work is verified. Do not repeat completed actions, restart the task or expand its scope." },
   source_batch: { ...PROVIDER_INTERRUPTED, replaced: "Replaced: the requested read batch would not fit the context.",
     detail: () => `The requested read batch left too little context for useful source results. Its ${DISCARDED}`,
     instruction: "The requested batch was too large for this context and none of its actions ran. Retry with just one read_file call in the next response. Use completed results from earlier responses; do not repeat completed actions." },

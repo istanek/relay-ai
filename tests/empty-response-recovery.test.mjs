@@ -71,3 +71,38 @@ test('Stop during empty-response recovery prevents the next request', async () =
   }, {endpoint:'test',model:'test-model',workspace:f.temp.path,signal:controller.signal}), /Stopped by test/);
   assert.equal(f.provider.requests.length, 1);
 });
+
+test('a response that is only a tool call written as text ran nothing: the model is told once to call the tool itself', async () => {
+  const textCall = '<tool_call>\n<function=write_file>\n<parameter=path>sample.txt</parameter>\n</function>\n</tool_call>';
+  const f = await setup((body, response, count) => {
+    if (count === 1) return reply(response, { content: textCall, finish: 'stop' });
+    const recovery = body.messages.find(row => row.role === 'tool' && row.name === 'recover_stream');
+    assert.ok(recovery, 'the next request carries the correction');
+    if (count === 2) return reply(response, { calls: [{ name: 'write_file', args: { path: 'sample.txt', content: 'saved', expected_hash: '' } }] });
+    reply(response, { content: 'Saved sample.txt.' });
+  });
+  const result = await f.run();
+  assert.equal(result.status, 'completed'); assert.equal(f.provider.requests.length, 3);
+  assert.equal(readFileSync(join(f.temp.path, 'sample.txt'), 'utf8'), 'saved');
+  const rows = listMessages(f.conversation.id);
+  const [recovery] = rows.filter(row => row.name === 'recover_stream');
+  const value = JSON.parse(recovery.content);
+  assert.deepEqual([value.interrupted, value.textToolCall, value.incompleteCallsExecuted], [false, true, false]);
+  assert.match(value.instruction, /wrote a tool call as text \(<tool_call>\), so nothing ran\. Call the tool itself/);
+  const rejected = rows.filter(row => row.role === 'assistant' && row.state === 'rejected');
+  assert.equal(rejected.length, 1); assert.equal(rejected[0].content, textCall, 'the stored message keeps every byte');
+});
+
+test('a second text tool call in a row is not recovered again: it stands as the answer, and the run does not fail', async () => {
+  const textCall = '<tool_call>{"name":"read_file","arguments":{"path":"sample.txt"}}</tool_call>';
+  const f = await setup((_body, response) => reply(response, { content: textCall, finish: 'stop' }));
+  const result = await f.run();
+  assert.equal(result.status, 'completed'); assert.equal(f.provider.requests.length, 2);
+  assert.equal(listMessages(f.conversation.id).filter(row => row.name === 'recover_stream').length, 1);
+});
+
+test('prose beside a text tool call is an answer, not an unusable response', async () => {
+  const f = await setup((_body, response) => reply(response, { content: 'The file is saved.\n<tool_call>{"name":"read_file"}</tool_call>', finish: 'stop' }));
+  const result = await f.run();
+  assert.equal(result.status, 'completed'); assert.equal(f.provider.requests.length, 1);
+});

@@ -42,3 +42,5 @@ export const reviewRevisionLabel = (revision: ReviewCorrection) => revision.acti
  * that offers no tools. A new expression on every call, because a global one keeps its position between uses.
  */
 export const textToolCalls = () => /<tool_call>[\s\S]*?(?:<\/tool_call>|$)/g;
+/** The text is nothing but tool calls written as text: it says nothing and did nothing. */
+export const onlyTextToolCalls = (text: string) => text.includes("<tool_call>") && !text.replace(textToolCalls(), "").trim();

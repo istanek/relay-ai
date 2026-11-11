@@ -7,13 +7,17 @@ export async function* readUntilDisconnected(payloads: AsyncGenerator<string>, s
   try { yield* payloads; } catch (error) { signal?.throwIfAborted(); onDrop?.(error); }
 }
 
+type StreamCause = "dropped" | "idle" | "tool_batch" | "source_batch" | "empty" | "text_call";
+
 /** The provider returned no usable completion. No tool calls are executable. */
 export class InterruptedModelStreamError extends Error {
   readonly result: TurnResult;
-  readonly causeKind: "dropped" | "idle" | "tool_batch" | "source_batch" | "empty";
-  constructor(result: TurnResult, causeKind: "dropped" | "idle" | "tool_batch" | "source_batch" | "empty" = "dropped") {
+  readonly causeKind: StreamCause;
+  constructor(result: TurnResult, causeKind: StreamCause = "dropped") {
     super(causeKind === "empty"
       ? "The model ended its response without an answer or a tool call."
+      : causeKind === "text_call"
+      ? "The model wrote a tool call as text instead of calling the tool. Nothing ran."
       : causeKind === "source_batch"
       ? "The requested read batch leaves too little context for useful source results. No calls from that response were executed."
       : causeKind === "tool_batch"
