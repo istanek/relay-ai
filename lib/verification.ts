@@ -77,6 +77,11 @@ export function verificationForModel(verification: Verification) {
         if (["timedOut", "cancelled", "outputTruncated"].includes(key) && value === false) return false;
         return !["stdout", "stderr", "terminationError"].includes(key) || value !== "";
       }));
+      // A browser observation's detail is the result's own detail: said once, so a failed assertion is not reported twice.
+      if (evidence.assertion && typeof evidence.assertion === "object") {
+        const { detail: _said, ...seen } = evidence.assertion as Record<string, unknown>;
+        evidence.assertion = seen;
+      }
       return { ...result, evidence };
     }),
     ...(verification.projectChecks ? { projectChecks: { notes: verification.projectChecks.notes } } : {}),
@@ -197,7 +202,9 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
         // Each assertion is judged on its own. Console errors and failed loads are reported once, by the
         // page's own artifact check or an explicit no_console_errors assertion, not appended to every result.
         passed = !runtime.cancelled && stepsDone && observed?.passed === true;
-        detail = observed?.detail ?? "The browser did not return evidence for this assertion.";
+        // No observation: the page's own account says why (a timeout names the phase it reached), not only that nothing came.
+        const unobserved = stepsDone && runtime.errors?.length ? `: ${runtime.errors.slice(0, 2).join("; ").slice(0, 600)}` : ".";
+        detail = observed?.detail ?? `The browser did not return evidence for this assertion${unobserved}`;
         if (!stepsDone) detail += `; setup stopped after ${runtime.completedSteps ?? 0}/${check.steps!.length} steps: ${(runtime.errors ?? []).slice(0, 2).join("; ").slice(0, 600)}`;
         if (passed && observed?.heldBeforeSteps) detail += `; ${HELD_BEFORE_STEPS}`;
         evidence = { path: batch.page, ...(batch.page !== check.target ? { declaredTarget: check.target } : {}), assertion: observed ?? null,

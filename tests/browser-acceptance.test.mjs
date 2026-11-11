@@ -6,7 +6,7 @@ import { addMessage, closeDb, createConversation, finishRun, getAgentState } fro
 import { beginRun } from '../lib/runs.ts';
 import { executeTool } from '../lib/tools.ts';
 import { artifactManifest, artifactPaths, independentArtifactChecks, verificationIsCurrent } from '../lib/artifactVerification.ts';
-import { prepareVerificationPlan, verifyTask } from '../lib/verification.ts';
+import { prepareVerificationPlan, verificationForModel, verifyTask } from '../lib/verification.ts';
 import { releaseWorkspaceWriter } from '../lib/toolOperations.ts';
 import { browserAssertion, HELD_BEFORE_STEPS } from '../lib/browserAcceptance.ts';
 import { comparableBeforeSteps } from '../electron/browser-acceptance-contract.js';
@@ -136,6 +136,23 @@ test('missing assertion evidence fails closed even if a runtime returns passed',
   await executeTool('set_task_contract', contract([check()]), context);
   const result = await verifyTask(context.conversationId, root, context.signal, undefined, context.runId);
   assert.equal(result.passed, false); assert.match(result.results[0].detail, /did not return evidence/);
+});
+
+test('a check the page never answered says why, and a failed assertion is told to the model once', async () => {
+  // Audit 2026-11-11, A14: a timeout left only "did not return evidence", and the failing detail came twice.
+  const { context, root } = setup();
+  await executeTool('set_task_contract', contract([check()]), context);
+  globalThis.__sparkChatVerifyHtml = async () => ({ passed: false, pagePassed: false, errors: ['HTML verification timed out (browser observations).'] });
+  const timedOut = await verifyTask(context.conversationId, root, context.signal, undefined, context.runId);
+  assert.equal(timedOut.results[0].detail, 'The browser did not return evidence for this assertion: HTML verification timed out (browser observations).');
+  globalThis.__sparkChatVerifyHtml = async input => ({ passed: false, pagePassed: true, errors: [],
+    assertions: input.assertions.map(assertion => ({ assertion, passed: false, matched: 1, detail: 'No WebGL framebuffer change', elements: [{ tag: 'canvas' }] })) });
+  const failed = await verifyTask(context.conversationId, root, context.signal, undefined, context.runId);
+  const browser = failed.results.find(result => result.check.kind === 'browser'), told = verificationForModel(failed).results.find(result => result.check.kind === 'browser');
+  assert.equal(browser.evidence.assertion.detail, 'No WebGL framebuffer change', 'the stored receipt keeps the observation whole');
+  assert.equal(told.detail, 'No WebGL framebuffer change');
+  assert.equal(told.evidence.assertion.detail, undefined, 'said once');
+  assert.deepEqual(told.evidence.assertion.elements, [{ tag: 'canvas' }], 'what was seen stays'); assert.equal(told.evidence.assertion.passed, false);
 });
 
 test('browser checks bind the proven new HTML sibling and cannot reuse stale bytes', async () => {
