@@ -291,7 +291,7 @@ export function runEvidenceContract(conversationId: string, runId: string) {
  * requirements inline instead of repeating the first already-covered ones. */
 function coverageRegistration(contract: TaskContract | null) {
   if (!contract) return undefined;
-  const missing = contractStatus(contract, null).requirements.filter(item => item.detail.startsWith("needs "))
+  const missing = contractStatus(contract, null).requirements.filter(item => item.needsCheck)
     .map(item => ({ requirement: item.id, text: item.text.slice(0, 300), needs: item.detail }));
   return missing.length ? { missingCheckLinks: missing.slice(0, 3), omitted: Math.max(0, missing.length - 3) } : undefined;
 }

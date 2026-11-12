@@ -20,7 +20,7 @@ import { uniqueArtifactPaths } from "./artifactPaths";
 import { browserAssertion, HELD_BEFORE_STEPS, htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
 import { MAX_ASSERTIONS_PER_LOAD } from "../../electron/browser-acceptance-contract.js";
 import { assertReviewRecoveryVerification } from "./reviewRecoveryScope";
-import { activeChecks, type ContractCheck } from "../harness/contract";
+import { activeChecks, statusForModel, type ContractCheck } from "../harness/contract";
 import { pathDigest } from "./pathDigest";
 import { sourceReadEvidence } from "./sourceReadEvidence";
 import { verificationScope } from "./verificationScope";
@@ -69,7 +69,7 @@ export function verificationForModel(verification: Verification) {
     ...(verification.cancelled ? { cancelled: true } : {}),
     checksPassed: verification.checksPassed ?? verification.results.every(result => result.passed),
     scope: verificationScope(verification),
-    ...(verification.acceptanceCoverage ? { acceptanceCoverage: verification.acceptanceCoverage } : {}),
+    ...(verification.acceptanceCoverage ? { acceptanceCoverage: statusForModel(verification.acceptanceCoverage) } : {}),
     results: verification.results.map(result => {
       if (!result.evidence || typeof result.evidence !== "object" || Array.isArray(result.evidence)) return result;
       const evidence = Object.fromEntries(Object.entries(result.evidence).filter(([key, value]) => {

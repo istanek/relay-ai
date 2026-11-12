@@ -2,7 +2,7 @@
 // These cases come from real failures: the ABYSS incident and the 2026-11-09 baseline (docs/reports/BASELINE-2026-11-09.md).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ContractError, contractStatus, defineContract, readContract, reviseChecks } from '../lib/harness/contract.ts';
+import { ContractError, contractStatus, defineContract, readContract, readContractStatus, reviseChecks, statusForModel } from '../lib/harness/contract.ts';
 import { checkProblems, checkProves } from '../lib/harness/checks.ts';
 
 const owner = { runId: 'run-1', policy: { allowCommands: true }, frozen: false };
@@ -336,4 +336,19 @@ test('one check outside the workspace is rejected by itself; the rest of the cal
   assert.deepEqual(contract.checks.map(check => [check.target, check.baseline]), [['invoice/test', 'sha-of-invoice/test']]);
   assert.equal(rejected.length, 1);
   assert.match(rejected[0].problems.join(' '), /\.\.\/shared\/test is outside the workspace/);
+});
+
+test('a requirement no check can prove says so in a field; a status saved without the field is read the same way', () => {
+  const contract = define({ objective: 'Page', requirements: [
+    { requirement: 'Pause works', kind: 'behavior', checks: [{ kind: 'file_exists', target: page }] },
+    { requirement: 'The page exists', kind: 'artifact', checks: [{ kind: 'file_exists', target: page }] },
+  ] }).contract;
+  const status = contractStatus(contract, null);
+  const flags = value => value.requirements.map(item => [item.id, item.needsCheck]);
+  assert.deepEqual(flags(status), [['r1', true], ['r2', undefined]]);
+  // What a verification saves today, and what one saved before the field existed: the sentence alone.
+  const { needsCheck: _field, ...sentenceOnly } = status.requirements[0];
+  for (const saved of [status, { ...status, requirements: [sentenceOnly, status.requirements[1]] }])
+    assert.deepEqual(flags(readContractStatus(JSON.parse(JSON.stringify(saved)))), [['r1', true], ['r2', undefined]]);
+  assert.deepEqual(statusForModel(status).requirements, [sentenceOnly, status.requirements[1]], 'a model reads the sentence, not the field');
 });

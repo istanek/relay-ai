@@ -232,6 +232,8 @@ export type RequirementStatus = {
   kind: RequirementKind;
   state: "covered" | "failed" | "unverified";
   detail: string;
+  /** No active check can prove the requirement: it needs a check, not another verification. Absent otherwise. */
+  needsCheck?: true;
 };
 
 /** A check that replaced another after work started, and the reason given for it. */
@@ -251,6 +253,9 @@ export type ContractStatus = {
  */
 const projectCheckRunsBehavior = (name: string) => /^Existing project test: /.test(name);
 
+/** How the sentence of a requirement that needs a check opens. A saved status without `needsCheck` says it only this way. */
+const NEEDS = "needs ";
+
 export function contractStatus(contract: TaskContract, outcomes: Outcomes | null): ContractStatus {
   const requirements = contract.requirements.map(requirement => requirementStatus(contract, requirement, outcomes));
   const revisions = contract.checks
@@ -268,7 +273,7 @@ function requirementStatus(contract: TaskContract, requirement: Requirement, out
   if (!proves) {
     const need = requirement.kind === "behavior" ? "a check that uses it (a browser check with a click, fill, select, press, focus or reload step, a command or a project test)"
       : requirement.kind === "source" ? "a source_url or source_read check" : "a check";
-    return { ...base, state: "unverified", detail: `needs ${need}; add one with revise_checks` };
+    return { ...base, state: "unverified", detail: `${NEEDS}${need}; add one with revise_checks`, needsCheck: true };
   }
   if (!outcomes) return { ...base, state: "unverified", detail: "not verified yet; run verify_task" };
   const results = [
@@ -313,6 +318,19 @@ export function contractForModel(contract: TaskContract, status?: ContractStatus
   }
   for (const review of contract.reviews) lines.push(`Review by ${review.reviewer}: ${review.paths.join(", ")}`);
   return lines.join("\n");
+}
+
+/**
+ * A status as a model reads it. The sentence of a requirement already says that it needs a check, so the field code
+ * reads stays out, and the status in a verify_task result keeps its five fields.
+ */
+export function statusForModel(status: ContractStatus): ContractStatus {
+  if (!Array.isArray(status.requirements)) return status;
+  return { ...status, requirements: status.requirements.map(item => {
+    if (!item?.needsCheck) return item;
+    const { needsCheck: _said, ...shown } = item;
+    return shown;
+  }) };
 }
 
 /**
@@ -367,19 +385,23 @@ function storedCheck(spec: CheckSpec): CheckSpec & { description: string } {
   }
 }
 
-/** Reads a stored requirement status of any age (receipts written before version 2 used acceptanceIndex/status). */
+/**
+ * Reads a stored requirement status of any age: receipts written before version 2 used acceptanceIndex/status, and a
+ * saved status without `needsCheck` says that it needs a check only in its sentence.
+ */
 export function readContractStatus(value: unknown): ContractStatus | null {
   if (!value || typeof value !== "object") return null;
   const stored = value as { complete?: unknown; requirements?: unknown[]; revisions?: ContractStatus["revisions"] };
   const requirements = (Array.isArray(stored.requirements) ? stored.requirements : []).map((item, index): RequirementStatus => {
     const row = (item ?? {}) as Record<string, unknown>;
-    const state = String(row.state ?? row.status ?? "unverified");
+    const state = String(row.state ?? row.status ?? "unverified"), detail = String(row.detail ?? "");
     return {
       id: typeof row.id === "string" ? row.id : `r${Number(row.acceptanceIndex ?? index) + 1}`,
       text: String(row.text ?? row.requirement ?? ""),
       kind: (row.kind as RequirementKind) ?? "artifact",
       state: state === "covered" || state === "failed" ? state : "unverified",
-      detail: String(row.detail ?? ""),
+      detail,
+      ...(row.needsCheck === true || detail.startsWith(NEEDS) ? { needsCheck: true as const } : {}),
     };
   });
   return { requirements, complete: stored.complete === true, revisions: Array.isArray(stored.revisions) ? stored.revisions : [] };

@@ -103,3 +103,12 @@ test('every blocked decision offers at least one action', () => {
     assert.ok(decision.actions.length > 0);
   }
 });
+
+test('the field of a saved status, not its wording, says that a requirement needs a check', () => {
+  const decide = requirement => evaluateCompletion(snapshot({ inputsUnchangedSinceVerification: true,
+    verification: { fresh: false, passed: false, failures: [], requirements: { complete: false, revisions: [], requirements: [requirement] } } }));
+  const requirement = { id: 'r1', text: 'Totals', kind: 'behavior', state: 'unverified' };
+  const addsCheck = decision => decision.actions.some(action => /Add a check that can prove/.test(action));
+  assert.ok(addsCheck(decide({ ...requirement, detail: 'any wording', needsCheck: true })));
+  assert.ok(!addsCheck(decide({ ...requirement, detail: 'no result yet for c1; run verify_task' })));
+});

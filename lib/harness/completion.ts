@@ -12,7 +12,7 @@
  * How often a blocked answer may be retried is the caller's policy (lib/agent/runLoopCompletion.ts allows it while
  * the evidence keeps changing).
  */
-import type { ContractStatus } from "./contract";
+import { readContractStatus, type ContractStatus } from "./contract";
 
 /**
  * Where a coding task stands for its coordinator: no worker has run yet, a batch is still to be assigned, the
@@ -127,7 +127,8 @@ function workBlockers(s: CompletionSnapshot): Blocker[] | "verify" | { stop: str
 }
 
 function failedVerification(verification: NonNullable<CompletionSnapshot["verification"]>): Blocker {
-  const uncovered = verification.requirements?.requirements.filter(item => item.state !== "covered") ?? [];
+  // The status in a snapshot was saved with its verification, so it is read as a stored one.
+  const uncovered = readContractStatus(verification.requirements)?.requirements.filter(item => item.state !== "covered") ?? [];
   const failures = verification.failures.slice(0, 4);
   const parts = [
     failures.length ? `Failed checks: ${failures.join(" | ")}${verification.failures.length > 4 ? ` (and ${verification.failures.length - 4} more)` : ""}.` : "",
@@ -135,7 +136,7 @@ function failedVerification(verification: NonNullable<CompletionSnapshot["verifi
   ].filter(Boolean);
   const actions = ["Fix the work where a check is right, then run verify_task."];
   if (failures.length) actions.push("If a check itself is wrong (selector, expectation), replace it with revise_checks and a reason.");
-  if (uncovered.some(item => item.detail.startsWith("needs "))) actions.push("Add a check that can prove each unproven requirement with revise_checks.");
+  if (uncovered.some(item => item.needsCheck)) actions.push("Add a check that can prove each unproven requirement with revise_checks.");
   return { reason: parts.join(" ") || "The verification did not pass.", actions };
 }
 

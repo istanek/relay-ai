@@ -148,7 +148,7 @@ export async function runContractTool(name: string, args: Record<string, unknown
   if (update.changed) context.emit?.({ type: "contract", contract });
 
   const status = contractStatus(contract, null);
-  const needsChecks = status.requirements.filter(item => item.detail.startsWith("needs "));
+  const needsChecks = status.requirements.filter(item => item.needsCheck);
   const overlap = update.overlaps?.length
     ? ` ${update.overlaps.map(item => `${item.added} asserts the same as ${item.existing} after other steps`).join("; ")}: both stay active, so if the older one is outdated, replace it instead.` : "";
   // Unchanged because it already said this, or because every change was refused: two different things to do next.
