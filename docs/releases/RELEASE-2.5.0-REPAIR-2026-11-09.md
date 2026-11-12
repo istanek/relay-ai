@@ -67,3 +67,18 @@ Windows ARM64 native execution is deferred to the user's ARM machine. Linux x64
 and macOS Intel are not built/tested in this update. StavSpis has no configured
 Supabase project, so real backend upload, download and archive behavior remains
 unverified; source/build checks are not presented as that verification.
+
+## Also in this release
+
+- **Downloads.** The replacement packages are published on the project's GitLab release and on the
+  [GitHub release](https://github.com/istanek/relay-ai/releases/tag/v2.5.0) of tag `v2.5.0`: Windows ARM64 and x64
+  installers with checksums and payload manifests, the Linux ARM64 AppImage and tar.gz, and the macOS ARM64 DMG and
+  ZIP. They still report 2.5.0; installing the dated replacement is what delivers the repairs.
+- **Source.** The automatic source archive of the unchanged `v2.5.0` tag predates the repairs. The repaired source
+  is the runtime commit named above, or current `main`.
+- **macOS.** The earlier macOS 2.4.0 release stays available separately and does not contain these repairs. Saving
+  encrypted keys needs the normal macOS Keychain permission.
+- **Linux.** Local models on Linux includes Hugging Face search and download. Advanced also takes the CUDA
+  location, and the package carries the Relay desktop icon.
+- **Windows coding test.** The final Windows coding test ran Spark → Mia → Spark without a Continue click and
+  covered the repair, the HTTP checks and the cleanup of the development server.

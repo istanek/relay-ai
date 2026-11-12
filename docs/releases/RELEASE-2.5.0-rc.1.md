@@ -77,3 +77,18 @@ Verify **2.5.0-rc.1** in Settings > About after launching.
 Windows installers, manifests, checksums and README are available on the
 [GitLab release](https://gitlab-master.nvidia.com/istanek/relay-ai/-/releases/v2.5.0-rc.1)
 and [GitHub prerelease](https://github.com/istanek/relay-ai/releases/tag/v2.5.0-rc.1).
+
+## Also in this release
+
+Bot memory and shared project knowledge, developed after 2.4.0, ship here for the first time:
+
+- A finished run has a collapsed **Memory** footer showing what each participating bot saved, including working
+  procedures. Bots recall relevant earlier notes and source-linked learned procedures for the current request; a
+  reused procedure still needs fresh checks.
+- In a bot's **Instructions → Memory & history**, **Shared project knowledge** holds conventions for every bot that
+  works in the same folder, and a bot's workspace note can be shared there explicitly. Personal bot notes stay
+  separate.
+
+See [persistent bot memory](../reports/PERSISTENT-MEMORY-2026-11-01.md),
+[shared project knowledge](../SHARED-PROJECT-KNOWLEDGE.md) and the
+[runtime evaluation](../reports/MEMORY-EVALUATION-2026-11-02.md).

@@ -111,3 +111,12 @@ Known limits carried into this release:
   planned remedy.
 - The tool catalog and system instructions take about 12.3k tokens; models
   with a 16k context keep roughly 4k tokens for output.
+
+## Also in this release
+
+A llama.cpp build that cannot turn the tool catalog into a grammar rejects it
+before generating a token (`Failed to initialize samplers: failed to parse
+grammar`). If a model still rejects the bound-free projection, run
+`node scripts/llama-grammar-check.mjs http://127.0.0.1:8080/v1` from a source
+checkout to see which tool the loaded model refuses. The script is not part of
+the installed app.
