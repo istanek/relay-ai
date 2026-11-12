@@ -1,4 +1,4 @@
-// One long run of a thinking model on llama.cpp, with and without its reasoning sent back (lib/reasoningEcho.ts).
+// One long run of a thinking model on llama.cpp, with and without its reasoning sent back (lib/prompt/reasoningEcho.ts).
 //
 // scripts/prefix-replay.mjs --thinking replays short conversations through the chat route; this plays one run of many
 // rounds straight through prepareMessages, so compaction steps come as they would in a long agent run. Each round is one
@@ -38,7 +38,7 @@ Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", SPARK
 const { useProvider } = await import("../tests/helpers.mjs");
 const { addMessage, closeDb, createConversation, finishRun, getAgentState, saveRunContextBlock } = await import("../lib/storage/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
-const { prepareMessages } = await import("../lib/context.ts");
+const { prepareMessages } = await import("../lib/prompt/assembly.ts");
 const { resolveEndpoint } = await import("../lib/models/provider.ts");
 const { getBot } = await import("../lib/bots.ts");
 const { systemMessagesFirst } = await import("../lib/models/messageOrder.ts");

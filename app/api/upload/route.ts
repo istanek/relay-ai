@@ -1,5 +1,5 @@
-import { extract } from "@/lib/extract";
-import { saveFailure, stashUpload, uploadName } from "@/lib/attachmentFiles";
+import { extract } from "@/lib/prompt/extract";
+import { saveFailure, stashUpload, uploadName } from "@/lib/prompt/attachmentFiles";
 import { harnessSettings } from "@/lib/storage/harnessSettings";
 import { log } from "@/lib/platform/log";
 import type { Attachment } from "@/lib/types";
@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
  * the result is what gets stored and re-sent. A scan read at upload time means
  * reopening the conversation later does not re-run a vision model. The original
  * bytes wait in the profile until the message is sent, which saves them into the
- * workspace (lib/attachmentFiles.ts) or drops them: the setting at that moment
+ * workspace (lib/prompt/attachmentFiles.ts) or drops them: the setting at that moment
  * decides, so switching it on before sending still saves the file.
  */
 export async function POST(request: Request) {

@@ -1,5 +1,5 @@
-import { db } from "./storage/db";
-import type { RunStats } from "./types";
+import { db } from "../storage/db";
+import type { RunStats } from "../types";
 
 /**
  * How long this model takes to read a prompt, from the runs it has already done.

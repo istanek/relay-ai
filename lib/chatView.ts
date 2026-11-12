@@ -25,7 +25,7 @@ import { keepIfEqual } from "./platform/deepEqual";
 /**
  * "Reading the prompt · 126k tokens · about 12 min" - the sentence the activity line shows instead of "Thinking".
  *
- * Here rather than beside the query that produces the figures (lib/promptCost.ts): that module reads the database,
+ * Here rather than beside the query that produces the figures (lib/prompt/promptCost.ts): that module reads the database,
  * and app/ActivityBar.tsx is a client component. Importing it there pulled node:fs into the browser bundle and the
  * production build failed - which the tests could not catch, because in Node node:fs is simply available.
  */

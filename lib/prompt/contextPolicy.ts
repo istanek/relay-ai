@@ -6,14 +6,14 @@
  * shares with the previous one, so the history is rendered from stored state (observations.packed_at, the omitted rows
  * and the memory in agent_state) and is rewritten only by a compaction step. When a request's estimate passes
  * COMPACTION.trigger of its input budget, one step packs the oldest observations, then omits the oldest history, down
- * to COMPACTION.target; the requests after it only append until the trigger is passed again (lib/context.ts).
+ * to COMPACTION.target; the requests after it only append until the trigger is passed again (lib/prompt/assembly.ts).
  */
 import { BYTES_PER_TOKEN, contextBudget, countMessages, countTools, textTokens, TokenCalibration, type CalibrationState, type ContextBudget,
-  type RawCount, type ResponseRole } from "./harness/context";
-import { contextLimit, type Message, type TurnConfig } from "./models/provider";
-import { executionRole } from "./workerPolicy";
+  type RawCount, type ResponseRole } from "../harness/context";
+import { contextLimit, type Message, type TurnConfig } from "../models/provider";
+import { executionRole } from "../workerPolicy";
 
-export { COMPACTION, compactionTarget, shouldCompact } from "./harness/context";
+export { COMPACTION, compactionTarget, shouldCompact } from "../harness/context";
 
 // One store for every route bundle of the server, like the model facts (lib/models/modelContext.ts). Kept for the life of the
 // process: a restart relearns from the first report, which is one request away.

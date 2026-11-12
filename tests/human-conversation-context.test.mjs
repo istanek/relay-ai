@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, insertRun } from '../lib/storage/db.ts';
 import { bindRunToTask, reserveTaskRound, taskContext } from '../lib/taskCoordinator.ts';
 import { codingAssignment } from '../lib/codingAssignment.ts';
-import { humanConversationContext, humanConversationRenderer, renderHumanConversation } from '../lib/humanConversationContext.ts';
-import { recall } from '../lib/observations.ts';
+import { humanConversationContext, humanConversationRenderer, renderHumanConversation } from '../lib/prompt/humanConversationContext.ts';
+import { recall } from '../lib/prompt/observations.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 
 const initial = { ...process.env }, cleanups = [];

@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { dirname, extname } from "node:path";
 import { db, listRuns } from "./storage/db";
-import { splitHandle } from "./observations";
+import { splitHandle } from "./prompt/observations";
 import { displayPath, resolveInside } from "./workspace";
 
 export type HtmlVersionBinding = { originalPath: string; path: string; changeId: string; runId: string };

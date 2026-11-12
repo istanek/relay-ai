@@ -1,5 +1,5 @@
 import { addAttachment, addMessage, db, getObservation } from "./storage/db";
-import { archiveIfLarge, splitHandle, withHandle } from "./observations";
+import { archiveIfLarge, splitHandle, withHandle } from "./prompt/observations";
 import { STAGE_ICONS, STAGE_LABELS, availableTools, executeTool } from "./tools";
 import { classifyFailure } from "./failures";
 import { botIdentity, type BotHandoff } from "./botTypes";

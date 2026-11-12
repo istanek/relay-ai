@@ -9,7 +9,7 @@ import { cancelChatCommand, chatCommand, ChatCommandRejected, createPendingChatC
 import { consumeSentDraft, restoreUnsentDraft } from "@/lib/composerDraft";
 import { useComposerDrafts } from "../useComposerDrafts";
 import { createRunStopIntents, requestRunStop } from "@/lib/runStop";
-import { detectLanguage } from "@/lib/responseLanguage";
+import { detectLanguage } from "@/lib/prompt/responseLanguage";
 import { presentResponses, type PresentedResponse } from "@/lib/responsePresentation";
 import { CONTINUE_PROMPT, continuePrompt, runNotice } from "@/lib/reviewPresentation";
 import { isContinuePrompt } from "@/lib/continuePrompt";

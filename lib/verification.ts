@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { getAgentState, listMessages, saveVerification } from "./storage/db";
-import { splitHandle } from "./observations";
+import { splitHandle } from "./prompt/observations";
 import { readWorkspaceFile, resolveInside, runWorkspaceCommand } from "./workspace";
 import { excerpt } from "./platform/limits";
 import type { CheckResult, Emit, Verification } from "./types";

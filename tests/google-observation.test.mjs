@@ -1,7 +1,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { projectGoogleObservation } from '../lib/googleObservation.ts';
-import { archiveIfLarge, project, recall } from '../lib/observations.ts';
+import { archiveIfLarge, project, recall } from '../lib/prompt/observations.ts';
 import { createConversation, closeDb, markObservationsPacked } from '../lib/storage/db.ts';
 
 afterEach(() => closeDb());

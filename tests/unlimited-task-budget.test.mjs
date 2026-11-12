@@ -7,7 +7,7 @@ import { beginRun, stopRun } from "../lib/runs.ts";
 import { migrateTaskSchema } from "../lib/storage/taskSchema.ts";
 import { reserveTaskRound, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "../lib/taskCoordinator.ts";
 import { attemptToolRounds } from "../lib/runBudget.ts";
-import { runtimeNote } from "../lib/runContext.ts";
+import { runtimeNote } from "../lib/prompt/runContext.ts";
 import { reserveRoutingModelRequest, withRoutingModelBatch } from "../lib/routingModelUsage.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 

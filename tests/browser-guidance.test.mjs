@@ -12,7 +12,7 @@ import { BOT_PRESETS } from "../lib/botTypes.ts";
 import file from "../lib/defaultBots.ts";
 import { availableTools } from "../lib/tools.ts";
 import { addSkill, listSkills, skillInstructions, updateSkill } from "../lib/skills.ts";
-import { systemPrompt } from "../lib/prompts.ts";
+import { systemPrompt } from "../lib/prompt/prompts.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { dispatchToolCall } from "../lib/runLoopDispatch.ts";

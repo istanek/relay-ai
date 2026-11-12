@@ -395,9 +395,9 @@ použít picker i skutečný chat. Tento audit nepřináší nový živý Qwen v
 
 **Kontext a obrázky:** request budget není tokenový kontext a odhad tokenů
 není přesná vlastnost všech providerů. Navíc upload v
-[extract.ts](../../lib/extract.ts), ř. 166, předává původní image bytes, zatímco
+[extract.ts](../../lib/prompt/extract.ts), ř. 166, předává původní image bytes, zatímco
 tool image evidence v [imageEvidence.ts](../../lib/imageEvidence.ts) má limit
-pixelů a převod na menší reprezentaci. [context.ts](../../lib/context.ts),
+pixelů a převod na menší reprezentaci. [context.ts](../../lib/prompt/assembly.ts),
 ř. 36, používá omezený odhad obrazu. To je rozdílný kontrakt, nikoli nově
 prokázané odmítnutí konkrétního provideru. Zachovat originál pro uživatele,
 normalizovat oddělenou modelovou reprezentaci a ověřit ji na podporovaných

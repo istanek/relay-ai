@@ -151,11 +151,11 @@ libovolnou změnu plánu za nový důkaz. Instrukce pro recovery se započítáv
 kontextového budgetu. Continue má vlastní pokus a omezené přezkoušení, ne
 nekonečnou smyčku skrytých restartů.
 
-[context.ts](../../lib/context.ts) projektuje velké historické výsledky i zápisové
+[context.ts](../../lib/prompt/assembly.ts) projektuje velké historické výsledky i zápisové
 argumenty, přičemž zachovává nové vykonávané argumenty a páry tool call/result.
 Originály zůstávají v archivu pro `obs_recall`. Historické argumenty používají
 neprůhledný odkaz místo snadno kopírovatelného úryvku kódu.
-[historicalArguments.ts](../../lib/historicalArguments.ts) brání zápisu známého
+[historicalArguments.ts](../../lib/prompt/historicalArguments.ts) brání zápisu známého
 syntetického obalu archivu do souboru; dovoluje jeho odstranění přes `old_text`.
 To není univerzální detektor všech poškození kódu nebo všech podob ellipsy.
 

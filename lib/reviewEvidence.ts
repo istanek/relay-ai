@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { excerpt } from "./platform/limits";
-import { splitHandle } from "./observations";
+import { splitHandle } from "./prompt/observations";
 import { botToolText } from "./botImage";
 import { reviewGaps } from "./reviewCoverage";
 import type { CoverageGap, EvidenceIndexEntry } from "./types";

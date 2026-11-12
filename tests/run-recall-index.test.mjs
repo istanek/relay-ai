@@ -4,7 +4,7 @@ import { addMessage, closeDb, createConversation, db, getAgentState, insertRun, 
 import { bindRunToTask } from '../lib/taskCoordinator.ts';
 import { codingStore } from '../lib/codingOrchestrationState.ts';
 import { executeTool } from '../lib/tools.ts';
-import { requiredRunEvidence, runEvidenceIndex } from '../lib/runEvidenceContext.ts';
+import { requiredRunEvidence, runEvidenceIndex } from '../lib/prompt/runEvidenceContext.ts';
 import { contractInput, tempWorkspace, useProvider } from './helpers.mjs';
 import { contractForModel, readContract } from '../lib/harness/contract.ts';
 

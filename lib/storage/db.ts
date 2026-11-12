@@ -45,14 +45,14 @@ export type MessageRow = {
   run_id: string;
   reasoning: string;
   state: string;
-  /** Runtime facts the app told the model after this row's round (lib/runContext.ts); never shown as chat text. */
+  /** Runtime facts the app told the model after this row's round (lib/prompt/runContext.ts); never shown as chat text. */
   runtime_note?: string;
 };
 
 /**
  * A large tool result (or the large arguments of a past write/edit). Held
  * whole here; the model sees it in full until a compaction step packs it
- * (lib/contextPolicy.ts), then a handle and an excerpt, and can page back
+ * (lib/prompt/contextPolicy.ts), then a handle and an excerpt, and can page back
  * through this row on demand.
  */
 export type ObservationRow = {
@@ -71,7 +71,7 @@ export type ObservationRow = {
 
 /** The last compaction step of a conversation (agent_state.compaction), or the restore that undid one. task: the contract
  * and plan the compacted-memory message states, frozen with it. limit: the window it compacted for; a larger window
- * restores the history. memory and forced: how the step's request was fitted, for its telemetry (lib/context.ts). */
+ * restores the history. memory and forced: how the step's request was fitted, for its telemetry (lib/prompt/assembly.ts). */
 export type CompactionRecord = { atRequest: number; limit: number; budget: number; beforeTokens: number; afterTokens: number; evidence?: { runId: string; after: string; text: string; briefText: string; brief?: boolean };
   /** Omitted human instructions, fitted and frozen at this compaction boundary. */
   humanContext?: { source: string; text: string };
@@ -88,7 +88,7 @@ export type AttachmentRow = {
   text: string;
   /** data: URL, for images. */
   data: string;
-  /** Where the original was saved in the run's workspace (lib/attachmentFiles.ts), e.g. attachments/hero.png; '' when not saved. */
+  /** Where the original was saved in the run's workspace (lib/prompt/attachmentFiles.ts), e.g. attachments/hero.png; '' when not saved. */
   workspace_path: string;
   /** Why saving the original into the workspace failed; the attachment was still sent. */
   save_error: string;
@@ -317,7 +317,7 @@ export function db(): DatabaseSync {
   // and render exactly as before, so an existing conversation's prompt does not change.
   addColumn(handle, "attachments", "workspace_path", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "attachments", "save_error", "TEXT NOT NULL DEFAULT ''");
-  // Reasoning sent back to a local thinking template (lib/reasoningEcho.ts): only turns written after this message row
+  // Reasoning sent back to a local thinking template (lib/prompt/reasoningEcho.ts): only turns written after this message row
   // carry theirs. A compaction step moves it past every earlier run's turn, a restore or a cold local server to the newest
   // row; '' is every turn.
   addColumn(handle, "agent_state", "reasoning_from", "TEXT NOT NULL DEFAULT ''");
@@ -934,7 +934,7 @@ export function getAgentState(conversationId: string): { plan: PlanStep[]; memor
     : { plan: [], memory: "", omittedIds: [], contract: null, verification: null, compaction: null, reasoningFrom: "" };
 }
 
-/** Only turns written after this row send their reasoning back to a local thinking template (lib/reasoningEcho.ts). */
+/** Only turns written after this row send their reasoning back to a local thinking template (lib/prompt/reasoningEcho.ts). */
 export function saveReasoningFrom(conversationId: string, messageId: string) {
   db().prepare(`INSERT INTO agent_state (conversation_id, reasoning_from) VALUES (?, ?)
     ON CONFLICT(conversation_id) DO UPDATE SET reasoning_from = excluded.reasoning_from`).run(conversationId, messageId);
@@ -979,7 +979,7 @@ export function restoreCompaction(conversationId: string, record: CompactionReco
   });
 }
 
-/** JSON per bot (lib/promptHead.ts); empty until a run of the new layout starts. */
+/** JSON per bot (lib/prompt/promptHead.ts); empty until a run of the new layout starts. */
 export function getHeadSnapshot(conversationId: string): string {
   const row = db().prepare("SELECT head_snapshot FROM agent_state WHERE conversation_id = ?").get(conversationId) as { head_snapshot: string } | undefined;
   return row?.head_snapshot ?? "";

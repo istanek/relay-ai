@@ -58,7 +58,7 @@ export function adoptHandoffCapacity(cfg: TurnConfig, budget: OutputBudget, requ
 }
 
 /** Per-request system messages after the prepared history, in this fixed order: worker policy, closing instruction.
- * Both are the same on every request they appear in; facts that change are notes in the history (lib/runContext.ts). */
+ * Both are the same on every request they appear in; facts that change are notes in the history (lib/prompt/runContext.ts). */
 export function appendRuntimeSystemMessages(messages: Message[], flags: { worker: boolean; closing?: string }): void {
   if (flags.worker) messages.push({ role: "system", content: workerInstruction() });
   if (flags.closing !== undefined) messages.push({ role: "system", content: flags.closing });

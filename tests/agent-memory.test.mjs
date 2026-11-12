@@ -6,7 +6,7 @@ import { closeDb, createConversation, getConversation, renameConversation, addMe
 import { agentDocument, saveAgentDocument, agentSnapshot, putAgentMemory, listAgentMemories, forgetAgentMemory, searchSessions, recordAgentJournal, removeJournalFiles } from "../lib/agentMemory.ts";
 import { executeTool } from "../lib/tools.ts";
 import { EVIDENCE_BUDGET } from "../lib/typesafe.ts";
-import { splitHandle } from "../lib/observations.ts";
+import { splitHandle } from "../lib/prompt/observations.ts";
 import { beginRun } from "../lib/runs.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { POST as saveProfile } from "../app/api/agent-memory/route.ts";

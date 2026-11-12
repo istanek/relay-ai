@@ -68,7 +68,7 @@ test("adoptHandoffCapacity resets the sender's measured flags, applies the recip
 
 test("runtime system messages keep their fixed order and the closing reasons are the exact recorded strings", () => {
   const messages = [{ role: "user", content: "Hi" }];
-  // The recovery hint and a review repair are not system messages any more: they reach the model in the history (lib/runContext.ts).
+  // The recovery hint and a review repair are not system messages any more: they reach the model in the history (lib/prompt/runContext.ts).
   appendRuntimeSystemMessages(messages, { worker: true, closing: closingInstruction(SUMMARY_TIME_REASON, 3) });
   assert.deepEqual(messages.slice(1).map(message => message.role), ["system", "system"]);
   assert.equal(messages[1].content, WORKER_INSTRUCTION); assert.match(messages[2].content, /^The run is reserving its remaining time for a closing summary\. Tool execution is now disabled/);

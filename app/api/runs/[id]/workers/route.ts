@@ -3,7 +3,7 @@ import { delegatedRuns, workerResult } from "@/lib/delegation";
 import { codingChildren } from "@/lib/codingOrchestrationState";
 import { workerResponsePresentation } from "@/lib/workerResponsePresentation";
 import { codingDispatchMessage } from "@/lib/codingTranscript";
-import { splitHandle } from "@/lib/observations";
+import { splitHandle } from "@/lib/prompt/observations";
 import { attemptActivities } from "@/lib/attemptActivity";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

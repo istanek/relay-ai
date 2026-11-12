@@ -6,9 +6,9 @@ import { beginRun } from "../lib/runs.ts";
 import { taskContext } from "../lib/taskCoordinator.ts";
 import { handoffContext } from "../lib/handoffContext.ts";
 import { handoffReferenceInstruction, selectHandoffImages } from "../lib/handoffReference.ts";
-import { estimateTokens, prepareMessages, requestWindow } from "../lib/context.ts";
+import { estimateTokens, prepareMessages, requestWindow } from "../lib/prompt/assembly.ts";
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
-import { requiredRunEvidence } from "../lib/runEvidenceContext.ts";
+import { requiredRunEvidence } from "../lib/prompt/runEvidenceContext.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 

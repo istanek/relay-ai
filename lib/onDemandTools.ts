@@ -12,7 +12,7 @@ import { wantsBotBuilding } from "./botBuilding";
  * So this is the general form of what `create_bot` already did. A tool here is rare, deliberate, and nothing anybody
  * wants offered unprompted - an agent that spontaneously installs an MCP server is not a feature - which is what makes
  * the trade acceptable: the cost of missing the match is that the agent says it cannot, and saying the word again
- * fixes it. A tool's rules travel with it (lib/prompts.ts), so a held-back tool also keeps its paragraph out of the head.
+ * fixes it. A tool's rules travel with it (lib/prompt/prompts.ts), so a held-back tool also keeps its paragraph out of the head.
  *
  * The words are generous on purpose. Nobody asks to "install an MCP server"; they ask to "connect ComfyUI" or "add
  * Obsidian as a plugin", so connecting, installing and integrating all count. A server that crashed does not.

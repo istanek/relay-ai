@@ -1,16 +1,16 @@
 import { addMessage, appendRuntimeNote, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "./storage/db";
-import { responseLanguage } from "./responseLanguage";
-import { createPlanningEvidence } from "./runEvidenceContext";
-import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "./context";
+import { responseLanguage } from "./prompt/responseLanguage";
+import { createPlanningEvidence } from "./prompt/runEvidenceContext";
+import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "./prompt/assembly";
 import { availableTools } from "./tools";
 import { toolExecutionPolicy } from "./toolExecutionPolicy";
 import { codingInstruction, codingIntakeInstruction } from "./codingOrchestrationState";
 import { log } from "./platform/log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./models/provider";
 import { modelContext, reportedContextLimit } from "./models/modelContext";
-import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "./promptHead";
+import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "./prompt/promptHead";
 import { recallTaskMemory } from "./memoryRecall";
-import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "./runContext";
+import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "./prompt/runContext";
 import { judgeCheckableOutcome, judgePlan } from "./typesafe";
 import { codingReviewApplicability } from "./reviewApplicability";
 import { workspaceRoot } from "./workspace";
@@ -19,7 +19,7 @@ import { OUTPUT_RECOVERY_HINT, OutputLimitError, effectiveOutputTokens, limitToT
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
 import { isWorker } from "./workerPolicy";
 import type { ScheduledRunInfo } from "./taskTypes";
-import { scheduledRunInstruction } from "./prompts";
+import { scheduledRunInstruction } from "./prompt/prompts";
 import { conversationTitle } from "./chatTitles";
 import { bots, getBot, personaInstruction } from "./bots";
 import { botIdentity, type BotProfile } from "./botTypes";
@@ -46,11 +46,11 @@ import { checkpointCodingWorker, closeVerifiedWorkerBatch, evaluateFinalAnswer, 
 import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
 import { newTurnTelemetry } from "./models/turnTelemetry";
 import { modelReasoningSnapshot, runReasoning } from "./models/modelReasoning";
-import { echoAtRunStart } from "./reasoningEcho";
+import { echoAtRunStart } from "./prompt/reasoningEcho";
 import { suggestSkills } from "./jevAssistance";
 import { jevRunInstruction } from "./jevRunContext";
 import { missingRequestBrief } from "./requestBrief";
-import { runEvidenceContract } from "./runEvidenceContext";
+import { runEvidenceContract } from "./prompt/runEvidenceContext";
 import { hasSelectedSharedScreen } from "./sharedScreen";
 import { chromeReadRequested, shouldSelectCurrentChromeTab } from "./chromeAuto";
 import { pinBrowserTarget } from "./browserTarget";
@@ -102,7 +102,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const initialModel = options.model || settings.defaultModel;
   if (!initialModel) throw new Error("Choose a model before starting the agent.");
   const root = options.workspace ?? workspaceRoot();
-  // Append-only prompts (lib/runContext.ts): the head is the same for every request of the conversation and bot, the
+  // Append-only prompts (lib/prompt/runContext.ts): the head is the same for every request of the conversation and bot, the
   // facts fixed for this run are its context block before its first row, and facts that change are notes appended to
   // the history. Each request then extends the previous one, so llama.cpp and cloud prompt caches reuse its prefix.
   const runStart = new Date();
@@ -132,7 +132,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const memoryRecall = recallTaskMemory({ root, botId: speaker.bot.id, conversationId, runId: options.runId,
     endpoint: initialEndpoint, model: initialModel, signal: options.signal }).catch(() => null);
   const guard: HandoffGuard = { pendingReply: false, repair: false, repairs: 0 };
-  // The identity and memory snapshot is frozen per conversation and bot (lib/promptHead.ts) and read once per bot and
+  // The identity and memory snapshot is frozen per conversation and bot (lib/prompt/promptHead.ts) and read once per bot and
   // run. Memory changed since then goes in the run block; a bot joining by handoff gets a head with its current memory,
   // because the block is already sent and the head changes with the bot anyway.
   const startBot = speaker.bot.id, heads = new Map<string, ConversationHead>();
@@ -210,7 +210,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   Object.assign(cfg, capacity, { contextTokens: capacity.limit, maxTokens: effectiveOutputTokens(settings.maxTokens, capacity.limit, capacity.maxOutputTokens) });
   const budget: OutputBudget = { outputCeiling: cfg.maxTokens, recoveringOutput: false, resumedFromCutoff: false };
   // Compaction reserves the run's ceiling, so a single request's context-limited
-  // response allowance does not move its thresholds (lib/contextPolicy.ts).
+  // response allowance does not move its thresholds (lib/prompt/contextPolicy.ts).
   cfg.outputReserve = budget.outputCeiling;
   // room: what the context leaves for the response after the indispensable input; max_tokens is min(ceiling, room), at
   // least 128 tokens, as before run blocks and notes. Their labels and limit lines take it only above 1 KiB
@@ -224,7 +224,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     return budgetedConfig();
   };
   // The run block is set once, before the first request. `statements` records what the block and later notes told the
-  // model, and where, so a note that compaction takes away is told again (lib/runContext.ts).
+  // model, and where, so a note that compaction takes away is told again (lib/prompt/runContext.ts).
   const anchor = options.runId ? undefined : rowsAtStart.filter(row => row.role === "user").at(-1)?.id;
   let blockParts: Omit<RunBlockParts, "firstRoundNote"> | undefined, firstNote = "";
   let baseline: NoteState = { correction: "", handoffReference: "" }, statements: Statement[] = [];
@@ -346,7 +346,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   budget.recoveringOutput = budget.resumedFromCutoff = previousRun?.status === "budget_exhausted" && /output token limit|tool arguments were cut off/i.test(previousRun.error);
   if (budget.recoveringOutput) reduceOutputReasoning(cfg);
   // The app's own local server started after this conversation's last run on it: the first request is processed whole
-  // anyway, so no earlier run's turn carries its reasoning from now on (lib/reasoningEcho.ts).
+  // anyway, so no earlier run's turn carries its reasoning from now on (lib/prompt/reasoningEcho.ts).
   const coldStart = echoAtRunStart(conversationId, cfg);
   logCapacity(ledger.speed, options.runId, cfg, { discoveryMs, outputSetting: settings.maxTokens, outputCeiling: budget.outputCeiling, outputReserve: outputReserveFor(cfg, speaker.bot, conversationId), modelMaxOutput: capacity.maxOutputTokens, coldStart });
   const verdict: LoopVerdict = { finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false };

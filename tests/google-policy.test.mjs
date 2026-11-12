@@ -6,7 +6,7 @@ import { addMessage, closeDb, createConversation, db, finishRun, getSetting, set
 import { getBot } from "../lib/bots.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
 import { runChat } from "../lib/llm.ts";
-import { prepareMessages } from "../lib/context.ts";
+import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { putAgentMemory, recordAgentJournal } from "../lib/agentMemory.ts";
 import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from "../lib/obsidian.ts";

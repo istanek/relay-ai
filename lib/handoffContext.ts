@@ -1,6 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 import { getAgentState, getRun, listAttachments, listMessages } from "./storage/db";
-import { splitHandle } from "./observations";
+import { splitHandle } from "./prompt/observations";
 import { selectHandoffImages } from "./handoffReference";
 
 const bounded = (text: string, max: number) => text.length > max ? `${text.slice(0, max)}… [excerpt; read the source message]` : text;

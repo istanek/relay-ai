@@ -26,7 +26,7 @@ const limitRaiseStep = (ceiling: number) => Math.max(1024, Math.floor(ceiling / 
 
 /**
  * The response limit a round must state, when the prompt head states the run's ceiling and notes state smaller limits
- * (lib/runContext.ts). told: the limit the model reads last (undefined: the head's ceiling; Infinity: unknown, so it is
+ * (lib/prompt/runContext.ts). told: the limit the model reads last (undefined: the head's ceiling; Infinity: unknown, so it is
  * stated). room: what the context leaves for this request's response once the note is in the prompt, at least 128;
  * max_tokens is min(ceiling, room). Returns null when the told limit still fits and more room is not worth a note,
  * undefined for "the full budget again", otherwise room rounded down to 1 KiB. The model is never told more than

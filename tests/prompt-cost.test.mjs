@@ -2,9 +2,9 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { closeDb, createConversation, db, finishRun, insertRun } from "../lib/storage/db.ts";
-import { WORTH_SAYING_TOKENS, promptCost, typicalPrefillTps } from "../lib/promptCost.ts";
+import { WORTH_SAYING_TOKENS, promptCost, typicalPrefillTps } from "../lib/prompt/promptCost.ts";
 import { promptCostLine } from "../lib/chatView.ts";
-import { attachmentCostNote } from "../lib/extract.ts";
+import { attachmentCostNote } from "../lib/prompt/extract.ts";
 import { forgetBuild, rememberBuild, seenBuild } from "../lib/models/reasoning.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
@@ -75,7 +75,7 @@ test("a short wait is said in seconds, and a damaged stats cell is not a measure
 });
 
 test("a costly attachment says so on its own chip, before the message is sent", () => {
-  // The cost is not a one-off: lib/context.ts re-inlines an attachment in full into every request of the
+  // The cost is not a one-off: lib/prompt/assembly.ts re-inlines an attachment in full into every request of the
   // conversation, and the packing that excerpts a large tool result does not apply to attachments at all.
   assert.equal(attachmentCostNote("a short note"), "", "an ordinary attachment says nothing");
   assert.equal(attachmentCostNote("x".repeat(59_000)), "", "just under the bar is still ordinary");

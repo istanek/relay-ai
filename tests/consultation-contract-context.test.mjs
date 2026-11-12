@@ -10,7 +10,7 @@ import { delegateTasks } from '../lib/delegation.ts';
 import { getBot, saveBot } from '../lib/bots.ts';
 import { executeTool } from '../lib/tools.ts';
 import { taskContext } from '../lib/taskCoordinator.ts';
-import { runEvidenceContract } from '../lib/runEvidenceContext.ts';
+import { runEvidenceContract } from '../lib/prompt/runEvidenceContext.ts';
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {

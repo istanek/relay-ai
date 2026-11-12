@@ -5,7 +5,7 @@ import { assertOperationMayCommit } from "./operationEffects";
 
 /**
  * A picture an MCP server produced, kept the way a generated one is kept: a file in the workspace, so the chat shows it
- * and the model is given a path instead of base64 (lib/context.ts charges a flat 4,096 tokens for an inline image).
+ * and the model is given a path instead of base64 (lib/prompt/assembly.ts charges a flat 4,096 tokens for an inline image).
  *
  * Servers hand one over two ways. Some return an image content block. ComfyUI's returns a line with the address it can
  * be fetched from - `hh_mcp_comfyui/server.py` ends in `return image_url` - and without this the result was a URL the

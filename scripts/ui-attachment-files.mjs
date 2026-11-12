@@ -7,7 +7,7 @@ import sharp from "sharp";
 import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 
 /**
- * Chat attachments as workspace files (lib/attachmentFiles.ts) in the real app. A picture chosen in the file picker
+ * Chat attachments as workspace files (lib/prompt/attachmentFiles.ts) in the real app. A picture chosen in the file picker
  * and a pasted screenshot are saved byte for byte in attachments/ when the message is sent; an attachment removed
  * before sending is never written; the model is told the saved paths and its view_image call on one of them works;
  * the sent chips show the path (full location in the tooltip), also after reopening the chat. The same screenshot
@@ -29,7 +29,7 @@ const errors = [], wire = [], output = join(root, "tests/.tmp/ui-attachment-file
 /**
  * The text the user typed in a request: the first text part of the newest user message that is neither an app
  * envelope nor a tool's own result. `view_image` hands its picture back as a user message that says so itself -
- * "This is the tool's visual result, not a new user request" (lib/context.ts) - and that is not something the
+ * "This is the tool's visual result, not a new user request" (lib/prompt/assembly.ts) - and that is not something the
  * user typed.
  */
 const firstText = message => typeof message.content === "string" ? message.content : message.content?.find(part => part.type === "text")?.text ?? "";
@@ -44,7 +44,7 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   wire.push(body);
   // The page request: look at the saved screenshot with view_image, then answer. It is that turn being answered
   // that decides, not any tool result left in the history - since 1.5.0 a picture is packed rather than the turn
-  // carrying it dropped, so the first turn is still there when the next question arrives (lib/context.ts).
+  // carrying it dropped, so the first turn is still there when the next question arrives (lib/prompt/assembly.ts).
   const pageTurn = typed(body).startsWith(PAGE_PROMPT);
   if (pageTurn && body.messages.some(message => message.role === "tool")) return reply(response, { content: "The page follows the screenshot." });
   if (pageTurn) return reply(response, { calls: [{ name: "view_image", args: { path: "attachments/hero.png" } }] });
@@ -236,7 +236,7 @@ try {
   await settled();
   const where = wire.findLast(body => typed(body) === "Where is the screenshot now?");
   const againUser = where?.messages.find(message => message.role === "user" && Array.isArray(message.content) && message.content[0].text.startsWith("The same screenshot again."));
-  // Named, not necessarily last: a packed picture says where it is and then why its pixels are gone (lib/context.ts).
+  // Named, not necessarily last: a packed picture says where it is and then why its pixels are gone (lib/prompt/assembly.ts).
   assert.ok(againUser?.content.some(part => part.type === "text" && part.text.includes(`saved as ${join(workspace, "attachments", pasted)})`)), JSON.stringify(againUser?.content.map(part => part.text ?? part.type)));
   assert.equal((await sentChip("hero.png").locator(".sp-chip-path").innerText()).trim(), "attachments/hero.png");
   assert.equal((await sentChip(again).locator(".sp-chip-path").innerText()).trim(), `attachments/${pasted}`);

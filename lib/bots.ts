@@ -106,7 +106,7 @@ export function saveBot(input: Record<string, unknown>) {
 /**
  * The bot's part of the prompt head: who it is, its personality, and, for an owner, its teammates (one line each) and
  * how to consult or hand over to them. The response language is not mentioned here: the app states it once per
- * request (lib/prompts.ts responseLanguageReminder).
+ * request (lib/prompt/prompts.ts responseLanguageReminder).
  */
 export function personaInstruction(bot: BotProfile, roster: BotProfile[], worker: boolean) {
   const lines = [`Active bot: ${bot.name} (bot_id ${bot.id}).`, `Personality and specialty: ${bot.instructions}`,

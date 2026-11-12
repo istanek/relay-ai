@@ -98,7 +98,7 @@ export function rewindLatestTurn(conversationId: string, messageId: string): { c
     return Number(count);
   });
   // The plan, contract and checks were this exchange's (a continued task is refused above). Reasoning echo starts after
-  // a row that may be gone; the newest kept row keeps every earlier turn rendered exactly as it was (lib/reasoningEcho.ts).
+  // a row that may be gone; the newest kept row keeps every earlier turn rendered exactly as it was (lib/prompt/reasoningEcho.ts).
   saveContract(conversationId, null); savePlan(conversationId, []); saveVerification(conversationId, null);
   const state = getAgentState(conversationId);
   if (state.reasoningFrom && removed.has(state.reasoningFrom)) saveReasoningFrom(conversationId, kept.at(-1)?.id ?? "");

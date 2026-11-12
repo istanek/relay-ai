@@ -1,18 +1,18 @@
-import type { MessageRow } from "./storage/db";
-import { contractForModel } from "./harness/contract";
-import type { PlanStep, TaskContract } from "./types";
-import { argumentCharGuide } from "./outputBudget";
+import type { MessageRow } from "../storage/db";
+import { contractForModel } from "../harness/contract";
+import type { PlanStep, TaskContract } from "../types";
+import { argumentCharGuide } from "../outputBudget";
 
 /**
  * Append-only prompts (speed plan step 4). llama.cpp and cloud prompt caches
  * reuse only the prefix a request shares with the previous one, so nothing that
  * was sent is rewritten later:
  * - the head (first system message) is the same for every request of a
- *   conversation and bot (lib/promptHead.ts);
+ *   conversation and bot (lib/prompt/promptHead.ts);
  * - what is fixed for one run (clock, task state, carried contract and plan,
  *   Continue and scheduling facts) is a run context block, stored once
  *   (runs.context_block) and rendered as a user-role envelope just before the
- *   run's first row (lib/context.ts);
+ *   run's first row (lib/prompt/assembly.ts);
  * - what changes during a run is a note on the run's last rendered row
  *   (messages.runtime_note), written only when a value changes, or when
  *   compaction took away the note that told it, and rendered after that row's
@@ -22,7 +22,7 @@ import { argumentCharGuide } from "./outputBudget";
  */
 export const RUN_CONTEXT_LABEL = "[Run context from the app, not a user request]";
 export const NOTE_LABEL = "[Note from the app, not a user request]";
-/** The first history message after a compaction step (lib/contextPolicy.ts), the same bytes until the next step. */
+/** The first history message after a compaction step (lib/prompt/contextPolicy.ts), the same bytes until the next step. */
 export const COMPACTED_LABEL = "[Earlier conversation, compacted by the app; fallible evidence]";
 
 /** The current run. Its block is also stored in runs.context_block; a run without a runs row (tests) renders it from here.
@@ -62,7 +62,7 @@ export function runContextBlock(parts: RunBlockParts): string {
   ].map(part => typeof part === "string" ? part.trim() : "").filter(Boolean).join("\n\n");
 }
 
-/** The block without its memory part (lib/promptHead.ts removes it when a note it told was forgotten or the snapshot was
+/** The block without its memory part (lib/prompt/promptHead.ts removes it when a note it told was forgotten or the snapshot was
  * rebuilt). The part is the label and one line of JSON, so the other parts keep their exact bytes. */
 export function withoutMemoryChanges(block: string): string {
   return block.split("\n\n").filter(part => !part.startsWith(`${MEMORY_CHANGES_LABEL}\n`)).join("\n\n");

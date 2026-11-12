@@ -1,4 +1,4 @@
-import { db, getRun } from "./storage/db";
+import { db, getRun } from "../storage/db";
 import { isAbsolute, join } from "node:path";
 
 export type HumanConversationContext = {

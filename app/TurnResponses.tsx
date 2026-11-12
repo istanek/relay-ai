@@ -3,7 +3,7 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { markdownCache, renderMarkdown } from "@/lib/markdownRender";
 import { presentResponses, presentLiveSteps, type ResponsePart, type PresentedResponse } from "@/lib/responsePresentation";
-import { detectLanguage } from "@/lib/responseLanguage";
+import { detectLanguage } from "@/lib/prompt/responseLanguage";
 import BotAvatar from "./BotAvatar";
 import CodeBlock from "./CodeBlock";
 import { CopyCodeButton } from "./CodeReview";

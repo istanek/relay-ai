@@ -1,5 +1,5 @@
 import { getAgentState, getJudgment, getRun, jevSkip, listMessages } from "./db";
-import { splitHandle } from "../observations";
+import { splitHandle } from "../prompt/observations";
 import { classifyFailure } from "../failures";
 import type { RunReceipt } from "../types";
 import { taskContext } from "../taskCoordinator";

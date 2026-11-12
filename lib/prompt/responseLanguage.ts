@@ -11,7 +11,7 @@
  * Anything else returns null and the prompt falls back to asking the model, which is today's
  * behaviour: never worse, and a new language is a row in MARKERS plus its own test.
  */
-import { isContinuePrompt } from "./continuePrompt";
+import { isContinuePrompt } from "../continuePrompt";
 
 export type ResponseLanguage = { code: "cs" | "en"; name: string };
 

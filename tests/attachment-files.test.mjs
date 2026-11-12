@@ -7,10 +7,10 @@ import { dirname, join } from "node:path";
 import sharp from "sharp";
 import { addAttachment, addMessage, closeDb, createConversation, db, listAttachments, listMessages } from "../lib/storage/db.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { candidateName, clipboardName, discardPendingUploads, ORIGINAL_NOT_KEPT, pendingUploadsDir, readPendingUpload, safeAttachmentName, saveAttachmentFile, saveFailure, saveUploads, stashUpload, sweepPendingUploads, uploadName } from "../lib/attachmentFiles.ts";
+import { candidateName, clipboardName, discardPendingUploads, ORIGINAL_NOT_KEPT, pendingUploadsDir, readPendingUpload, safeAttachmentName, saveAttachmentFile, saveFailure, saveUploads, stashUpload, sweepPendingUploads, uploadName } from "../lib/prompt/attachmentFiles.ts";
 import { setWorkspaceRoot } from "../lib/workspace.ts";
 import { stopScheduler } from "../lib/scheduledTasks.ts";
-import { prepareMessages } from "../lib/context.ts";
+import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/chatView.ts";
 import { POST as upload } from "../app/api/upload/route.ts";
@@ -398,7 +398,7 @@ test("unsent originals go after a day when the app starts, without waiting for a
 });
 
 test("the file-name filter is written with escapes, so its source shows every character it removes", () => {
-  const source = readFileSync(new URL("../lib/attachmentFiles.ts", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../lib/prompt/attachmentFiles.ts", import.meta.url), "utf8");
   // Only visible characters outside ASCII: the ellipsis in a comment. The direction and zero-width marks are escapes.
   assert.deepEqual([...new Set(source.match(/[^\x00-\x7f]/g))], ["…"]);
   for (const range of ["200b-", "200f", "202a-", "202e", "2066-", "2069", "feff", "00b9", "00b2", "00b3"]) assert.ok(source.includes(String.fromCharCode(92) + "u" + range), range);

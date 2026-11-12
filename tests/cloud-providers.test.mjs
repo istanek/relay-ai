@@ -8,7 +8,7 @@ import { listModels } from "../lib/models/modelDiscovery.ts";
 import { modelContext } from "../lib/models/modelContext.ts";
 import { connectionSettings, connectionConfigValues } from "../lib/models/connections.ts";
 import { saveConfigValues } from "../lib/security/credentials.ts";
-import { systemPrompt } from "../lib/prompts.ts";
+import { systemPrompt } from "../lib/prompt/prompts.ts";
 import { createConversation, addMessage, closeDb, listMessages } from "../lib/storage/db.ts";
 import { runChat } from "../lib/llm.ts";
 import { failureNotice } from "../lib/reviewPresentation.ts";

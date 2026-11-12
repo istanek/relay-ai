@@ -23,7 +23,7 @@ export type Attachment = {
   data: string;
   /** Short line for the UI: "4 pages", "scanned, read as 2 images". */
   note: string;
-  /** The original the server keeps until the message is sent (lib/attachmentFiles.ts); the pages of a scan share one. */
+  /** The original the server keeps until the message is sent (lib/prompt/attachmentFiles.ts); the pages of a scan share one. */
   upload?: string;
   /** Where the original was saved in the workspace, e.g. attachments/hero.png. */
   path?: string;
@@ -145,7 +145,7 @@ export type RunSpeed = {
 export type RunStatus = "running" | "completed" | "stopped" | "failed" | "interrupted" | "budget_exhausted" | "needs_review";
 export type PlanStep = { step: string; status: "pending" | "in_progress" | "completed" };
 export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask";
-  /** Copy chat attachments into the workspace's attachments/ folder when a message is sent (lib/attachmentFiles.ts). */
+  /** Copy chat attachments into the workspace's attachments/ folder when a message is sent (lib/prompt/attachmentFiles.ts). */
   saveAttachments: boolean;
   /**
    * Jev's three jobs, each switched on its own under typeSafeEnabled (lib/storage/harnessSettings.ts jevEnabled): routing and
@@ -375,7 +375,7 @@ export type StreamEvent =
   | { type: "run"; run: AgentRun }
   | { type: "plan"; steps: PlanStep[] }
   | { type: "contract"; contract: TaskContract }
-  /** promptCost: size and expected wait of a prompt large enough to be worth saying out loud (lib/promptCost.ts).
+  /** promptCost: size and expected wait of a prompt large enough to be worth saying out loud (lib/prompt/promptCost.ts).
    *  Absent for an ordinary request, and its `seconds` is null where the provider reports no prompt/eval split. */
   | { type: "context"; estimatedTokens: number; limit: number; omittedMessages: number; promptCost?: { tokens: number; seconds: number | null } }
   | { type: "error"; message: string }

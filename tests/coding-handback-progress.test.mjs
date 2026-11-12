@@ -12,7 +12,7 @@ import { recordTaskContract } from '../lib/taskCoordinator.ts';
 import { defineContract } from '../lib/harness/contract.ts';
 import { releaseWorkspaceWriter } from '../lib/toolOperations.ts';
 import { listFileChanges } from '../lib/fileChanges.ts';
-import { splitHandle } from '../lib/observations.ts';
+import { splitHandle } from '../lib/prompt/observations.ts';
 import { RunProgress, PROGRESS_CORRECTION } from '../lib/runProgress.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 

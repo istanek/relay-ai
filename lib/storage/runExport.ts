@@ -1,5 +1,5 @@
 import { db, getRun } from "./db";
-import { splitHandle } from "../observations";
+import { splitHandle } from "../prompt/observations";
 import { snapshotSecretMasker } from "../security/secretValues";
 import { receiptReviewSummary } from "../reviewPresentation";
 import { jevUsageForRun } from "../jevUsage";

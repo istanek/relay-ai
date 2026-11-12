@@ -1,6 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 import { getRun, listMessages } from "./storage/db";
-import { splitHandle } from "./observations";
+import { splitHandle } from "./prompt/observations";
 import { taskContext } from "./taskCoordinator";
 
 const normalized = (value: string) => {

@@ -3,7 +3,7 @@
  * may use, and when the history should be compacted.
  *
  * Pure module. It has no imports and knows nothing about the database, settings, Electron or the run loop, so another
- * harness can copy it as is. The app adapter is lib/context.ts.
+ * harness can copy it as is. The app adapter is lib/prompt/assembly.ts.
  *
  * Three parts:
  *

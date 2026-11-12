@@ -6,7 +6,7 @@
  * switching the dialog to "All files" first. Reported as exactly that. Both now come from here, and
  * tests/attachment-types.test.mjs fails if one grows without the other.
  *
- * No Node imports: app/page.tsx is a client component, and lib/extract.ts reads PDFs.
+ * No Node imports: app/page.tsx is a client component, and lib/prompt/extract.ts reads PDFs.
  */
 export const TEXT_EXTENSIONS = [
   "txt", "md", "markdown", "csv", "tsv", "json", "yaml", "yml", "xml", "html",

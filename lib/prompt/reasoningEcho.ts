@@ -1,10 +1,10 @@
-import { listMessages, newestMessageId, saveReasoningFrom, type MessageRow } from "./storage/db";
-import { readConfig, type TurnConfig } from "./models/provider";
-import type { AgentRun } from "./types";
-import { isLocalHost, type PastReasoning } from "./models/modelContext";
-import { reasoningFor } from "./models/reasoning";
-import { llamaBaseUrl } from "./models/localModelConnection";
-import { ownServerGeneration } from "./models/localModels";
+import { listMessages, newestMessageId, saveReasoningFrom, type MessageRow } from "../storage/db";
+import { readConfig, type TurnConfig } from "../models/provider";
+import type { AgentRun } from "../types";
+import { isLocalHost, type PastReasoning } from "../models/modelContext";
+import { reasoningFor } from "../models/reasoning";
+import { llamaBaseUrl } from "../models/localModelConnection";
+import { ownServerGeneration } from "../models/localModels";
 
 /**
  * Reasoning sent back (reasoning_content) to thinking models on a local llama.cpp server (speed step 12): off by default.
@@ -125,7 +125,7 @@ export function reasoningEcho(cfg: TurnConfig, { historyBudget }: { historyBudge
 }
 
 const botOf = (snapshot: string): string | undefined => { try { return JSON.parse(snapshot || "null")?.id; } catch { return undefined; } };
-/** Rendered as a turn: lib/context.ts skips an assistant row with neither text nor tool calls. */
+/** Rendered as a turn: lib/prompt/assembly.ts skips an assistant row with neither text nor tool calls. */
 const rendered = (row: MessageRow) => Boolean(row.content) || Boolean(row.tool_calls && row.tool_calls !== "[]");
 /** The current run's first row: its rows, or from the anchor on for a run without a runs row; -1 before it has one. */
 const firstOfRun = (rows: readonly MessageRow[], echo: ReasoningEcho) => rows.findIndex(row => echo.runId ? row.run_id === echo.runId : row.id === echo.anchor);

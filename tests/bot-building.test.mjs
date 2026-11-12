@@ -6,7 +6,7 @@ import { executeTool } from "../lib/tools.ts";
 import { addMessage, closeDb, createConversation } from "../lib/storage/db.ts";
 import { bots } from "../lib/bots.ts";
 import bundled from "../lib/defaultBots.ts";
-import { withOutputFolders } from "../lib/outputConventions.ts";
+import { withOutputFolders } from "../lib/prompt/outputConventions.ts";
 
 afterEach(() => closeDb());
 const names = (conversationId) => availableTools(undefined, conversationId).map(tool => tool.function.name);

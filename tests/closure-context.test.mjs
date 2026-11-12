@@ -7,8 +7,8 @@ import { bindRunToTask, recordTaskContract, recordedTaskPlan, taskContext } from
 import { codingStore } from '../lib/codingOrchestrationState.ts';
 import { executeTool } from '../lib/tools.ts';
 import { finalReviewEvidence } from '../lib/finalReviewEvidence.ts';
-import { requiredRunEvidence } from '../lib/runEvidenceContext.ts';
-import { prepareMessages, requiredInputReserve } from '../lib/context.ts';
+import { requiredRunEvidence } from '../lib/prompt/runEvidenceContext.ts';
+import { prepareMessages, requiredInputReserve } from '../lib/prompt/assembly.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
 import { runChat } from '../lib/llm.ts';
 import { asWorker } from '../lib/workerPolicy.ts';

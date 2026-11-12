@@ -357,7 +357,7 @@ async function act(bridge: BrowserBridge, request: BrowserRequest, signal?: Abor
 
 const REPLY_LIMIT = 6 * 1024;
 type Caps = { elements: number; text: number; errors: number; errorChars: number; changed: number; newElements: number; requests: number };
-/** Tried in order until the JSON fits 6 KB, well under the 10 KB at which a result would be archived (lib/observations.ts). */
+/** Tried in order until the JSON fits 6 KB, well under the 10 KB at which a result would be archived (lib/prompt/observations.ts). */
 const PRESETS: Caps[] = [
   { elements: 40, text: 2000, errors: 5, errorChars: 300, changed: 1200, newElements: 10, requests: 5 },
   { elements: 40, text: 1000, errors: 5, errorChars: 300, changed: 900, newElements: 10, requests: 5 },

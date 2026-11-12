@@ -2,8 +2,8 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { addAttachment, addMessage, appendRuntimeNote, closeDb, createConversation, getAgentState, listAttachments, listMessages, restoreRuntimeNote } from "../lib/storage/db.ts";
-import { limitNote, runContextBlock } from "../lib/runContext.ts";
-import { COMPACTED_ENVELOPE_TOKENS, estimateTokens, prepareMessages, requestWindow, requiredInputReserve } from "../lib/context.ts";
+import { limitNote, runContextBlock } from "../lib/prompt/runContext.ts";
+import { COMPACTED_ENVELOPE_TOKENS, estimateTokens, prepareMessages, requestWindow, requiredInputReserve } from "../lib/prompt/assembly.ts";
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
@@ -116,7 +116,7 @@ for (const pressure of [1, 0.65]) {
   });
 }
 
-// Run blocks and notes (lib/runContext.ts) carry facts the head used to carry, plus a label and, at small windows, a
+// Run blocks and notes (lib/prompt/runContext.ts) carry facts the head used to carry, plus a label and, at small windows, a
 // response-limit line. That framing is paid from the memory reserve, then from a response above 1 KiB, and only then
 // from the margin, so a small response keeps the room the same input gave it without the framing.
 test("run block and note framing takes no response room below 1 KiB, comes from memory, and above 1 KiB leaves the margin whole", async () => {

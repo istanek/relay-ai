@@ -1,5 +1,5 @@
 import type { MessageRow } from "./storage/db";
-import { splitHandle } from "./observations";
+import { splitHandle } from "./prompt/observations";
 import { browserCallLabel } from "./browserTypes";
 
 /** App-derived provenance, not a classification supplied by the extraction model. */

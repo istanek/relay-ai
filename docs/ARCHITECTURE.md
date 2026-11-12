@@ -44,7 +44,7 @@ sequenceDiagram
   R->>E: executeRun(entry, emit)
   E->>L: runChat
   loop each round
-    L->>L: prepareMessages (lib/context.ts) from SQLite
+    L->>L: prepareMessages (lib/prompt/assembly.ts) from SQLite
     L->>M: streamTurn(messages, catalog)
     M-->>L: text and tool calls
     alt tool calls
@@ -75,10 +75,10 @@ sequenceDiagram
 
 `runChat` → `runChatWithAccounts` (`lib/llm.ts`) runs one run as a sequence of **rounds**:
 
-- **Run setup.** Build the prompt head (`lib/prompts.ts`, `lib/promptHead.ts`, `lib/runContext.ts`), discover the
+- **Run setup.** Build the prompt head (`lib/prompt/prompts.ts`, `lib/prompt/promptHead.ts`, `lib/prompt/runContext.ts`), discover the
   model's capacity once, set budgets (`lib/runBudget.ts`, `lib/taskCoordinator.ts`).
-- **Round preparation.** `prepareMessages` (`lib/context.ts`) rebuilds the conversation from SQLite, including tool
-  rows, fits it into the token budget (`lib/harness/context.ts`, `lib/contextPolicy.ts`) and compacts old history
+- **Round preparation.** `prepareMessages` (`lib/prompt/assembly.ts`) rebuilds the conversation from SQLite, including tool
+  rows, fits it into the token budget (`lib/harness/context.ts`, `lib/prompt/contextPolicy.ts`) and compacts old history
   when needed.
 - **Model turn.** `streamTurn` (`lib/models/provider.ts`) sends the request (section 8) and streams text, reasoning and tool
   calls back.
@@ -91,7 +91,7 @@ sequenceDiagram
 
 **The prompt head is load-bearing.** llama.cpp and cloud prompt caches reuse only an unchanged prefix. The head
 (system prompt, persona, catalog) must stay byte-identical across a run's requests, and a change to prompt or tool
-text changes every cached prefix. Treat `lib/prompts.ts`, tool descriptions and personas as stable bytes.
+text changes every cached prefix. Treat `lib/prompt/prompts.ts`, tool descriptions and personas as stable bytes.
 
 Steering (`lib/steering.ts`) delivers messages the user types during a run at the start of the next round, or
 interrupts the round ("Send now"). Turn rewind (`lib/turnRewind.ts`) takes back the latest exchange so it can be
@@ -241,7 +241,7 @@ The modules to open first in each area; the rest of an area shares their name pr
 | UI | `app/page.tsx` (the chat screen), `app/*Settings.tsx` (Settings sections), `app/LocalModelsPage.tsx` and `RunningModelCard.tsx`, `app/RunReceiptView.tsx` (Run details), `app/ScreenShare.tsx`, `app/portable/` |
 | API | `app/api/<name>/route.ts`, one folder per resource (`chat`, `conversations`, `runs`, `bots`, `local-models`, …) |
 | Runs and the loop | `lib/runs.ts`, `execution.ts`, `llm.ts`, `runLoopTurn.ts`, `runLoopDispatch.ts`, `runLoopCompletion.ts`, `runLoopHandoff.ts`, `runLoopState.ts`, `runBudget.ts`, `runProgress.ts`, `steering.ts`, `turnRewind.ts`, `continuePrompt.ts`, `runRecovery.ts` |
-| Prompt and context | `lib/prompts.ts`, `promptHead.ts`, `runContext.ts`, `context.ts` (history assembly, compaction), `contextPolicy.ts`, `outputBudget.ts`, `responseLanguage.ts` |
+| Prompt and context | `lib/prompt/prompts.ts`, `promptHead.ts`, `runContext.ts`, `context.ts` (history assembly, compaction), `contextPolicy.ts`, `outputBudget.ts`, `responseLanguage.ts` |
 | Tools | `lib/tools.ts`, `toolExecutionPolicy.ts`, `toolMetadata.ts`, `toolApprovals.ts`, `toolApprovalPolicy.ts`, `toolOperations.ts`, `onDemandTools.ts`, `untrustedContent.ts`, `backgroundCommands.ts`, `browserTool.ts`, `pageFetch.ts`, `search.ts`, `xSearch.ts`, `imageGeneration.ts`, `skills.ts` |
 | Team | `lib/bots.ts`, `defaultBots.ts` (generated), `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
 | Harness and verification | the pure `lib/harness/`; `lib/taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts` |
@@ -273,7 +273,7 @@ The modules to open first in each area; the rest of an area shares their name pr
      things in `RUNNERS` (`lib/untrustedContent.ts`).
 5. A rarely used tool belongs in an on-demand group (`lib/onDemandTools.ts`): every definition is part of the prompt
    head, so a new tool changes the cached prefix and costs context on every request. Bots with an explicit tool list
-   do not see a new tool until it is added there. Add prompt guidance in `lib/prompts.ts` only if the description
+   do not see a new tool until it is added there. Add prompt guidance in `lib/prompt/prompts.ts` only if the description
    cannot carry it.
 
 **Add a provider protocol**
@@ -327,7 +327,7 @@ worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseli
 - **SQL everywhere.** About 85 modules outside `lib/storage/db.ts` run SQL; some create tables lazily.
 - **One large import cycle** (about 160 modules counting type-only imports), with dynamic imports used to break
   initialization cycles.
-- **Ambiguous names.** Several unrelated modules are called "context" (`lib/context.ts` assembles prompts,
+- **Ambiguous names.** Several unrelated modules are called "context" (`lib/prompt/assembly.ts` assembles prompts,
   `lib/harness/context.ts` counts tokens).
 
 The order of work: a tool registry, splitting the two largest functions into pure decisions and thin adapters

@@ -1,7 +1,7 @@
 import { boundedNumber, combinedSignal, wait } from "../platform/limits";
 import { sseData } from "../platform/sse";
 import type { ToolDefinition } from "../toolTypes";
-import type { RunContextRef } from "../runContext";
+import type { RunContextRef } from "../prompt/runContext";
 import { log, describeError } from "../platform/log";
 import { harnessSettings } from "../storage/harnessSettings";
 import { discoveredEndpoint } from "./ollamaDiscovery";
@@ -30,25 +30,28 @@ export type EndpointType = "ollama" | "openai" | "anthropic";
 export type Endpoint = { id: string; label: string; baseUrl: string; type: EndpointType; apiKey: string; model?: string; reasoning?: ReasoningChoice };
 export type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
-/** reasoning_content: an assistant turn's own reasoning, sent back only to local llama.cpp thinking templates and only when forced (lib/reasoningEcho.ts). */
+/**
+ * reasoning_content: an assistant turn's own reasoning, sent back only to local llama.cpp thinking templates and only
+ * when forced (lib/prompt/reasoningEcho.ts).
+ */
 export type Message = { role: "system" | "user" | "assistant" | "tool"; content?: string | ContentPart[] | null; tool_calls?: ToolCall[]; tool_call_id?: string; name?: string; reasoning_content?: string };
 export type TurnConfig = {
-  /** A request sent without a tool catalog (the closing answer); its budget gets the catalog's room back (lib/contextPolicy.ts). */
+  /** A request sent without a tool catalog (the closing answer); its budget gets the catalog's room back (lib/prompt/contextPolicy.ts). */
   withoutTools?: boolean;
   endpoint: Endpoint; model: string; enableThinking: boolean; temperature: number; maxTokens: number; contextTokens?: number; ollamaContext?: number; supportsThinking?: boolean; supportsImages?: boolean; systemMessagesFirst?: boolean; agentIdentity?: string; agentMemory?: string; skipAuxiliaryReduction?: boolean;
-  /** The language to answer in, read from the user's own messages at run start (lib/responseLanguage.ts). Fixed for
+  /** The language to answer in, read from the user's own messages at run start (lib/prompt/responseLanguage.ts). Fixed for
    *  the run: it is part of the prompt head on a server that merges system messages, and a head that moves between a
    *  run's requests costs the whole prompt cache. A new user turn is a new run, which is where it is read again. */
   responseLanguage?: { code: string; name: string } | null;
-  /** The run whose context block the history renders, and marks as indispensable (lib/runContext.ts). */
+  /** The run whose context block the history renders, and marks as indispensable (lib/prompt/runContext.ts). */
   runContext?: RunContextRef;
   /** Historical evidence shared only by one unsent request's budget passes.
    * Discarded before inference; completion always checks current files afresh. */
   planningEvidence?: { conversationId: string; runId?: string; read: () => { text: string; briefText: string } };
   /** Tokens the head spends stating the run's ceiling instead of this request's own limit (lib/llm.ts). Like the run
-   * block's and notes' labels and limit lines, they may use the context margin (lib/context.ts). */
+   * block's and notes' labels and limit lines, they may use the context margin (lib/prompt/assembly.ts). */
   limitOverhead?: number;
-  /** The run's output ceiling, which the compaction budget reserves (lib/contextPolicy.ts): unlike maxTokens it stays
+  /** The run's output ceiling, which the compaction budget reserves (lib/prompt/contextPolicy.ts): unlike maxTokens it stays
    * the same for a closing answer and for one request's smaller limit. Absent: this request's maxTokens. */
   outputReserve?: number;
   /** A run's first request: history compacted for a smaller window than this one is restored when it fits. */
@@ -61,7 +64,7 @@ export type TurnConfig = {
   reasoningSource?: ReasoningSource;
   /** The levels the model lists (Ollama /api/show), when it reports them. */
   thinking?: ThinkingLevels;
-  /** The local llama.cpp server's chat template renders past reasoning, so the model's own turns can carry it (lib/reasoningEcho.ts). */
+  /** The local llama.cpp server's chat template renders past reasoning, so the model's own turns can carry it (lib/prompt/reasoningEcho.ts). */
   pastReasoning?: PastReasoning;
   /** What a llama.cpp server's chat template does with thinking, from /props (lib/models/templateReasoning.ts). */
   template?: TemplateReasoning;

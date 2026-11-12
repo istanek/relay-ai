@@ -13,7 +13,7 @@ import { harnessSettings, saveHarnessSettings } from '../lib/storage/harnessSett
 import { startSharedScreen, updateSharedScreen, stopSharedScreen, pauseSharedScreen, readSharedScreen, hasSharedScreen, hasSelectedSharedScreen, hasScreenControl, screenControlStatus, setScreenControl, prepareScreenAction } from '../lib/sharedScreen.ts';
 import { screenRequest } from '../lib/screenRoute.ts';
 import { createScreenPicker } from '../electron/screen-sharing.js';
-import { prepareMessages } from "../lib/context.ts";
+import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { createHandoffCallback } from "../lib/runLoopHandoff.ts";
 import { automaticTaskRoute } from '../lib/taskRouting.ts';

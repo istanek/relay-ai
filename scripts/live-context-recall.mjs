@@ -24,7 +24,7 @@ Object.assign(process.env, {
 });
 const { addAttachment, addMessage, closeDb, createConversation, insertRun, listAttachments } = await import('../lib/storage/db.ts');
 const { executeTool } = await import('../lib/tools.ts');
-const { prepareMessages, requiredInputReserve, imageTokens } = await import('../lib/context.ts');
+const { prepareMessages, requiredInputReserve, imageTokens } = await import('../lib/prompt/assembly.ts');
 const { resolveEndpoint, streamTurn } = await import('../lib/models/provider.ts');
 const { modelContext } = await import('../lib/models/modelContext.ts');
 const proof = { started: new Date().toISOString(), folder, endpointHost: url.host, model, fakeProvider: false, installedProfileRead: false, modelRequests: 0 };

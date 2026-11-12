@@ -2,7 +2,7 @@ import { getGoogleAccount, googleApiRequest } from "./googleWorkspace";
 import type { GoogleAccount, GoogleService } from "./googleWorkspaceTypes";
 import type { ToolDefinition, ToolOutcome } from "./tools";
 import type { Attachment } from "./types";
-import { TEXT_EXTENSIONS } from "./attachmentTypes";
+import { TEXT_EXTENSIONS } from "./prompt/attachmentTypes";
 import { googleResponseError } from "./googleWorkspaceErrors";
 
 type Schema = ToolDefinition["function"]["parameters"];
@@ -213,7 +213,7 @@ function documentKind(mime: string, name: string): DocumentKind | null {
   return null;
 }
 /**
- * A whole file as bounded text, through the reader composer uploads use (lib/extract.ts): PDF pages keep their
+ * A whole file as bounded text, through the reader composer uploads use (lib/prompt/extract.ts): PDF pages keep their
  * [page n] markers, and a scan with no text layer comes back as its first pages rendered as pictures.
  */
 async function readDocument(label: string, name: string, kind: DocumentKind, bytes: Buffer, signal: AbortSignal, acceptsImages: () => Promise<boolean>): Promise<{ text: string; truncated: boolean; images: Attachment[] }> {
@@ -223,7 +223,7 @@ async function readDocument(label: string, name: string, kind: DocumentKind, byt
     return { text: text(content, MAX_TEXT_CHARS), truncated: content.length > MAX_TEXT_CHARS, images: [] };
   }
   // Loaded on first use: it brings a native canvas for scanned pages, which no other Google tool needs.
-  const { extract } = await import("./extract");
+  const { extract } = await import("./prompt/extract");
   let parts: Attachment[];
   // extract() recognizes DOCX by its extension, which a Drive name often lacks.
   try { parts = await extract(kind.kind === "docx" && !/\.docx$/i.test(name) ? `${name}.docx` : name, kind.mime, bytes); }

@@ -30,7 +30,7 @@ import Dictation from "./Dictation";
 import { useDialogFocus } from "./useDialogFocus";
 import { chatDeleteQuery, deferredDeletes, serverHolds, UNDO_HOLD_RENEW_MS, type ChatDeleteChoice } from "@/lib/storage/undoableDelete";
 import { createDeletionCleanupWatcher } from "@/lib/deletionCleanupClient";
-import { ATTACHMENT_ACCEPT } from "@/lib/attachmentTypes";
+import { ATTACHMENT_ACCEPT } from "@/lib/prompt/attachmentTypes";
 import AgentProfile from "./AgentProfile";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import TeamActivity from "./TeamActivity";

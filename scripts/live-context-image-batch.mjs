@@ -42,7 +42,7 @@ if (!process.argv.includes('--native')) {
   const { resolveEndpoint, streamTurn } = await lib('provider');
   const { modelContext } = await lib('modelContext');
   const proof = { started: new Date().toISOString(), stage, buildId: readFileSync(join(stage, '.next-check/BUILD_ID'), 'utf8').trim(),
-    contextSourceSha256: createHash('sha256').update(readFileSync(join(stage, 'lib/context.ts'))).digest('hex'),
+    contextSourceSha256: createHash('sha256').update(readFileSync(join(stage, 'lib/prompt/assembly.ts'))).digest('hex'),
     runtime: { electron: process.versions.electron, node: process.versions.node, architecture: process.arch },
     endpointHost: url.host, model, workspace, installedProfileRead: false, providerMocks: false, actualDesktopAbi: true,
     syntheticTaskAndToolCallHistory: true, actualToolExecution: true, actualModelResponses: true, modelRequests: 0, requests: [], pass: false };

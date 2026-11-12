@@ -5,14 +5,14 @@ import { canStartChromeRead, readChromeTab, blockChromeReadAfterInput } from "./
 import { acceptanceCheckLaunch, assertBrowserTarget, assertNoSubstituteBrowser, browserDriverServer, browserLaunch, hasSelectedBrowserTarget, pinBrowserTarget, SEPARATE_COPY_NOTE } from "./browserTarget";
 import { assertComputerToolAccess } from "./security/computerAccess";
 import { computerInfo, computerFiles } from "./computerDiagnostics";
-import { assertWritableArgument } from "./historicalArguments";
+import { assertWritableArgument } from "./prompt/historicalArguments";
 import { botToolText } from "./botImage";
 import { handoffContext } from "./handoffContext";
 import { runToolOperation } from "./toolOperations";
 import { toolExecutionPolicy } from "./toolExecutionPolicy";
 import { assertRunMayAct } from "./runLifecycle";
 import { log } from "./platform/log";
-import { runEvidenceContract, runEvidenceIndex } from "./runEvidenceContext";
+import { runEvidenceContract, runEvidenceIndex } from "./prompt/runEvidenceContext";
 import { trackedFileMutation } from "./fileChanges";
 import { lastReadHash } from "./fileReadVersion";
 import { assertHtmlRecoveryCurrent, createHtmlVersion, htmlEditRecovery, htmlVersionConflict, nextHtmlVersion } from "./htmlFileVersions";
@@ -24,7 +24,7 @@ import { acknowledgeArtifactScope, assertOutputArtifactRoles, assertTemporaryArt
 import { notStarted } from "./failures";
 import { imageTargetProblem } from "./artifacts";
 import type { BotProfile, BotHandoff } from "./botTypes";
-import { RECALL_PAGE_BYTES, imageFrameHandle, messageObservationHandle, recall, recallImage, splitHandle } from "./observations";
+import { RECALL_PAGE_BYTES, imageFrameHandle, messageObservationHandle, recall, recallImage, splitHandle } from "./prompt/observations";
 import { db, getAgentState, getObservation, getRun, listAttachments, listMessages, listObservations, savePlan, saveVerification } from "./storage/db";
 import { agentSearch, fetchPage } from "./search";
 import { userNamedHost } from "./pageFetch";
@@ -58,7 +58,7 @@ import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, asser
 // catalog through lib/models/localWindowMinimum.ts, so a static import would be a cycle that reads the catalog half-built.
 import { browserAvailable } from "./browserGuidance";
 import { ON_DEMAND_NAMES, onDemandToolsFor } from "./onDemandTools";
-import { withOutputFolders } from "./outputConventions";
+import { withOutputFolders } from "./prompt/outputConventions";
 import { xSearchConfigured } from "./xSearch";
 import { getBot, saveBot } from "./bots";
 import { botIdentity } from "./botTypes";

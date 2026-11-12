@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ATTACHMENT_ACCEPT, TEXT_EXTENSIONS } from "../lib/attachmentTypes.ts";
-import { extract } from "../lib/extract.ts";
+import { ATTACHMENT_ACCEPT, TEXT_EXTENSIONS } from "../lib/prompt/attachmentTypes.ts";
+import { extract } from "../lib/prompt/extract.ts";
 
 /** Every extension the picker offers, without the leading dot. */
 const offered = new Set(ATTACHMENT_ACCEPT.split(",").filter(entry => entry.startsWith(".")).map(entry => entry.slice(1)));
@@ -29,8 +29,8 @@ test("a type the picker offers is one the reader actually accepts", async () => 
 });
 
 test("the reader's list is the shared one, not a copy", () => {
-  // A second literal list in lib/extract.ts is how this drifted the first time.
-  const source = readFileSync(new URL("../lib/extract.ts", import.meta.url), "utf8");
+  // A second literal list in lib/prompt/extract.ts is how this drifted the first time.
+  const source = readFileSync(new URL("../lib/prompt/extract.ts", import.meta.url), "utf8");
   assert.match(source, /ATTACHMENT_TEXT_EXTENSIONS/, "extract.ts reads the shared list");
   assert.doesNotMatch(source, /"txt",\s*"md",\s*"markdown"/, "and does not keep its own copy of it");
 });

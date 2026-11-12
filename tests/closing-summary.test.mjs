@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages } from '../lib/storage/db.ts';
-import { estimateTokens } from '../lib/context.ts';
+import { estimateTokens } from '../lib/prompt/assembly.ts';
 import { runChat } from '../lib/llm.ts';
 import { beginRun } from '../lib/runs.ts';
 import { taskRequestAllowance } from '../lib/taskCoordinator.ts';

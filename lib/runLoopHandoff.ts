@@ -4,7 +4,7 @@ import { assertGoogleConversationAccess, setGoogleActiveBot } from "./googleWork
 import { localModelChanging } from "./models/localModels";
 import { assertImageInputSupported, hasImageInput } from "./models/imageInput";
 import { modelContext } from "./models/modelContext";
-import { outputReserveFor } from "./context";
+import { outputReserveFor } from "./prompt/assembly";
 import { contextLimit, resolveEndpoint, type Message, type TurnConfig } from "./models/provider";
 import { recordTaskHandoff } from "./taskCoordinator";
 import { isWorker } from "./workerPolicy";

@@ -11,7 +11,7 @@ import { uniqueArtifactPaths } from "./artifactPaths";
 import { codingChildren, codingConnectionHash, codingContractRequirement, codingStore, codingTask } from "./codingOrchestrationState";
 import { markTaskAction, taskContext } from "./taskCoordinator";
 import { taskTransaction } from "./storage/taskSchema";
-import { splitHandle } from "./observations";
+import { splitHandle } from "./prompt/observations";
 import { readFileSync, realpathSync } from "node:fs";
 import { extname, relative, resolve } from "node:path";
 import { readableAsText, resolveInside } from "./workspace";

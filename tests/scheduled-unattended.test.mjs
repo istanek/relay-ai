@@ -5,8 +5,8 @@ import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { db, closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { createTask, changeTask, scheduledTasks, tickTasks, settleTasks, stopScheduler, SCHEDULE_FAILURE_LIMIT } from "../lib/scheduledTasks.ts";
-import { scheduledRunInstruction } from "../lib/prompts.ts";
-import { RUN_CONTEXT_LABEL } from "../lib/runContext.ts";
+import { scheduledRunInstruction } from "../lib/prompt/prompts.ts";
+import { RUN_CONTEXT_LABEL } from "../lib/prompt/runContext.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {

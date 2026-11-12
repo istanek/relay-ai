@@ -6,7 +6,7 @@ import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, 
 import { beginRun } from "../lib/runs.ts";
 import { putAgentMemory, recordAgentJournal } from "../lib/agentMemory.ts";
 import { rewindLatestTurn, rewindRefusal } from "../lib/turnRewind.ts";
-import { prepareMessages } from "../lib/context.ts";
+import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { PATCH } from "../app/api/conversations/[id]/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";

@@ -1,33 +1,33 @@
 import { createHash } from "node:crypto";
 import { join, relative, resolve } from "node:path";
-import { addObservation, getObservation, getAgentState, listAttachments, listMessages, listRuns, markObservationsPacked, newestMessageId, restoreCompaction, runContextBlocks, saveCompaction, saveObservationSummary, saveReasoningFrom, type CompactionRecord, type MessageRow } from "./storage/db";
-import { excerpt } from "./platform/limits";
+import { addObservation, getObservation, getAgentState, listAttachments, listMessages, listRuns, markObservationsPacked, newestMessageId, restoreCompaction, runContextBlocks, saveCompaction, saveObservationSummary, saveReasoningFrom, type CompactionRecord, type MessageRow } from "../storage/db";
+import { excerpt } from "../platform/limits";
 import { promptCost } from "./promptCost";
 import { imageFrameHandle, messageObservationHandle, packedView, project, splitHandle } from "./observations";
-import { completeText, contextLimit, resolveEndpoint, type Message, type ToolCall, type TurnConfig } from "./models/provider";
+import { completeText, contextLimit, resolveEndpoint, type Message, type ToolCall, type TurnConfig } from "../models/provider";
 import { systemPrompt, responseLanguageReminder } from "./prompts";
-import { hasSelectedSharedScreen } from "./sharedScreen";
-import { canStartChromeRead } from "./chromeAuto";
-import { browserTargetDescription } from "./browserTarget";
-import { isCodingWorker, isWorker } from "./workerPolicy";
-import { availableTools } from "./tools";
-import type { Emit } from "./types";
-import { harnessSettings } from "./storage/harnessSettings";
+import { hasSelectedSharedScreen } from "../sharedScreen";
+import { canStartChromeRead } from "../chromeAuto";
+import { browserTargetDescription } from "../browserTarget";
+import { isCodingWorker, isWorker } from "../workerPolicy";
+import { availableTools } from "../tools";
+import type { Emit } from "../types";
+import { harnessSettings } from "../storage/harnessSettings";
 import { reduceCommandLog, hasKnownSecret } from "./evidenceReducer";
-import { botToolText } from "./botImage";
-import { assertGoogleConversationAccess, hasGoogleSources } from "./googleWorkspacePolicy";
+import { botToolText } from "../botImage";
+import { assertGoogleConversationAccess, hasGoogleSources } from "../googleWorkspacePolicy";
 import { historicalArgumentReference } from "./historicalArguments";
 import { COMPACTED_LABEL, LIMIT_NOTE_PREFIX, NOTE_LABEL, RUN_CONTEXT_LABEL, isAppEnvelope, type RunContextRef } from "./runContext";
 import { compactionTarget, requestBudget, sendsTools, shouldCompact, tokenCounter, type TokenCounter } from "./contextPolicy";
-import { COMPACTION, inputRoom, type ContextBudget } from "./harness/context";
-import { contractForModel } from "./harness/contract";
+import { COMPACTION, inputRoom, type ContextBudget } from "../harness/context";
+import { contractForModel } from "../harness/contract";
 import { echoedTurns, reasoningEcho, stepHorizon, type ReasoningEcho } from "./reasoningEcho";
-import { log } from "./platform/log";
+import { log } from "../platform/log";
 import { DEFERRED_HEAD_MEMORY, projectedMemoryLimit, saveMemoryProjection } from "./promptHead";
 import { createPlanningEvidence } from "./runEvidenceContext";
 import { humanConversationContext, humanConversationRenderer, type HumanConversationContext } from "./humanConversationContext";
 
-export { imageTokens } from "./harness/context";
+export { imageTokens } from "../harness/context";
 export { observePromptTokens } from "./contextPolicy";
 
 /**
@@ -111,13 +111,13 @@ type SourceEvidence = { path: string; revision: string; callId: string; range?: 
  * packed: observations in this unit sent as an excerpt instead of in full. pack: the unit packed, when something in it
  * is not packed yet. block: the unit carries a run context block; the current run's is a unit of its own and
  * indispensable, like the latest user request. overhead: what the unit's app envelopes add beyond their facts.
- * reasoning: its turn carries the reasoning of the current run or of an earlier one (lib/reasoningEcho.ts). */
+ * reasoning: its turn carries the reasoning of the current run or of an earlier one (lib/prompt/reasoningEcho.ts). */
 type Unit = { ids: string[]; key: string; messages: Message[]; user: boolean; packed: number; block?: "current" | "earlier"; evidence?: "full" | "brief"; checkpoint?: NonNullable<CompactionRecord["evidence"]>; overhead: number;
   toolExchange?: boolean; runId?: string; sources?: SourceEvidence[];
   pack?: () => Packing | undefined; packExcept?: (callIds: readonly string[]) => Packing | undefined;
   packImages?: (tokens: number, deferred?: readonly string[]) => Packing | undefined; packing?: Packing; reasoning?: "current" | "earlier" };
 /** How a request's history was fitted into the window; counts only, for the speed telemetry. compacted: this request
- * ran a compaction step (lib/contextPolicy.ts); forced: the step packed the newest tool group too. */
+ * ran a compaction step (lib/prompt/contextPolicy.ts); forced: the step packed the newest tool group too. */
 export type PrepareShape = { units: number; omittedUnits: number; omittedMessages: number; packed: number; forced: boolean; compacted: boolean; memory: "none" | "reused" | "reducer" | "extractive" };
 const keysOf = (unit: Unit) => unit.ids.length ? unit.ids : [unit.key];
 
@@ -187,8 +187,8 @@ function namedInput(request: string, path: string, workspace: string): boolean {
 
 /** The history as stored: an observation or a recorded argument is packed when a compaction step packed it. mode "full":
  * everything in full, as it would be after restoreCompaction. echo: which of the model's own turns carry their reasoning
- * back to a local llama.cpp thinking template (lib/reasoningEcho.ts). workspace: the request's own, against which a saved
- * attachment's path is told. count: the request's token counter (lib/contextPolicy.ts). */
+ * back to a local llama.cpp thinking template (lib/prompt/reasoningEcho.ts). workspace: the request's own, against which a saved
+ * attachment's path is told. count: the request's token counter (lib/prompt/contextPolicy.ts). */
 function messageUnits(conversationId: string, count: TokenCounter, current?: RunContextRef, mode: "stored" | "full" = "stored", echo?: ReasoningEcho,
   workspace?: string, snapshot?: CompactionRecord["evidence"] | null): Unit[] {
   const rows = listMessages(conversationId);
@@ -436,11 +436,11 @@ function messageUnits(conversationId: string, count: TokenCounter, current?: Run
   return units;
 }
 
-/** The speaker: its toolset sizes the catalog, its id picks the turns whose reasoning goes back (lib/reasoningEcho.ts). */
+/** The speaker: its toolset sizes the catalog, its id picks the turns whose reasoning goes back (lib/prompt/reasoningEcho.ts). */
 type ToolBot = NonNullable<Parameters<typeof availableTools>[0]> & { id?: string };
 /**
  * What one request may use (lib/harness/context.ts): the counter for its model, the catalog it sends (none for a
- * closing answer, lib/contextPolicy.ts sendsTools), its budget, and the compacted envelope's own framing.
+ * closing answer, lib/prompt/contextPolicy.ts sendsTools), its budget, and the compacted envelope's own framing.
  */
 export type RequestWindow = { count: TokenCounter; limit: number; tools: number; budget: ContextBudget; envelope: number };
 export function requestWindow(cfg: TurnConfig, bot?: ToolBot, conversationId?: string): RequestWindow {
@@ -556,7 +556,7 @@ type Plan = { units: Unit[]; kept: (unit: Unit) => boolean; selected: Unit[]; om
   headMemory?: { botId: string; original: string; limit: number | null } };
 
 /**
- * The history a request sends, and whether it takes a compaction step (lib/contextPolicy.ts). Pure: requiredInputReserve
+ * The history a request sends, and whether it takes a compaction step (lib/prompt/contextPolicy.ts). Pure: requiredInputReserve
  * plans with it before the request's limit is known (hard undefined: the most input any request can send), and
  * prepareMessages then carries the same plan out.
  */
@@ -603,7 +603,7 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
   let omittedKeys = new Set(state.omittedIds), memory = state.memory, task = state.compaction?.task ?? "", restore = false;
   // History compacted for a smaller window (or before this version, which kept no record) comes back whole at a run's
   // first request when it fits well below the threshold: a larger model, or a raised window, gets the whole history. It is
-  // processed again from its start, so no earlier run's turn keeps its reasoning (lib/reasoningEcho.ts).
+  // processed again from its start, so no earlier run's turn keeps its reasoning (lib/prompt/reasoningEcho.ts).
   if (cfg.restoreHistory && (state.compaction ? state.compaction.limit < limit : omittedKeys.size > 0)) {
     const whole = echo && echoAt(newestMessageId(conversationId), []), full = messageUnits(conversationId, count, cfg.runContext, "full", whole, workspace);
     if (count.messages(wire(full)) <= COMPACTION.target * budget) { units = full; omittedKeys = new Set(); memory = ""; task = ""; restore = true; echo = whole; }
@@ -748,7 +748,7 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
   // never an indispensable one. A rebuilt memory gets up to MEMORY_RESERVE_TOKENS. The same target in the plan for the
   // reserve and in the request, so the step the request takes is the one its response limit was planned for. The prompt
   // is processed again from its first change, so the step plans with the reasoning it keeps: none of an earlier run's,
-  // the current run's newest (lib/reasoningEcho.ts).
+  // the current run's newest (lib/prompt/reasoningEcho.ts).
   // Raw retained tool records are already evidence. Only materialize their required
   // projection when a compaction can remove them, and persist the selected version.
   wire = contextWire(cfg, workspace, conversationId, bot, historicalMemory, human, window, budget, ceiling);
@@ -1111,7 +1111,7 @@ async function compact(conversationId: string, requestIndex: number, cfg: TurnCo
     memory: source, ...(plan.forced ? { forced: true } : {}) };
   saveCompaction(conversationId, memory, [...omittedKeys], record);
   if (plan.headMemory) saveMemoryProjection(conversationId, plan.headMemory.botId, plan.headMemory.original, plan.headMemory.limit);
-  // No earlier run's turn carries its reasoning from this step on (lib/reasoningEcho.ts).
+  // No earlier run's turn carries its reasoning from this step on (lib/prompt/reasoningEcho.ts).
   if (plan.echo && plan.echo.from !== state.reasoningFrom) saveReasoningFrom(conversationId, plan.echo.from);
   log("info", "context.compacted", { runId: cfg.runContext?.runId, request: requestIndex, limit, budget: plan.budget, beforeTokens: plan.before, afterTokens,
     packed: packedCount, forced: plan.forced ? 1 : undefined, reasoning: plan.dropped ? 1 : undefined, omittedUnits: fresh.length,
@@ -1130,7 +1130,7 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
   if (plan.restore) {
     restoreCompaction(conversationId, { atRequest: requestIndex, limit, budget: plan.budget, beforeTokens: plan.before, afterTokens: plan.base, packed: 0, omitted: 0, task: "", memory: "none" });
     if (plan.headMemory) saveMemoryProjection(conversationId, plan.headMemory.botId, plan.headMemory.original, plan.headMemory.limit);
-    // The whole history is sent again: no earlier run's turn carries its reasoning from now on (lib/reasoningEcho.ts).
+    // The whole history is sent again: no earlier run's turn carries its reasoning from now on (lib/prompt/reasoningEcho.ts).
     if (plan.echo) saveReasoningFrom(conversationId, plan.echo.from);
     log("info", "context.restored", { runId: cfg.runContext?.runId, request: requestIndex, limit, beforeTokens: plan.before, afterTokens: plan.base });
     plan = planContext(conversationId, { ...cfg, restoreHistory: false }, workspace, pressure, bot, hard);

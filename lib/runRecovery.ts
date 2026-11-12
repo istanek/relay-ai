@@ -2,7 +2,7 @@ import { db, getRun } from "./storage/db";
 import { assertGoogleConversationAccess } from "./googleWorkspacePolicy";
 import { memorySafeText } from "./agentMemory";
 import { taskContext } from "./taskCoordinator";
-import { runEvidenceIndex } from "./runEvidenceContext";
+import { runEvidenceIndex } from "./prompt/runEvidenceContext";
 import { executionPolicy, executionRole } from "./workerPolicy";
 import { codingTask } from "./codingOrchestrationState";
 

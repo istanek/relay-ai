@@ -1,6 +1,6 @@
 import type { MessageRow } from "./storage/db";
 import type { Verification } from "./types";
-import { splitHandle } from "./observations";
+import { splitHandle } from "./prompt/observations";
 import { browserCallLabel } from "./browserTypes";
 
 /** The same bounded command receipts serve handback and in-run compaction.

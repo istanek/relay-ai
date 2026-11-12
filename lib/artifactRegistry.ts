@@ -6,7 +6,7 @@ import { taskContext } from "./taskCoordinator";
 import { appendTaskEvent, taskTransaction } from "./storage/taskSchema";
 import { assertRunMayAct } from "./runLifecycle";
 import { resolveInside } from "./workspace";
-import { splitHandle } from "./observations";
+import { splitHandle } from "./prompt/observations";
 
 export type RegisteredArtifact = { runId: string; path: string; producer: string; sha256: string | null; bytes: number | null; temporary?: boolean };
 function store() {

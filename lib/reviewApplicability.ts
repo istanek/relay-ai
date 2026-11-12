@@ -3,7 +3,7 @@ import { readContract } from "./harness/contract";
 import { realpathSync } from "node:fs";
 import { db, getRun, listAttachments, listMessages } from "./storage/db";
 import { taskContext } from "./taskCoordinator";
-import { splitHandle } from "./observations";
+import { splitHandle } from "./prompt/observations";
 import { readWorkspaceFile, resolveInside } from "./workspace";
 import { sourceReadCoverage } from "./sourceReadCoverage";
 import type { RunReceipt } from "./types";

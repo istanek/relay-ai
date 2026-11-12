@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { posix, win32 } from "node:path";
-import { RECALL_PAGE_BYTES } from "./observations";
+import { RECALL_PAGE_BYTES } from "./prompt/observations";
 
 /** Tools that record the agent's own plan or contract: neither evidence nor a stall. */
 const BOOKKEEPING_TOOLS = new Set(["update_plan", "set_task_contract", "revise_checks"]);

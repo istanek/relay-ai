@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { getAgentState, listMessages } from "./storage/db";
 import { isContinuePrompt } from "./continuePrompt";
-import { splitHandle } from "./observations";
+import { splitHandle } from "./prompt/observations";
 import { blockingGaps } from "./reviewCoverage";
 import { storedThresholds } from "./reviewPresentation";
 import type { RunContext } from "./runLoopState";

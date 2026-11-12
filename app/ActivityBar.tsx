@@ -5,7 +5,7 @@ import type { Attachment, ToolStageState } from "@/lib/types";
 
 type Stage = { id: string; label: string; detail?: string; icon?: string; state: ToolStageState; attachments?: Attachment[] };
 type Group = { stages: Stage[] };
-/** What this request costs, when it is large enough to be worth a sentence (lib/promptCost.ts). */
+/** What this request costs, when it is large enough to be worth a sentence (lib/prompt/promptCost.ts). */
 type Cost = { tokens: number; seconds: number | null };
 
 function Mark({ stage }: { stage?: Stage }) {

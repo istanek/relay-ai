@@ -30,7 +30,7 @@
 // shows its reasoning while the request thinks, like Laguna; every turn always, like Qwen3.8; only the turns after the
 // last user message, like Qwen3). Each is run with reasoning_content not sent back (the app's default), sent back for the
 // current run only (SPARK_REASONING_ECHO=run) and for every run the template keeps, earlier runs' within a bound ("all";
-// lib/reasoningEcho.ts), for a full-attention model and for a hybrid model that resumes only from context checkpoints
+// lib/prompt/reasoningEcho.ts), for a full-attention model and for a hybrid model that resumes only from context checkpoints
 // (--checkpoint-min-step 1024, which the app sets for hybrid and sliding-window models, and the default 8192). llama-server
 // b10360 also saves a checkpoint a few tokens before the end of every prompt, so for a turn left out once the attention
 // figure is the closer one. Warm: one slot keeps the conversation from request to request; every request after the first.
@@ -38,7 +38,7 @@
 // and the RAM prompt cache did not keep its state, over --cache-ram; a server it did not start restarting), so its first
 // request is processed from scratch. Seen: the same, but the
 // app sees it (its own local server restarted with the app or reloaded before every follow-up) and sends no earlier run's
-// reasoning then (lib/reasoningEcho.ts); only a variant that sends earlier reasoning changes. Prompts: the size of every
+// reasoning then (lib/prompt/reasoningEcho.ts); only a variant that sends earlier reasoning changes. Prompts: the size of every
 // request's prompt together, what a server without a prompt cache would process.
 // --followups=N plays N follow-up runs instead of one (the later ones each read the script, run it and write a report),
 // --reasoning-scale=X multiplies every reply's reasoning (0.4-1.8 KB at 1), --styles= picks the templates.
@@ -184,8 +184,8 @@ const snippet = (buffer, position) => JSON.stringify(buffer.subarray(Math.max(0,
 // the memory snapshot frozen per conversation, puts compacted memory as the
 // first history message, keeps the tool catalog on every request, and at a
 // large window keeps observations in full (no ObservationPack rewrite).
-// The texts as lib/prompts.ts, lib/outputBudget.ts, lib/taskCoordinator.ts and
-// lib/context.ts write them since the run-start snapshot (Tier 1); the X
+// The texts as lib/prompt/prompts.ts, lib/outputBudget.ts, lib/taskCoordinator.ts and
+// lib/prompt/assembly.ts write them since the run-start snapshot (Tier 1); the X
 // allowance is static text now and its count travels in x_search results.
 const CLOCK = /Today is (\d{4}-\d{2}-\d{2}); this run started at (\d{2}:\d{2}) local time\./;
 const PLAN = /\n\n(?:Plan at the start of this run \(later update_plan calls supersede it\)|Current plan \(stored task state\)):\n(\[[^\n]*\])/;
@@ -258,7 +258,7 @@ function freezePerRun(body, entry, memo) {
 }
 
 // ---------------------------------------------------------------- one scenario
-/** The what-if --bounds=prev, before a follow-up starts: the horizon (lib/reasoningEcho.ts) moves so that only the previous
+/** The what-if --bounds=prev, before a follow-up starts: the horizon (lib/prompt/reasoningEcho.ts) moves so that only the previous
  *  run's turns keep their reasoning; never back. */
 function previousRunOnly(conversationId) {
   const rows = listMessages(conversationId), from = getAgentState(conversationId).reasoningFrom;
@@ -286,7 +286,7 @@ async function scenario(endpoint, ctx, clockMode, thinking, echo = "off", { rest
   try {
     // The scenario's own log (numbers and ids only), read for its context.compacted lines and removed with the folder.
     // restart: the app's own local server (lib/models/localModels.ts) is the fake one, on LLAMA_PORT; this process stands in for
-    // its pid. A new app process remembers no conversation on it (lib/reasoningEcho.ts).
+    // its pid. A new app process remembers no conversation on it (lib/prompt/reasoningEcho.ts).
     delete process.env.LLAMA_PORT;
     useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200", AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: agentHome, SPARK_LOG_DIR: join(temp, "logs"),
       SPARK_REASONING_ECHO: echo, SPARK_REASONING_ECHO_EARLIER_KB: earlierKb(bound), ...(restart ? { LLAMA_PORT: new URL(provider.url).port } : {}) });
@@ -462,7 +462,7 @@ if (THINKING) {
   const label = (echo, bound) => `${LABELS[echo]}${bound === "prev" ? "+prev" : bound === "none" ? " no bound" : bound ? ` ${bound}KB` : ""}`;
   console.log(`\n=== Thinking model on llama.cpp: slot replay, the cache holds the previous prompt and the generated text (reasoning ${(0.4 * REASONING_SCALE).toFixed(1)}-${(1.8 * REASONING_SCALE).toFixed(1)} KB per reply; ${FOLLOWUPS + 1} runs)`);
   console.log("    templates: all = every turn while thinking (Laguna), preserve = every turn always (Qwen3.8), turn = after the last user message (Qwen3).");
-  console.log("    reasoning_content (SPARK_REASONING_ECHO, lib/reasoningEcho.ts): not sent (the app's default), this run only (run), every run the template");
+  console.log("    reasoning_content (SPARK_REASONING_ECHO, lib/prompt/reasoningEcho.ts): not sent (the app's default), this run only (run), every run the template");
   console.log("    keeps with earlier runs' within 16 KB (all; for turn the same as run); all N KB / all no bound: another bound on earlier runs' reasoning;");
   console.log("    all+prev: what-if, only the previous run's turns keep theirs where a follow-up starts (--bounds).");
   console.log("    turns: assistant turns sent with reasoning / all sent. exact: warm requests extending the whole cache. KB processed; hybrid resumes only");

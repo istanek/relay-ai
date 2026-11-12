@@ -4,7 +4,7 @@ import { db, getAgentState, getRun, getSetting, listMessages, listRuns, setSetti
 import { getBot } from "./bots";
 import { resolveEndpoint } from "./models/provider";
 import { recordedTaskPlan, taskContext } from "./taskCoordinator";
-import { splitHandle } from "./observations";
+import { splitHandle } from "./prompt/observations";
 import { deliverableArtifactPaths, registeredArtifacts } from "./artifactRegistry";
 import type { BotProfile } from "./botTypes";
 import { activeChecks } from "./harness/contract";

@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addAttachment, addMessage, closeDb, createConversation, getAgentState, nextRequestIndex } from "../lib/storage/db.ts";
-import { archiveIfLarge } from "../lib/observations.ts";
-import { estimateTokens } from "../lib/context.ts";
-import { tokenCounter } from "../lib/contextPolicy.ts";
+import { archiveIfLarge } from "../lib/prompt/observations.ts";
+import { estimateTokens } from "../lib/prompt/assembly.ts";
+import { tokenCounter } from "../lib/prompt/contextPolicy.ts";
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
 import { runChat } from "../lib/llm.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
@@ -55,7 +55,7 @@ test("final summary preserves its time reserve by skipping both configured auxil
 test("a deliberating reducer still writes working memory: the budget leaves room, and a cut-off memory says where the rest is", async () => {
   // The chat-title bug again, in the place where it is invisible. At 800 tokens a model that cannot switch
   // deliberation off spent the whole budget before its first visible word, came back with finish_reason "length",
-  // and lib/context.ts set memory = "" - so long conversations quietly dropped to an extractive dump and nothing
+  // and lib/prompt/assembly.ts set memory = "" - so long conversations quietly dropped to an extractive dump and nothing
   // said so. The budget now leaves room; a memory that is still cut off keeps what arrived and names where the rest is.
   const budgets = [];
   const { root } = await setup((body, response) => {

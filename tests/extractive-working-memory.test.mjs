@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 import { addMessage, createConversation, getAgentState, listMessages, closeDb } from '../lib/storage/db.ts';
-import { estimateTokens, prepareMessages, requiredInputReserve } from '../lib/context.ts';
+import { estimateTokens, prepareMessages, requiredInputReserve } from '../lib/prompt/assembly.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
 import { asCodingWorker } from '../lib/workerPolicy.ts';
 import { executeTool } from '../lib/tools.ts';

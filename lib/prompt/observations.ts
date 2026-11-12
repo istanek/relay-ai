@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { addObservation, db, getObservation, newId, type AttachmentRow } from "./storage/db";
-import { boundedNumber, excerpt } from "./platform/limits";
-import { projectGoogleObservation } from "./googleObservation";
-import { projectVerificationObservation } from "./verificationObservation";
+import { addObservation, db, getObservation, newId, type AttachmentRow } from "../storage/db";
+import { boundedNumber, excerpt } from "../platform/limits";
+import { projectGoogleObservation } from "../googleObservation";
+import { projectVerificationObservation } from "../verificationObservation";
 
 export const PACK_THRESHOLD_BYTES = 10 * 1024;
 export const EXCERPT_BYTES = 1024;
@@ -60,7 +60,7 @@ export function archiveIfLarge(conversationId: string, tool: string, content: st
 }
 
 /**
- * An observation is sent in full until a compaction step packs it (packed_at, lib/contextPolicy.ts), and from then on
+ * An observation is sent in full until a compaction step packs it (packed_at, lib/prompt/contextPolicy.ts), and from then on
  * as the same packed view: its summary is written in that step, before the view is first sent. mode "pack": the view
  * the step would send; "full": ignore packed_at (a restored history). `tally.packed` counts packed views.
  */

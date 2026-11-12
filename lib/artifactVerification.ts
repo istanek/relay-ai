@@ -3,7 +3,7 @@ import { readFileSync, statSync } from "node:fs";
 import { extname, posix } from "node:path";
 import { Script } from "node:vm";
 import { db, getAgentState, listMessages, listRuns } from "./storage/db";
-import { splitHandle } from "./observations";
+import { splitHandle } from "./prompt/observations";
 import { resolveInside } from "./workspace";
 import type { CheckResult, Verification } from "./types";
 import { isCodeArtifact, planProjectChecks, projectCheckInputsCurrent, type ProjectCheckPlan } from "./projectChecks";

@@ -1,16 +1,16 @@
-import type { ScheduledRunInfo } from "./taskTypes";
-import { workspaceRoot } from "./workspace";
-import { imageGenerationInstruction } from "./imageGeneration";
-import { harnessSettings } from "./storage/harnessSettings";
-import { mcpInstructions } from "./mcpServers";
-import { skillInstructions } from "./skills";
-import { developmentInstructions } from "./developmentRuntime";
-import { researchBudgetInstruction } from "./researchBudget";
+import type { ScheduledRunInfo } from "../taskTypes";
+import { workspaceRoot } from "../workspace";
+import { imageGenerationInstruction } from "../imageGeneration";
+import { harnessSettings } from "../storage/harnessSettings";
+import { mcpInstructions } from "../mcpServers";
+import { skillInstructions } from "../skills";
+import { developmentInstructions } from "../developmentRuntime";
+import { researchBudgetInstruction } from "../researchBudget";
 
 /**
- * The response-language rule. Stated once per request, as the system message that closes it (lib/context.ts), because
+ * The response-language rule. Stated once per request, as the system message that closes it (lib/prompt/assembly.ts), because
  * the end of the prompt is what a small model weighs most. When the app could read the user's language itself
- * (lib/responseLanguage.ts) it names it: "write in English" is an instruction, where "match the language of the latest
+ * (lib/prompt/responseLanguage.ts) it names it: "write in English" is an instruction, where "match the language of the latest
  * request" is a judgment a small model makes against a context full of the other language, and loses.
  */
 export function responseLanguageReminder(language?: { name: string } | null): string {
@@ -37,7 +37,7 @@ const paragraphs = (rules: Rule[]) => rules.filter(rule => rule.when && rule.tex
 
 /**
  * The prompt head: who the agent is, where it works, and the rules for the tools it is offered. A model with no clock
- * will confidently date things wrong, so the run's start time is stated in its run context block (lib/runContext.ts),
+ * will confidently date things wrong, so the run's start time is stated in its run context block (lib/prompt/runContext.ts),
  * not here: prompt caches reuse only an unchanged prefix, and the head stays the same for every request of a
  * conversation and bot.
  *

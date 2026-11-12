@@ -1,7 +1,7 @@
 import { addObservation, getAgentState, getRun, listMessages, newId } from "./storage/db";
 import { taskContext } from "./taskCoordinator";
 import { codingWorkerEvidence } from "./codingWorkerEvidence";
-import { humanConversationContext, renderHumanConversation } from "./humanConversationContext";
+import { humanConversationContext, renderHumanConversation } from "./prompt/humanConversationContext";
 
 /** Copy only the explicitly shared task and last worker's recorded failures.
  * The coordinator's diagnosis is a proposal, never a replacement user request.

@@ -14,7 +14,7 @@ import { existsSync } from "node:fs";
 import { db, getAgentState, getRun, type MessageRow } from "./storage/db";
 import { readContract, type ReviewObligation, type TaskContract } from "./harness/contract";
 import { artifactManifest } from "./artifactVerification";
-import { splitHandle } from "./observations";
+import { splitHandle } from "./prompt/observations";
 import { taskContext } from "./taskCoordinator";
 import { resolveInside } from "./workspace";
 import { executionPolicy } from "./workerPolicy";

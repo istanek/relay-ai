@@ -14,7 +14,7 @@ import { executeRun } from "../lib/execution.ts";
 import { availableTools, executeTool, tools } from "../lib/tools.ts";
 import { DESKTOP_ONLY, browserTimings, closeBrowserSession } from "../lib/browserTool.ts";
 import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
-import { PACK_THRESHOLD_BYTES } from "../lib/observations.ts";
+import { PACK_THRESHOLD_BYTES } from "../lib/prompt/observations.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { dispatchToolCall } from "../lib/runLoopDispatch.ts";
 import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";

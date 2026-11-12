@@ -798,7 +798,7 @@ Agents kept reaching for the agent-browser CLI skill and Edge or Chrome command
 lines, and nothing told them the app had a faster path. The guidance below is
 fixed text (`lib/browserGuidance.ts`), and none of it blocks anything: the
 skill stays registered and enabled, and the command runs. There is no change to
-`lib/prompts.ts` or to bot instructions.
+`lib/prompt/prompts.ts` or to bot instructions.
 
 - **The tool description** already says to use it instead of browser CLIs,
   browser skills or Edge/Chrome commands.
@@ -1098,7 +1098,7 @@ OS or network sandbox, in the same sense as `lib/security/commandSafety.ts` for 
   frame's own script had focused its field did not reach the field. Main still
   follows the focus there, so the classes see the field.
 - **Screenshots cost context.** Every attached screenshot is sent again in each
-  later round of the run (about 4,096 estimated tokens each, `lib/context.ts`).
+  later round of the run (about 4,096 estimated tokens each, `lib/prompt/assembly.ts`).
   Only `screenshot` attaches pixels; on a small window, `snapshot` and the
   canvas figures are the cheaper evidence.
 - **Platforms.** Offscreen rendering, capture and trusted input were measured

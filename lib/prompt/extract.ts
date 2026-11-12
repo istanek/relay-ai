@@ -1,5 +1,5 @@
 import { createCanvas } from "@napi-rs/canvas";
-import type { Attachment } from "./types";
+import type { Attachment } from "../types";
 import { TEXT_EXTENSIONS as ATTACHMENT_TEXT_EXTENSIONS } from "./attachmentTypes";
 import { normalizeImageAttachments } from "./attachmentNormalization";
 
@@ -24,7 +24,7 @@ const MAX_SCAN_PAGES = 5;
 
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
-// One list, shared with the file picker (lib/attachmentTypes.ts): they had drifted, and the dialog hid half of
+// One list, shared with the file picker (lib/prompt/attachmentTypes.ts): they had drifted, and the dialog hid half of
 // what this reads.
 const TEXT_EXTENSIONS = new Set<string>(ATTACHMENT_TEXT_EXTENSIONS);
 
@@ -46,7 +46,7 @@ function imageAttachment(name: string, mime: string, bytes: Buffer, note: string
 
 /**
  * Said on the chip, before the message is sent: a document attachment is re-inlined in full into every request of
- * the conversation (lib/context.ts), and it never shrinks - the packing that excerpts a large tool result does not
+ * the conversation (lib/prompt/assembly.ts), and it never shrinks - the packing that excerpts a large tool result does not
  * apply to attachments. A 350 kB page became about 126,000 tokens and cost eleven minutes of prompt reading on
  * every turn, with nothing anywhere saying so until the model had already been given it.
  *

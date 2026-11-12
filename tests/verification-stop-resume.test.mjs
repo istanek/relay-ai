@@ -8,7 +8,7 @@ import { beginRun, stopRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
 import { executeTool } from '../lib/tools.ts';
 import { prepareVerificationPlan } from '../lib/verification.ts';
-import { splitHandle } from '../lib/observations.ts';
+import { splitHandle } from '../lib/prompt/observations.ts';
 
 const originalEnv = { ...process.env };
 assert.ok(!process.versions.electron || process.env.SPARK_TEST_NODE, 'Electron tests require the actual Node distribution for native checkers and npm discovery');

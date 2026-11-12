@@ -5,8 +5,8 @@ import { join } from "node:path";
 import sharp from "sharp";
 import { addAttachment, addMessage, closeDb, createConversation, listMessages, listRuns } from "../lib/storage/db.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
-import { estimateTokens } from "../lib/context.ts";
-import { tokenCounter } from "../lib/contextPolicy.ts";
+import { estimateTokens } from "../lib/prompt/assembly.ts";
+import { tokenCounter } from "../lib/prompt/contextPolicy.ts";
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { runChat } from "../lib/llm.ts";
@@ -38,7 +38,7 @@ const blockText = body => body.messages.filter(message => message.role === "user
 const inputTokens = body => estimateTokens(body.messages) + tokenCounter().tools(body.tools ?? []);
 const request = body => new Request("http://localhost/api/chat", { method: "POST", body: JSON.stringify(body) });
 async function drain(response) { for await (const _ of sseData(response.body)) { /* Wait for the durable run. */ } }
-// Large enough to count the flat 4,096 tokens: an image now counts what its size costs (lib/context.ts imageTokens).
+// Large enough to count the flat 4,096 tokens: an image now counts what its size costs (lib/prompt/assembly.ts imageTokens).
 const imageData = `data:image/png;base64,${(await sharp({ create: { width: 2048, height: 2048, channels: 3, background: { r: 51, g: 102, b: 153 } } }).png().toBuffer()).toString("base64")}`;
 function attachImages(messageId, count) {
   for (let index = 0; index < count; index++) addAttachment(messageId, { id: `image-${index}`, kind: "image", name: `image-${index}.png`, mime: "image/png", text: "", data: imageData, note: "" });

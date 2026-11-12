@@ -7,9 +7,9 @@ import { db, closeDb, createConversation, addMessage, finishRun, deleteConversat
 import { beginRun } from "../lib/runs.ts";
 import { putAgentMemory, forgetAgentMemory } from "../lib/agentMemory.ts";
 import { listProjectKnowledge, saveProjectKnowledge, shareProjectKnowledge, deleteProjectKnowledge, projectKnowledgeWorkspace, projectKnowledgeReference } from "../lib/projectKnowledge.ts";
-import { conversationHead, MAX_MEMORY_CHANGE_CHARS } from "../lib/promptHead.ts";
+import { conversationHead, MAX_MEMORY_CHANGE_CHARS } from "../lib/prompt/promptHead.ts";
 import { localMemorySelection, runMemoryActivity } from "../lib/memoryRecall.ts";
-import { runContextBlock } from "../lib/runContext.ts";
+import { runContextBlock } from "../lib/prompt/runContext.ts";
 import { recordGoogleSource } from "../lib/googleWorkspacePolicy.ts";
 import { GET, POST } from "../app/api/project-knowledge/route.ts";
 import { checkHttpRequest, SESSION_HEADER } from "../lib/security/httpPerimeter.ts";

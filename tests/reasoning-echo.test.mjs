@@ -8,7 +8,7 @@ import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 
 /**
  * Step 12 (a): thinking models on llama.cpp. By default no turn carries its reasoning back (reasoning_content): in long
- * runs and cold starts it costs more than the exact extensions save (lib/reasoningEcho.ts). SPARK_REASONING_ECHO forces it
+ * runs and cold starts it costs more than the exact extensions save (lib/prompt/reasoningEcho.ts). SPARK_REASONING_ECHO forces it
  * for measurements, to a local llama.cpp server whose template renders past reasoning: run = the current run's turns;
  * all = every turn the template keeps, the current run's bounded only by compaction and earlier runs' oldest first within
  * ECHO_EARLIER_BYTES (SPARK_REASONING_ECHO_EARLIER_KB: another bound), until a point where the prompt is processed again
@@ -19,12 +19,12 @@ const clock = installReplayClock(); // before any app module reads the time
 const { addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages, listRuns, saveRunContextBlock } = await import("../lib/storage/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
 const { sseData } = await import("../lib/platform/sse.ts");
-const { prepareMessages, requestWindow } = await import("../lib/context.ts");
+const { prepareMessages, requestWindow } = await import("../lib/prompt/assembly.ts");
 const { resolveEndpoint } = await import("../lib/models/provider.ts");
 const { getBot } = await import("../lib/bots.ts");
 const { stopLocalServer } = await import("../lib/models/localModels.ts");
 const { REASONING_PROBE_MARK, modelContext } = await import("../lib/models/modelContext.ts");
-const { ECHO_EARLIER_BYTES, ECHO_STEP_SHARE, ECHO_TURN_BYTES, echoAtRunStart, echoedTurns, reasoningEcho } = await import("../lib/reasoningEcho.ts");
+const { ECHO_EARLIER_BYTES, ECHO_STEP_SHARE, ECHO_TURN_BYTES, echoAtRunStart, echoedTurns, reasoningEcho } = await import("../lib/prompt/reasoningEcho.ts");
 const { POST: chat } = await import("../app/api/chat/route.ts");
 
 const original = { ...process.env }, cleanups = [];
@@ -41,7 +41,7 @@ const local = { id: "local", label: "Local", baseUrl: "http://127.0.0.1:8080/v1"
 const config = (extra = {}) => ({ endpoint: local, model: "qwen", enableThinking: true, temperature: .3, maxTokens: 16384, pastReasoning: "all", runContext: { runId: "r2", block: "" }, ...extra });
 const window = { limit: 131072, historyBudget: 100000 }, small = { limit: 65536, historyBudget: 40000 };
 const reasoned = (messages) => messages.filter(message => message.role === "assistant" && message.reasoning_content).map(message => message.reasoning_content);
-/** What a compaction step keeps of the current run's newest reasoning, for a speaker's catalog (lib/context.ts sizes it the same way). */
+/** What a compaction step keeps of the current run's newest reasoning, for a speaker's catalog (lib/prompt/assembly.ts sizes it the same way). */
 const stepBytesFor = (cfg, bot) => reasoningEcho(cfg, { limit: cfg.contextTokens, historyBudget: requestWindow(cfg, bot).budget.input }, bot?.id).stepBytes;
 
 test("the echo policy: none by default; forced, a local llama.cpp template that renders past reasoning and a thinking run, at any window", () => {

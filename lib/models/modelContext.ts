@@ -7,7 +7,7 @@ import { isLocalServerUrl } from "./localModelConnection";
 import { providerWords } from "./modelEndpointError";
 
 /** A llama.cpp chat template that renders a past turn's reasoning: "run" at least in the current tool loop, "all" also
- * across user messages (lib/reasoningEcho.ts). */
+ * across user messages (lib/prompt/reasoningEcho.ts). */
 export type PastReasoning = "run" | "all";
 /** pastReasoning: only for a llama.cpp server on this machine or network. template: what a llama.cpp server's chat template
  * does with thinking (lib/models/templateReasoning.ts). thinkingBudget: Low and Medium send the server a thinking budget (sendsBudget). */

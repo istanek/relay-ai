@@ -17,8 +17,8 @@ import { buildReceipt } from '../lib/storage/receipts.ts';
 import { websiteArtifactsFromRun } from '../lib/chatTurns.ts';
 import { verifyTask } from '../lib/verification.ts';
 import { coordinatorProjectChecks } from '../lib/codingVerification.ts';
-import { normalizeImageAttachments } from '../lib/attachmentNormalization.ts';
-import { extract } from '../lib/extract.ts';
+import { normalizeImageAttachments } from '../lib/prompt/attachmentNormalization.ts';
+import { extract } from '../lib/prompt/extract.ts';
 import { findDevelopmentExecutable, findNpmCli } from '../lib/runtimePaths.ts';
 
 const initial = { ...process.env }, cleanups = [];

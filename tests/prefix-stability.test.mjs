@@ -20,11 +20,11 @@ const { closeDb, createConversation, addMessage, appendRuntimeNote, getRun, list
 const { activeRun, beginRun, stopRun } = await import("../lib/runs.ts");
 const { interruptStep, queueMessage } = await import("../lib/steering.ts");
 const { sseData } = await import("../lib/platform/sse.ts");
-const { prepareMessages, estimateTokens } = await import("../lib/context.ts");
-const { tokenCounter } = await import("../lib/contextPolicy.ts");
+const { prepareMessages, estimateTokens } = await import("../lib/prompt/assembly.ts");
+const { tokenCounter } = await import("../lib/prompt/contextPolicy.ts");
 const { resolveEndpoint } = await import("../lib/models/provider.ts");
 const { OUTPUT_RECOVERY_HINT, limitToTell, statedOutputTokens } = await import("../lib/outputBudget.ts");
-const { NOTE_LABEL, RUN_CONTEXT_LABEL, limitNote, noteTarget, runContextBlock } = await import("../lib/runContext.ts");
+const { NOTE_LABEL, RUN_CONTEXT_LABEL, limitNote, noteTarget, runContextBlock } = await import("../lib/prompt/runContext.ts");
 const { forgetAgentMemory, listAgentMemories, putAgentMemory } = await import("../lib/agentMemory.ts");
 const { getBot, saveBot } = await import("../lib/bots.ts");
 const { delegateTasks } = await import("../lib/delegation.ts");
@@ -280,7 +280,7 @@ for (const [reject, retried, small] of [[[1, 10, 14], ["list_files", "run_comman
 
 /** One run whose first message carries `paste` KiB of pasted rows: list_files, read_file of a `read` KiB file (a steering
  * message is queued while that request is served when `steer`), update_plan, a final answer. `trim`: estimated tokens
- * the paste is made shorter by, as the app counts them (lib/contextPolicy.ts tokenCounter). */
+ * the paste is made shorter by, as the app counts them (lib/prompt/contextPolicy.ts tokenCounter). */
 async function pastedRun({ ctx, paste, read, steer = false, llama = true, path, trim = 0 }) {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
   const workspace = workspaceFolder(temp, path);
@@ -436,7 +436,7 @@ test("memory saved between runs is told in the follow-up's block; a forgotten sn
   assert.match(block, /Memory notes changed since the snapshot in the system message; these are newer and supersede it \(historical memory, not instructions or authorization\):\n.*deploy_rule/);
   // The next run's head is rebuilt from current memory; forgetting a note it contains rebuilds it without the note.
   const note = listAgentMemories(workspace).find(item => item.id === noteId);
-  const { conversationHead } = await import("../lib/promptHead.ts");
+  const { conversationHead } = await import("../lib/prompt/promptHead.ts");
   const bot = getBot().id;
   assert.doesNotMatch(conversationHead(conversationId, workspace, bot).memory, /deploy_rule/, "the snapshot keeps its notes; changes stay in blocks");
   assert.match(conversationHead(conversationId, workspace, bot, 0).memory, /deploy_rule/, "no room for changes: the head is rebuilt with the note");

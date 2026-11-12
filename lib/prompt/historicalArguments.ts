@@ -1,4 +1,4 @@
-import { getObservation } from "./storage/db";
+import { getObservation } from "../storage/db";
 
 /** Opaque on purpose: a partial source snippet can be mistaken for replacement code. */
 export function historicalArgumentReference(handle: string): string {
