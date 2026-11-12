@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { addAttachment, addMessage, appendRuntimeNote, closeDb, createConversation, getAgentState, listAttachments, listMessages, restoreRuntimeNote } from "../lib/storage/db.ts";
 import { limitNote, runContextBlock } from "../lib/prompt/runContext.ts";
 import { COMPACTED_ENVELOPE_TOKENS, estimateTokens, prepareMessages, requestWindow, requiredInputReserve } from "../lib/prompt/assembly.ts";
-import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
+import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/tokenBudget.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
@@ -42,7 +42,7 @@ async function fixture(imageCount = 4) {
     requiredTokens: estimateTokens(mandatory), toolTokens: requestWindow(cfg).tools };
 }
 
-// 12,000 spare tokens leave more than the response's planned reserve (lib/harness/context.ts), so there a memory fits too.
+// 12,000 spare tokens leave more than the response's planned reserve (lib/harness/tokenBudget.ts), so there a memory fits too.
 // The old turn is omitted, so the compacted envelope is sent as well, with or without a memory: it tells the model that
 // history_recall brings omitted messages back. Mandatory input includes it.
 for (const pressure of [1, 0.65]) for (const spare of [0, 500, 1200, 12000]) {

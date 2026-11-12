@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { addMessage, appendRuntimeNote, closeDb, createConversation, getAgentState, getObservation, insertRun, listMessages, listObservations, saveMemory, saveRunContextBlock } from "../lib/storage/db.ts";
 import { runContextBlock } from "../lib/prompt/runContext.ts";
 import { estimateTokens, prepareMessages, requestWindow, requiredInputReserve } from "../lib/prompt/assembly.ts";
-import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
+import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/tokenBudget.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { runChat } from "../lib/agent/llm.ts";

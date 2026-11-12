@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { addAttachment, addMessage, closeDb, createConversation, getAgentState, listAttachments, listMessages } from '../lib/storage/db.ts';
 import { imageTokens, prepareMessages, requiredInputReserve } from '../lib/prompt/assembly.ts';
-import { CONTEXT_MARGIN_TOKENS as MARGIN } from '../lib/harness/context.ts';
+import { CONTEXT_MARGIN_TOKENS as MARGIN } from '../lib/harness/tokenBudget.ts';
 import { recallImage } from '../lib/prompt/observations.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';

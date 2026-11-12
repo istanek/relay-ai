@@ -12,7 +12,7 @@ import { asCodingWorker, asWorker } from "../lib/team/workerPolicy.ts";
 import { runChat } from "../lib/agent/llm.ts";
 
 /**
- * Output reservation by role (lib/harness/context.ts): the history is planned against the role's reserve (coordinator
+ * Output reservation by role (lib/harness/tokenBudget.ts): the history is planned against the role's reserve (coordinator
  * 4k, coding worker 6k, consultant 4k, closing 3k; less below 32k) instead of the whole output ceiling, each request
  * still gets what its prompt leaves up to the ceiling, and the optional compacted memory never takes the planned reserve.
  */

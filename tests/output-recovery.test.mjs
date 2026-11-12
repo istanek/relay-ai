@@ -7,7 +7,7 @@ import { addAttachment, addMessage, closeDb, createConversation, listMessages, l
 import { getBot, saveBot } from "../lib/team/bots.ts";
 import { estimateTokens } from "../lib/prompt/assembly.ts";
 import { tokenCounter } from "../lib/prompt/contextPolicy.ts";
-import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
+import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/tokenBudget.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { runChat } from "../lib/agent/llm.ts";
 import { beginRun } from "../lib/agent/runs.ts";

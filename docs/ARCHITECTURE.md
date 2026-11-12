@@ -78,7 +78,7 @@ sequenceDiagram
 - **Run setup.** Build the prompt head (`lib/prompt/prompts.ts`, `lib/prompt/promptHead.ts`, `lib/prompt/runContext.ts`), discover the
   model's capacity once, set budgets (`lib/agent/runBudget.ts`, `lib/team/taskCoordinator.ts`).
 - **Round preparation.** `prepareMessages` (`lib/prompt/assembly.ts`) rebuilds the conversation from SQLite, including tool
-  rows, fits it into the token budget (`lib/harness/context.ts`, `lib/prompt/contextPolicy.ts`) and compacts old history
+  rows, fits it into the token budget (`lib/harness/tokenBudget.ts`, `lib/prompt/contextPolicy.ts`) and compacts old history
   when needed.
 - **Model turn.** `streamTurn` (`lib/models/provider.ts`) sends the request (section 8) and streams text, reasoning and tool
   calls back.
@@ -328,7 +328,7 @@ worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseli
 - **One large import cycle** (about 160 modules counting type-only imports), with dynamic imports used to break
   initialization cycles.
 - **Ambiguous names.** Several unrelated modules are called "context" (`lib/prompt/assembly.ts` assembles prompts,
-  `lib/harness/context.ts` counts tokens).
+  `lib/harness/tokenBudget.ts` counts tokens).
 
 The order of work: a tool registry, splitting the two largest functions into pure decisions and thin adapters
 (the `lib/harness/` pattern), folders and names, a data layer, then automatic CI.

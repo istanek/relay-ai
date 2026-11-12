@@ -4,13 +4,13 @@ import sharp from "sharp";
 import {
   CALIBRATION, COMPACTION, CONTEXT_MARGIN_TOKENS, MAX_IMAGE_TOKENS, MESSAGE_OVERHEAD_TOKENS, OUTPUT_RESERVE_TOKENS, TokenCalibration,
   compactionTarget, contextBudget, countMessages, countTools, imageSize, imageTokens, inputRoom, outputReserve, shouldCompact, textTokens, utf8Bytes,
-} from "../lib/harness/context.ts";
+} from "../lib/harness/tokenBudget.ts";
 import { estimateTokens, observePromptTokens } from "../lib/prompt/assembly.ts";
 import { requestBudget, responseRole, sendsTools, tokenCounter } from "../lib/prompt/contextPolicy.ts";
 import { asCodingWorker, asWorker } from "../lib/team/workerPolicy.ts";
 
 /**
- * lib/harness/context.ts: counting as the model reads it, per-model calibration, and the input budget a request may
+ * lib/harness/tokenBudget.ts: counting as the model reads it, per-model calibration, and the input budget a request may
  * fill. The module is pure; the app adapter is lib/prompt/contextPolicy.ts.
  */
 

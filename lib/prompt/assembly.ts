@@ -19,7 +19,7 @@ import { assertGoogleConversationAccess, hasGoogleSources } from "../integration
 import { historicalArgumentReference } from "./historicalArguments";
 import { COMPACTED_LABEL, LIMIT_NOTE_PREFIX, NOTE_LABEL, RUN_CONTEXT_LABEL, isAppEnvelope, type RunContextRef } from "./runContext";
 import { compactionTarget, requestBudget, sendsTools, shouldCompact, tokenCounter, type TokenCounter } from "./contextPolicy";
-import { COMPACTION, inputRoom, type ContextBudget } from "../harness/context";
+import { COMPACTION, inputRoom, type ContextBudget } from "../harness/tokenBudget";
 import { contractForModel } from "../harness/contract";
 import { echoedTurns, reasoningEcho, stepHorizon, type ReasoningEcho } from "./reasoningEcho";
 import { log } from "../platform/log";
@@ -27,11 +27,11 @@ import { DEFERRED_HEAD_MEMORY, projectedMemoryLimit, saveMemoryProjection } from
 import { createPlanningEvidence } from "./runEvidenceContext";
 import { humanConversationContext, humanConversationRenderer, type HumanConversationContext } from "./humanConversationContext";
 
-export { imageTokens } from "../harness/context";
+export { imageTokens } from "../harness/tokenBudget";
 export { observePromptTokens } from "./contextPolicy";
 
 /**
- * Planned tokens of these messages for the request's model (lib/harness/context.ts): the text as the model reads it
+ * Planned tokens of these messages for the request's model (lib/harness/tokenBudget.ts): the text as the model reads it
  * times the model's learned ratio, plus images by their pixels. Without a model, the ratio every model starts with.
  */
 export const estimateTokens = (messages: Message[], cfg?: Pick<TurnConfig, "endpoint" | "model">): number => tokenCounter(cfg).messages(messages);
@@ -439,7 +439,7 @@ function messageUnits(conversationId: string, count: TokenCounter, current?: Run
 /** The speaker: its toolset sizes the catalog, its id picks the turns whose reasoning goes back (lib/prompt/reasoningEcho.ts). */
 type ToolBot = NonNullable<Parameters<typeof availableTools>[0]> & { id?: string };
 /**
- * What one request may use (lib/harness/context.ts): the counter for its model, the catalog it sends (none for a
+ * What one request may use (lib/harness/tokenBudget.ts): the counter for its model, the catalog it sends (none for a
  * closing answer, lib/prompt/contextPolicy.ts sendsTools), its budget, and the compacted envelope's own framing.
  */
 export type RequestWindow = { count: TokenCounter; limit: number; tools: number; budget: ContextBudget; envelope: number };
@@ -449,7 +449,7 @@ export function requestWindow(cfg: TurnConfig, bot?: ToolBot, conversationId?: s
   const budget = requestBudget(cfg, sent ? count.tools(availableTools(bot, conversationId)) : 0, sent);
   return { count, limit: budget.contextLimit, tools: budget.tools, budget, envelope: count.messages([compactedMessage("", "")]) };
 }
-/** The response room compaction keeps free for this speaker (lib/harness/context.ts outputReserve), for the run.capacity log. */
+/** The response room compaction keeps free for this speaker (lib/harness/tokenBudget.ts outputReserve), for the run.capacity log. */
 export const outputReserveFor = (cfg: TurnConfig, bot?: ToolBot, conversationId?: string) => requestWindow(cfg, bot, conversationId).budget.reserve;
 const MEMORY_RESERVE_TOKENS = 1700;
 /** Less room than this for a rebuilt memory is not worth a summary (or an auxiliary request for one): the envelope then
@@ -739,7 +739,7 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
   const plan: Plan = { units, kept, selected, omitted, fresh: [], packs: [], forced: false, restore, compacted: restore || changedHumanProjection(selected), overflow: false, wire, workspace, echo, dropped: false,
     memory: stored ? memory : "", task: stored ? task : "", rebuild: false, refit: false, budget, goal: budget, before, base, memoryTokens: storedTokens, window };
   // A step that could not reach its target leaves the next one waiting until the budget is full (shouldCompact,
-  // lib/harness/context.ts): compact() left half of the room below it to append into. Only a step at this window counts.
+  // lib/harness/tokenBudget.ts): compact() left half of the room below it to append into. Only a step at this window counts.
   const record = state.compaction;
   const previous = !restore && record !== null && record.limit === limit ? record : null;
   if (!shouldCompact(before, budget, previous) && before - margin <= ceiling) return plan;
@@ -866,7 +866,7 @@ export function requiredInputReserve(conversationId: string, _requestIndex: numb
   const { budget, tools: toolTokens, limit } = plan.window, fixed = toolTokens + budget.margin;
   const framing = overheadOf(plan.selected.filter(plan.kept)), inputTokens = plan.base - framing;
   // Historical memory is optional: it gets what the input leaves after the response's planned reserve
-  // (lib/harness/context.ts), or after 1k tokens when this request's limit is smaller, so a rebuilt memory never takes the
+  // (lib/harness/tokenBudget.ts), or after 1k tokens when this request's limit is smaller, so a rebuilt memory never takes the
   // room compaction keeps for the response. Indispensable input may still reduce the response down to the run's
   // 128-token minimum in the caller.
   const responseReserve = Math.max(128, Math.min(cfg.maxTokens, 1024));

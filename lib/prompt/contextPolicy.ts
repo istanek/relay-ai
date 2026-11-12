@@ -1,5 +1,5 @@
 /**
- * The app's side of lib/harness/context.ts: which model a request counts tokens for, who answers it, whether it sends
+ * The app's side of lib/harness/tokenBudget.ts: which model a request counts tokens for, who answers it, whether it sends
  * tools, and where learned token ratios are kept.
  *
  * Compaction with hysteresis (speed plan step 5): llama.cpp and cloud prompt caches reuse only the prefix a request
@@ -9,11 +9,11 @@
  * to COMPACTION.target; the requests after it only append until the trigger is passed again (lib/prompt/assembly.ts).
  */
 import { BYTES_PER_TOKEN, contextBudget, countMessages, countTools, textTokens, TokenCalibration, type CalibrationState, type ContextBudget,
-  type RawCount, type ResponseRole } from "../harness/context";
+  type RawCount, type ResponseRole } from "../harness/tokenBudget";
 import { contextLimit, type Message, type TurnConfig } from "../models/provider";
 import { executionRole } from "../team/workerPolicy";
 
-export { COMPACTION, compactionTarget, shouldCompact } from "../harness/context";
+export { COMPACTION, compactionTarget, shouldCompact } from "../harness/tokenBudget";
 
 // One store for every route bundle of the server, like the model facts (lib/models/modelContext.ts). Kept for the life of the
 // process: a restart relearns from the first report, which is one request away.
@@ -50,7 +50,7 @@ export function tokenCounter(cfg?: ModelRef): TokenCounter {
 /**
  * Learns from a sent request: what it contained (messages as sent, including system messages added after
  * preparation, and the tools it offered) against the prompt size the provider reported. Reports that cannot be a
- * measurement of this prompt are ignored (lib/harness/context.ts CALIBRATION.plausible).
+ * measurement of this prompt are ignored (lib/harness/tokenBudget.ts CALIBRATION.plausible).
  */
 export function observePromptTokens(cfg: ModelRef, messages: readonly Message[], tools: readonly unknown[] | undefined, promptTokens: number): boolean {
   const sent = countMessages(messages);
@@ -74,7 +74,7 @@ function workingRole(): ResponseRole {
 export const responseRole = (cfg: Pick<TurnConfig, "withoutTools">): ResponseRole => sendsTools(cfg) ? workingRole() : "closing";
 
 /**
- * The request's budget (lib/harness/context.ts contextBudget). The reserve is capped by the run's output ceiling
+ * The request's budget (lib/harness/tokenBudget.ts contextBudget). The reserve is capped by the run's output ceiling
  * (cfg.outputReserve), which stays the same for one request's smaller limit, so the budget does not move within a run.
  * toolsSent: whether the catalog is charged; by default whether this request sends it.
  */

@@ -8,7 +8,7 @@ import { addMessage, closeDb, createConversation, getAgentState, getObservation,
 import { archiveIfLarge, withHandle } from "../lib/prompt/observations.ts";
 import { estimateTokens, prepareMessages, requestWindow, requiredInputReserve } from "../lib/prompt/assembly.ts";
 import { tokenCounter } from "../lib/prompt/contextPolicy.ts";
-import { COMPACTION } from "../lib/harness/context.ts";
+import { COMPACTION } from "../lib/harness/tokenBudget.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { activeRun } from "../lib/agent/runs.ts";
@@ -18,7 +18,7 @@ import { sseData } from "../lib/platform/sse.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 
 /**
- * Compaction with hysteresis (speed plan step 5, lib/harness/context.ts): the history is rendered from stored state and
+ * Compaction with hysteresis (speed plan step 5, lib/harness/tokenBudget.ts): the history is rendered from stored state and
  * rewritten only by a compaction step when a request passes 85% of the budget; the step packs, then omits, down to 55%,
  * and the requests after it only append. The scripted two-run coding conversation of the replay kit goes through the
  * real chat route; a reducer model is configured, so any auxiliary summary shows up as a request to it.
