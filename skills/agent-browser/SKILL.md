@@ -8,9 +8,9 @@ description: >
   web searches and static page reads can use the harness's existing web tools.
 ---
 
-# Agent browser in Spark
+# Agent browser in Relay AI
 
-In the RTX SPARK AI desktop app the built-in `browser` tool opens workspace
+In the Relay AI desktop app the built-in `browser` tool opens workspace
 pages, localhost apps and websites on the app's own Chromium and reports console
 errors, failed requests and screenshots, with no CLI or child process. Prefer
 it; use this skill only when the user asks for agent-browser or their installed
