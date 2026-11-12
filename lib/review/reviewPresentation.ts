@@ -4,6 +4,7 @@ import { CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD } from "../agent/continuePrompt";
 import { verificationScope } from "./verificationScope";
 import { codingGateReason } from "../team/codingReviewReasons";
 import type { CodingPhase } from "../harness/completion";
+import { listed } from "../harness/wording";
 /** Fixer imports it from here; the one definition is lib/agent/continuePrompt.ts. */
 export { CONTINUE_PROMPT };
 
@@ -259,7 +260,7 @@ export function reviewSummary(review?: SemanticReview | null): { label: string; 
   const thresholds = storedThresholds(review), { unclear, notShown } = openQuestions(review, thresholds), leaning = negativeLeans(review, thresholds.problemLean);
   // A leaning question is named once, with where it leans, not again among the undecided or not shown ones.
   const leaningLabels = new Set(leaning.map(id => reviewCriterionLabel(id, review))), open = unclear.filter(label => !leaningLabels.has(label)), unshown = notShown.filter(label => !leaningLabels.has(label));
-  const parts = [open.length ? `No clear judgment on: ${open.join("; ")}.` : "", unshown.length ? `Not shown by the supplied evidence: ${unshown.join("; ")}.` : ""].filter(Boolean);
+  const parts = [open.length ? `No clear judgment on: ${listed(open)}.` : "", unshown.length ? `Not shown by the supplied evidence: ${listed(unshown)}.` : ""].filter(Boolean);
   // Only gaps that could change a decision earn the caveat; receipts written before phase B only know the boolean.
   const limited = review.gaps ? blockingGaps(review.gaps, Object.keys(reviewAnswers(review))).length > 0 : review.coverage === "excerpted";
   if (leaning.length) return { label: "Jev: possible concern", tone: "warning",

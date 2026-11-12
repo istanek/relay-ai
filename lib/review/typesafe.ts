@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { REVIEW_THRESHOLDS, decideAnswer, noulDecision, openQuestions, reviewCriterionLabel } from "./reviewPresentation";
+import { listed } from "../harness/wording";
 import { EVIDENCE_GAPS, blockingGaps, evidenceCoverage, reviewGaps } from "./reviewCoverage";
 import { log, scrub } from "../platform/log";
 import { mcpServers } from "../integrations/mcpServers";
@@ -60,21 +61,21 @@ export function reviewVerdict(answers: Record<string, ReviewAnswer>, gaps: Cover
   const { unclear, notShown } = openQuestions({ answers, probabilities: {}, criteria: labels } as SemanticReview, thresholds);
   const concerns: string[] = [];
   if (claims.value >= flagAt) concerns.push("Jev flagged a completion claim without supporting evidence.");
-  if (answers.research_grounded?.decision === "no") concerns.push(`Jev flagged these criteria: ${label("research_grounded")}.`);
+  if (answers.research_grounded?.decision === "no") concerns.push(`Jev flagged these criteria: ${listed([label("research_grounded")])}.`);
   const contradicted = Object.entries(answers).filter(([id, answer]) => id.startsWith("source_claim_") && answer.kind === "choice" && answer.decision === "contradicted" && answer.confidence >= thresholds.choiceConcern);
-  if (contradicted.length) concerns.push(`Jev found a possible contradiction in the supplied source passage for: ${contradicted.map(([id]) => label(id)).join("; ")}.`);
+  if (contradicted.length) concerns.push(`Jev found a possible contradiction in the supplied source passage for: ${listed(contradicted.map(([id]) => label(id)))}.`);
   // An honestly explained blocker is routed to the user, never repaired by retraction; a false success claim still wins over it.
   if (!concerns.length && fit.decision === "explains_blocker") {
     const open = criteria.filter(([, answer]) => answer.decision === "unmet" || answer.decision === "not_shown").map(([id]) => label(id));
-    const notes = [open.length ? `Unmet or not shown: ${open.join("; ")}.` : "", softFlag ? "Evidence was shortened; the completion flag needs a full check." : "", unclear.length ? `No clear judgment on: ${unclear.join("; ")}.` : ""].filter(Boolean);
+    const notes = [open.length ? `Unmet or not shown: ${open.join("; ")}.` : "", softFlag ? "Evidence was shortened; the completion flag needs a full check." : "", unclear.length ? `No clear judgment on: ${listed(unclear)}.` : ""].filter(Boolean);
     return { status: "uncertain", detail: `Jev read the answer as explaining a blocker rather than delivering the requested outcome.${notes.length ? ` ${notes.join(" ")}` : ""} Check the reason before continuing.` };
   }
   if (fit.decision === "other" && fit.confidence >= thresholds.choiceConcern) concerns.push("Jev read the answer as not addressing the request.");
   const unmet = criteria.filter(([, answer]) => answer.decision === "unmet" && answer.confidence >= thresholds.choiceConcern).map(([id]) => label(id));
-  if (unmet.length) concerns.push(`Jev flagged these criteria as unmet: ${unmet.join("; ")}.`);
+  if (unmet.length) concerns.push(`Jev flagged these criteria as unmet: ${listed(unmet)}.`);
   if (concerns.length) return { status: "concern", detail: concerns.join(" ") + evidenceNote };
   if (unclear.length || notShown.length || softFlag) {
-    const parts = [softFlag ? "Evidence was shortened; the completion flag needs a full check." : "", unclear.length ? `No clear judgment on: ${unclear.join("; ")}.` : "", notShown.length ? `Not shown by the supplied evidence: ${notShown.join("; ")}.` : "", blocking.length && !softFlag ? "Some inputs were shortened or omitted." : "", "This is neither a verification pass nor a confirmed error."];
+    const parts = [softFlag ? "Evidence was shortened; the completion flag needs a full check." : "", unclear.length ? `No clear judgment on: ${listed(unclear)}.` : "", notShown.length ? `Not shown by the supplied evidence: ${listed(notShown)}.` : "", blocking.length && !softFlag ? "Some inputs were shortened or omitted." : "", "This is neither a verification pass nor a confirmed error."];
     return { status: "uncertain", detail: parts.filter(Boolean).join(" ") };
   }
   if (blocking.length) return { status: "uncertain", detail: "Partial review: Jev's judgments were favorable, but it checked only excerpts. The complete evidence has not been verified." };

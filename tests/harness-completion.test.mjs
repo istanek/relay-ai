@@ -1,4 +1,5 @@
 // The pure completion decision: one snapshot of evidence in, one outcome out, and a blocked state always says what to do.
+import { listed } from '../lib/harness/wording.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateCompletion } from '../lib/harness/completion.ts';
@@ -125,4 +126,12 @@ test('the field of a saved status, not its wording, says that a requirement need
   const addsCheck = decision => decision.actions.some(action => /Add a check that can prove/.test(action));
   assert.ok(addsCheck(decide({ ...requirement, detail: 'any wording', needsCheck: true })));
   assert.ok(!addsCheck(decide({ ...requirement, detail: 'no result yet for c1; run verify_task' })));
+});
+
+// UI checks 2026-11-12: a check's detail or a claim that is a sentence left the sentence around it with two full stops.
+test('a list inside a sentence is joined without the full stop of each item', () => {
+  assert.equal(listed(['c1 failed. Do not repeat the action.', 'c2 lacks expected text'], ' | '), 'c1 failed. Do not repeat the action | c2 lacks expected text');
+  assert.equal(`for: ${listed(['The launch date is 13 October 2026.'])}.`, 'for: The launch date is 13 October 2026.');
+  assert.equal(listed(['one', 'two. ', 'three...']), 'one; two; three');
+  assert.equal(listed([]), '');
 });

@@ -14,6 +14,7 @@
  * review it follows, because that sentence reads the same after every review.
  */
 import { readContractStatus, type ContractStatus } from "./contract";
+import { listed } from "./wording";
 
 /**
  * Where a coding task stands for its coordinator: no worker has run yet, a batch is still to be assigned, the
@@ -134,7 +135,7 @@ function failedVerification(verification: NonNullable<CompletionSnapshot["verifi
   const uncovered = readContractStatus(verification.requirements)?.requirements.filter(item => item.state !== "covered") ?? [];
   const failures = verification.failures.slice(0, 4);
   const parts = [
-    failures.length ? `Failed checks: ${failures.join(" | ")}${verification.failures.length > 4 ? ` (and ${verification.failures.length - 4} more)` : ""}.` : "",
+    failures.length ? `Failed checks: ${listed(failures, " | ")}${verification.failures.length > 4 ? ` (and ${verification.failures.length - 4} more)` : ""}.` : "",
     uncovered.length ? `Not yet proven: ${uncovered.slice(0, 4).map(item => `${item.id} (${item.detail})`).join("; ")}.` : "",
   ].filter(Boolean);
   const actions = ["Fix the work where a check is right, then run verify_task."];
