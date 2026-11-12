@@ -46,7 +46,7 @@ provedení této změny stále vyžaduje ověření na příslušném stroji.
 - Firemní OAuth experimenty nejsou součástí změny. Nejsou publikované přihlašovací
   údaje, osobní chaty ani testovací profily.
 - Linux/DGX backend, vzdálené ovládání a mobilní klient zůstávají navazujícími
-  milníky podle [dohodnutého plánu](../REMOTE-LINUX-ROADMAP.md).
+  milníky podle [dohodnutého plánu](REMOTE-LINUX-ROADMAP-2026-10-30.md).
 
 Podrobnosti a skutečné výsledky jsou v
 [popisu sdílených znalostí](../SHARED-PROJECT-KNOWLEDGE.md) a

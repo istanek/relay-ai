@@ -98,4 +98,4 @@ Windows x64 results do not establish native execution elsewhere.
 
 This work does not add cross-device synchronization or change Jev routing
 thresholds. The separately agreed independent backend, Linux ARM64/DGX host and
-mobile access milestones remain in [REMOTE-LINUX-ROADMAP.md](REMOTE-LINUX-ROADMAP.md).
+mobile access milestones remain in [REMOTE-LINUX-ROADMAP.md](reports/REMOTE-LINUX-ROADMAP-2026-10-30.md).

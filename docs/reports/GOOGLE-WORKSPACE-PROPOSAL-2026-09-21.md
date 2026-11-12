@@ -1,7 +1,7 @@
 # Google Workspace and Gmail for agents
 
 Original proposal, 2026-09-21. The first read-only implementation is now in source;
-see [setup and current behavior](GOOGLE-WORKSPACE.md). The sections below retain
+see [setup and current behavior](../GOOGLE-WORKSPACE.md). The sections below retain
 the original architecture target and future phases, not a shipped-feature list.
 Scope: Google Workspace, including Gmail, Drive/Documents and Calendar.
 Google Chat Spaces is outside the first version.

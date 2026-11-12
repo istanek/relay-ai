@@ -31,7 +31,7 @@ The current release is **2.5.0**: [release notes](releases/RELEASE-2.5.0.md),
 | [HTTP-PERIMETER.md](HTTP-PERIMETER.md) | Loopback session, per-route policy and browser origin rules. |
 | [COMMAND-LIFETIME.md](COMMAND-LIFETIME.md) | Windows Job Objects, termination proof and uncertain operations. |
 | [RUN-HEALTH.md](RUN-HEALTH.md) | Passive Spectre diagnostics, activity versus evidence, waits and limits. |
-| [SPECTRE-RECOVERY-BOUNDARY.md](SPECTRE-RECOVERY-BOUNDARY.md) | Where independent task recovery would begin and end (design, not implemented). |
+| [SPECTRE-RECOVERY-BOUNDARY.md](reports/SPECTRE-RECOVERY-BOUNDARY-2026-11-05.md) | Where independent task recovery would begin and end (design, not implemented). |
 | [JEV-EVIDENCE-WORKFLOW.md](JEV-EVIDENCE-WORKFLOW.md) | How Jev's findings lead to evidence reads and revised answers. |
 | [JEV-OUTCOME-MEASUREMENT.md](JEV-OUTCOME-MEASUREMENT.md) | The layer that records Jev's decisions and their outcomes. |
 | [MODEL-COMPATIBILITY.md](MODEL-COMPATIBILITY.md) | Hardware fit checks, GGUF/runtime pairing, image projectors. |
@@ -44,17 +44,17 @@ The current release is **2.5.0**: [release notes](releases/RELEASE-2.5.0.md),
 | [LINUX-PREVIEW.md](LINUX-PREVIEW.md), [MACOS-PREVIEW.md](MACOS-PREVIEW.md) | Building and running on Linux and macOS. |
 | [WINDOWS-ARM64-RUNNER.md](WINDOWS-ARM64-RUNNER.md) | The Windows ARM64 CI runner. |
 | [AGENT-BENCHMARK.md](AGENT-BENCHMARK.md) | The small agent benchmark (`npm run test:harness`). |
-| [RESEARCH-NOTES.md](RESEARCH-NOTES.md) | Provenance of adapted research mechanisms versus paper claims. |
+| [RESEARCH-NOTES.md](reports/RESEARCH-NOTES-2026-09-19.md) | Provenance of adapted research mechanisms versus paper claims. |
 
 ## Proposals and reference material
 
-- [SPARK-ORCHESTRATOR-PROPOSAL.md](SPARK-ORCHESTRATOR-PROPOSAL.md): a coordinator design (Czech);
+- [SPARK-ORCHESTRATOR-PROPOSAL.md](reports/SPARK-ORCHESTRATOR-PROPOSAL-2026-09-21.md): a coordinator design (Czech);
   [the 22 September 2026 implementation state](reports/ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md) says which parts
   existed then.
-- [GOOGLE-WORKSPACE-PROPOSAL.md](GOOGLE-WORKSPACE-PROPOSAL.md): the broader Google design beyond the first
+- [GOOGLE-WORKSPACE-PROPOSAL.md](reports/GOOGLE-WORKSPACE-PROPOSAL-2026-09-21.md): the broader Google design beyond the first
   implementation.
-- [REMOTE-LINUX-ROADMAP.md](REMOTE-LINUX-ROADMAP.md): an independent backend, Linux ARM64 hosting and mobile web.
-- [OPENBOT-NOTES.md](OPENBOT-NOTES.md): external notes, not implemented features.
+- [REMOTE-LINUX-ROADMAP.md](reports/REMOTE-LINUX-ROADMAP-2026-10-30.md): an independent backend, Linux ARM64 hosting and mobile web.
+- [OPENBOT-NOTES.md](reports/OPENBOT-NOTES-2026-09-21.md): external notes, not implemented features.
 
 ## Dated documents
 

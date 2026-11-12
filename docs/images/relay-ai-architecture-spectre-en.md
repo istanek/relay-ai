@@ -29,7 +29,7 @@ The picture describes development source, not the published installer or release
 - Jev supplies optional assessments; it does not own tasks or grant permissions.
 
 Implementation details: [run health](../RUN-HEALTH.md),
-[recovery boundary](../SPECTRE-RECOVERY-BOUNDARY.md),
+[recovery boundary](../reports/SPECTRE-RECOVERY-BOUNDARY-2026-11-05.md),
 [model admission](../reports/LOCAL-INFERENCE-BUDGET-2026-11-04.md),
 [context and completion](../reports/CODING-INPUT-RETENTION-2026-11-05.md).
 The separate `../architecture-overview.svg` is a historical 1.0.6 diagram;

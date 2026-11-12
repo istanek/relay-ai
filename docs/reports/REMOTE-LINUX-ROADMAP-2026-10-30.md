@@ -6,7 +6,7 @@ compact activity changes on both macOS and Windows.
 
 ## 1. Passive Spectre — current implementation
 
-See [RUN-HEALTH.md](RUN-HEALTH.md). Establish trustworthy activity/evidence
+See [RUN-HEALTH.md](../RUN-HEALTH.md). Establish trustworthy activity/evidence
 diagnostics before adding recovery or sending remote notifications.
 
 ## 2. Independent backend and Linux ARM64 host

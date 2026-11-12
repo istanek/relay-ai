@@ -53,6 +53,6 @@ including incomplete checks and failures discovered during that work.
 
 The subsequent source-grounded [architecture package](ARCHITECTURE-REVIEW.md)
 expands the runtime, data and desktop boundaries and separates them from the
-[future Spark coordinator proposal](../SPARK-ORCHESTRATOR-PROPOSAL.md). The user
+[future Spark coordinator proposal](SPARK-ORCHESTRATOR-PROPOSAL-2026-09-21.md). The user
 requested independent review before a new installer; the package includes a
 [review brief](REVIEW-BRIEF.md) with focused questions and an evidence format.

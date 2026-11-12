@@ -56,7 +56,7 @@ Sources: [API](https://docs.typesafe.ai/api),
 [Noul](https://docs.typesafe.ai/primitives/noul),
 [citation-check cookbook](https://docs.typesafe.ai/cookbooks/citation_check).
 
-The installed skill is `C:/Users/istanek/.agents/skills/typesafe-ai/SKILL.md`.
+The installed skill is `<home>/.agents/skills/typesafe-ai/SKILL.md`.
 Installed through the skills CLI once (not the Claude marketplace method).
 
 The harness batches narrowly scoped Noul questions against a bounded candidate

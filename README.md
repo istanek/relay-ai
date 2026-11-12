@@ -490,8 +490,8 @@ dependencies, runs checks, builds both Mac variants and opens the output folder.
   downloaded models, external browser CLI or third-party skill is bundled.
 
 See [autonomy behavior and limits](docs/AUTONOMY.md) and
-[research provenance](docs/RESEARCH-NOTES.md). This repository is currently
+[research provenance](docs/reports/RESEARCH-NOTES-2026-09-19.md). This repository is currently
 `UNLICENSED`; no public redistribution license is granted.
 
-The [original Google Workspace proposal](docs/GOOGLE-WORKSPACE-PROPOSAL.md)
+The [original Google Workspace proposal](docs/reports/GOOGLE-WORKSPACE-PROPOSAL-2026-09-21.md)
 records the broader design and later phases beyond the first implementation.

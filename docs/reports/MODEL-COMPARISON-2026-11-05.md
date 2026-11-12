@@ -190,4 +190,4 @@ The earlier 1h47m42s run proved sustained execution and UI responsiveness but
 failed output correctness. A short comparison cannot replace successful long
 coding and multi-agent validation, native ARM64/macOS checks, or the explicitly
 unimplemented backend-crash continuation described in
-[the recovery boundary](../SPECTRE-RECOVERY-BOUNDARY.md).
+[the recovery boundary](SPECTRE-RECOVERY-BOUNDARY-2026-11-05.md).

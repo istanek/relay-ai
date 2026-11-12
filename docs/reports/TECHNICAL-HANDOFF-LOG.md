@@ -852,7 +852,7 @@ are bounded smoke tests, not new endurance or model-quality claims. Both
 Windows NSIS payloads were extracted and byte/architecture verified.
 See [repair validation](REPAIR-VALIDATION-2026-11-08.md) for proof paths and limits.
 
-Linux deployment is complete on `istanek@192.168.1.114`. The existing launcher
+Linux deployment is complete on `<user>@<linux-host>`. The existing launcher
 `/home/istanek/relay-linux-build-20261108/Start-Relay-Preview.sh` now starts
 `/home/istanek/relay-refresh-build-20261108/dist/Relay-AI-2.5.0-linux-arm64.AppImage`,
 preserving the interactive profile/workspace and desktop icon. Its real managed
@@ -923,7 +923,7 @@ or published in this task.
 
 ## Linux preview checkpoint — 8 November 2026
 
-User authorized a native Omarchy trial on `istanek@192.168.1.114`; SSH key
+User authorized a native Omarchy trial on `<user>@<linux-host>`; SSH key
 authentication now works. Work is on `feat/linux-arm64-preview`, based on
 published-main commit `2832235`. No existing release has been replaced.
 See [Linux preview](../LINUX-PREVIEW.md) for scope, build commands and measured
@@ -3730,7 +3730,7 @@ not successful retries of the same full workload.
 Spectre is a separate **read-only observer**, not an independent task backend.
 Hard-kill/reopen testing proves an interrupted run is retained and an accepted
 Stop stays stopped. Automatic continuation after a backend crash is not
-implemented; see [the recovery boundary](../SPECTRE-RECOVERY-BOUNDARY.md).
+implemented; see [the recovery boundary](SPECTRE-RECOVERY-BOUNDARY-2026-11-05.md).
 
 Latest native verification remains blocked before test execution by GitHub
 account billing/spending limits: [macOS 41996641052](https://github.com/istanek/relay-ai/actions/runs/41996641052)
@@ -5159,7 +5159,7 @@ forgetting and backup semantics, and
 evidence and the limits of the current Jev sample. This does not enable dynamic
 model switching or corporate subscription OAuth. The independent backend and
 remote Linux/mobile work remains a separate
-[agreed roadmap](../REMOTE-LINUX-ROADMAP.md).
+[agreed roadmap](REMOTE-LINUX-ROADMAP-2026-10-30.md).
 
 The tested local morning preview is
 `.release/memory-project-preview-2026-11-02-v2`, build
@@ -8716,7 +8716,7 @@ end as `needs_review`, preserving the unfinished task.
 Read [implementation and omissions](ORCHESTRATOR-IMPLEMENTATION-2026-09-22.md),
 [architecture decisions](ARCHITECTURE-REVIEW-DECISIONS.md) and
 [live candidate evidence](LIVE-VALIDATION-2026-09-22.md). The broader
-[orchestrator proposal](../SPARK-ORCHESTRATOR-PROPOSAL.md) includes future ideas;
+[orchestrator proposal](SPARK-ORCHESTRATOR-PROPOSAL-2026-09-21.md) includes future ideas;
 do not treat the entire proposal as implemented functionality.
 
 ### Google Workspace, Gmail and activity
@@ -9173,7 +9173,7 @@ Important contracts to preserve:
   Safetensors downloads do not install vLLM/SGLang automatically.
 
 Detailed behavior: [autonomy/bots/tasks](../AUTONOMY.md), [tester guide](../TESTING.md),
-[research provenance](../RESEARCH-NOTES.md). [OpenBot notes](../OPENBOT-NOTES.md) are
+[research provenance](RESEARCH-NOTES-2026-09-19.md). [OpenBot notes](OPENBOT-NOTES-2026-09-21.md) are
 proposals/reference material, not a list of implemented features.
 
 ## Code map
@@ -9268,7 +9268,7 @@ Unreleased desktop/harness follow-up on `fix/handoff-continuation`:
   The user explicitly requested no new installer yet and a detailed architecture
   document for independent agent review before further implementation/release work.
   Start that review with [ARCHITECTURE-REVIEW.md](ARCHITECTURE-REVIEW.md), its three
-  technical appendices, [the proposed coordinator](../SPARK-ORCHESTRATOR-PROPOSAL.md)
+  technical appendices, [the proposed coordinator](SPARK-ORCHESTRATOR-PROPOSAL-2026-09-21.md)
   and [REVIEW-BRIEF.md](REVIEW-BRIEF.md). Proposed orchestration is not implemented.
 - Approved handoffs carry a durable six-part work packet and explicit recipient
   state. A narrow detector repairs a stale transfer acknowledgement at most once,

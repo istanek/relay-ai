@@ -25,7 +25,7 @@ model, exploit, účetní operaci nebo živý test. Tvrzení o budoucím chován
 označena za již ověřená.
 
 Výchozí podklady: [současná architektura](ARCHITECTURE-REVIEW.md),
-[návrh orchestrátora](../SPARK-ORCHESTRATOR-PROPOSAL.md),
+[návrh orchestrátora](SPARK-ORCHESTRATOR-PROPOSAL-2026-09-21.md),
 [živé výsledky](LIVE-VALIDATION-2026-09-21.md).
 
 ## 1. Hlavní závěr

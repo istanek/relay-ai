@@ -179,7 +179,7 @@ identify the replacement package described above.
 The first native target is Omarchy 4.5.0, aarch64, Hyprland, NVIDIA RTX Spark N1X
 (5120-core GPU, compute capability 12.1), driver 615.78.08 and approximately
 57 GiB system memory. This is not the Ubuntu-based DGX Spark target in the older
-[remote/backend roadmap](REMOTE-LINUX-ROADMAP.md).
+[remote/backend roadmap](reports/REMOTE-LINUX-ROADMAP-2026-10-30.md).
 
 The initial 8 November 2026 build completed, and the actual packaged app opened.
 Its first desktop test correctly failed on `basic_text` credential storage;

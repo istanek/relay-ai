@@ -646,7 +646,7 @@ Navazující podklady:
 - [Detail desktopu, UI a lokálních modelů](ARCHITECTURE-DESKTOP.md).
 - [Detail agentního harnessu a jeho mezí](ARCHITECTURE-HARNESS.md).
 - [Detail dat, oprávnění, integrací a paměti](ARCHITECTURE-DATA.md).
-- [Samostatný návrh centrálního orchestrátora](../SPARK-ORCHESTRATOR-PROPOSAL.md).
+- [Samostatný návrh centrálního orchestrátora](SPARK-ORCHESTRATOR-PROPOSAL-2026-09-21.md).
 - [Zadání a otázky pro nezávislé review](REVIEW-BRIEF.md).
 - [Skutečné runtime výsledky včetně neúspěchu](LIVE-VALIDATION-2026-09-21.md).
 
@@ -803,7 +803,7 @@ Opakované selhání přejde do `needs_review`. Nejde o obecné posouzení spln�
 Domácí bot konverzace, počáteční snapshot runu a aktuální mluvčí po handoffu
 jsou rozdílné identity. Nové Continue začíná podle profilu konverzace; neexistuje
 trvalý task owner s garantovaným návratem zapisujícího specialisty k nadřízenému.
-Právě tuto mezeru řeší [návrh orchestrátora](../SPARK-ORCHESTRATOR-PROPOSAL.md).
+Právě tuto mezeru řeší [návrh orchestrátora](SPARK-ORCHESTRATOR-PROPOSAL-2026-09-21.md).
 
 ## 7. Nástroje, soubory a prokazování výsledku
 

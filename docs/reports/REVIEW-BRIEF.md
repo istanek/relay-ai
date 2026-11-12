@@ -2,7 +2,7 @@
 
 Předmět: RTX SPARK AI, stav zdrojů z 2026-09-21.
 Nejdříve číst [současnou architekturu](ARCHITECTURE-REVIEW.md), potom
-[návrh orchestrátora](../SPARK-ORCHESTRATOR-PROPOSAL.md) a
+[návrh orchestrátora](SPARK-ORCHESTRATOR-PROPOSAL-2026-09-21.md) a
 [výsledky živého ověření](LIVE-VALIDATION-2026-09-21.md).
 
 ## Správný podklad
