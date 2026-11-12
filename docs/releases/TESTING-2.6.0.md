@@ -45,6 +45,11 @@ What to look for:
   that ends while it is doing this is a failure to report.
 - **A corrected check.** If the agent replaces a check, Run details lists it under "Replaced checks" with the
   reason.
+- **Text on the page.** A check for text compares what the page shows, capitals from CSS included. A worker that
+  rewrites a page's wording or styling only to make a text check pass is worth reporting, with the check.
+- **Weak checks.** A passing check whose result says it "was already true before the steps ran" proves nothing
+  about the controls. If every check of a behavior says so and the run still completes, report it with the run
+  record.
 - **The end.** A completed run has every requirement covered by passing checks, and the preview opens and behaves
   as the answer says. A run that ends "Review needed" or at a limit says why; Continue resumes the same task with
   the same requirements.

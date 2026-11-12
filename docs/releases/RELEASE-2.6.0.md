@@ -24,6 +24,10 @@ more per call, and the source is reorganized and documented for people who want 
   already verified, the task still completes; otherwise the answer says what is recorded and what is not.
 - **Clearer verification results.** A failed check is named by its number in the contract, a browser check whose
   page never answered says which phase timed out, and a requirement that no check can prove is listed as such.
+- **Text checks read the page as it is shown.** A check that looks for text compares what a visitor reads: a
+  heading that CSS shows in capitals counts in capitals, and words in neighbouring boxes read as one line. When a
+  check fails only over letter case, the result says how the page shows the text, so the check is corrected and the
+  page is left alone.
 
 ## Team
 
