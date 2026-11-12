@@ -6,6 +6,13 @@
  * globalThis.__sparkChatBrowser before the server starts, and it is absent
  * under `npm run dev`, `app:dev` and in node tests.
  */
+/**
+ * Two lists, one per boundary. BROWSER_TOOL_ACTIONS is what a model can ask of the `browser` tool: the tool's schema,
+ * its arguments and every reader of a recorded call use it. BROWSER_ACTIONS is what the bridge carries out for the
+ * server: requests to main and the policy use it.
+ */
+export const BROWSER_TOOL_ACTIONS = ["open", "snapshot", "viewport", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
+export type BrowserToolAction = typeof BROWSER_TOOL_ACTIONS[number];
 export const BROWSER_ACTIONS = ["open", "snapshot", "viewport", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
 export type BrowserAction = typeof BROWSER_ACTIONS[number];
 
@@ -20,8 +27,8 @@ export function browserCallSteps(args: Record<string, unknown>): Record<string, 
   return args.steps.filter((step): step is Record<string, unknown> => Boolean(step) && typeof step === "object" && !Array.isArray(step));
 }
 /** The actions a call names, in order; a step without a known action names none. */
-export const browserCallActions = (args: Record<string, unknown>): BrowserAction[] =>
-  browserCallSteps(args).map(step => step.action).filter((action): action is BrowserAction => (BROWSER_ACTIONS as readonly unknown[]).includes(action));
+export const browserCallActions = (args: Record<string, unknown>): BrowserToolAction[] =>
+  browserCallSteps(args).map(step => step.action).filter((action): action is BrowserToolAction => (BROWSER_TOOL_ACTIONS as readonly unknown[]).includes(action));
 /** One word for what a call did: its action, or "steps" for a sequence. */
 export const browserCallLabel = (args: Record<string, unknown>): string | undefined => (Array.isArray(args.steps) ? "steps" : browserCallActions(args)[0]);
 

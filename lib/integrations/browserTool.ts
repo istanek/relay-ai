@@ -6,7 +6,7 @@ import { browserStepSchema, SEQUENCE_ACTION } from "./browserSchema";
 import { validate } from "../harness/arguments";
 import { saveBrowserScreenshot } from "../tools/artifacts";
 import { blockedOriginsFor, classifyAction, decide, decideRequest, normalizeTarget, requestLabel, requestReason, sendsWithoutAsking } from "./browserPolicy";
-import { type BrowserAction, type BrowserActed, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CancelledEntry, type CanvasFigure, type ConsoleEntry, type ElementFacts, type HeldRequest, type PageSnapshot, type RefusedRequest, type RequestEntry, type SnapshotElement } from "./browserTypes";
+import { type BrowserToolAction, type BrowserActed, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CancelledEntry, type CanvasFigure, type ConsoleEntry, type ElementFacts, type HeldRequest, type PageSnapshot, type RefusedRequest, type RequestEntry, type SnapshotElement } from "./browserTypes";
 import { botIdentity } from "../team/botTypes";
 import { browserBridge } from "./browserGuidance";
 import { publishCodeProgress } from "../agent/codeProgress";
@@ -213,13 +213,13 @@ function knownModelServers(): string[] {
 
 // ---- Arguments ----------------------------------------------------------------------------------------------
 
-type Args = { action: BrowserAction; url?: string; ref?: string; selector?: string; text?: string; key?: string;
+type Args = { action: BrowserToolAction; url?: string; ref?: string; selector?: string; text?: string; key?: string;
   amount?: number; ms?: number; width?: number; height?: number };
 const REF = /^e\d{1,9}$/i;
 /** Actions that name an element: by ref from a snapshot, or by a CSS selector that matches exactly one. */
-const ELEMENT_ACTIONS = new Set<BrowserAction>(["click", "type", "scroll"]);
+const ELEMENT_ACTIONS = new Set<BrowserToolAction>(["click", "type", "scroll"]);
 /** Actions whose result is complete in itself (a picture, a closed session): in a sequence only the last step. */
-const LAST_ONLY = new Set<BrowserAction>(["screenshot", "close"]);
+const LAST_ONLY = new Set<BrowserToolAction>(["screenshot", "close"]);
 
 /** Per-action checks after the schema's: each names what is missing, so the model fixes it in one round. */
 function browserArguments(args: Record<string, unknown>): Args {
