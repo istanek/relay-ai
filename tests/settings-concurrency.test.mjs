@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tempWorkspace } from './helpers.mjs';
-import { db, closeDb, getSetting, setSetting } from '../lib/storage/db.ts';
+import { closeDb, getSetting, setSetting } from '../lib/storage/db.ts';
 import { harnessSettings, saveHarnessSettings } from '../lib/storage/harnessSettings.ts';
 import { saveConfigValues } from '../lib/security/credentials.ts';
 import { recoverConfigTransaction } from '../lib/storage/configTransaction.ts';

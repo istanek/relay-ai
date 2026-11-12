@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { tempWorkspace, useProvider } from './helpers.mjs';
-import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, saveContract, saveReceipt, setSetting } from '../lib/storage/db.ts';
+import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, saveContract, saveReceipt, setSetting } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/agent/runs.ts';
 import { executeTool, availableTools } from '../lib/tools/tools.ts';
 import { getBot } from '../lib/team/bots.ts';

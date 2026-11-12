@@ -5,7 +5,7 @@ import { inspectHardware, parseNvidiaMemory, availableDisk } from "../lib/models
 import { assessModelFit, checkpointBytes, contextMemory, CTX_CHECKPOINTS, estimateKv, memoryPlan, RECURRENT_STATE_BYTES, recurrentStateBytes, SERVER_SLOTS } from "../lib/models/modelFit.ts";
 import { ggufHeader, laguna, llama, qwen35, qwen3next } from "./ggufFixture.mjs";
 import { ggufMemoryMetadata } from "../lib/models/modelMemoryMetadata.ts";
-import { checkModelDownload, startModelDownload, listDownloads, stopModelDownloads } from "../lib/models/modelLibrary.ts";
+import { checkModelDownload, listDownloads, stopModelDownloads } from "../lib/models/modelLibrary.ts";
 import { POST } from "../app/api/model-library/route.ts";
 import { closeDb } from "../lib/storage/db.ts";
 import { tempWorkspace, fakeProvider } from "./helpers.mjs";

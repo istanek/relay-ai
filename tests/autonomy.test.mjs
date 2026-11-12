@@ -10,7 +10,7 @@ import { delegateTasks, delegatedRuns } from "../lib/team/delegation.ts";
 import { createTask, changeTask, scheduledTasks, settleTasks, taskHistory, tickTasks, stopScheduler } from "../lib/team/scheduledTasks.ts";
 import { asWorker } from "../lib/team/workerPolicy.ts";
 import { availableTools, executeTool } from "../lib/tools/tools.ts";
-import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
+import { pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { POST } from "../app/api/tasks/route.ts";
 import { POST as chat } from "../app/api/chat/route.ts";

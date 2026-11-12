@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { closeDb, createConversation, addMessage, addAttachment, listMessages, finishRun, getJudgment, saveContract } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { harnessSettings } from "../lib/storage/harnessSettings.ts";
-import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { connectionSettings, connectionConfigValues } from "../lib/models/connections.ts";
 import { EVIDENCE_BUDGET, reviewAnswer, reviewVerdict } from "../lib/review/typesafe.ts";
 import { reviewEvidence } from "../lib/review/reviewEvidence.ts";

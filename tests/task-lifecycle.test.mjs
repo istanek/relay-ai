@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun, getRun, getConversation, getAgentState, listMessages, listRuns, recoverInterruptedRuns } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/agent/runs.ts';
 import { executeRun } from '../lib/agent/execution.ts';
-import { bindRunToTask, taskContext, reserveTaskRound, recordTaskContract, recordTaskHandoff, markTaskAction, recordTaskUsage, taskEvents } from '../lib/team/taskCoordinator.ts';
+import { taskContext, reserveTaskRound, recordTaskContract, recordTaskHandoff, markTaskAction, recordTaskUsage, taskEvents } from '../lib/team/taskCoordinator.ts';
 import { defineContract } from '../lib/harness/contract.ts';
 import { executeTool } from '../lib/tools/tools.ts';
 import { approveCodingAction, approveBotHandoff, decideApproval, pendingApprovals } from '../lib/tools/toolApprovals.ts';

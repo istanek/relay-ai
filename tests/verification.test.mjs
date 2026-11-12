@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { closeDb, createConversation, addMessage, listMessages, getAgentState, getRun, saveContract, finishRun, saveReceipt } from "../lib/storage/db.ts";
+import { closeDb, createConversation, addMessage, listMessages, getAgentState, getRun, finishRun, saveReceipt } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { runChat } from "../lib/agent/llm.ts";

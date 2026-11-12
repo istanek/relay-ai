@@ -16,7 +16,7 @@ import { beginRun } from "../lib/agent/runs.ts";
 import { asWorker } from "../lib/team/workerPolicy.ts";
 import { writeGoogleCredential } from "../lib/integrations/googleCredentialStore.ts";
 import { GOOGLE_SERVICE_SCOPES } from "../lib/integrations/googleWorkspaceTypes.ts";
-import { withGoogleRun, googleAccountsForBot, googleAccountInstructions, assertGoogleToolAccess, assertGoogleConversationAccess,
+import { withGoogleRun, googleAccountsForBot, googleAccountInstructions, assertGoogleToolAccess,
   recordGoogleSource, hasGoogleSources, setGoogleActiveBot, bindGoogleWorkerConversation,
   inheritGoogleSources, pinGoogleTaskAccounts, bindGoogleTaskConversation } from "../lib/integrations/googleWorkspacePolicy.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";

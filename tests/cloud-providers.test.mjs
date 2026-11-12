@@ -13,7 +13,7 @@ import { createConversation, addMessage, closeDb, listMessages } from "../lib/st
 import { runChat } from "../lib/agent/llm.ts";
 import { failureNotice } from "../lib/review/reviewPresentation.ts";
 import { isContextRejection } from "../lib/agent/runLoopTurn.ts";
-import { fakeProvider, tempWorkspace, useProvider, reply } from "./helpers.mjs";
+import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {

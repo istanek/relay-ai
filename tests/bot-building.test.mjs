@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { botBuildingRequested, wantsBotBuilding } from "../lib/team/botBuilding.ts";
+import { wantsBotBuilding } from "../lib/team/botBuilding.ts";
 import { availableTools } from "../lib/tools/tools.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { addMessage, closeDb, createConversation } from "../lib/storage/db.ts";

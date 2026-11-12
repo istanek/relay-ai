@@ -54,14 +54,14 @@ export default tseslint.config(
       "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: false }],
     },
   },
-  // Tests and scripts carry about thirty leftover imports and bindings from edits that only half happened. None of
-  // them does any harm, and fixing thirty files to make a new check go green teaches nothing. They are warnings, so
-  // `npm run lint` passes on shipped code and still shows the backlog; clear each one when its file is next touched,
-  // and raise this to error once the count is zero.
+  // Tests and scripts still carry a few bindings nothing reads (a destructured value kept for its position, a fixture
+  // prepared and not asserted on). They are warnings, so `npm run lint` passes on shipped code and still shows them;
+  // clear each one when its file is next touched, and raise this to error once the count is zero. A name dropped
+  // from an object by a rest pattern (`const { id, ...rest } = row`) is used, not unused.
   {
     files: ["**/*.mjs"],
     rules: {
-      "no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrors: "none" }],
+      "no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrors: "none", ignoreRestSiblings: true }],
     },
   },
 );

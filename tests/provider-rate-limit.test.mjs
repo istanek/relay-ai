@@ -159,7 +159,7 @@ test('the production agent loop exposes rate waiting and executes a returned fil
 });
 
 test('ordinary Stop cancels the production loop during cooldown and closes the waiting stage', async () => {
-  const { temp, provider, entry } = await owned((_body, response) => throttled(response));
+  const { provider, entry } = await owned((_body, response) => throttled(response));
   addMessage(entry.run.conversation_id, 'user', 'Create a text file.', { runId: entry.run.id });
   const events = [];
   const outcome = await executeRun(entry, event => {

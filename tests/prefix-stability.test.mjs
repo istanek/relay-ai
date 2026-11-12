@@ -16,7 +16,7 @@ import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
  * results stay under 10 KiB, below the ObservationPack threshold.
  */
 const clock = installReplayClock(); // before any app module reads the time
-const { closeDb, createConversation, addMessage, appendRuntimeNote, getRun, listMessages, listRuns, finishRun, runContextBlocks, savePlan } = await import("../lib/storage/db.ts");
+const { closeDb, createConversation, addMessage, getRun, listMessages, listRuns, finishRun, runContextBlocks, savePlan } = await import("../lib/storage/db.ts");
 const { activeRun, beginRun, stopRun } = await import("../lib/agent/runs.ts");
 const { interruptStep, queueMessage } = await import("../lib/agent/steering.ts");
 const { sseData } = await import("../lib/platform/sse.ts");

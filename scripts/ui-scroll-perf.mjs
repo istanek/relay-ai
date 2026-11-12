@@ -658,7 +658,7 @@ try {
       const snaps = up.slice(1).filter((sample, index) => sample.top - up[index].top > 200);
       return {
         pinned: { samples: pinned.length, atBottomShare: round(pinned.filter(sample => gap(sample) < 60).length / Math.max(1, pinned.length)), maxGapFromBottom: round(Math.max(0, ...pinned.map(gap))), loaf: loafIn(phases.pinned), raf: frameStats(raw.frames, phases.pinned) },
-        scrolledUp: { snapBacks: snaps.length, snapBackPx: round(sum(snaps.map((sample, index) => sample.top - (up[up.indexOf(sample) - 1]?.top ?? sample.top)))), maxGapFromBottom: round(Math.max(0, ...up.map(gap))), endGapFromBottom: round(up.length ? gap(up.at(-1)) : null), loaf: loafIn(phases.scrolledUp), raf: frameStats(raw.frames, phases.scrolledUp) },
+        scrolledUp: { snapBacks: snaps.length, snapBackPx: round(sum(snaps.map(sample => sample.top - (up[up.indexOf(sample) - 1]?.top ?? sample.top)))), maxGapFromBottom: round(Math.max(0, ...up.map(gap))), endGapFromBottom: round(up.length ? gap(up.at(-1)) : null), loaf: loafIn(phases.scrolledUp), raf: frameStats(raw.frames, phases.scrolledUp) },
         // Following resumed: the stream kept growing during the last 1.5 s and the view stayed within 60 px of the bottom (null when the answer had already ended).
         follow: { resumed: extra.streamingAtEnd ? follow.length > 3 && follow.slice(-4).every(sample => gap(sample) < 60) && follow.at(-1).height > follow[0].height : null, endGap: round(follow.length ? gap(follow.at(-1)) : null), grewPx: round(follow.length ? follow.at(-1).height - follow[0].height : null), loaf: loafIn(phases.follow) },
         afterAnswer: { gap: round(extra.finalGap), grewPx: round(extra.grewAfterFollowPx), atBottom: extra.finalGap < 60 },
