@@ -1,4 +1,4 @@
-import type { ConnectionSettings, HarnessSettings } from "../types";
+import type { ConnectionSettings, HarnessSettings, SettingsBase, SettingsStep } from "../types";
 
 /**
  * Which Settings sections hold unsaved edits, for the marks beside their names. Settings is one draft saved by one
@@ -47,4 +47,28 @@ export function mergeSettingsDraft<T>(base: T, draft: T, current: T): { value: T
     conflicts.push(path); return local;
   };
   return { value: merge(base, draft, current, "") as T, conflicts };
+}
+
+/**
+ * The saved state the editor's draft is based on, after a section of Settings saved by itself. The step is that save
+ * (lib/storage/settingsRevision.ts settingsStep): when it starts at the editor's base, nothing else changed in
+ * between and the base moves to where the step ends; otherwise the base stays, and the editor's own Save finds the
+ * other change and refuses, as it must.
+ */
+export function advanceSettingsBase(base: SettingsBase, step: SettingsStep): SettingsBase {
+  return step.before.revision === base.revision && step.before.credentialRevision === base.credentialRevision ? step.after : base;
+}
+
+const stepListeners = new Set<(step: SettingsStep) => void>();
+const isBase = (value: unknown): value is SettingsBase =>
+  Boolean(value) && typeof (value as SettingsBase).revision === "string" && typeof (value as SettingsBase).credentialRevision === "string";
+/** A section's save answered: its step, when the answer carries one, goes to the open editor (none is open outside Settings). */
+export function reportSettingsStep(answer: unknown): void {
+  const step = (answer as { settingsStep?: SettingsStep } | null)?.settingsStep;
+  if (step && isBase(step.before) && isBase(step.after)) for (const listener of stepListeners) listener(step);
+}
+/** The editor listens while it is open; the returned function stops it. */
+export function onSettingsStep(listener: (step: SettingsStep) => void): () => void {
+  stepListeners.add(listener);
+  return () => { stepListeners.delete(listener); };
 }

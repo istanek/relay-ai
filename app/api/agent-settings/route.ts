@@ -1,4 +1,4 @@
-import { agentCredentialRevision, agentSettingsRevision, requireSettingsRevision, SettingsConflict } from "@/lib/storage/settingsRevision";
+import { agentCredentialRevision, agentSettingsRevision, requireSettingsRevision, settingsFilesHeld, SettingsConflict } from "@/lib/storage/settingsRevision";
 import { harnessSettings, saveHarnessSettings } from "@/lib/storage/harnessSettings";
 import { resolveEndpoint, type Endpoint } from "@/lib/models/provider";
 import { legacyRequested, localServerConnection } from "@/lib/models/localModelConnection";
@@ -24,7 +24,7 @@ function keys() {
   const closed = state.unopened.length > 0 || state.reason === "failed" || (state.storeFile && (state.reason === "unavailable" || state.reason === "read-failed"));
   return { keyProtection: state.protection, keyNotice: closed ? protectionNote(state) : "" };
 }
-export async function GET() { return Response.json({ revision: agentSettingsRevision(), credentialRevision: agentCredentialRevision(), settings: harnessSettings(), connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), ...keys() }, { headers: { "cache-control": "no-store" } }); }
+export async function GET() { return Response.json({ revision: agentSettingsRevision(), credentialRevision: agentCredentialRevision(), filesHeld: settingsFilesHeld(), settings: harnessSettings(), connections: connectionSettings(), typeSafeKeyConfigured: typeSafeKeyConfigured(), ...keys() }, { headers: { "cache-control": "no-store" } }); }
 export async function POST(request: Request) {
   try {
     if (!sameOriginJson(request)) return Response.json({ error: "Settings require a same-origin JSON request." }, { status: 403 });

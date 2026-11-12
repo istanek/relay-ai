@@ -1,4 +1,5 @@
 "use client";
+import { reportSettingsStep } from "@/lib/client/settingsDraft";
 import { useEffect, useRef, useState } from "react";
 import type { DownloadJob, HubManifest, HubModel, ModelFormat } from "@/lib/models/modelLibrary";
 import type { RuntimeInstall } from "@/lib/models/nativeRuntime";
@@ -202,7 +203,7 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
       const response = await fetch("/api/model-library", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const data = await response.json();
       if (!response.ok) { if (data.assessment) { setFit({ key: fitKey, assessment: data.assessment }); setRiskAccepted(""); } throw new Error(data.error); }
       if (data.job) setJobs(values => [data.job, ...values]);
-      if (data.settings) { setSettings(data.settings); setToken(""); setSaved("Saved"); }
+      if (data.settings) { reportSettingsStep(data); setSettings(data.settings); setToken(""); setSaved("Saved"); }
       if (data.native) setSettings(value => value ? { ...value, native: data.native } : value);
       return data;
     } catch (caught) { setError({ text: (caught as Error).message, at }); return null; }

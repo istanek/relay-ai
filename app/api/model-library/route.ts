@@ -1,3 +1,4 @@
+import { settingsStep } from "@/lib/storage/settingsRevision";
 import { cancelDownload, checkModelDownload, checkModelImageSupport, prepareModelImageSupport, ModelFitWarning, hubManifest, librarySettings, listDownloads, saveLibrarySettings, searchHubModels, startModelDownload } from "@/lib/models/modelLibrary";
 import { changeLocalModel, importLocalModel, listLocalModels } from "@/lib/models/localModels";
 import { deleteOfflineModel, setExternalModelVisible } from "@/lib/models/offlineModels";
@@ -25,7 +26,11 @@ export async function POST(request: Request) {
     if (body.action === "cancel-runtime") return Response.json({ native: cancelRuntimeSetup() });
     // Deliberate: a newer llama.cpp build can change how a model behaves, so nothing updates on its own.
     if (body.action === "update-runtime") return Response.json({ native: startRuntimeUpdate() });
-    if (body.action === "settings") return Response.json({ settings: saveLibrarySettings(body) });
+    // The library's token is a saved secret: the step keeps the settings editor's draft savable (settingsStep).
+    if (body.action === "settings") {
+      const saved = await settingsStep(() => saveLibrarySettings(body));
+      return Response.json({ settings: saved.value, settingsStep: saved.settingsStep });
+    }
     if (body.action === "check-fit") return Response.json({ assessment: await checkModelDownload(String(body.repo || ""), String(body.revision || ""), body.format, body.file, request.signal, body.refresh === true) }, { headers: { "cache-control": "no-store" } });
     if (body.action === "check-image-support") return Response.json({ assessment: await checkModelImageSupport(String(body.file || ""), request.signal) }, { headers: { "cache-control": "no-store" } });
     if (body.action === "prepare-image-support") return Response.json({ job: await changeLocalModel(() => prepareModelImageSupport(String(body.file || ""), { acknowledgeRisk: body.acknowledgeRisk === true })) });

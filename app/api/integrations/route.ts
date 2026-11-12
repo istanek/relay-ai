@@ -3,6 +3,7 @@ import { sameOriginJson } from "@/lib/security/http";
 import { publicMcpServers, saveMcpServer, removeMcpServer, listMcpTools, startMcpSignIn, cancelMcpSignIn,
   signOutMcpServer } from "@/lib/integrations/mcpServers";
 import { addSkill, listSkills, skillsHome, updateSkill, removeSkill, previewSkill } from "@/lib/tools/skills";
+import { settingsStep } from "@/lib/storage/settingsRevision";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "cache-control": "no-store" };
@@ -21,9 +22,13 @@ export async function POST(request: Request) {
     if (db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get()) return Response.json({ error: "Finish or stop active agents before changing integrations." }, { status: 409 });
     if (body.action === "mcp-oauth-start") { const started = await startMcpSignIn(String(body.id)); return Response.json({ ...summary(), authorizationUrl: started.authorizationUrl }, { headers }); }
     if (body.action === "mcp-oauth-signout") { const result = await signOutMcpServer(String(body.id)); return Response.json({ ...summary(), revoked: result.revoked }, { headers }); }
-    if (body.action === "save-mcp") await saveMcpServer(body.server);
-    else if (body.action === "remove-mcp") await removeMcpServer(String(body.id));
-    else if (body.action === "test-mcp") { const tools = await listMcpTools(String(body.id), request.signal); return Response.json({ ...summary(), tools: tools.map(tool => ({ name: tool.name, description: tool.description })) }, { headers }); }
+    // Saving or removing a server rewrites the saved configuration: the answer says what that did to the revisions the
+    // settings editor compares, so its draft stays savable (lib/storage/settingsRevision.ts settingsStep).
+    if (body.action === "save-mcp" || body.action === "remove-mcp") {
+      const saved = await settingsStep(() => body.action === "save-mcp" ? saveMcpServer(body.server) : removeMcpServer(String(body.id)));
+      return Response.json({ ...summary(), settingsStep: saved.settingsStep }, { headers });
+    }
+    if (body.action === "test-mcp") { const tools = await listMcpTools(String(body.id), request.signal); return Response.json({ ...summary(), tools: tools.map(tool => ({ name: tool.name, description: tool.description })) }, { headers }); }
     else if (body.action === "add-skill") addSkill(body);
     else if (body.action === "toggle-skill") { if (typeof body.enabled !== "boolean") throw new Error("Expected enabled flag."); updateSkill(String(body.id), body.enabled); }
     else if (body.action === "remove-skill") { if (body.deleteFiles !== undefined && typeof body.deleteFiles !== "boolean") throw new Error("Expected deleteFiles flag."); removeSkill(String(body.id), body.deleteFiles === true); }

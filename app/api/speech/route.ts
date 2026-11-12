@@ -1,3 +1,4 @@
+import { settingsStep } from "@/lib/storage/settingsRevision";
 import { cancelSpeechSetup, speechGpu, speechStatus, startSpeechSetup } from "@/lib/integrations/speechInstall";
 import { AUTO_STOP, LANGUAGE, SPEAK_ANSWERS, speaksAnswers, speechLanguage, stopsOnSilence } from "@/lib/integrations/transcribe";
 import { ELEVENLABS_MODELS, listVoices, OPENAI_MODELS, OPENAI_VOICE_CHOICES, saveVoiceSettings, VOICE_DEFAULTS, voiceSettings, voiceSettingsByProvider, windowsVoices } from "@/lib/integrations/speak";
@@ -39,9 +40,10 @@ export async function POST(request: Request) {
     if (body.action === "speak-answers") { setSetting(SPEAK_ANSWERS, body.speakAnswers === true ? "on" : "off"); return Response.json(state()); }
     if (body.action === "auto-stop") { setSetting(AUTO_STOP, body.autoStop === false ? "off" : "on"); return Response.json(state()); }
     if (body.action === "voice") {
-      const voice = saveVoiceSettings(body.voice || {});
+      // A voice key is a saved secret: the step keeps the settings editor's draft savable (settingsStep).
+      const { value: voice, settingsStep: step } = await settingsStep(() => saveVoiceSettings(body.voice || {}));
       // The voices this key can use, straight after it is saved: ElevenLabs cannot be asked before there is one.
-      return Response.json({ ...state(), voice, voiceChoices: await listVoices(voice.provider, request.signal) });
+      return Response.json({ ...state(), voice, voiceChoices: await listVoices(voice.provider, request.signal), settingsStep: step });
     }
     if (body.action === "language") {
       const language = String(body.language || "auto");

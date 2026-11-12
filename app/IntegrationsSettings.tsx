@@ -1,4 +1,5 @@
 "use client";
+import { reportSettingsStep } from "@/lib/client/settingsDraft";
 import { useEffect, useState } from "react";
 import type { SkillCompatibility } from "@/lib/tools/skillCompatibility";
 
@@ -24,6 +25,7 @@ export default function IntegrationsSettings({ section }: { section: "mcp" | "sk
   async function action(body: Record<string, unknown>) {
     setBusy(true); setError(""); setNotice("");
     try { const response = await fetch("/api/integrations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); const value = await response.json(); if (!response.ok) throw new Error(value.error);
+      reportSettingsStep(value);
       if (value.servers) setData(value); return value;
     } catch (error) { setError((error as Error).message); return null; } finally { setBusy(false); }
   }

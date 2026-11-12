@@ -144,6 +144,10 @@ export type RunSpeed = {
 
 export type RunStatus = "running" | "completed" | "stopped" | "failed" | "interrupted" | "budget_exhausted" | "needs_review";
 export type PlanStep = { step: string; status: "pending" | "in_progress" | "completed" };
+/** The two revisions the settings editor compares before it saves: of everything saved, and of the saved secrets. */
+export type SettingsBase = { revision: string; credentialRevision: string };
+/** What one save beside the settings editor did to them (lib/storage/settingsRevision.ts settingsStep). */
+export type SettingsStep = { before: SettingsBase; after: SettingsBase };
 export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask";
   /** Copy chat attachments into the workspace's attachments/ folder when a message is sent (lib/prompt/attachmentFiles.ts). */
   saveAttachments: boolean;

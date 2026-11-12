@@ -1,4 +1,5 @@
 "use client";
+import { reportSettingsStep } from "@/lib/client/settingsDraft";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -297,6 +298,7 @@ export default function SpeechSettings() {
       const response = await fetch("/api/speech", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "voice", voice: { ...draft, ...extra } }) });
       const next = await response.json();
       if (!response.ok) throw new Error(next.error || "That voice could not be saved.");
+      reportSettingsStep(next);
       setStatus(next); setDraft(next.voice); setArgsText(null); setTried("Saved.");
     } catch (failure) { setError((failure as Error).message); }
   }

@@ -16,7 +16,7 @@ import DiagnosticsSettings from "./DiagnosticsSettings";
 import TailscaleConnections from "./TailscaleConnections";
 import PortableConnectionExport from "./PortableConnectionExport";
 import { appendRemoteConnection, emptyRemoteConnectionForm, hasRemoteConnectionForm, nextRemoteConnectionId, remoteConnectionFromForm, type RemoteConnectionDraft } from "@/lib/client/remoteModelConnection";
-import { mergeSettingsDraft, unsavedSections } from "@/lib/client/settingsDraft";
+import { advanceSettingsBase, mergeSettingsDraft, onSettingsStep, unsavedSections } from "@/lib/client/settingsDraft";
 import { LocalWindowNote } from "./LocalWindowLimits";
 import ServerContextWindow, { windowSavesSettled, type WindowSaved } from "./ServerContextWindow";
 import type { BotProfile } from "@/lib/team/botTypes";
@@ -151,6 +151,15 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const leaveBar = useRef<HTMLDivElement>(null);
   useEffect(() => { if (leaving) leaveBar.current?.querySelector("button")?.focus(); }, [leaving]);
+  // A section of this view that saves by itself (an MCP server, a voice key, the model library's token) changes the saved
+  // state under the draft. The base moves with that save, and only with it: a change made anywhere else still stops Save.
+  const base = useRef({ revision, credentialRevision });
+  useEffect(() => { base.current = { revision, credentialRevision }; }, [revision, credentialRevision]);
+  useEffect(() => onSettingsStep(step => {
+    const next = advanceSettingsBase(base.current, step);
+    if (next === base.current) return;
+    base.current = next; setRevision(next.revision); setCredentialRevision(next.credentialRevision);
+  }), []);
   const save = async () => {
     setSaving(true); setError(""); setSavedNotice("");
     try {
@@ -170,7 +179,9 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
       const current = await currentResponse.json();
       if (!currentResponse.ok) throw new Error(current.error || "Could not check the saved settings.");
       let nextSettings = settings;
-      if (current.revision !== revision) {
+      // A settings file that cannot be read right now changes the revision without anything having been changed: the
+      // save goes on to the server, whose refusal names the file and says that trying again helps.
+      if (current.revision !== revision && current.filesHeld !== true) {
         if (!revisionDraft.current || !settings || !draft || current.credentialRevision !== credentialRevision) {
           setConflict(true); throw new Error("Saved connection keys changed. Your draft is preserved; reload saved values and review your edits before saving.");
         }

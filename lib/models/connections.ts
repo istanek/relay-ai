@@ -7,7 +7,8 @@ import { isReasoningChoice, type ReasoningChoice } from "./reasoning";
 import { legacyRequested, legacyWindow, localServerConnection } from "./localModelConnection";
 import { searchKeyRejection } from "../tools/search";
 
-const hasKey = (key?: string) => Boolean(key && key !== "not-needed");
+/** A saved key, as opposed to nothing or the placeholder of a connection without one ("not-needed", lib/models/localModelConnection.ts). */
+export const hasKey = (key?: string) => Boolean(key && key !== "not-needed");
 export function connectionSettings(): ConnectionSettings {
   const endpoints = readConfig().endpoints, local = localServerConnection(endpoints)?.id, legacy = legacyWindow(), requested = legacyRequested(), rejected = searchKeyRejection();
   return {
