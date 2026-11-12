@@ -88,8 +88,9 @@ const outputs: Schema = { type: "array", maxItems: 32, items: { type: "string", 
 // must never reuse acceptance results obtained before that action.
 const invalidatesVerification = (name: string) => toolExecutionPolicy(name).invalidatesVerification;
 const followUp = { verify_command: str("Independent post-edit build/test; no extra model turn."), verify_timeout_seconds: integer("Verification seconds; default 120.", 1, 600) };
-// These five lists have self-describing names. Repeated item prose needlessly taxes every small-context request.
-const define = (name: string, description: string, properties: Record<string, Schema>, required: string[] = []): ToolDefinition => ({
+// One catalog entry. Every description is sent with every request, so each says only what the name does not:
+// repeated prose taxes a small context window on every round.
+const define =(name: string, description: string, properties: Record<string, Schema>, required: string[] = []): ToolDefinition => ({
   type: "function", function: { name, description, parameters: { type: "object", properties, required } },
 });
 

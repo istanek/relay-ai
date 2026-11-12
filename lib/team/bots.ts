@@ -36,7 +36,7 @@ function validComputerAccess(value: unknown): boolean { try { parseComputerAcces
 /**
  * The built-in browser tool came after these lists (docs/BROWSER.md). A bot allowed run_command could already drive any
  * browser through the shell, as the agent-browser skill does, so it gets the browser too: the faster channel for the
- * same thing, whose requests to external sites always ask. A bot without run_command keeps its list.
+ * same thing, under the browser's own request policy. A bot without run_command keeps its list.
  */
 const withBrowser = (tools: string[]) => tools.includes("run_command") && !tools.includes("browser") ? [...tools, "browser"] : tools;
 /** Set by this version's first read of a profile, a fresh one too; its value lists the bots the migration gave the browser. */
