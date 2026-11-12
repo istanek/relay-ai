@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { needsRoutingConfirmation, routingDecisionGate } from "../lib/routingConfirmation.ts";
+import { needsRoutingConfirmation, routingDecisionGate } from "../lib/client/routingConfirmation.ts";
 
 test("a different assigned bot requires a user choice", () => {
   assert.equal(needsRoutingConfirmation("spark", "einstein"), true);

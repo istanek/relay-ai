@@ -1,4 +1,4 @@
-import type { ResponsePart } from "../responsePresentation";
+import type { ResponsePart } from "../client/responsePresentation";
 
 type BotTurn = { responses?: ResponsePart[]; stages: { botId?: string }[]; reply: string; thinking: string };
 

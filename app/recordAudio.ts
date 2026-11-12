@@ -8,7 +8,7 @@
  * Nothing is kept here either. The samples live in an array until the recording stops, go up as one request, and are
  * dropped; there is no MediaRecorder blob in a cache and nothing written to disk on this side.
  */
-import { blockLevel, createEndpointer } from "@/lib/endpointing";
+import { blockLevel, createEndpointer } from "@/lib/client/endpointing";
 
 export const AUDIO_RATE = 16_000;
 

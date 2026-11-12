@@ -30,7 +30,7 @@ export const SPEAK_ANSWERS = "speech.speakAnswers";
  * itself is a thing somebody chooses, not a default to discover in a quiet office.
  */
 export const speaksAnswers = () => getSetting(SPEAK_ANSWERS) === "on";
-/** Whether a recording ends itself when the sentence does (lib/endpointing.ts). On unless turned off. */
+/** Whether a recording ends itself when the sentence does (lib/client/endpointing.ts). On unless turned off. */
 export const stopsOnSilence = () => getSetting(AUTO_STOP) !== "off";
 /** `auto` detects per recording, which is what someone who dictates in two languages needs and costs one pass. */
 export const speechLanguage = () => {

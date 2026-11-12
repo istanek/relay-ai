@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { closeDb, createConversation, db, finishRun, insertRun } from "../lib/storage/db.ts";
 import { WORTH_SAYING_TOKENS, promptCost, typicalPrefillTps } from "../lib/prompt/promptCost.ts";
-import { promptCostLine } from "../lib/chatView.ts";
+import { promptCostLine } from "../lib/client/chatView.ts";
 import { attachmentCostNote } from "../lib/prompt/extract.ts";
 import { forgetBuild, rememberBuild, seenBuild } from "../lib/models/reasoning.ts";
 import { tempWorkspace } from "./helpers.mjs";

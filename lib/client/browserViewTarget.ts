@@ -1,4 +1,4 @@
-import type { BrowserViewTarget } from "./types";
+import type { BrowserViewTarget } from "../types";
 
 /** Accept server-owned browser targets only for the exact run currently shown, never a previous run or other chat. */
 export function browserTargetForRun(view: Omit<BrowserViewTarget, "kind"> | null | undefined, conversationId: string | null, runId: string | null): BrowserViewTarget | null {

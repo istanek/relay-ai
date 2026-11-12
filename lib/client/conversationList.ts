@@ -1,4 +1,4 @@
-import type { Conversation } from "./types";
+import type { Conversation } from "../types";
 
 /** A slower list read cannot overwrite a newer read or a local create/delete. Mutations advance the same revision. */
 export async function loadConversationList(read: () => Promise<Conversation[]>, apply: (rows: Conversation[]) => void, revision: { current: number }): Promise<Conversation[]> {

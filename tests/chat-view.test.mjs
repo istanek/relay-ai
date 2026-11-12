@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/chatView.ts";
-import { newTurn } from "../lib/chatTurns.ts";
+import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/client/chatView.ts";
+import { newTurn } from "../lib/client/chatTurns.ts";
 
 const spark = { id: "spark", name: "Spark", avatar: "S", color: "#000" }, mia = { id: "mia", name: "Mia", avatar: "M", color: "#111" };
 const run = (id, status = "completed", extra = {}) => ({ id, conversation_id: "c1", status, workspace: "C:\\ws", endpoint: "test", model: "m", started: 1, ended: status === "running" ? null : 2, error: "", stats: "", receipt: "", ...extra });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ICONS } from "@/lib/icons";
+import { ICONS } from "@/lib/client/icons";
 import { onSpeaking, onSpeechError, speechError, speakingState, stopSpeaking } from "./speakPlayer";
 
 /**

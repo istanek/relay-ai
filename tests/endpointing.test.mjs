@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blockLevel, createEndpointer } from "../lib/endpointing.ts";
+import { blockLevel, createEndpointer } from "../lib/client/endpointing.ts";
 
 /** 128 ms per block, which is what the worklet sends. */
 const BLOCK = 128;

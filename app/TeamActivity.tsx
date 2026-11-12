@@ -2,7 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { BotProfile } from "@/lib/team/botTypes";
 import type { Conversation } from "@/lib/types";
-import { activityToken, codingActivityKind, readActivityState, taskActivity, taskActivitySummary, unreadActivity, type ActivityReadState } from "@/lib/teamActivity";
+import { activityToken, codingActivityKind, readActivityState, taskActivity, taskActivitySummary, unreadActivity, type ActivityReadState } from "@/lib/client/teamActivity";
 import BotAvatar from "./BotAvatar";
 
 const storageKey = "relay.team-activity.v1";

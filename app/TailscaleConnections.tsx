@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { TailscaleStatus } from "@/lib/models/tailscaleTypes";
-import { remoteModelServers, remoteModelUrl, remoteConnectionFromForm, type RemoteConnectionDraft, type RemoteConnectionForm, type RemoteModelServer } from "@/lib/remoteModelConnection";
+import { remoteModelServers, remoteModelUrl, remoteConnectionFromForm, type RemoteConnectionDraft, type RemoteConnectionForm, type RemoteModelServer } from "@/lib/client/remoteModelConnection";
 import styles from "./tailscale.module.css";
 
 export default function TailscaleConnections({ connectionId, canAdd, onAdd, form, setForm, open, setOpen }: {

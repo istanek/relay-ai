@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { encodeAnswerDetail, decodeAnswerDetail } from "../lib/agent/answerRevision.ts";
-import { toTurns, newTurn } from "../lib/chatTurns.ts";
-import { presentResponses } from "../lib/responsePresentation.ts";
-import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/chatView.ts";
+import { toTurns, newTurn } from "../lib/client/chatTurns.ts";
+import { presentResponses } from "../lib/client/responsePresentation.ts";
+import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/client/chatView.ts";
 
 const mia = { id: "mia", name: "Mia", avatar: "M", color: "#888" };
 const correction = { source: "jev", action: "gather_evidence" };

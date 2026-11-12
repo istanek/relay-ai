@@ -11,7 +11,7 @@ import { ExportObsidianButton } from "./ObsidianSettings";
 import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from "@/lib/types";
 import type { ReviewFile } from "./CodeReview";
 import { isMarkdown, isImage, OpenFileButton } from "./ArtifactPreview";
-import { declaredArtifactsFromRun, websiteArtifactsFromRun } from "@/lib/chatTurns";
+import { declaredArtifactsFromRun, websiteArtifactsFromRun } from "@/lib/client/chatTurns";
 import { verificationScope } from "@/lib/review/verificationScope";
 type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
 import { continuationBrief, isReviewReason, reviewGapNotes, reviewRows, receiptReviewSummary, runNotice } from "@/lib/review/reviewPresentation";

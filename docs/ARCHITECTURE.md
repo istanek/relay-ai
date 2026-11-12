@@ -38,7 +38,7 @@ sequenceDiagram
   participant L as lib/agent/llm.ts round loop
   participant M as lib/models/provider.ts streamTurn
   participant T as lib/tools/tools.ts executeTool
-  UI->>P: POST /api/chat (lib/conversationClient.ts)
+  UI->>P: POST /api/chat (lib/client/conversationClient.ts)
   P->>R: loopback, authenticated session only
   R->>R: beginRun (lib/agent/runs.ts), addMessage, open SSE
   R->>E: executeRun(entry, emit)
@@ -60,8 +60,8 @@ sequenceDiagram
 
 1. **In the UI**, `send` in `app/page.tsx` first routes a new task: `POST /api/bots/suggest` runs
    `automaticTaskRoute` (`lib/team/taskRouting.ts`), the user confirms a proposed bot, and `POST /api/conversations` binds
-   the chat and its coding route. Then `submitChatCommand` (`lib/conversationClient.ts`) posts to `/api/chat`, reads
-   the SSE stream with `sseData` (`lib/platform/sse.ts`) and feeds each event to `chatViewReducer` (`lib/chatView.ts`). A
+   the chat and its coding route. Then `submitChatCommand` (`lib/client/conversationClient.ts`) posts to `/api/chat`, reads
+   the SSE stream with `sseData` (`lib/platform/sse.ts`) and feeds each event to `chatViewReducer` (`lib/client/chatView.ts`). A
    dropped stream does not stop the run: the client recovers it by the command id.
 2. `proxy.ts` runs `checkHttpRequest` (`lib/security/httpPerimeter.ts`) on every request, pages and APIs alike.
 3. `POST` in `app/api/chat/route.ts` validates the request (each command id runs once), applies the coding route

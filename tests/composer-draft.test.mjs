@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { consumeSentDraft, restoreUnsentDraft, retainQueuedMessages, createComposerDraftStore } from "../lib/composerDraft.ts";
-import { chatCommand, createPendingChatCommands } from "../lib/conversationClient.ts";
+import { consumeSentDraft, restoreUnsentDraft, retainQueuedMessages, createComposerDraftStore } from "../lib/client/composerDraft.ts";
+import { chatCommand, createPendingChatCommands } from "../lib/client/conversationClient.ts";
 
 test("a delayed refusal preserves both the rejected send and newer text/attachments", () => {
   const sent = { text: "Where is my website?", attachments: [{ id: "old", name: "original.png" }] };

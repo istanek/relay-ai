@@ -14,7 +14,7 @@ import { operationsForRun, releaseWorkspaceWriter } from '../lib/tools/toolOpera
 import { artifactPaths, verificationIsCurrent } from '../lib/review/artifactVerification.ts';
 import { registeredArtifacts } from '../lib/review/artifactRegistry.ts';
 import { buildReceipt } from '../lib/storage/receipts.ts';
-import { websiteArtifactsFromRun } from '../lib/chatTurns.ts';
+import { websiteArtifactsFromRun } from '../lib/client/chatTurns.ts';
 import { verifyTask } from '../lib/review/verification.ts';
 import { coordinatorProjectChecks } from '../lib/review/codingVerification.ts';
 import { normalizeImageAttachments } from '../lib/prompt/attachmentNormalization.ts';

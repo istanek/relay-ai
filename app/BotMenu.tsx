@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useId, useRef } from "react";
 import type { BotProfile } from "@/lib/team/botTypes";
-import type { BotActivity } from "@/lib/botActivity";
+import type { BotActivity } from "@/lib/client/botActivity";
 import BotAvatar from "./BotAvatar";
 
 /** Presentation only: switching still uses Home's draft, running-task and editor guards. */

@@ -1,4 +1,4 @@
-import type { ConnectionSettings, HarnessSettings } from "./types";
+import type { ConnectionSettings, HarnessSettings } from "../types";
 
 /**
  * Which Settings sections hold unsaved edits, for the marks beside their names. Settings is one draft saved by one

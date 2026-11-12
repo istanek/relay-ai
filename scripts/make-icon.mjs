@@ -1,5 +1,5 @@
 // The app icon, drawn from the same glyph the UI uses rather than fetched from
-// anywhere: lib/icons.ts `spark`, on the prism wash off the top of the page.
+// anywhere: lib/client/icons.ts `spark`, on the prism wash off the top of the page.
 //
 // Windows reads PNG-compressed entries inside an .ico since Vista, so the file
 // is just a small header pointing at one PNG per size. No image tooling.
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SIZES = [256, 128, 64, 48, 32, 16];
 
-/** lib/icons.ts, ICONS.spark - a four-pointed star with a smaller one beside it. */
+/** lib/client/icons.ts, ICONS.spark - a four-pointed star with a smaller one beside it. */
 const SPARK =
   "M12 2.6l1.9 5.9 5.9 1.9-5.9 1.9L12 18.2l-1.9-5.9-5.9-1.9 5.9-1.9L12 2.6Zm6.6 11.4.85 2.65 2.65.85-2.65.85-.85 2.65-.85-2.65-2.65-.85 2.65-.85.85-2.65Z";
 

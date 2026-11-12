@@ -7,7 +7,7 @@ import { beginRun } from "../lib/agent/runs.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { releaseWorkspaceWriter } from "../lib/tools/toolOperations.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
-import { artifactFromRun, snapshotPreview, websiteArtifactsFromRun } from "../lib/chatTurns.ts";
+import { artifactFromRun, snapshotPreview, websiteArtifactsFromRun } from "../lib/client/chatTurns.ts";
 import { GET as conversationSnapshot } from "../app/api/conversations/[id]/route.ts";
 import { POST as openArtifact } from "../app/api/artifacts/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";

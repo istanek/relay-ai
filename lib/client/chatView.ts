@@ -1,9 +1,9 @@
-import type { Attachment, Conversation, PlanStep, ReviewTarget, StreamEvent, TaskContract } from "./types";
+import type { Attachment, Conversation, PlanStep, ReviewTarget, StreamEvent, TaskContract } from "../types";
 import { EMPTY_TASK_PANEL, observeTaskPanel, previewTaskPanel, startTaskPanel, type TaskPanelState, type TaskPanelTab } from "./taskPanelState";
-import type { BotIdentity } from "./team/botTypes";
-import { isBrowserScreenshot } from "./integrations/browserTypes";
+import type { BotIdentity } from "../team/botTypes";
+import { isBrowserScreenshot } from "../integrations/browserTypes";
 import { findActiveRun, newTurn, reconcileTurns, type ConversationSnapshot, type Stage, type Turn } from "./chatTurns";
-import { keepIfEqual } from "./platform/deepEqual";
+import { keepIfEqual } from "../platform/deepEqual";
 
 /**
  * The per-conversation view state of the chat page, as one pure reducer.
@@ -113,7 +113,7 @@ function applyStreamEvent(state: ChatViewState, action: Extract<ChatViewAction, 
   switch (event.type) {
     case "code_preview": case "title": case "browser_view": return state;
     case "stage": return mapTurn(state, turnId, turn => {
-      // Kept twice on purpose, as lib/chatTurns.ts keeps it when a conversation is rebuilt from stored messages:
+      // Kept twice on purpose, as lib/client/chatTurns.ts keeps it when a conversation is rebuilt from stored messages:
       // the turn's flat list is the run record, and the same step rides with the round that was speaking when it
       // started, which is what lets the transcript show it where it happened rather than in a box at the end.
       const merge = (stage: Stage): Stage => ({ ...stage, state: event.state, detail: event.detail ?? stage.detail,

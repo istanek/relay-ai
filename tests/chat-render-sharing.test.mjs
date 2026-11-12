@@ -6,10 +6,10 @@ import Markdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { deepEqual, keepIfEqual } from "../lib/platform/deepEqual.ts";
-import { newTurn, reconcileTurns } from "../lib/chatTurns.ts";
-import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/chatView.ts";
+import { newTurn, reconcileTurns } from "../lib/client/chatTurns.ts";
+import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/client/chatView.ts";
 import { botConversationTurns } from "../lib/team/botConversationView.ts";
-import { markdownCache, renderMarkdown } from "../lib/markdownRender.ts";
+import { markdownCache, renderMarkdown } from "../lib/client/markdownRender.ts";
 
 /*
  * A long chat stays smooth only if unchanged data keeps its identity: the memoised turns in app/page.tsx skip a
@@ -136,7 +136,7 @@ test("the finished-reply cache returns the same tree for the same text and stays
 // Live ABYSS run, 2026-11-10: a local worker's closing turn (no tools offered) wrote "<tool_call> <function=update_plan>
 // ..." as text, and the chat showed the raw markup as if it were the answer. It ran nothing: the view folds it away.
 test("a tool call written as text is folded out of the reply and labelled as not run; the stored text is unchanged", async () => {
-  const { foldTextToolCalls, TEXT_TOOL_CALL_LANGUAGE } = await import("../lib/markdownRender.ts");
+  const { foldTextToolCalls, TEXT_TOOL_CALL_LANGUAGE } = await import("../lib/client/markdownRender.ts");
   const reply = "Let me update the plan and hand back.\n\n<tool_call> <function=update_plan> <parameter=notes> Fixed ```x``` </parameter> </function> </tool_call>";
   const folded = foldTextToolCalls(reply);
   assert.match(folded, /^Let me update the plan and hand back\./);

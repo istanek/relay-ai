@@ -1,8 +1,8 @@
-import type { BotHandoff, BotIdentity } from "./team/botTypes";
-import type { Attachment, ToolStageState } from "./types";
-import { reviewRevisionLabel, type ReviewCorrection, type ReviewRevision } from "./agent/answerRevision";
+import type { BotHandoff, BotIdentity } from "../team/botTypes";
+import type { Attachment, ToolStageState } from "../types";
+import { reviewRevisionLabel, type ReviewCorrection, type ReviewRevision } from "../agent/answerRevision";
 
-/** One tool call as the transcript shows it. lib/chatTurns.ts builds Stage from this; defined here so the round
+/** One tool call as the transcript shows it. lib/client/chatTurns.ts builds Stage from this; defined here so the round
  *  that made the call can carry it without the two modules importing each other. */
 export type ResponseStep = { id: string; label: string; detail?: string; icon?: string; state: ToolStageState; attachments?: Attachment[] };
 
@@ -15,7 +15,7 @@ export type ResponseStep = { id: string; label: string; detail?: string; icon?: 
  * `withdrawn` is set when a round's answer was taken back mid-run - a failed check, or a reviewer's concern. The text
  * is kept rather than deleted: it was on screen being read, and making it vanish without a word is what the deletion
  * used to do. It folds away under its reason and stays there - through the end of the turn and through a reload, as
- * lib/chatTurns.ts rebuilds rejected rows the same way - so nothing a reader saw ever leaves without saying why.
+ * lib/client/chatTurns.ts rebuilds rejected rows the same way - so nothing a reader saw ever leaves without saying why.
  */
 export type ResponsePart = { id: string; bot: BotIdentity; content: string; thinking: string; handoff?: BotHandoff; steps?: ResponseStep[]; withdrawn?: string; corrected?: string;
   reviewCorrection?: ReviewCorrection; reviewRevision?: ReviewRevision };

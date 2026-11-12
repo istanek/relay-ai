@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activityToken, readActivityState, taskActivity, taskActivitySummary, unreadActivity } from "../lib/teamActivity.ts";
+import { activityToken, readActivityState, taskActivity, taskActivitySummary, unreadActivity } from "../lib/client/teamActivity.ts";
 
 const chat = { id: "chat", bot_id: "coder", title: "App", lastRunId: "run1", lastRunStatus: "completed", lastRunEnded: 200 };
 test("activity follows real run state, and pending approval takes priority over working", () => {

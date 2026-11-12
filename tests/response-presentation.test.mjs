@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { presentResponses, presentLiveSteps, RECENT_LIVE_STEPS, SUBSTANTIAL_PROSE } from "../lib/responsePresentation.ts";
+import { presentResponses, presentLiveSteps, RECENT_LIVE_STEPS, SUBSTANTIAL_PROSE } from "../lib/client/responsePresentation.ts";
 
 const spark = { id: "spark", name: "Spark", avatar: "S", color: "#888" };
 const mia = { id: "mia", name: "Mia", avatar: "M", color: "#999" };

@@ -8,9 +8,9 @@ import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { codingStore, pinCodingConfig } from "../lib/team/codingOrchestrationState.ts";
 import { startRunActivity } from "../lib/agent/runActivity.ts";
 import { codingActivities } from "../lib/team/codingActivity.ts";
-import { botActivity } from "../lib/botActivity.ts";
+import { botActivity } from "../lib/client/botActivity.ts";
 import { taskContext } from "../lib/team/taskCoordinator.ts";
-import { codingActivityKind, taskActivity, unreadActivity, activityToken } from "../lib/teamActivity.ts";
+import { codingActivityKind, taskActivity, unreadActivity, activityToken } from "../lib/client/teamActivity.ts";
 import { GET } from "../app/api/conversations/route.ts";
 
 const original = { ...process.env }, cleanups = [], entries = [];

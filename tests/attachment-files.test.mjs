@@ -12,7 +12,7 @@ import { setWorkspaceRoot } from "../lib/tools/workspace.ts";
 import { stopScheduler } from "../lib/team/scheduledTasks.ts";
 import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
-import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/chatView.ts";
+import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/client/chatView.ts";
 import { POST as upload } from "../app/api/upload/route.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { GET as detail } from "../app/api/conversations/[id]/route.ts";

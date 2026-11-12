@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { asksForDictation } from "../lib/dictationShortcut.ts";
+import { asksForDictation } from "../lib/client/dictationShortcut.ts";
 
 const key = (value, modifiers = {}) => ({ key: value, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...modifiers });
 const chat = { typing: false, composerShown: true, dialogOpen: false };

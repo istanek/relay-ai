@@ -264,7 +264,7 @@ file/image tools. HTML vytvořené shellem s čistě command kontraktem může
 zůstat mimo manifest. [verification.ts](../../lib/review/verification.ts),
 ř. 81–85 a 131, může takové příkazy vyhodnotit jako úspěšné s prázdným
 seznamem artefaktů. Website/Open odkaz potřebuje právě důkaz artefaktu
-([chatTurns.ts](../../lib/chatTurns.ts), ř. 57–75).
+([chatTurns.ts](../../lib/client/chatTurns.ts), ř. 57–75).
 
 Existující oprava doručení ověřeného HTML je správná, ale nezaručuje zachycení
 každého způsobu jeho vytvoření. Nula console errors také neprokazuje, že
@@ -316,7 +316,7 @@ označí runFinished a potom jednou obnoví snapshot. Pokud obnova selže,
 running zůstane false; periodický observer na ř. 1357 závisí na running.
 Server může dál pracovat, zatímco UI nabídne nový send a teprve 409 odhalí rozpor.
 
-Dále polled v [chatView.ts](../../lib/chatView.ts), ř. 199–205, zachová starý
+Dále polled v [chatView.ts](../../lib/client/chatView.ts), ř. 199–205, zachová starý
 runId i při snapshotu s jiným aktivním během. Čistý reducer to reprodukuje;
 [test ř. 142](../../tests/chat-view.test.mjs) tuto vlastnost dokonce očekává.
 Běžnou cestu ke dvěma takto zaměněným běhům v současném jednom okně jsme

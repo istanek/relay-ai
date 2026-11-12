@@ -198,5 +198,5 @@ test("the capabilities list names the browser: built in with the bridge, desktop
   assert.deepEqual(await line(), { id: "browser", icon: "globe", label: "Browser", note: "desktop app only", ready: false });
   bridge();
   assert.deepEqual(await line(), { id: "browser", icon: "globe", label: "Browser", note: "built-in · private session", ready: true });
-  assert.ok(readFileSync(resolve("lib/icons.ts"), "utf8").includes("globe:"), "the icon exists");
+  assert.ok(readFileSync(resolve("lib/client/icons.ts"), "utf8").includes("globe:"), "the icon exists");
 });

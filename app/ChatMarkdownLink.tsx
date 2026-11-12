@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, type ComponentPropsWithoutRef } from "react";
-import { markdownFileTarget, markdownLink } from "@/lib/markdownLinks";
+import { markdownFileTarget, markdownLink } from "@/lib/client/markdownLinks";
 import { CodeReviewContext } from "./CodeReview";
 import { artifactDownloadUrl, isHtml, isPdf, OpenFileButton } from "./ArtifactPreview";
 import styles from "./chatMarkdownLink.module.css";

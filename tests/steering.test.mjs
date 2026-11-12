@@ -6,8 +6,8 @@ import { addMessage, closeDb, createConversation, finishRun, listMessages } from
 import { beginRun } from "../lib/agent/runs.ts";
 import { runChat } from "../lib/agent/llm.ts";
 import { claimLeftovers, queueMessage, queuedMessages, removeQueuedMessage, takeQueuedMessages, QUEUE_LIMIT } from "../lib/agent/steering.ts";
-import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/chatView.ts";
-import { toTurns } from "../lib/chatTurns.ts";
+import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/client/chatView.ts";
+import { toTurns } from "../lib/client/chatTurns.ts";
 import { GET, POST } from "../app/api/chat/queue/route.ts";
 
 const original = { ...process.env }, cleanups = [];

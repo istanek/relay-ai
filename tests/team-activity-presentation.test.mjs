@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { teamActivityPresentation } from '../lib/teamActivityPresentation.ts';
+import { teamActivityPresentation } from '../lib/client/teamActivityPresentation.ts';
 
 function worker(id, botId, started, status = 'Responding', ended = null) {
   return { id, runId: id, conversationId: `chat:${id}`, bot: { id: botId, name: botId, avatar: 'X', color: '#999999' },

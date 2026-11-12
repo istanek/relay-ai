@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, useSyncExternalStore } from "react";
-import { createComposerDraftStore, EMPTY_COMPOSER_DRAFTS } from "@/lib/composerDraft";
+import { createComposerDraftStore, EMPTY_COMPOSER_DRAFTS } from "@/lib/client/composerDraft";
 
 /** Hydration reads the saved snapshot; it never writes an empty React initial state over a draft. */
 export function useComposerDrafts(surface: "main" | "fixer") {

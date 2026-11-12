@@ -1,4 +1,4 @@
-import type { Attachment } from "./types";
+import type { Attachment } from "../types";
 
 export type ComposerDraft = { text: string; attachments: Attachment[]; queuedMessageIds?: string[]; restoredCommandIds?: string[] };
 export type ComposerDrafts = Record<string, ComposerDraft>;

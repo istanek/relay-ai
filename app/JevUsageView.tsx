@@ -1,6 +1,6 @@
 "use client";
 import type { JevUsageSummary } from "@/lib/review/jevUsageTypes";
-import { jevDurationFigure, jevPurposeLabel, jevRequestLine, jevTokenFigure, jevTrackingNote, jevUsageScope } from "@/lib/jevUsagePresentation";
+import { jevDurationFigure, jevPurposeLabel, jevRequestLine, jevTokenFigure, jevTrackingNote, jevUsageScope } from "@/lib/client/jevUsagePresentation";
 import styles from "./jevUsage.module.css";
 
 /** Measured requests, separate from the quality or confidence of their judgments. */

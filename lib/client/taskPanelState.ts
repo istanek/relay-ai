@@ -1,4 +1,4 @@
-import type { BrowserViewTarget, ReviewTarget } from "./types";
+import type { BrowserViewTarget, ReviewTarget } from "../types";
 
 export type TaskPanelTab = "team" | "browser" | "code";
 export type TaskPanelState = {

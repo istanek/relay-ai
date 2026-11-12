@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Turn docs/FEATURES.md into lib/featureGuide.ts, so Settings > About can show it.
+ * Turn docs/FEATURES.md into lib/client/featureGuide.ts, so Settings > About can show it.
  *
  *   node scripts/bundle-feature-guide.mjs
  *
@@ -39,7 +39,7 @@ export function generated(markdown, notes = "") {
 }
 
 export const GUIDE_SOURCE = join(root, "docs/FEATURES.md");
-export const GUIDE_MODULE = join(root, "lib/featureGuide.ts");
+export const GUIDE_MODULE = join(root, "lib/client/featureGuide.ts");
 /** This version's own notes: after an update the app said nothing about what had changed. */
 export const notesSource = () => join(root, "docs", "releases", `RELEASE-${JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version}.md`);
 
@@ -49,5 +49,5 @@ if (process.argv[1] && process.argv[1].endsWith("bundle-feature-guide.mjs")) {
   let notes = "";
   try { notes = readFileSync(notesSource(), "utf8"); } catch { console.warn(`No ${notesSource()} yet; About will show the guide only.`); }
   writeFileSync(GUIDE_MODULE, generated(markdown, notes));
-  console.log(`lib/featureGuide.ts written from docs/FEATURES.md (${markdown.length} characters) and ${notes.length} characters of release notes.`);
+  console.log(`lib/client/featureGuide.ts written from docs/FEATURES.md (${markdown.length} characters) and ${notes.length} characters of release notes.`);
 }

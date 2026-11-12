@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { Turn } from "@/lib/chatTurns";
+import type { Turn } from "@/lib/client/chatTurns";
 import { onSpeaking, speakingId, startStreamingSpeech, stopSpeaking, updateStreamingSpeech } from "./speakPlayer";
 
 type Input = { scope: string; turn?: Turn; runId: string | null; running: boolean; stopping: boolean; hidden: boolean };

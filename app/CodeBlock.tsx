@@ -2,7 +2,7 @@
 
 import { Children, isValidElement, useContext, useRef } from "react";
 import { CodeReviewContext, CopyCodeButton } from "./CodeReview";
-import { TEXT_TOOL_CALL_LANGUAGE } from "@/lib/markdownRender";
+import { TEXT_TOOL_CALL_LANGUAGE } from "@/lib/client/markdownRender";
 
 export default function CodeBlock({ children, node: _node, ...rest }: React.ComponentPropsWithoutRef<"pre"> & { node?: unknown }) {
   const ref = useRef<HTMLPreElement>(null);

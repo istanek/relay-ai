@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { browserTargetForRun } from "../lib/browserViewTarget.ts";
-import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/chatView.ts";
+import { browserTargetForRun } from "../lib/client/browserViewTarget.ts";
+import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/client/chatView.ts";
 
 const child = { conversationId: "child-chat", runId: "child-run", parent: { conversationId: "parent-chat", runId: "parent-run" } };
 

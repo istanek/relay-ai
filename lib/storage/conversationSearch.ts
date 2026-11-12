@@ -1,7 +1,7 @@
 import { bots } from "../team/bots";
 import { db, getConversation, type ConversationRow, type MessageRow } from "./db";
 import { codingStore } from "../team/codingOrchestrationState";
-import { toTurns, type StoredMessage } from "../chatTurns";
+import { toTurns, type StoredMessage } from "../client/chatTurns";
 import { botConversationTurns } from "../team/botConversationView";
 
 export type ConversationSearchResult = {

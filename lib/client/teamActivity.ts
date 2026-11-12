@@ -1,4 +1,4 @@
-import type { CodingActivityParticipant, Conversation } from "./types";
+import type { CodingActivityParticipant, Conversation } from "../types";
 
 export type ActivityReadState = { since: number; seen: Record<string, string> };
 export type ActivityKind = "working" | "completed" | "attention" | "waiting";

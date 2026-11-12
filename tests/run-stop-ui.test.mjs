@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRunStopIntents, requestRunStop } from '../lib/runStop.ts';
+import { createRunStopIntents, requestRunStop } from '../lib/client/runStop.ts';
 
 test('agent Stop is dispatched before screen cleanup and finishes while cleanup is still pending', async () => {
   const events = [];

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tempWorkspace } from './helpers.mjs';
 import { vllmDiagnosticFiles, vllmLogStream, recordVllmDiagnostic, readVllmDiagnostic, readVllmLog } from '../lib/models/vllmDiagnostics.ts';
 import { vllmLog } from '../lib/models/vllmRuntime.ts';
-import { vllmStartupProgress } from '../lib/vllmStartupProgress.ts';
+import { vllmStartupProgress } from '../lib/client/vllmStartupProgress.ts';
 const original = { ...process.env }; let temp;
 afterEach(() => {
   delete globalThis.relayVllm; temp?.cleanup(); temp = undefined;

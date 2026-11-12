@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { BrowserViewStatus } from "@/lib/integrations/browserTypes";
-import { ICONS } from "@/lib/icons";
+import { ICONS } from "@/lib/client/icons";
 import type { BrowserViewTarget } from "@/lib/types";
 import styles from "./BrowserView.module.css";
 

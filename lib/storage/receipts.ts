@@ -83,11 +83,11 @@ export function buildReceipt(runId: string): RunReceipt {
     if (message.name === "browser" && result.verified === true && typeof result.path === "string" && typeof result.sha256 === "string"
       && !receipt.changes.some(change => change.path === result.path && change.sha256 === result.sha256)) receipt.changes.push({ path: result.path, sha256: result.sha256, operation: "browser" });
     // What the run looked at but did not write. A picture it only viewed is still the one thing it has to show when
-    // it wrote nothing at all, and the panel opens it by path (lib/chatTurns.ts).
+    // it wrote nothing at all, and the panel opens it by path (lib/client/chatTurns.ts).
     if (message.name === "view_image" && typeof result.path === "string" && result.imageMime
       && !receipt.viewed!.some(seen => seen.path === result.path)) receipt.viewed!.push({ path: result.path, ...(typeof result.sha256 === "string" ? { sha256: result.sha256 } : {}) });
     // A picture an MCP server produced is a file this run saved, so it belongs with the rest of them: the receipt lists
-    // it and the chat shows it, the way a generated image is shown (lib/integrations/mcpImages.ts, lib/chatTurns.ts).
+    // it and the chat shows it, the way a generated image is shown (lib/integrations/mcpImages.ts, lib/client/chatTurns.ts).
     if (message.name === "mcp_call" && Array.isArray(result.pictures)) for (const picture of result.pictures) {
       if (typeof picture?.path !== "string" || typeof picture?.sha256 !== "string") continue;
       if (receipt.changes.some(change => change.path === picture.path && change.sha256 === picture.sha256)) continue;

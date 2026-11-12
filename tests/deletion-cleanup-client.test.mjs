@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDeletionCleanupWatcher } from '../lib/deletionCleanupClient.ts';
+import { createDeletionCleanupWatcher } from '../lib/client/deletionCleanupClient.ts';
 
 const cleanup = pending => ({ id: 'cleanup-a', pending });
 const pass = (upTo, failed = []) => ({ checked: 1, removed: failed.length ? [] : ['fixture.db'], failed, upTo, finished: 1 });

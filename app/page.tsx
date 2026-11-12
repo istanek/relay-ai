@@ -2,19 +2,20 @@
 import { codingFollowUpAction } from "@/lib/team/codingRequest";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { ICONS, type IconName } from "@/lib/icons";
-import { cancelChatCommand, chatCommand, ChatCommandRejected, createPendingChatCommands, observeConversation, recoverChatCommand, recoverQueuedCommand, submitChatCommand } from "@/lib/conversationClient";
-import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot, type Stage, type Turn } from "@/lib/chatTurns";
+import { ICONS, type IconName } from "@/lib/client/icons";
+import { cancelChatCommand, chatCommand, ChatCommandRejected, createPendingChatCommands, observeConversation, recoverChatCommand, recoverQueuedCommand, submitChatCommand } from "@/lib/client/conversationClient";
+import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot, type Stage,
+  type Turn } from "@/lib/client/chatTurns";
 import { keepIfEqual } from "@/lib/platform/deepEqual";
-import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
-import { needsRoutingConfirmation, routingDecisionGate, type RoutingDecision } from "@/lib/routingConfirmation";
+import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/client/chatView";
+import { needsRoutingConfirmation, routingDecisionGate, type RoutingDecision } from "@/lib/client/routingConfirmation";
 import { isTaskContinuationRequest } from "@/lib/agent/taskContinuationRequest";
 import RoutingConfirmation, { type RoutingProposal } from "./RoutingConfirmation";
 import RoutingProgress from "./RoutingProgress";
-import { createRunStopIntents, requestRunStop } from "@/lib/runStop";
-import { consumeSentDraft, retainQueuedMessages } from "@/lib/composerDraft";
+import { createRunStopIntents, requestRunStop } from "@/lib/client/runStop";
+import { consumeSentDraft, retainQueuedMessages } from "@/lib/client/composerDraft";
 import { useComposerDrafts } from "./useComposerDrafts";
-import { stepSummary } from "@/lib/responsePresentation";
+import { stepSummary } from "@/lib/client/responsePresentation";
 import { CONTINUE_PROMPT, isContinuePrompt } from "@/lib/agent/continuePrompt";
 import { stopSpeaking } from "./speakPlayer";
 import { useStreamingReadAloud } from "./useStreamingReadAloud";
@@ -29,18 +30,18 @@ import CodingWorkerActivity from "./CodingWorkerActivity";
 import Dictation from "./Dictation";
 import { useDialogFocus } from "./useDialogFocus";
 import { chatDeleteQuery, deferredDeletes, serverHolds, UNDO_HOLD_RENEW_MS, type ChatDeleteChoice } from "@/lib/storage/undoableDelete";
-import { createDeletionCleanupWatcher } from "@/lib/deletionCleanupClient";
+import { createDeletionCleanupWatcher } from "@/lib/client/deletionCleanupClient";
 import { ATTACHMENT_ACCEPT } from "@/lib/prompt/attachmentTypes";
 import AgentProfile from "./AgentProfile";
 import { ExportObsidianButton } from "./ObsidianSettings";
 import TeamActivity from "./TeamActivity";
-import { botActivity } from "@/lib/botActivity";
+import { botActivity } from "@/lib/client/botActivity";
 import ModelPicker from "./ModelPicker";
 import ScreenShare, { type ScreenShareHandle } from "./ScreenShare";
 import ResizableChatLayout from "./ResizableChatLayout";
 import ResizableReviewLayout from "./ResizableReviewLayout";
 import TaskPanel from "./TaskPanel";
-import type { TaskPanelTab } from "@/lib/taskPanelState";
+import type { TaskPanelTab } from "@/lib/client/taskPanelState";
 import WorkspaceBrowser from "./WorkspaceBrowser";
 import RunReceiptView from "./RunReceiptView";
 import DeleteConversationRecovery, { type DeleteRecovery } from "./DeleteConversationRecovery";
@@ -51,8 +52,8 @@ import TurnResponses, { replyLanguage, StepRows } from "./TurnResponses";
 import { botConversationTurns, handoffTakeoverIndex } from "@/lib/team/botConversationView";
 import { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
 import { BrowserViewButton } from "./BrowserView";
-import { browserTargetForRun } from "@/lib/browserViewTarget";
-import { loadConversationList } from "@/lib/conversationList";
+import { browserTargetForRun } from "@/lib/client/browserViewTarget";
+import { loadConversationList } from "@/lib/client/conversationList";
 import { useStickToBottom } from "./useStickToBottom";
 import ChatSearch, { type ChatSearchResult } from "./ChatSearch";
 import type {
@@ -249,7 +250,7 @@ export default function Home() {
     activeIdRef.current = id; setActiveIdState(id);
   }, []);
   // Everything that must vanish together when the user leaves a conversation
-  // lives in one reducer (lib/chatView.ts); detachView dispatches a single reset.
+  // lives in one reducer (lib/client/chatView.ts); detachView dispatches a single reset.
   // The race guards below stay refs checked at the call sites.
   const [view, dispatch] = useReducer(chatViewReducer, EMPTY_CHAT_VIEW);
   const { openedConversation, conversationLoading, turns, running, stopping, runId, plan, contract, contextInfo, panel, reviewNotice, routingChecking } = view;

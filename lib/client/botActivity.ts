@@ -1,4 +1,4 @@
-import type { Conversation } from "./types";
+import type { Conversation } from "../types";
 import { codingActivityKind, taskActivity, type ActivityKind } from "./teamActivity";
 
 export type BotActivity = { kind: ActivityKind; label: string };

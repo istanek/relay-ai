@@ -1,10 +1,10 @@
-import { STAGE_LABELS, STAGE_ICONS } from "./tools/toolMetadata";
-import { DEFAULT_BOT, type BotIdentity, type BotHandoff } from "./team/botTypes";
-import { runHasOnlyPartialReview } from "./review/reviewPresentation";
+import { STAGE_LABELS, STAGE_ICONS } from "../tools/toolMetadata";
+import { DEFAULT_BOT, type BotIdentity, type BotHandoff } from "../team/botTypes";
+import { runHasOnlyPartialReview } from "../review/reviewPresentation";
 import type { ResponsePart, ResponseStep } from "./responsePresentation";
-import { decodeAnswerDetail } from "./agent/answerRevision";
-import { deepEqual } from "./platform/deepEqual";
-import type { AgentRun, Attachment, BrowserViewTarget, ChatMessage, CodeProgress, Conversation, PlanStep, ReviewFile, ReviewTarget, RunReceipt, RunStats, TaskContract } from "./types";
+import { decodeAnswerDetail } from "../agent/answerRevision";
+import { deepEqual } from "../platform/deepEqual";
+import type { AgentRun, Attachment, BrowserViewTarget, ChatMessage, CodeProgress, Conversation, PlanStep, ReviewFile, ReviewTarget, RunReceipt, RunStats, TaskContract } from "../types";
 
 /**
  * React-free mapping from persisted conversation data to the presentation
@@ -238,7 +238,7 @@ export function toTurns(messages: StoredMessage[], runs: PresentedRun[] = []): T
       last.reply = last.reply ? `${last.reply}\n\n${message.content}` : message.content;
     }
     // A rejected row is a round the run took back. It is not the answer - last.reply above skips it - but it was on
-    // the reader's screen, so it comes back folded with its reason rather than not at all (lib/responsePresentation.ts).
+    // the reader's screen, so it comes back folded with its reason rather than not at all (lib/client/responsePresentation.ts).
     if (message.role === "assistant" && message.state === "rejected" && message.content.trim()) {
       last.responses!.push({ id: message.id || `reply-${last.responses!.length}`, bot: message.bot ?? DEFAULT_BOT,
         content: message.content, thinking: message.reasoning || "", withdrawn: message.detail?.trim() || WITHDRAWN_NOTE });

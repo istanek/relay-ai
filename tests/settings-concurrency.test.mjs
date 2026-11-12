@@ -8,7 +8,7 @@ import { db, closeDb, getSetting, setSetting } from '../lib/storage/db.ts';
 import { harnessSettings, saveHarnessSettings } from '../lib/storage/harnessSettings.ts';
 import { saveConfigValues } from '../lib/security/credentials.ts';
 import { recoverConfigTransaction } from '../lib/storage/configTransaction.ts';
-import { mergeSettingsDraft } from '../lib/settingsDraft.ts';
+import { mergeSettingsDraft } from '../lib/client/settingsDraft.ts';
 import { GET, POST } from '../app/api/agent-settings/route.ts';
 import { GET as accountsGet, POST as accountsPost } from '../app/api/accounts/route.ts';
 import { googleAccessRevision } from '../lib/integrations/googleWorkspace.ts';

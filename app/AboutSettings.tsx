@@ -1,8 +1,8 @@
 "use client";
 import { useState } from "react";
 import { version } from "../package.json";
-import { FEATURE_GUIDE, RELEASE_NOTES } from "@/lib/featureGuide";
-import { renderMarkdown } from "@/lib/markdownRender";
+import { FEATURE_GUIDE, RELEASE_NOTES } from "@/lib/client/featureGuide";
+import { renderMarkdown } from "@/lib/client/markdownRender";
 import styles from "./settingsExtras.module.css";
 
 /**

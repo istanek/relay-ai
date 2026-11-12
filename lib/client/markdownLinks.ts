@@ -1,4 +1,4 @@
-import type { ReviewFile } from "./types";
+import type { ReviewFile } from "../types";
 
 export type MarkdownLink = { kind: "external"; href: string } | { kind: "file"; path: string };
 

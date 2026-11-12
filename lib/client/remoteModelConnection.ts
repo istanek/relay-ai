@@ -1,4 +1,4 @@
-import type { ConnectionSettings } from "./types";
+import type { ConnectionSettings } from "../types";
 
 type Connection = ConnectionSettings["endpoints"][number];
 export type RemoteConnectionDraft = Pick<Connection, "label" | "baseUrl" | "type" | "model"> & { apiKey?: string };

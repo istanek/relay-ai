@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { jevDurationFigure, jevPurposeLabel, jevRequestLine, jevTokenFigure, jevTrackingNote, jevUsageScope } from "../lib/jevUsagePresentation.ts";
+import { jevDurationFigure, jevPurposeLabel, jevRequestLine, jevTokenFigure, jevTrackingNote, jevUsageScope } from "../lib/client/jevUsagePresentation.ts";
 
 const totals = overrides => ({ requests: 3, succeeded: 2, failed: 1, pending: 0, inputTokens: 1200, outputTokens: 0,
   usageReported: 2, durationMs: 2500, timedRequests: 3, ...overrides });

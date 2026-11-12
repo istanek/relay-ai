@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { botActivity } from "../lib/botActivity.ts";
+import { botActivity } from "../lib/client/botActivity.ts";
 
 const worker = { id: "dynamic-coder", name: "Nova", avatar: "N", color: "#888" };
 const reviewer = { id: "dynamic-reviewer", name: "Rowan", avatar: "R", color: "#999" };

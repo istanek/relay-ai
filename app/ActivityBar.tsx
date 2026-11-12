@@ -1,6 +1,6 @@
 "use client";
-import { ICONS, type IconName } from "@/lib/icons";
-import { promptCostLine } from "@/lib/chatView";
+import { ICONS, type IconName } from "@/lib/client/icons";
+import { promptCostLine } from "@/lib/client/chatView";
 import type { Attachment, ToolStageState } from "@/lib/types";
 
 type Stage = { id: string; label: string; detail?: string; icon?: string; state: ToolStageState; attachments?: Attachment[] };

@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { BotIdentity } from "@/lib/team/botTypes";
 import type { TeamActivityNode, TeamActivitySnapshot } from "@/lib/team/teamActivityTypes";
 import BotAvatar from "./BotAvatar";
-import { teamActivityPresentation } from "@/lib/teamActivityPresentation";
+import { teamActivityPresentation } from "@/lib/client/teamActivityPresentation";
 
 const duration = (ms: number) => { const seconds = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`; };
 const phases = [{ id: "intake", label: "Intake" }, { id: "assign", label: "Assign" }, { id: "work", label: "Work" }, { id: "review", label: "Review" }, { id: "done", label: "Done" }];

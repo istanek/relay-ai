@@ -1,7 +1,7 @@
 {
   "note": "Lower is better. Written by node scripts/architecture-metrics.mjs --write-baseline; tests/architecture-budget.test.mjs fails when a metric rises above it.",
   "metrics": {
-    "libRootFiles": 25,
+    "libRootFiles": 1,
     "functionsOver100Lines": 60,
     "functionsOver200Lines": 19,
     "longestFunctionLines": 1639,
@@ -16,8 +16,9 @@
   "details": {
     "sourceFiles": 515,
     "libFolders": {
-      "lib (root)": 25,
+      "lib (root)": 1,
       "lib/agent": 33,
+      "lib/client": 24,
       "lib/harness": 5,
       "lib/integrations": 39,
       "lib/memory": 8,
@@ -31,7 +32,7 @@
       "lib/tools": 36
     },
     "longestFunctions": [
-      "1639 lines  Home  app/page.tsx:228",
+      "1639 lines  Home  app/page.tsx:229",
       "705 lines  runChatWithAccounts  lib/agent/llm.ts:98",
       "622 lines  ScreenShare  app/ScreenShare.tsx:42",
       "605 lines  executeTool  lib/tools/tools.ts:369",
@@ -46,7 +47,7 @@
       "271 lines  planContextWithMemory  lib/prompt/assembly.ts:589",
       "259 lines  installProbe  electron/html-verifier-probe.js:7",
       "246 lines  messageUnits  lib/prompt/assembly.ts:192",
-      "238 lines  (anonymous)  app/page.tsx:917",
+      "238 lines  (anonymous)  app/page.tsx:918",
       "230 lines  PortableConnectionExport  app/PortableConnectionExport.tsx:12",
       "221 lines  reviewAnswer  lib/review/typesafe.ts:461",
       "219 lines  PortableSettings  app/portable/PortableSettings.tsx:9",

@@ -1,4 +1,4 @@
-import type { ResponsePart } from "../responsePresentation";
+import type { ResponsePart } from "../client/responsePresentation";
 import { decodeAnswerDetail } from "../agent/answerRevision";
 
 /** Public prose only. Reasoning, tool results and tool arguments never enter the worker preview. */

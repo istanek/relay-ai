@@ -1,4 +1,4 @@
-import type { ResponsePart } from "../responsePresentation";
+import type { ResponsePart } from "../client/responsePresentation";
 import type { RunStatus } from "../types";
 
 type DispatchMessage = { id: string; run_id: string; role: string; name: string; tool_call_id: string; tool_calls: string; content: string; created: number };

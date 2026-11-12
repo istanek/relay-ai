@@ -636,7 +636,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       prose.hadProse ||= Boolean(content.trim());
       if (content.trim()) prose.visibleProse = prose.visibleProse ? `${prose.visibleProse}\n\n${content}` : content;
       // The reason travels with the retraction: this text is on screen being read, and the client folds it away under
-      // the reason rather than deleting it (lib/chatView.ts). Without a reason the fold says only that it was withdrawn.
+      // the reason rather than deleting it (lib/client/chatView.ts). Without a reason the fold says only that it was withdrawn.
       // Metadata links complete candidate versions; progress/tool rounds never supersede an answer.
       // The prose and audit reason are retained byte for byte, on disk and in the live view.
       let reviewRevision: ReviewRevision | undefined;

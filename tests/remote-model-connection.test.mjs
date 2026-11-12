@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { appendRemoteConnection, emptyRemoteConnectionForm, hasRemoteConnectionForm, nextRemoteConnectionId, remoteConnectionFromForm, remoteModelUrl, remoteServerUrl } from "../lib/remoteModelConnection.ts";
+import { appendRemoteConnection, emptyRemoteConnectionForm, hasRemoteConnectionForm, nextRemoteConnectionId, remoteConnectionFromForm, remoteModelUrl, remoteServerUrl } from "../lib/client/remoteModelConnection.ts";
 import { resolveConnectionDraft, connectionConfigValues } from "../lib/models/connections.ts";
 
 const initial = { ...process.env };

@@ -1,4 +1,4 @@
-import type { TeamActivityAssignment, TeamActivityNode, TeamActivitySnapshot } from "./team/teamActivityTypes";
+import type { TeamActivityAssignment, TeamActivityNode, TeamActivitySnapshot } from "../team/teamActivityTypes";
 
 const latest = (nodes: TeamActivityNode[]) => nodes.reduce((chosen, node) => (node.started ?? -1) >= (chosen.started ?? -1) ? node : chosen);
 const maximum = (values: (number | null)[]) => values.some(value => value !== null) ? Math.max(...values.filter((value): value is number => value !== null)) : null;

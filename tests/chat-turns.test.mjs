@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { artifactFromRun, findActiveRun, newTurn, previewTarget, snapshotPreview, toTurns } from "../lib/chatTurns.ts";
+import { artifactFromRun, findActiveRun, newTurn, previewTarget, snapshotPreview, toTurns } from "../lib/client/chatTurns.ts";
 
 const run = (id, status = "completed", extra = {}) => ({ id, conversation_id: "c1", status, workspace: "C:\\ws", endpoint: "test", model: "m", started: 1, ended: status === "running" ? null : 2, error: status === "failed" ? "Boom" : "", stats: "", receipt: "", ...extra });
 const spark = { id: "spark", name: "Spark", avatar: "S", color: "#000" };
@@ -147,7 +147,7 @@ test("a run that wrote no document opens the picture it looked at", () => {
 });
 
 test("a finished round says in one line what it did", async () => {
-  const { stepSummary } = await import("../lib/responsePresentation.ts");
+  const { stepSummary } = await import("../lib/client/responsePresentation.ts");
   const step = (id, label, state = "done") => ({ id, label, state });
   assert.equal(stepSummary([]), "");
   assert.equal(stepSummary([step("a", "Read file")]), "1 step · Read file");

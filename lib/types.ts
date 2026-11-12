@@ -294,7 +294,7 @@ export type RunReceipt = {
   /** Declared and observed deliverables. Their presence does not prove this run authored or changed them. */
   artifacts?: { path: string; sha256: string; bytes: number; producer: string; runId?: string }[];
   /** Pictures the run only looked at (view_image). Not changes - nothing was written - but they are what it had to
-   *  show when it wrote nothing, so the review panel falls back to the last of them (lib/chatTurns.ts). */
+   *  show when it wrote nothing, so the review panel falls back to the last of them (lib/client/chatTurns.ts). */
   viewed?: { path: string; sha256?: string }[];
   /** background: left running by run_command (its run stops it), so the tool result has no exit code. */
   commands: { command: string; exitCode: number | null; timedOut: boolean; cancelled: boolean; background?: boolean }[];
@@ -345,7 +345,7 @@ export type StreamEvent =
   | { type: "code_preview"; preview: CodeProgress }
   // The run's browser opened a page: the review panel shows its live view (frames come over HTTP, never in the stream).
   | ({ type: "browser_view" } & Omit<BrowserViewTarget, "kind">)
-  // `icon` names a glyph in lib/icons.ts. Sent with the event rather than
+  // `icon` names a glyph in lib/client/icons.ts. Sent with the event rather than
   // worked out on the client from the label: deriving it from wording would
   // break the first time a label is reworded.
   | {

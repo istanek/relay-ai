@@ -143,7 +143,7 @@ try {
   await settings.getByLabel("Spoken language", { exact: true }).selectOption("cs");
   await page.waitForFunction(() => document.querySelector('select[aria-label="Spoken language"]')?.value === "cs");
   // Ending the recording where the sentence ends is on by default and can be turned off; the detector itself is
-  // lib/endpointing.ts and is measured there, because Chromium's fake microphone plays an unbroken tone and never
+  // lib/client/endpointing.ts and is measured there, because Chromium's fake microphone plays an unbroken tone and never
   // falls silent for it to notice.
   const silence = settings.getByLabel("Stop when I stop speaking", { exact: true });
   assert.equal(await silence.isChecked(), true);

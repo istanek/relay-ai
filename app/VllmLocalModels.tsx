@@ -4,7 +4,7 @@ import type { LocalModelsPageProps, LocalView } from "./LocalModelsPage";
 import type { VllmModel, VllmSettings } from "@/lib/models/vllmTypes";
 import styles from "./VllmLocalModels.module.css";
 import ModelLibrary from "./ModelLibrary";
-import { vllmStartupProgress } from "@/lib/vllmStartupProgress";
+import { vllmStartupProgress } from "@/lib/client/vllmStartupProgress";
 
 const tabs: [LocalView, string][] = [["installed", "Installed"], ["get", "Get models"], ["advanced", "Advanced"]];
 export default function VllmLocalModels({ view, onView, models, server, busy, failure, running, botName, selected, onLoad, onStop, onRefresh }: LocalModelsPageProps) {

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { generated, guideForApp, GUIDE_MODULE, GUIDE_SOURCE, lf, notesSource } from "../scripts/bundle-feature-guide.mjs";
-import { FEATURE_GUIDE, RELEASE_NOTES } from "../lib/featureGuide.ts";
+import { FEATURE_GUIDE, RELEASE_NOTES } from "../lib/client/featureGuide.ts";
 
 test("the guide and the release notes in the app are the ones in the repository", () => {
   // docs/ is kept out of the installer by the release audit, so both are bundled as source. Two copies

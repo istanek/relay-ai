@@ -5,7 +5,7 @@ import type { AgentRun } from "@/lib/types";
 import { DEFAULT_BOT, type BotIdentity } from "@/lib/team/botTypes";
 import { keepIfEqual } from "@/lib/platform/deepEqual";
 import type { WorkerResponse } from "@/lib/team/workerResponsePresentation";
-import type { ResponsePart } from "@/lib/responsePresentation";
+import type { ResponsePart } from "@/lib/client/responsePresentation";
 import { codingWorkerAnchor, codingWorkerPhase } from "@/lib/team/codingTranscript";
 import TurnResponses from "./TurnResponses";
 import type { AttemptActivity } from "@/lib/agent/attemptActivity";

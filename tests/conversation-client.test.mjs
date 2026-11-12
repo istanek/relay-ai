@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cancelChatCommand, chatCommand, ChatCommandRejected, createPendingChatCommands, lookupChatCommand, observeConversation, recoverChatCommand, recoverQueuedCommand, submitChatCommand } from '../lib/conversationClient.ts';
+import { cancelChatCommand, chatCommand, ChatCommandRejected, createPendingChatCommands, lookupChatCommand, observeConversation, recoverChatCommand, recoverQueuedCommand, submitChatCommand } from '../lib/client/conversationClient.ts';
 
 const command = () => chatCommand({ conversationId: 'chat-a', message: { content: 'A real user intention', attachments: [] } });
 const acknowledgement = c => ({ accepted: true, commandId: c.id, conversationId: c.conversationId, runId: 'run-a', status: 'running' });

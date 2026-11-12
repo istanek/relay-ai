@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { markdownLink, markdownFileTarget } from "../lib/markdownLinks.ts";
+import { markdownLink, markdownFileTarget } from "../lib/client/markdownLinks.ts";
 
 test("generated file links resolve into the owning run's preview, including the reported todo.html link", () => {
   const owner = { id: "worker-run", workspace: "C:\\test-workspace" };

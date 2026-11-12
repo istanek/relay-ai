@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ICONS } from "@/lib/icons";
-import { asksForDictation } from "@/lib/dictationShortcut";
+import { ICONS } from "@/lib/client/icons";
+import { asksForDictation } from "@/lib/client/dictationShortcut";
 import { startRecording, transcribeRecording, type Recorder } from "./recordAudio";
 
 /**
@@ -15,7 +15,7 @@ import { startRecording, transcribeRecording, type Recorder } from "./recordAudi
  * main control is a text box cannot have that both ways. So C works wherever you are not typing - the transcript, the
  * sidebar - and Ctrl+Shift+M works everywhere including inside the box. Pressing Escape in an empty composer gives
  * the key back by moving focus out of it. Neither works while the composer is hidden behind Settings or Tasks, or
- * while a dialog is open (lib/dictationShortcut.ts).
+ * while a dialog is open (lib/client/dictationShortcut.ts).
  *
  * A key held down would be push-to-talk, and push-to-talk is for a sentence, not for the paragraph somebody dictates
  * when they would rather not type it. Escape throws a recording away without transcribing it.

@@ -67,7 +67,7 @@ export const WHISPER_MODELS = {
  * imagines in the gap - which is the failure whisper is best known for.
  *
  * It is not the browser's detector. That one decides when to stop recording and has to be cheap enough to run while
- * the microphone is open (lib/endpointing.ts); this one reads the finished recording, where a real model is free.
+ * the microphone is open (lib/client/endpointing.ts); this one reads the finished recording, where a real model is free.
  */
 export const WHISPER_VAD = {
   file: "ggml-silero-v5.1.2.bin",

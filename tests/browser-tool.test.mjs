@@ -688,7 +688,7 @@ test("scroll reports what came into view, and the snapshot's canvas figures say 
 
 test("the stage label, icon and the Browser tool group", async () => {
   const { STAGE_LABELS, STAGE_ICONS, TOOL_GROUPS, toolsInGroups } = await import("../lib/tools/toolMetadata.ts");
-  const { ICONS } = await import("../lib/icons.ts");
+  const { ICONS } = await import("../lib/client/icons.ts");
   assert.equal(STAGE_LABELS.browser, "Using the browser"); assert.equal(STAGE_ICONS.browser, "globe"); assert.ok(ICONS.globe);
   assert.deepEqual(TOOL_GROUPS.find(group => group.id === "browser").tools, ["browser"]);
   assert.deepEqual(toolsInGroups(["browser"]), ["browser"]);

@@ -1,8 +1,8 @@
 "use client";
 
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { markdownCache, renderMarkdown } from "@/lib/markdownRender";
-import { presentResponses, presentLiveSteps, type ResponsePart, type PresentedResponse } from "@/lib/responsePresentation";
+import { markdownCache, renderMarkdown } from "@/lib/client/markdownRender";
+import { presentResponses, presentLiveSteps, type ResponsePart, type PresentedResponse } from "@/lib/client/responsePresentation";
 import { detectLanguage } from "@/lib/prompt/responseLanguage";
 import BotAvatar from "./BotAvatar";
 import CodeBlock from "./CodeBlock";
@@ -129,7 +129,7 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
         {/* Non-Jev verification notes retain their existing presentation. */}
         {part.corrected && <p className={styles.corrected} role="note">{part.corrected}</p>}
       </>}
-      {/* What the round did, under what it said, while the run is working; the pairing comes from lib/chatTurns.ts.
+      {/* What the round did, under what it said, while the run is working; the pairing comes from lib/client/chatTurns.ts.
           A finished turn shows them once for the whole turn instead (StepHistory, app/page.tsx), because by then the
           rounds that made them are themselves folded into the run history above. */}
       {liveSteps?.current.get(part.id)?.length ? <div className="sp-live-steps"><StepRows steps={liveSteps.current.get(part.id)!} /></div> : null}

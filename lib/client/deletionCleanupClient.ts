@@ -1,4 +1,4 @@
-import type { BackupRemovalStatus } from "./storage/dbBackup";
+import type { BackupRemovalStatus } from "../storage/dbBackup";
 
 export type DeletionCleanupSnapshot = { cleanup?: { id?: string; pending: boolean; error?: string }; removal?: BackupRemovalStatus };
 export type DeletionCleanupProgress = { phase: "cleanup" | "backups"; checked?: number; total?: number; error?: string };

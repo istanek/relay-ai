@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { codingDispatchMessage, codingWorkerAnchor, codingWorkerPhase } from "../lib/team/codingTranscript.ts";
-import { toTurns } from "../lib/chatTurns.ts";
-import { presentResponses } from "../lib/responsePresentation.ts";
+import { toTurns } from "../lib/client/chatTurns.ts";
+import { presentResponses } from "../lib/client/responsePresentation.ts";
 
 const bot = { id: "spark", name: "Spark", avatar: "S", color: "#888" };
 const message = (id, created, calls = [], extra = {}) => ({ id, created, run_id: "root", role: "assistant", name: "", tool_call_id: "", tool_calls: JSON.stringify(calls), content: "", ...extra });

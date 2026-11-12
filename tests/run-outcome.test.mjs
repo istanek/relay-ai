@@ -20,7 +20,7 @@ import { changeTask, createTask, scheduledTasks, settleTasks, stopScheduler, tas
 import { delegateTasks } from "../lib/team/delegation.ts";
 import { diagnosticsReport } from "../lib/agent/diagnostics.ts";
 import { exportObsidian, saveObsidianVault } from "../lib/integrations/obsidian.ts";
-import { toTurns } from "../lib/chatTurns.ts";
+import { toTurns } from "../lib/client/chatTurns.ts";
 import { GET as runRecord } from "../app/api/runs/[id]/receipt/route.ts";
 import { GET as conversationRoute } from "../app/api/conversations/[id]/route.ts";
 
