@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ConnectionSettings } from "@/lib/types";
-import { describeLocalWindow, WINDOW_LIMIT_LABEL, type LocalWindowFacts } from "@/lib/localWindow";
+import { describeLocalWindow, WINDOW_LIMIT_LABEL, type LocalWindowFacts } from "@/lib/models/localWindow";
 import { contextLabel, presets } from "./ContextSelect";
 import { LocalWindowLimits } from "./LocalWindowLimits";
 

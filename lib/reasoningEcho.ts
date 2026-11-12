@@ -1,10 +1,10 @@
 import { listMessages, newestMessageId, saveReasoningFrom, type MessageRow } from "./storage/db";
-import { readConfig, type TurnConfig } from "./provider";
+import { readConfig, type TurnConfig } from "./models/provider";
 import type { AgentRun } from "./types";
-import { isLocalHost, type PastReasoning } from "./modelContext";
-import { reasoningFor } from "./reasoning";
-import { llamaBaseUrl } from "./localModelConnection";
-import { ownServerGeneration } from "./localModels";
+import { isLocalHost, type PastReasoning } from "./models/modelContext";
+import { reasoningFor } from "./models/reasoning";
+import { llamaBaseUrl } from "./models/localModelConnection";
+import { ownServerGeneration } from "./models/localModels";
 
 /**
  * Reasoning sent back (reasoning_content) to thinking models on a local llama.cpp server (speed step 12): off by default.
@@ -188,7 +188,7 @@ const origin = (url: string) => { try { const parsed = new URL(url); return `${p
 
 /**
  * Whether a run starts on a cold cache the app can see, and records the run: the endpoint is the app's own local server
- * while it runs one (lib/localModels.ts), and that server was started after this conversation's latest run on it, by an
+ * while it runs one (lib/models/localModels.ts), and that server was started after this conversation's latest run on it, by an
  * app restart or a model reload. The run's first request is then processed whole anyway. A server the app did not start
  * is taken as warm, even on the same port, and so is a slot another request cleared (the cold start the app does not
  * see, above); earlierBytes bounds what that one pays for earlier runs' reasoning.

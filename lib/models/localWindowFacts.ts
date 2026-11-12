@@ -1,6 +1,6 @@
 import { readdirSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { getSetting } from "./storage/db";
+import { getSetting } from "../storage/db";
 import { layoutKind, localLaunch, modelLayout } from "./localModels";
 import { localWindowSetting } from "./localModelConnection";
 import { checkpointBytes, contextMemory, CTX_CHECKPOINTS, memoryPlan, runtimeOverhead } from "./modelFit";
@@ -29,7 +29,7 @@ function modelFacts(file: string) {
 }
 
 /**
- * The facts behind the local server window (lib/localWindow.ts) for Settings and Diagnostics:
+ * The facts behind the local server window (lib/models/localWindow.ts) for Settings and Diagnostics:
  * the saved values, the model running (or last loaded) and what its server reports, and a memory
  * estimate on the same planning budget as the download check. Reads no server; the running
  * server's figures are the ones recorded when this app started it.
@@ -43,7 +43,7 @@ export async function localWindowFacts(): Promise<LocalWindowFacts> {
   let model: ReturnType<typeof modelFacts>;
   try { model = modelFacts(file); } catch { return facts; }
   const kind = facts.kind ?? layoutKind(model.layout);
-  // Before a load, the checkpoints the app will ask for (lib/localModels.ts); after it, what the launch recorded.
+  // Before a load, the checkpoints the app will ask for (lib/models/localModels.ts); after it, what the launch recorded.
   const checkpoints = !kind ? null : launch ? launch.ctxCheckpoints : CTX_CHECKPOINTS;
   const layout = contextMemory(model.layout, { slots: launch?.slots ?? undefined, checkpoints: checkpoints ?? undefined });
   // Custom runtime options (cache types, parallel slots) change the cache; the download check calls that unknown too.

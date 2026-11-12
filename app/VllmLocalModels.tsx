@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import type { LocalModelsPageProps, LocalView } from "./LocalModelsPage";
-import type { VllmModel, VllmSettings } from "@/lib/vllmTypes";
+import type { VllmModel, VllmSettings } from "@/lib/models/vllmTypes";
 import styles from "./VllmLocalModels.module.css";
 import ModelLibrary from "./ModelLibrary";
 import { vllmStartupProgress } from "@/lib/vllmStartupProgress";

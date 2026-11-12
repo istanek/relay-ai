@@ -3,7 +3,7 @@
 import { join } from "node:path";
 import { tempWorkspace } from "../tests/helpers.mjs";
 import { closeDb } from "../lib/storage/db.ts";
-import { ensureLlamaRuntime, nativeRuntimeStatus, assertNativePE, nativeArchitecture } from "../lib/nativeRuntime.ts";
+import { ensureLlamaRuntime, nativeRuntimeStatus, assertNativePE, nativeArchitecture } from "../lib/models/nativeRuntime.ts";
 const temp = tempWorkspace();
 process.env.SPARK_CHAT_DB = join(temp.path,"test.db");
 process.env.SPARK_AGENT_HOME = join(temp.path,"agent");

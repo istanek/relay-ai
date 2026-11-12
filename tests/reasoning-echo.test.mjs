@@ -20,10 +20,10 @@ const { addMessage, closeDb, createConversation, finishRun, getAgentState, listM
 const { beginRun } = await import("../lib/runs.ts");
 const { sseData } = await import("../lib/platform/sse.ts");
 const { prepareMessages, requestWindow } = await import("../lib/context.ts");
-const { resolveEndpoint } = await import("../lib/provider.ts");
+const { resolveEndpoint } = await import("../lib/models/provider.ts");
 const { getBot } = await import("../lib/bots.ts");
-const { stopLocalServer } = await import("../lib/localModels.ts");
-const { REASONING_PROBE_MARK, modelContext } = await import("../lib/modelContext.ts");
+const { stopLocalServer } = await import("../lib/models/localModels.ts");
+const { REASONING_PROBE_MARK, modelContext } = await import("../lib/models/modelContext.ts");
 const { ECHO_EARLIER_BYTES, ECHO_STEP_SHARE, ECHO_TURN_BYTES, echoAtRunStart, echoedTurns, reasoningEcho } = await import("../lib/reasoningEcho.ts");
 const { POST: chat } = await import("../app/api/chat/route.ts");
 

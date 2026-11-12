@@ -1,8 +1,8 @@
 import { sameOriginJson } from "@/lib/security/http";
-import { usesVllm, vllmSettings } from "@/lib/vllmSettings";
-import { updateVllmSettings, vllmLog, vllmServerState } from "@/lib/vllmRuntime";
-import { vllmParserSuggestions } from "@/lib/vllmLibrary";
-import { vllmDiagnosticFiles } from "@/lib/vllmDiagnostics";
+import { usesVllm, vllmSettings } from "@/lib/models/vllmSettings";
+import { updateVllmSettings, vllmLog, vllmServerState } from "@/lib/models/vllmRuntime";
+import { vllmParserSuggestions } from "@/lib/models/vllmLibrary";
+import { vllmDiagnosticFiles } from "@/lib/models/vllmDiagnostics";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET() {

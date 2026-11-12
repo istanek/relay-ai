@@ -17,9 +17,9 @@ import { closeDb, createConversation, finishRun, getConversation, addMessage, sa
 import { buildReceipt } from "../lib/storage/receipts.ts";
 import { GET as exportReceipt } from "../app/api/runs/[id]/receipt/route.ts";
 import { diagnosticsReport } from "../lib/diagnostics.ts";
-import { readConfig, resolveEndpoint } from "../lib/provider.ts";
-import { listModels } from "../lib/modelDiscovery.ts";
-import { connectionSettings, connectionConfigValues } from "../lib/connections.ts";
+import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
+import { listModels } from "../lib/models/modelDiscovery.ts";
+import { connectionSettings, connectionConfigValues } from "../lib/models/connections.ts";
 import { listMcpTools, mcpRequirements, mcpServers, publicMcpServers, saveMcpServer, removeMcpServer } from "../lib/mcpServers.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { exportBotBundle, previewBotImport } from "../lib/botTransfer.ts";

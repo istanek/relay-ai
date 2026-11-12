@@ -18,7 +18,7 @@ export async function register() {
     // task or a model can need one (lib/security/secretStore.ts). A failure there leaves the keys main.js loaded; it never stops the server.
     try { (await import("./lib/security/secretStore")).loadSecrets(); } catch { log("warn", "secrets.load_failed"); }
     const { startScheduler } = await import("./lib/scheduledTasks");
-    const { restoreLocalModel } = await import("./lib/localModels");
+    const { restoreLocalModel } = await import("./lib/models/localModels");
     log("info", "server.started", { node: process.version, platform: process.platform, arch: process.arch, buildDir: process.env.SPARK_BUILD_DIR || ".next", development: process.env.NODE_ENV === "development" });
     void restoreLocalModel();
     startScheduler();

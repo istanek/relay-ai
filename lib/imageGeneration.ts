@@ -1,4 +1,4 @@
-import { resolveEndpoint } from "./provider";
+import { resolveEndpoint } from "./models/provider";
 import { combinedSignal } from "./platform/limits";
 import { MAX_IMAGE_BYTES, imagePathFormat, imageType, saveImageArtifact } from "./artifacts";
 import { downloadPublicImage } from "./publicDownload";

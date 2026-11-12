@@ -72,7 +72,7 @@ grant alone must not authorize a bot to send mail or modify documents.
 | Desktop account setup | `electron/main.js` | Own browser sign-in, callback lifecycle and encrypted credential access |
 | Persistence | `lib/storage/db.ts`, `lib/security/credentials.ts` | Store public account metadata separately from a new credential vault |
 | Tool definitions/execution | `lib/tools.ts`, `lib/toolMetadata.ts` | Add typed Google tools; check grants both when advertising and executing tools |
-| Model adapters | `lib/provider.ts`, `lib/anthropicChat.ts`, `lib/ollamaChat.ts` | Pass active bot/run context to tool selection |
+| Model adapters | `lib/models/provider.ts`, `lib/models/anthropicChat.ts`, `lib/models/ollamaChat.ts` | Pass active bot/run context to tool selection |
 | Actions | `lib/toolApprovals.ts` | Extend existing Ask/Auto handling to connector actions and exact action previews |
 | Handoffs/workers | `lib/llm.ts`, `lib/delegation.ts`, `lib/workerPolicy.ts` | Recheck grants on bot changes; explicitly allow only selected read tools for workers |
 | Scheduled work | `lib/scheduledTasks.ts` | Pin account IDs, recheck current grants and surface reconnect requirements |

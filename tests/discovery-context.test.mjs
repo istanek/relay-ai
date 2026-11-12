@@ -1,8 +1,8 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { discoveryTargets, discoverOllama, discoveredEndpoint } from "../lib/ollamaDiscovery.ts";
-import { modelContext, reportedContextLimit } from "../lib/modelContext.ts";
-import { contextLimit, streamTurn, resolveEndpoint } from "../lib/provider.ts";
+import { discoveryTargets, discoverOllama, discoveredEndpoint } from "../lib/models/ollamaDiscovery.ts";
+import { modelContext, reportedContextLimit } from "../lib/models/modelContext.ts";
+import { contextLimit, streamTurn, resolveEndpoint } from "../lib/models/provider.ts";
 import { closeDb, getSetting } from "../lib/storage/db.ts";
 import { fakeProvider, useProvider } from "./helpers.mjs";
 const cleanup = [];
@@ -95,7 +95,7 @@ test("an incomplete native Ollama stream never executes its tool calls", async (
   await assert.rejects(streamTurn([], { endpoint: resolveEndpoint("test"), model: "test-model", maxTokens: 512, temperature: .3, enableThinking: false, ollamaContext: 32768 }, { onDelta() {}, onThinking() {} }), /before a completion marker/);
 });
 
-import { newTurnTelemetry } from "../lib/turnTelemetry.ts";
+import { newTurnTelemetry } from "../lib/models/turnTelemetry.ts";
 test("the native Ollama done frame fills the speed telemetry in milliseconds, with and without the cached count", async () => {
   let cached = true;
   const server = await fakeProvider((_body, response) => {

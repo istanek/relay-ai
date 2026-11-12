@@ -14,7 +14,7 @@ import { decideApproval, pendingApprovals } from '../lib/toolApprovals.ts';
 import { getBot, saveBot } from '../lib/bots.ts';
 import { dispatchToolCall } from '../lib/runLoopDispatch.ts';
 import { RunProgress } from '../lib/runProgress.ts';
-import { readConfig } from '../lib/provider.ts';
+import { readConfig } from '../lib/models/provider.ts';
 import { PATCH } from '../app/api/workspace/route.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 

@@ -10,12 +10,12 @@
  */
 import { BYTES_PER_TOKEN, contextBudget, countMessages, countTools, textTokens, TokenCalibration, type CalibrationState, type ContextBudget,
   type RawCount, type ResponseRole } from "./harness/context";
-import { contextLimit, type Message, type TurnConfig } from "./provider";
+import { contextLimit, type Message, type TurnConfig } from "./models/provider";
 import { executionRole } from "./workerPolicy";
 
 export { COMPACTION, compactionTarget, shouldCompact } from "./harness/context";
 
-// One store for every route bundle of the server, like the model facts (lib/modelContext.ts). Kept for the life of the
+// One store for every route bundle of the server, like the model facts (lib/models/modelContext.ts). Kept for the life of the
 // process: a restart relearns from the first report, which is one request away.
 const shared = globalThis as typeof globalThis & { sparkTokenCalibration?: TokenCalibration };
 /** The process's learned ratios. Its store can be read and filled by whoever wants them to outlive the process. */

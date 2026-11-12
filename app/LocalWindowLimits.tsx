@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, type ReactNode } from "react";
-import { describeLocalWindow, WINDOW_LIMIT_LABEL, type LocalWindowFacts, type WindowLimit } from "@/lib/localWindow";
+import { describeLocalWindow, WINDOW_LIMIT_LABEL, type LocalWindowFacts, type WindowLimit } from "@/lib/models/localWindow";
 
 const tokens = (value: number) => value.toLocaleString("en-US");
 const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;

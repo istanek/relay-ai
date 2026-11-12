@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { addMessage, closeDb, createConversation, getAgentState, insertRun, listMessages, saveContract, finishRun, db } from '../lib/storage/db.ts';
 import { recordedRunEvidence, runEvidenceInstruction, requiredRunEvidence, recordedReviewInspection, recordedReviewNotes } from '../lib/runEvidenceContext.ts';
 import { prepareMessages, estimateTokens } from '../lib/context.ts';
-import { resolveEndpoint } from '../lib/provider.ts';
+import { resolveEndpoint } from '../lib/models/provider.ts';
 import { executeTool } from '../lib/tools.ts';
 import { contractInput, tempWorkspace, useProvider } from './helpers.mjs';
 import { readContract } from '../lib/harness/contract.ts';

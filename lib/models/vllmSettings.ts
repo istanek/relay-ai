@@ -1,7 +1,7 @@
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
-import { getSetting, setSetting } from "./storage/db";
+import { getSetting, setSetting } from "../storage/db";
 import type { VllmSettings } from "./vllmTypes";
 
 export const usesVllm = () => process.platform === "linux";

@@ -3,7 +3,7 @@
 // server with --url, then:
 //   detect:  which request field caps thinking per request (a small budget against the same request without it),
 //   measure: time to the first answer token and thinking length at Off, each budget and High for one fixed prompt,
-//   app:     the same for the app's own Off, Low, Medium and High as lib/reasoning.ts sends them to the served model and
+//   app:     the same for the app's own Off, Low, Medium and High as lib/models/reasoning.ts sends them to the served model and
 //            its chat template (efforts included); run it with --experimental-strip-types --import ./tests/register.mjs.
 //   tool:    the app's Low in rounds that have a tool (record_answer, answer 571), once per closing message: the app's,
 //            the one it replaced and --message if given; how much the model still works out in its visible reply after
@@ -60,7 +60,7 @@ const CANDIDATES = {
 };
 const ON = { chat_template_kwargs: { enable_thinking: true } }, OFF = { chat_template_kwargs: { enable_thinking: false } };
 // What llama-server appends to the thinking when the budget runs out, before it ends the thinking: by default the one the
-// budgets were measured with; the app's own text is lib/reasoning.ts THINKING_BUDGET_MESSAGE, which the tool phase reads.
+// budgets were measured with; the app's own text is lib/models/reasoning.ts THINKING_BUDGET_MESSAGE, which the tool phase reads.
 const MESSAGE = typeof args.message === "string" ? args.message : PREVIOUS_MESSAGE;
 
 const freePort = () => new Promise((resolve, reject) => {
@@ -75,7 +75,7 @@ async function startServer() {
   const port = await freePort(), log = createWriteStream(join(folder, `server-${stamp}.log`));
   // The kiosk demo's own llama-server listens on 8096.
   if (port === 8096) throw new Error("Refusing port 8096.");
-  // The app's own launch (lib/localModels.ts) with a small window; checkpoints as the app sets them for SWA/hybrid models.
+  // The app's own launch (lib/models/localModels.ts) with a small window; checkpoints as the app sets them for SWA/hybrid models.
   const flags = ["--model", model, "--alias", basename(model, ".gguf"), "--host", "127.0.0.1", "--port", String(port), "--n-gpu-layers", "99",
     "--ctx-size", String(CTX), "--jinja", "--checkpoint-min-step", "1024", "--ctx-checkpoints", "8", "--cache-ram", "0", ...(args.extra ? String(args.extra).split(/\s+/) : [])];
   child = spawn(server, flags, { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
@@ -148,7 +148,7 @@ async function once(base, label, extra, seed, { messages = PROMPT, tools, answer
     correct: tools ? calls.length === 1 && calls[0].name === "record_answer" && answer.test(calls[0].arguments) : answer.test(content),
     outputTokens: usage?.completion_tokens ?? timings?.predicted_n ?? null, promptTokens: usage?.prompt_tokens ?? null,
     decodeTps: timings?.predicted_per_second ? Number(timings.predicted_per_second.toFixed(1)) : null, reasoningTail: reasoning.slice(-160), answer: content.slice(0, 240),
-    // Whether every chunk names the build (lib/turnTelemetry.ts counts thinking deltas from it when no timings arrive).
+    // Whether every chunk names the build (lib/models/turnTelemetry.ts counts thinking deltas from it when no timings arrive).
     fingerprintedChunks: `${fingerprints}/${parsedChunks}`,
     ...(typeof closing === "string" ? { cut, thoughtHash: createHash("sha1").update(thought).digest("hex").slice(0, 12), thoughtTokens: await tokenCount(base, thought) } : {}),
     ...(tools ? { textTokens: await tokenCount(base, content), toolMs: firstTool ? Math.round(firstTool - started) : null, calls: calls.map(call => `${call.name}(${call.arguments})`) } : {}) };
@@ -204,9 +204,9 @@ try {
     for (let seed = 1; seed <= REPEAT; seed += 1) for (const [label, extra] of levels) { const r = await once(base, label, extra, seed); show(r); results.measure.push(r); save(); }
   }
   if (PHASE === "app") {
-    // The request fields a run sends at each level, from the server's own /props (template and build), as in lib/modelContext.ts.
-    const { capsThinking, reasoningFields, reasoningLabel, resolveReasoning } = await import("../lib/reasoning.ts");
-    const { templateReasoning } = await import("../lib/templateReasoning.ts");
+    // The request fields a run sends at each level, from the server's own /props (template and build), as in lib/models/modelContext.ts.
+    const { capsThinking, reasoningFields, reasoningLabel, resolveReasoning } = await import("../lib/models/reasoning.ts");
+    const { templateReasoning } = await import("../lib/models/templateReasoning.ts");
     const props = await (await fetch(`${base.replace(/\/v1$/, "")}/props`)).json();
     const facts = { family: "llama", model: "local", legacyEnable: true, template: templateReasoning(props.chat_template), budget: capsThinking(props.build_info) };
     for (let seed = 1; seed <= REPEAT; seed += 1) for (const choice of ["off", "low", "medium", "high"]) {
@@ -222,8 +222,8 @@ try {
     // with the same seed (the first message of each group met a colder cache than the ones after it and thought otherwise),
     // so every request here processes its whole prompt (cache_prompt: false), the order rotates with the seed, and
     // comparePairs keeps only rounds whose thoughts hash alike.
-    const { capsThinking, reasoningFields, reasoningLabel, resolveReasoning, THINKING_BUDGET_MESSAGE } = await import("../lib/reasoning.ts");
-    const { templateReasoning } = await import("../lib/templateReasoning.ts");
+    const { capsThinking, reasoningFields, reasoningLabel, resolveReasoning, THINKING_BUDGET_MESSAGE } = await import("../lib/models/reasoning.ts");
+    const { templateReasoning } = await import("../lib/models/templateReasoning.ts");
     const props = await (await fetch(`${base.replace(/\/v1$/, "")}/props`)).json();
     const wireFor = choice => resolveReasoning({ family: "llama", model: "local", legacyEnable: true, template: templateReasoning(props.chat_template), budget: capsThinking(props.build_info), choice }).wire;
     const all = { chatTemplateKwargs: true, thinkField: true }, wire = wireFor("low");

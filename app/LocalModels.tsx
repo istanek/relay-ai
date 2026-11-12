@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { OfflineModel } from "@/lib/offlineModels";
-import type { DownloadJob } from "@/lib/modelLibrary";
-import type { ModelFit } from "@/lib/modelFitTypes";
+import type { OfflineModel } from "@/lib/models/offlineModels";
+import type { DownloadJob } from "@/lib/models/modelLibrary";
+import type { ModelFit } from "@/lib/models/modelFitTypes";
 import styles from "./LocalModels.module.css";
 
 const size = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : `${(bytes / 1024 ** 2).toFixed(1)} MiB`;

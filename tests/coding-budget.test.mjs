@@ -8,7 +8,7 @@ import { codingStore } from "../lib/codingOrchestrationState.ts";
 import { codingParentReviewReserve } from "../lib/codingReviewBudget.ts";
 import { reserveTaskRound, taskContext, taskRequestAllowance } from "../lib/taskCoordinator.ts";
 import { withTaskUsageContext, withTaskUsagePhase } from "../lib/taskUsageContext.ts";
-import { completeText, resolveEndpoint } from "../lib/provider.ts";
+import { completeText, resolveEndpoint } from "../lib/models/provider.ts";
 import { asCodingWorker } from "../lib/workerPolicy.ts";
 import { executeRun } from "../lib/execution.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";

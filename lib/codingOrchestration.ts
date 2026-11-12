@@ -2,7 +2,7 @@ import { addMessage, createConversation, db, finishRun, getAgentState, getRun, l
 import { beginRun, stopRun } from "./runs";
 import { asCodingWorker, isWorker } from "./workerPolicy";
 import { getBot } from "./bots";
-import { resolveEndpoint } from "./provider";
+import { resolveEndpoint } from "./models/provider";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./googleWorkspacePolicy";
 import { operationsForRun, releaseWorkspaceWriter } from "./toolOperations";
 import { quiesceRunResources } from "./runResources";
@@ -88,7 +88,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   if (remainingRequests !== null && remainingRequests < 5) throw new Error("Insufficient shared requests for a worker and parent review; at least five are required and no worker was started.");
   const parentReserve = codingParentReviewReserve(remainingRequests);
   // Model-process management belongs to dispatch, not read-only review queries.
-  const { localModelChanging } = await import("./localModels");
+  const { localModelChanging } = await import("./models/localModels");
   context.signal.throwIfAborted();
   const worker = getBot(config.workerBotId), endpoint = resolveEndpoint(config.endpoint);
   if (JSON.stringify(worker) !== JSON.stringify(config.worker) || codingConnectionHash(endpoint) !== config.connectionHash) throw new Error("The pinned worker or connection changed. Start a new coding task with the intended settings; the worker was not silently replaced.");

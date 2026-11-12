@@ -1,14 +1,14 @@
 import type { Endpoint, Message, ToolCall, TurnConfig, TurnResult, StreamCallbacks } from "./provider";
 import { providerHeaders } from "./providerProtocol";
-import type { ToolDefinition } from "./toolTypes";
-import { wait } from "./platform/limits";
+import type { ToolDefinition } from "../toolTypes";
+import { wait } from "../platform/limits";
 import { providerRetry, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
-import { sseData } from "./platform/sse";
-import { OutputLimitError } from "./outputBudget";
+import { sseData } from "../platform/sse";
+import { OutputLimitError } from "../outputBudget";
 import { ModelEndpointError } from "./modelEndpointError";
 import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";
-import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
-import { isTaskBudgetError } from "./taskCoordinator";
+import { taskModelFetch, reportTaskResponseUsage } from "../taskUsageContext";
+import { isTaskBudgetError } from "../taskCoordinator";
 import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readAnthropicUsage, type TurnTelemetry } from "./turnTelemetry";
 
 type Block = Record<string, unknown> & { type: string };

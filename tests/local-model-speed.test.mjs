@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { closeDb, createConversation, finishRun, insertRun } from "../lib/storage/db.ts";
 import { saveUiPreferences } from "../lib/storage/uiPreferences.ts";
-import { speedBasis } from "../lib/reasoningMenu.ts";
-import { ensureLocalModelConnection } from "../lib/localModelConnection.ts";
+import { speedBasis } from "../lib/models/reasoningMenu.ts";
+import { ensureLocalModelConnection } from "../lib/models/localModelConnection.ts";
 import { GET } from "../app/api/local-models/speed/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 

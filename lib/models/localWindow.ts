@@ -1,7 +1,7 @@
 /**
  * The window llama-server starts with (--ctx-size) and what limits the window the agent then
  * uses on the local connection. Pure, so Settings recomputes it from an unsaved draft and
- * Diagnostics from the saved values; lib/localModels.ts launches with requestedWindow().
+ * Diagnostics from the saved values; lib/models/localModels.ts launches with requestedWindow().
  */
 export type LocalWindowFacts = {
   /** The local connection's saved window (LLM_<ID>_CONTEXT_TOKENS); null follows the Agent setting. */
@@ -57,7 +57,7 @@ export function describeLocalWindow(facts: LocalWindowFacts) {
   // A running server holds what it was started with until the model is loaded again. A request gets its window per
   // slot (n_ctx), which with several slots and no unified KV is a share of the --ctx-size it was started with.
   const running = facts.reported ?? facts.launched;
-  // The agent's window: the Agent setting, the connection's window as a cap (lib/provider.ts contextLimit), and the server's.
+  // The agent's window: the Agent setting, the connection's window as a cap (lib/models/provider.ts contextLimit), and the server's.
   const window = Math.min(facts.agent, facts.setting ?? facts.agent, running ?? launch.tokens);
   const limits: WindowLimit[] = [];
   if (launch.limit === "trained" && launch.tokens === window && (running ?? launch.tokens) === window) limits.push("trained");

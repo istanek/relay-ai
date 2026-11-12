@@ -6,7 +6,7 @@ import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { installFakeBrowser } from "./fakeBrowser.mjs";
 import { closeDb, createConversation, db, finishRun, getSetting, listMessages, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { readConfig, resolveEndpoint } from "../lib/provider.ts";
+import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { bots, bundledBots, getBot, saveBot } from "../lib/bots.ts";
 import { BOT_PRESETS } from "../lib/botTypes.ts";
 import file from "../lib/defaultBots.ts";

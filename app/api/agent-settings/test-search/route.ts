@@ -1,4 +1,4 @@
-import { resolveOllamaSearchKey } from "@/lib/connections";
+import { resolveOllamaSearchKey } from "@/lib/models/connections";
 import { searchOllama } from "@/lib/search";
 import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";

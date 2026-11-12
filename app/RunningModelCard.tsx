@@ -1,10 +1,10 @@
 "use client";
 import { useId, type ReactNode } from "react";
-import type { OfflineModel } from "@/lib/offlineModels";
-import { describeLocalWindow, type LocalWindowFacts } from "@/lib/localWindow";
+import type { OfflineModel } from "@/lib/models/offlineModels";
+import { describeLocalWindow, type LocalWindowFacts } from "@/lib/models/localWindow";
 import ServerContextWindow, { windowSummary, type WindowSaved } from "./ServerContextWindow";
 import type { LocalServerView, LocalSpeed } from "./LocalModelsPage";
-import { speedBasis } from "@/lib/reasoningMenu";
+import { speedBasis } from "@/lib/models/reasoningMenu";
 
 const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 const tokens = (value: number) => value.toLocaleString("en-US");

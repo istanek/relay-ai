@@ -1,4 +1,4 @@
-import { db, getSetting, setSetting } from "./storage/db";
+import { db, getSetting, setSetting } from "../storage/db";
 
 export type ModelChoice = { endpoint: string; model: string };
 const key = "ui.model-choice";

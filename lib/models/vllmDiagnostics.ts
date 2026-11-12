@@ -1,8 +1,8 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { logDirectory, scrub } from './platform/log';
-import { maskKnownSecrets } from './security/secretValues';
+import { logDirectory, scrub } from '../platform/log';
+import { maskKnownSecrets } from '../security/secretValues';
 
 // Separate from the application log: runtime diagnostics only. Request/output
 // logging is disabled in vllmArgs. Three files, each no larger than 256 KiB.

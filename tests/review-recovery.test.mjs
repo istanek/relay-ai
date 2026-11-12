@@ -6,7 +6,7 @@ import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getJudgment, listMessages, saveContract } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { bots, getBot } from "../lib/bots.ts";
-import { readConfig, resolveEndpoint } from "../lib/provider.ts";
+import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { evaluateFinalAnswer } from "../lib/runLoopCompletion.ts";
 import { dispatchToolCall } from "../lib/runLoopDispatch.ts";

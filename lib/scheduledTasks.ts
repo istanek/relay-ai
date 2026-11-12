@@ -3,9 +3,9 @@ import { drainQueuedContinuations, stopQueuedContinuations } from "./queuedConti
 import { addMessage, createConversation, db, getRun, newId, recoverInterruptedRuns } from "./storage/db";
 import { beginRun, stopRun } from "./runs";
 import { executeRun } from "./execution";
-import { resolveEndpoint } from "./provider";
+import { resolveEndpoint } from "./models/provider";
 import { ensureWorkspace, workspaceRoot } from "./workspace";
-import { llamaPort, localModelChanging, localServerState } from "./localModels";
+import { llamaPort, localModelChanging, localServerState } from "./models/localModels";
 import { classifyFailure } from "./failures";
 import type { ScheduledRunInfo, ScheduledTask } from "./taskTypes";
 import { getBot } from "./bots";
@@ -173,7 +173,7 @@ const PROBE_FRESH_MS = 60_000;
 /**
  * Nothing else asks after the local server unless Settings is open on it, so a model that stopped is discovered when
  * the user next looks rather than when it happens. `localServerState` already reports the loss once and reads the
- * server's own build and window (lib/localModels.ts); calling it here is what makes that reporting happen with
+ * server's own build and window (lib/models/localModels.ts); calling it here is what makes that reporting happen with
  * Settings closed, and leaves an answer for the claim below.
  */
 function refreshLocalServer(now: number) {
@@ -190,12 +190,12 @@ function refreshLocalServer(now: number) {
 /**
  * The engine itself, once a day. Upstream ships several builds a day, so this is not about being newest: it is so that
  * an install left behind for months is said somewhere the user passes, instead of being found by accident. Imported
- * here rather than at the top, because lib/nativeRuntime.ts reaches the tool catalog through its own dynamic imports.
+ * here rather than at the top, because lib/models/nativeRuntime.ts reaches the tool catalog through its own dynamic imports.
  */
 function refreshEngineBuild(now: number) {
   if (shared.sparkEngineCheckBusy) return;
   shared.sparkEngineCheckBusy = true;
-  void import("./nativeRuntime")
+  void import("./models/nativeRuntime")
     .then(({ checkEngineUpdate }) => checkEngineUpdate(now))
     .catch(error => log("warn", "runtime.check_failed", describeError(error)))
     .finally(() => { shared.sparkEngineCheckBusy = false; });

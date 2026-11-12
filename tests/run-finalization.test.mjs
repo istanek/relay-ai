@@ -8,7 +8,7 @@ import { activeRun, beginRun, stopAllRuns } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
 import { cancelRunLearning, pendingRunLearning, settleRunLearning, startRunLearning } from '../lib/runLearning.ts';
 import { prepareRunLearning } from '../lib/learning.ts';
-import { resolveEndpoint } from '../lib/provider.ts';
+import { resolveEndpoint } from '../lib/models/provider.ts';
 import { acquireWorkspaceWriter } from '../lib/toolOperations.ts';
 import { taskContext } from '../lib/taskCoordinator.ts';
 import { POST as postChat } from '../app/api/chat/route.ts';

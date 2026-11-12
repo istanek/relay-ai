@@ -1,5 +1,5 @@
 import { getBot } from "./bots";
-import { completeText, resolveEndpoint } from "./provider";
+import { completeText, resolveEndpoint } from "./models/provider";
 import { combinedSignal } from "./platform/limits";
 import type { TaskReview, TaskReviewDraft } from "./taskReviewTypes";
 

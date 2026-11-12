@@ -1,8 +1,8 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { streamTurn } from '../lib/provider.ts';
-import { InterruptedModelStreamError } from '../lib/interruptedStream.ts';
+import { streamTurn } from '../lib/models/provider.ts';
+import { InterruptedModelStreamError } from '../lib/models/interruptedStream.ts';
 import { fakeProvider } from './helpers.mjs';
 
 const cleanup=[];

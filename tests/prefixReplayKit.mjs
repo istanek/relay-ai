@@ -245,7 +245,7 @@ export function commonPrefix(a, b) {
  *  message (Qwen3, GLM), so each user-role message, the app's notes and run blocks included, starts a new turn. The /props
  *  texts name the field the way the real templates do; /apply-template renders with the style itself. The "all" text
  *  thinks under Auto (a bare enable_thinking test), so it measures a thinking run; the real Laguna template thinks only
- *  when asked, and Auto keeps it off (lib/templateReasoning.ts). */
+ *  when asked, and Auto keeps it off (lib/models/templateReasoning.ts). */
 export const THINKING_TEMPLATES = {
   all: "{# laguna-like #}{%- if enable_thinking -%}{{- '<think>' + message.reasoning_content + '</think>' -}}{%- endif -%}",
   preserve: "{# qwen3.8-like #}{%- if preserve_thinking is undefined or preserve_thinking or loop.index0 > ns.last_query_index -%}{{- '<think>' + message.reasoning_content + '</think>' -}}{%- endif -%}",

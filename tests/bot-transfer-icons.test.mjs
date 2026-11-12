@@ -18,7 +18,7 @@ import { prepareMessages } from "../lib/context.ts";
 import { reviewEvidence } from "../lib/reviewEvidence.ts";
 import { searchSessions } from "../lib/agentMemory.ts";
 import { executeTool } from "../lib/tools.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { POST as transfer } from "../app/api/bots/transfer/route.ts";
 import { POST as iconApi } from "../app/api/bots/icon/route.ts";
 import { POST as botApi } from "../app/api/bots/route.ts";

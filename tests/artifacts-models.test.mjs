@@ -13,11 +13,11 @@ import { availableTools, executeTool } from "../lib/tools.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
 import { reviewEvidence, evidenceExcerpt } from "../lib/reviewEvidence.ts";
 import { reviewAnswer } from "../lib/typesafe.ts";
-import { connectionSettings, connectionConfigValues } from "../lib/connections.ts";
+import { connectionSettings, connectionConfigValues } from "../lib/models/connections.ts";
 import { GET as imageGet, POST as openHtml } from "../app/api/artifacts/route.ts";
 import { GET as workspaceGet } from "../app/api/workspace/route.ts";
-import { hubManifest, selectModelFiles, startModelDownload, listDownloads, cancelDownload, modelHome, searchHubModels } from "../lib/modelLibrary.ts";
-import { listLocalModels, importLocalModel } from "../lib/localModels.ts";
+import { hubManifest, selectModelFiles, startModelDownload, listDownloads, cancelDownload, modelHome, searchHubModels } from "../lib/models/modelLibrary.ts";
+import { listLocalModels, importLocalModel } from "../lib/models/localModels.ts";
 import { jevAnswers, fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const initialEnv = { ...process.env }, cleanups = [];

@@ -1,5 +1,5 @@
 import { portableEndpoint } from "./portableFixer";
-import { hostedProtocol, isOllamaEndpoint, providerHeaders } from "./providerProtocol";
+import { hostedProtocol, isOllamaEndpoint, providerHeaders } from "./models/providerProtocol";
 import { maskKnownSecrets } from "./security/secretValues";
 import { cancelOnAbort } from "./platform/sse";
 

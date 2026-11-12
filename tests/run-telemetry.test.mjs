@@ -12,8 +12,8 @@ import { scrub } from "../lib/platform/log.ts";
 import { interruptStep, queueMessage } from "../lib/steering.ts";
 import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
 import { newSpeedLedger, recordRound } from "../lib/runTelemetry.ts";
-import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readLlamaTimings, turnLogFields } from "../lib/turnTelemetry.ts";
-import { THINKING_BUDGET } from "../lib/reasoning.ts";
+import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readLlamaTimings, turnLogFields } from "../lib/models/turnTelemetry.ts";
+import { THINKING_BUDGET } from "../lib/models/reasoning.ts";
 import { LAGUNA_TEMPLATE } from "./fixtures/chat-templates.mjs";
 
 /**
@@ -52,7 +52,7 @@ async function setup(handler, { nCtx = 32768, env = {}, props = {} } = {}) {
   const bodies = [];
   const server = await fakeProvider(async (body, response, _count, request) => {
     if (request.url === "/props") return response.end(JSON.stringify({ chat_template: "fixture", default_generation_settings: { n_ctx: nCtx }, ...props }));
-    // Discovery asks a template that renders reasoning whether it keeps it (lib/modelContext.ts); not a model request.
+    // Discovery asks a template that renders reasoning whether it keeps it (lib/models/modelContext.ts); not a model request.
     if (request.url === "/apply-template") return response.end(JSON.stringify({ prompt: "" }));
     if (request.url === "/v1/models") return response.end(JSON.stringify({ data: [] }));
     bodies.push(body);

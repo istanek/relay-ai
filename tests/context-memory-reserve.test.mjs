@@ -5,7 +5,7 @@ import { addAttachment, addMessage, appendRuntimeNote, closeDb, createConversati
 import { limitNote, runContextBlock } from "../lib/runContext.ts";
 import { COMPACTED_ENVELOPE_TOKENS, estimateTokens, prepareMessages, requestWindow, requiredInputReserve } from "../lib/context.ts";
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];

@@ -7,14 +7,14 @@ import { archiveIfLarge, project, recall, withHandle } from "../lib/observations
 import { parseArguments, runChat } from "../lib/llm.ts";
 import { executeTool } from "../lib/tools.ts";
 import { prepareMessages, summarizeForCompaction } from "../lib/context.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { beginRun } from "../lib/runs.ts";
 import { sseData } from "../lib/platform/sse.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { POST as stop } from "../app/api/runs/[id]/stop/route.ts";
 import { GET as browseWorkspace } from "../app/api/workspace/route.ts";
 import { GET as conversations } from "../app/api/conversations/route.ts";
-import { changeLocalModel, localModelChanging } from "../lib/localModels.ts";
+import { changeLocalModel, localModelChanging } from "../lib/models/localModels.ts";
 import { fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
 
 const cleanups = [];

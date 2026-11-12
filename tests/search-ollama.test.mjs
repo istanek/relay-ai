@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clearSearchKeyRejections, search, searchKeyRejection, searchReady } from "../lib/search.ts";
-import { connectionSettings } from "../lib/connections.ts";
+import { connectionSettings } from "../lib/models/connections.ts";
 import { closeDb, createConversation } from "../lib/storage/db.ts";
 import { classifyFailure } from "../lib/failures.ts";
 import { executeTool } from "../lib/tools.ts";

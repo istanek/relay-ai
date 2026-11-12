@@ -7,7 +7,7 @@ import { getBot } from "../lib/bots.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
 import { runChat } from "../lib/llm.ts";
 import { prepareMessages } from "../lib/context.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { putAgentMemory, recordAgentJournal } from "../lib/agentMemory.ts";
 import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from "../lib/obsidian.ts";
 import { learnFromRun } from "../lib/learning.ts";

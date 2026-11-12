@@ -12,7 +12,7 @@ import { conversationHead, DEFERRED_HEAD_MEMORY, projectedMemoryLimit } from "..
 import { estimateTokens, prepareMessages, requiredInputReserve } from "../lib/context.ts";
 import { tokenCounter } from "../lib/contextPolicy.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { outputBudgetInstruction } from "../lib/outputBudget.ts";
 import { taskRecoveryInstruction } from "../lib/taskCoordinator.ts";
 import { systemPrompt } from "../lib/prompts.ts";

@@ -95,7 +95,7 @@ const SECRET_NAME = /^(?!SPARK_)[A-Z][A-Z0-9_]*_(?:KEY|TOKEN|SECRET|PASSWORD|CRE
 export const isSecretName = (name: string) => SECRET_NAME.test(name) || name === MCP;
 /** What the store may hold: plain key names and the MCP servers' secrets by server ID. */
 const storable = (name: string) => SECRET_NAME.test(name) || name === MCP_SECRETS;
-/** "not-needed" is the placeholder of a connection without a key (lib/localModelConnection.ts), not a key. */
+/** "not-needed" is the placeholder of a connection without a key (lib/models/localModelConnection.ts), not a key. */
 const isKeyValue = (value: string) => Boolean(value) && value !== "not-needed" && !isSecretMarker(value);
 
 /** Where saveConfigValues writes: the profile's config.env in the desktop app, .env.local beside a development server. */

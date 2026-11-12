@@ -3,10 +3,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { open, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
-import { agentHome } from "./agentMemory";
-import { setSetting } from "./storage/db";
-import { resolveInside } from "./workspace";
-import { saveConfigValues, validateApiKey } from "./security/credentials";
+import { agentHome } from "../agentMemory";
+import { setSetting } from "../storage/db";
+import { resolveInside } from "../workspace";
+import { saveConfigValues, validateApiKey } from "../security/credentials";
 import { ensureLlamaRuntime, llamaExecutable, nativeRuntimeStatus, runtimeSupport } from "./nativeRuntime";
 import { modelHardware } from "./modelHardware";
 import { assessModelFit } from "./modelFit";
@@ -16,8 +16,8 @@ import { usesVllm, vllmSettings } from "./vllmSettings";
 import { requestedWindow } from "./localWindow";
 import type { HardwareSnapshot, ModelFit, ModelMemoryMetadata } from "./modelFitTypes";
 import { isModelWeightFile } from "./modelFiles";
-import { replaceFile } from "./platform/replaceFile";
-import { wait } from "./platform/limits";
+import { replaceFile } from "../platform/replaceFile";
+import { wait } from "../platform/limits";
 import { managedModelSnapshot, modelPathInside, modelRelativePath, selectImageProjector, snapshotProjector, verifyModelFile, type ModelSnapshot } from "./modelVision";
 export { llamaExecutable } from "./nativeRuntime";
 
@@ -133,7 +133,7 @@ async function downloadAssessment(manifest: HubManifest, format: ModelFormat, fi
     } catch { signal?.throwIfAborted(); /* An unverified cache estimate must not become a false green badge. */ }
   }
   signal?.throwIfAborted();
-  // The window a load would start this model with (lib/localModels.ts launchContext); the fit clamps it to the trained context.
+  // The window a load would start this model with (lib/models/localModels.ts launchContext); the fit clamps it to the trained context.
   const context = format === 'safetensors' && usesVllm() ? vllmSettings().contextTokens : requestedWindow(localWindowSetting()).tokens;
   const fit = assessModelFit({ hardware: hardware || await modelHardware(modelHome(), refresh), weightBytes: selected.filter(f => /\.(gguf|safetensors)$/i.test(f.path)).reduce((sum, f) => sum + f.bytes, 0), downloadBytes: selected.reduce((sum, f) => sum + f.bytes, 0), metadata,
     contextTokens: context, customRuntime: !!process.env.LLAMA_EXTRA_ARGS?.trim(), cpuOnly: process.env.LLAMA_NGL === "0" });

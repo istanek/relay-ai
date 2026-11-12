@@ -6,8 +6,8 @@ import { createHash } from "node:crypto";
 import { closeDb, createConversation, addMessage, addAttachment, listMessages, finishRun, getJudgment, saveContract } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { harnessSettings } from "../lib/storage/harnessSettings.ts";
-import { readConfig, resolveEndpoint } from "../lib/provider.ts";
-import { connectionSettings, connectionConfigValues } from "../lib/connections.ts";
+import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
+import { connectionSettings, connectionConfigValues } from "../lib/models/connections.ts";
 import { EVIDENCE_BUDGET, reviewAnswer, reviewVerdict } from "../lib/typesafe.ts";
 import { reviewEvidence } from "../lib/reviewEvidence.ts";
 import { searchX } from "../lib/xSearch.ts";
@@ -19,9 +19,9 @@ const saveSettings = async request => settingsRoutePost(await withSettingsRevisi
 import { POST as testConnection } from "../app/api/agent-settings/test/route.ts";
 import { GET as getModels } from "../app/api/models/route.ts";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
-import { contextFor } from "../lib/localModels.ts";
-import { minimumLocalWindow, reservedInputTokens } from "../lib/localWindowMinimum.ts";
-import { clearModelContextCache, modelContext } from "../lib/modelContext.ts";
+import { contextFor } from "../lib/models/localModels.ts";
+import { minimumLocalWindow, reservedInputTokens } from "../lib/models/localWindowMinimum.ts";
+import { clearModelContextCache, modelContext } from "../lib/models/modelContext.ts";
 import { choiceDecision, noulDecision, onlyPartialReview, reviewGapNotes, reviewRows, reviewSummary } from "../lib/reviewPresentation.ts";
 import { evidenceCoverage, reviewGaps } from "../lib/reviewCoverage.ts";
 
@@ -173,7 +173,7 @@ test("an LLAMA_MAX_CTX below the smallest local window is raised to it, so the f
   localWindowEnv(root, "8192");
   writeFileSync(config, "LLAMA_MAX_CTX=8192\n");
   // The floor is read, not pinned: it is the agent's tools, its system prompt and a short reply, and the
-  // catalog an installation actually sends decides it (lib/localWindowMinimum.ts). What is under test is
+  // catalog an installation actually sends decides it (lib/models/localWindowMinimum.ts). What is under test is
   // that a smaller requested window is raised to whatever that floor is, everywhere, consistently.
   const floor = minimumLocalWindow();
   assert.ok(floor > 8192 && floor % 1000 === 0, `a floor above the requested 8,192, in whole thousands: ${floor}`);

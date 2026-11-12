@@ -1,11 +1,11 @@
 import { readConfig, envKey, type Endpoint } from "./provider";
-import { validateApiKey } from "./security/credentials";
-import { savedKeyUnopened } from "./security/secretStore";
-import type { ConnectionSettings } from "./types";
-import { imageGenerationPath } from "./imageGeneration";
+import { validateApiKey } from "../security/credentials";
+import { savedKeyUnopened } from "../security/secretStore";
+import type { ConnectionSettings } from "../types";
+import { imageGenerationPath } from "../imageGeneration";
 import { isReasoningChoice, type ReasoningChoice } from "./reasoning";
 import { legacyRequested, legacyWindow, localServerConnection } from "./localModelConnection";
-import { searchKeyRejection } from "./search";
+import { searchKeyRejection } from "../search";
 
 const hasKey = (key?: string) => Boolean(key && key !== "not-needed");
 export function connectionSettings(): ConnectionSettings {
@@ -116,7 +116,7 @@ export function connectionConfigValues(value: unknown, cleared?: Set<string>): R
   }
   values.LLM_ENDPOINTS = endpoints.map(endpoint => endpoint.id).join(",");
   // The local connection's window, which the field showed from LLAMA_MAX_CTX while it was empty, is saved with the
-  // connection, and this version reads it there first (lib/localWindow.ts). LLAMA_MAX_CTX stays an exact copy for older
+  // connection, and this version reads it there first (lib/models/localWindow.ts). LLAMA_MAX_CTX stays an exact copy for older
   // versions (main before 3722db3, the installed 1.0.6), which start the local model from it alone and without it would
   // use the whole Agent window; an empty field, which follows the Agent setting there too, clears it. Always written,
   // so a fallback file cannot bring back another value.

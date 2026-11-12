@@ -8,7 +8,7 @@ import { agentHome } from "./agentMemory";
 import { commandEnvironment } from "./security/commandEnvironment";
 import { getSetting, setSetting } from "./storage/db";
 import { log } from "./platform/log";
-import { assertNativePE, binaryInUse, cudaVersion, extractRuntimeZip, nativeArchitecture, officialFetch, saveVerifiedRuntime } from "./nativeRuntime";
+import { assertNativePE, binaryInUse, cudaVersion, extractRuntimeZip, nativeArchitecture, officialFetch, saveVerifiedRuntime } from "./models/nativeRuntime";
 import { removeTreeSync } from "./platform/removeTree";
 import { chooseWhisperAssets, isWhisperModel, WHISPER_MODELS, WHISPER_VAD, whisperSupport, type WhisperModelName } from "./speechRuntime";
 

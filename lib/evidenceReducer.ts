@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { completeText, type Endpoint } from "./provider";
+import { completeText, type Endpoint } from "./models/provider";
 import { excerpt } from "./platform/limits";
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");

@@ -11,11 +11,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, symlink
 import { dirname, join } from "node:path";
 import { closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { isImageProjector, isModelWeightFile } from "../lib/modelFiles.ts";
-import { selectImageProjector, modelImageSupport, preparedProjector } from "../lib/modelVision.ts";
-import { modelHome, startModelDownload, prepareModelImageSupport, checkModelImageSupport, checkModelDownload, listDownloads, cancelDownload, stopModelDownloads, hubManifest } from "../lib/modelLibrary.ts";
-import { listLocalModels, loadLocalModel, localServerState, stopLocalServer } from "../lib/localModels.ts";
-import { listOfflineModels } from "../lib/offlineModels.ts";
+import { isImageProjector, isModelWeightFile } from "../lib/models/modelFiles.ts";
+import { selectImageProjector, modelImageSupport, preparedProjector } from "../lib/models/modelVision.ts";
+import { modelHome, startModelDownload, prepareModelImageSupport, checkModelImageSupport, checkModelDownload, listDownloads, cancelDownload, stopModelDownloads, hubManifest } from "../lib/models/modelLibrary.ts";
+import { listLocalModels, loadLocalModel, localServerState, stopLocalServer } from "../lib/models/localModels.ts";
+import { listOfflineModels } from "../lib/models/offlineModels.ts";
 import { POST } from "../app/api/model-library/route.ts";
 import { tempWorkspace, fakeProvider } from "./helpers.mjs";
 

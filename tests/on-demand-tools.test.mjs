@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { closeDb, createConversation, addMessage } from "../lib/storage/db.ts";
 import { ON_DEMAND_NAMES, ON_DEMAND_TOOLS, onDemandToolsFor } from "../lib/onDemandTools.ts";
 import { availableTools, tools } from "../lib/tools.ts";
-import { minimumLocalWindow } from "../lib/localWindowMinimum.ts";
+import { minimumLocalWindow } from "../lib/models/localWindowMinimum.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];
@@ -91,7 +91,7 @@ test("x_search ships only where it is configured", () => {
 });
 
 test("the floor stays inside a 16k model, with room left for a conversation", async () => {
-  const { catalogBreakdown, MODEL_CLASSES } = await import("../lib/localWindowMinimum.ts");
+  const { catalogBreakdown, MODEL_CLASSES } = await import("../lib/models/localWindowMinimum.ts");
   chat("Hello.");
   const floor = catalogBreakdown();
   assert.equal(floor.tools + floor.prompt + floor.envelope, floor.reserved, "the parts add up to the whole");
@@ -110,7 +110,7 @@ test("browser checks in the contract schema fit the existing aggregate small-con
   // The model consumes the whole catalog, not a two-tool byte cap: keep the same 16k / 2,000-history budget.
   const verify = tools.find(tool => tool.function.name === "verify_task");
   assert.ok(verify);
-  const { catalogBreakdown } = await import("../lib/localWindowMinimum.ts");
+  const { catalogBreakdown } = await import("../lib/models/localWindowMinimum.ts");
   chat("Hello.");
   const floor = catalogBreakdown();
   assert.equal(floor.fits, 16_384);
@@ -122,7 +122,7 @@ test("browser checks in the contract schema fit the existing aggregate small-con
 });
 
 test("catalog breakdown reconciles its combined reservation for every byte-rounding remainder", async () => {
-  const { catalogBreakdown, reservedInputTokens } = await import("../lib/localWindowMinimum.ts");
+  const { catalogBreakdown, reservedInputTokens } = await import("../lib/models/localWindowMinimum.ts");
   chat("Hello.");
   const tool = tools.find(tool => tool.function.name === "obs_recall").function, originalDescription = tool.description;
   try {

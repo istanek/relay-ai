@@ -1,7 +1,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { connectionSettings } from "../connections";
+import { connectionSettings } from "../models/connections";
 import { harnessSettings } from "./harnessSettings";
 import { configPath, isSecretName, MCP_KEYS_FILE, SECRET_STORE_FILE } from "../security/secretStore";
 

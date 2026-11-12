@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { describeLocalWindow, memoryWindow, requestedWindow } from "../lib/localWindow.ts";
+import { describeLocalWindow, memoryWindow, requestedWindow } from "../lib/models/localWindow.ts";
 
 const GiB = 1024 ** 3;
 const facts = (extra = {}) => ({ setting: null, legacy: null, agent: 262144, model: "coder", trained: 262144, launched: null, reported: null, slots: null, memory: null, ...extra });

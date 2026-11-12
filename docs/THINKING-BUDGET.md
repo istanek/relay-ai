@@ -7,7 +7,7 @@ measurements the budgets and the closing message were chosen from.
 ## What the app does
 
 - A llama-server whose `/props` `build_info` is b10360 or newer caps thinking per
-  request (`capsThinking` in `lib/reasoning.ts`). For such a server and a chat
+  request (`capsThinking` in `lib/models/reasoning.ts`). For such a server and a chat
   template that thinks, Reasoning levels mean:
 
   | Level | Request fields | Qwen3.8 / ThinkingCap | Laguna-XS-2.1 |
@@ -23,7 +23,7 @@ measurements the budgets and the closing message were chosen from.
   unchanged. Recovery after an output limit and closing answers still switch thinking
   off, titles and summaries too.
 - The app keeps the build each server's `/props` last named, by address
-  (`rememberBuild` / `knownBudget` in `lib/reasoning.ts`, process memory). A run
+  (`rememberBuild` / `knownBudget` in `lib/models/reasoning.ts`, process memory). A run
   whose `/props` probe gets no answer within 2 s, and the model menu, use the last
   build known instead of running Low and Medium without a cap; the next answer
   replaces it, also with an older build at the same address. Whenever the app reads
@@ -64,7 +64,7 @@ measurements the budgets and the closing message were chosen from.
   the final timings. The run's `stats.speed` keeps `reasoningLevel`, `reasoningBudget`,
   `reasoningPerRequest` (median) and `reasoningMax`; Diagnostics > Speed shows one row
   per model and level with the budget and the thinking per request. The level is the
-  run's own before any floor (`recordedLevel` in `lib/reasoning.ts`): `default` under
+  run's own before any floor (`recordedLevel` in `lib/models/reasoning.ts`): `default` under
   Auto and `on` under On, which differ on a template that thinks only when asked.
   The running model's card in Settings > Local models (`GET /api/local-models/speed`,
   `modelSpeed` in `lib/diagnostics.ts`) reads the same medians at the level the
@@ -75,7 +75,7 @@ measurements the budgets and the closing message were chosen from.
 ## How per-request support was established
 
 `C:/llama/llama-server.exe` (version 10360, 48d22e295, Windows arm64) is the
-legacy path `lib/nativeRuntime.ts` falls back to when no runtime is saved; this
+legacy path `lib/models/nativeRuntime.ts` falls back to when no runtime is saved; this
 machine has no managed runtime in the agent home.
 Its `--help` documents only the server-wide `--reasoning-budget N` and
 `--reasoning-budget-message`. The strings of `llama-server-impl.dll` also name
@@ -182,7 +182,7 @@ one recorded 1,211 on seed 2 "call only", the previous one 116 on seed 6 "work i
 out"); text before the call median 570 (423-843) with the previous message against
 446 (301-973) with the new one; time to the call 24.6 s against 23.3 s. Through the
 app's own wire
-(`lib/provider.ts` `streamTurn` against b10360, random seeds) it measured 581, 1,661,
+(`lib/models/provider.ts` `streamTurn` against b10360, random seeds) it measured 581, 1,661,
 520 and 664 tokens of text before the call at Low, all right, and 943 tokens and a
 wrong number (1,275) at Medium. In two whole app runs (`executeRun`, 25 tools, ctx
 16384, Low) the first round was cut at 1,024 tokens, the text after it was 152 and 27

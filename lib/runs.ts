@@ -122,7 +122,7 @@ async function shutdown() {
   log("info", "app.shutdown", { activeRuns: active().size });
   (globalThis as typeof globalThis & { __sparkStopScheduler?: () => void }).__sparkStopScheduler?.();
   stopAllRuns();
-  const { stopModelDownloads } = await import("./modelLibrary");
+  const { stopModelDownloads } = await import("./models/modelLibrary");
   await stopModelDownloads();
   const deadline = Date.now() + 10000;
   while ((active().size || pendingRunLearning()) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));

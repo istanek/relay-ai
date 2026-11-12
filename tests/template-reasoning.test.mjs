@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { templateReasoning } from "../lib/templateReasoning.ts";
-import { reasoningLabel, resolveReasoning, THINKING_BUDGET } from "../lib/reasoning.ts";
+import { templateReasoning } from "../lib/models/templateReasoning.ts";
+import { reasoningLabel, resolveReasoning, THINKING_BUDGET } from "../lib/models/reasoning.ts";
 import { CODER_NEXT_TEMPLATE, GPT_OSS_TEMPLATE, LAGUNA_TEMPLATE, QWEN38_TEMPLATE } from "./fixtures/chat-templates.mjs";
 
 /**
- * A llama.cpp chat template read from its source (lib/templateReasoning.ts): whether its author's default thinks, which
- * reasoning_effort values it names, and whether it thinks at all; and what each Reasoning choice then sends (lib/reasoning.ts).
+ * A llama.cpp chat template read from its source (lib/models/templateReasoning.ts): whether its author's default thinks, which
+ * reasoning_effort values it names, and whether it thinks at all; and what each Reasoning choice then sends (lib/models/reasoning.ts).
  */
 const LAGUNA = templateReasoning(LAGUNA_TEMPLATE), QWEN38 = templateReasoning(QWEN38_TEMPLATE), CODER = templateReasoning(CODER_NEXT_TEMPLATE), GPT_OSS = templateReasoning(GPT_OSS_TEMPLATE);
 const wire = (template, choice, extra = {}) => reasoningLabel(resolveReasoning({ choice, legacyEnable: true, family: "llama", model: "local", template, ...extra }).wire);

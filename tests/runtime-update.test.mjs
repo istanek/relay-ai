@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDb, setSetting } from "../lib/storage/db.ts";
-import { checkEngineUpdate, chooseWindowsAssets, installedRuntime, lastEngineCheck, runtimeUpdateStatus } from "../lib/nativeRuntime.ts";
+import { checkEngineUpdate, chooseWindowsAssets, installedRuntime, lastEngineCheck, runtimeUpdateStatus } from "../lib/models/nativeRuntime.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];
@@ -166,7 +166,7 @@ test("with nothing of ours installed, the daily check never reaches the network"
 });
 
 test("a new engine build removes the one it replaced, unless a server is still running out of it", async () => {
-  const { runtimeHome, sweepSupersededRuntimes, binaryInUse } = await import("../lib/nativeRuntime.ts");
+  const { runtimeHome, sweepSupersededRuntimes, binaryInUse } = await import("../lib/models/nativeRuntime.ts");
   const { chmodSync, existsSync, mkdirSync } = await import("node:fs");
   const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
   Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "db.sqlite"), SPARK_AGENT_HOME: join(temp.path, "agent") });
@@ -214,7 +214,7 @@ test("a new engine build removes the one it replaced, unless a server is still r
 });
 
 test("removing a replaced engine build takes a junction inside it, not the folder it points to", async () => {
-  const { runtimeHome, sweepSupersededRuntimes } = await import("../lib/nativeRuntime.ts");
+  const { runtimeHome, sweepSupersededRuntimes } = await import("../lib/models/nativeRuntime.ts");
   const { existsSync, mkdirSync, symlinkSync } = await import("node:fs");
   const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
   Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "db.sqlite"), SPARK_AGENT_HOME: join(temp.path, "agent") });

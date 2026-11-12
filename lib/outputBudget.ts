@@ -1,6 +1,6 @@
-import type { TurnConfig, TurnResult } from "./provider";
-import { hostedProtocol, isOllamaEndpoint } from "./providerProtocol";
-import { reasoningFamily } from "./reasoning";
+import type { TurnConfig, TurnResult } from "./models/provider";
+import { hostedProtocol, isOllamaEndpoint } from "./models/providerProtocol";
+import { reasoningFamily } from "./models/reasoning";
 
 export const RECOMMENDED_OUTPUT_TOKENS = 16384;
 

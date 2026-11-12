@@ -36,7 +36,7 @@ sequenceDiagram
   participant R as app/api/chat/route.ts
   participant E as lib/execution.ts executeRun
   participant L as lib/llm.ts round loop
-  participant M as lib/provider.ts streamTurn
+  participant M as lib/models/provider.ts streamTurn
   participant T as lib/tools.ts executeTool
   UI->>P: POST /api/chat (lib/conversationClient.ts)
   P->>R: loopback, authenticated session only
@@ -80,7 +80,7 @@ sequenceDiagram
 - **Round preparation.** `prepareMessages` (`lib/context.ts`) rebuilds the conversation from SQLite, including tool
   rows, fits it into the token budget (`lib/harness/context.ts`, `lib/contextPolicy.ts`) and compacts old history
   when needed.
-- **Model turn.** `streamTurn` (`lib/provider.ts`) sends the request (section 8) and streams text, reasoning and tool
+- **Model turn.** `streamTurn` (`lib/models/provider.ts`) sends the request (section 8) and streams text, reasoning and tool
   calls back.
 - **Tool calls.** `dispatchToolCall` (`lib/runLoopDispatch.ts`) → `executeTool` (`lib/tools.ts`). The result is saved
   as a tool row; the next round reads it back from the database.
@@ -203,17 +203,17 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
 
 ## 8. Models, providers and local runtimes
 
-- **Connections** (`lib/connections.ts`, `readConfig` and `resolveEndpoint` in `lib/provider.ts`) are endpoints of
+- **Connections** (`lib/models/connections.ts`, `readConfig` and `resolveEndpoint` in `lib/models/provider.ts`) are endpoints of
   three types: `openai` (any OpenAI-compatible server, including llama.cpp and vLLM), `ollama` and `anthropic`.
-- **Requests.** `streamTurn` routes to `lib/anthropicChat.ts`, `lib/ollamaChat.ts` or the OpenAI-compatible path in
-  `lib/provider.ts`, with retries (`lib/providerRetry.ts`), a stream watchdog and per-server quirk fallbacks (system
+- **Requests.** `streamTurn` routes to `lib/models/anthropicChat.ts`, `lib/models/ollamaChat.ts` or the OpenAI-compatible path in
+  `lib/models/provider.ts`, with retries (`lib/models/providerRetry.ts`), a stream watchdog and per-server quirk fallbacks (system
   message order, reasoning fields, grammar).
 - **Capacity.** The context window is the smaller of the agent setting and what the model or server reports
-  (`contextLimit` in `lib/provider.ts`, `lib/localWindow*.ts` for local servers); reasoning levels in
+  (`contextLimit` in `lib/models/provider.ts`, `lib/localWindow*.ts` for local servers); reasoning levels in
   `lib/reasoning*.ts`.
-- **Local models.** `lib/localModels.ts` manages the bundled llama.cpp server: model files, launch, the server
+- **Local models.** `lib/models/localModels.ts` manages the bundled llama.cpp server: model files, launch, the server
   context window (the local connection's setting overrides the agent setting), restore at start.
-  `lib/nativeRuntime.ts` and `lib/vllm*.ts` cover other local runtimes; `lib/modelFit.ts` estimates memory.
+  `lib/models/nativeRuntime.ts` and `lib/vllm*.ts` cover other local runtimes; `lib/models/modelFit.ts` estimates memory.
 
 ## 9. The security perimeter
 
@@ -247,7 +247,7 @@ The modules to open first in each area; the rest of an area shares their name pr
 | Harness and verification | the pure `lib/harness/`; `lib/taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts` |
 | Review (Jev) | `lib/typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts` |
 | Memory and learning | `lib/agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |
-| Models | `lib/provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
+| Models | `lib/models/provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
 | Data | `lib/storage/db.ts`, `taskSchema.ts`, `dbBackup.ts`, `deletionOutbox.ts`, `undoableDelete.ts`, `harnessSettings.ts`, `uiPreferences.ts`, `receipts.ts`, `runExport.ts` |
 | Security | `proxy.ts`, `lib/security/httpPerimeter.ts`, `commandSafety.ts`, `powershellChains.ts`, `secretStore.ts`, `credentials.ts`, `browserPolicy.ts`, `computerAccessPolicy.ts`, `googleWorkspacePolicy.ts` |
 | Integrations | `lib/googleWorkspace*.ts`, `mcp*.ts`, `obsidian.ts`, `chromeTab.ts`, `sharedScreen.ts`, `speech*.ts`, `transcribe.ts` |
@@ -277,10 +277,10 @@ The modules to open first in each area; the rest of an area shares their name pr
    cannot carry it.
 
 **Add a provider protocol**
-1. Add the type to `EndpointType` in `lib/provider.ts`, headers in `lib/providerProtocol.ts`.
+1. Add the type to `EndpointType` in `lib/models/provider.ts`, headers in `lib/models/providerProtocol.ts`.
 2. Write `lib/<name>Chat.ts` with a streaming function shaped like `streamAnthropic`, and route to it in `streamTurn`
    (and the one-shot completion next to it).
-3. Let `lib/connections.ts` and the connection editor in `app/AgentSettings.tsx` accept the type.
+3. Let `lib/models/connections.ts` and the connection editor in `app/AgentSettings.tsx` accept the type.
 An OpenAI-compatible server needs none of this: add it as an `openai` connection.
 
 **Add an API route**
@@ -292,7 +292,7 @@ An OpenAI-compatible server needs none of this: add it as an `openai` connection
 **Add a setting**
 1. An agent setting: a field in `HarnessSettings` (`lib/storage/harnessSettings.ts`) with its default and bounds, saved
    through `app/api/agent-settings/route.ts`, shown in `app/AgentSettings.tsx`.
-2. A connection setting goes in `config.env` through `lib/connections.ts`; a key goes in the secret store, never in
+2. A connection setting goes in `config.env` through `lib/models/connections.ts`; a key goes in the secret store, never in
    `config.env`.
 
 ## 12. Glossary

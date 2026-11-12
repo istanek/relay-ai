@@ -39,9 +39,9 @@ const { useProvider } = await import("../tests/helpers.mjs");
 const { addMessage, closeDb, createConversation, finishRun, getAgentState, saveRunContextBlock } = await import("../lib/storage/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
 const { prepareMessages } = await import("../lib/context.ts");
-const { resolveEndpoint } = await import("../lib/provider.ts");
+const { resolveEndpoint } = await import("../lib/models/provider.ts");
 const { getBot } = await import("../lib/bots.ts");
-const { systemMessagesFirst } = await import("../lib/messageOrder.ts");
+const { systemMessagesFirst } = await import("../lib/models/messageOrder.ts");
 
 async function longRun([ctx, rounds, reasoning, result, args], echo) {
   const temp = mkdtempSync(join(scratch, "long-run-")), workspace = join(temp, "workspace");

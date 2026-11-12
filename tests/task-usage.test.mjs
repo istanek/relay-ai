@@ -5,7 +5,7 @@ import { closeDb, createConversation, db, finishRun, getRun } from '../lib/stora
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { taskContext, isTaskBudgetError } from '../lib/taskCoordinator.ts';
 import { withTaskUsageContext, withTaskUsagePhase } from '../lib/taskUsageContext.ts';
-import { completeText, resolveEndpoint, streamTurn } from '../lib/provider.ts';
+import { completeText, resolveEndpoint, streamTurn } from '../lib/models/provider.ts';
 import { searchX } from '../lib/xSearch.ts';
 import { generateImageBytes } from '../lib/imageGeneration.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';

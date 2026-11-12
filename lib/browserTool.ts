@@ -14,11 +14,11 @@ import { getSetting } from "./storage/db";
 import { harnessSettings } from "./storage/harnessSettings";
 import { httpSession } from "./security/httpPerimeter";
 import { readImageEvidence } from "./imageEvidence";
-import { llamaBaseUrl } from "./localModelConnection";
-import { ownServerGeneration } from "./localModels";
+import { llamaBaseUrl } from "./models/localModelConnection";
+import { ownServerGeneration } from "./models/localModels";
 import { log } from "./platform/log";
-import { modelContext } from "./modelContext";
-import { contextLimit, readConfig, resolveEndpoint } from "./provider";
+import { modelContext } from "./models/modelContext";
+import { contextLimit, readConfig, resolveEndpoint } from "./models/provider";
 import { approveBrowserAction, decideApproval, pendingApprovals } from "./toolApprovals";
 import type { ToolContext, ToolOutcome } from "./tools";
 import { ensureWorkspace } from "./workspace";
@@ -196,7 +196,7 @@ type Discovery = { sparkOllamaDiscovery?: { results?: { baseUrl?: string }[] } }
  * llama-server this app started, while it runs (its port, LLAMA_PORT, is 8080 by default, a common port for other
  * apps too: without a running server or a connection to it, a page there opens), Ollama's own port on this computer
  * (127.0.0.1:11434; every loopback name on the port counts) and every Ollama server LAN discovery found, saved or in
- * its latest scan (lib/ollamaDiscovery.ts). Configured connections are blocked by blockedOriginsFor itself. Main gets
+ * its latest scan (lib/models/ollamaDiscovery.ts). Configured connections are blocked by blockedOriginsFor itself. Main gets
  * the list on every open.
  */
 export function knownModelServers(): string[] {
@@ -876,7 +876,7 @@ const alreadySent = (sent: string[], phrase: string, failure: string) =>
 
 /**
  * Whether the speaking model takes images, asked once per run and model the way
- * the run itself asks (lib/modelContext.ts). Unknown counts as yes, as for
+ * the run itself asks (lib/models/modelContext.ts). Unknown counts as yes, as for
  * view_image; only an explicit "no" keeps the pixels back, because the next turn
  * would otherwise fail with ImageInputUnsupportedError.
  */

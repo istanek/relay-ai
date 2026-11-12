@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { reserveTaskRound, settleTaskUsage, taskContext, type TaskUsage } from "./taskCoordinator";
 import { reserveRoutingModelRequest, settleRoutingModelRequest } from "./routingModelUsage";
-import { acquireInference, admittedResponse } from "./inferenceAdmission";
+import { acquireInference, admittedResponse } from "./models/inferenceAdmission";
 
 type UsageContext = { runId: string; purpose?: string; allowCompleted?: boolean; reserveClosing?: boolean };
 type UsageRuntime = { context: AsyncLocalStorage<UsageContext>; responses: WeakMap<Response, string>; routingResponses?: WeakMap<Response, string> };

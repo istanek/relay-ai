@@ -1,4 +1,4 @@
-import { resolveEndpoint } from "./provider";
+import { resolveEndpoint } from "./models/provider";
 import { combinedSignal, excerpt, wait } from "./platform/limits";
 import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
 

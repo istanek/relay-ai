@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readAnthropicUsage, readBuild, readLlamaTimings, readOllamaDone, readOpenAiUsage, turnLogFields } from "../lib/turnTelemetry.ts";
-import { THINKING_BUDGET_MESSAGE } from "../lib/reasoning.ts";
+import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readAnthropicUsage, readBuild, readLlamaTimings, readOllamaDone, readOpenAiUsage, turnLogFields } from "../lib/models/turnTelemetry.ts";
+import { THINKING_BUDGET_MESSAGE } from "../lib/models/reasoning.ts";
 
 /** A clock the test advances by hand. */
 function clock(start = 1000) {

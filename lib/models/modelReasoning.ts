@@ -1,12 +1,12 @@
-import { uiPreferences } from "./storage/uiPreferences";
-import { modelReasoningFor, type ModelReasoning } from "./storage/uiPreferenceTypes";
+import { uiPreferences } from "../storage/uiPreferences";
+import { modelReasoningFor, type ModelReasoning } from "../storage/uiPreferenceTypes";
 import type { Endpoint } from "./provider";
 import type { ModelReasoningChoice, ReasoningSource } from "./reasoning";
 
 /**
  * Which Reasoning choice a run uses, in one place for every run that builds a TurnConfig: chat and its continuations,
  * bots, delegated workers and scheduled runs (all through runChat), and a handoff recipient. The model's own choice
- * from the model menu wins over its connection's; reasoningFor (lib/reasoning.ts) then applies the legacy
+ * from the model menu wins over its connection's; reasoningFor (lib/models/reasoning.ts) then applies the legacy
  * LLM_ENABLE_THINKING rule and the floors of output recovery and closing answers, unchanged.
  */
 export type RunReasoning = { reasoningChoice: ModelReasoningChoice | undefined; reasoningSource: ReasoningSource };

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import type { ModelFit } from "@/lib/modelFitTypes";
+import type { ModelFit } from "@/lib/models/modelFitTypes";
 const size = (bytes: number | null) => bytes === null ? "Unknown" : bytes >= 1024 ** 4 ? `${(bytes / 1024 ** 4).toFixed(1)} TiB` : `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 const context = (tokens: number) => `${Math.round(tokens / 1024)}K`;
 export default function ModelFitCheck({ repo, revision, format, file, fit, onResult, onError, onVariant }: {

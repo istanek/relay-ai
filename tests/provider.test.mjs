@@ -1,12 +1,12 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { streamTurn, resolveEndpoint, backendQuirks } from "../lib/provider.ts";
+import { streamTurn, resolveEndpoint, backendQuirks } from "../lib/models/provider.ts";
 import { sseData } from "../lib/platform/sse.ts";
 import { fakeProvider, reply, useProvider } from "./helpers.mjs";
-import { modelContext, reportedContextLimit } from "../lib/modelContext.ts";
+import { modelContext, reportedContextLimit } from "../lib/models/modelContext.ts";
 import { isContextRejection } from "../lib/runLoopTurn.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
-import { llamaToolSchema } from "../lib/llamaToolSchema.ts";
+import { llamaToolSchema } from "../lib/models/llamaToolSchema.ts";
 const cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 const setup = async handler => { const fake = await fakeProvider(handler); cleanups.push(() => fake.close()); useProvider(fake.url); return fake; };
@@ -283,7 +283,7 @@ test("other internal server errors are never mistaken for a template ordering fa
 });
 
 // Speed telemetry: read-only capture of what the server reports, filled into a caller-owned record.
-import { newTurnTelemetry } from "../lib/turnTelemetry.ts";
+import { newTurnTelemetry } from "../lib/models/turnTelemetry.ts";
 const sse = (response, value) => response.write(`data: ${JSON.stringify(value)}\n\n`);
 
 test("a llama.cpp stream's final usage chunk fills the telemetry without changing the token accounting", async () => {

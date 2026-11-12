@@ -9,7 +9,7 @@ import { handoffReferenceInstruction, selectHandoffImages } from "../lib/handoff
 import { estimateTokens, prepareMessages, requestWindow } from "../lib/context.ts";
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
 import { requiredRunEvidence } from "../lib/runEvidenceContext.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [], entries = [];

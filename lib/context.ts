@@ -4,7 +4,7 @@ import { addObservation, getObservation, getAgentState, listAttachments, listMes
 import { excerpt } from "./platform/limits";
 import { promptCost } from "./promptCost";
 import { imageFrameHandle, messageObservationHandle, packedView, project, splitHandle } from "./observations";
-import { completeText, contextLimit, resolveEndpoint, type Message, type ToolCall, type TurnConfig } from "./provider";
+import { completeText, contextLimit, resolveEndpoint, type Message, type ToolCall, type TurnConfig } from "./models/provider";
 import { systemPrompt, responseLanguageReminder } from "./prompts";
 import { hasSelectedSharedScreen } from "./sharedScreen";
 import { canStartChromeRead } from "./chromeAuto";

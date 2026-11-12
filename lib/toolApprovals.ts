@@ -12,7 +12,7 @@ import type { BrowserApprovalPreview } from "./browserTypes";
 import { taskContext } from "./taskCoordinator";
 import { appendTaskEvent, taskTransaction } from "./storage/taskSchema";
 import { getBot } from "./bots";
-import { resolveEndpoint } from "./provider";
+import { resolveEndpoint } from "./models/provider";
 import { assertGoogleConversationAccess, googleAccountsForBot } from "./googleWorkspacePolicy";
 import { resolveInside, MAX_READ_BYTES, readWorkspaceFile, previewTextEdit, previewLineEdit } from "./workspace";
 import { destructiveCommand, hostPersistenceRisk, keyStoreReach, mcpServerReach } from "./security/commandSafety";

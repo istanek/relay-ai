@@ -380,11 +380,11 @@ rozlišit jejich samostatné smlouvy a nepřepisovat stav jedné podle druhé.
 
 **Lokální model:** stažený GGUF, běžící proces, připravené API, správný model
 a zaregistrovaná connection jsou různé stavy. Současný
-[localModels.ts](../../lib/localModels.ts), ř. 602–625, čeká na odpověď se správným
+[localModels.ts](../../lib/models/localModels.ts), ř. 602–625, čeká na odpověď se správným
 modelem a živý PID; není správné ho nadále popisovat jako pouhý spawn bez
-readiness. [localModelConnection.ts](../../lib/localModelConnection.ts), ř. 49–78,
+readiness. [localModelConnection.ts](../../lib/models/localModelConnection.ts), ř. 49–78,
 zajišťuje connection a umí přiznat, že její uložení selhalo.
-[nativeRuntime.ts](../../lib/nativeRuntime.ts), ř. 19–25 a 57–77, vybírá Windows
+[nativeRuntime.ts](../../lib/models/nativeRuntime.ts), ř. 19–25 a 57–77, vybírá Windows
 x64/ARM64 variantu. Nativní podpora v kódu ale nenahrazuje spuštění na ARM64.
 
 Doporučený produktový invariant: „Ready“ je readiness konkrétního modelu

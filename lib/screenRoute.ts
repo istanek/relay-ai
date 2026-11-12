@@ -1,8 +1,8 @@
 import { isPortableFixer, portableStatus } from "./portableFixer";
 import { getConversation } from "./storage/db";
 import { sameOriginJson } from "./security/http";
-import { modelContext } from "./modelContext";
-import { resolveEndpoint, contextLimit } from "./provider";
+import { modelContext } from "./models/modelContext";
+import { resolveEndpoint, contextLimit } from "./models/provider";
 import { chromeTabBridge, chromeScope, beginChromePair, cancelChromePair, chromePairStatus, assertChromePair } from "./chromeTab";
 import { completeChromeRead } from "./chromeAuto";
 import { screenControlStatus, windowControlSupported, screenPicker, startSharedScreen, stopSharedScreen, pauseSharedScreen, sharedScreenAvailability, sharedScreenFrameGeneration, updateSharedScreen, setScreenControl, hasSharedScreen } from "./sharedScreen";

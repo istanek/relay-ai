@@ -8,7 +8,7 @@ import { runEvidenceContract } from '../lib/runEvidenceContext.ts';
 import { runContextBlock } from '../lib/runContext.ts';
 import { prepareMessages, requiredInputReserve } from '../lib/context.ts';
 import { archiveIfLarge, withHandle } from '../lib/observations.ts';
-import { resolveEndpoint } from '../lib/provider.ts';
+import { resolveEndpoint } from '../lib/models/provider.ts';
 import { asCodingWorker, workerInstruction } from '../lib/workerPolicy.ts';
 import { executeTool } from '../lib/tools.ts';
 import { contractInput, tempWorkspace, useProvider } from './helpers.mjs';

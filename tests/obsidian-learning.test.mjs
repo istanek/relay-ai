@@ -9,7 +9,7 @@ import { saveObsidianVault, exportObsidian, OBSIDIAN_FOLDERS } from "../lib/obsi
 import { POST } from "../app/api/obsidian/route.ts";
 import { learnFromRun, setLearningEnabled } from "../lib/learning.ts";
 import { agentSnapshot, listAgentMemories, putAgentMemory, forgetAgentMemory } from "../lib/agentMemory.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); closeDb(); for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial); });
 function setup() { const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider("http://127.0.0.1:1/v1"); Object.assign(process.env, { AGENT_WORKSPACE: join(temp.path, "workspace"), SPARK_AGENT_HOME: join(temp.path, "agent") }); mkdirSync(process.env.AGENT_WORKSPACE); const vault = join(temp.path, "vault"); mkdirSync(vault); saveObsidianVault(vault); return { base: temp.path, vault, root: process.env.AGENT_WORKSPACE }; }

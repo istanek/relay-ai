@@ -7,7 +7,7 @@ import { addAttachment, addMessage, closeDb, createConversation, finishRun, getA
 import { buildReceipt } from "../lib/storage/receipts.ts";
 import { receiptReviewSummary } from "../lib/reviewPresentation.ts";
 import { beginRun } from "../lib/runs.ts";
-import { readConfig, resolveEndpoint } from "../lib/provider.ts";
+import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { evaluateFinalAnswer, runResumeVerification } from "../lib/runLoopCompletion.ts";

@@ -1,4 +1,4 @@
-import { tailscaleStatus } from "@/lib/tailscale";
+import { tailscaleStatus } from "@/lib/models/tailscale";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

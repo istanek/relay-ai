@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { streamTurn, resolveEndpoint } from "../lib/provider.ts";
+import { streamTurn, resolveEndpoint } from "../lib/models/provider.ts";
 import { sseData } from "../lib/platform/sse.ts";
 import { fakeProvider, useProvider } from "./helpers.mjs";
 

@@ -5,7 +5,7 @@ import { wantsBotBuilding } from "./botBuilding";
  * Tools that join a conversation only once it has asked for them.
  *
  * A tool definition travels with every single request, so the catalog is a tax on every message of every chat, and
- * `lib/localWindowMinimum.ts` turns that tax into the smallest local model anybody can use. Every tool added raises it
+ * `lib/models/localWindowMinimum.ts` turns that tax into the smallest local model anybody can use. Every tool added raises it
  * for everybody, whether or not they use it: `create_bot` raised the floor by a thousand tokens before it was taken
  * out this way, and the catalog grows on its own as MCP servers, skills and Google tools arrive.
  *

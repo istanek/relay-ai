@@ -7,7 +7,7 @@ import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, listMessages } from "../lib/storage/db.ts";
 import { tokenCounter } from "../lib/contextPolicy.ts";
 import { estimateTokens, requestWindow } from "../lib/context.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
 import { runChat } from "../lib/llm.ts";
 

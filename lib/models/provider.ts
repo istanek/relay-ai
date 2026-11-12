@@ -1,19 +1,19 @@
-import { boundedNumber, combinedSignal, wait } from "./platform/limits";
-import { sseData } from "./platform/sse";
-import type { ToolDefinition } from "./toolTypes";
-import type { RunContextRef } from "./runContext";
-import { log, describeError } from "./platform/log";
-import { harnessSettings } from "./storage/harnessSettings";
+import { boundedNumber, combinedSignal, wait } from "../platform/limits";
+import { sseData } from "../platform/sse";
+import type { ToolDefinition } from "../toolTypes";
+import type { RunContextRef } from "../runContext";
+import { log, describeError } from "../platform/log";
+import { harnessSettings } from "../storage/harnessSettings";
 import { discoveredEndpoint } from "./ollamaDiscovery";
 import { streamOllama } from "./ollamaChat";
-import { OutputLimitError } from "./outputBudget";
+import { OutputLimitError } from "../outputBudget";
 import { streamAnthropic, completeAnthropic } from "./anthropicChat";
 import { hostedProtocol, isOllamaEndpoint, providerHeaders } from "./providerProtocol";
 import { systemMessagesFirst } from "./messageOrder";
-import { taskModelFetch, reportTaskResponseUsage, taskUsageRunId } from "./taskUsageContext";
-import { runActivity } from "./runActivity";
-import { isPortableFixer, portableEndpoint } from "./portableFixer";
-import { isTaskBudgetError } from "./taskCoordinator";
+import { taskModelFetch, reportTaskResponseUsage, taskUsageRunId } from "../taskUsageContext";
+import { runActivity } from "../runActivity";
+import { isPortableFixer, portableEndpoint } from "../portableFixer";
+import { isTaskBudgetError } from "../taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
 import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";
@@ -55,7 +55,7 @@ export type TurnConfig = {
   restoreHistory?: boolean;
   /** A cap below the connection's Reasoning choice: output recovery and closing answers ("low"), auxiliary text ("off"). */
   reasoningEffort?: ReasoningFloor;
-  /** The run's Reasoning choice, resolved when it starts and again for a handoff recipient (lib/modelReasoning.ts);
+  /** The run's Reasoning choice, resolved when it starts and again for a handoff recipient (lib/models/modelReasoning.ts);
    * undefined with a source means the connection's Auto. Without a source the connection's choice applies. */
   reasoningChoice?: ModelReasoningChoice;
   reasoningSource?: ReasoningSource;
@@ -63,10 +63,10 @@ export type TurnConfig = {
   thinking?: ThinkingLevels;
   /** The local llama.cpp server's chat template renders past reasoning, so the model's own turns can carry it (lib/reasoningEcho.ts). */
   pastReasoning?: PastReasoning;
-  /** What a llama.cpp server's chat template does with thinking, from /props (lib/templateReasoning.ts). */
+  /** What a llama.cpp server's chat template does with thinking, from /props (lib/models/templateReasoning.ts). */
   template?: TemplateReasoning;
   /** Low and Medium send a thinking budget: the llama.cpp server caps thinking per request by the build its /props named now
-   * or last (lib/reasoning.ts knownBudget), or it is the app's own server while that is unknown (lib/modelContext.ts). */
+   * or last (lib/models/reasoning.ts knownBudget), or it is the app's own server while that is unknown (lib/models/modelContext.ts). */
   thinkingBudget?: boolean };
 export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${suffix}`;
 

@@ -5,7 +5,7 @@ import { FIXER_BOT, validateComputerAccess } from "./fixerBot";
 import { FIXER_AVATAR_IMAGE } from "./portableAvatar";
 import { normalizePortableConnectionImport } from "./portableConnectionImport";
 import type { BotProfile, ComputerAccess } from "./botTypes";
-import type { Endpoint } from "./provider";
+import type { Endpoint } from "./models/provider";
 import { replaceFile } from "./platform/replaceFile";
 import { validatePortableConnection, parsePortableEnvelope, encryptPortableConnection, decryptPortableConnection,
   type PortableConnection, type PortableConnectionEnvelope } from "./portableConnection";

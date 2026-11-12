@@ -1,5 +1,5 @@
 import { isAbsolute, relative, resolve } from "node:path";
-import { getSetting, setSetting } from "./storage/db";
+import { getSetting, setSetting } from "../storage/db";
 
 export const modelPathKey = (file: string) => process.platform === "win32" ? resolve(file).toLowerCase() : resolve(file);
 export function isExternalModel(file: string, root: string) {

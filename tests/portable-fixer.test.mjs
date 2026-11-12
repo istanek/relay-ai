@@ -12,7 +12,7 @@ import { POST as screenAction } from "../app/api/portable/screen/route.ts";
 import { hasSharedScreen, stopSharedScreen } from "../lib/sharedScreen.ts";
 import { POST as createChat } from "../app/api/conversations/route.ts";
 import { bots, getBot, saveBot } from "../lib/bots.ts";
-import { readConfig, resolveEndpoint } from "../lib/provider.ts";
+import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { closeDb, createConversation, finishRun, addMessage, listMessages, setSetting, getRun } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";

@@ -14,7 +14,7 @@ import { startSharedScreen, updateSharedScreen, stopSharedScreen, pauseSharedScr
 import { screenRequest } from '../lib/screenRoute.ts';
 import { createScreenPicker } from '../electron/screen-sharing.js';
 import { prepareMessages } from "../lib/context.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { createHandoffCallback } from "../lib/runLoopHandoff.ts";
 import { automaticTaskRoute } from '../lib/taskRouting.ts';
 import { POST as suggestBot } from '../app/api/bots/suggest/route.ts';

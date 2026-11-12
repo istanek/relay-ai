@@ -27,7 +27,7 @@ import { receiptReviewSummary, runNotice } from "../lib/reviewPresentation.ts";
 import { checkpointCodingWorker, evaluateFinalAnswer, runInspectedCodingVerification } from "../lib/runLoopCompletion.ts";
 import { queueMessage, removeQueuedMessage } from "../lib/steering.ts";
 import { registerRunResource } from "../lib/runResources.ts";
-import { readConfig, resolveEndpoint } from "../lib/provider.ts";
+import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { createPlanningEvidence, requiredRunEvidence } from "../lib/runEvidenceContext.ts";
 import { contractForModel, defineContract } from "../lib/harness/contract.ts";

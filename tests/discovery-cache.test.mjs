@@ -1,6 +1,6 @@
 import test, { afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import { clearModelContextCache, isLocalHost, modelContext } from "../lib/modelContext.ts";
+import { clearModelContextCache, isLocalHost, modelContext } from "../lib/models/modelContext.ts";
 
 // Cloud discovery (speed plan step 6): 5 s per probe, facts kept 10 minutes per connection type, URL and model.
 const GLM = { values: ["low", "high", "max"], default: "max" };

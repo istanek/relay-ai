@@ -4,11 +4,11 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { open, unlink } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
-import { agentHome } from "./agentMemory";
-import { commandEnvironment } from "./security/commandEnvironment";
-import { getSetting, setSetting } from "./storage/db";
-import { log } from "./platform/log";
-import { removeTreeSync } from "./platform/removeTree";
+import { agentHome } from "../agentMemory";
+import { commandEnvironment } from "../security/commandEnvironment";
+import { getSetting, setSetting } from "../storage/db";
+import { log } from "../platform/log";
+import { removeTreeSync } from "../platform/removeTree";
 
 export type Asset = { name: string; size: number; digest: string; browser_download_url: string };
 export type Release = { tag_name: string; draft?: boolean; prerelease?: boolean; assets: Asset[] };
@@ -247,7 +247,7 @@ async function install(signal: AbortSignal) {
  *
  * Until 1.4.0 this file was written and never read: the app installed llama.cpp once, used it forever, and could
  * not say from its own records which build that was. It matters here - reasoning budgets need b10360 or newer
- * (lib/reasoning.ts) - so a machine set up before that worked worse with nothing to explain why.
+ * (lib/models/reasoning.ts) - so a machine set up before that worked worse with nothing to explain why.
  */
 export type InstalledRuntime = { release: string; backend: string; arch: string; installed: number; managed: boolean; path: string };
 

@@ -7,7 +7,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { syncBuiltinESMExports } from "node:module";
 import { createHash } from "node:crypto";
 import { closeDb } from "../lib/storage/db.ts";
-import { cancelDownload, importModelFiles, listDownloads, modelHome, startModelDownload, stopModelDownloads } from "../lib/modelLibrary.ts";
+import { cancelDownload, importModelFiles, listDownloads, modelHome, startModelDownload, stopModelDownloads } from "../lib/models/modelLibrary.ts";
 import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const initial = { ...process.env }, cleanup = [], revision = "a".repeat(40), weight = Buffer.from("GGUF fixture model"), GiB = 1024 ** 3;

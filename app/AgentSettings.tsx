@@ -20,8 +20,8 @@ import { mergeSettingsDraft, unsavedSections } from "@/lib/settingsDraft";
 import { LocalWindowNote } from "./LocalWindowLimits";
 import ServerContextWindow, { windowSavesSettled, type WindowSaved } from "./ServerContextWindow";
 import type { BotProfile } from "@/lib/botTypes";
-import type { ReasoningChoice } from "@/lib/reasoning";
-import { ANTHROPIC_REASONING_NOTE, connectionReasoningOptions } from "@/lib/reasoningMenu";
+import type { ReasoningChoice } from "@/lib/models/reasoning";
+import { ANTHROPIC_REASONING_NOTE, connectionReasoningOptions } from "@/lib/models/reasoningMenu";
 
 type Connection = ConnectionSettings["endpoints"][number];
 const presets: Record<string, Pick<Connection, "label" | "baseUrl" | "type" | "model">> = {
@@ -326,7 +326,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
             form={remoteForm} setForm={setRemoteForm} open={remoteFormOpen} setOpen={setRemoteFormOpen} />
           <div className="sp-connections-list" aria-label="Model connections">{connections.endpoints.map(endpoint => {
             const expanded = expandedConnection === endpoint.id, discovered = endpoints.find(item => item.id === endpoint.id);
-            // The local llama-server's thinking budgets, while it serves a thinking model that can use them (lib/reasoningMenu.ts).
+            // The local llama-server's thinking budgets, while it serves a thinking model that can use them (lib/models/reasoningMenu.ts).
             const reasoning = connectionReasoningOptions({ type: endpoint.type, localServer: endpoint.localServer, thinking: discovered?.thinking }, endpoint.reasoning);
             let address = endpoint.baseUrl, local = false;
             try { const url = new URL(address); address = url.host; local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname); } catch { /* A new connection can have no URL yet. */ }

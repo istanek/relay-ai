@@ -2,7 +2,7 @@ import { listAgentMemories, memorySafeText } from "./agentMemory";
 import { applicableProcedure, listLearnedProcedures } from "./learnedProcedures";
 import { rankMemory } from "./memoryRanking";
 import { db, getRun, getSetting, listMessages } from "./storage/db";
-import { completeText, type Endpoint } from "./provider";
+import { completeText, type Endpoint } from "./models/provider";
 import { combinedSignal } from "./platform/limits";
 import { withTaskUsagePhase } from "./taskUsageContext";
 import { hasGoogleSources } from "./googleWorkspacePolicy";

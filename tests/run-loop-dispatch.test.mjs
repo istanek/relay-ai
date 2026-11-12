@@ -6,7 +6,7 @@ import sharp from "sharp";
 import { jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addAttachment, addMessage, addObservation, closeDb, createConversation, finishRun, getAgentState, listAttachments, listMessages } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { readConfig, resolveEndpoint } from "../lib/provider.ts";
+import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { SUMMARY_TIME_REASON } from "../lib/runBudget.ts";

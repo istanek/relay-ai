@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { Message, TurnConfig, TurnResult, ToolCall, StreamCallbacks } from "./provider";
 import { reasoningFor } from "./reasoning";
-import { wait } from "./platform/limits";
-import { OutputLimitError } from "./outputBudget";
-import { taskModelFetch, reportTaskResponseUsage } from "./taskUsageContext";
-import { isTaskBudgetError } from "./taskCoordinator";
+import { wait } from "../platform/limits";
+import { OutputLimitError } from "../outputBudget";
+import { taskModelFetch, reportTaskResponseUsage } from "../taskUsageContext";
+import { isTaskBudgetError } from "../taskCoordinator";
 import { InterruptedModelStreamError } from "./interruptedStream";
 import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readOllamaDone, type TurnTelemetry } from "./turnTelemetry";
-import { cancelOnAbort } from "./platform/sse";
+import { cancelOnAbort } from "../platform/sse";
 import { providerRetry, waitForProviderRetry } from "./providerRetry";
 
 /** Native Ollama supports num_ctx; its OpenAI compatibility endpoint does not. */

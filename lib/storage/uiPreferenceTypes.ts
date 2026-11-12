@@ -1,8 +1,8 @@
-import type { ModelReasoningChoice } from "../reasoning";
+import type { ModelReasoningChoice } from "../models/reasoning";
 export type ModelReference = { endpoint: string; model: string };
 export type Theme = "light" | "dark" | "black" | "system";
 export const SIDEBAR_WIDTH = { default: 224, min: 224, max: 360 } as const;
-/** A model's own Reasoning choice from the model menu; a model without one uses its connection's (lib/modelReasoning.ts). */
+/** A model's own Reasoning choice from the model menu; a model without one uses its connection's (lib/models/modelReasoning.ts). */
 export type ModelReasoning = ModelReference & { reasoning: ModelReasoningChoice };
 /** Remembered per-model choices; a newer choice for another model pushes out the oldest. */
 export const MODEL_REASONING_LIMIT = 200;

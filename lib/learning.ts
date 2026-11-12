@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { db, getRun, getSetting, setSetting } from "./storage/db";
 import { forgetAgentMemory, listAgentMemories, putAgentMemory, memorySafeText, memoryBotId, messagesForMemoryBot, runMemoryBot } from "./agentMemory";
-import { completeText, type Endpoint } from "./provider";
+import { completeText, type Endpoint } from "./models/provider";
 import { combinedSignal } from "./platform/limits";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import type { AgentMemoryEntry } from "./types";

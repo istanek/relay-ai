@@ -15,9 +15,9 @@ const props = await (await fetch(origin + '/props')).json();
 const slots = await (await fetch(origin + '/slots')).json();
 assert.ok(Array.isArray(slots) && slots.every(s => !s.is_processing), 'Wait for the loaded local model to be idle');
 const models = await (await fetch(url + '/models')).json(), model = models.data[0].id;
-const { streamTurn } = await import('../lib/provider.ts');
-const { inferenceAdmissionSnapshot } = await import('../lib/inferenceAdmission.ts');
-const { newTurnTelemetry } = await import('../lib/turnTelemetry.ts');
+const { streamTurn } = await import('../lib/models/provider.ts');
+const { inferenceAdmissionSnapshot } = await import('../lib/models/inferenceAdmission.ts');
+const { newTurnTelemetry } = await import('../lib/models/turnTelemetry.ts');
 const monitor = await monitorInferenceResources();
 const proof = { actualModel: true, providerMocks: false, model, build: props.build_info, context: props.default_generation_settings?.n_ctx,
   serverSlots: props.total_slots, harnessConcurrentRequests: 1, passed: false, requests: [] };

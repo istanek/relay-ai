@@ -9,7 +9,7 @@
 // of it equals the previous request and what broke the prefix first.
 //
 // "llama" serves /props with a chat_template, so the app merges every system
-// message into the first one (lib/messageOrder.ts) and the rendering follows
+// message into the first one (lib/models/messageOrder.ts) and the rendering follows
 // the Qwen3-Coder-Next template: system text, then the tool block, then the
 // history. "cloud" hides that metadata; its requests are rendered three ways
 // (tools first like GLM/Kimi, system->tools->messages in place like OpenAI
@@ -21,7 +21,7 @@
 // equal "current" at large windows; a gap means a new volatile value in the
 // head. The follow-up line shows how much of the previous run's last request
 // the next run's first request reuses. Add --ctx=16384 for a small window.
-// --switch-reasoning saves Off for the model in the model menu between the runs (lib/modelReasoning.ts) and reports
+// --switch-reasoning saves Off for the model in the model menu between the runs (lib/models/modelReasoning.ts) and reports
 // each run's enable_thinking and whether the follow-up's head is byte-identical; the rendering here does not model
 // what a chat template itself does with enable_thinking (its generation prompt).
 //
@@ -102,7 +102,7 @@ const { useProvider } = await import("../tests/helpers.mjs");
 const { closeDb, createConversation, getAgentState, listMessages, listRuns, saveReasoningFrom } = await import("../lib/storage/db.ts");
 const { activeRun } = await import("../lib/runs.ts");
 const { queueMessage } = await import("../lib/steering.ts");
-const { systemMessagesFirst } = await import("../lib/messageOrder.ts");
+const { systemMessagesFirst } = await import("../lib/models/messageOrder.ts");
 const { sseData } = await import("../lib/platform/sse.ts");
 const { saveUiPreferences } = await import("../lib/storage/uiPreferences.ts");
 const { POST: chat } = await import("../app/api/chat/route.ts");
@@ -285,7 +285,7 @@ async function scenario(endpoint, ctx, clockMode, thinking, echo = "off", { rest
     afterReply: clockMode === "tick61" ? () => clock.advance(61000) : undefined });
   try {
     // The scenario's own log (numbers and ids only), read for its context.compacted lines and removed with the folder.
-    // restart: the app's own local server (lib/localModels.ts) is the fake one, on LLAMA_PORT; this process stands in for
+    // restart: the app's own local server (lib/models/localModels.ts) is the fake one, on LLAMA_PORT; this process stands in for
     // its pid. A new app process remembers no conversation on it (lib/reasoningEcho.ts).
     delete process.env.LLAMA_PORT;
     useProvider(provider.url, { LLM_CONTEXT_TOKENS: String(ctx), LLM_MAX_TOKENS: "16384", LLM_MAX_ROUNDS: "0", AGENT_MAX_RUN_SECONDS: "7200", AGENT_WORKSPACE: workspace, SPARK_AGENT_HOME: agentHome, SPARK_LOG_DIR: join(temp, "logs"),

@@ -1,6 +1,6 @@
 import { getSetting, setSetting } from "./db";
-import { validModelChoice } from "../modelChoice";
-import { isModelReasoningChoice } from "../reasoning";
+import { validModelChoice } from "../models/modelChoice";
+import { isModelReasoningChoice } from "../models/reasoning";
 import { MODEL_REASONING_LIMIT, sameModel, SIDEBAR_WIDTH, type ModelReasoning, type Theme, type UiPreferences } from "./uiPreferenceTypes";
 const key = "ui.preferences";
 const themes = ["light", "dark", "black", "system"];

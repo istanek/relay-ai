@@ -1,7 +1,7 @@
-import { nativeArchitecture, type Asset, type Release } from "./nativeRuntime";
+import { nativeArchitecture, type Asset, type Release } from "./models/nativeRuntime";
 
 /**
- * The whisper.cpp build this machine can run, chosen the way the llama.cpp one is (lib/nativeRuntime.ts) and for the
+ * The whisper.cpp build this machine can run, chosen the way the llama.cpp one is (lib/models/nativeRuntime.ts) and for the
  * same reason: only upstream's own numbered builds, only an asset whose digest and size GitHub itself states, and only
  * a CUDA build whose toolkit the installed driver can run. Windows on ARM is covered by upstream - `cpu-arm64` and a
  * CUDA arm64 build both ship - which is why this can be a managed runtime at all rather than a thing the user installs.

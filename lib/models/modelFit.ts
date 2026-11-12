@@ -12,7 +12,7 @@ export const RECURRENT_STATE_BYTES = 512 * 1024 ** 2;
 /** llama-server's automatic slot count (-np auto, b10360), which this app starts it with: each slot keeps its own recurrent state. */
 export const SERVER_SLOTS = 4;
 /**
- * Prompt checkpoints per slot the app asks llama-server for (lib/localModels.ts); b10360 keeps up to 32. Each copies the
+ * Prompt checkpoints per slot the app asks llama-server for (lib/models/localModels.ts); b10360 keeps up to 32. Each copies the
  * state a hybrid, recurrent or sliding-window model cannot roll back (75 MiB for Qwen3-Coder-Next, 150 MiB for
  * Qwen3.8-27B), in memory the planning budget shares. Rounds only append to the prompt, so a restore needs the newest
  * checkpoints; 32 would hold gigabytes nobody restores.

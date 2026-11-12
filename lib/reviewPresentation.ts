@@ -433,7 +433,7 @@ export function continuePrompt(run?: AgentRun): string {
  * could not finish this task": on 2026-10-17 the Tailscale server timed out ("fetch failed"), on 2026-10-19 the gateway
  * refused the key (a 401 and escaped JSON), and neither banner named the connection, the cause or a next step. The raw
  * text stays in Run details as the technical detail. A refused key or a missing model fails again on Continue, so
- * those hide it. The connection's name comes from the provider's own message (lib/provider.ts).
+ * those hide it. The connection's name comes from the provider's own message (lib/models/provider.ts).
  */
 export function failureNotice(reason: string, connections = "Settings → Connections"): { title: string; message: string; canContinue: boolean } {
   const connection = (label?: string) => label ? `The model connection “${label}”` : "The model connection";

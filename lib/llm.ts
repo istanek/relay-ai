@@ -6,8 +6,8 @@ import { availableTools } from "./tools";
 import { toolExecutionPolicy } from "./toolExecutionPolicy";
 import { codingInstruction, codingIntakeInstruction } from "./codingOrchestrationState";
 import { log } from "./platform/log";
-import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./provider";
-import { modelContext, reportedContextLimit } from "./modelContext";
+import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./models/provider";
+import { modelContext, reportedContextLimit } from "./models/modelContext";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "./promptHead";
 import { recallTaskMemory } from "./memoryRecall";
 import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "./runContext";
@@ -38,14 +38,14 @@ import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESE
 import { runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
 import { closesAfterUnusable } from "./runLoopTurn";
 import { isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery, outputCutoff } from "./runLoopTurn";
-import { InterruptedModelStreamError } from "./interruptedStream";
+import { InterruptedModelStreamError } from "./models/interruptedStream";
 import { encodeAnswerDetail, onlyTextToolCalls, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { dispatchToolCall, type RecordedToolOutcome } from "./runLoopDispatch";
 import { checkpointCodingWorker, closeVerifiedWorkerBatch, evaluateFinalAnswer, runResumeVerification, runInspectedCodingVerification } from "./runLoopCompletion";
 import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
-import { newTurnTelemetry } from "./turnTelemetry";
-import { modelReasoningSnapshot, runReasoning } from "./modelReasoning";
+import { newTurnTelemetry } from "./models/turnTelemetry";
+import { modelReasoningSnapshot, runReasoning } from "./models/modelReasoning";
 import { echoAtRunStart } from "./reasoningEcho";
 import { suggestSkills } from "./jevAssistance";
 import { jevRunInstruction } from "./jevRunContext";
@@ -56,8 +56,8 @@ import { chromeReadRequested, shouldSelectCurrentChromeTab } from "./chromeAuto"
 import { pinBrowserTarget } from "./browserTarget";
 import type { ModelReasoning } from "./storage/uiPreferenceTypes";
 export { parseArguments } from "./runLoopDispatch";
-export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
-export type { Endpoint, EndpointType, LlmConfig } from "./provider";
+export { readConfig, resolveEndpoint, backendQuirks } from "./models/provider";
+export type { Endpoint, EndpointType, LlmConfig } from "./models/provider";
 
 export async function summariseTitle(question: string, answer: string, options: { endpoint?: string; model?: string; signal?: AbortSignal } = {}): Promise<string> {
   const model = options.model || readConfig().defaultModel;
@@ -108,7 +108,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const runStart = new Date();
   const startState = getAgentState(conversationId);
   const rowsAtStart = listMessages(conversationId);
-  // Reasoning is chosen once per run: the model's own choice, else its connection's (lib/modelReasoning.ts).
+  // Reasoning is chosen once per run: the model's own choice, else its connection's (lib/models/modelReasoning.ts).
   const modelReasoning = options.modelReasoning ?? modelReasoningSnapshot();
   const cfg: TurnConfig = { endpoint: initialEndpoint, model: initialModel, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens,
     ...runReasoning(initialEndpoint, initialModel, modelReasoning) };
@@ -528,7 +528,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           icon: "chart", state: waiting ? "active" : step.signal?.aborted ? "stopped" : "done",
           detail: waiting ? "Another request is using this model server. This task will continue automatically; Stop cancels the wait."
             : step.signal?.aborted ? "Stopped before this request was sent to the model." : "The queued request has started." }),
-        onRetryWait: (retry: import("./providerRetry").ProviderRetry | null) => emit({ type: "stage", id: `provider_wait_${stored.id}`,
+        onRetryWait: (retry: import("./models/providerRetry").ProviderRetry | null) => emit({ type: "stage", id: `provider_wait_${stored.id}`,
           label: "Waiting for model server", icon: "chart", state: retry ? "active" : step.signal?.aborted ? "stopped" : "done",
           ...(retry ? { detail: `The model server returned HTTP ${retry.status}. Retrying in ${Math.ceil(retry.delayMs / 1000)} s.` } : {}) }),
         telemetry: newTurnTelemetry(),

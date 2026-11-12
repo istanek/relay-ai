@@ -1,5 +1,5 @@
 import { encryptPortableConnection, validatePortableConnection } from "./portableConnection";
-import { envKey, readConfig, type Endpoint } from "./provider";
+import { envKey, readConfig, type Endpoint } from "./models/provider";
 import { isSecretMarker, savedKeyUnopened } from "./security/secretStore";
 
 /** Shared by the connection-file download and the complete desktop export. */

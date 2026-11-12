@@ -2,11 +2,11 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { streamTurn, completeText, resolveEndpoint } from "../lib/provider.ts";
+import { streamTurn, completeText, resolveEndpoint } from "../lib/models/provider.ts";
 import { availableTools } from "../lib/tools.ts";
-import { listModels } from "../lib/modelDiscovery.ts";
-import { modelContext } from "../lib/modelContext.ts";
-import { connectionSettings, connectionConfigValues } from "../lib/connections.ts";
+import { listModels } from "../lib/models/modelDiscovery.ts";
+import { modelContext } from "../lib/models/modelContext.ts";
+import { connectionSettings, connectionConfigValues } from "../lib/models/connections.ts";
 import { saveConfigValues } from "../lib/security/credentials.ts";
 import { systemPrompt } from "../lib/prompts.ts";
 import { createConversation, addMessage, closeDb, listMessages } from "../lib/storage/db.ts";
@@ -181,7 +181,7 @@ test("Claude settings and the image preference persist without returning keys, a
   delete process.env.IMAGE_GENERATOR_ENDPOINT; assert.match(systemPrompt(), /Image generation is not configured/);
 });
 
-import { newTurnTelemetry } from "../lib/turnTelemetry.ts";
+import { newTurnTelemetry } from "../lib/models/turnTelemetry.ts";
 test("Claude's telemetry keeps the cache read/write split while promptTokens stays their sum", async () => {
   setup();
   await mock((_body, response) => { start(response); toolBlock(response, "read_file", { path: "a.txt" }); finish(response, "tool_use"); });

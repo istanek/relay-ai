@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { log } from "./platform/log";
-import { contextLimit, sendsSystemFirst, type Message, type ToolCall, type TurnConfig, type TurnResult } from "./provider";
+import { contextLimit, sendsSystemFirst, type Message, type ToolCall, type TurnConfig, type TurnResult } from "./models/provider";
 import { harnessSettings } from "./storage/harnessSettings";
-import { systemMessagesFirst } from "./messageOrder";
+import { systemMessagesFirst } from "./models/messageOrder";
 import { isWorker } from "./workerPolicy";
-import { turnLogFields, type TurnTelemetry } from "./turnTelemetry";
-import { reasoningFor, reasoningLabel, recordedLevelFor, rememberBuild, seenBuild } from "./reasoning";
+import { turnLogFields, type TurnTelemetry } from "./models/turnTelemetry";
+import { reasoningFor, reasoningLabel, recordedLevelFor, rememberBuild, seenBuild } from "./models/reasoning";
 import { echoScope } from "./reasoningEcho";
 import type { PrepareShape } from "./context";
 import type { RunSpeed, RunStats } from "./types";
@@ -29,7 +29,7 @@ export type SpeedLedger = {
   /** The previous request as serialized per message; another model or endpoint starts over. */
   wire?: { key: string; parts: string[] };
   build?: string;
-  /** The run's own Reasoning level at its first capacity line, before any floor (lib/reasoning.ts). */
+  /** The run's own Reasoning level at its first capacity line, before any floor (lib/models/reasoning.ts). */
   reasoningLevel?: string;
   /** The previous request's tool catalog, hashed: a catalog that changes mid-run moves the prompt head. */
   catalog?: string;
@@ -39,7 +39,7 @@ export const newSpeedLedger = (): SpeedLedger => ({ sources: [], contextSource: 
   prepareMs: 0, toolsMs: 0, reviewMs: 0, packedMax: 0, forcedPacking: 0, omittedMax: 0, compactions: 0 });
 
 // The build a server reported last in this process: a run's first capacity line is written before any reply.
-// The build a server reported lives in one place (lib/reasoning.ts): it decides the shape of the next request as
+// The build a server reported lives in one place (lib/models/reasoning.ts): it decides the shape of the next request as
 // well as this log line, and two copies of it drifted apart the moment the engine was swapped under a restart.
 // A request is logged once, even when a later failure reaches a second catch branch.
 const recorded = new WeakSet<TurnTelemetry>();

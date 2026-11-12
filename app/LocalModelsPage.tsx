@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { OfflineModel } from "@/lib/offlineModels";
-import { requestedWindow, type LocalWindowFacts } from "@/lib/localWindow";
+import type { OfflineModel } from "@/lib/models/offlineModels";
+import { requestedWindow, type LocalWindowFacts } from "@/lib/models/localWindow";
 import ModelLibrary, { type LibrarySummary } from "./ModelLibrary";
 import RunningModelCard from "./RunningModelCard";
 import InstalledModels from "./InstalledModels";

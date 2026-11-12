@@ -1,10 +1,10 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { acquireInference, inferenceAdmissionSnapshot, inferencePolicy } from '../lib/inferenceAdmission.ts';
+import { acquireInference, inferenceAdmissionSnapshot, inferencePolicy } from '../lib/models/inferenceAdmission.ts';
 import { taskModelFetch, withTaskUsageContext } from '../lib/taskUsageContext.ts';
-import { streamTurn } from '../lib/provider.ts';
-import { newTurnTelemetry } from '../lib/turnTelemetry.ts';
+import { streamTurn } from '../lib/models/provider.ts';
+import { newTurnTelemetry } from '../lib/models/turnTelemetry.ts';
 import { closeDb, createConversation, db } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { fakeProvider, reply, tempWorkspace } from './helpers.mjs';

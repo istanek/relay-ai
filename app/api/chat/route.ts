@@ -3,7 +3,7 @@ import { readConfig, resolveEndpoint, summariseTitle, type Endpoint } from "@/li
 import { activeRun, beginRun } from "@/lib/runs";
 import { ensureWorkspace, workspaceRoot } from "@/lib/workspace";
 import type { Attachment, StreamEvent } from "@/lib/types";
-import { localModelChanging } from "@/lib/localModels";
+import { localModelChanging } from "@/lib/models/localModels";
 import { executeRun } from "@/lib/execution";
 import { getBot } from "@/lib/bots";
 import { assertBotRoutingConversation, keepRunWithCurrentBot } from "@/lib/botRouting";

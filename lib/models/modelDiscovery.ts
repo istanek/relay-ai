@@ -1,6 +1,6 @@
-import { errorCode } from "./platform/log";
+import { errorCode } from "../platform/log";
 import type { Endpoint } from "./provider";
-import type { EndpointModels } from "./types";
+import type { EndpointModels } from "../types";
 import { providerHeaders } from "./providerProtocol";
 /**
  * The kiosk's health route already did this call - auth header, four second

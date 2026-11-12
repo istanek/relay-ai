@@ -1,7 +1,7 @@
-import type { Endpoint, Message, TurnConfig } from "./provider";
-import type { ModelContext } from "./modelContext";
+import type { Endpoint, Message, TurnConfig } from "./models/provider";
+import type { ModelContext } from "./models/modelContext";
 import type { OutputBudget } from "./runLoopState";
-import type { RunReasoning } from "./modelReasoning";
+import type { RunReasoning } from "./models/modelReasoning";
 import { effectiveOutputTokens, reduceOutputReasoning } from "./outputBudget";
 import { workerInstruction } from "./workerPolicy";
 
@@ -23,7 +23,7 @@ export function closingInstruction(reason: string, toolCalls: number, stagnation
 // closing instruction all quote them verbatim.
 export const SUMMARY_TIME_REASON = "The run is reserving its remaining time for a closing summary.";
 export const SHARED_RESERVE_REASON = "The task is reserving its last shared model request for a closing answer; Continue does not reset the shared allowance.";
-/** `cause` is the unusable response's own message (lib/interruptedStream.ts). */
+/** `cause` is the unusable response's own message (lib/models/interruptedStream.ts). */
 export const unusableResponseReason = (cause: string) =>
   `${cause} No further recovery is available in this attempt, so it stopped asking the model to act and closes with a summary of what is recorded.`;
 export const attemptLimitReason = (maxRounds: number) => `Reached this attempt's limit of ${maxRounds} tool rounds. Continue uses the remaining shared task allowance; it does not reset that allowance.`;

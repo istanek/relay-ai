@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { addAttachment, addMessage, closeDb, createConversation } from "../lib/storage/db.ts";
 import { estimateTokens, imageTokens, prepareMessages, requiredInputReserve } from "../lib/context.ts";
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];

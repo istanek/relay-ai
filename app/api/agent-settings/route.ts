@@ -1,14 +1,14 @@
 import { agentCredentialRevision, agentSettingsRevision, requireSettingsRevision, SettingsConflict } from "@/lib/storage/settingsRevision";
 import { harnessSettings, saveHarnessSettings } from "@/lib/storage/harnessSettings";
-import { resolveEndpoint, type Endpoint } from "@/lib/provider";
-import { legacyRequested, localServerConnection } from "@/lib/localModelConnection";
-import { minimumLocalWindow, reservedInputTokens } from "@/lib/localWindowMinimum";
-import { clearModelContextCache } from "@/lib/modelContext";
+import { resolveEndpoint, type Endpoint } from "@/lib/models/provider";
+import { legacyRequested, localServerConnection } from "@/lib/models/localModelConnection";
+import { minimumLocalWindow, reservedInputTokens } from "@/lib/models/localWindowMinimum";
+import { clearModelContextCache } from "@/lib/models/modelContext";
 import { clearSearchKeyRejections } from "@/lib/search";
 import { log } from "@/lib/platform/log";
 import type { HarnessSettings } from "@/lib/types";
 import { typeSafeKeyConfigured, saveConfigValues, validateApiKey } from "@/lib/security/credentials";
-import { connectionSettings, connectionConfigValues } from "@/lib/connections";
+import { connectionSettings, connectionConfigValues } from "@/lib/models/connections";
 import { db } from "@/lib/storage/db";
 import { updatePendingTaskRequestLimits } from "@/lib/taskCoordinator";
 import { sameOriginJson } from "@/lib/security/http";
@@ -85,7 +85,7 @@ export async function POST(request: Request) {
       saveHarnessSettings(settings);
       if (body.applyTaskLimitToExisting) updatePendingTaskRequestLimits(maxTaskRequests);
     }, () => requireSettingsRevision(body.revision, agentSettingsRevision()));
-    // LLAMA_MAX_CTX now copies the local connection's window (lib/connections.ts). Only this key's own value is logged, when it changes.
+    // LLAMA_MAX_CTX now copies the local connection's window (lib/models/connections.ts). Only this key's own value is logged, when it changes.
     if (mirrored !== undefined && mirrored !== String(previous ?? "")) log("info", "config.llama_max_ctx_mirrored", { previous, window: Number(mirrored) || null });
     // A connection's URL, key or type may have changed what its models report. A search key refused earlier gets
     // another chance too: the owner may have fixed the account rather than replaced the key (lib/search.ts).

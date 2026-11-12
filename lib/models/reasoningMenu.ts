@@ -4,15 +4,15 @@ import type { TemplateReasoning } from "./templateReasoning";
 /**
  * What the model menu's Reasoning control offers for the selected model, and what that model really gets: the short
  * marker the collapsed menu shows when it does not think at its own default depth, and a note when the choice cannot be
- * done as asked. Both come from the resolution a run uses (lib/reasoning.ts), with what the server reported about the
+ * done as asked. Both come from the resolution a run uses (lib/models/reasoning.ts), with what the server reported about the
  * model. Pure, so the menu and its tests share it; the choice itself is saved with the UI preferences and resolved per
- * run in lib/modelReasoning.ts.
+ * run in lib/models/modelReasoning.ts.
  */
 export type ReasoningOption = { value: "" | ModelReasoningChoice; label: string };
 /** value "" is the connection's setting; anything else is the model's own choice. */
 export type ReasoningMenu = { value: "" | ModelReasoningChoice; options: ReasoningOption[]; disabled: boolean; note: string; marker: string };
 /** What the server knows about one model's thinking: Ollama's levels, a llama.cpp server's chat template, and whether that
- * server caps thinking per request (budget: Low and Medium send a thinking budget, lib/reasoning.ts). */
+ * server caps thinking per request (budget: Low and Medium send a thinking budget, lib/models/reasoning.ts). */
 export type ModelThinking = { levels?: ThinkingLevels; template?: TemplateReasoning; budget?: boolean };
 /** thinkingOff: LLM_ENABLE_THINKING=false, under which Auto is Off. thinking: per model, where known. */
 export type ReasoningConnection = { type: string; baseUrl?: string; reasoning?: ReasoningChoice; localServer?: boolean; thinkingOff?: boolean; thinking?: Record<string, ModelThinking> };
@@ -21,7 +21,7 @@ export const ANTHROPIC_REASONING_NOTE = "Extended thinking for Claude is not sup
 const NAMES: Record<ModelReasoningChoice, string> = { auto: "Auto", on: "On", off: "Off", low: "Low", medium: "Medium", high: "High", max: "Max" };
 const LEVELS: ReasoningOption[] = [{ value: "auto", label: "Auto" }, { value: "off", label: "Off (fastest)" }, { value: "low", label: "Low" },
   { value: "medium", label: "Medium" }, { value: "high", label: "High" }, { value: "max", label: "Max (slowest)" }];
-// llama.cpp chat templates switch thinking with enable_thinking; levels differ per template or do nothing (lib/reasoning.ts).
+// llama.cpp chat templates switch thinking with enable_thinking; levels differ per template or do nothing (lib/models/reasoning.ts).
 const SWITCH: ReasoningOption[] = [{ value: "on", label: "On" }, { value: "off", label: "Off" }];
 // A llama-server that caps thinking per request makes levels real for any template that thinks: Low and Medium are budgets,
 // High the model's own depth without one, so there is no Max.
@@ -98,7 +98,7 @@ export function connectionReasoningOptions(connection: Pick<ReasoningConnection,
     note: `Low and Medium stop the local model's thinking after ${tokens(THINKING_BUDGET.low)} and ${tokens(THINKING_BUDGET.medium)} tokens, then it answers; High thinks as long as the model wants. Auto keeps the model's own default. Recovery after an output limit and closing summaries switch thinking off. The model menu can override this setting for each model.` };
 }
 
-// The Reasoning level a run started at (lib/reasoning.ts recordedLevel), as the Local models card names it.
+// The Reasoning level a run started at (lib/models/reasoning.ts recordedLevel), as the Local models card names it.
 const RECORDED: Record<string, string> = { default: "the model's default reasoning", on: "thinking on", off: "thinking off", low: "Low reasoning",
   medium: "Medium reasoning", high: "High reasoning", max: "Max reasoning" };
 const atLevel = (level: string) => level === "on" || level === "off" ? `with ${RECORDED[level]}` : `at ${RECORDED[level] ?? `${level} reasoning`}`;

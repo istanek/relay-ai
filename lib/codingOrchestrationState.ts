@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { TaskContract } from "./types";
 import { db, getAgentState, getRun, getSetting, listMessages, listRuns, setSetting } from "./storage/db";
 import { getBot } from "./bots";
-import { resolveEndpoint } from "./provider";
+import { resolveEndpoint } from "./models/provider";
 import { recordedTaskPlan, taskContext } from "./taskCoordinator";
 import { splitHandle } from "./observations";
 import { deliverableArtifactPaths, registeredArtifacts } from "./artifactRegistry";

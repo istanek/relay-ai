@@ -6,7 +6,7 @@ import { addAttachment, addMessage, closeDb, createConversation, db, getAgentSta
 import { prepareMessages, requestWindow, requiredInputReserve, estimateTokens } from '../lib/context.ts';
 import { tokenCounter } from '../lib/contextPolicy.ts';
 import { archiveIfLarge, recall, withHandle } from '../lib/observations.ts';
-import { resolveEndpoint } from '../lib/provider.ts';
+import { resolveEndpoint } from '../lib/models/provider.ts';
 import { executeTool } from '../lib/tools.ts';
 import { asCodingWorker, asWorker, workerInstruction } from '../lib/workerPolicy.ts';
 import { recordOutputRecovery } from '../lib/runLoopTurn.ts';

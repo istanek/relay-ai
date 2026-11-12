@@ -1,12 +1,12 @@
-import { connectionConfigValues, connectionSettings } from "@/lib/connections";
+import { connectionConfigValues, connectionSettings } from "@/lib/models/connections";
 import { saveConfigValues } from "@/lib/security/credentials";
 import { db } from "@/lib/storage/db";
 import { sameOriginJson } from "@/lib/security/http";
-import { ensureLocalModelConnection, legacyRequested, llamaBaseUrl, localServerConnection } from "@/lib/localModelConnection";
-import { localWindowFacts } from "@/lib/localWindowFacts";
-import { minimumLocalWindow } from "@/lib/localWindowMinimum";
+import { ensureLocalModelConnection, legacyRequested, llamaBaseUrl, localServerConnection } from "@/lib/models/localModelConnection";
+import { localWindowFacts } from "@/lib/models/localWindowFacts";
+import { minimumLocalWindow } from "@/lib/models/localWindowMinimum";
 import { log } from "@/lib/platform/log";
-import { readConfig } from "@/lib/provider";
+import { readConfig } from "@/lib/models/provider";
 import { isSecretName } from "@/lib/security/secretStore";
 
 export const runtime = "nodejs";

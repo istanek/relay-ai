@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { addAttachment, addMessage, closeDb, createConversation, getAgentState, insertRun, listMessages } from '../lib/storage/db.ts';
 import { prepareMessages } from '../lib/context.ts';
-import { resolveEndpoint } from '../lib/provider.ts';
+import { resolveEndpoint } from '../lib/models/provider.ts';
 import { executeTool } from '../lib/tools.ts';
 import { RunProgress } from '../lib/runProgress.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';

@@ -1,9 +1,9 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { closeDb } from "../lib/storage/db.ts";
-import { modelContext } from "../lib/modelContext.ts";
-import { resolveEndpoint, streamTurn } from "../lib/provider.ts";
-import { ImageInputUnsupportedError } from "../lib/imageInput.ts";
+import { modelContext } from "../lib/models/modelContext.ts";
+import { resolveEndpoint, streamTurn } from "../lib/models/provider.ts";
+import { ImageInputUnsupportedError } from "../lib/models/imageInput.ts";
 import { fakeProvider, reply, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];

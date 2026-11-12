@@ -1,7 +1,7 @@
-import { saveConfigValues } from "./security/credentials";
+import { saveConfigValues } from "../security/credentials";
 import { envKey, readConfig, type Endpoint } from "./provider";
-import { harnessSettings } from "./storage/harnessSettings";
-import { boundedNumber } from "./platform/limits";
+import { harnessSettings } from "../storage/harnessSettings";
+import { boundedNumber } from "../platform/limits";
 import { minimumLocalWindow } from "./localWindowMinimum";
 
 export const llamaPort = () => Number(process.env.LLAMA_PORT ?? 8080);
@@ -22,7 +22,7 @@ export function localServerConnection(endpoints: Endpoint[] = readConfig().endpo
 }
 
 /** LLAMA_MAX_CTX from config.env as written, in the connection's range: it set the launch window before the local
- * connection did, and older versions of the app still read it (lib/connections.ts keeps it equal to the connection's). */
+ * connection did, and older versions of the app still read it (lib/models/connections.ts keeps it equal to the connection's). */
 export function legacyRequested(): number | null {
   const raw = process.env.LLAMA_MAX_CTX?.trim();
   return raw && Number.isFinite(Number(raw)) && Number(raw) > 0 ? boundedNumber(raw, 0, 4096, 1000000) : null;
@@ -36,7 +36,7 @@ export function legacyWindow(): number | null {
 }
 
 /**
- * The inputs of the local server window (lib/localWindow.ts): the local connection's saved window,
+ * The inputs of the local server window (lib/models/localWindow.ts): the local connection's saved window,
  * read like contextLimit() reads it, LLAMA_MAX_CTX and the Agent setting.
  */
 export function localWindowSetting(): { setting: number | null; legacy: number | null; legacyRequested?: number; agent: number } {

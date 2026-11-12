@@ -2,19 +2,19 @@ import { existsSync, openSync, readSync, closeSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { db, dbPath } from "./storage/db";
 import { logDirectory, scrub } from "./platform/log";
-import { envKey, readConfig } from "./provider";
+import { envKey, readConfig } from "./models/provider";
 import { harnessSettings } from "./storage/harnessSettings";
 import { workspaceRoot } from "./workspace";
 import { schedulerRunning } from "./scheduledTasks";
-import { lastEngineCheck } from "./nativeRuntime";
+import { lastEngineCheck } from "./models/nativeRuntime";
 import { bots } from "./bots";
 import type { ReviewWeek, RunSpeed, RunStats } from "./types";
-import { describeLocalWindow, type LocalWindowFacts, type WindowLimit } from "./localWindow";
+import { describeLocalWindow, type LocalWindowFacts, type WindowLimit } from "./models/localWindow";
 import { reviewSummary } from "./reviewPresentation";
 import { reviewWeek } from "./reviewWeek";
 import { configPath, protectionNote, secretProtection } from "./security/secretStore";
 import { knownSecretValues } from "./security/secretValues";
-import { catalogBreakdown } from "./localWindowMinimum";
+import { catalogBreakdown } from "./models/localWindowMinimum";
 import { jevUsageWeek } from "./jevUsage";
 import { runtimeHealthSnapshot, type RuntimeHealth } from "./platform/runtimeHealth";
 
@@ -35,12 +35,12 @@ export type DiagnosticsReport = {
   /** contextCap: the connection's own window limit; null when it follows the Agent setting. */
   connections: { id: string; label: string; type: string; host: string; hasKey: boolean; reasoning: string; contextCap: number | null }[];
   settings: { approvalMode: string; typeSafeEnabled: boolean; typeSafeModel: string; contextTokens: number; maxOutputTokens: number; maxRunSeconds: number; defaultModel: string };
-  /** The local llama-server window: its inputs (lib/localWindow.ts), the window the agent uses and what limits it. */
+  /** The local llama-server window: its inputs (lib/models/localWindow.ts), the window the agent uses and what limits it. */
   localServer: (LocalWindowFacts & { window: number; launch: number; limits: WindowLimit[]; memoryFit: number | null; reloadNeeded: boolean }) | null;
   scheduler: { running: boolean };
   /** Node event-loop timing only; two bounded windows, with no task content. */
   runtimeHealth: RuntimeHealth;
-  /** The daily engine check (lib/nativeRuntime.ts): null when the installed build is current, unmanaged or unknown. */
+  /** The daily engine check (lib/models/nativeRuntime.ts): null when the installed build is current, unmanaged or unknown. */
   engine: { installed: string; installedAt: number; latest: string; published?: string } | null;
   /** What every request carries before any history, and the smallest local model that leaves room for one. */
   floor: { tools: number; prompt: number; envelope: number; reserved: number; minimum: number; fits: number | null; headroom: number; largest: { name: string; tokens: number }[] };
@@ -157,7 +157,7 @@ function summarize(group: MeasuredRun[]): SpeedModel {
 
 /**
  * One model's measured speed through one connection, for Settings > Local models: the medians of its recent runs that
- * started at `next`, the Reasoning level its next run starts at (lib/reasoning.ts recordedLevel), since a thinking budget
+ * started at `next`, the Reasoning level its next run starts at (lib/models/reasoning.ts recordedLevel), since a thinking budget
  * changes every figure. While none did, the medians of all its recent runs, saying which: `level` names the level they
  * all started at, else null, with `mixed` when they started at several (or some before levels were recorded) and
  * without it when none recorded one. null: none measured.
@@ -180,7 +180,7 @@ export function speedReport(): DiagnosticsReport["speed"] {
   const runs = measuredRuns();
   if (!runs) return { models: [], recent: [] };
   // Newest first, so the models kept are the ones used most recently; one row per model and Reasoning level, since a
-  // thinking budget changes every figure (lib/reasoning.ts).
+  // thinking budget changes every figure (lib/models/reasoning.ts).
   const groups = new Map<string, MeasuredRun[]>();
   for (const run of runs) {
     const key = JSON.stringify([short(run.stats.model), short(run.stats.endpoint), runLevel(run)]), group = groups.get(key);
@@ -214,7 +214,7 @@ function maskKnownSecrets<T>(report: T, config: ReturnType<typeof readConfig>): 
   return JSON.parse(text);
 }
 
-/** `local`: the local server window's facts, which the route reads asynchronously (lib/localWindowFacts.ts). */
+/** `local`: the local server window's facts, which the route reads asynchronously (lib/models/localWindowFacts.ts). */
 export function diagnosticsReport(local: LocalWindowFacts | null = null): DiagnosticsReport {
   const view = local && describeLocalWindow(local);
   const handle = db();

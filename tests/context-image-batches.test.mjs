@@ -6,7 +6,7 @@ import { addAttachment, addMessage, closeDb, createConversation, getAgentState, 
 import { imageTokens, prepareMessages, requiredInputReserve } from '../lib/context.ts';
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from '../lib/harness/context.ts';
 import { recallImage } from '../lib/observations.ts';
-import { resolveEndpoint } from '../lib/provider.ts';
+import { resolveEndpoint } from '../lib/models/provider.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 
 /** Head memory padding: with it, eight 1536x1024 images cannot all fit a 32k window, six can. */

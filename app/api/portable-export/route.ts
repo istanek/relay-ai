@@ -1,10 +1,10 @@
 import { sameOriginJson } from "@/lib/security/http";
 import { isPortableFixer } from "@/lib/portableFixer";
 import { validatePortableConnection } from "@/lib/portableConnection";
-import { readConfig, type Endpoint } from "@/lib/provider";
+import { readConfig, type Endpoint } from "@/lib/models/provider";
 import { availablePortableKey as availableKey, createPortableExportProfile, PortableExportBodyTooLarge,
   readPortableExportBody, validPortableExportSelection } from "@/lib/portableExportConnection";
-import { listModels } from "@/lib/modelDiscovery";
+import { listModels } from "@/lib/models/modelDiscovery";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

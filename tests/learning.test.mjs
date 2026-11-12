@@ -7,7 +7,7 @@ import { closeDb, createConversation, addMessage, finishRun } from "../lib/stora
 import { beginRun } from "../lib/runs.ts";
 import { learnFromRun, prepareRunLearning, setLearningEnabled } from "../lib/learning.ts";
 import { agentSnapshot, listAgentMemories, putAgentMemory } from "../lib/agentMemory.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { shareProjectKnowledge, saveProjectKnowledge, listProjectKnowledge } from "../lib/projectKnowledge.ts";
 
 const initial = { ...process.env }, cleanups = [];

@@ -14,7 +14,7 @@ import { GET as getSettings, POST as settingsRoutePost } from "../app/api/agent-
 import { withSettingsRevision } from "./settings-request.mjs";
 const saveSettings = async request => settingsRoutePost(await withSettingsRevision(request));
 import { search, searchReady } from "../lib/search.ts";
-import { connectionSettings } from "../lib/connections.ts";
+import { connectionSettings } from "../lib/models/connections.ts";
 import { onlyPartialReview, runHasOnlyPartialReview } from "../lib/reviewPresentation.ts";
 import { jevAnswers, fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
 

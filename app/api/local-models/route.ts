@@ -1,12 +1,13 @@
-import { changeLocalModel, loadLocalModel, localModelAutoRestore, localServerState, saveLocalModelAutoRestore, stopLocalServer } from "@/lib/localModels";
-import { listOfflineModels } from "@/lib/offlineModels";
+import { changeLocalModel, loadLocalModel, localModelAutoRestore, localServerState, saveLocalModelAutoRestore,
+  stopLocalServer } from "@/lib/models/localModels";
+import { listOfflineModels } from "@/lib/models/offlineModels";
 import { db } from "@/lib/storage/db";
 import { sameOriginJson } from "@/lib/security/http";
-import { ensureLocalModelConnection } from "@/lib/localModelConnection";
-import { connectionSettings } from "@/lib/connections";
-import { localWindowFacts } from "@/lib/localWindowFacts";
-import { usesVllm, vllmSettings } from "@/lib/vllmSettings";
-import { loadVllm, vllmOfflineModels, updateVllmSettings } from "@/lib/vllmRuntime";
+import { ensureLocalModelConnection } from "@/lib/models/localModelConnection";
+import { connectionSettings } from "@/lib/models/connections";
+import { localWindowFacts } from "@/lib/models/localWindowFacts";
+import { usesVllm, vllmSettings } from "@/lib/models/vllmSettings";
+import { loadVllm, vllmOfflineModels, updateVllmSettings } from "@/lib/models/vllmRuntime";
 
 function busy() { return db().prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 1").get(); }
 

@@ -1,6 +1,6 @@
 import { db, newId } from "./storage/db";
 import { BOT_PRESETS, DEFAULT_BOT, type BotProfile } from "./botTypes";
-import { resolveEndpoint } from "./provider";
+import { resolveEndpoint } from "./models/provider";
 import { validBotImage } from "./botImage";
 import { ALL_TOOL_NAMES } from "./toolMetadata";
 import { log } from "./platform/log";

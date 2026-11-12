@@ -1,8 +1,8 @@
 import { modelSpeed } from "@/lib/diagnostics";
-import { localServerConnection } from "@/lib/localModelConnection";
-import { modelReasoningSnapshot, runReasoning } from "@/lib/modelReasoning";
-import { readConfig } from "@/lib/provider";
-import { reasoningFamily, recordedLevel } from "@/lib/reasoning";
+import { localServerConnection } from "@/lib/models/localModelConnection";
+import { modelReasoningSnapshot, runReasoning } from "@/lib/models/modelReasoning";
+import { readConfig } from "@/lib/models/provider";
+import { reasoningFamily, recordedLevel } from "@/lib/models/reasoning";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

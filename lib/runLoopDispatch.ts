@@ -6,7 +6,7 @@ import { botIdentity, type BotHandoff } from "./botTypes";
 import { SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "./platform/log";
 import { BROWSER_COMMAND_HINT, isBrowserCommand } from "./browserGuidance";
-import type { ToolCall } from "./provider";
+import type { ToolCall } from "./models/provider";
 import type { Attachment, RunTaskPhase } from "./types";
 import { inspectExternalContent } from "./jevAssistance";
 import { assertReviewRecoveryTool, currentReviewRecovery } from "./reviewRecovery";

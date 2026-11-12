@@ -1,6 +1,6 @@
-import { availableTools } from "./tools";
-import { ON_DEMAND_NAMES } from "./onDemandTools";
-import { systemPrompt } from "./prompts";
+import { availableTools } from "../tools";
+import { ON_DEMAND_NAMES } from "../onDemandTools";
+import { systemPrompt } from "../prompts";
 
 /**
  * What every request sends before any history: the tool catalog and system prompt, plus 2 KiB for the run's envelopes.

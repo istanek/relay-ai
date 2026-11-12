@@ -1,9 +1,9 @@
-import { readConfig } from "@/lib/provider";
-import { listModels } from "@/lib/modelDiscovery";
-import { discoverOllama } from "@/lib/ollamaDiscovery";
-import { savedModelChoice } from "@/lib/modelChoice";
-import { localServerConnection } from "@/lib/localModelConnection";
-import { menuThinking } from "@/lib/modelContext";
+import { readConfig } from "@/lib/models/provider";
+import { listModels } from "@/lib/models/modelDiscovery";
+import { discoverOllama } from "@/lib/models/ollamaDiscovery";
+import { savedModelChoice } from "@/lib/models/modelChoice";
+import { localServerConnection } from "@/lib/models/localModelConnection";
+import { menuThinking } from "@/lib/models/modelContext";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(request?: Request) {

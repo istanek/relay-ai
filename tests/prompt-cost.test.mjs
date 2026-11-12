@@ -5,7 +5,7 @@ import { closeDb, createConversation, db, finishRun, insertRun } from "../lib/st
 import { WORTH_SAYING_TOKENS, promptCost, typicalPrefillTps } from "../lib/promptCost.ts";
 import { promptCostLine } from "../lib/chatView.ts";
 import { attachmentCostNote } from "../lib/extract.ts";
-import { forgetBuild, rememberBuild, seenBuild } from "../lib/reasoning.ts";
+import { forgetBuild, rememberBuild, seenBuild } from "../lib/models/reasoning.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];

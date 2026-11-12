@@ -1,7 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
-import type { OfflineModel } from "@/lib/offlineModels";
-import { requestedWindow, type LocalWindowFacts } from "@/lib/localWindow";
+import type { OfflineModel } from "@/lib/models/offlineModels";
+import { requestedWindow, type LocalWindowFacts } from "@/lib/models/localWindow";
 import LocalModelImageSupport, { imageChip } from "./LocalModels";
 
 const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;

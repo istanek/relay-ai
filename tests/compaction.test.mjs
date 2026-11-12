@@ -9,7 +9,7 @@ import { archiveIfLarge, withHandle } from "../lib/observations.ts";
 import { estimateTokens, prepareMessages, requestWindow, requiredInputReserve } from "../lib/context.ts";
 import { tokenCounter } from "../lib/contextPolicy.ts";
 import { COMPACTION } from "../lib/harness/context.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { executeTool } from "../lib/tools.ts";
 import { activeRun } from "../lib/runs.ts";
 import { queueMessage } from "../lib/steering.ts";

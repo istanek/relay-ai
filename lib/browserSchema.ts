@@ -4,7 +4,7 @@ import type { Schema, ToolDefinition } from "./toolTypes";
 /**
  * The `browser` tool's schema, apart from its runner (lib/browserTool.ts). lib/tools.ts builds its catalog from this
  * when the module loads, and lib/browserTool.ts reaches the local model modules, which reach that catalog through
- * lib/localWindowMinimum.ts: imported from the runner, the catalog was read before the runner had loaded and the
+ * lib/models/localWindowMinimum.ts: imported from the runner, the catalog was read before the runner had loaded and the
  * production build stopped at /api/browser/frame. This module imports nothing that reaches back.
  */
 

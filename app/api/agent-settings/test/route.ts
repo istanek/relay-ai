@@ -1,5 +1,5 @@
-import { resolveConnectionDraft } from "@/lib/connections";
-import { listModels } from "@/lib/modelDiscovery";
+import { resolveConnectionDraft } from "@/lib/models/connections";
+import { listModels } from "@/lib/models/modelDiscovery";
 import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

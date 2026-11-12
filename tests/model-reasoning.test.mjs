@@ -7,10 +7,10 @@ import { addMessage, closeDb, createConversation, finishRun, getRun, listMessage
 import { saveUiPreferences, uiPreferences } from "../lib/storage/uiPreferences.ts";
 import { PATCH } from "../app/api/ui-preferences/route.ts";
 import { GET as models } from "../app/api/models/route.ts";
-import { modelReasoningSnapshot, runReasoning } from "../lib/modelReasoning.ts";
-import { reasoningFor, reasoningLabel, THINKING_BUDGET, THINKING_BUDGET_MESSAGE } from "../lib/reasoning.ts";
-import { ANTHROPIC_REASONING_NOTE, budgetNote, connectionReasoningOptions, reasoningMenu, reasoningOutcome } from "../lib/reasoningMenu.ts";
-import { templateReasoning } from "../lib/templateReasoning.ts";
+import { modelReasoningSnapshot, runReasoning } from "../lib/models/modelReasoning.ts";
+import { reasoningFor, reasoningLabel, THINKING_BUDGET, THINKING_BUDGET_MESSAGE } from "../lib/models/reasoning.ts";
+import { ANTHROPIC_REASONING_NOTE, budgetNote, connectionReasoningOptions, reasoningMenu, reasoningOutcome } from "../lib/models/reasoningMenu.ts";
+import { templateReasoning } from "../lib/models/templateReasoning.ts";
 import { CODER_NEXT_TEMPLATE, LAGUNA_TEMPLATE, QWEN38_TEMPLATE, qwen38EffortError } from "./fixtures/chat-templates.mjs";
 import { adoptHandoffCapacity } from "../lib/runBudget.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
@@ -21,7 +21,7 @@ import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
 import { delegateTasks } from "../lib/delegation.ts";
 
 /**
- * The model menu's per-model Reasoning choice (lib/storage/uiPreferences.ts, lib/modelReasoning.ts): stored with the UI
+ * The model menu's per-model Reasoning choice (lib/storage/uiPreferences.ts, lib/models/modelReasoning.ts): stored with the UI
  * preferences, resolved once per run as the model's choice, else the connection's, and then the legacy flag and the
  * recovery floors as before. The wire tests talk to a llama.cpp-style server whose templates only know enable_thinking.
  */

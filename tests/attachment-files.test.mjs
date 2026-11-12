@@ -11,7 +11,7 @@ import { candidateName, clipboardName, discardPendingUploads, ORIGINAL_NOT_KEPT,
 import { setWorkspaceRoot } from "../lib/workspace.ts";
 import { stopScheduler } from "../lib/scheduledTasks.ts";
 import { prepareMessages } from "../lib/context.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/chatView.ts";
 import { POST as upload } from "../app/api/upload/route.ts";
 import { POST as chat } from "../app/api/chat/route.ts";

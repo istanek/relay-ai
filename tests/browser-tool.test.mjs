@@ -17,7 +17,7 @@ import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
 import { PACK_THRESHOLD_BYTES } from "../lib/observations.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { dispatchToolCall } from "../lib/runLoopDispatch.ts";
-import { readConfig, resolveEndpoint } from "../lib/provider.ts";
+import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
 import { INTERRUPTED_BY_USER, beginStep, endStep, interruptStep, queueMessage, takeQueuedMessages } from "../lib/steering.ts";
@@ -184,7 +184,7 @@ test("every model server the app knows is refused before the bridge and blocked 
   }
 });
 
-/** lib/localModels.ts keeps its llama-server's state on globalThis: a live pid is the app's own server running (this process stands in). */
+/** lib/models/localModels.ts keeps its llama-server's state on globalThis: a live pid is the app's own server running (this process stands in). */
 function runningLlama(generation) {
   const previous = globalThis.sparkChatLlama;
   globalThis.sparkChatLlama = generation ? { pid: process.pid, file: "model.gguf", loading: null, error: null, generation } : { pid: null, file: null, loading: null, error: null };

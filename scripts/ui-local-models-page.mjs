@@ -31,7 +31,7 @@ const models = [
     reason: "These Safetensors weights are stored on this device. The managed llama.cpp server loads GGUF only. Use a separate inference server that supports this model's architecture and quantization, or download a GGUF variant for native Windows use." },
 ];
 const server = { running: true, occupied: true, ours: true, pid: 18244, port: 8080, model: models[0].name, baseUrl: "http://127.0.0.1:8080/v1", loading: null, error: null, restoring: false, supportsImages: false, contextTokens: 32768, slots: 1, launchedContext: 32768 };
-// As lib/localWindowFacts.ts reads Qwen3-Coder-Next: 8 prompt checkpoints per slot of 75 MiB each (its recurrent state).
+// As lib/models/localWindowFacts.ts reads Qwen3-Coder-Next: 8 prompt checkpoints per slot of 75 MiB each (its recurrent state).
 let facts = { setting: 32768, legacy: null, agent: 32768, model: models[0].name, trained: 262144, launched: 32768, reported: 32768, slots: 1, memory: { baseBytes: 40.6 * GiB, perToken: 24576, budget: 89.6 * GiB },
   checkpointMinStep: 1024, ctxCheckpoints: 8, checkpointBytes: 79036416, kind: "hybrid" };
 const connection = { id: "local_llama", label: "Local · llama.cpp", baseUrl: server.baseUrl, type: "openai", model: "", contextTokens: 32768, keyConfigured: false, reasoning: "auto", localServer: true };
@@ -147,7 +147,7 @@ try {
     // A save that never answers: the control gives up on its own; the request is dropped here once released.
     if (holdWindow) { await holdWindow; return route.abort().catch(() => {}); }
     const { contextTokens } = route.request().postDataJSON();
-    // Saving keeps LLAMA_MAX_CTX a copy of the window for older versions of the app (lib/connections.ts); empty clears it.
+    // Saving keeps LLAMA_MAX_CTX a copy of the window for older versions of the app (lib/models/connections.ts); empty clears it.
     facts = { ...facts, setting: contextTokens, legacy: contextTokens }; connectionExists = true;
     return route.fulfill({ json: { connection: { ...connection, contextTokens }, window: facts } });
   });

@@ -1,4 +1,4 @@
-import { recommendedModels } from "@/lib/modelRecommendations";
+import { recommendedModels } from "@/lib/models/modelRecommendations";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {

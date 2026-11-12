@@ -7,7 +7,7 @@ import { addMessage, closeDb, createConversation, insertRun, finishRun, listMess
 import { prepareMessages, requestWindow, requiredInputReserve, sourceReadBudget, estimateTokens } from '../lib/context.ts';
 import { tokenCounter } from '../lib/contextPolicy.ts';
 import { executeTool } from '../lib/tools.ts';
-import { resolveEndpoint } from '../lib/provider.ts';
+import { resolveEndpoint } from '../lib/models/provider.ts';
 import { RunProgress } from '../lib/runProgress.ts';
 import { pageSource, sourcePageWireBytes } from '../lib/sourcePaging.ts';
 import { sourceReadCoverage } from '../lib/sourceReadCoverage.ts';

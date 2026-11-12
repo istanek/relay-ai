@@ -1,10 +1,10 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeDb } from '../lib/storage/db.ts';
-import { vllmSettings, validateVllmSettings, saveVllmSettings, usesVllm } from '../lib/vllmSettings.ts';
-import { vllmArgs, vllmEnvironment } from '../lib/vllmRuntime.ts';
-import { ensureLocalModelConnection } from '../lib/localModelConnection.ts';
-import { readConfig } from '../lib/provider.ts';
+import { vllmSettings, validateVllmSettings, saveVllmSettings, usesVllm } from '../lib/models/vllmSettings.ts';
+import { vllmArgs, vllmEnvironment } from '../lib/models/vllmRuntime.ts';
+import { ensureLocalModelConnection } from '../lib/models/localModelConnection.ts';
+import { readConfig } from '../lib/models/provider.ts';
 import { tempWorkspace } from './helpers.mjs';
 import { join } from 'node:path';
 

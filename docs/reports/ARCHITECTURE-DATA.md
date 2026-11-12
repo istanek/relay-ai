@@ -127,9 +127,9 @@ model/runtime preferences, `google_workspace.v1`,
 
 ## 3. Configuration and secret handling
 
-[`lib/connections.ts`](../../lib/connections.ts),
+[`lib/connections.ts`](../../lib/models/connections.ts),
 [`lib/credentials.ts`](../../lib/security/credentials.ts),
-[`lib/provider.ts`](../../lib/provider.ts) and
+[`lib/provider.ts`](../../lib/models/provider.ts) and
 [`app/api/agent-settings/route.ts`](../../app/api/agent-settings/route.ts) own the
 model/search configuration path. API responses expose configured flags rather
 than raw keys. Endpoint IDs map to environment variables; endpoint URL/type,

@@ -1,6 +1,6 @@
 import type { Emit, RunStats, RunStatus } from "./types";
 import type { BotHandoff, BotProfile } from "./botTypes";
-import type { Endpoint, LlmConfig } from "./provider";
+import type { Endpoint, LlmConfig } from "./models/provider";
 import type { RunProgress } from "./runProgress";
 import type { ModelReasoning } from "./storage/uiPreferenceTypes";
 import { speedStats, type SpeedLedger } from "./runTelemetry";
@@ -13,7 +13,7 @@ import { speedStats, type SpeedLedger } from "./runTelemetry";
  */
 
 /** Immutable per-run values, built once in runChatWithAccounts. modelReasoning: the model menu's per-model Reasoning
- * choices as the run started, used for a handoff recipient's model and by delegated workers (lib/modelReasoning.ts). */
+ * choices as the run started, used for a handoff recipient's model and by delegated workers (lib/models/modelReasoning.ts). */
 export type RunContext = { conversationId: string; runId?: string; root: string; signal?: AbortSignal; remainingMs?: () => number; emit: Emit; settings: LlmConfig; roster: BotProfile[]; maxRounds: number; summaryReserveMs: number; summaryTimeReached: () => boolean; progress: RunProgress;
   modelReasoning?: readonly ModelReasoning[]; sourcePageBytes?: number };
 /** Counters the receipt is built from, updated after every provider request and tool call. */

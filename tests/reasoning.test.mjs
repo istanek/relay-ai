@@ -1,9 +1,9 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { capsThinking, fallbackThinking, knownThinking, parseThinking, reasoningFamily, reasoningFields, reasoningFor, reasoningLabel, recordedLevel, recordedLevelFor, resolveReasoning, THINKING_BUDGET, THINKING_BUDGET_MESSAGE, withoutEffort } from "../lib/reasoning.ts";
-import { modelContext } from "../lib/modelContext.ts";
-import { completeText, resolveEndpoint } from "../lib/provider.ts";
+import { capsThinking, fallbackThinking, knownThinking, parseThinking, reasoningFamily, reasoningFields, reasoningFor, reasoningLabel, recordedLevel, recordedLevelFor, resolveReasoning, THINKING_BUDGET, THINKING_BUDGET_MESSAGE, withoutEffort } from "../lib/models/reasoning.ts";
+import { modelContext } from "../lib/models/modelContext.ts";
+import { completeText, resolveEndpoint } from "../lib/models/provider.ts";
 import { addMessage, closeDb, createConversation, listMessages } from "../lib/storage/db.ts";
 import { runChat } from "../lib/llm.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";

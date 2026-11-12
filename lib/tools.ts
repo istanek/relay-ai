@@ -55,7 +55,7 @@ import { listProjectKnowledge } from "./projectKnowledge";
 import { googleToolDefinitions, googleToolService, executeGoogleTool } from "./googleWorkspaceTools";
 import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, assertGoogleConversationAccess, hasGoogleSources, canRecallGoogleConversation, inheritGoogleSources, googleHistoryExclusions } from "./googleWorkspacePolicy";
 // The runner (lib/browserTool.ts) is loaded on its first call: it reaches the local model modules, which reach this
-// catalog through lib/localWindowMinimum.ts, so a static import would be a cycle that reads the catalog half-built.
+// catalog through lib/models/localWindowMinimum.ts, so a static import would be a cycle that reads the catalog half-built.
 import { browserAvailable } from "./browserGuidance";
 import { ON_DEMAND_NAMES, onDemandToolsFor } from "./onDemandTools";
 import { withOutputFolders } from "./outputConventions";
@@ -358,10 +358,10 @@ export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "te
 const EMPTY_MEANS_DEFAULT: Record<string, string[]> = { list_files: ["path"], search_files: ["path"], read_skill: ["file"] };
 const blank = (value: unknown) => typeof value === "string" && !value.trim();
 
-/** Whether the speaking model takes images, as its server reports it (lib/modelContext.ts); unknown counts as yes. */
+/** Whether the speaking model takes images, as its server reports it (lib/models/modelContext.ts); unknown counts as yes. */
 async function modelTakesImages(context: ToolContext): Promise<boolean> {
-  const { resolveEndpoint, contextLimit } = await import("./provider");
-  const { modelContext } = await import("./modelContext");
+  const { resolveEndpoint, contextLimit } = await import("./models/provider");
+  const { modelContext } = await import("./models/modelContext");
   const endpoint = resolveEndpoint(context.endpoint || context.bot?.endpoint);
   return (await modelContext(endpoint, context.model || context.bot?.model || endpoint.model || "", contextLimit(endpoint), context.signal)).supportsImages !== false;
 }

@@ -502,7 +502,7 @@ without main.
   has to take its bytes from somewhere. The schema is `lib/browserSchema.ts`, which imports nothing that
   reaches back to the catalog; `lib/tools.ts` loads the runner on the first
   call, because `lib/browserTool.ts` reaches the local model modules and they
-  reach the catalog (`lib/localWindowMinimum.ts`).
+  reach the catalog (`lib/models/localWindowMinimum.ts`).
   `availableTools` offers it only when the bridge is version 1, so it is
   absent under `npm run dev`, `app:dev` and in node tests, and the catalog is
   the same there as before. Main installs the bridge before the server starts,
@@ -905,7 +905,7 @@ rendering unless named; main's speed work had changed the 16k figures):
   byte-identical to main's at the default windows, 16k and 32k (both trees
   extracted to paths of equal length: the workspace path is in the prompt).
 - The local window floor (`minimumLocalWindow`, 16,000) leaves the schema
-  out on purpose (`lib/localWindowMinimum.ts`), so a 16,384-token window still
+  out on purpose (`lib/models/localWindowMinimum.ts`), so a 16,384-token window still
   saves; the replay above is what such a window gives a bot with the tool.
 
 ## Request policy

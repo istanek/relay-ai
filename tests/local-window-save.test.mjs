@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDb, createConversation, insertRun } from "../lib/storage/db.ts";
-import { ensureLocalModelConnection } from "../lib/localModelConnection.ts";
-import { connectionSettings } from "../lib/connections.ts";
+import { ensureLocalModelConnection } from "../lib/models/localModelConnection.ts";
+import { connectionSettings } from "../lib/models/connections.ts";
 import { GET as readWindow, POST as saveWindow } from "../app/api/local-models/window/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 

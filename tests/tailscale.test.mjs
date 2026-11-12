@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getTailscaleStatus, normalizeTailscaleStatus, tailscaleExecutableCandidates } from "../lib/tailscale.ts";
+import { getTailscaleStatus, normalizeTailscaleStatus, tailscaleExecutableCandidates } from "../lib/models/tailscale.ts";
 
 const installed = "C:\\Program Files\\Tailscale\\tailscale.exe";
 const runtime = { platform: "win32", cwd: "C:\\Code\\spark-chat", env: { ProgramFiles: "C:\\Program Files", PATH: "" } };

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
-import { modelCatalog } from "@/lib/modelCatalog";
-import type { ModelRecommendation, ModelRecommendations as RecommendationsResponse } from "@/lib/modelRecommendationTypes";
+import { modelCatalog } from "@/lib/models/modelCatalog";
+import type { ModelRecommendation, ModelRecommendations as RecommendationsResponse } from "@/lib/models/modelRecommendationTypes";
 const size = (n: number) => n >= 1024 ** 4 ? `${(n / 1024 ** 4).toFixed(1)} TiB` : `${(n / 1024 ** 3).toFixed(1)} GiB`;
 const context = (n: number) => `${Math.round(n / 1024)}K`;
 const UNVERIFIED = "Memory needed for the conversation context could not be estimated for this model. This does not mean loading failed; the model may need more memory than the estimate. Review download shows the full check.";

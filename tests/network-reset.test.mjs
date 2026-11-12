@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { resetNetwork, startWakeWatchdog } from "../lib/platform/networkReset.ts";
 import { describeError, errorCode } from "../lib/platform/log.ts";
-import { listModels } from "../lib/modelDiscovery.ts";
+import { listModels } from "../lib/models/modelDiscovery.ts";
 
 const cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); delete globalThis.sparkNetworkReset; });

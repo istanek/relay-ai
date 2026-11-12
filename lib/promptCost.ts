@@ -8,7 +8,7 @@ import type { RunStats } from "./types";
  * minutes before asking what was broken. Nothing was: the model was reading. The app had the size before it sent
  * anything and the speed in its own telemetry, and said neither.
  *
- * Only llama.cpp and Ollama report the prompt/eval split, so this is null on cloud connections (lib/turnTelemetry.ts)
+ * Only llama.cpp and Ollama report the prompt/eval split, so this is null on cloud connections (lib/models/turnTelemetry.ts)
  * - there the wait is unknown and saying nothing is the honest answer. It is also null until the model has finished
  * a run with the split recorded, because the figure is written at the end of a run, never during one.
  */

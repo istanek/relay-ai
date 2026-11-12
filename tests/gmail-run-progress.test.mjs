@@ -9,7 +9,7 @@ import { beginRun } from '../lib/runs.ts';
 import { runChat } from '../lib/llm.ts';
 import { taskContext } from '../lib/taskCoordinator.ts';
 import { withTaskUsageContext, withTaskUsagePhase } from '../lib/taskUsageContext.ts';
-import { resolveEndpoint, streamTurn } from '../lib/provider.ts';
+import { resolveEndpoint, streamTurn } from '../lib/models/provider.ts';
 import { writeGoogleCredential } from '../lib/googleCredentialStore.ts';
 import { GOOGLE_SERVICE_SCOPES } from '../lib/googleWorkspaceTypes.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';

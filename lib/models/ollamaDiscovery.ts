@@ -1,7 +1,7 @@
 import { networkInterfaces } from "node:os";
-import { getSetting, setSetting } from "./storage/db";
+import { getSetting, setSetting } from "../storage/db";
 import type { Endpoint } from "./provider";
-import type { EndpointModels } from "./types";
+import type { EndpointModels } from "../types";
 
 export const discoveryEnabled = () => process.env.OLLAMA_LAN_DISCOVERY !== "false";
 const privateIp = (ip: string) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);

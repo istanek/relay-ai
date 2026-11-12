@@ -11,7 +11,7 @@ import { currentMemoryRequest, recallTaskMemory, runMemoryActivity } from "../li
 import { prepareRunLearning, learnFromRun, setLearningEnabled } from "../lib/learning.ts";
 import { startRunLearning, settleRunLearning, cancelRunLearning } from "../lib/runLearning.ts";
 import { saveLearnedProcedure, readLearnedProcedure, reviseLearnedProcedure } from "../lib/learnedProcedures.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { GET as activity } from "../app/api/runs/[id]/memory/route.ts";
 import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from "../lib/obsidian.ts";
 import { readFileSync } from "node:fs";

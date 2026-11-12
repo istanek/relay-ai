@@ -1,13 +1,13 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import type { DownloadJob, HubManifest, HubModel, ModelFormat } from "@/lib/modelLibrary";
-import type { RuntimeInstall } from "@/lib/nativeRuntime";
-import type { ModelFit } from "@/lib/modelFitTypes";
-import type { OfflineModel } from "@/lib/offlineModels";
+import type { DownloadJob, HubManifest, HubModel, ModelFormat } from "@/lib/models/modelLibrary";
+import type { RuntimeInstall } from "@/lib/models/nativeRuntime";
+import type { ModelFit } from "@/lib/models/modelFitTypes";
+import type { OfflineModel } from "@/lib/models/offlineModels";
 import ModelFitCheck from "./ModelFitCheck";
 import ModelRecommendations from "./ModelRecommendations";
-import type { ModelRecommendation } from "@/lib/modelRecommendationTypes";
-import { isModelWeightFile } from "@/lib/modelFiles";
+import type { ModelRecommendation } from "@/lib/models/modelRecommendationTypes";
+import { isModelWeightFile } from "@/lib/models/modelFiles";
 import styles from "./LocalModels.module.css";
 
 const sizes = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : `${(bytes / 1024 ** 2).toFixed(1)} MiB`;

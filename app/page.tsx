@@ -46,7 +46,7 @@ import RunReceiptView from "./RunReceiptView";
 import DeleteConversationRecovery, { type DeleteRecovery } from "./DeleteConversationRecovery";
 import LocalModelsPage, { type LocalView } from "./LocalModelsPage";
 import ToolApproval from "./ToolApproval";
-import type { OfflineModel as LocalModel } from "@/lib/offlineModels";
+import type { OfflineModel as LocalModel } from "@/lib/models/offlineModels";
 import TurnResponses, { replyLanguage, StepRows } from "./TurnResponses";
 import { botConversationTurns, handoffTakeoverIndex } from "@/lib/botConversationView";
 import { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";

@@ -11,7 +11,7 @@ import { delegateTasks, delegatedRuns } from "../lib/delegation.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
 import { asWorker } from "../lib/workerPolicy.ts";
 import { prepareMessages } from "../lib/context.ts";
-import { resolveEndpoint, streamTurn } from "../lib/provider.ts";
+import { resolveEndpoint, streamTurn } from "../lib/models/provider.ts";
 import { getBot } from "../lib/bots.ts";
 import { GOOGLE_SERVICE_SCOPES } from "../lib/googleWorkspaceTypes.ts";
 

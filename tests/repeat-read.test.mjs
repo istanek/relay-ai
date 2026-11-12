@@ -6,7 +6,7 @@ import { archiveIfLarge, messageObservationHandle, withHandle } from "../lib/obs
 import { executeTool } from "../lib/tools.ts";
 import { writeWorkspaceFile } from "../lib/workspace.ts";
 import { prepareMessages } from "../lib/context.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 

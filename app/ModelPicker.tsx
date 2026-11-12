@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import type { EndpointModels } from "@/lib/types";
-import type { ModelReasoningChoice } from "@/lib/reasoning";
-import { reasoningMenu } from "@/lib/reasoningMenu";
+import type { ModelReasoningChoice } from "@/lib/models/reasoning";
+import { reasoningMenu } from "@/lib/models/reasoningMenu";
 import { MODEL_REASONING_LIMIT, modelDisplayName, modelReasoningFor, sameModel, type ModelReference } from "@/lib/storage/uiPreferenceTypes";
 import { useUiPreferences } from "./UiPreferences";
 
@@ -41,7 +41,7 @@ export default function ModelPicker({ endpoints, localServer, choice, disabled, 
     .filter(item => item.models.length || (!filter && !item.total))
     .sort((a, b) => Number(!a.total) - Number(!b.total));
   // The selected model's own Reasoning choice, saved like pins; without one its connection's setting applies. The marker
-  // and the note say what the model really gets, from what its server reported (lib/reasoningMenu.ts).
+  // and the note say what the model really gets, from what its server reported (lib/models/reasoningMenu.ts).
   const reasoning = choice && endpoint ? reasoningMenu(endpoint, modelReasoningFor(preferences.modelReasoning, choice), choice.model) : null;
   // Saved as soon as no other preference is saving (the provider takes one save at a time); shown meanwhile, and the
   // latest wins: on Windows each arrow key on the closed select is a change.

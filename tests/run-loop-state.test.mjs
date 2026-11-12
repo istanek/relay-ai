@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { runStats } from "../lib/runLoopState.ts";
 import { SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, adoptHandoffCapacity, appendRuntimeSystemMessages, closingInstruction } from "../lib/runBudget.ts";
 import { isContextRejection, canRecoverStream, canRecoverOutput } from "../lib/runLoopTurn.ts";
-import { InterruptedModelStreamError } from "../lib/interruptedStream.ts";
+import { InterruptedModelStreamError } from "../lib/models/interruptedStream.ts";
 import { OUTPUT_RECOVERY_HINT } from "../lib/outputBudget.ts";
 import { WORKER_INSTRUCTION } from "../lib/workerPolicy.ts";
 

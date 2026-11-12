@@ -6,7 +6,7 @@ import { addMessage, appendRuntimeNote, closeDb, createConversation, getAgentSta
 import { runContextBlock } from "../lib/runContext.ts";
 import { estimateTokens, prepareMessages, requestWindow, requiredInputReserve } from "../lib/context.ts";
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { executeTool } from "../lib/tools.ts";
 import { runChat } from "../lib/llm.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";

@@ -9,7 +9,7 @@ import bundled from "../lib/defaultBots.ts";
 import { googleAccountInstructions, withGoogleRun } from "../lib/googleWorkspacePolicy.ts";
 import { withResearchBudget } from "../lib/researchBudget.ts";
 import { availableTools } from "../lib/tools.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 /**

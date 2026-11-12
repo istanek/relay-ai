@@ -1,5 +1,5 @@
 import { diagnosticsReport } from "@/lib/diagnostics";
-import { localWindowFacts } from "@/lib/localWindowFacts";
+import { localWindowFacts } from "@/lib/models/localWindowFacts";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 /** Read-only, same session perimeter as every other route; the report carries paths, counts and hosts, never credentials. */

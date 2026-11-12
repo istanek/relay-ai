@@ -9,7 +9,7 @@ import { executeRun } from '../lib/execution.ts';
 import { taskContext } from '../lib/taskCoordinator.ts';
 import { migrateTaskSchema } from '../lib/storage/taskSchema.ts';
 import { withTaskUsageContext } from '../lib/taskUsageContext.ts';
-import { resolveEndpoint, streamTurn } from '../lib/provider.ts';
+import { resolveEndpoint, streamTurn } from '../lib/models/provider.ts';
 import { RunActivityRecorder, runActivity, startRunActivity } from '../lib/runActivity.ts';
 import { runHealth, QUIET_RUN_MS } from '../lib/runHealth.ts';
 import { operationsForRun } from '../lib/toolOperations.ts';

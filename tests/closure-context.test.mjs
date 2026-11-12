@@ -9,7 +9,7 @@ import { executeTool } from '../lib/tools.ts';
 import { finalReviewEvidence } from '../lib/finalReviewEvidence.ts';
 import { requiredRunEvidence } from '../lib/runEvidenceContext.ts';
 import { prepareMessages, requiredInputReserve } from '../lib/context.ts';
-import { resolveEndpoint } from '../lib/provider.ts';
+import { resolveEndpoint } from '../lib/models/provider.ts';
 import { runChat } from '../lib/llm.ts';
 import { asWorker } from '../lib/workerPolicy.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';

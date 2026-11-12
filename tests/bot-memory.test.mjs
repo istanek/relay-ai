@@ -12,7 +12,7 @@ import { agentSnapshot, forgetAgentMemory, listAgentJournal, listAgentMemories, 
 import { learnFromRun, learningEnabled, setLearningEnabled } from "../lib/learning.ts";
 import { backupAgentRun, obsidianBackupStatus, saveObsidianVault, setObsidianAutoBackup } from "../lib/obsidian.ts";
 import { getBot } from "../lib/bots.ts";
-import { resolveEndpoint } from "../lib/provider.ts";
+import { resolveEndpoint } from "../lib/models/provider.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {

@@ -10,7 +10,7 @@ import { beginRun } from '../lib/runs.ts';
 import { availableTools, executeTool } from '../lib/tools.ts';
 import { pendingApprovals } from '../lib/toolApprovals.ts';
 import { prepareMessages } from '../lib/context.ts';
-import { resolveEndpoint } from '../lib/provider.ts';
+import { resolveEndpoint } from '../lib/models/provider.ts';
 import { startSharedScreen, stopSharedScreen, updateSharedScreen } from '../lib/sharedScreen.ts';
 
 const original = { ...process.env }, cleanup = [];

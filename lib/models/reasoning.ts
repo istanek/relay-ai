@@ -11,7 +11,7 @@ export const isReasoningChoice = (value: unknown): value is ReasoningChoice => R
  * model's own depth whatever the connection or LLM_ENABLE_THINKING says: llama.cpp chat templates switch thinking with
  * enable_thinking, and a level means something else per template (Qwen3.8: low, medium, xhigh) or nothing, so the app's
  * llama-server offers On and Off, unless it caps thinking per request: then Low and Medium are thinking budgets and it
- * offers Off, Low, Medium and High (lib/reasoningMenu.ts).
+ * offers Off, Low, Medium and High (lib/models/reasoningMenu.ts).
  */
 export type ModelReasoningChoice = ReasoningChoice | "on";
 export const isModelReasoningChoice = (value: unknown): value is ModelReasoningChoice => value === "on" || isReasoningChoice(value);
@@ -82,7 +82,7 @@ function listedLevel(level: Level, values: (string | boolean)[]): string | boole
   return options.reduce((a, b) => Math.abs(b.rank - target) < Math.abs(a.rank - target) || (Math.abs(b.rank - target) === Math.abs(a.rank - target) && b.rank < a.rank) ? b : a).value;
 }
 
-/** template: what the llama.cpp server's chat template does with thinking (lib/templateReasoning.ts), when it was read.
+/** template: what the llama.cpp server's chat template does with thinking (lib/models/templateReasoning.ts), when it was read.
  * budget: Low and Medium send this server a thinking budget (TurnConfig.thinkingBudget): the build its /props named now or
  * last caps thinking per request (knownBudget), or it is the app's own llama-server while that is unknown. */
 export type ReasoningRequest = { choice?: ModelReasoningChoice; legacyEnable: boolean; floor?: ReasoningFloor; family: ReasoningFamily; model: string; thinking?: ThinkingLevels;
@@ -176,7 +176,7 @@ export function rememberTemplate(endpoint: Pick<Endpoint, "baseUrl">, model: str
 export const knownTemplate = (endpoint: Pick<Endpoint, "baseUrl">, model: string): TemplateReasoning | undefined => templateSeen.get(`${endpoint.baseUrl}|${model}`);
 // The build each llama-server's /props last named (null: none), by address; whether it caps thinking follows from it. A
 // probe without an answer in time uses the last one known instead of running Low and Medium without a cap
-// (lib/modelContext.ts), and loading a model reads it again for the app's own server (lib/localModels.ts).
+// (lib/models/modelContext.ts), and loading a model reads it again for the app's own server (lib/models/localModels.ts).
 const buildSeen = seen.sparkBuildSeen ??= new Map<string, string | null>();
 /** A server by the address its /props is read from: no "/v1" or trailing slash, localhost as 127.0.0.1. */
 function serverKey(baseUrl: string): string {
@@ -221,7 +221,7 @@ const MAX_BY_DEFAULT: Record<string, ThinkingLevels> = {
 /** Built-in levels of a few Ollama models that think at "max" by default; a tag such as ":cloud" is ignored. */
 export const fallbackThinking = (model: string): ThinkingLevels | undefined => MAX_BY_DEFAULT[model.toLowerCase().replace(/:[^/]*$/, "")];
 
-/** The run's Reasoning choice (the model's own, else its connection's: lib/modelReasoning.ts), capped by the run's floor,
+/** The run's Reasoning choice (the model's own, else its connection's: lib/models/modelReasoning.ts), capped by the run's floor,
  * for the model's listed levels. A config no run resolved (titles, summaries, lessons) uses the connection's choice. */
 export function reasoningFor(cfg: TurnConfig): ResolvedReasoning {
   return resolveReasoning(reasoningRequest(cfg));
