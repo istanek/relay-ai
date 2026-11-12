@@ -47,7 +47,7 @@ test("without Electron's binary this file loads and skips, and never runs the pa
   copyFileSync(fileURLToPath(import.meta.url), join(tests, "test-runner.test.mjs"));
   copyFileSync(new URL("./helpers.mjs", import.meta.url), join(tests, "helpers.mjs"));
   // helpers.mjs cleans up with the junction-safe delete (lib/platform/removeTree.ts, which imports only node:).
-  mkdirSync(join(temp.path, "lib")); copyFileSync(new URL("../lib/platform/removeTree.ts", import.meta.url), join(temp.path, "lib", "removeTree.ts"));
+  mkdirSync(join(temp.path, "lib", "platform"), { recursive: true }); copyFileSync(new URL("../lib/platform/removeTree.ts", import.meta.url), join(temp.path, "lib", "platform", "removeTree.ts"));
   writeFileSync(join(electronPackage, "package.json"), JSON.stringify({ name: "electron", version: "44.4.1", main: "index.js" }));
   writeFileSync(join(electronPackage, "index.js"), "throw new Error('Electron failed to install correctly (index.js ran)');\n");
   const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;

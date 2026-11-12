@@ -76,7 +76,7 @@ test('real process interruption recovers uncommitted files, while a committed jo
   const root = process.cwd().replaceAll('\\', '/');
   const script = join(tmp.path, 'crash-settings.mjs');
   for (const committed of [false, true]) {
-    writeFileSync(script, `import { db, setSetting } from ${JSON.stringify(`file:///${root}/lib/db.ts`)};\nimport { saveConfigValues } from ${JSON.stringify(`file:///${root}/lib/credentials.ts`)};\n${committed ? "const handle=db(), exec=handle.exec; handle.exec=function(sql){ const result=exec.call(this,sql); if(sql==='COMMIT') process.exit(43); return result; };" : ''}\nsaveConfigValues({LLM_TEST_URL:'http://after.invalid/v1',LLM_INERT_KEY:'temporary'},[],()=>{setSetting('harness.settings','{\\"maxRounds\\":31}');${committed ? '' : 'process.exit(42);'}});`);
+    writeFileSync(script, `import { db, setSetting } from ${JSON.stringify(`file:///${root}/lib/storage/db.ts`)};\nimport { saveConfigValues } from ${JSON.stringify(`file:///${root}/lib/security/credentials.ts`)};\n${committed ? "const handle=db(), exec=handle.exec; handle.exec=function(sql){ const result=exec.call(this,sql); if(sql==='COMMIT') process.exit(43); return result; };" : ''}\nsaveConfigValues({LLM_TEST_URL:'http://after.invalid/v1',LLM_INERT_KEY:'temporary'},[],()=>{setSetting('harness.settings','{\\"maxRounds\\":31}');${committed ? '' : 'process.exit(42);'}});`);
     const child = spawnSync(process.execPath, ['--experimental-strip-types', '--import', './tests/register.mjs', script], { cwd: process.cwd(), env: { ...process.env, SPARK_CHAT_DB: database }, windowsHide: true, encoding: 'utf8' });
     assert.equal(child.status, committed ? 43 : 42, child.stderr);
     assert.equal(existsSync(join(tmp.path, 'config.transaction.json')), true);

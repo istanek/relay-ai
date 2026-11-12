@@ -319,7 +319,7 @@ test("leftovers go at start even with nothing to resume and no daily copy due", 
 
 test("the app's shutdown gives a removal from the backups time to finish, after the held deletions that ask for one", () => {
   const runs = readFileSync(new URL("../lib/agent/runs.ts", import.meta.url), "utf8");
-  assert.match(runs, /await deleteHeldChats\(quitting\);[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*try \{\s*const \{ settleBackupRemoval \} = await import\("\.\/dbBackup"\);\s*await Promise\.race\(\[settleBackupRemoval\(\), /);
+  assert.match(runs, /await deleteHeldChats\(quitting\);[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*try \{\s*const \{ settleBackupRemoval \} = await import\("\.\.\/storage\/dbBackup"\);\s*await Promise\.race\(\[settleBackupRemoval\(\), /);
 });
 
 test("the portable Fixer takes no daily backups, which is why its Undo toast offers no such choice", () => {

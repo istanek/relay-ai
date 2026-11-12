@@ -19,9 +19,9 @@ test("Continue sends what Relay AI sends: the reviewer's points when it held the
   assert.equal(runNotice({ status: "stopped", error: "", receipt: "" })?.title, "Stopped");
   // Relay AI's own Continue uses the same sentence, from the same place: lib/agent/continuePrompt.ts, which
   // lib/review/reviewPresentation.ts re-exports for Fixer.
-  assert.match(read("app/page.tsx"), /import \{ CONTINUE_PROMPT, isContinuePrompt \} from "@\/lib\/continuePrompt";/);
+  assert.match(read("app/page.tsx"), /import \{ CONTINUE_PROMPT, isContinuePrompt \} from "@\/lib\/agent\/continuePrompt";/);
   assert.doesNotMatch(read("app/page.tsx"), /const CONTINUE_PROMPT = /);
-  assert.match(read("lib/review/reviewPresentation.ts"), /import \{ CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD \} from "\.\/continuePrompt";[\s\S]*export \{ CONTINUE_PROMPT \};/);
+  assert.match(read("lib/review/reviewPresentation.ts"), /import \{ CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD \} from "\.\.\/agent\/continuePrompt";[\s\S]*export \{ CONTINUE_PROMPT \};/);
   assert.doesNotMatch(read("lib/review/reviewPresentation.ts"), /const CONTINUE_PROMPT = /);
 });
 

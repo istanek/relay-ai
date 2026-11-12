@@ -113,7 +113,7 @@ const question = seed => { const r = rng(seed + 900); return `${pick(r, ["How sh
 
 if (process.argv.includes("--seed")) {
   const lib = name => import(pathToFileURL(join(root, "lib", `${name}.ts`)).href);
-  const db = await lib("db"), { beginRun } = await lib("runs"), { buildReceipt } = await lib("receipts"), { getBot } = await lib("bots"), { botIdentity } = await lib("botTypes");
+  const db = await lib("storage/db"), { beginRun } = await lib("agent/runs"), { buildReceipt } = await lib("storage/receipts"), { getBot } = await lib("team/bots"), { botIdentity } = await lib("team/botTypes");
   const conversation = db.createConversation("Perf fixture: long agent conversation");
   const bot = JSON.stringify(botIdentity(getBot(conversation.bot_id)));
   const totals = { turns: 0, toolTurns: 0, words: 0, codeLines: 0, codeBlocks: 0, chars: 0 };

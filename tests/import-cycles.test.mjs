@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -12,7 +12,9 @@ import { fileURLToPath } from "node:url";
  * vanish at runtime, and a dynamic import() runs after every module has loaded.
  */
 const lib = fileURLToPath(new URL("../lib/", import.meta.url));
-const IMPORT = /^[ \t]*(?:import|export)[ \t]+(type[ \t]+)?([^;]*?)[ \t]*from[ \t]*["'](\.\/[^"']+|@\/lib\/[^"']+)["']/gm;
+const IMPORT = /^[ \t]*(?:import|export)[ \t]+(type[ \t]+)?([^;]*?)[ \t]*from[ \t]*["'](\.\.?\/[^"']+|@\/lib\/[^"']+)["']/gm;
+/** Every module under lib/, as a path relative to it with forward slashes ("agent/llm.ts"). */
+const modules = readdirSync(lib, { recursive: true }).map(file => file.split(sep).join("/")).filter(file => file.endsWith(".ts"));
 
 function runtimeImports(file) {
   const text = readFileSync(join(lib, file), "utf8"), found = new Set();
@@ -20,15 +22,15 @@ function runtimeImports(file) {
     if (typeOnly) continue;
     const list = names.trim();
     if (/^\{[\s\S]*\}$/.test(list) && list.slice(1, -1).split(",").map(name => name.trim()).filter(Boolean).every(name => name.startsWith("type "))) continue;
-    const name = `${target.replace(/^@\/lib\//, "").replace(/^\.\//, "")}`.replace(/(\.ts)?$/, ".ts");
+    const name = (target.startsWith("@/lib/") ? target.slice(6) : posix.normalize(posix.join(posix.dirname(file), target))).replace(/(\.ts)?$/, ".ts");
     if (existsSync(join(lib, name))) found.add(name);
   }
   return found;
 }
 
 test("lib/ has no runtime import cycles", () => {
-  const graph = new Map(readdirSync(lib).filter(file => file.endsWith(".ts")).map(file => [file, runtimeImports(file)]));
-  assert.ok(graph.get("tools.ts")?.has("toolMetadata.ts") && graph.get("execution.ts")?.has("db.ts"), "the scan reads imports and re-exports");
+  const graph = new Map(modules.map(file => [file, runtimeImports(file)]));
+  assert.ok(graph.get("tools/tools.ts")?.has("tools/toolMetadata.ts") && graph.get("agent/execution.ts")?.has("storage/db.ts"), "the scan reads imports and re-exports");
   const state = new Map(), cycles = [];
   const visit = (file, path) => {
     state.set(file, "open");

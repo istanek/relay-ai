@@ -21,7 +21,7 @@ const output=resolve(arg('--out',`tests/.tmp/local-agent-ablation-${Date.now()}`
 assert.ok(!existsSync(join(output,'config.json')),'Use a new output directory; earlier trials must remain intact');
 mkdirSync(output,{recursive:true});
 const hash=s=>createHash('sha256').update(s).digest('hex');
-const sourceFiles=[...readdirSync('lib').filter(name=>name.endsWith('.ts')).map(name=>'lib/'+name),
+const sourceFiles=[...readdirSync('lib',{recursive:true}).filter(name=>name.endsWith('.ts')).map(name=>'lib/'+name.replaceAll('\\','/')),
   ...['local-agent-ablation','local-agent-ablation-worker','local-agent-ablation-cases','local-agent-ablation-oracle','inference-resource-sampler'].map(name=>'scripts/'+name+'.mjs'), 'package-lock.json'].sort();
 const sourceHash=hash(sourceFiles.map(path=>`${path}:${hash(readFileSync(path))}`).join('\n'));
 const config={model,url,build:props.build_info,serverSlots:props.total_slots,contextTokens:32768,maxOutputTokens:4096,reasoning:'off',temperature:0,
