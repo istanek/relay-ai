@@ -244,15 +244,19 @@ The gate is applied in three places:
   at its current hash, with the pixels attached to that result.
 - A file `read_file` cannot show (binary, not valid UTF-8, or over its size limit) is not required; its hash and
   its checks cover it.
-- For a text file, `reviewScope` decides the lines:
+- For a text file, `reviewScope` decides the lines (`changedLines`):
   - the whole file when it has at most `SMALL_ARTIFACT_LINES` (300) lines;
-  - nothing when its current content is a version the coordinator has already seen whole;
+  - nothing when its current content is a version the coordinator knows;
   - otherwise the lines changed since such a version, with `REVIEW_MARGIN` (30) lines on either side. The changes
     are the recorded edits of the coordinator's run and of every worker of the task, followed hash by hash from the
-    current file back to the version seen. An edit that failed is skipped: it is no link in that chain. A step that
+    current file back to the known version. An edit that failed is skipped: it is no link in that chain. A step that
     is missing (a change by a command, a snapshot that was not kept, hashes that do not join) means the whole file.
-- A version counts as seen whole when the coordinator's reads covered every line of it before the worker started,
-  when the coordinator wrote it whole, or when the coordinator edited it from a version it had seen whole.
+- The coordinator knows a version when its reads covered every line of it before the worker started, when it wrote
+  the version whole, when it edited the version from one it knew, or when it reviewed the version the way this gate
+  asks: its reads covered every line in which that version differed from one it knew. The rules build on each
+  other, so a task with several repairs is read one repair at a time. Before the last rule existed, every pass was
+  measured from the last version read whole: in the live run of 2026-11-12, five repairs of a few lines each made
+  the coordinator read some 500 of a page's 570 lines five times. A version read only in part is not known.
 - A read counts when it is a completed `read_file` result of the coordinator's own run, its hash equals the file's
   current hash and its path resolves to the deliverable. Partial reads add up by line range, and a read from before
   the worker still counts while the file has that content.

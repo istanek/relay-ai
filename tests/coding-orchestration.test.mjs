@@ -1015,6 +1015,33 @@ test("a repair worker's one-line edit does not stand in for an earlier worker's 
   assert.equal(codingReviewState(p.entry.run.id), null);
 });
 
+test("a version reviewed where it had changed is known: the next worker's change is measured from it, not from the last version read whole", async () => {
+  // Live run 2026-11-12: five repairs of a few lines each, and after every one the main bot was asked for some 500 of
+  // the page's 570 lines, because only the first version had ever been read whole.
+  const lines = Array.from({ length: 1000 }, (_, index) => `// line ${index + 1}`);
+  lines[0] = "module.exports = values => [...values].sort((a,b) => a-b);";
+  const edit = line => ({ calls: [{ name: "edit_file", args: { path: "sort.cjs", old_text: `// line ${line}\n`, new_text: `// line ${line}, repaired\n` } }] });
+  let w = 0;
+  const s = await setup((_body, response) => reply(response, [edit(500), { content: "Repaired 500." }, edit(950), { content: "Repaired 950." }, edit(100), { content: "Repaired 100." }][w++]));
+  writeFileSync(join(s.root, "sort.cjs"), `${lines.join("\n")}\n`);
+  saveCodingOrchestrationConfig({ orchestratorBotId: "spark", workerBotId: "coder", maxRepairs: 2 });
+  const p = parent(s);
+  const read = (start, count) => addMessage(p.conv.id, "tool", JSON.stringify(readWorkspaceFile("sort.cjs", s.root, start, count)), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  const batch = async title => { await new Promise(resolve => setTimeout(resolve, 5)); return (await dispatchCodingWorker({ title, prompt: `${title} in sort.cjs.` }, p.context)).result; };
+  read(1, 2000);
+  assert.deepEqual((await batch("Repair line 500")).sourceToRead, [{ path: "sort.cjs", start_line: 469, max_lines: 62 }]);
+  read(469, 62);
+  assert.equal(codingReviewState(p.entry.run.id), null);
+  // The second repair: only its own lines, because the version before it was reviewed.
+  assert.deepEqual((await batch("Repair line 950")).sourceToRead, [{ path: "sort.cjs", start_line: 919, max_lines: 62 }]);
+  assert.match(codingReviewState(p.entry.run.id).reason, /sort\.cjs \(missing lines 919-980\)/);
+  // A version read only in part is not known: the third repair is measured from the last reviewed one.
+  read(919, 20);
+  assert.deepEqual((await batch("Repair line 100")).sourceToRead, [{ path: "sort.cjs", start_line: 69, max_lines: 62 }, { path: "sort.cjs", start_line: 919, max_lines: 62 }]);
+  read(69, 62); read(919, 62);
+  assert.equal(codingReviewState(p.entry.run.id), null);
+});
+
 test("each unfinished coding review state is pointed out with concrete actions, at most twice before needs_review", async () => {
   let workerRound = 0;
   const s = await setup((_body, response) => reply(response, ++workerRound % 2 === 1

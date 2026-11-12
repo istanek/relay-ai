@@ -239,43 +239,64 @@ function missingLines(ranges: LineRange[], needed: LineRange[]): LineRange[] {
   return missing;
 }
 
+type RecordedChange = ReturnType<typeof listFileChanges>["changes"][number];
+/** A file's name in the change store: its path below the workspace. */
+const storedPath = (path: string, workspace: string) => relative(resolve(workspace), resolveInside(path, workspace));
+
 /**
- * The lines of one artifact the main bot must read after the worker. All of them, unless the file is large and recorded
- * edits account for every difference from a version the main bot had seen whole: then the lines they changed with 30
- * around each, or none for a file that is still as the main bot saw it. Re-reading a large single-file demo whole after
- * every worker pass cost 50k+ tokens a review cycle; 14 reviews were held back for missing lines and one task reached
- * 3.2M prompt tokens (audit 2026-10-21). The edits are those of every worker of this attempt and of the main bot, newest
- * back to that version, so a repair worker's one line does not stand in for an earlier worker's rewrite (review
- * 2026-10-21). A change outside them - a command, a snapshot the store could not keep, a version the main bot never saw
- * whole - asks for the whole file again.
+ * The recorded writes and edits of one artifact by these runs, newest first; null when the store lists only a part.
+ * One writer at a time (lib/tools/toolOperations.ts), so the main bot's and its workers' edits never interleave.
  */
-function reviewScope(path: string, workspace: string, sha256: string, known: Set<string>, runIds: string[]): LineRange[] | "all" {
-  let text: string, stored: string;
-  try { const target = resolveInside(path, workspace); text = readFileSync(target, "utf8"); stored = relative(resolve(workspace), target); } catch { return "all"; }
-  const total = text.split(/\r?\n/).length;
-  if (total <= SMALL_ARTIFACT_LINES) return "all";
-  if (known.has(sha256)) return [];
-  const changes: ReturnType<typeof listFileChanges>["changes"] = [];
+function recordedChanges(stored: string, runIds: string[]): RecordedChange[] | null {
+  const changes: RecordedChange[] = [];
   for (const id of runIds) {
     const listed = listFileChanges(id, stored);
-    if (listed.limited) return "all";
+    if (listed.limited) return null;
     changes.push(...listed.changes);
   }
-  // Newest first. One writer at a time (lib/tools/toolOperations.ts), so the main bot's and its workers' edits never interleave.
-  changes.sort((a, b) => b.createdAt - a.createdAt);
-  let version = sha256, base: string | null = null;
+  return changes.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** The text of a version one of the recorded changes produced, when its snapshot was kept. */
+function versionText(sha256: string, changes: RecordedChange[]): string | null {
+  const change = changes.find(item => item.state === "completed" && item.available && item.after.sha256 === sha256);
+  return change ? getFileChange(change.id)?.after.content ?? null : null;
+}
+
+/**
+ * The lines of one version of an artifact the main bot must read. All of them, unless the file is large and recorded
+ * edits account for every difference from a version the main bot knows: then the lines they changed with 30 around
+ * each, or none for a version it knows. Re-reading a large single-file demo whole after every worker pass cost 50k+
+ * tokens a review cycle; 14 reviews were held back for missing lines and one task reached 3.2M prompt tokens (audit
+ * 2026-10-21). The edits are those of every worker of this attempt and of the main bot, from this version back to the
+ * known one, so a repair worker's one line does not stand in for an earlier worker's rewrite (review 2026-10-21). A
+ * change outside them - a command, a snapshot the store could not keep, no known version behind it - asks for the
+ * whole file again.
+ */
+function changedLines(version: { sha256: string; text: string }, changes: RecordedChange[] | null, known: Set<string>): LineRange[] | "all" {
+  const { text } = version, total = text.split(/\r?\n/).length;
+  if (total <= SMALL_ARTIFACT_LINES) return "all";
+  if (known.has(version.sha256)) return [];
+  if (!changes) return "all";
+  let link = version.sha256, reached = false, base: string | null = null;
   for (const change of changes) {
     // An operation that failed is not a link in the chain. If it wrote nothing, the completed changes still join hash to
-    // hash from the current file back to a version the main bot saw, and that proves nothing else changed; if it did
-    // write something, they do not join, and the whole file is read. One refused edit used to ask for all 739 lines
-    // of a page whose worker had changed three places (live run, 2026-11-11).
+    // hash from this version back to one the main bot knows, and that proves nothing else changed; if it did write
+    // something, they do not join, and the whole file is read. One refused edit used to ask for all 739 lines of a
+    // page whose worker had changed three places (live run, 2026-11-11).
     if (change.state === "failed") continue;
-    if (change.state !== "completed" || !change.available || change.after.sha256 !== version || !change.before.exists || !change.before.sha256) return "all";
-    version = change.before.sha256;
-    if (known.has(version)) { base = getFileChange(change.id)?.before.content ?? null; break; }
+    // Changes made after this version are not on its way back.
+    if (!reached && change.after.sha256 !== link) continue;
+    reached = true;
+    if (change.state !== "completed" || !change.available || change.after.sha256 !== link || !change.before.exists || !change.before.sha256) return "all";
+    link = change.before.sha256;
+    if (known.has(link)) { base = getFileChange(change.id)?.before.content ?? null; break; }
   }
-  if (base === null) return "all";
-  const diff = lineDiff(base, text);
+  return base === null ? "all" : linesAround(lineDiff(base, text), total);
+}
+
+/** The lines a diff added or changed, and those beside a removed one, with REVIEW_MARGIN around each; "all" when the diff is too large. */
+function linesAround(diff: ReturnType<typeof lineDiff>, total: number): LineRange[] | "all" {
   if (diff.tooLarge) return "all";
   // A removed line has no number in the current file: the lines on either side of where it was are read instead.
   const marks: number[] = [];
@@ -291,6 +312,12 @@ function reviewScope(path: string, workspace: string, sha256: string, known: Set
     if (previous && range.first <= previous.last + 1) previous.last = Math.max(previous.last, range.last); else ranges.push(range);
   }
   return ranges;
+}
+
+/** The lines of the artifact as it is now that the main bot must read after the worker (changedLines). */
+function reviewScope(path: string, workspace: string, sha256: string, known: Set<string>, runIds: string[]): LineRange[] | "all" {
+  try { return changedLines({ sha256, text: readFileSync(resolveInside(path, workspace), "utf8") }, recordedChanges(storedPath(path, workspace), runIds), known); }
+  catch { return "all"; }
 }
 
 /** A deliverable's source the main bot has not been shown: the lines, or "all" of a file it has read nothing of. */
@@ -377,29 +404,49 @@ function reviewNeeds(runId: string, parent: CodingRun, children: CodingChildren,
       inspected.set(identity, coverage.ranges); totalLines.set(identity, coverage.totalLines);
     } catch { /* Missing current source cannot be treated as inspected. */ }
   }
-  // Versions the main bot had seen whole before the worker started: its reads of one version covering every line, what
-  // it wrote whole, and its edits of a version it had seen. A few lines read to diagnose do not review the rest.
-  const seen = new Map<string, { total: number; ranges: LineRange[] }>();
+  // What the main bot read of each version before the worker started. A few lines read to diagnose do not review the rest.
+  const seen = new Map<string, { path: string; total: number; ranges: LineRange[] }>();
   for (const row of listMessages(parent.conversation_id)) {
     if (row.name !== "read_file" || row.state !== "done" || row.created >= child.started) continue;
     try {
       const value = JSON.parse(splitHandle(row.content).content);
-      if (typeof value.sha256 !== "string" || typeof value.content !== "string" || !Number.isSafeInteger(value.startLine) || value.startLine < 1 || !Number.isSafeInteger(value.totalLines) || value.totalLines < 1) continue;
-      const entry = seen.get(value.sha256) ?? { total: value.totalLines, ranges: [] as LineRange[] };
+      if (typeof value.path !== "string" || typeof value.sha256 !== "string" || typeof value.content !== "string" || !Number.isSafeInteger(value.startLine) || value.startLine < 1 || !Number.isSafeInteger(value.totalLines) || value.totalLines < 1) continue;
+      const entry = seen.get(value.sha256) ?? { path: value.path, total: value.totalLines, ranges: [] as LineRange[] };
       entry.ranges.push({ first: value.startLine, last: Math.min(value.totalLines, value.startLine + value.content.split("\n").length - 1) });
       seen.set(value.sha256, entry);
     } catch { /* Not a version it saw. */ }
   }
-  const known = new Set([...seen].filter(([, entry]) => !missingLines(entry.ranges.sort((a, b) => a.first - b.first), [{ first: 1, last: entry.total }]).length).map(([sha256]) => sha256));
-  for (const change of [...listFileChanges(runId).changes].reverse()) {
-    if (change.state === "completed" && change.after.sha256 && (change.operation === "write_file" || (change.before.sha256 && known.has(change.before.sha256)))) known.add(change.after.sha256);
+  for (const entry of seen.values()) entry.ranges.sort((a, b) => a.first - b.first);
+  const runIds = [runId, ...children.map(run => run.id)], ownChanges = [...listFileChanges(runId).changes].reverse();
+  // The versions the main bot knows: one it read whole, one it wrote whole, its own edit of a version it knows, and one
+  // it reviewed the way this gate asks, by reading every line in which that version differed from one it knew. Each
+  // rule can build on the others, so they are applied until nothing is added. Without the last rule every worker pass
+  // was measured from the last version read whole: after five repairs of a few lines each, the main bot had read
+  // some 500 of a page's 570 lines five times (live run, 2026-11-12).
+  const known = new Set([...seen].filter(([, entry]) => !missingLines(entry.ranges, [{ first: 1, last: entry.total }]).length).map(([sha256]) => sha256));
+  for (let grew = true; grew;) {
+    grew = false;
+    const learn = (sha256: string) => { known.add(sha256); grew = true; };
+    for (const change of ownChanges) {
+      if (change.state === "completed" && change.after.sha256 && !known.has(change.after.sha256)
+        && (change.operation === "write_file" || (change.before.sha256 && known.has(change.before.sha256)))) learn(change.after.sha256);
+    }
+    for (const [sha256, entry] of seen) {
+      if (known.has(sha256)) continue;
+      let changes: RecordedChange[] | null;
+      try { changes = recordedChanges(storedPath(entry.path, parent.workspace), runIds); } catch { continue; }
+      const text = changes && versionText(sha256, changes);
+      if (!changes || text === null) continue;
+      const scope = changedLines({ sha256, text }, changes, known);
+      if (scope !== "all" && !missingLines(entry.ranges, scope).length) learn(sha256);
+    }
   }
   const unread = paths.flatMap((path, index): UnreadSource[] => {
     // Source review is for what read_file can show. A binary or legacy-encoded deliverable is covered by its hash and
     // its checks; demanding a read of it left verify_task refused for good (audit 2026-11-11).
     if (imagePath(path) || !readableAsText(path, parent.workspace)) return [];
     const identity = canonical(path), ranges = (inspected.get(identity) ?? []).sort((a, b) => a.first - b.first), total = totalLines.get(identity);
-    const scope = reviewScope(path, parent.workspace, current[index].sha256, known, [runId, ...children.map(run => run.id)]);
+    const scope = reviewScope(path, parent.workspace, current[index].sha256, known, runIds);
     if (scope === "all" && total === undefined) return [{ path, lines: "all" as const }];
     const missing = missingLines(ranges, scope === "all" ? [{ first: 1, last: total! }] : scope);
     return missing.length ? [{ path, lines: missing }] : [];

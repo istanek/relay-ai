@@ -501,9 +501,11 @@ sequenceDiagram
 
 - *Source.* Only the coordinator's own `read_file` results count, and only for the file's current hash. `reviewScope`
   decides which lines: all of a file of up to 300 lines (`SMALL_ARTIFACT_LINES`); none of a file still at a version
-  the coordinator has seen whole; otherwise, when recorded edits link the current file by hash back to a version the
-  coordinator had seen whole, the changed lines with 30 lines around each (`REVIEW_MARGIN`); in any other case the
-  whole file. A failed edit that wrote nothing does not break that chain.
+  the coordinator knows; otherwise, when recorded edits link the current file by hash back to a version the
+  coordinator knows, the changed lines with 30 lines around each (`REVIEW_MARGIN`); in any other case the
+  whole file. A failed edit that wrote nothing does not break that chain. The coordinator knows a version it read
+  or wrote whole, its own edit of a known version, and a version whose changed lines it read when this gate asked
+  for them, so several repairs are read one at a time and not all together after each.
 - *Images.* An image deliverable must have been viewed with `view_image` at its current hash, with the pixels
   attached. A binary or non-text deliverable is covered by its hash and its checks, not by a read.
 
