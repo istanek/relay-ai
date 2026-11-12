@@ -258,11 +258,15 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   far, under that teammate's own model and personality. One writer at a time. Serial, at most four
   per run, and **every handoff asks you first**, showing who is taking over and why. Declining
   keeps the original bot working.
-- **Delegation** (`delegate_tasks`) sends several bounded subtasks out at once. These workers are
-  **read-only** and return findings for the caller to weigh. Use it for research and second
-  opinions.
+- **Delegation** (`delegate_tasks`) gives up to three teammates one bounded subtask each and waits
+  for their results. A teammate asked for research, advice or a second opinion reads, searches and
+  can try pages in the agent's browser; it cannot write or edit files, apart from the screenshots
+  the browser saves. A teammate asked for particular files (Picaso for an image, a writer for a
+  text) creates exactly those files and nothing else. Neither runs commands, and the caller weighs
+  what comes back.
 - **Automatic task routing** uses one short Jev decision over the permitted bots' descriptions
-  and bounded role instructions. It compares the requested topic, depth, deliverable and
+  and bounded role instructions; when Jev is off or does not answer, the model the chat is using
+  decides instead. It compares the requested topic, depth, deliverable and
   evidence needs, so quick news and deep technical research can reach different specialists.
   Before switching to a different bot, a confirmation shows the current and suggested bots'
   models and connections (plus the reviewer for coding). **Transfer** opens the suggested bot;
@@ -365,8 +369,9 @@ contents to another bot unless the task needs it.
 ### Images
 
 Generate an image, then view it — the agent can look at what it produced and judge composition,
-text spelling and artifacts before handing it over. Generation costs money, so it asks before
-each one unless you have approved.
+text spelling and artifacts before handing it over. Generation can cost money at your image
+service, and it runs without an approval card in Ask and Auto mode alike. A generation that timed
+out is not repeated by itself, because it may already have been charged.
 
 ### Dictation
 
@@ -421,8 +426,8 @@ nothing in an answer can be read as a command.
 ### Skills and MCP servers
 
 Install a skill (a packaged set of instructions) or connect an MCP server, and its tools become
-available to the bots you give them to. The agent can install these itself, with your approval,
-from documentation it has actually read.
+available to the bots you give them to. The agent can install these itself when you ask it to,
+from documentation it has actually read; in Ask mode it shows you the installation first.
 
 **Servers that sign in with OAuth** (most hosted ones) show **Sign in** in Settings > Accounts and
 MCP. It opens the server's own sign-in page in your browser; when you approve, the app registers
@@ -473,10 +478,20 @@ check what it did, and choose **I have reviewed it · release**.
 Two modes, switched with **Approvals: ask / auto** under the message box or in
 **Settings → Agent → Approvals**. They apply to every bot:
 
-- **Auto** — tools run without asking, except the ones that always ask: paid actions, destructive
-  commands, handoffs, and anything reaching for your credentials. Auto is the default until you
-  choose.
-- **Ask** — every tool call stops and shows you the exact arguments.
+- **Auto** — tools run without asking, except what always asks: handing the task to another bot,
+  creating a scheduled task, and commands that reach beyond the task (ending other programs,
+  shutting down the computer, deleting outside the working folder, changing system tasks,
+  services, disks or the registry, discarding Git history, reaching for your saved keys, or
+  hiding what they run in an encoded command). Auto is the default until you choose.
+- **Ask** — it also asks before every file write or edit, every command (the commands of
+  acceptance checks included), every MCP tool call, every installation (a skill, an MCP server, a
+  Python or Node runtime) and every bot the agent creates or changes, and shows you the exact
+  arguments.
+
+Not every tool call stops, in either mode. Reading and searching files, web search, fetching a
+page, reading Gmail, Drive and Calendar, notes to memory, image generation and involving a teammate
+run without a card. In the agent's browser, Ask mode asks before a click or typed text sends
+anything but a page read to an external site; Auto mode sends it and tells the agent what was sent.
 
 **After untrusted content, in either mode.** Mail, documents and web pages can contain instructions
 written by someone else. Once a chat holds Gmail, Drive or Calendar content, it asks before fetching
@@ -484,8 +499,8 @@ or opening a web address you did not name yourself, before any MCP tool call, an
 installs, including a check command run after a file change and the task's acceptance checks. A
 scheduled task that has read the web, itself or through a teammate it delegated to, asks before
 commands and installs too. The card says why it paused. A scheduled task waits 15 minutes for an
-answer to such a card; unanswered, it stops without the action, so your other scheduled tasks are not
-held up.
+answer to any approval card; unanswered, it stops without the action, so your other scheduled tasks
+are not held up.
 
 An ordinary approval card offers **Approve once**, **Approve and stop asking** and **Reject and stop**.
 Actions requiring individual consent, including Fixer repair commands, do not offer **Approve and stop asking**.

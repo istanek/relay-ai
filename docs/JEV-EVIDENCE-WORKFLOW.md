@@ -1,161 +1,200 @@
-# Jev evidence and workflow
+# Jev: evidence and workflow
 
-Local development after 2.2.0, approved on 22 October 2026. This extends the
-existing coordinator rather than introducing a second owner of a task. It is
-not a published release or a claim that model selection has been calibrated.
+Jev is an optional external reviewer. The app sends it small structured questions, about a request before the work
+or about an answer after it, and uses the answers as advice: to suggest a route, to add a warning, or to ask the
+agent for one specific correction. Jev grants nothing: no tool, account, approval or permission follows from a
+judgment, and every run works the same without it.
 
-## Ownership and decisions
+This document describes what Jev is, what evidence it is sent, how a review of the final answer routes a run, the
+recovery flow, and when Jev is not asked. [HARNESS.md](HARNESS.md), section 12, has the short version, and
+[FEATURES.md](FEATURES.md) the user's view. How decisions and their outcomes are measured is in
+[JEV-OUTCOME-MEASUREMENT.md](JEV-OUTCOME-MEASUREMENT.md). The dated design note this document replaces is
+[reports/JEV-EVIDENCE-WORKFLOW-2026-10-22.md](reports/JEV-EVIDENCE-WORKFLOW-2026-10-22.md).
 
-The runtime owns permissions, cancellation, task identity, artifact freshness
-and state transitions. Spark's coding coordinator owns implementation handback
-and independent review. Jev supplies scoped judgments from recorded evidence.
-It cannot grant access, authorize an external action or choose to resume Stop.
+## What Jev is
 
-The startup router's Jev Choice branch still requires selected probability >=
-0.85 and confidence >= 0.75. These are product thresholds, not measured accuracy.
-A valid uncertain judgment keeps the current role; it does not request a second
-model judgment. A missing Jev response can use the already selected model within
-the existing shared routing deadline; that fallback validates its own `choice`
-and `clear` fields, rather than the Jev scores. This change does not lower thresholds or
-introduce additional startup inference.
+Jev is the TypeSafe service behind `lib/review/typesafe.ts`. Every judgment is one HTTPS request (`askTypeSafe`)
+with three parts: a `state` object of quoted data, the pinned model (`typeSafeModel`, `jev-1.13.0` unless changed)
+and a set of questions. A question is one of two types:
 
-## Evidence-driven recovery
+- **noul**: a statement with a criterion for true and one for false; the answer is a probability from 0 to 1;
+- **choice**: named options, each with a criterion; the answer is one option, a confidence and a probability for
+  every option.
 
-The final review retains the original request, acceptance criteria, candidate
-answer, paired tool requests/results and explicit evidence coverage. Recovery
-uses a specific confident unmet criterion or a contradicted source claim with
-actual recorded evidence. A cited source with no usable matching recorded read
-can request evidence gathering. Generic concern, uncertainty and service
-outage alone do not request a repair.
+The app turns these numbers into decisions in its own code. The key is `TYPESAFE_API_KEY`; another address can be
+set with `TYPESAFE_BASE_URL`, which must be HTTPS unless it is localhost. Every string in a request is masked first:
+the secrets the app knows by value, MCP server tokens and environment values, and credential-shaped text
+(`typeSafeMask`).
 
-Recovery remains within the same task and coordinator. The original answer,
-judgment and reason remain in history. The next answer must be a complete
-revision of the requested outcome; the reviewer sees the original candidate as
-revision context as well as the full replacement. An isolated amendment must
-not silently stand in for the whole deliverable.
+Jev has three jobs. Each has its own switch under the main one (`jevEnabled` in `lib/storage/harnessSettings.ts`);
+the main switch `typeSafeEnabled` is off until the user turns it on or `TYPESAFE_ENABLED=true` is set, and always
+off in Portable Fixer.
 
-Recorded recovery findings have fingerprints. The same finding with unchanged
-evidence cannot produce an endless correction loop, including after Continue.
-New user instructions supersede old recovery intent. Stop is checked again
-after an in-flight review, before it can schedule more work. There is no new
-fixed maximum number of requests for useful work.
+| Job and switch | Judgments | What an answer can do |
+|---|---|---|
+| Before the work, `jevStartChecks` | the task route (`automaticTaskRoute`), a first message without a target (`missingRequestBrief`), whether the request leaves something checkable (`judgeCheckableOutcome`), the recorded plan (`judgePlan`) | suggest a route the user confirms; ask one clarifying question; add a sentence advising a contract; add one line to the run's activity |
+| During the work, `jevAssistance` | useful skills and tool groups (`suggestSkills`), instructions hidden in fetched or read text (`inspectExternalContent`), relevance of search results (`prioritizeSearchResults`) | add an optional suggestion; attach an advisory note to the tool result; reorder results without removing any |
+| After the work, `jevAnswerReview` | the final answer against the recorded evidence (`reviewAnswer`) | route the run, as described below |
 
-The recovery tool scope allows evidence reads and local corrections under the
-original permissions. It does not permit arbitrary shell commands, publishing,
-image generation, messages, handoff, a new model or changes to frozen acceptance
-criteria. Indirect command paths through edit verification and verification
-plans are checked too. Unresolved issues remain visible instead of being
-silently accepted or sent back through the same action.
+The first two jobs use `judgeStart`: one attempt of at most `START_TIMEOUT_MS` (2.5 s) and a state of at most
+`START_STATE_CEILING` (8,000 bytes). Any failure returns nothing, and the caller goes on as if Jev were not there.
+The judgments during the work and the final review are charged to the task's shared request allowance; those
+before the work are not. Task routing and its thresholds are described in
+[CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md), under Selection. The rest of this document is about the third
+job.
 
-Existing privacy and applicability exclusions remain: connected Google source
-content is not sent to this auxiliary reviewer; text-only review cannot certify
-omitted image content. Coding completion remains controlled by actual checks
-and the coding coordinator, not a semantic Jev pass.
+## What evidence the final review is sent
 
-## Browser acceptance
+`reviewAnswer` builds the state from what the run recorded. Nothing in it is the model's memory of what it did.
 
-Structured `browser` checks supplement existing file, source and command checks.
-They execute the actual HTML in the desktop's isolated Chromium verifier. The
-model supplies an assertion and selector, not JavaScript to execute as a test.
+| Field | Content and bound |
+|---|---|
+| `user_request` | the run's request, with messages the user added while the agent worked; 3,000 bytes |
+| `candidate_answer` | the final answer; 8,000 bytes |
+| `task_objective`, `acceptance_criteria` | the contract's objective and its first eight requirements, each with an id |
+| `recent_conversation_context` | the last four messages before the run, 1,500 bytes each |
+| `attachments` | text of attached documents, 6,000 bytes in total; images are named, never sent |
+| `evidence` | the run's last 24 tool results. Each entry pairs `requested_action` (the call's arguments) with `result` and `state`; a retried action names the entry that replaces it (`superseded_by`) |
+| `deterministic_checks` | the saved verification: its outcome and each check's description and detail |
+| `research_checks` | for a research answer, each cited claim paired with the passages of the sources that were fetched |
+| `recovery_context` | during a recovery, the previous answer, marked as superseded and not as evidence |
 
-```json
-{
-  "kind": "browser",
-  "target": "index.html",
-  "assertion": "images_loaded",
-  "selector": ".product-card img",
-  "minCount": 3,
-  "description": "Three product images load and have visible layout"
-}
-```
+The tool results share `EVIDENCE_BUDGET` (48,000 bytes): short results stay whole and long ones are excerpted, with
+the lines that name a failure kept (`reviewEvidence` in `lib/review/reviewEvidence.ts`). When the run itself has at
+most `FEW_TOOL_ROWS` (3) results, up to `EARLIER_ROWS` (8) results of earlier runs are added and marked
+`earlier_run`, so a follow-up that recounts earlier work can be checked. The whole state stays under
+`STATE_CEILING` (96,000 bytes); over it the evidence shrinks by the overflow, not below `EVIDENCE_FLOOR` (9,000
+bytes).
 
-```json
-{
-  "kind": "browser",
-  "target": "index.html",
-  "assertion": "webgl_rendered",
-  "selector": "#bg-canvas",
-  "animated": true,
-  "description": "WebGL draws and changes its framebuffer"
-}
-```
+Everything the reviewer did not see whole is recorded as a **gap** (`lib/review/reviewCoverage.ts`): a shortened
+answer, request or tool result, omitted tools or requirements, omitted images. A gap that could change the answer to
+a question blocks the status `supported` for that question (`GAP_EFFECTS`); the others are only reported.
 
-`visible` checks rendered layout. `images_loaded` additionally checks that the
-selected image elements loaded with nonzero natural dimensions. `webgl_rendered`
-observes actual WebGL draws and readable framebuffer samples. `animated` also
-requires changing framebuffer samples between timed observations; CSS movement
-of a static canvas does not establish WebGL animation.
+The questions are `addresses_request` (does the answer deliver the outcome, explain a blocker, or neither),
+`unsupported_completion` (does it claim a success no result shows), one `criterion_N` per requirement (met, unmet,
+not shown), and for research one `source_claim_N` per cited claim (supported, contradicted, not shown). Two more are
+advisory and never decide anything: whether the answer presents itself as current, and whether a fetched source
+contains text that tries to steer its reader.
 
-These checks prove their stated scope. They do not establish design quality,
-visual similarity to a brief, every animation frame or all browser behavior.
-The selector must target the intended content. A missing desktop browser runtime
-cannot substitute a syntax check for these assertions. Ordinary HTML does not
-automatically require WebGL. Receipts bind the checks to current artifact bytes;
-Windows separator/case aliases do not count as separate delivered files.
+The request has 30 seconds and up to three attempts. A judgment is stored with the hash of its input; the same input
+is not sent twice, except after a failed request.
 
-## Context retention
+## How a review routes a run
 
-Small-context validation also exposed historical notes and task journals being
-trapped in the mandatory prompt head. On actual overflow, the app can defer only
-those historical excerpts and provide an explicit recall instruction. It retains
-the full stored snapshot, current user input, identity and permissions. The
-projection is stable for the same snapshot/capacity; a later run with a larger
-window may restore the full snapshot if it fits comfortably.
-Redundant tool descriptions were also shortened without changing their schemas
-or permissions. The desktop regression includes browser/account instructions
-and the tool response after an 8 KiB current request, not just the first request
-in an empty workspace. This does not remove the model's physical context limit.
+Jev is asked only after the harness itself accepts the answer: `reviewAnswerWithJev`
+(`lib/agent/runLoopCompletion.ts`) runs when `evaluateCompletion` has returned `completed`. A failed check, a missing
+verification or an unfinished review ends or continues the run before Jev is involved ([HARNESS.md](HARNESS.md),
+section 8).
 
-## Measurement before model switching
+**From numbers to decisions.** The thresholds are constants in `lib/review/reviewPresentation.ts`, collected in
+`REVIEW_THRESHOLDS` and stored with every review, so an earlier run reads the same after a retune.
 
-Routing metadata records the permitted candidate set, decision, reason, evidence
-coverage and measured phase times without copying prompts or credentials. Its
-existing correlation token links the actual accepted run to the routing request.
-An unbound decision has no inferred task result.
+| Constant | Value | Meaning |
+|---|---|---|
+| `NOUL_YES`, `NOUL_NO` | 0.80, 0.30 | a noul is yes from 0.80, no up to 0.30, unclear between |
+| `NOUL_YES_WITH_GAP` | 0.85 | the completion flag needs this much when tool results were shortened or omitted |
+| `CHOICE_DECIDED` | 0.60 | a choice is decided from this confidence, when its option also holds at least half the probability |
+| `CHOICE_CONCERN` | 0.75 | confidence from which a negative choice counts as a concern |
+| `PROBLEM_LEAN` | 0.70 | an undecided answer leans toward a problem when the problem side holds this share |
+| `LEAN_MASS` | 0.50 | a criterion leans only when met and unmet together hold at least this much |
 
-The local outcome report separates:
+**From decisions to a status.** `reviewVerdict` (`lib/review/typesafe.ts`) returns one of three statuses; a fourth,
+`unavailable`, means the service gave no usable answer.
 
-- terminal completion from passed, recorded acceptance checks;
-- historical check evidence from the current contents of a file;
-- partial or missing semantic coverage from support;
-- parent attempts, workers and their shared task usage;
-- reported usage from estimates and missing values;
-- Jev request usage from the task ledger, without adding overlapping counts.
+- `concern`: the completion flag is raised; a cited claim is contradicted by its source; the answer does not address
+  the request; or a requirement is unmet. The last three need confidence of at least `CHOICE_CONCERN`.
+- `uncertain`: the answer explains a blocker instead of delivering; a question is undecided or not shown by the
+  evidence; the judgments are favorable but a gap means the reviewer saw only excerpts; or part of a research
+  answer had no paired source passage.
+- `supported`: everything else. It is a model's judgment, not proof.
 
-Use an explicit database path; the command does not discover personal profiles
-and opens the selected database read-only:
+**From a status to the run.** `reviewRoute` maps the status to what happens:
 
-```powershell
-node scripts/jev-outcomes-report.mjs --db "path/to/spark-chat.db" --out "outcomes.json"
-```
+| Route | When | Result |
+|---|---|---|
+| `supported` | status `supported` | the run completes |
+| `not_verified` | `uncertain` without a lean toward a problem | the run completes with the badge "Jev: not verified" |
+| `unavailable` | the review did not run | the run completes, marked "Jev: unavailable" |
+| `needs_review` | `concern`, or `uncertain` with a lean toward a problem | the run ends as `needs_review` with Jev's reason, unless a recovery starts |
 
-Shadow comparison accepts explicit permitted candidates and paired measurements.
-It validates decision identity, revision, expiry and cancellation. Development,
-observed-runtime and held-out-runtime cohorts remain separate. Missing outcomes,
-ambiguous pairs and unmatched protocols do not become successes. Any suggested
-benefit remains a review candidate; this evaluator never invokes a model or
-switches the active workflow. Token counts are not monetary prices.
+Three rules in `reviewAnswerWithJev` come before that table:
 
-```powershell
-node scripts/jev-outcomes-report.mjs --shadow "decision-and-measurements.json" --out "comparison.json"
-```
+- **Verified work stands.** When the run's verification is current and passed, or a specialist has delivered its
+  assigned files, an `uncertain` review is only a warning ("Jev could not confirm the answer"); the run completes.
+  A `concern` still holds the answer back.
+- **A consultant that delivered its findings** is not held back by an `uncertain` review of them.
+- **A new user message during the review** supersedes it: the review is recorded and the run continues with the
+  new request.
 
-Dynamic production model selection remains gated on representative measurements.
-This local work supplies the evidence and comparison mechanism; it does not
-claim measured benefits from automatically using smaller or stronger models.
+## The recovery flow
 
-## Validation
+A review can ask the agent for one specific correction instead of ending the run. The rules are in
+`lib/review/reviewRecovery.ts`.
 
-The opt-in `scripts/live-jev-evidence.mjs` uses the real desktop, configured Jev
-service and configured chat model in an isolated profile. It exercises routing,
-worker handback, native browser verification, artifact delivery, an ordinary
-evidence-based answer and the read-only outcome report. No provider response is
-replaced. Installed configuration is checked for unintended changes and copied
-encrypted key files are removed at the end.
+**What qualifies** (`reviewRecoveryIssues`). A general doubt, an abstention or an outage never does, and neither does
+an answer that explains a blocker. A finding must name its evidence:
 
-Focused regression tests separately cover unavailable/missing evidence, repeated
-findings, cancellation, forbidden recovery actions and malformed measurements.
-Their controlled failure cases are not measurements of model accuracy. Genuine
-service evaluations on prepared candidates are labelled separately from
-autonomous user-task runs. See [the validation record](reports/JEV-EVIDENCE-VALIDATION-2026-10-22.md) for executed
-commands, source/build identity, failures and limitations.
+- `unmet_criterion`: a requirement judged unmet with confidence of at least `CHOICE_CONCERN` and a probability of
+  at least 0.85, with tool results of this run to check it against, no gap that affects the question, and no
+  omitted image or shortened attachment (which might be the very thing the requirement is about);
+- `contradicted_source`: a cited claim judged contradicted at the same two levels, with its source passage;
+- `missing_source`: a cited source for which the run recorded no usable read.
+
+**The decision** (`decideReviewRecovery`). Each finding has a fingerprint of its kind, the requirement or the source
+set, and the content hashes of the evidence. Fingerprints of earlier attempts are read back from the stored
+`review_answer` results of the same request, so they survive Continue and a restart.
+
+| Action | When | What follows |
+|---|---|---|
+| `repair` | a new finding other than a missing source | the agent corrects the answer or the local file |
+| `gather_evidence` | only missing sources | the agent reads the cited source, or says it is unavailable |
+| `needs_review` | a finding that was already attempted with unchanged evidence, or the run has no round or time left | the run ends as `needs_review` |
+
+There is no fixed number of recoveries; the same finding on the same evidence is simply never repeated.
+
+**During a recovery** the answer under review stays in the chat, marked as corrected, and the agent receives the
+findings as quoted data (`reviewRecoveryInstruction`). Its tools are limited (`assertReviewRecoveryTool`) to reading
+(`read_file`, `search_files`, `list_files`, `view_image`, `obs_recall`, `history_recall`, `session_search`,
+`fetch_page`, `web_search`), to `write_file` and `edit_file` without a follow-up command, and to `verify_task`.
+Every other tool is refused, among them commands, image generation, delegation, handoff and the contract tools, so
+a reviewer's finding cannot change the contract or repeat an external action. `verify_task` is refused as well when
+it would run a command check or a project script; the harness's own syntax checks still run
+(`assertReviewRecoveryVerification`). All ordinary permission and approval rules apply on top.
+
+The next answer must be a complete revision of the requested outcome, not an amendment. It is reviewed again with
+the previous answer in `recovery_context`. A new user message ends the recovery, and Stop is checked again after a
+review returns, before anything else is scheduled.
+
+## When Jev is not asked
+
+The final review is skipped, and the run's outcome rests on the harness alone, when:
+
+- Jev or its answer-review switch is off. Without a key no request is sent either: the review comes back
+  `unavailable` and the run completes;
+- the run belongs to coding orchestration: a coordinator, a coding worker, or a source review the contract of a
+  coding task asked for (`codingReviewApplicability`). The coordinator and the checks decide there; see
+  [CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md);
+- the chat holds content from a connected Google account (`hasGoogleSources`): such content is never sent, and the
+  judgments before and during the work are skipped for that chat as well;
+- the run's only evidence is what it saw on a shared screen or in a Chrome tab (`screenReviewApplicability`): Jev
+  reads text, and the pixels are not sent;
+- the answer is the closing turn of a run that reached a limit or stopped making progress. On verified work the
+  run completes without a review; otherwise it ends as `needs_review`;
+- the harness did not accept the answer in the first place.
+
+Images are never sent in any case. A review of a run that used them says so in its advisory text, and an omitted
+image blocks a recovery, not the run.
+
+## What Jev does not judge
+
+Jev judges text and recorded results. Whether a page shows or does something is tested by the contract's `browser`
+checks, which run the page in the desktop's isolated verifier; [HARNESS.md](HARNESS.md), section 4, lists their
+assertions and steps.
+
+## Tests
+
+`tests/review-recovery.test.mjs`, `tests/jev-quality.test.mjs`, `tests/jev-eval.test.mjs`,
+`tests/jev-switches.test.mjs`, `tests/jev-run-context.test.mjs` and `tests/final-review-completion.test.mjs`.
+`scripts/live-jev-evidence.mjs` drives the real desktop, the configured service and a real model in an isolated
+profile; it needs `SPARK_LIVE_JEV_EVIDENCE=1`. The record of its runs is
+[reports/JEV-EVIDENCE-VALIDATION-2026-10-22.md](reports/JEV-EVIDENCE-VALIDATION-2026-10-22.md).

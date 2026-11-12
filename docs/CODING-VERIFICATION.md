@@ -1,93 +1,166 @@
-# Automatic coding checks
+# Coding verification: project checks and the command preflight
 
-Completion already calls `verify_task` when an agent contract or a supported artifact
-needs verification. Coding files now enter that same path even when the model omitted
-command checks. Existing contracts stay authoritative; this does not generate new tests
-or replace requested acceptance criteria.
+`verify_task` runs a task's checks in code; the model cannot set a result. What it runs in general, in which order,
+and when a result counts as current is described in [HARNESS.md](HARNESS.md), section 9. This document covers what
+is specific to code: the checks the harness adds for code files by itself, how a project's own scripts become
+checks, the preflight of command checks on Windows, and what a failed check tells the model.
 
-`lib/review/projectChecks.ts` inspects the nearest `package.json` inside the task workspace.
-It selects existing `typecheck`, `test`, and `build` scripts, skipping explicit
-watch/server commands, placeholder tests and commands requesting package installation
-or downloads. Missing Node/npm or `node_modules` are reported; verification installs
-nothing. Scripts use the installed npm with `--offline --ignore-scripts`, so selected
-scripts run but npm pre/post hooks do not. `CI=true` and supported Vitest/Jest flags keep
-ordinary test runners out of watch mode. These filters are applicability heuristics,
-not a security guarantee or OS sandbox: project scripts still run as the user.
+## When code is verified
 
-JavaScript gets `node --check`; Python gets isolated `ast.parse` with source encoding
-handling. Both parse rather than execute generated source. HTML retains its existing
-inline JSON/classic-script checks and, where available, its isolated browser page-load
-check. Other languages need project scripts or explicit contract commands; they are
-not declared functionally verified merely because a file exists.
+A passing verification is required to finish when the task has a contract or has produced a deliverable the harness
+can check (`verificationRequired` in `lib/agent/runLoopCompletion.ts`). A code file is such a deliverable even when
+the model wrote no check for it: `isCodeArtifact` (`lib/review/projectChecks.ts`) recognises source files by
+extension and `package.json`. Besides the contract's active checks, `verifyTask` (`lib/review/verification.ts`) then
+runs two kinds of checks of its own:
 
-The planner selects at most three projects and eight commands, and pins inspected
-source/configuration hashes (including absent nearer package manifests). Commands are
-bounded individually to 10–60 seconds and collectively to two minutes, additionally
-subject to the run's cancellation/time budget. No extra inference request is used.
-Unknown process termination stops further checks and preserves existing operation
-uncertainty. The existing contract-command limits are unchanged.
+- **Artifact checks** (`independentArtifactChecks`, `lib/review/artifactVerification.ts`). A JSON file must parse.
+  In an HTML file, inline JSON must parse and classic inline scripts must compile; they are not executed. In the
+  desktop app the page is also loaded in the isolated HTML verifier ([HTTP-PERIMETER.md](HTTP-PERIMETER.md)) and
+  must load without errors. An image must decode.
+- **Project checks**, described below.
 
-Ask mode shows the exact commands, working directories and selected package script
-contents before execution. A changed file or configuration invalidates the waiting
-approval. Auto retains its existing destructive-command checks, including checking
-the selected script body. Configuration is rechecked before execution and before
-considering earlier verification current. Transitive dependencies and arbitrary
-script behavior are not frozen or sandboxed.
+These checks add to the contract; they never replace a requested check and never write a test. For other languages
+(TypeScript, Go, Rust and so on) the harness has no check of its own: only a project script or a check in the
+contract tests them, and the verification's notes say when no automatic project command ran.
 
-Each command retains exit status, bounded output, timing and cancellation evidence.
-`Verification.projectChecks.notes` records missing tools, skipped work and limits;
-the ordinary results contain only checks actually attempted. Passing syntax, build
-or existing tests proves those checks alone, not every part of the requested behavior.
-The model receives each check, its command, useful output and failure/uncertainty
-details. Duplicate commands, process bookkeeping and freshness fingerprints remain
-in the persisted verification receipt instead of consuming the active prompt. This
-keeps small-context retries usable without weakening freshness or acceptance checks.
+## Project checks
 
-On Windows, `set_task_contract` parses proposed command checks using PowerShell's
-native parser before saving them. Candidate text is JSON on stdin to a fixed
-helper; it is never executed or expanded. The helper also checks static bare
-command names against built-in commands and the managed/workspace executable PATH,
-with module autoload disabled. Declared functions/aliases and explicit future
-script paths remain allowed. Invalid syntax or an unknown bare command returns
-the check number and diagnostic while the contract is still editable. Coding
-delegation and completion repeat this preflight for older saved contracts.
-This does not validate a native program's arguments, dynamic invocation, the
-contents of a referenced script, or whether a check actually proves its description.
-Use structured `browser` checks for visible elements, loaded images and observed
-WebGL drawing/animation (see [evidence workflow](JEV-EVIDENCE-WORKFLOW.md)). Other
-manual browser behavior belongs in acceptance prose, not a placeholder shell
-command. Nested inline/encoded PowerShell invocations are rejected because the
-outer shell parse cannot validate native argument quoting or the inner program.
-Write PowerShell directly, or use `powershell -File` with an explicit script.
-`verify_task` also checks saved commands before execution and records a structured
-preflight failure without running or rewriting invalid commands. Commands already run
-in PowerShell, and assertions should fail with a nonzero exit code; `expected`
-is a substring match on stdout, not an exit-code assertion. Omit it to rely on
-exit code zero; an empty value is normalized to omission only for a new command
-check. Existing nonempty checks, including a literal `exit 0`, are not weakened.
+`planProjectChecks` (`lib/review/projectChecks.ts`) builds the plan. It only reads; it runs and installs nothing and
+makes no model request.
 
-Completion distinguishes a failed check from missing verification. An unchanged
-failed input set receives one recovery opportunity for an actual repair or a
-blocker explanation, then ends `needs_review` with the failed-check reason. The
-same automatic check is not rerun on every final answer. Changed tracked files,
-criteria or project-check inputs allow a new verification; explicit Continue
-reruns the saved checks through normal approvals. Fingerprints prevent repetition,
-not prove correctness. Frozen acceptance criteria cannot be replaced to turn a
-failed test into success, and verification-incomplete prose remains visible.
+**How they are found.** For each code deliverable (the first 32) it walks up from the file's folder to the workspace
+root and takes the nearest `package.json`, for at most `MAX_PROJECTS` (3) projects. In each project it selects the
+scripts named `typecheck`, `test` and `build`. A script is left out, with a note that says why, when:
 
-A recorded top-level missing-command failure ends `needs_review` instead of
-dispatching another coding worker to invent a matching executable. Attribution is
-deliberately narrow: a simple bare invocation, the same command name in the first
-PowerShell diagnostic, and `CommandNotFoundException`. Errors inside an application
-or verification script remain eligible for normal repairs. Syntax errors in the
-saved command itself are caught by preflight. Neither mechanism changes frozen
-criteria or marks a failed check passed. An existing executable, including an
-unhelpful wrapper already on PATH, can resolve successfully; availability is not
-semantic validation. A legacy task with an invalid frozen checker needs a new task
-with valid acceptance checks.
+- it watches or serves (`--watch`, `dev`, `serve`, `start`, `nodemon`, `concurrently`, a bare `vite` or `next`);
+- it installs or downloads (`npx`, `uvx`, a package manager's `install`, `ci`, `add`, `exec`, `dlx` or `publish`,
+  `pip install`, `curl`, `wget`);
+- it is npm's placeholder test (`no test specified`), longer than 2,000 characters or more than one line;
+- a command check in the contract already runs the same script;
+- Node.js with npm is not available, or the project declares dependencies and has no `node_modules`.
 
-Focused regression coverage: `tests/project-checks.test.mjs`, plus existing approval,
-artifact and verification tests, `tests/acceptance-command-syntax.test.mjs` and
-`tests/run-loop-completion.test.mjs` and `tests/verification-failure.test.mjs`.
-Tests use temporary profiles/files and local programs;
-no packages, external providers or paid model calls are required.
+A selected script runs as `npm --prefix <project> --ignore-scripts --offline run <name>` with `CI=true`: the script
+itself runs, npm's pre and post hooks do not, and npm does not go online. Vitest gets `--run`; Jest and
+`react-scripts test` get `--watchAll=false --runInBand`, so a test runner does not stay in watch mode.
+
+Every `.js`, `.mjs` and `.cjs` deliverable also gets `node --check`, and every `.py` and `.pyw` deliverable an
+isolated `ast.parse`. Both parse the source and do not execute it.
+
+**How they are named.** A script check is called `Existing project <script>: <folder>`, for example
+`Existing project test: .`; a syntax check is called `Syntax only: <path>`. A requirement in the contract links
+script checks by these names (`projectChecks`); an unknown name is refused with the list of available ones
+(`runContractTool` in `lib/review/taskContractTools.ts`). What a name proves is fixed in code
+(`projectCheckRunsBehavior` in `lib/harness/contract.ts`): only `Existing project test: ...` can prove a `behavior`
+requirement, because a build or a type check shows that the code compiles, not that it works. A syntax check
+proves no requirement.
+
+**Limits.** At most `MAX_CHECKS` (8) commands per verification. A syntax check has 10 seconds, `typecheck` and
+`test` 45 seconds, `build` 60 seconds, and all of them together `MAX_TOTAL_MS` (two minutes); Stop cancels them.
+When a command's process cannot be confirmed to have ended, no further check starts.
+
+**Pinned inputs.** The plan records the SHA-256 and size of everything it looked at: the code files, every
+`package.json` location on the way up (including the ones that do not exist), lock files, `tsconfig.json`, `.npmrc`
+and a script file that a selected script names directly. `assertProjectCheckInputs` compares them before
+verification starts, before each command and after the last one. A difference fails the verification with
+`Code or project-check configuration changed after the check plan was prepared`. Transitive dependencies and what a
+script does at run time are not pinned.
+
+**Approval.** The plan is prepared before any approval is asked, so what the user approves is what runs. In Ask
+mode the card shows each command, its working folder and the body of the selected script. In Auto mode the
+destructive-command rules are applied to the command and to the script body (`actionCommands` in
+`lib/tools/toolApprovals.ts`).
+
+**Results.** Each result keeps the exit code, an excerpt of stdout and stderr, the working folder and the script.
+`Verification.projectChecks.notes` lists what was not run and why (a missing tool, a skipped script, a limit). A
+passing syntax check, build or test proves what it exercised and nothing else. Project scripts run with the user's
+rights; none of this is a sandbox.
+
+**In a coding task** the coordinator does not discover project checks when it verifies. When a worker's run has
+ended and its receipt is built, `pinWorkerProjectChecks` (`lib/review/codingVerification.ts`) stores the plan for
+that worker's deliverables in `coding_verification_plans`, and the coordinator's `verify_task` runs the plan of the
+latest worker (`coordinatorProjectChecks`). Before the first handback there are no project checks. See
+[CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md).
+
+## The command preflight on Windows
+
+A `command` check is a shell command. It passes when its exit code is the expected one (`exitCode`, 0 by default),
+it neither timed out (120 seconds) nor was stopped, and, when `expected` is given, stdout contains that text.
+`expected` is a substring of stdout, not an exit code; without it the exit code alone decides.
+
+On Windows commands run in Windows PowerShell 5.1, where a line a model writes for another shell often does not
+parse. Before `verifyTask` starts any check, `acceptanceCommandSyntax` (`lib/review/acceptanceCommandSyntax.ts`)
+therefore parses every active command check with PowerShell's own parser. On other platforms it does nothing.
+
+- The commands go to a fixed helper script as JSON on standard input (at most 256 KiB). The helper builds the
+  syntax tree with `Parser::ParseInput`; no command is executed, expanded or imported.
+- The helper is the system's `powershell.exe`, started without a profile, with module auto-loading off, the three
+  modules shipped with Windows loaded by path, and an environment reduced to the system folder and the `PATH` of
+  the app's development environment (`developmentEnvironment`). It has eight seconds.
+- It reports at most 16 problems, each with the check, a code, a message, a line and a column:
+
+| Code | Problem |
+|---|---|
+| a PowerShell parser error | the command does not parse, for example a quote escaped with a backslash |
+| `CommandNotFound` | a plain command name that is neither a built-in command, nor on `PATH`, nor a function or alias the command declares itself. A path such as `.\verify.ps1` is accepted even when the file does not exist yet |
+| `NestedPowerShellCommand` | `powershell` or `pwsh` with an inline or encoded command. The outer parse cannot validate the inner program; `powershell -File <script>` is accepted |
+| `NullableSelectStringBoolean` | a literal `Get-Content ... \| Select-String ... -Quiet` with `expected` `False`. In PowerShell 5.1 that pipeline prints `True` or nothing, never `False` |
+
+A check with a problem is not run. Its result fails with `Saved command was not run: <message>. Replace the check
+with revise_checks.`, and the other checks run as usual. When the helper itself cannot run or returns something
+unreadable, verification does not start and the tool call fails with that reason.
+
+The preflight does not validate a native program's arguments, a command invoked through a variable, the contents of
+a script the command runs, or whether the check proves what its description says. A coding coordinator has no
+command checks at all ([CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md)). What a page shows and does is checked
+with `browser` checks, not with a shell command ([HARNESS.md](HARNESS.md), section 4).
+
+## What a failed check tells the model
+
+The tool result is `verificationForModel` (`lib/review/verification.ts`). It contains every check with its detail
+and useful evidence (for a command: exit code and the excerpts of stdout and stderr), the state of every
+requirement (`acceptanceCoverage`: covered, failed or unverified, with the reason), the kinds of checks that ran and
+what they do not establish (`scope`), the project-check notes, and one instruction for what comes next:
+
+- the task owner: fix the cause and verify again, or add a check for a requirement that none can prove;
+- a coding coordinator: dispatch a repair, read the changed source, verify again;
+- a coding worker: return the failures to the coordinator; it may not widen its batch or change the checks.
+
+When a contract check failed, the result also says what to do if the check itself is wrong (`ifACheckIsWrong`).
+Left out of the model's view and kept in the stored verification are the file manifest (replaced by one
+`evidenceVersion` hash), the repeated command text, process bookkeeping and timings. A result of 10 KiB or more is
+archived like any large tool result and reaches the model as a view of at most 8 KiB
+(`projectVerificationObservation`, `lib/review/verificationObservation.ts`): the verdict, the counts, the unproven
+requirements and the failed checks with excerpted output. Passing checks are only counted, and the full result is
+read page by page with `obs_recall`.
+
+**After a failure.** A final answer on a failed verification is not accepted, and the same verification is not run
+again while nothing changed: the comparison is the contract, the deliverables' hashes and the pinned project inputs
+(`verificationInputs` in `lib/agent/runLoopCompletion.ts`). The completion decision is `blocked`, with the failed
+checks and unproven requirements as the reason. `handleBlocked` then lets the run continue while that reason keeps
+changing, and ends it as `needs_review` when the same reason has been given `SAME_BLOCK_LIMIT` (2) times already,
+or when no round, time or request is left ([HARNESS.md](HARNESS.md), section 8). A changed file, contract or
+project input is verified again. A coding worker is not sent back: its failed result ends its run as a handback.
+Continue reruns the saved checks first, under the usual approvals (`runResumeVerification`), and the model repairs
+from that result.
+
+**A check that is wrong.** The requirements are fixed once work has started; the checks are not. The task owner
+replaces a wrong check with `revise_checks` and a reason. The old check stays in the contract, marked superseded,
+and a replacement made after work started is listed with the result (`Checks replaced during the task: ...`). The
+tool's own description tells the model never to replace a correct check to hide a defect. A coding worker has no
+contract tool and reports a wrong check in its handback.
+
+**A checker that could not start.** `invalidCheckerReason` (`lib/review/verificationFailure.ts`) recognises two
+cases in a failed command check: the preflight refused it, or the shell could not find the command itself (a plain
+command line, `CommandNotFoundException`, and the same command name at the start of the diagnostic). An error
+inside a script or a program the command starts is an ordinary failure, not this case. The product is not at fault
+here, so repairing it would not help: the completion decision for the task owner is `stop`, the run ends as
+`needs_review` with `The checks could not run: ...`, and in a coding task no further worker is dispatched. The way
+out is to replace the check with `revise_checks`; saving the revised contract discards the recorded verification,
+and the next `verify_task` runs the new check. That a command resolves says nothing about whether it tests the
+right thing.
+
+## Tests
+
+`tests/project-checks.test.mjs`, `tests/acceptance-command-syntax.test.mjs` (the preflight, with the system's
+PowerShell), `tests/verification.test.mjs`, `tests/verification-failure.test.mjs`,
+`tests/harness-completion.test.mjs` and `tests/run-loop-completion.test.mjs`.

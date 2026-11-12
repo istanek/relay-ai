@@ -1,8 +1,8 @@
 # Shared project knowledge
 
-Added after Relay AI 2.4.0, alongside the persistent-learning source update.
-This is an explicit, user-managed layer above each bot's private memory. It is
-not automatic publication of everything a bot has learned.
+Shared project knowledge is an explicit, user-managed layer above each bot's
+private memory: short notes that every bot working in the same folder may be
+given. It is not automatic publication of everything a bot has learned.
 
 ## Use it
 
@@ -75,14 +75,14 @@ when enabled, includes a clearly labelled snapshot of shared project knowledge
 alongside bot history and procedures. Obsidian snapshots remain independent
 exports; deleting a Relay note does not edit previously exported Markdown files.
 
-The additive `project_knowledge` table stores revisioned current notes. It does
+The `project_knowledge` table stores revisioned current notes. It does
 not keep an edit-history archive of old content. Each project has a 100-note
 storage bound, with titles up to 100 characters and content up to 800 characters.
 The authenticated `/api/project-knowledge` endpoint requires same-origin JSON for
 mutations, rejects stale revisions and validates source/version/workspace before
 sharing. No agent tool automatically writes to this store.
 
-## Validation and next work
+## Tests
 
 `tests/project-knowledge.test.mjs` covers cross-bot and cross-project isolation,
 revision/deletion invalidation, language mismatch, protected sources, source
@@ -91,11 +91,16 @@ the HTTP boundary. `tests/project-knowledge-storage.test.mjs` covers actual
 Obsidian files and rewritten SQLite backups. `tests/learning.test.mjs` guards
 against automatic retirement deleting explicit user shares.
 
-The real Electron/model driver and measurement boundaries are documented in
-[MEMORY-EVALUATION-2026-11-02.md](reports/MEMORY-EVALUATION-2026-11-02.md).
-Native macOS and Windows ARM64 execution must be checked on those machines;
-Windows x64 results do not establish native execution elsewhere.
+The measurements made with a real model when the feature was added are in
+[MEMORY-EVALUATION-2026-11-02.md](reports/MEMORY-EVALUATION-2026-11-02.md); the status notes that stood here are
+in [SHARED-PROJECT-KNOWLEDGE-VALIDATION-2026-11-02.md](reports/SHARED-PROJECT-KNOWLEDGE-VALIDATION-2026-11-02.md).
 
-This work does not add cross-device synchronization or change Jev routing
-thresholds. The separately agreed independent backend, Linux ARM64/DGX host and
-mobile access milestones remain in [REMOTE-LINUX-ROADMAP.md](reports/REMOTE-LINUX-ROADMAP-2026-10-30.md).
+## Known limits
+
+- Notes stay on the computer that holds the profile. There is no synchronization between devices; a backend that
+  several devices could share is a roadmap item that is not built
+  ([REMOTE-LINUX-ROADMAP-2026-10-30.md](reports/REMOTE-LINUX-ROADMAP-2026-10-30.md)).
+- A project holds at most 100 notes of at most 800 characters, and at most four of them reach a prompt.
+- Only the current text of a note is kept, not its earlier revisions.
+- Agents read shared notes but cannot write them; a note is not a permission and does not guarantee that a model
+  follows it.

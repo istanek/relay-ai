@@ -127,64 +127,147 @@ can start them.
 
 ## Native HTML verifier
 
-The main process installs:
+The main process installs `__sparkChatVerifyHtml` (`electron/html-verifier.js`).
+The server calls it to load a workspace page in Chromium, for the page-load
+check of an HTML deliverable and for the contract's `browser` checks
+(`lib/review/artifactVerification.ts`, `lib/review/verification.ts`):
 
 ```ts
 __sparkChatVerifyHtml(
-  input: { file: string; root: string; selectors?: string[]; timeoutMs?: number },
+  input: {
+    file: string; root: string;
+    selectors?: string[];
+    assertions?: { assertion: string; selector?: string; expected?: string;
+                   minCount?: number; animated?: boolean }[];
+    steps?: { action: string; selector?: string; value?: string; key?: string;
+              width?: number; height?: number; ms?: number }[];
+    timeoutMs?: number;
+  },
   signal?: AbortSignal,
 ): Promise<{
-  passed: boolean;
-  errors: string[];
+  passed: boolean;        // nothing in `errors`
+  pagePassed: boolean;    // the page alone: no page error, no missing selector
+  pageErrors: string[];   // console errors, failed and blocked loads, a failed
+                          // step, a timeout
+  errors: string[];       // every reason `passed` is false
   selectors: { selector: string; found: boolean; error?: string }[];
+  assertions: { assertion: object; passed: boolean; matched: number;
+                detail: string; elements: object[]; heldBeforeSteps?: true }[];
   blockedRequests: number;
   externalRequests: string[];
+  completedSteps: number;
+  cancelled?: true;       // with `terminationProof`, see Cancellation
 }>
 ```
 
-It resolves a regular HTML file under a canonical allowed root (maximum 2 MiB),
-creates a fresh sandboxed, hidden BrowserWindow and session, and grants neither
-app authentication nor native/permission/storage access. The request rule lives
-in `electron/browser-policy.js` (`subresourceAllowed`), shared with the agent
+Assertions and steps are data, validated by one module for both sides
+(`electron/browser-acceptance-contract.js`): the contract refuses a check the
+verifier could not run, and the verifier validates its input again. Input
+outside these limits is rejected before a window is created:
+
+| Input | Limit |
+|---|---|
+| `file` | a regular `.html` or `.htm` file inside `root`, at most 2 MiB |
+| `selectors` | at most 32, each 1 to 300 characters |
+| `assertions` | at most `MAX_ASSERTIONS_PER_LOAD` (8), each a name from `BROWSER_ASSERTIONS`; a plain CSS selector of at most 300 characters; `expected` at most 1,000 characters; `minCount` 1 to 32 |
+| `steps` | at most 24, each an action from `BROWSER_STEP_ACTIONS` (`click`, `fill`, `select`, `focus`, `press`, `reload`, `viewport`, `wait`, `wait_for`); `press` takes only the keys in `PRESS_KEYS` (Escape, Enter, Tab, Shift+Tab, Space); a `fill` or `select` value has at most 2,000 characters; a `viewport` is 240 to 2560 by 240 to 1600 pixels; a wait lasts 1 to `MAX_STEP_WAIT_MS` (10,000) ms |
+| `timeoutMs` | clamped to the range from 250 ms to `PAGE_BUDGET_MS` (90,000 ms) |
+
+Without `timeoutMs`, which the app's own callers do not pass, the time for one
+call is `browserCheckTimeoutMs(steps)`: 5 seconds for a page without steps, and
+with steps 15 seconds plus every `wait` and `wait_for`, never more than
+`PAGE_BUDGET_MS`. Steps whose waits add up to more than that budget are
+refused. A check with more than eight assertions on one page is split into
+several loads by the caller (`browserCheckBatches`). The meaning of every
+assertion and step is listed in [HARNESS.md](HARNESS.md), section 4.
+
+**Isolation.** The verifier resolves the file under the canonical root and
+creates, for every call, a new in-memory session and a hidden, sandboxed
+BrowserWindow rendered offscreen. That session is never the app's: it carries
+no app authentication, has no preload, denies every permission check and
+request, and cancels downloads. Its storage exists only for the call; a
+`reload` step keeps it, and teardown clears it. The request rule lives in
+`electron/browser-policy.js` (`subresourceAllowed`), shared with the agent
 browser and unit-tested in `tests/browser-electron-policy.test.mjs`:
 
 - Local assets: files under the same root with a web-asset extension (scripts,
   styles, data, images, fonts, media, WebAssembly, 3D models and textures), at
-  most 8 MiB each. `..`, junction/symlink escapes, UNC and device paths and NTFS
-  alternate streams are refused.
+  most 8 MiB each, and `data:` and `blob:` URLs. `..`, junction/symlink escapes,
+  UNC and device paths and NTFS alternate streams are refused.
 - Public GET subresources are allowed: scripts, module imports, stylesheets,
   fonts, images, media and fetch/XHR to a host that is not loopback or private,
   for example `three` from `cdn.jsdelivr.net` through an import map. Each is
   listed (origin and path, at most 20) in `externalRequests`, and a passing
   `verify_task` detail names their origins.
-- Still blocked: subframes, navigation, redirects, popups, downloads, methods
-  other than GET, WebSockets, plugin objects and pings, loopback and private
-  addresses (127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, IPv6
-  loopback, unique-local and link-local, IPv4 inside IPv6) and the app origin.
+- Blocked: subframes, navigation away from the file, redirects, popups,
+  downloads, methods other than GET, WebSockets, plugin objects, pings and CSP
+  reports, URLs with embedded credentials, loopback and private addresses
+  (127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, IPv6 loopback,
+  unique-local and link-local, IPv4 inside IPv6) and the app origin.
 
-Every reason a page fails is a line in `errors`, so the `verify_task` detail is
-never empty: console errors with their source and line, `blocked: <origin+path>
-(<reason>)` (at most 10), `failed to load <origin+path> (net::ERR_… | HTTP 4xx |
-file not found)` (at most 10) and `selector not found: <selector>`. URLs in
-errors and lists never carry a query string. Timeout is bounded to 250–15000 ms,
-default 5000 ms. Cancellation rejects; cleanup destroys the window, closes
-connections and clears storage.
+**What the caller can make the page do.** Nothing in the input is code. The
+verifier never evaluates JavaScript that a model supplied: selectors are plain
+CSS (Playwright and jQuery dialects are refused), and observations are made by
+an application-owned probe (`electron/html-verifier-probe.js`) that is
+installed before the page's scripts and keeps its own references to the native
+DOM accessors. Steps are carried out as input to that one hidden renderer,
+through the DevTools protocol: a `click` is a mouse press and release at the
+element's centre, `fill` inserts text into a focused text field, `press` sends
+one of the five keys, `select` chooses an option of a native `<select>`,
+`reload` loads the same file again, `viewport` sets the viewport size. The
+operating system's pointer and keyboard are never used, and no step can
+navigate elsewhere, run a script or reach the desktop. A step whose element is
+missing, ambiguous, hidden, disabled or covered fails the check; it is not
+forced.
 
-Changed property (2026-09-30): the verifier used to block every HTTP(S) request,
-so a page that loads a library from a CDN always failed, with an empty reason,
-and pushed the model toward outside browsers. Such a page now passes, which makes
-the check depend on the network: offline, the CDN load fails with a named
-`net::ERR_…` reason. The CDN sees an ordinary GET without the user's identity:
-`electron/main.js` gives no page the app loads a TLS client certificate or
-integrated Windows sign-in (see [BROWSER.md](BROWSER.md)). The address rule
-looks at the host in the URL, so a public name that resolves to a loopback
-address (DNS rebinding) is not caught by it.
+**Errors.** Every reason a call fails is a line in `errors`, so the
+`verify_task` detail is never empty: console errors with their source and line
+(at most 20), `blocked: <origin+path> (<reason>)` (at most 10),
+`failed to load <origin+path> (net::ERR_… | HTTP 4xx | file not found)` (at
+most 10), `selector not found: <selector>`, a step that could not be carried
+out with its number and action, a failed assertion with its detail, and
+`HTML verification timed out (<phase>)`. `completedSteps` says how far the
+steps got. URLs in errors and lists never carry a query string.
 
-This checks browser execution and selector presence. It does not prove an
-animation works, controls behave as specified or the entire task is correct.
-Functional checks must be separate. File containment is not an immutable file
-snapshot or an OS sandbox for unrelated shell tools; the orchestrator supplies
-the intended snapshot/workspace and still owns artifact evidence.
+**Cancellation.** A signal that is already aborted rejects the call. One that
+aborts during the call destroys the window, closes the session's connections
+and clears its storage, and the call then resolves with `passed: false`,
+`cancelled: true` and a `terminationProof` that names those three facts. If
+the teardown cannot be confirmed, the call rejects instead.
+
+**The network.** Because public GET subresources load, a page that takes a
+library from a CDN can pass, and the check then depends on the network:
+offline, the load fails with a named `net::ERR_…` reason. The CDN sees an
+ordinary GET without the user's identity: `electron/main.js` gives no page the
+app loads a TLS client certificate or integrated Windows sign-in (see
+[BROWSER.md](BROWSER.md)). The address rule looks at the host in the URL, so a
+public name that resolves to a loopback address (DNS rebinding) is not caught
+by it.
+
+**What a result proves.** A call without assertions proves that the page
+loaded in Chromium without a console error, a failed load or a blocked
+request, and that every listed selector matched. A call with steps and
+assertions proves more: that on a fresh page in a fresh session, after exactly
+those steps, each asserted observation held within the time allowed. So a
+browser check can prove that a control does what the check states, for example
+that after a click on one element another shows a given text.
+
+When the steps use the page's controls, the verifier also observes the fresh
+page before them (`comparableBeforeSteps`). An assertion that passes, and was
+already true then, is returned with `heldBeforeSteps: true`, and `verify_task`
+adds to its detail that a page whose controls do nothing would pass too
+(`HELD_BEFORE_STEPS` in `lib/review/browserAcceptance.ts`). It stays a pass;
+whether the check is strong enough is the task owner's decision.
+
+A result does not prove what the steps and the assertion do not state: other
+inputs and other paths through the page, behavior in another browser or at
+another viewport size, or the look of the page. `animated` shows only that a
+WebGL canvas drew different pixels at two observations, not that the animation
+is the right one. It does not prove that the check expresses the user's
+requirement, or that the task as a whole is correct. File containment is not
+an immutable file snapshot or an OS sandbox for unrelated shell tools; the
+orchestrator supplies the intended snapshot/workspace and still owns artifact
+evidence.
 
 `scripts/ui-http-perimeter.mjs` launches actual Electron/main/Next with a separate
 profile and workspace, no provider configuration and no mocked API responses. It
@@ -196,6 +279,9 @@ Chromium's `--host-resolver-rules` maps the fixture CDN names
 a closed loopback port, so the CDN page passes with `externalRequests`, and the
 404 and unreachable variants fail with the URL in `errors`.
 Proof and app-only screenshot stay under ignored `tests/.tmp/native-http-perimeter-*`.
+Steps and assertions are exercised by `tests/browser-acceptance.test.mjs` and,
+in a real Chromium, by `scripts/native-browser-scenarios.mjs` and
+`scripts/check-browser-acceptance.mjs`.
 
 ## fetch_page
 

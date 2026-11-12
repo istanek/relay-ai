@@ -1,270 +1,237 @@
 # Chrome browser pairing and tab control
 
-Extension 0.3.8 ships with Relay AI 2.3.0. After updating
-the files, choose **Reload** in `chrome://extensions` — an extension that was not reloaded keeps
-running the old version (see *Changes in 0.3.5* and *Changes in 0.3.6* below).
-Pair the browser once. There is no per-page Share or Connect button.
+Relay AI can read, and with separate permission control, the active tab of the user's own Chrome: the page as the
+user sees it, with its sign-in. This goes through a small Chrome extension, Relay Tab, that is paired with the app
+once. There is no per-page Share or Connect button: after pairing, a request about a page connects the active tab by
+itself.
 
-## Česky
+This is not the built-in browser ([BROWSER.md](BROWSER.md)), which is a private Chromium of the agent's own, without
+accounts. While a user turn works on a Chrome tab, the built-in browser is withheld.
 
-1. V Relay otevři **Chrome > Pair Chrome browser**, stáhni rozšíření
-   a rozbal ho do stálé složky. V `chrome://extensions` zapni režim pro vývojáře
-   a načti tuto složku přes **Load unpacked**.
-2. V rozšíření vlož jednorázový kód z Relay a klikni **Pair browser**.
-   Párování funguje i na `chrome://extensions`; nečte žádnou stránku.
-3. Zavři rozšíření. Otevři web a napiš zadání do Relay. Aktivní karta se
-   připojí automaticky. Pro každou další stránku ani kartu už nic v rozšíření nemačkej.
-   Použij model, který přijímá obrázky.
+This document covers installing and pairing the extension, what happens on a page request, viewing, control, what
+ends sharing, updating and forgetting, and where the parts are in the code. The user's view of the same feature is in
+[FEATURES.md](FEATURES.md). The history of the extension's versions is in
+[reports/CHROME-EXTENSION-CHANGES-2026-10-21.md](reports/CHROME-EXTENSION-CHANGES-2026-10-21.md).
 
-Tlačítko **Chrome** otevře jen připojení prohlížeče; nenačítá seznam oken ani
-nesnímá plochu. Samotné párování nevyžaduje zvolený model. Pro jiné aplikace a
-plochu slouží ikona **Share screen** vedle tlačítek **Chrome** a **Screenshot**. Jednorázový **Screenshot** je
-samostatná příloha. Stávající párování a rozšíření 0.3.7 fungují dál.
+## The parts
 
-Je-li Chrome už vybraným zdrojem chatu, nové zadání ověří aktivní kartu bez
-požadavku na konkrétní slovní obrat. Stejná karta zachová existující povolení
-ovládání; jiná karta začne pouze prohlížením. Během probíhajícího úkolu zůstává
-cíl pevný, aby rozpracované kliknutí nebo psaní nepřešlo do jiné karty.
-Nativně sdílené okno ani zdroj jiného bota či chatu se nenahrazuje.
+| Part | Where | What it does |
+|---|---|---|
+| The extension | `extensions/relay-tab/` | Manifest V3, Chrome 120 or newer. `popup.html` and `popup.js` are the pairing popup; `background.js` is the service worker; `watcher.js` waits for a page request; `client.js` pairs, attaches Chrome's debugger to the tab, captures frames and sends input. Its version is in `manifest.json` |
+| The download | `electron/chrome-extension-package.js`, `app/api/chrome-extension/route.ts` | Builds `Relay-Chrome-Tab.zip` from a fixed list of the extension's files |
+| The bridge | `electron/chrome-tab-bridge.js` | A loopback HTTP server in the app's main process that the extension talks to |
+| Remembered browsers | `electron/chrome-tab-trust.js` | The file `chrome-tab-trust.json` in the app's profile folder: the bridge's port and, for each paired browser, the extension's origin and a hash |
+| Page requests | `lib/integrations/chromeAuto.ts`, `lib/integrations/chromeTab.ts`, `lib/integrations/chromeReadEnd.ts` | The `read_chrome_tab` tool, pairing state, and the wording of every way a read can end |
+| Frames, control and approvals | `lib/integrations/sharedScreen.ts`, `lib/integrations/screenRoute.ts` | Shared with native window sharing: the tools `view_shared_screen` and `control_shared_window` |
+| The pin | `lib/integrations/browserTarget.ts` | Keeps other browsers out of a turn that works on the user's tab |
+| The controls | `app/ScreenShare.tsx` | The **Chrome** button, the pairing dialog, and the sharing and control buttons |
 
-**Allow tab control** povolí posouvání. **Allow clicks, typing and keys without
-asking** dovolí další vstupy do vybrané karty bez jednotlivých schválení.
-**Stop sharing** ukončí přístup, ale zachová párování. Restart nezachovává
-sdílení ani oprávnění k ovládání; další požadavek může znovu připojit aktivní kartu.
+## Install and pair
 
-Při aktualizaci přepiš soubory ve stejné složce rozšíření a klikni **Reload**
-v `chrome://extensions`. Neodinstalovávej rozšíření a nemaž párování.
-Starší párování zůstávají platná. Pokud jsi dříve vypnul automatické čtení,
-jednou ho v rozšíření zapni. **Forget pairing** slouží k úmyslnému odebrání přístupu.
-Jiný profil Chromu nebo aplikace se páruje samostatně.
+Chrome 120 or newer, and the desktop app. Pairing needs no model. Asking about a page needs a model that takes
+images.
 
-## English
+1. In the app choose **Chrome**. It sits beside **Screenshot** and the **Share screen** icon. **Chrome** only opens
+   the browser connection: it lists no windows and captures nothing. Other applications and the desktop are shared
+   through the **Share screen** icon, and a single **Screenshot** is an attachment of its own.
+2. In the dialog choose **Pair Chrome browser**. It shows a pairing code with a copy button, and the time the code
+   expires. A code is valid once, for two minutes.
+3. In the same dialog choose **Download extension** and unzip `Relay-Chrome-Tab.zip` into a folder that will stay
+   where it is. Chrome loads an unpacked extension from its folder every time.
+4. In Chrome open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and select the unzipped
+   folder. The extension asks for the permissions `debugger`, `activeTab`, `storage`, `tabs` and `alarms`, and for
+   the host `http://127.0.0.1/*`.
+5. Open the extension's popup (**Chrome for Relay**), paste the code into **Pairing code from Relay** and choose
+   **Pair browser**. Any tab will do, `chrome://extensions` included: pairing reads no page. Leave **Connect the
+   active tab when I ask Relay to read a page** ticked, as it is by default. Without it the browser is paired, but no
+   page request connects a tab.
+6. The app's dialog closes and the app says "Chrome paired. Ask about your current page in chat." The popup now
+   offers **Forget pairing** instead of the code field. Close it. No later page request needs the extension to be
+   opened.
 
-In Relay choose **Chrome > Pair Chrome browser**, copy its one-use code
-and choose **Pair browser** in the extension popup. This works even on an internal
-Chrome page: pairing only stores the browser credential and automatic-reading
-preference, without tab lookup, debugger attachment, images or input.
-Relay confirms pairing only after the extension has stored and acknowledged it.
-Close the popup; later page requests require no extension interaction.
+A browser that is already paired does not pair again: **Forget pairing** first. In the app, **Pair another browser**
+gives a code for one more browser. Another Chrome profile, and another Relay or Fixer installation, pair
+separately. The app remembers up to eight browsers.
 
-With automatic reading enabled, an interactive request can select the active
-tab in the last-focused Chrome window. The model may choose this tool using the
-meaning of the request; there is no required phrase. In a chat already using
-Chrome, a new user turn checks the active tab once before reading its page.
-An unchanged tab keeps its grant; a different tab starts read-only. The chosen
-tab stays fixed during that task. Native sources and other chats/bots are never
-implicitly replaced. Scheduled runs and delegated workers cannot request this.
+### What pairing exchanges
 
-Pairing survives updates, normal navigation and restarts. Stop sharing does not
-forget it. The popup contains pairing/status, the automatic-reading preference
-and Forget pairing, with no manual Share/Connect tab action. Existing credentials
-remain valid; an explicitly disabled automatic preference stays disabled.
-Startup alone never captures a page. The watcher only checks for authenticated
-short-lived Relay invitations while waiting.
+- **The code** is `<port>.<32 hex digits>`. The extension takes the port from it and talks to
+  `http://127.0.0.1:<port>` from then on (`parsePairCode` in `extensions/relay-tab/client.js`).
+- **The exchange.** The extension posts the code to `/pair-browser` and receives a random credential and a receipt.
+  It stores the credential, then posts the receipt to `/pair-browser-ack`. Only then does the app count the browser
+  as paired. The popup gives the exchange 20 seconds. Twelve wrong codes end the invitation.
+- **What the extension keeps** (`relayPairing` in `chrome.storage.local`): the address, the credential and the
+  automatic-reading preference. It keeps no session token, page address, title, image or cookie.
+- **What the app keeps** (`chrome-tab-trust.json`): its port and, for each browser, the extension's origin with a
+  hash of the credential. The file stays out of exports.
+- **Later connections** prove the pairing in both directions without sending the credential again: an HMAC over the
+  extension's origin, the port, the purpose (`connect`, `automatic_connect` or `forget`) and two one-use random
+  values (`/proof`, then `/reconnect` or `/forget`).
 
-Viewing and control remain separate. New connections start read-only. Normal
-public navigation, including another origin, retains viewing, but old document
-coordinates cannot authorize input in a new document. Internal/protected pages,
-local files and loopback addresses cannot be read or controlled. No native input
-or private browser is substituted after a Chrome failure.
+### The port and the bridge
 
-Temporary image failures preserve the connection. A prolonged frame gap removes
-stale images and input permission and waits up to five minutes for a fresh frame.
-Recovery never repeats uncertain input or restores a revoked grant.
+The bridge listens on `127.0.0.1` only, and only while a pairing dialog is open, a page request waits or a tab is
+shared. The first time it takes a free port from the operating system and remembers it; afterwards it binds the
+remembered port, so the address the extension saved stays valid across restarts. If another program holds that port,
+the bridge takes a new one. The extension still knows the old address, so the next page request fails as
+`not_paired` and the browser has to be paired again with a new code. The bridge never scans ports.
 
-## Connected form workflow (0.3.2)
+A request is answered only when it comes from `127.0.0.1`, names `127.0.0.1:<port>` as its host, carries a
+`chrome-extension://` origin and is a JSON `POST` to one of the bridge's fixed paths. Once a tab is connected, only
+the origin that connected is served, and its requests for commands and their results (`/poll`, `/result`,
+`/authorize`, `/disconnect`) must carry that session's token.
 
-Update both Relay and the extension, then reload the existing extension at
-`chrome://extensions`. Pairing remains saved; fresh Fixer exports include the
-updated runtime. A selected Chrome tab remains the target for the current user
-turn, including after a disconnect. The agent cannot silently substitute the
-private browser; Stop sharing followed by a new request releases that choice.
+## A page request
 
-For a visible text/number input or textarea, including accessible child frames,
-`fill` clicks the field
-and replaces its entire value with trusted Chrome input. It uses the same exact
-approval or explicit session input grant as typing. `type` still inserts into the
-focused field. Fill rejects overlays, password/readonly/disabled fields and
-inaccessible or transformed frames and shadow targets before input.
-The captured document binding includes child-frame navigation; iframe owners,
-positions and focus are checked before every input event. It never edits page values
-through JavaScript. Tab/blur and form submission remain separate actions; inspect
-a fresh frame after recalculation before claiming the result.
+Who can ask: the bot of an interactive chat, with a model that takes images. Scheduled runs, delegated workers and
+coding workers cannot (`canReadChromeTab`).
 
-## Changes in 0.3.8
+1. **What starts it.** At the start of a user turn the app reads the tab itself when the chat already uses a Chrome
+   tab, or when the message refers to the current page (`shouldSelectCurrentChromeTab`). Otherwise the model may call
+   `read_chrome_tab`; it chooses the tool from the meaning of the request, and no particular phrase is required.
+   The active tab is selected once for each user message.
+2. **The invitation.** The app opens the bridge for this one request. The request waits 40 seconds.
+3. **The extension answers.** While it is paired and automatic reading is on, the watcher asks the saved address
+   for an invitation every 2 seconds. After a refused connection it waits 4 and then 8 seconds, and any answer brings
+   it back to 2. Until both sides have proved the pairing, the extension looks at no tab and attaches no debugger.
+   Starting Chrome alone never captures a page.
+4. **The tab** is the active tab of the Chrome window that had the focus last. It must be an ordinary web page
+   (`allowedPage`): http or https, without a user name or password in its address, and not `localhost`, a
+   `.localhost` name or a loopback address. Chrome's own pages, the extensions page, new tabs and local files cannot
+   be read. A page on a private LAN address is an ordinary page to this rule.
+5. **The first frame** arrives and the tab becomes the chat's shared source, read-only.
 
-Forgetting a paired browser can overlap creation of a new pairing invitation.
-If that restart closes the proof request's connection, the extension retries
-the proof fetch once within the original two-second deadline. The server must
-still authenticate its response before the extension sends a forgetting proof.
-HTTP refusals and invalid proofs are not retried; the one-use forgetting request
-is never replayed. Local pairing is removed even when Relay cannot confirm it,
-and the existing unconfirmed-forgetting message remains available.
+Within a chat that already uses Chrome, a new user turn checks the active tab once before it reads the page. The
+same tab keeps its share and its control grant. A different tab replaces it and starts read-only. During a turn the
+target stays fixed, also when the user switches tabs, so that a click or typing under way never lands in another
+tab. A natively shared window or screen, and the source of another chat or bot, are never replaced.
 
-## Changes in 0.3.7 (2026-10-21 audit)
+**When the read fails,** the model is told the real cause from a fixed table (`chromeReadFailure` in
+`lib/integrations/chromeReadEnd.ts`) and that nothing replaces the page. A read that no tab answered says whether
+the extension never contacted the app (`no_contact`) or answered with a pairing the app does not know
+(`pairing_unknown`: it was removed, or that Chrome is paired with another Relay or Fixer).
 
-**Česky.** Rozšíření zmenší snímek stránky tak, aby delší strana měla nejvýš 1600 px (celý obraz,
-nic se neořízne, souřadnice 0..1000 platí dál). Na displeji s vysokým DPI byl snímek přes 2 MB,
-Relay ho odmítl jako nečitelný a sdílení pozastavil. Snímek, který je příliš velký i po zmenšení,
-se hlásí jako `image_too_large`: sdílení se pozastaví, tab zůstane připojený. Když Relay neběží nebo
-nečeká na čtení stránky, rozšíření se ptá po 4 a pak po 8 s místo stále po 2 s.
+**No substitute browser.** A turn that called `read_chrome_tab`, even without success, or that has a Chrome tab as
+its source, is pinned to it until the next user message (`lib/integrations/browserTarget.ts`). For that turn the
+built-in browser and `handoff_to_bot` are left out of the tool catalog and refused when called, and so are a
+`run_command`, a command check and an MCP server that would open another browser, a web address or an HTML file. A
+worker inherits the pin of its parent's turn. **Continue task** continues the turn and does not release the pin.
+While `read_chrome_tab` can still start (its earlier call never reached Chrome, or the user pressed Continue) the
+model may try it once more; after a real attempt it may not. No native input is substituted either.
 
-Relay teď pozná staré rozšíření. Porovná verzi, kterou hlásí každé nové připojení, s verzí v
-`manifest.json`, kterou sám přibaluje. Když běží starší (nebo žádnou nehlásí, 0.3.0-0.3.4), zapíše
-`chrome.extension.outdated` a u ovládání Chrome ukáže „Reload Relay Tab in chrome://extensions
-(expected X, running Y)". Samotné přepsání souborů nestačí: Chrome běží se starým kódem, dokud
-nedáš **Reload**.
+## Viewing
 
-Krátký výpadek snímku z Chromu už nebere povolení ovládat tab (20. 10. se sdílení za 50 s
-sedmkrát pozastavilo a uživatel musel ovládání sedmkrát znovu zapnout). Pauza dál zahodí starý
-obrázek, takže nic se nepošle, dokud Relay stránku znovu nepřečte. Povolení skončí, když pauza
-trvá déle než 30 s, když se zrovna odesílal vstup, nebo při čtvrté takové pauze za sebou bez úspěšné
-akce mezi nimi. Pauza během čekání na schválení nebo při čtení snímku po akci povolení nebere;
-schválenou akci ale zruší (nepočítá se jako zastaralý pokus) a agent musí stránku přečíst znovu.
-**Stop control** jde během pauzy použít.
+- **Frames.** A frame is a JPEG of the page's viewport, scaled whole so that its longer side is at most 1,600
+  pixels; nothing is clipped, so the coordinates 0 to 1000 keep their meaning. A frame that is still over 2 MB
+  after scaling is not sent: viewing pauses (`image_too_large`) and the tab stays connected. The app asks for a
+  frame about every 3 seconds. `view_shared_screen` gives the model the latest one.
+- **Chrome may be covered or minimized.** While the shared tab is the active tab of its window, the extension asks
+  Chrome to keep rendering it (`Emulation.setFocusEmulationEnabled`), so the app can stay in front. A side effect:
+  for as long as it is shared, the page sees itself as visible and focused, and its videos and animations keep
+  running. When the user switches to another tab in that window, rendering is released; a scroll then moves the
+  content from an isolated world instead of sending a wheel event. A screenshot that is not back within 700 ms is
+  requested a second time.
+- **Navigation.** Ordinary navigation, to another site too, keeps the tab connected. A frame from before the
+  navigation cannot authorize input in the new document: the page has to be read again first. Navigation to a page
+  that may not be read ends sharing.
+- **Pauses.** A failed or late capture does not disconnect the tab. When no frame has arrived for 15 seconds,
+  viewing pauses: the stale image and the observation are dropped, and the app waits up to five minutes for a
+  fresh frame, after which viewing resumes by itself. After five minutes without one, sharing ends.
+- **After input** the app reads a new frame before it reports a result; it waits up to 8 seconds for one.
 
-Spárování: **Forget pairing** v rozšíření se k Relay dostane jen tehdy, když Relay zrovna čeká na
-čtení stránky; jinak popup napíše, že to Relay nepotvrdil. V Relay je **Chrome > Forget
-paired browsers**, které zapomene všechny spárované prohlížeče na straně Relay. Když na požadavek
-o stránku žádný tab neodpoví, Relay už netvrdí „spárování je uložené": řekne, jestli se rozšíření
-vůbec neozvalo, nebo se ozvalo se spárováním, které Relay nezná (bylo odebráno nebo je Chrome
-spárovaný s jiným Relay či Fixerem), a že je potřeba spárovat znovu.
+## Control
 
-Schvalování jednotlivých akcí už nezruší blikající kurzor ani malý spinner jinde v okně: kliknutí a
-vyplnění pole vyžadují nezměněné okolí bodu, psaní a klávesy v nativním okně téměř celý snímek
-beze změny; v Chromu s rozšířením 0.3.5+ psaní a klávesy hlídá rozšíření (dokument, viewport, posun).
+Viewing and control are separate. A new connection is always read-only.
 
-**English.**
+- **Allow tab control** permits scrolling. Clicks, typing and keys then ask for approval one by one, unless **Allow
+  clicks, typing and keys without asking** is ticked; that covers this tab until control is stopped.
+- **The actions** (`control_shared_window`) are `scroll`, `click`, `fill`, `type` and `key`. Coordinates are 0 to
+  1000 across the frame; a scroll is 1 to 10 steps either way; text is at most 2,000 characters without control
+  characters; the keys are Enter, Tab, Escape, Backspace, Delete, the four arrows, PageUp, PageDown, Home and End.
+  The bridge sends these fixed operations only, never an arbitrary debugger command.
+- **Every action names the frame it was aimed from.** With that frame the extension recorded the page's document,
+  viewport and scroll position, and it checks them again before the first input event of the action. Any difference
+  cancels the action before anything is sent.
+- **How old the frame may be.** For a scroll and for an action that is approved individually, 60 seconds. For input
+  allowed for the session, 15 seconds; or 60 seconds when the frame carries the scroll position, for `type` and
+  `key` always, and for `click` and `fill` only while the newest frame still shows the same pixels around the
+  point. The record of the scroll position covers the page itself, not a panel scrolled inside it, which only the
+  pixels show.
+- **What may change during an approval.** A blinking caret or a spinner elsewhere on the page does not cancel an
+  approved action: a click or a fill needs the area around its point unchanged (at most 2% of its pixels, compared
+  on small colour copies of the frames). Typing and keys in Chrome are not compared by pixels: the extension's
+  check of document, viewport and scroll guards them.
+- **`fill`** is for a visible text field: an input of type text, number, tel, email, search or url, or a textarea,
+  also inside a child frame the extension can reach. It clicks the field, selects its whole value and replaces it
+  with trusted Chrome input, under the same approval as typing. It never sets a value through JavaScript. It
+  refuses, before any input, a field under an overlay, a password, read-only or disabled field, a field in a shadow
+  root, and a frame that is transformed or cannot be reached. `type` inserts into the focused field instead. Leaving
+  the field and submitting the form are separate actions.
+- **A read pause keeps the grant.** While viewing is paused nothing is sent, and the grant stays for up to 30
+  seconds. It ends when the pause lasts longer, when input was on its way as the pause began, and at the fourth
+  such pause in a row, each within two minutes of the last, without a successful action between them. A pause
+  during an approval cancels the approved action and keeps the grant: the agent reads the page again and asks
+  anew. **Stop control** works during a pause.
+- **Stale actions.** An action whose frame is too old is refused; three such refusals without a successful action
+  between them pause control. Two refusals for any other stale reason (the pixels changed, there is no current
+  frame, the frame named is not the last one read) pause control too. Only the user can allow control again.
+- **Nothing is retried.** An action that fails after input may have begun ends control, and the model is told that
+  some input may have occurred. Stopping cannot undo input that was already delivered.
 
-- Capture: a frame whose longest side exceeds 1600 px is scaled whole (OffscreenCanvas in the
-  worker; never clipped, so normalized coordinates keep their meaning). A frame still over 2 MB is
-  not captured again within the same read; it is posted as `read_unavailable` with detail
-  `capture:image_too_large`, so an older Relay pauses as before and this one logs
-  `screen.sharing.paused` with reason `chrome_image_too_large`.
-- Watcher: a probe that Relay did not answer at all (`tryAutomaticConnect` returns
-  `unreachable: true`) doubles the next wait, 4 s then 8 s at most; any answer, including a
-  refused proof or a live session, restores 2 s. About 10,800 instead of 43,000 refused loopback
-  connections a day; a page request is still picked up within 8 s of its 40 s window.
-- Outdated extension: `electron/main.js` reads the bundled `extensions/relay-tab/manifest.json`
-  version (`bundledExtensionVersion`) and passes it to the bridge. Each new session compares the
-  reported version numerically (no version counts as older). An older one logs
-  `chrome.extension.outdated` `{ expected, running }`, and the page shows the Reload banner from
-  the `relay-chrome-extension` event and from `/api/screen` capabilities (`chromeExtension`), so
-  it stays visible after that tab disconnects. Reading and input are not refused; the banner only
-  names the cause before old extension code can look like a new Relay bug.
-- Read pauses keep the control grant (`lib/integrations/sharedScreen.ts`): `chrome_read_unavailable`,
-  `chrome_capture_gap` and `chrome_image_too_large` drop the image, the observation and any
-  post-input barrier, but not `share.control`. While paused, `control_shared_window` answers with
-  the paused message without counting a stale attempt. The grant still ends with input in flight
-  (`inputInFlight`, only around the bridge's `execute`; `busy` also spans the approval wait and the
-  result frame read, and a pause there keeps the grant - the approved action is canceled by the
-  `frameGeneration` check, not counted as `read_replaced`), a pause over 30 s (`screen.control.revoked` `pause_too_long`, checked on the next
-  access), the fourth read pause each within two minutes of the last without a successful action,
-  or any other pause reason. Native windows always lose control on a pause.
-- Pairing truth: the bridge records, per automatic invitation, whether the extension asked for a
-  proof (`invitation()`: `none`, `rejected` for a credential this Relay does not know, `accepted`),
-  kept after the invitation ends. `lib/integrations/chromeAuto.ts` words a read that no tab answered from it
-  (`no_contact`, `pairing_unknown` in `lib/integrations/chromeReadEnd.ts`), only for the invitation that request
-  began (`chromeInvitationProof`). `/api/screen` `chromeForget` stops a Chrome share and calls
-  `forgetBrowsers()` (trust store `forgetAll`, port kept). The extension's `forget()` reports
-  `forget_unconfirmed` when `/forget` did not answer OK.
-- Approval tolerance (`lib/integrations/sharedScreen.ts`): each frame gets a 400 x 400 RGB copy when it
-  arrives (sharp, about 10-20 ms). Where an approved action used to need a byte-identical JPEG, a
-  click or fill now needs at most 2% of the pixels changed (by more than 24 levels in any colour
-  channel; greyscale let a same-brightness red button replace a green one) within 5%
-  of the frame around its point, and a native type or key at most 0.1% across the frame. A copy
-  that is not ready or a frame that cannot be decoded counts as changed; after approval the copies
-  are awaited first. A Chrome type or key with a scroll-bound binding is not compared at all: the
-  extension re-checks document, viewport and scroll before input, as in session mode.
+**Stop control** ends input. **Stop sharing** ends access to the tab. Neither forgets the pairing. Restarting Chrome
+or the app restores neither a shared tab nor a control grant; the next page request connects the active tab again,
+read-only.
 
-## Changes in 0.3.6 (Relay in front of Chrome)
+## What ends sharing
 
-**Česky.** Relay může zůstat v popředí a Chrome může být zakrytý nebo minimalizovaný. Windows
-dřív hlásil zakryté okno Chrome jako skryté, Chrome přestal stránku vykreslovat, scroll čekal na
-vykreslení, které nepřišlo (`execute:operation_timeout`), a snímky se zasekávaly. Rozšíření teď
-po dobu sdílení drží sdílený tab „viditelný" (emulace fokusu přes debugger, stejně jako to dělá
-Playwright). Stránka si proto po dobu sdílení myslí, že je vidět a má fokus: videa a animace na ní
-běží dál. Platí jen pro sdílený tab, jen dokud je v Chrome aktivní, a končí s koncem sdílení.
-Když uživatel v Chrome přepne na jiný tab, scroll se provede bez vykreslování (posune to, co by
-posunulo kolečko), a snímek, který se zasekne, se po 0,7 s vyžádá znovu.
+The bridge ends a session with one of these fixed codes (`CHROME_END_CAUSES` in `lib/integrations/chromeReadEnd.ts`).
+The app's banner and the model's sentence are worded from the same table. After every one of them except the last,
+the pairing is still saved and a new request connects the active tab again.
 
-**English.**
-- On attach, and again after each top-level navigation, the extension sends
-  `Emulation.setFocusEmulationEnabled {enabled:true}` to the shared tab. Chromium then holds a
-  visible capturer on the tab (`content/browser/devtools/protocol/emulation_handler.cc`), so the
-  page stays visible and rendering while its window is covered or minimized. Detaching releases it.
-- Only while the shared tab is the active tab of its window: Chrome can hang a screenshot of a
-  focus-emulated background tab (crbug.com/377715191). On any tab switch (`tabs.onActivated`), a
-  tab moved between windows (`tabs.onAttached`) and when connecting, the extension asks Chrome
-  whether the shared tab is active now. Calls are serialized and only the latest wish is sent; a
-  navigation re-assert never overrides a newer "off"; after a failed call Chrome's state counts as
-  unknown and the next wish is always sent.
-- Whether a scroll is a wheel or an isolated-world scroll is decided only after authorization and
-  the binding check, immediately before the input: a wheel is sent only while rendering is both
-  wanted and confirmed.
-- Without rendering (background tab, or focus emulation refused) a `scroll` is performed from an
-  isolated world: the innermost element under the point that can move that way, else the page,
-  `scrollBy({behavior:'instant'})`. It goes through the same authorization and binding checks as
-  any input; no wheel is sent, because Chrome would wait for a frame before sending it.
-- A screenshot not back within 700 ms is requested a second time; the first image to arrive is
-  used (a minimized window can hold a screenshot until the next request).
-- Measured on Chrome 155 (ARM64) with a hidden window: without these, wheel never completed and
-  screenshots alternated between timeouts; with them, wheel 15-45 ms and screenshots 60-90 ms.
-- Side effect: while shared, the page sees itself as visible and focused, so its videos and
-  animations keep running even when Chrome is covered.
+| Code | What happened |
+|---|---|
+| `extension_disconnected`, `client_stopped` | The extension closed its connection, for example because it was reloaded or automatic reading was turned off |
+| `legacy_extension_disconnected` | An older extension disconnected; it has to be reloaded in `chrome://extensions` |
+| `debugger_detached` | Chrome detached the extension from the tab, for example because its debugging notice was dismissed |
+| `tab_closed` | The shared tab was closed |
+| `protected_target` | The tab moved to an internal, local-file or localhost page |
+| `browser_dialog` | The page opened a browser dialog or a file chooser |
+| `target_changed`, `operation_failed`, `transport_error` | A browser operation failed, or the local connection did |
+| `session_expired` | Chrome did not answer the app for 45 seconds |
+| `action_timeout` | A click, typing or key action did not finish within 10 seconds, so its effect is uncertain |
+| `invalid_capture`, `invalid_inspection`, `invalid_execution` | The extension returned something the app does not accept; update the extension |
+| `credential_forgotten` | The pairing was removed in the extension; pair again |
 
-## Changes in 0.3.5 (2026-10-20 incident)
+The log lines `chrome.sharing.started` and `chrome.sharing.ended` carry these codes, the extension's version and
+fixed step names, never a URL, a title or pixels.
 
-**Česky.** Po aktualizaci souborů rozšíření klikni v `chrome://extensions` na **Reload**.
-Starší rozšíření, které zůstane zapnuté, se teď v logu ukáže jako `legacy_extension_disconnected`
-místo obecného odpojení, a Relay vypíše, že je potřeba ho znovu načíst.
+## Updating the extension
 
-- **Žádný náhradní prohlížeč, ani když čtení selže.** Když tah sáhl na Chrome (`read_chrome_tab`,
-  i neúspěšně), soukromý prohlížeč a předání jinému botovi jsou až do další zprávy uživatele
-  nedostupné — v nabídce nástrojů i při volání. Dřív to platilo jen jako věta v promptu.
-  **Continue task** tah nepřeruší (je to pokračování, ne nová zpráva). Pokud čtení v tahu ještě
-  doopravdy neproběhlo (např. model poslal špatné argumenty) nebo uživatel dal Continue, model smí
-  `read_chrome_tab` zkusit jednou znovu; po skutečném neúspěšném čtení ne.
-- **Pravdivý důvod.** Model i banner dostanou skutečnou příčinu konce sdílení (např. „rozšíření
-  se odpojilo", „tab byl zavřen", „uložené spárování nejde použít") místo jedné věty „změnil se
-  chat, bot nebo model". Banner se ukáže i tehdy, když na čtení zrovna čekal model.
-- **Pomalý model a kliknutí.** Rozšíření teď před prvním vstupem ověřuje i pozici posunu stránky.
-  Psaní a klávesy proto smí v Chromu vycházet z obrázku starého až 60 s; kliknutí a vyplnění pole
-  také, ale jen dokud nejnovější snímek vypadá úplně stejně (rozšíření nevidí posun uvnitř panelů,
-  např. ve webmailu, obrázek ano). Jinak platí 15 s. Prošlý obrázek se odmítne a nepočítá do dvou
-  pokusů pro „měnící se okno"; po třech prošlých pokusech bez úspěšné akce mezi nimi se ovládání
-  pozastaví s pravdivým vysvětlením. Akce, která stránku posune sama (PageDown, Tab na pole níž),
-  se dokončí — posun se hlídá jen před prvním vstupem. Snímek pořízený během scrollování se zopakuje
-  a sdílení ani ovládání nepozastaví (stránka, která se posouvá bez přestávky déle než 15 s, se
-  pozastaví jako při každém výpadku snímků). Neúspěšné vyplnění pole (nic nebylo odesláno) obrázek
-  nespotřebuje.
+Download the extension again, replace the files in the same folder and choose **Reload** for it in
+`chrome://extensions`. Do not remove the extension or its pairing: existing pairings stay valid. If automatic
+reading was turned off before, it stays off until it is turned on again in the popup.
 
-**English.** Reload the extension in `chrome://extensions` after replacing its files.
+Replacing the files is not enough. Chrome keeps running the old code until **Reload**. The app therefore compares the
+version every new session reports with the version in the `manifest.json` it ships. When the running one is older,
+or reports no version at all, the app logs `chrome.extension.outdated` and shows "Reload Relay Tab in
+chrome://extensions (expected X, running Y)" beside the Chrome controls, with the download link. Reading and input
+are not refused; the notice names the cause before old extension code can be taken for a fault in the app.
 
-- A turn that called `read_chrome_tab`, even unsuccessfully, withholds the private browser and
-  `handoff_to_bot` until the next user message, in the catalog and at execution
-  (`lib/integrations/browserTarget.ts`). It was previously prompt text only. Continue task does not open a new
-  turn: the first user message of a run started with resume is skipped. While `read_chrome_tab` can
-  still start (no read was really attempted, or after Continue) the note allows one plain retry;
-  after a real attempt it says not to retry.
-- A read that does not complete reports its real cause (`lib/integrations/chromeReadEnd.ts`); the bridge
-  settles a pending read with its own end code before the page reports anything. `electron/main.js`
-  queues the page's disconnect event before settling the read, so the cause banner is shown even
-  when a read was pending — also when the tab ended before the page's status poll had seen it
-  connect. An unusable saved pairing is reported as `not_paired`.
-- The extension binds `pageX`/`pageY` into the snapshot, up to the first input event of an action
-  only (its own keyDown or focus may scroll the page). The bridge marks such bindings
-  `scrollBound: true` — a fixed flag, the snapshot stays private. In session mode a scroll-bound
-  observation may be up to 60 s old for `type` and `key`, and for `click` and `fill` only while the
-  newest frame has exactly the observed pixels: the binding covers the root scroll position, not a
-  panel scrolled inside the page. Otherwise, and for native windows and 0.3.4, 15 s. `expired` no
-  longer counts toward the two-strike pause for a changing window; three `expired` refusals without
-  a successful action between them pause control with their own message. A capture that sees only
-  a scroll between its before and after snapshots is reported as `frame_changed`, which Relay
-  retries without pausing the share (a page that never stops scrolling for 15 s still pauses as any
-  capture gap does). A fill refused before input (`field_not_editable`) keeps its
-  observation.
-- The extension reports its version on `/pair` and `/reconnect`, posts `protected_target` and
-  `transport_error` instead of collapsing them into `operation_failed`, and adds a fixed `op:step`
-  detail. `chrome.sharing.started` and `chrome.sharing.ended` log `extensionVersion`, `ageMs`, `op`
-  and `detail` — fixed codes only, never a URL, title or pixels.
+## Forgetting a pairing
+
+- **Forget pairing** in the extension's popup removes the pairing from that browser at once. The app hears of it
+  only while its bridge is listening, that is, while it waits for a page request or a tab is shared. Otherwise the
+  popup says that Relay did not confirm it. Its message points to "Share screen > Forget paired browsers"; in the
+  app the button is in the **Chrome** dialog.
+- **Chrome > Forget paired browsers** in the app asks for confirmation, ends a Chrome share if there is one, and
+  forgets every paired browser on the app's side. The port stays.
+
+After either, pair again with a new code.
+
+## Tests and checks
+
+Unit tests: the `tests/chrome-*.test.mjs` files (the bridge, the trust file, the extension's client, popup and
+watcher, pairing, `fill`, the lifecycle, page requests and their routing) and `tests/screen-sharing.test.mjs` for the
+control rules. Against a real Chrome: `scripts/check-chrome-lifecycle.mjs`, `scripts/check-chrome-watcher.mjs` and
+`scripts/check-chrome-extension-origin.mjs`. Through the app's UI: `scripts/ui-chrome-browser-pairing.mjs`,
+`scripts/ui-chrome-primary.mjs` and `scripts/ui-chrome-tab.mjs`.

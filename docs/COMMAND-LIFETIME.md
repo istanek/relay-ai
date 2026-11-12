@@ -5,9 +5,11 @@
 terminated when the primary shell finishes, is cancelled, or reaches its timeout.
 Starting a background server from a command does not keep that server alive after
 the command returns; only `run_command` with `background` does, until its run
-ends (see "Background commands" below). Unix retains its existing process-group
-cancellation path; the Windows evidence below does not establish Unix descendant
-containment.
+ends (see "Background commands" below).
+
+On macOS and Linux the same function starts `/bin/sh -c` in its own process group and kills the group when the
+shell ends, on cancellation and on timeout. A descendant that leaves the group with `setsid` is not contained. The
+rest of this document is about Windows unless it says otherwise.
 
 The Windows launcher creates an unnamed Job Object with
 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. It creates PowerShell suspended, assigns it
@@ -30,8 +32,7 @@ The trusted C# helper is compiled once per Node process with built-in Windows
 PowerShell/.NET, into a fresh private-user temporary directory. Normal process
 exit attempts to remove that directory. Compilation failure is fail-closed: no
 fallback launches an uncontained command. Native layouts use `IntPtr`/`UIntPtr`
-and the assembly has no architecture-specific binary dependency. Windows x64 was
-executed locally; Windows ARM64 compatibility remains unverified on hardware.
+and the assembly has no architecture-specific binary dependency.
 
 This is lifecycle management, **not an OS security sandbox**. Commands retain
 the user's permissions. Work requested through another service/broker (for
@@ -42,7 +43,7 @@ operation must not be reduced to an unchecked "unlock" button.
 
 These semantics follow Microsoft's [Job Objects documentation](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects).
 
-## Executed evidence
+## Tests
 
 `tests/windows-job.test.mjs` starts actual processes through production
 `runWorkspaceCommand`: a Node parent creates a detached Node grandchild with
@@ -50,12 +51,12 @@ ignored stdio. Tests cover normal completion, cancellation, timeout, loss of the
 owning Node process, UTF-8 output and nonzero exit codes. They assert empty-job
 proof where the owner survives, process exit and stopped filesystem heartbeats.
 No LLM, paid provider, installed profile, or user clipboard is involved.
+`tests/posix-termination.test.mjs` covers the process-group path on macOS and Linux: the empty-group proof after a
+natural exit and after cancellation.
 
-Local Windows x64 results: 7/7 job tests, 6/6 existing workspace tests, TypeScript
-check passed. The first compile plus command took about 0.72 seconds; subsequent
-short command launches took about 0.5 seconds. Machine load affects these timings.
-The latest actual result is retained under
-`tests/.tmp/windows-job-proof/proof.json` (ignored test output).
+One of the tests writes its job proof to `tests/.tmp/windows-job-proof/proof.json` (ignored test output). The
+results and launch timings of one local run are in
+[COMMAND-LIFETIME-VALIDATION-2026-09-22.md](reports/COMMAND-LIFETIME-VALIDATION-2026-09-22.md).
 
 ## PowerShell's own error stream
 
@@ -63,8 +64,8 @@ Windows PowerShell started with `-EncodedCommand` (the launcher and every
 command) writes its own streams to a redirected stderr as CLIXML: a
 `#< CLIXML` line at start and, at exit, `<Objs>` records with a progress
 record ("Preparing modules for first use.") on every run and error, warning,
-verbose and debug text with `_x000D__x000A_` for line breaks. That was about
-1.3 KB of every command result, and errors the model had to decode.
+verbose and debug text with `_x000D__x000A_` for line breaks. Unconverted, that
+is about 1.3 KB in every command result, and error text the model would have to decode.
 `plainStderr` in `lib/platform/windowsJob.ts` turns the records into the text a console
 shows (`WARNING: `, `VERBOSE: ` and `DEBUG: ` prefixes; progress and
 information records, which also reach stdout, are left out). Native programs'
@@ -82,8 +83,8 @@ stderr channel right after resuming the process) and its first output: at once
 when the process exits, half a second after a line that looks like readiness
 (`listening`, `ready`, a localhost URL, `port 4321`), two seconds after output
 stops, and after ten seconds at the latest. A blank line starts no timer, and
-neither does PowerShell's CLIXML header any more: it used to, so a server that
-needed more than about two seconds came back with no output. The process then
+neither does PowerShell's CLIXML header; otherwise a server that needs more than
+about two seconds to start would come back with no output. The process then
 belongs to its run: `lib/agent/execution.ts` stops it when the run's loop ends, before
 the receipt is written and the writer is released; the run waits at most 20 s
 for that, and a process whose end is not confirmed by then keeps the workspace
@@ -124,8 +125,8 @@ the job. On Unix a hard-killed app leaves the process group running, as it would
 a foreground command. After a crash, `recoverInterruptedRuns` in `lib/storage/db.ts`
 (at the next start, and every scheduler tick) settles a background operation
 whose app died: on Windows at once, because the job ended the tree with the app;
-on Unix once its process group is gone. Before that, a crash during a dev-server
-run reserved the workspace for every chat with no way to undo it. A foreground
+on Unix once its process group is gone. Without this, a crash during a dev-server
+run would leave the workspace reserved for every chat. A foreground
 command cut off by a crash keeps its unknown outcome.
 `tests/tool-robustness.test.mjs` covers the run end, a hard-killed owner process
 with a database file, approvals, polling, the limit and the rewrite with real

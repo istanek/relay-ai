@@ -1,6 +1,15 @@
 # Checking a model before downloading
 
-## Automatic RTX Spark shortlist
+Before a local model is downloaded, the app checks the computer it runs on and says whether the model is likely to
+fit in memory. This document describes the automatic shortlist, the manual check, image components for GGUF models
+and how the estimates are made. The code is in `lib/models/`: `modelRecommendations.ts` (the shortlist),
+`modelFit.ts` (the assessment), `modelHardware.ts` (the hardware probes) and `modelMemoryMetadata.ts` (the GGUF
+header). Measurements, arithmetic and policy are in code; no model and no additional service is consulted.
+
+The test counts, builds and the one measured model and runtime pairing recorded while this was built are in
+[MODEL-COMPATIBILITY-VALIDATION-2026-09-22.md](reports/MODEL-COMPATIBILITY-VALIDATION-2026-09-22.md).
+
+## Automatic shortlist
 
 **Settings > Local models > Get models** automatically shows this computer's
 hardware and two starting models: **Qwen3.8 27B** and **Qwen3.6 35B-A3B**. The
@@ -14,13 +23,13 @@ not start a transfer, install a runtime, change the active model or change conte
 An installed recommendation shows **Installed**, one being downloaded its progress.
 
 The hardware overview shows RAM, available RAM, GPU identity/VRAM where measured,
-disk space and unified memory. NVIDIA RTX Spark N1X is recognized by its specific
-device name in both NVIDIA and Windows fallback probes; its RAM and GPU memory
-are counted once, as for GB10. On Windows, N1X reports only the GPU's dedicated
-carve-out (16,320 MiB on the 64 GiB machine), memory the operating system does
-not count as RAM; a unified GPU total below half of RAM is taken as such a
-carve-out and added to RAM before the 70% allowance (46.2 + 15.9 GiB gives a
-43.5 GiB budget). A unified GPU that reports about the whole pool is not added
+disk space and unified memory. NVIDIA's N1X is recognized by its full device name
+(`nvidiaUnified` in `lib/models/modelHardware.ts`) in both the NVIDIA and the Windows
+fallback probe; its RAM and GPU memory are counted once, as for GB10. On Windows, N1X
+reports only the GPU's dedicated carve-out (16,320 MiB on the 64 GiB machine), memory
+the operating system does not count as RAM; a unified GPU total below half of RAM is
+taken as such a carve-out and added to RAM before the 70% allowance (46.2 + 15.9 GiB
+gives a 43.5 GiB budget). A unified GPU that reports about the whole pool is not added
 again. This does not measure the CUDA allocation limit.
 
 The two models use hybrid architectures: only every fourth layer keeps a
@@ -60,17 +69,8 @@ reviewed on 2026-09-21. No Hermes implementation code or validation badges were
 copied. The selected repositories were verified directly:
 [Qwen3.8 27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) and
 [Qwen3.6 35B-A3B](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF).
-Their then-current four-bit weight sizes were 16,464,440,224 and 22,663,387,424
-bytes respectively, excluding vision adapters. These are remote file metadata,
-not locally measured inference results. Live sizes are used in the app.
-
-Validation of the shortlist: 220 isolated regressions passed; the 18 fit/catalog
-checks passed again after tightening the host-RAM guard. TypeScript and production
-preview build/bundle passed. The extended `scripts/ui-model-fit.mjs` passed
-automatic two-model display, pinned file preselection, no automatic download,
-small-GPU, partial/offline/retry behavior and the existing download-warning flow.
-App-only light/dark captures were inspected. All hardware/model scenarios used
-fixtures, not downloaded models or measured model performance on RTX Spark.
+The app shows the sizes Hugging Face reports at the time; they are remote file
+metadata, not locally measured inference results.
 
 ## Manual search and download checks
 
@@ -134,23 +134,9 @@ vision merely by downloading a projector. When live model metadata explicitly
 rejects images, image-bearing handoffs stop before changing the active bot, and
 the provider reports an actionable error without replaying the same request.
 
-On 2026-09-22, an isolated Windows x64 test prepared the 927,607,488-byte F16
-projector for `unsloth/Qwen3.8-27B-GGUF`, revision
-`4ca720788d1e01f1bff70c033e0d0028fd02e502`, without downloading the existing
-`Qwen3.8-27B-UD-Q4_K_M` weights again. Repeating preparation transferred zero
-bytes. With llama.cpp `b11065-ce8caa6e6`, the production launcher reported live
-vision support and the production provider correctly identified a synthetic red
-circle and its white digit 7 (97 prompt tokens, 14 completion tokens). The test
-used isolated metadata and stopped its own server afterward. This verifies that
-specific model/runtime pairing, not every GGUF model or every image task.
-
-The combined local candidate also includes the mail/activity fixes from
-`62fa25a`. Its 490 regressions passed; eight image-input/handoff checks passed
-again after refining the settings guidance. Production build and TypeScript
-passed (`os63gD_71X2RziwGrd_WO`), as did the isolated x64 Electron local-model
-UI checks. The existing smoke harness needed the desktop session header required
-by the HTTP perimeter. `Start-Local-Fix.cmd` launches the prepared `.next-mailfix`
-build after closing the installed app. This is a local build, not a new installer.
+Whether a given model and llama.cpp build really accept images is established only
+by running them. One such pairing was measured and is recorded in the validation
+report named at the top.
 
 ## Measurements and estimates
 
@@ -214,11 +200,6 @@ automatically unload another application, reduce the saved context, or retune GP
 offloading. A small GPU may use CPU offload, with additional configuration and
 potentially much slower generation.
 
-Implementation follows the TypeSafe skill's instruction to keep measurements,
-arithmetic and policy in code. No probabilistic judgment or additional model/API
-dependency is used. Live TypeSafe documentation was inaccessible during this
-change; the existing Jev integration remains unchanged.
-
 Sources consulted: [NVIDIA system management interface](https://docs.nvidia.com/deploy/nvidia-smi/index.html)
 documents selective memory queries and unsupported values;
 [NVIDIA DGX Spark specifications](https://www.nvidia.com/en-us/products/workstations/dgx-spark/)
@@ -228,12 +209,10 @@ explain why weight size alone is insufficient. The app's reserve percentages and
 recommendation thresholds are implementation choices, not claims copied from these
 sources or measurements of model speed.
 
-Validation: 213 isolated regressions passed, including 11 new checks for known and
-unknown GPUs, shared memory, busy VRAM, context length, shard accounting, malformed
-headers, disk capacity and the explicit download override. TypeScript and production
-preview build/bundle passed. `scripts/ui-model-fit.mjs` passed with mocked hardware
-and model endpoints, covering smaller-variant selection, stale responses, backend
-rechecks, unknown/error states, disk blocking and override reset. App-only captures
-were inspected in light and dark themes. No real model download, runtime installation
-or inference was used as a test. Mac/GB10 behavior uses fixtures, not measurements
-on those machines; this is not a cross-platform benchmark certification.
+## Tests
+
+`tests/model-fit.test.mjs` and `tests/model-recommendations.test.mjs` cover known and unknown GPUs, shared memory,
+busy VRAM, context length, shard accounting, malformed headers, disk capacity and the explicit download override.
+`scripts/ui-model-fit.mjs` drives the Settings page with mocked hardware and model endpoints. All of them use
+fixtures: no model is downloaded and no inference runs, and the Apple Silicon and GB10 cases are fixtures too, not
+measurements on those machines.

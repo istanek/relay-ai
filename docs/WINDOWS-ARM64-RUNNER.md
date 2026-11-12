@@ -32,7 +32,7 @@ Install these prerequisites for that account:
   [Windows runner installation](https://docs.gitlab.com/runner/install/windows/),
   [versioned downloads](https://docs.gitlab.com/runner/install/bleeding-edge/#download-any-other-tagged-release).
 
-Network access is needed to `gitlab-master.nvidia.com`, the locked npm registry
+Network access is needed to the GitLab server (`<gitlab-host>`), the locked npm registry
 packages and, for packaging, Electron/electron-builder downloads. Configure any
 corporate proxy and CA certificate for this account; do not disable TLS checks.
 Keep adequate free disk space for dependencies, two release staging trees and
@@ -63,7 +63,7 @@ launches the application or reads its saved configuration.
 
 ## Project registration — after choosing the host
 
-In the `istanek/relay-ai` project's **Settings > CI/CD > Runners**, create a project
+In the `<gitlab-user>/relay-ai` project's **Settings > CI/CD > Runners**, create a project
 runner named `spark-windows-arm64`. Set its tag to **`windows-arm64`**, disable
 untagged jobs, and scope it to this project. For branch/MR verification, its
 protected-ref setting must allow the development branches being tested. Restrict
@@ -78,7 +78,7 @@ shell command history or a chat.
 ```powershell
 Set-Location -LiteralPath C:\SparkCI\runner
 .\gitlab-runner.exe --version
-.\gitlab-runner.exe register --url https://gitlab-master.nvidia.com --executor shell --description spark-windows-arm64
+.\gitlab-runner.exe register --url https://<gitlab-host> --executor shell --description spark-windows-arm64
 ```
 
 Leave the generated URL, ID and token fields intact. Edit only these settings in

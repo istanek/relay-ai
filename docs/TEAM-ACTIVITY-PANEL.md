@@ -1,38 +1,76 @@
-# Team activity workspace
+# Team activity panel
 
-Starting a task opens the existing resizable side panel on **Team**. The persistent tabs are **Team**, **Browser**, and **Code & files**. The previous activity strip above the transcript is no longer mounted. The compact cross-chat activity menu and the chat's Stop/approval controls remain available.
+The resizable side panel beside the chat has three tabs: **Team**, **Browser** and **Code & files**
+(`app/TaskPanel.tsx`, state in `lib/client/taskPanelState.ts`). Starting a task opens it on **Team**, which shows who
+is working on the task and how the runs relate. The activity overview in the header, which covers all chats, and the
+chat's own Stop and approval controls are separate from this panel.
 
 ## Interaction
 
-- Starting a new attempt (including Continue) opens Team once. Binding the first server run ID preserves a tab choice or close made during startup.
-- Automatic browser/file previews update independent cached targets without selecting their tabs. Closing the workspace suppresses automatic reopening for that attempt; changed file targets can still be cached.
-- The header's Team button reopens the workspace. Explicit file/browser links select the corresponding tab. Tabs support arrow keys, Home and End; Escape closes the panel and restores the opener or composer.
-- Unsaved file editing blocks changing tabs, closing the workspace or starting another task. A newly observed background run also preserves the open editor. The existing workspace writer checks still control when edits can be saved.
-- Conversation detachment clears the entire panel state. Hidden Team views stop polling. Visible activity refreshes every two seconds while the family is active, aborts requests on leaving, and exposes stale data and Retry after a failed read.
-- Narrow windows use the existing stacked layout. The collaboration map becomes one column when necessary; reduced-motion preferences are respected.
+- Starting a new attempt, Continue included, opens the panel on Team once. When the server's run ID arrives, a tab
+  the user chose or a close made in the meantime is kept (`observeTaskPanel`).
+- While the panel is open, an automatic browser or file preview is stored for its tab without switching to it. After
+  the user closes the panel, previews are still stored but do not reopen it during that attempt.
+- The **Team** button in the header reopens the panel. A file or browser link the user clicks selects the matching
+  tab. The tabs support the arrow keys, Home and End; Escape closes the panel and returns focus to the control that
+  opened it, or to the message box.
+- A file with unsaved edits blocks changing tabs, closing the panel and sending another message until the edit is
+  saved or cancelled. A run that starts in the background keeps the open editor. A save is refused while an agent is
+  working in that folder or when the file changed on disk (`PATCH /api/workspace`).
+- Leaving the conversation clears the panel state.
+- The Team tab asks for fresh data every two seconds while any run of the task is still working. It does not ask
+  while another tab, Settings or Tasks is shown or the window is hidden, and it cancels a pending request when it is
+  left. After a failed read it keeps the last data, says that updates are unavailable and offers **Retry**.
+- In a narrow window the chat and the panel are stacked instead of side by side. The collaboration map becomes one
+  column when the panel is narrow, and reduced-motion preferences are respected.
 
 ## Recorded relationships
 
-`GET /api/runs/:id/activity` is a local authenticated read endpoint. It returns compact identities and activity metadata for the selected attempt and its actual descendants. It does not execute tools or call a model. A single-agent run has one owner card. No hypothetical future workers are created.
+`GET /api/runs/:id/activity` (`teamActivitySnapshot`, `lib/team/teamActivitySnapshot.ts`) is a read-only endpoint
+behind the app's local session. It returns identities and activity metadata for the selected attempt and the runs
+actually started below it. It runs no tool and calls no model. A run without workers has one card, **Task owner**;
+with workers the root card is the **Orchestrator**. No card is created for a worker that might start later.
 
-Solid edges come from actual parent/child run records. Worker status, pending approval and Stop are read from durable state. A completed worker does not complete its parent. Coding workers use the Implementation role; other delegated workers use Consultation. Selecting a card exposes its task, current status and related context sources. Worker/source chat links use the recorded conversation ID.
+**Assignments (solid arrows)** come from the recorded parent and child runs. A worker's status, a pending approval and
+an accepted Stop are read from the database. A completed worker does not complete its parent. A coding worker's card
+has the role **Implementation**; every other delegated run, a specialist included, is labelled **Consultation**.
+Selecting a card shows its task, its current status and the sources of its context, and **Open worker chat** opens
+the worker's recorded conversation.
 
-The displayed map folds sequential limit recovery into the existing agent card when exactly one earlier limited run has the same bot, parent and role and ended before the new run started. The card keeps its selection and shows the latest status and chat link; **Previous attempts** retains links to the earlier chats. Concurrent work, completed work, ambiguous predecessors and context-only source cards stay separate. This is a display grouping, not a restart or a claim that the backend resumed the earlier run. The recorded endpoint and execution history remain unchanged.
+**One card per bot.** The map groups all runs of one bot in the task into a single card
+(`teamActivityPresentation`, `lib/client/teamActivityPresentation.ts`). The card shows the number of assignments and
+how many are active, completed, stopped or need attention; a pending approval or active work decides its status. The
+details list every assignment with its task, status, role, who assigned it, its error if any, its start and end, and
+**Open assignment chat**. The task's own run keeps its root card when the same bot also receives worker assignments.
+Cards of retrieved sources are never merged into a bot's card. The grouping is display only: the endpoint and the
+recorded runs are unchanged, and it does not claim that a later run resumed an earlier one.
 
-Dashed edges are stored in `run_context_events` only after successful tool results are persisted:
+**Context (dashed lines)** is stored in `run_context_events` after a tool result has been saved successfully
+(`recordRunContext`, `lib/agent/runContextEvents.ts`):
 
-- `session_search`: source message IDs from the permission-filtered result, labeled **Context retrieved**. This records retrieval, not a claim that the recipient used the excerpt. A source card does not imply that its agent is running.
-- `delegate_tasks` / `dispatch_coding_worker`: returned run IDs verified against the actual parent relation, labeled **Result delivered**. Child completion alone does not create a delivery edge.
+- `session_search`: the source messages of the permission-filtered result, labelled **Context retrieved**. This
+  records that an excerpt was delivered, not that the recipient used it. A source card does not mean that its agent
+  is running.
+- `delegate_tasks` and `dispatch_coding_worker`: the returned run IDs, checked against the recorded parent relation,
+  labelled **Result delivered**. A child that completed without its result being delivered creates no such line.
 
-The metadata table stores identifiers and timestamps, not copied prompts, answers or source contents. Foreign keys remove provenance with deleted records. Historical runs without these events still show their recorded assignments; they do not gain inferred context links. Context passed indirectly through a parent's prose is not attributed to a specific source. Replay is not implemented.
+The table stores identifiers and timestamps, not prompts, answers or source text, and its foreign keys remove a
+record when the run or message it points to is deleted. Runs recorded before these events existed show their
+assignments only. Context that reached a worker through the parent's own wording is not attributed to a source.
 
-The snapshot is bounded to 64 run cards and 64 latest context records and explicitly marks truncation. An index on messages by run/time supports actor lookup without a full history scan. Continue uses the new attempt's descendants; old failed workers do not become current workers.
+The snapshot holds at most 64 run cards and the 64 latest context records, and says when it is cut. An index on
+messages by run and time lets it find the speaking bot without scanning the history. Continue shows the new
+attempt and its workers; workers of the earlier attempt are not shown as current.
 
-## Verification
+Under the map, a footer shows the stage of the whole task: Intake, Assign, Work, Review or Done.
 
-- `npm test`: includes reducer state/identity tests, the existing cross-chat activity tests, `team-collaboration.test.mjs`, and actual `session_search` dispatch coverage.
-- `npm test -- --electron-node team-collaboration chat-view run-loop-dispatch`: checks the desktop Node runtime.
-- `SPARK_BUILD_DIR=.next-team-preview node --experimental-strip-types --import ./tests/register.mjs tests/ui-team-panel.mjs`: isolated actual Electron app with a local fake provider. Exercises real sending, file writing, tab caching, dirty edits, Stop, closing/reopening, the next task and narrow layout. The multi-agent visual fixture and poll errors are synthetic and are identified in its proof file.
-- Existing UI scripts now select Browser/Code tabs explicitly where their prior expectations depended on an automatic view switch. `ui-code-review.mjs` also uses the platform's Electron executable.
+## Tests
 
-Screenshots, logs and fixture profiles belong under ignored `tests/.tmp`, never the user's installed profile.
+- `tests/team-collaboration.test.mjs`: the snapshot, its edges, stages, approval and Stop, and context records.
+- `tests/team-activity-presentation.test.mjs`: the grouping into one card per bot.
+- `tests/chat-view.test.mjs`: the panel state (opening on Team, binding the run ID, previews, the editor lock).
+- `tests/run-loop-dispatch.test.mjs`: a real `session_search` call records only the permitted, delivered source.
+
+Run them with `npm test team-collaboration team-activity-presentation chat-view run-loop-dispatch`; add
+`-- --electron-node` to run them on the Node inside Electron. Screenshots, logs and fixture profiles of UI scripts
+belong under the ignored `tests/.tmp`, never in an installed profile.
