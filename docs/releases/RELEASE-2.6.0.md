@@ -51,6 +51,10 @@ more per call, and the source is reorganized and documented for people who want 
   step, which makes page testing faster and cheaper on small local models.
 - **Elements by CSS selector.** A control can be addressed by a selector that matches exactly one element, without
   taking a snapshot first.
+- **The same steps as a check.** The browser tool and the browser checks of a task now share one set of steps:
+  `click`, `fill`, `select`, `focus`, `press`, `reload`, `viewport`, `wait` and `wait_for` mean the same in both. An
+  agent can try the steps of a check in the browser exactly as it wrote them, and write the steps it tried into a
+  check. The tool's former `type` action is `fill`; a list is chosen from with `select`.
 
 ## Files and model connections
 

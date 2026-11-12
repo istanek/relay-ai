@@ -75,6 +75,11 @@ Ask a bot to open the preview, add one of each product and report the total. In 
 list several actions (a click-through done one action a call is worth reporting, with the model's name); the
 reported total must match what the page shows.
 
+The browser tool and a task's browser checks use the same steps (`click`, `fill`, `select`, `focus`, `press`,
+`reload`, `viewport`, `wait`, `wait_for`). A browser call refused because of an unknown action, for example `type`
+from a chat that began in an earlier version, should be corrected by the agent in its next step; if it keeps being
+refused, report it with the model's name.
+
 ## macOS and Linux ARM64
 
 When packages for these platforms are added to the release, use the [macOS guide](../MACOS-PREVIEW.md) or the
