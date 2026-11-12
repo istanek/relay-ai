@@ -19,7 +19,7 @@ import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";
 import { watchModelStream } from "./modelStreamWatchdog";
 import { withInferenceObserver } from "./inferenceAdmission";
-import { providerRetry, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
+import { providerRetry, requestNotReceived, resend, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
 import { ModelEndpointError } from "./modelEndpointError";
 import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
 import type { PastReasoning } from "./modelContext";
@@ -151,7 +151,8 @@ function quirksFor(url: string, model: string): Quirks {
 }
 export const backendQuirks = (url: string, model: string) => ({ ...quirksFor(url, model) });
 
-/** Retry only before a response stream starts, so completed actions are never replayed.
+/** Retry only before a response stream starts, so completed actions are never replayed: a busy or failing gateway
+ * twice, and once a request the server says it did not receive whole, of which it processed nothing (providerRetry.ts).
  * The caller supplies the tool catalog; this module never reaches into it. */
 async function request(cfg: TurnConfig, messages: Message[], stream: boolean, signal?: AbortSignal, tools?: ToolDefinition[], telemetry?: TurnTelemetry, retryObserver?: ProviderRetryObserver): Promise<Response> {
   const known = quirksFor(cfg.endpoint.baseUrl, cfg.model);
@@ -164,8 +165,8 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
   // it from a rejection; a gateway hiding that metadata still gets one retry.
   const llamaServer = () => !hosted && !ollama && (Boolean(cfg.systemMessagesFirst) || llamaGrammarEndpoints.has(cfg.endpoint.baseUrl));
   const resolved = reasoningFor(cfg).wire;
-  let retries = 0;
-  for (let attempt = 0; attempt < optional.length + 6; attempt += 1) {
+  let retries = 0, resent = false;
+  for (let attempt = 0; attempt < optional.length + 7; attempt += 1) {
     signal?.throwIfAborted();
     const projected = Boolean(compatibleTools?.changed) && llamaServer();
     const effortless = effortRejected.has(effortKey(cfg)) ? withoutEffort(resolved) : resolved;
@@ -210,7 +211,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     const offender = effortOffender || temperatureOffender ? undefined : optional.find(field => known[field.key] && (!field.sent || body[field.sent] !== undefined) && field.rejected.test(text.toLowerCase()));
     // The body can echo request fields, so the log keeps a classification, never the text.
     log("warn", "provider.rejected", { endpoint: cfg.endpoint.id, model: cfg.model, status: response.status, bytes: text.length,
-      kind: grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : temperatureOffender ? "temperature" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : "other") });
+      kind: grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : temperatureOffender ? "temperature" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : requestNotReceived(response.status, text) ? "request-not-received" : "other") });
     if (hasImageInput(messages) && isImageInputRejection(text)) throw new ImageInputUnsupportedError(cfg);
     // An explicit sampler-init rejection has generated no text/tool call. Retry
     // once with representable schema bounds; never disable tools or validation.
@@ -242,10 +243,10 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: offender.key });
       continue;
     }
-    if ([429, 502, 503, 504].includes(response.status) && retries < 2) {
-      const retry = providerRetry(response.status, retries + 1, response.headers.get("retry-after"), text);
-      if (retry) { retries++; await waitForProviderRetry(retry, cfg.endpoint.id, cfg.model, signal, retryObserver); continue; }
-    }
+    const again = !resent && requestNotReceived(response.status, text);
+    const retry = again ? resend(response.status) : [429, 502, 503, 504].includes(response.status) && retries < 2
+      ? providerRetry(response.status, retries + 1, response.headers.get("retry-after"), text) : undefined;
+    if (retry) { if (again) resent = true; else retries++; await waitForProviderRetry(retry, cfg.endpoint.id, cfg.model, signal, retryObserver); continue; }
     const hint = grammarRejected && projected
       ? " The tool schema was already reduced for llama.cpp, so this server build or model template rejects the tool grammar itself. From a source checkout, `node scripts/llama-grammar-check.mjs <base-url>` finds the offending tool against the loaded model."
       : "";

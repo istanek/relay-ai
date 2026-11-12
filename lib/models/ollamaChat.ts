@@ -8,7 +8,7 @@ import { isTaskBudgetError } from "../team/taskCoordinator";
 import { InterruptedModelStreamError } from "./interruptedStream";
 import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readOllamaDone, type TurnTelemetry } from "./turnTelemetry";
 import { cancelOnAbort } from "../platform/sse";
-import { providerRetry, waitForProviderRetry } from "./providerRetry";
+import { providerRetry, requestNotReceived, resend, waitForProviderRetry } from "./providerRetry";
 
 /** Native Ollama supports num_ctx; its OpenAI compatibility endpoint does not. */
 export async function streamOllama(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {
@@ -29,7 +29,7 @@ async function streamNative(messages: Message[], cfg: TurnConfig, options: Strea
     ...(message.tool_calls ? { tool_calls: message.tool_calls.map(call => ({ id: call.id, type: "function", function: { name: call.function.name, arguments: JSON.parse(call.function.arguments) } })) } : {}),
   }));
   const reasoning = cfg.supportsThinking ? reasoningFor(cfg).wire : undefined;
-  let response: Response | undefined;
+  let response: Response | undefined, resent = false;
   for (let attempt = 0; attempt < 3; attempt++) {
     options.signal?.throwIfAborted();
     try {
@@ -43,9 +43,12 @@ async function streamNative(messages: Message[], cfg: TurnConfig, options: Strea
     } catch (error) { if (isTaskBudgetError(error) || attempt === 2 || options.signal?.aborted) throw error; await wait(300 * (attempt + 1), options.signal); continue; }
     if (response.ok) { markHeaders(telemetry); break; }
     const text = await response.text(), error = text.slice(0, 500);
-    const retry = [429, 502, 503, 504].includes(response.status) && attempt < 2
+    // A request the server did not get whole is sent once more, beside the attempts for a busy or failing server.
+    const again = !resent && requestNotReceived(response.status, text);
+    const retry = again ? resend(response.status) : [429, 502, 503, 504].includes(response.status) && attempt < 2
       ? providerRetry(response.status, attempt + 1, response.headers.get("retry-after"), text) : undefined;
     if (!retry) throw new Error(`Model endpoint returned ${response.status}. ${error}`);
+    if (again) { resent = true; attempt--; }
     await waitForProviderRetry(retry, cfg.endpoint.id, cfg.model, options.signal, options.onRetryWait);
   }
   if (!response?.ok || !response.body) throw new Error("Ollama returned no stream.");

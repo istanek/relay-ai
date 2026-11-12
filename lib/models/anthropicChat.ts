@@ -2,7 +2,7 @@ import type { Endpoint, Message, ToolCall, TurnConfig, TurnResult, StreamCallbac
 import { providerHeaders } from "./providerProtocol";
 import type { ToolDefinition } from "../tools/toolTypes";
 import { wait } from "../platform/limits";
-import { providerRetry, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
+import { providerRetry, requestNotReceived, resend, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
 import { sseData } from "../platform/sse";
 import { OutputLimitError } from "../agent/outputBudget";
 import { ModelEndpointError } from "./modelEndpointError";
@@ -52,6 +52,7 @@ async function request(messages: Message[], cfg: TurnConfig, stream: boolean, si
     thinking: { type: "disabled" },
     ...(tools?.length ? { tools: tools.map(({ function: tool }) => ({ name: tool.name, description: tool.description, input_schema: tool.parameters })) } : {}),
   });
+  let resent = false;
   for (let attempt = 0; attempt < 3; attempt++) {
     signal?.throwIfAborted();
     let response: Response;
@@ -69,6 +70,10 @@ async function request(messages: Message[], cfg: TurnConfig, stream: boolean, si
     if ([429, 500, 502, 503, 504, 529].includes(response.status) && attempt < 2) {
       const retry = providerRetry(response.status, attempt + 1, response.headers.get("retry-after"), text);
       if (retry) { await waitForProviderRetry(retry, cfg.endpoint.id, cfg.model, signal, retryObserver); continue; }
+    }
+    // The server did not get the request whole: the same request once more, beside the attempts above.
+    if (!resent && requestNotReceived(response.status, text)) {
+      resent = true; attempt--; await waitForProviderRetry(resend(response.status), cfg.endpoint.id, cfg.model, signal, retryObserver); continue;
     }
     // In the OpenAI-compatible path's words, so the run's banner names the connection and hides Continue for a refused
     // key (lib/review/reviewPresentation.ts failureNotice; review 2026-10-21).

@@ -311,7 +311,10 @@ the loop continues instead of judging an answer the user has already extended.
 Recoveries are bounded per **progress episode**: the stretch of work since `RunProgress` last measured new evidence
 (`RunRecoveryEpisode`, keyed by `RunProgress.revision()`). New evidence or a user message starts a new episode, so a
 long run is not limited by old recoveries and a stuck run cannot recover for ever. The predicates are in
-`lib/agent/runLoopTurn.ts`; provider-level retries before streaming are `lib/models/providerRetry.ts`.
+`lib/agent/runLoopTurn.ts`; provider-level retries before streaming are `lib/models/providerRetry.ts`: a rate
+limit or a failing gateway (HTTP 429, 502, 503, 504) at most twice, honoring `Retry-After`, and a request the server
+says it did not receive whole (HTTP 408, or a 400 whose error is an incomplete request body, `requestNotReceived`)
+once. Any other rejection ends the run as `failed` with the server's message, and Continue resumes the task.
 
 | Situation | Bound | What happens |
 |---|---|---|

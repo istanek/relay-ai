@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { retryAfterMilliseconds, providerRetry } from '../lib/models/providerRetry.ts';
+import { retryAfterMilliseconds, providerRetry, requestNotReceived } from '../lib/models/providerRetry.ts';
 import { resolveEndpoint, streamTurn } from '../lib/models/provider.ts';
 import { InterruptedModelStreamError } from '../lib/models/interruptedStream.ts';
 import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages } from '../lib/storage/db.ts';
@@ -70,6 +70,18 @@ test('Retry-After preserves seconds and dates, rejects unrepresentable waits, an
   assert.equal(providerRetry(429, 1, '2147484', '{}', now).delayMs, 2147484000);
 });
 
+test('a request counts as not received on HTTP 408, or on a 400 that says its body was incomplete', () => {
+  const error = message => JSON.stringify({ error: { message, type: 'invalid_request_error' } });
+  assert.equal(requestNotReceived(408, ''), true);
+  assert.equal(requestNotReceived(400, error('incomplete request body')), true);
+  assert.equal(requestNotReceived(400, 'Incomplete request body'), true, 'a plain-text error is read as it is');
+  assert.equal(requestNotReceived(400, JSON.stringify({ error: 'incomplete request body' })), true);
+  assert.equal(requestNotReceived(400, error('max_tokens must be positive')), false);
+  // The request is echoed by some gateways: only the error's own message counts.
+  assert.equal(requestNotReceived(400, JSON.stringify({ error: { message: 'Bad value' }, request: 'incomplete request body' })), false);
+  assert.equal(requestNotReceived(500, error('incomplete request body')), false, 'a failing server is a different rule');
+});
+
 for (const protocol of ['openai', 'anthropic', 'ollama']) {
   test(`${protocol}: HTTP rate wait outlives semantic idle and resumes once with preserved request body`, async () => {
     const times = [], waits = [];
@@ -87,6 +99,25 @@ for (const protocol of ['openai', 'anthropic', 'ollama']) {
     await assert.rejects(streamTurn(history, config(provider.url, protocol), { ...callbacks, signal: controller.signal,
       onRetryWait: value => { if (value) { waits++; assert.equal(value.delayMs, 60000); assert.equal(value.source, 'rate-window'); setTimeout(() => controller.abort(reason), 20); } } }), error => error === reason);
     await delay(30); assert.equal(provider.requests.length, 1); assert.equal(waits, 1);
+  });
+
+  // Live run 2026-11-12: one such answer from a model server ended a task's first run as failed after 29 minutes.
+  test(`${protocol}: a request the server did not receive whole is sent once more, and only once`, async () => {
+    const refuse = message => (_body, response) => { response.writeHead(400, { 'content-type': 'application/json' }); response.end(JSON.stringify({ error: { message, type: 'invalid_request_error' } })); };
+    const incomplete = refuse('incomplete request body'), waits = [];
+    const provider = await server((body, response, count) => (count === 1 ? incomplete(body, response) : success(response, protocol)));
+    const result = await streamTurn(history, config(provider.url, protocol), { ...callbacks, onRetryWait: value => { if (value) waits.push(value); } });
+    assert.equal(result.content, 'Recovered'); assert.equal(provider.requests.length, 2);
+    assert.deepEqual(provider.requests[0], provider.requests[1], 'the same request, not a changed one');
+    assert.deepEqual(waits.map(value => [value.status, value.retry, value.delayMs]), [[400, 1, 300]]);
+    // A second such answer is the server's to explain: the error reaches the run.
+    const broken = await server(incomplete);
+    await assert.rejects(streamTurn(history, config(broken.url, protocol), callbacks), /400.*incomplete request body/);
+    assert.equal(broken.requests.length, 2);
+    // Any other 400 is about the request itself and is not sent again.
+    const refused = await server(refuse('The prompt contains a blocked word.'));
+    await assert.rejects(streamTurn(history, config(refused.url, protocol), callbacks), /400.*blocked word/);
+    assert.equal(refused.requests.length, 1);
   });
 
   test(`${protocol}: explicit hard quota preserves the provider error without retry`, async () => {
