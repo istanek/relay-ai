@@ -37,3 +37,5 @@ tests/.tmp/
 /PLAN.md
 /SOUL.md
 /docs/HANDOFF-*.md
+# A launcher for whichever preview build was last staged under .release/ on one computer.
+/Spustit-*.cmd

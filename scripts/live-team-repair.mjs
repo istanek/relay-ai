@@ -1,5 +1,5 @@
 // Real Spark/Einstein/Mia reproduction of the reported failed task. No model/route mocks or seeded runs.
-// SPARK_LIVE_TEAM_REPAIR=1 SPARK_BUILD_DIR=.next-evidence node scripts/live-team-repair.mjs <stage> [run2.json]
+// SPARK_LIVE_TEAM_REPAIR=1 SPARK_BUILD_DIR=.next-evidence node scripts/live-team-repair.mjs <stage> <run export.json>
 // SPARK_LIVE_LONG_TASK=1 adds one sustained feature task with Stop/restart/Continue.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -21,7 +21,8 @@ const root = dirname(dirname(fileURLToPath(import.meta.url))), stage = resolve(p
 const recordedProfile = process.env.SPARK_LIVE_RECORDED_PROFILE ? resolve(process.env.SPARK_LIVE_RECORDED_PROFILE) : null;
 assert.ok(!recordedProfile || recordedProfile.startsWith(join(root, 'tests', '.tmp') + sep), 'Archived run profiles must belong to this isolated test workspace');
 const build = process.env.SPARK_BUILD_DIR || '.next-evidence';
-const sourceRecordPath = process.argv[3] || 'C:/Users/istanek/Desktop/run2.json';
+assert.ok(process.argv[3], 'Pass the run export (JSON) of the failed task');
+const sourceRecordPath = resolve(process.argv[3]);
 const original = JSON.parse(readFileSync(sourceRecordPath, 'utf8'));
 const originalFile = original.diagnostics.timeline.messages.find(message => message.name === 'read_file' && typeof message.result?.content === 'string')?.result;
 assert.ok(originalFile?.path && originalFile.content && originalFile.startLine === 1 && !originalFile.truncated, 'Original full failed HTML evidence is required');

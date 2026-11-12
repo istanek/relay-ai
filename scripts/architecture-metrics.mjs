@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Architecture metrics: a read-only measurement of how the source is organized, and the ratchet that keeps it
- * from getting worse (docs/HANDOFF-ARCHITECTURE-2026-11-10.md, Phase 0).
+ * from getting worse (docs/ARCHITECTURE.md, section 13).
  *
  *   node scripts/architecture-metrics.mjs                   print the metrics and the worst offenders
  *   node scripts/architecture-metrics.mjs --json            the same as JSON
@@ -30,7 +30,7 @@ const SQL = /^\s*(SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|PRAGMA|WITH|REPL
 
 /** What each metric counts, in the words the report prints. */
 export const METRICS = {
-  libRootFiles: "source files directly in lib/ (Phase 4 moves them into folders)",
+  libRootFiles: "source files directly in lib/ (a module belongs in the folder of its area)",
   functionsOver100Lines: `functions longer than ${LONG_FUNCTION} lines`,
   functionsOver200Lines: `functions longer than ${VERY_LONG_FUNCTION} lines`,
   longestFunctionLines: "lines in the longest function",

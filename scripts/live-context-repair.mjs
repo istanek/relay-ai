@@ -1,5 +1,5 @@
 // Real GLM repair of the user's failed input, copied into an isolated workspace/profile.
-// SPARK_LIVE_CONTEXT_REPAIR=1 SPARK_BUILD_DIR=.next-evidence node scripts/live-context-repair.mjs <stage> [run2.json]
+// SPARK_LIVE_CONTEXT_REPAIR=1 SPARK_BUILD_DIR=.next-evidence node scripts/live-context-repair.mjs <stage> <run export.json>
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,7 +15,8 @@ assert.equal(process.platform, 'win32', 'Credential isolation currently uses Win
 assert.ok(process.argv[2], 'Pass the isolated production stage');
 const root = dirname(dirname(fileURLToPath(import.meta.url))), stage = resolve(process.argv[2]);
 const build = process.env.SPARK_BUILD_DIR || '.next-evidence';
-const sourceRecordPath = process.argv[3] || 'C:/Users/istanek/Desktop/run2.json';
+assert.ok(process.argv[3], 'Pass the run export (JSON) of the failed task');
+const sourceRecordPath = resolve(process.argv[3]);
 const original = JSON.parse(readFileSync(sourceRecordPath, 'utf8'));
 const originalFile = original.diagnostics.timeline.messages.find(message => message.name === 'read_file' && typeof message.result?.content === 'string')?.result;
 assert.ok(originalFile?.path && originalFile.content && originalFile.startLine === 1 && !originalFile.truncated, 'Original full failed HTML evidence is required');

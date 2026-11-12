@@ -1,4 +1,4 @@
-// The architecture ratchet (docs/HANDOFF-ARCHITECTURE-2026-11-10.md, Phase 0): no metric may get worse than the
+// The architecture ratchet (docs/ARCHITECTURE.md, section 13): no metric may get worse than the
 // committed baseline. When a change improves one, write the baseline again in the same commit:
 //   node scripts/architecture-metrics.mjs --write-baseline
 import test from "node:test";

@@ -1,5 +1,5 @@
 // Real configured provider, production app, two actual interrupted SSE streams.
-// SPARK_LIVE_PROVIDER_RECOVERY=1 node scripts/live-provider-recovery.mjs <stage> [run2.json]
+// SPARK_LIVE_PROVIDER_RECOVERY=1 node scripts/live-provider-recovery.mjs <stage> <run export.json>
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -16,7 +16,8 @@ assert.equal(process.platform, 'win32', 'Uses Windows encrypted credential isola
 assert.ok(process.argv[2], 'Pass the isolated production stage');
 const root = dirname(dirname(fileURLToPath(import.meta.url))), stage = resolve(process.argv[2]);
 const build = process.env.SPARK_BUILD_DIR || '.next-evidence';
-const original = JSON.parse(readFileSync(process.argv[3] || 'C:/Users/istanek/Desktop/run2.json', 'utf8'));
+assert.ok(process.argv[3], 'Pass the run export (JSON) of the failed task');
+const original = JSON.parse(readFileSync(resolve(process.argv[3]), 'utf8'));
 const endpoint = original.run.endpoint, model = original.run.model;
 const output = join(root, 'tests/.tmp', `live-provider-recovery-${Date.now()}`);
 const profile = join(output, 'profile'), workspace = join(output, 'workspace');

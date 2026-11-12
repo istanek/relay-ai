@@ -7,7 +7,7 @@ import { taskTransaction } from "../storage/taskSchema";
  * Taking back the latest exchange, so it can be edited and sent again or simply asked again (Regenerate).
  *
  * A typo, or a poor answer from a small local model, stayed in the conversation for good: in every later request's
- * context, costing tokens and steering the next answer (PLAN.md, audit 2026-10-21). This removes the latest user
+ * context, costing tokens and steering the next answer. This removes the latest user
  * message and everything its run wrote after it - the rows, the run and its task attempt - and the page then sends the
  * edited or the same text as a new message, through the ordinary send path with routing, budget and approvals.
  *
