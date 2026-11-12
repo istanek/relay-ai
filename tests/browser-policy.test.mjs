@@ -165,6 +165,23 @@ test("classifyAction knows consequential verbs in English and Czech, and leaves 
   for (const name of ordinary) assert.equal(kind({ action: "click", element: button(name) }), "interact", name);
 });
 
+// Owner decision 2026-11-12: the tool takes the steps of a browser check, so the policy knows select and focus.
+test("select is classed as the fill it was, and focus as a read: neither allows more than before", () => {
+  const list = { ref: "e5", tag: "select", role: "combobox", name: "Size" };
+  const chosen = classifyAction({ action: "select", element: list });
+  assert.deepEqual(chosen, { class: "input", reason: "it chooses an option" });
+  assert.deepEqual(chosen, classifyAction({ action: "fill", element: list }), "the same answer under either name");
+  assert.equal(kind({ action: "select", key: "Enter", element: { ...list, submits: true, form: form("post") } }), "submit", "a key after it is weighed as after fill");
+  assert.equal(kind({ action: "select", element: field({ type: "password", name: "Password" }) }), "credential", "a secret field stays one whatever the action");
+  assert.equal(kind({ action: "select", element: field({ type: "file", editable: false }) }), "blocked");
+  const focused = classifyAction({ action: "focus", element: field({ type: "password", name: "Password" }) });
+  assert.deepEqual(focused, { class: "read", reason: "it moves the keyboard focus" });
+  // Before this change an action the policy did not know fell to the same class: focus gains no permission by its case.
+  assert.equal(classifyAction({ action: "snapshot" }).class, focused.class);
+  for (const scope of ["workspace", "loopback", "external"]) assert.equal(decide(scope, focused.class).verdict, "allow", scope);
+  assert.equal(decide("external", kind({ action: "select", element: field({ type: "password", name: "Password" }) })).verdict, "refuse");
+});
+
 test("classifyAction treats typed secrets, form keys and clipboard shortcuts by what they reach", () => {
   const cases = [
     [{ action: "fill", element: field() }, "input"],

@@ -13,7 +13,7 @@
  */
 export const BROWSER_TOOL_ACTIONS = ["open", "snapshot", "viewport", "click", "fill", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
 export type BrowserToolAction = typeof BROWSER_TOOL_ACTIONS[number];
-export const BROWSER_ACTIONS = ["open", "snapshot", "viewport", "click", "fill", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
+export const BROWSER_ACTIONS = ["open", "snapshot", "viewport", "click", "fill", "select", "focus", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
 export type BrowserAction = typeof BROWSER_ACTIONS[number];
 
 /**

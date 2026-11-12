@@ -277,7 +277,8 @@ function keyClass(key: string | undefined, element: ElementFacts | undefined, pa
  * read: open, snapshot, scroll, wait, screenshot, back, close; following a link
  * to another document; Enter in a GET form. input: clicking into a text field
  * (textField: a control the page made editable is still a control), typing into
- * an ordinary field (with fill, or key by key with press), choosing an option.
+ * an ordinary field (with fill, or key by key with press), choosing an option
+ * (select); moving the keyboard focus to an element (focus) is a read, as Tab is.
  * interact: clicking a control (including a link to a spot on the same page or
  * one the page calls a button); Enter or Space outside a POST form; a key typed
  * outside a field. submit: a POST form (clicked anywhere inside its submit
@@ -298,7 +299,8 @@ export function classifyAction({ action, element, key, pageUrl }: { action: Brow
   switch (action) {
     case "click":
       return element ? clickClass(element, pageUrl) : { class: "interact", reason: "it clicks an element the page describes" };
-    case "fill": {
+    // select chooses an option where fill puts in a value: the same field rules hold for both.
+    case "fill": case "select": {
       if (element?.tag === "input" && element.type === "file") return { class: "blocked", reason: "it is a file input; uploads are out of scope" };
       if (element && secretField(element)) return { class: "credential", reason: "it types into a password, card, PIN or other secret field" };
       const typed: Classification = { class: "input", reason: element?.tag === "select" ? "it chooses an option" : "it types into a field" };
@@ -306,6 +308,9 @@ export function classifyAction({ action, element, key, pageUrl }: { action: Brow
     }
     case "press":
       return keyClass(key, element, pageUrl);
+    // Focus alone types nothing and activates nothing, like a Tab that lands on the element.
+    case "focus":
+      return { class: "read", reason: "it moves the keyboard focus" };
     default:
       return { class: "read", reason: "it reads or navigates without acting on the page" };
   }
