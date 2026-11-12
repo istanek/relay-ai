@@ -215,7 +215,8 @@ test("each action names what it is missing, and the schema's bounds use the shar
     [{ action: "press" }, /browser press needs key/], [{ action: "press", key: "Hyper+Q" }, /browser key: Unknown modifier Hyper/], [{ action: "type", ref: "e1", text: "x", key: "Bogus" }, /browser key: Unknown key Bogus/],
     [{ action: "wait" }, /browser wait needs text or ms/], [{ action: "wait", text: "" }, /browser wait needs text or ms/], [{ action: "snapshot", text: "x".repeat(201) }, /at most 200 characters/],
     [{ action: "wait", ms: 50 }, /browser\.ms must be an integer from 100 to 10000; received 50\./], [{ action: "scroll", amount: 30000 }, /browser\.amount must be an integer from -20000 to 20000; received 30000\./],
-    [{ action: "fly" }, /browser\.action must be one of open, snapshot, viewport, click, type, press, scroll, wait, screenshot, back, close; received "fly"\./],
+    // The call's action list ends with steps since 2026-11-12: the action that names a sequence.
+    [{ action: "fly" }, /browser\.action must be one of open, snapshot, viewport, click, type, press, scroll, wait, screenshot, back, close, steps; received "fly"\./],
     [{ action: "open", url: "a.html", xpath: "//x" }, /browser\.xpath is unknown/],
     // A selector names the element of click, type and scroll, in the plain CSS a check's step takes.
     [{ action: "open", url: "a.html", selector: "#x" }, /browser open does not take selector; it names the element for click, type and scroll/],
@@ -229,6 +230,10 @@ test("each action names what it is missing, and the schema's bounds use the shar
     [{ steps: [{ action: "wait", ms: 50 }] }, /browser\.steps\[\]\.ms must be an integer from 100 to 10000; received 50\./],
     [{ steps: [{ url: "a.html" }] }, /browser\.steps\[\]\.action is required/],
     [{ steps: new Array(13).fill({ action: "snapshot" }) }, /browser\.steps must be an array with at most 12 items; received 13 items\./],
+    // The action steps names the sequence: it needs one, takes nothing else beside it, and is no step itself.
+    [{ action: "steps" }, /browser action steps needs steps: the actions to run, each with its own action/],
+    [{ action: "steps", url: "a.html", steps: [{ action: "snapshot" }] }, /browser takes one action or steps, not both; put url into a step/],
+    [{ steps: [{ action: "steps" }] }, /browser\.steps\[\]\.action must be one of open, snapshot, viewport, click, type, press, scroll, wait, screenshot, back, close; received "steps"\./],
   ];
   for (const [args, message] of cases) await assert.rejects(browse(args), message, json(args));
   assert.equal(browser.calls.length, 0);
@@ -274,6 +279,22 @@ test("steps run in order in one call and are reported as one: a line each, then 
   const moved = (await browse({ steps: [{ action: "click", ref: "e1" }, { action: "click", selector: "a.about" }] })).result;
   assert.match(moved.summary, /^2 steps, last: Clicked e4 \(link: About\) · opened about\.html/);
   assert.equal(moved.navigated, true); assert.match(moved.page, /About this counter/);
+});
+
+// Live run 2026-11-12: nine runs of ten wrote the sequence as action "steps", were refused by the action list, and
+// went on with one action a call.
+test("a sequence may be named by the action steps: the same call as steps alone", async () => {
+  const steps = [{ action: "open", url: "counter.html" }, { action: "click", ref: "e1" }, { action: "click", selector: "#descend" }];
+  const run = async args => {
+    const { root, browser, browse } = setup({ pages: counterPages() });
+    writeFileSync(join(root, "counter.html"), "<p>counter</p>");
+    const { summary, steps: lines, page } = (await browse(args)).result;
+    return { summary, lines, page, actions: browser.actions().map(call => call.action) };
+  };
+  const named = await run({ action: "steps", steps });
+  assert.deepEqual(named, await run({ steps }));
+  assert.deepEqual(named.actions, ["open", "click", "click"]);
+  assert.match(named.summary, /^3 steps, last: Clicked e1 \(button: Descend\)/);
 });
 
 test("a step that fails ends the sequence: the result names it, what ran before it, and what did not run", async () => {
@@ -701,6 +722,9 @@ test("the stage label, icon and the Browser tool group", async () => {
   const { steps, ...fields } = definition.function.parameters.properties;
   assert.ok(Object.values(fields).every(schema => ["string", "integer"].includes(schema.type)));
   assert.deepEqual(Object.keys(steps.items.properties), Object.keys(fields), "a step takes exactly what a single action takes");
-  for (const [name, field] of Object.entries(fields)) assert.deepEqual(steps.items.properties[name], { type: field.type, ...(field.enum ? { enum: field.enum } : {}) }, `${name}: its type, said once`);
+  // The call's action list has one value a step's has not: steps, which names the sequence (2026-11-12).
+  assert.equal(fields.action.enum.at(-1), "steps");
+  const ofStep = field => (field.enum ? { enum: field.enum.filter(value => value !== "steps") } : {});
+  for (const [name, field] of Object.entries(fields)) assert.deepEqual(steps.items.properties[name], { type: field.type, ...ofStep(field) }, `${name}: its type, said once`);
   assert.equal(tools.findIndex(tool => tool.function.name === "browser"), tools.findIndex(tool => tool.function.name === "fetch_page") + 1, "right after fetch_page");
 });

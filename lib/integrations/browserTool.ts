@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { displayUrl, urlScope } from "../../electron/browser-policy.js";
 import { keyLabel, parseKey } from "../../electron/browser-page.js";
 import { cssSelectorProblem } from "../../electron/browser-acceptance-contract.js";
-import { browserStepSchema } from "./browserSchema";
+import { browserStepSchema, SEQUENCE_ACTION } from "./browserSchema";
 import { validate } from "../harness/arguments";
 import { saveBrowserScreenshot } from "../tools/artifacts";
 import { blockedOriginsFor, classifyAction, decide, decideRequest, normalizeTarget, requestLabel, requestReason, sendsWithoutAsking } from "./browserPolicy";
@@ -259,14 +259,16 @@ function browserArguments(args: Record<string, unknown>): Args {
 
 /**
  * The call's actions in order: its `steps`, or the call itself as the only one. Every step is checked before any runs,
- * so a sequence that could not finish does not start.
+ * so a sequence that could not finish does not start. The action `steps` names the sequence and is no step itself.
  */
 function browserSteps(args: Record<string, unknown>): Args[] {
+  const named = args.action === SEQUENCE_ACTION;
   if (args.steps === undefined) {
+    if (named) throw new Error("browser action steps needs steps: the actions to run, each with its own action.");
     if (args.action === undefined) throw new Error("browser needs action, or steps: several actions in one call.");
     return [browserArguments(args)];
   }
-  const steps = args.steps as Record<string, unknown>[], beside = Object.keys(args).filter(name => name !== "steps");
+  const steps = args.steps as Record<string, unknown>[], beside = Object.keys(args).filter(name => name !== "steps" && !(named && name === "action"));
   if (beside.length) throw new Error(`browser takes one action or steps, not both; put ${beside.join(", ")} into a step.`);
   if (!steps.length) throw new Error("browser steps needs at least one action.");
   // The catalog gives a step's fields by type only; here each step meets the bounds of a single action, in the same words.

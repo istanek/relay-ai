@@ -593,7 +593,12 @@ server never acts on a page except through main.
 - **Several actions in one call.** A call is a list of actions, and a call with
   one `action` is the list of one. `steps` holds up to 12 actions, each with
   the fields a single action takes (`lib/integrations/browserSchema.ts`
-  builds both from one list). A call has `action` or `steps`, never both. In
+  builds both from one list). A call has one action or `steps`, never both;
+  the action `steps` names the sequence and is the same call as `steps`
+  alone. Models write it that way: when the catalog said only that `steps`
+  stands instead of an action, nine runs of ten sent `action: "steps"`, were
+  refused by the action list and went on with one action a call (372 calls
+  to 20 sequences, live run of 2026-11-12). In
   the catalog a step's fields carry their names and types only; what each
   means and its bounds are said once, on the call's own fields, and the
   runner holds every step to them with the validator every tool call goes
