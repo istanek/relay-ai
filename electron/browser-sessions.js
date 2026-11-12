@@ -35,7 +35,8 @@ import { ACTIVE_IN_ROOT, CLIPBOARD_REFUSAL, DEEP_ACTIVE, DESCRIBE_ELEMENT, NO_NA
  * nothing more.
  */
 
-const ACTIONS = new Set(["open", "snapshot", "viewport", "click", "fill", "select", "focus", "press", "scroll", "wait", "screenshot", "back", "close", "decide"]);
+const ACTIONS = new Set(["open", "snapshot", "viewport", "click", "fill", "select", "focus", "press", "scroll", "wait", "screenshot", "back", "close",
+  "decide"]);
 const MAX_SESSIONS = 3, IDLE_CLOSE_MS = 10 * 60 * 1000, IDLE_FRAME_MS = 2000;
 const OPEN_MS = 20_000, ACTION_MS = 10_000, CEILING_MS = 30_000;
 const CONSOLE_RING = 100, REQUEST_RING = 30, WORLD = 1001;
@@ -120,9 +121,11 @@ function validate(request) {
   if (request.action === "open" && !isAbsolute(request.root)) throw new TypeError("browser open needs the absolute workspace root.");
   text("selector", 300);
   const fills = request.action === "fill" || request.action === "select";
-  text("ref", 12, (request.action === "click" || request.action === "focus" || fills) && request.selector === undefined); text("value", 4000, fills); text("text", 4000);
+  text("ref", 12, (request.action === "click" || request.action === "focus" || fills) && request.selector === undefined);
+  text("value", 4000, fills); text("text", 4000);
   text("key", 40, request.action === "press"); text("filter", 200); text("expect", 64);
-  if (request.action === "wait" && request.text === undefined && request.selector === undefined && request.ms === undefined) throw new TypeError("browser wait needs text, selector or ms.");
+  if (request.action === "wait" && request.text === undefined && request.selector === undefined && request.ms === undefined)
+    throw new TypeError("browser wait needs text, selector or ms.");
   integer("amount", -20000, 20000); integer("ms", 1, 10000); integer("timeoutMs", 1000, CEILING_MS);
   integer("width", 240, 2560); integer("height", 240, 1600);
   if (request.action === "viewport" && (request.width === undefined || request.height === undefined)) throw new TypeError("browser viewport needs width and height in CSS pixels.");
@@ -1147,7 +1150,8 @@ class BrowserSession {
     if (request.key) { try { key = parseKey(request.key); } catch (error) { return { ...element, error: error.message }; } }
     const refusal = actionRefusal(request.action, facts, { key, value: request.value });
     if (request.phase === "inspect") return refusal ? { ...element, error: refusal } : element;
-    if (request.expect && request.expect !== element.fingerprint) return { ...element, error: `the field changed after it was checked; nothing was ${request.action === "select" ? "chosen" : "typed"}` };
+    const done = request.action === "select" ? "chosen" : "typed";
+    if (request.expect && request.expect !== element.fingerprint) return { ...element, error: `the field changed after it was checked; nothing was ${done}` };
     if (refusal) return { ...element, error: refusal };
     stop?.throwIfAborted();
     // A value typed into a password field (or one the server calls secret) never reaches an external site.
@@ -1276,7 +1280,8 @@ class BrowserSession {
       } catch { /* Between documents: try again. */ }
       if (found) return { ...(await this.snapshot(request)), found: true };
       if (Date.now() - started >= limit) return { ...(await this.snapshot(request)), found: false,
-        error: request.selector !== undefined ? `no element matching '${request.selector.slice(0, 80)}' became visible within ${seconds(limit)} s` : `'${awaited.slice(0, 80)}' did not appear within ${seconds(limit)} s` };
+        error: request.selector !== undefined ? `no element matching '${request.selector.slice(0, 80)}' became visible within ${seconds(limit)} s`
+          : `'${awaited.slice(0, 80)}' did not appear within ${seconds(limit)} s` };
       await abortable(delay(100), signal);
     }
   }

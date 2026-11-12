@@ -229,7 +229,8 @@ const LAST_ONLY = new Set<BrowserToolAction>(["screenshot", "close"]);
 function browserArguments(args: Record<string, unknown>): Args {
   const value = args as Args, action = value.action;
   if (value.selector !== undefined) {
-    if (!ELEMENT_ACTIONS.has(action) && action !== "wait_for") throw new Error(`browser ${action} does not take selector; it names the element for click, fill, select, focus and scroll, and what wait_for waits for.`);
+    if (!ELEMENT_ACTIONS.has(action) && action !== "wait_for")
+      throw new Error(`browser ${action} does not take selector; it names the element for click, fill, select, focus and scroll, and what wait_for waits for.`);
     if (value.ref !== undefined) throw new Error(`browser ${action} takes ref or selector, not both.`);
     const problem = cssSelectorProblem(value.selector);
     if (problem) throw new Error(`browser ${action} selector: ${problem}.`);
@@ -260,7 +261,9 @@ function browserArguments(args: Record<string, unknown>): Args {
       if (value.key !== undefined) key();
       break;
     case "focus": ref(); break;
-    case "wait_for": if (!value.selector) throw new Error("browser wait_for needs selector: plain CSS; it waits until an element that matches is visible."); break;
+    case "wait_for":
+      if (!value.selector) throw new Error("browser wait_for needs selector: plain CSS; it waits until an element that matches is visible.");
+      break;
     case "press": if (value.key === undefined) throw new Error("browser press needs key, such as Enter, Tab, Escape, ArrowDown or Control+A."); key(); break;
     case "scroll": if (value.ref !== undefined) ref(); break;
     case "wait": if (!value.text && value.ms === undefined) throw new Error("browser wait needs text or ms."); break;
@@ -668,6 +671,17 @@ function actionPhrase(action: Interaction["action"], target: Target, key?: strin
   return `pressing ${key}${keyTarget(target) ? ` on '${name}'` : ""}`;
 }
 
+/** What an action on an element did, as the reply's first words. */
+function actedHead(args: Args, target: Target, keyName?: string): string {
+  switch (args.action) {
+    case "click": return `Clicked ${described(target)}`;
+    case "fill": return `Typed ${plural([...(args.value ?? "")].length, "character")} into ${described(target)}${keyName ? ` and pressed ${keyName}` : ""}`;
+    case "select": return `Chose '${cut(args.value ?? "", 60)}' in ${described(target)}`;
+    case "focus": return `Focused ${described(target)}`;
+    default: return `Pressed ${keyName}${keyTarget(target) ? ` on ${described(target)}` : ""}`;
+  }
+}
+
 type Interaction = { action: "click" | "fill" | "select" | "focus" | "press"; args: Args };
 /** The element an action names, as main takes it: a ref, or a selector main turns into one. */
 const elementOf = (args: Args): Pick<BrowserRequest, "ref" | "selector"> => (args.ref ? { ref: args.ref } : args.selector ? { selector: args.selector } : {});
@@ -710,7 +724,8 @@ const MAIN_CHANGED = / after it was checked; (nothing was \w+)$/;
  * and settleHeld asks the user about each and answers main. Passwords, beacons and the rest are refused in both.
  */
 async function interact(bridge: BrowserBridge, { action, args }: Interaction, context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void): Promise<Interacted> {
-  const request: BrowserRequest = { session: state.key, action, ...elementOf(args), ...(args.value !== undefined && (action === "fill" || action === "select") ? { value: args.value } : {}), ...(args.key ? { key: args.key } : {}) };
+  const value = args.value !== undefined && (action === "fill" || action === "select") ? { value: args.value } : {};
+  const request: BrowserRequest = { session: state.key, action, ...elementOf(args), ...value, ...(args.key ? { key: args.key } : {}) };
   const keyName = args.key === undefined ? undefined : keyLabel(args.key);
   let checked: Partial<BrowserRequest> = {}, inspectedElement: ElementFacts | undefined, secret = false;
   if (action !== "click" && action !== "focus") {
@@ -784,7 +799,8 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
   context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void, outcomes: RequestOutcome[], refused: RefusedRequest[], addMore: (more: number) => void): Promise<BrowserReply> {
   const mode = action.mode, pageScope = urlScope(action.pageUrl, root);
   const bot = context.bot ? botIdentity(context.bot, false) : { id: "agent", name: "The agent", avatar: "✦", color: "#a78bfa" };
-  const typed = action.action === "fill" || action.action === "select" ? { text: action.secret ? hidden(action.args.value ?? "") : cut(action.args.value ?? "", 200) } : {};
+  const typed = action.action === "fill" || action.action === "select"
+    ? { text: action.secret ? hidden(action.args.value ?? "") : cut(action.args.value ?? "", 200) } : {};
   let reply = first, settled = false;
   // The final decision: nothing more is asked, and main cancels every held request that was not approved before it.
   const cancelRest = (): BrowserRequest => ({ session: state.key, action: "decide", decisions: [], final: true });
@@ -1068,11 +1084,7 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
         const sent = report.fields.sent as string[] | undefined, options = { extra: report.fields, ...(report.head ? { head: report.head } : {}) };
         return { kind: "failure", reply, error: sent ? alreadySent(sent, phrase, reason) : reason, options };
       }
-      const head = report.head ?? (args.action === "click" ? `Clicked ${described(target)}`
-        : args.action === "fill" ? `Typed ${plural([...(args.value ?? "")].length, "character")} into ${described(target)}${keyName ? ` and pressed ${keyName}` : ""}`
-        : args.action === "select" ? `Chose '${cut(args.value ?? "", 60)}' in ${described(target)}`
-        : args.action === "focus" ? `Focused ${described(target)}`
-        : `Pressed ${keyName}${keyTarget(target) ? ` on ${described(target)}` : ""}`);
+      const head = report.head ?? actedHead(args, target, keyName);
       // A request that went out or was held back is something to look at before the next step.
       const ends = Boolean(error) || Object.keys(report.fields).length > 0;
       const options = { parts: report.parts, extra };
@@ -1090,9 +1102,11 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
     // wait_for is the bridge's wait with a selector: until an element that matches is visible, as a check's step waits.
     case "wait": case "wait_for": {
       const selector = args.action === "wait_for" ? args.selector : undefined, text = selector ? undefined : args.text || undefined, awaited = selector ?? text;
-      const reply = await call({ session: key, action: "wait", ...(text ? { text } : {}), ...(selector ? { selector } : {}), ...(args.ms !== undefined ? { ms: args.ms } : {}) });
+      const awaiting = { ...(text ? { text } : {}), ...(selector ? { selector } : {}) };
+      const reply = await call({ session: key, action: "wait", ...awaiting, ...(args.ms !== undefined ? { ms: args.ms } : {}) });
       if (!reply.page) return failure(reply, NO_SNAPSHOT);
-      const head = awaited ? (reply.found ? `'${cut(awaited, 60)}' ${selector ? "is visible" : "appeared"}` : reply.error ?? `'${cut(awaited, 60)}' did not appear`) : `Waited ${seconds(args.ms ?? 0)}`;
+      const came = `'${cut(awaited ?? "", 60)}' ${selector ? "is visible" : "appeared"}`;
+      const head = awaited ? (reply.found ? came : reply.error ?? `'${cut(awaited, 60)}' did not appear`) : `Waited ${seconds(args.ms ?? 0)}`;
       // What never came is an error with the page as it is now: a red stage, and the model sees what is there instead.
       const extra = { ...(awaited ? { found: Boolean(reply.found) } : {}), ...(reply.error ? { error: reply.error } : {}) }, ends = Boolean(reply.error);
       if (moved(reply)) return { kind: "page", reply, head: `${head} · opened ${displayUrl(reply.url, root)}`, ends, options: { navigated: true } };

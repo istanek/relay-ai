@@ -17,9 +17,11 @@
  * same words without two that the tool makes of others: reload opens the page's own address again, and wait_for is
  * wait with a selector.
  */
-export const BROWSER_TOOL_ACTIONS = ["open", "snapshot", "viewport", "click", "fill", "select", "focus", "press", "reload", "scroll", "wait", "wait_for", "screenshot", "back", "close"] as const;
+export const BROWSER_TOOL_ACTIONS = ["open", "snapshot", "viewport", "click", "fill", "select", "focus", "press", "reload", "scroll", "wait", "wait_for",
+  "screenshot", "back", "close"] as const;
 export type BrowserToolAction = typeof BROWSER_TOOL_ACTIONS[number];
-export const BROWSER_ACTIONS = ["open", "snapshot", "viewport", "click", "fill", "select", "focus", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
+export const BROWSER_ACTIONS = ["open", "snapshot", "viewport", "click", "fill", "select", "focus", "press", "scroll", "wait",
+  "screenshot", "back", "close"] as const;
 export type BrowserAction = typeof BROWSER_ACTIONS[number];
 
 /**
@@ -36,7 +38,8 @@ export function browserCallSteps(args: Record<string, unknown>): Record<string, 
 const RECORDED_AS: Record<string, BrowserToolAction> = { type: "fill" };
 /** The actions a call names, in order and in today's words; a step without a known action names none. */
 export const browserCallActions = (args: Record<string, unknown>): BrowserToolAction[] =>
-  browserCallSteps(args).map(step => RECORDED_AS[String(step.action)] ?? step.action).filter((action): action is BrowserToolAction => (BROWSER_TOOL_ACTIONS as readonly unknown[]).includes(action));
+  browserCallSteps(args).map(step => RECORDED_AS[String(step.action)] ?? step.action)
+    .filter((action): action is BrowserToolAction => (BROWSER_TOOL_ACTIONS as readonly unknown[]).includes(action));
 /** One word for what a call did: its action, or "steps" for a sequence. */
 export const browserCallLabel = (args: Record<string, unknown>): string | undefined => (Array.isArray(args.steps) ? "steps" : browserCallActions(args)[0]);
 
@@ -56,7 +59,10 @@ export type BrowserRequest = {
   blockedOrigins?: string[];
   /** click, fill, select, focus, scroll: a ref such as e3 from the latest snapshot. */
   ref?: string;
-  /** click, fill, select, focus, scroll: instead of ref, plain CSS that names exactly one element (the rule a check's step follows). wait: what to wait for, any visible element that matches. */
+  /**
+   * click, fill, select, focus, scroll: instead of ref, plain CSS that names exactly one element (the rule a check's step
+   * follows). wait: what to wait for, any visible element that matches.
+   */
   selector?: string;
   /** fill: the new value (replaces the field's); select: the option's value or label. */
   value?: string;
@@ -73,7 +79,10 @@ export type BrowserRequest = {
   height?: number;
   /** open, snapshot: keep only elements and text lines containing this, before the caps apply. */
   filter?: string;
-  /** click, fill, select, focus, press: resolve and describe the target without acting (the typing checks); main's refusals come back as error, as when acting. */
+  /**
+   * click, fill, select, focus, press: resolve and describe the target without acting (the typing checks); main's refusals
+   * come back as error, as when acting.
+   */
   phase?: "inspect";
   /** click, fill, select, focus, press: act only when the target's fingerprint still matches the inspected one. */
   expect?: string;

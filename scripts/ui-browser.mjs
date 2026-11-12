@@ -440,14 +440,17 @@ try {
   assert.equal(reply.page.elements.find(item => item.ref === refs.Password).value, "(7 characters hidden)");
   assert.ok(!JSON.stringify(reply).includes("hunter2"), "a typed password never comes back");
   // One word, one meaning, as in a browser check: a list is chosen from with select, and fill says so (2026-11-12).
-  assert.match((await act({ session: "s1", action: "fill", ref: refs.Size, value: "large" })).error ?? "", /is a select; use select with the option's label or value/);
-  assert.match((await act({ session: "s1", action: "select", ref: refs.Name, value: "large" })).error ?? "", /is not a list of options \(a select element\); use fill for a field/);
+  assert.match((await act({ session: "s1", action: "fill", ref: refs.Size, value: "large" })).error ?? "",
+    /is a select; use select with the option's label or value/);
+  assert.match((await act({ session: "s1", action: "select", ref: refs.Name, value: "large" })).error ?? "",
+    /is not a list of options \(a select element\); use fill for a field/);
   reply = ok(await act({ session: "s1", action: "select", ref: refs.Size, value: "large" }), "choose option");
   assert.equal(reply.page.elements.find(item => item.ref === refs.Size).value, "Large");
   // focus puts the keyboard focus on an element and does nothing else; the next key goes there.
   reply = ok(await act({ session: "s1", action: "focus", ref: refs.Name }), "focus the name field");
   assert.equal(reply.element.name, "Name"); assert.equal(reply.held, undefined, "focusing sends nothing");
-  assert.equal(ok(await act({ session: "s1", action: "press", key: "Tab", phase: "inspect" }), "what Tab would leave").element.name, "Name", "the focus is on the field");
+  const tabbed = ok(await act({ session: "s1", action: "press", key: "Tab", phase: "inspect" }), "what Tab would leave");
+  assert.equal(tabbed.element.name, "Name", "the focus is on the field");
   // wait with a selector: any visible element that matches, where an action needs exactly one; what is not there fails in time.
   reply = ok(await act({ session: "s1", action: "wait", selector: "input", ms: 2000 }), "wait for a selector that several elements match");
   assert.equal(reply.found, true);
