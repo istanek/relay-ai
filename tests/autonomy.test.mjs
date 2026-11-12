@@ -5,7 +5,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, db, finishRun, getRun, getConversation, deleteConversation, listMessages, listConversations } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/agent/runs.ts";
-import { executeRun, runAnswer } from "../lib/agent/execution.ts";
+import { executeRun, NO_SUMMARY, runAnswer } from "../lib/agent/execution.ts";
 import { delegateTasks, delegatedRuns } from "../lib/team/delegation.ts";
 import { createTask, changeTask, scheduledTasks, settleTasks, taskHistory, tickTasks, stopScheduler } from "../lib/team/scheduledTasks.ts";
 import { asWorker } from "../lib/team/workerPolicy.ts";
@@ -216,13 +216,17 @@ test("recorded background learning cannot hide a worker's final answer", () => {
 
 // Live ABYSS run, 2026-11-10: in its closing turn (no tools offered) the local worker wrote a tool call as text, and the
 // coordinator read raw <function=list_files> markup in every handback.
-test("a tool call written as text is left out of the handback; prose made only of one stays as it is", () => {
+test("a tool call written as text is left out of the handback; a response made only of one is handed back as no summary", () => {
   const row = { role: "assistant", run_id: "run", state: "done", tool_calls: "", bot_snapshot: "{}" };
   const qwen = "22/23 pass. Only c19 fails at setup step 1.\n\n<tool_call> <function=list_files> <parameter=path> abyss-demo </parameter> </function> </tool_call>";
   assert.equal(runAnswer([{ ...row, content: qwen }], "run"), "22/23 pass. Only c19 fails at setup step 1.");
   assert.equal(runAnswer([{ ...row, content: 'Done.\n<tool_call>\n{"name": "update_plan"' }], "run"), "Done.", "an unclosed call is cut too");
-  const only = "<tool_call><function=list_files></function></tool_call>";
-  assert.equal(runAnswer([{ ...row, content: only }], "run"), only, "nothing is invented when there is no prose");
+  // Until 2026-11-12 such a response was handed back as it was, so that nothing was invented. The live run of that
+  // day showed what the coordinator then reads as the worker's answer after 64 turns: a click that never happened.
+  for (const only of ["<tool_call><function=list_files></function></tool_call>", "<tool_call>\n<function=browser>\n<parameter=action>\nclick\n</parameter>\n<parameter=ref>\ne48\n</parameter>\n</function>\n</tool_call>"]) {
+    assert.equal(runAnswer([{ ...row, content: only }], "run"), NO_SUMMARY);
+  }
+  assert.match(NO_SUMMARY, /^\(No summary: .*ran nothing\.\)$/);
 });
 
 test("parent cancellation stops every worker", async () => {

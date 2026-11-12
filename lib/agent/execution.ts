@@ -71,15 +71,18 @@ export function runAnswer(rows: readonly MessageRow[], runId: string): string {
   return withoutTextToolCalls(parts.join("\n\n"));
 }
 
+/** What a handback says in place of a closing response that was nothing but a tool call written as text. */
+export const NO_SUMMARY = "(No summary: the closing response was only a tool call written as text, which ran nothing.)";
+
 /**
  * A tool call the model wrote as text (Qwen's <tool_call><function=...>, Hermes' <tool_call>{...}) ran nothing: local
  * models do it in a closing turn that offers no tools. In a handback it reads like an action taken, so the parent
- * gets the prose only. The stored message keeps every byte.
+ * gets the prose only, and NO_SUMMARY when there is none: after a batch of 64 turns a coordinator was handed
+ * "<function=browser> click e48" as the worker's answer (live run, 2026-11-12). The stored message keeps every byte.
  */
 function withoutTextToolCalls(answer: string): string {
   if (!answer.includes("<tool_call>")) return answer;
-  const prose = answer.replace(textToolCalls(), "").replace(/\n{3,}/g, "\n\n").trim();
-  return prose || answer;
+  return answer.replace(textToolCalls(), "").replace(/\n{3,}/g, "\n\n").trim() || NO_SUMMARY;
 }
 
 /** Shared lifecycle for interactive chats, scheduled tasks and delegated work. */
