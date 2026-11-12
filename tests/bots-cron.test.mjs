@@ -12,13 +12,13 @@ import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { delegateTasks } from "../lib/delegation.ts";
 import { asWorker } from "../lib/workerPolicy.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { GET as conversation } from "../app/api/conversations/[id]/route.ts";
 import { POST as botApi } from "../app/api/bots/route.ts";
 import { POST as taskApi } from "../app/api/tasks/route.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
+import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {

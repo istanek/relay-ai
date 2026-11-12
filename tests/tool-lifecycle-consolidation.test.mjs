@@ -12,13 +12,13 @@ import { beginRun } from '../lib/runs.ts';
 import { requestRunCancellation, finalRunOutcome } from '../lib/runLifecycle.ts';
 import { callMcpTool, disconnectMcp, saveMcpServer } from '../lib/mcpServers.ts';
 import { savePictures } from '../lib/mcpImages.ts';
-import { operationsForRun, runToolOperation, releaseWorkspaceWriter, recordExternalOperation, assertExternalOperationReplayAllowed, releaseReviewedOperations } from '../lib/toolOperations.ts';
-import { operationEffects } from '../lib/operationEffects.ts';
-import { writeWorkspaceFile, startWorkspaceCommand } from '../lib/workspace.ts';
+import { operationsForRun, runToolOperation, releaseWorkspaceWriter, recordExternalOperation, assertExternalOperationReplayAllowed, releaseReviewedOperations } from '../lib/tools/toolOperations.ts';
+import { operationEffects } from '../lib/tools/operationEffects.ts';
+import { writeWorkspaceFile, startWorkspaceCommand } from '../lib/tools/workspace.ts';
 import { bindRunResources, quiesceRunResources, registerRunResource } from '../lib/runResources.ts';
-import { startBackgroundCommand, stopAllBackgroundCommands } from '../lib/backgroundCommands.ts';
+import { startBackgroundCommand, stopAllBackgroundCommands } from '../lib/tools/backgroundCommands.ts';
 import { registerMcpFromAgent } from '../lib/mcpSetup.ts';
-import { installSkill } from '../lib/skillInstall.ts';
+import { installSkill } from '../lib/tools/skillInstall.ts';
 
 const initial = { ...process.env }, entries = [], cleanups = [];
 // Harness children keep Electron's SQLite ABI; actual tool processes need Node.
@@ -120,7 +120,7 @@ test('crashed MCP owner recovers from structured process identity without replay
 const {createConversation}=await import(${module('lib/storage/db.ts')});
 const {beginRun}=await import(${module('lib/runs.ts')});
 const {saveMcpServer,callMcpTool}=await import(${module('lib/mcpServers.ts')});
-const {runToolOperation}=await import(${module('lib/toolOperations.ts')});
+const {runToolOperation}=await import(${module('lib/tools/toolOperations.ts')});
 const root=${JSON.stringify(root)},entry=beginRun(createConversation('Crash fixture').id,root,'fixture','unused');
 await saveMcpServer({id:'crash',name:'Crash fixture',enabled:true,transport:'stdio',command:${JSON.stringify(node)},args:[${JSON.stringify(resolve('tests/fixtures/mcp-stateful-run.mjs'))},root],cwd:root},true);
 writeFileSync(${JSON.stringify(join(root, 'owner.json'))},JSON.stringify({runId:entry.run.id}));
@@ -157,8 +157,8 @@ test('foreground command identity protects manual release and survives a real ha
   writeFileSync(fixture, `import {writeFileSync} from 'node:fs';
 const {createConversation}=await import(${JSON.stringify(repo + 'lib/storage/db.ts')});
 const {beginRun}=await import(${JSON.stringify(repo + 'lib/runs.ts')});
-const {runToolOperation}=await import(${JSON.stringify(repo + 'lib/toolOperations.ts')});
-const {runWorkspaceCommand}=await import(${JSON.stringify(repo + 'lib/workspace.ts')});
+const {runToolOperation}=await import(${JSON.stringify(repo + 'lib/tools/toolOperations.ts')});
+const {runWorkspaceCommand}=await import(${JSON.stringify(repo + 'lib/tools/workspace.ts')});
 const root=${JSON.stringify(root)},entry=beginRun(createConversation('Foreground crash fixture').id,root,'fixture','unused');
 writeFileSync(${JSON.stringify(join(root, 'foreground-owner.json'))},JSON.stringify({runId:entry.run.id}));
 await runToolOperation('run_command',${JSON.stringify(args)},entry.run.id,root,async()=>({result:await runWorkspaceCommand(${JSON.stringify(command)},30000,root,entry.controller.signal)}),{signal:entry.controller.signal});`);

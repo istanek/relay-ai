@@ -6,9 +6,9 @@ import { addMessage, createConversation, closeDb, finishRun, getRun } from "../l
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
-import { executeTool, availableTools } from "../lib/tools.ts";
-import { STAGE_LABELS } from "../lib/toolMetadata.ts";
-import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
+import { executeTool, availableTools } from "../lib/tools/tools.ts";
+import { STAGE_LABELS } from "../lib/tools/toolMetadata.ts";
+import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
 import { scheduledTasks, stopScheduler, settleTasks } from "../lib/scheduledTasks.ts";
 import { nextCron } from "../lib/cronSchedule.ts";
 import { asWorker } from "../lib/workerPolicy.ts";
@@ -110,7 +110,7 @@ test("invalid schedules are refused before the user is asked, and the owner's co
 test("delegated workers cannot schedule, and the catalog, label and timing texts are pinned", async () => {
   const { context } = setup();
   await assert.rejects(asWorker(() => executeTool("schedule_task", hourly, context)), /Delegated workers may only read/);
-  // Offered once the conversation asks for later or recurring work (lib/onDemandTools.ts).
+  // Offered once the conversation asks for later or recurring work (lib/tools/onDemandTools.ts).
   const asked = createConversation("Every morning");
   addMessage(asked.id, "user", "Send me the news digest every morning.");
   assert.ok(!availableTools().some(tool => tool.function.name === "schedule_task"));

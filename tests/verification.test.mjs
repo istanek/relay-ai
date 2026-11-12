@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { closeDb, createConversation, addMessage, listMessages, getAgentState, getRun, saveContract, finishRun, saveReceipt } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { runChat } from "../lib/llm.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
 import { GET as exportReceipt } from "../app/api/runs/[id]/receipt/route.ts";

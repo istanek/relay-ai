@@ -28,7 +28,7 @@ test("release audit rejects traced private data, nested credentials and secret v
 test("fresh installations use a user-owned workspace and preserve explicit choices", async () => {
   process.env.SPARK_CHAT_DB = ":memory:";
   const previous = process.env.AGENT_WORKSPACE;
-  const { workspaceRoot, WORKSPACE_SETTING } = await import("../lib/workspace.ts");
+  const { workspaceRoot, WORKSPACE_SETTING } = await import("../lib/tools/workspace.ts");
   const { setSetting } = await import("../lib/storage/db.ts");
   try {
     delete process.env.AGENT_WORKSPACE;

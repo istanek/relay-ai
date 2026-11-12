@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { closeDb, createConversation, getAgentState } from "../lib/storage/db.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { contractToolDefinitions } from "../lib/taskContractTools.ts";
 
 const initial = { ...process.env }, cleanups = [];

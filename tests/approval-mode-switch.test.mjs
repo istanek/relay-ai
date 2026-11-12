@@ -29,7 +29,7 @@ test("an ordinary decision leaves the mode alone", async () => {
 
 test("a waiting run tells the desktop shell, and a shell that throws does not hold it up", async () => {
   // The window may be minimised while a run waits, so the shell is told; it must never be able to stop the run.
-  const { approveCodingAction } = await import("../lib/toolApprovals.ts");
+  const { approveCodingAction } = await import("../lib/tools/toolApprovals.ts");
   const seen = [];
   globalThis.__sparkChatApprovalWaiting = (request) => { seen.push(request.tool); throw new Error("a shell that fails"); };
   saveHarnessSettings({ ...harnessSettings(), approvalMode: "ask" });

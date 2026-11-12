@@ -3,7 +3,7 @@ import { lstat, mkdir, open, readdir, readFile, realpath, stat, unlink, writeFil
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { agentHome } from "../memory/agentMemory";
-import { resolveInside } from "../workspace";
+import { resolveInside } from "../tools/workspace";
 import { log } from "../platform/log";
 
 /**

@@ -47,7 +47,7 @@ export function chromeEndCode(code: unknown): string | undefined {
 }
 
 /**
- * The fixed ending of every sentence. "do not open the private browser tool" is also the marker lib/failures.ts keys
+ * The fixed ending of every sentence. "do not open the private browser tool" is also the marker lib/tools/failures.ts keys
  * on, so the wording here and the classification there move together.
  */
 export const CHROME_READ_NEXT = " The page was not read. Do not retry automatically or switch to another browser: do not open the private browser tool, a browser CLI or native input as a substitute. Tell the user in their language what happened and what they can do, then wait for their reply.";

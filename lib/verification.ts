@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { getAgentState, listMessages, saveVerification } from "./storage/db";
 import { splitHandle } from "./prompt/observations";
-import { readWorkspaceFile, resolveInside, runWorkspaceCommand } from "./workspace";
+import { readWorkspaceFile, resolveInside, runWorkspaceCommand } from "./tools/workspace";
 import { excerpt } from "./platform/limits";
 import type { CheckResult, Emit, Verification } from "./types";
 import { artifactPaths, artifactManifest, contractDigest, independentArtifactChecks, retainVerificationEvidence, hasVerifiableArtifacts, taskAcceptanceCoverage, projectCoverageResults } from "./artifactVerification";
@@ -11,7 +11,7 @@ import { assertProjectCheckInputs, planProjectChecks, runProjectChecks } from ".
 import { acceptanceCommandSyntax } from "./acceptanceCommandSyntax";
 import { sourcePageIssue } from "./sourcePageQuality";
 import { sameSourceDocument } from "./sourceUrlIdentity";
-import { NO_ACCEPTANCE_CHECKS, notStarted } from "./failures";
+import { NO_ACCEPTANCE_CHECKS, notStarted } from "./tools/failures";
 import { htmlVersionEvidence, htmlVerificationTarget, HTML_VERSION_COMMAND_BLOCKER } from "./htmlVersionVerification";
 import { codingTask } from "./codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";

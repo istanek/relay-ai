@@ -128,7 +128,7 @@ try {
     } });
     const { createConversation } = require(join(options.root, "lib/storage/db.ts"));
     const { getBot } = require(join(options.root, "lib/bots.ts"));
-    const { executeTool } = require(join(options.root, "lib/tools.ts"));
+    const { executeTool } = require(join(options.root, "lib/tools/tools.ts"));
     const { withGoogleRun, googleAccountsForBot } = require(join(options.root, "lib/googleWorkspacePolicy.ts"));
     const { googleApiRequest } = require(join(options.root, "lib/googleWorkspace.ts"));
     const conversation = createConversation("Independent live mailbox reference", "spark");

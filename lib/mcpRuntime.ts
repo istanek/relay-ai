@@ -2,9 +2,9 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentHome } from "./memory/agentMemory";
 import { commandEnvironment } from "./security/commandEnvironment";
-import { ensureDevelopmentRuntime, runDevelopmentHelper } from "./developmentRuntime";
+import { ensureDevelopmentRuntime, runDevelopmentHelper } from "./tools/developmentRuntime";
 import type { McpServerConfig } from "./mcpServers";
-import { prependPath } from "./runtimePaths";
+import { prependPath } from "./tools/runtimePaths";
 
 export function mcpRuntimeKind(command: string) {
   return /^(npx|npx\.cmd)$/i.test(command) ? "node" : /^(uvx|uvx\.exe)$/i.test(command) ? "python" : null;

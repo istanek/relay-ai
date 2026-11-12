@@ -1,4 +1,4 @@
-import type { ToolApprovalRequest } from "./types";
+import type { ToolApprovalRequest } from "../types";
 
 /** Shared by the card and decision endpoint: Auto cannot replace consent required by a separate policy. */
 export function canStopAskingForApproval(request: ToolApprovalRequest): boolean {

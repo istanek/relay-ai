@@ -1,7 +1,7 @@
 import { sameOriginJson } from "@/lib/security/http";
-import { imageGenerationConfigured } from "@/lib/imageGeneration";
+import { imageGenerationConfigured } from "@/lib/tools/imageGeneration";
 import { generateBotIcon } from "@/lib/botIconGeneration";
-import { imageGenerationFailure } from "@/lib/imageGenerationError";
+import { imageGenerationFailure } from "@/lib/tools/imageGenerationError";
 import { log } from "@/lib/platform/log";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

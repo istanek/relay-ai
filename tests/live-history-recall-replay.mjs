@@ -12,7 +12,7 @@ let closeDb;
 try {
   const database = await import('../lib/storage/db.ts'); closeDb = database.closeDb;
   const { addMessage, db } = database;
-  const { executeTool } = await import('../lib/tools.ts');
+  const { executeTool } = await import('../lib/tools/tools.ts');
   const run = db().prepare('SELECT id,conversation_id FROM runs ORDER BY started DESC LIMIT 1').get();
   assert.ok(run);
   // The copied attempt is intentionally interrupted after the real crash;

@@ -2,8 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { linkSync, lstatSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { displayPath, MAX_READ_BYTES, resolveInside, WorkspaceHashConflict } from "./workspace";
-import type { MessageRow } from "./storage/db";
-import { splitHandle } from "./prompt/observations";
+import type { MessageRow } from "../storage/db";
+import { splitHandle } from "../prompt/observations";
 
 /** Only this attempt's actual refused edit can identify a later full-file
  * creation as its recovery. A filename or assistant prose alone proves nothing. */

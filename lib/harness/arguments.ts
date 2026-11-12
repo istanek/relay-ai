@@ -1,7 +1,7 @@
-import type { Schema } from "../toolTypes";
+import type { Schema } from "../tools/toolTypes";
 
 /**
- * Checking a tool call's arguments against its schema, for every tool (lib/tools.ts executeTool) and for a schema
+ * Checking a tool call's arguments against its schema, for every tool (lib/tools/tools.ts executeTool) and for a schema
  * that holds the same fields a second time (a browser call's steps, lib/browserTool.ts). Every rejection names the
  * bound and what arrived, so the model corrects it in one round.
  */

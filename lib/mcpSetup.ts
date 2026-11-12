@@ -2,9 +2,9 @@ import { isAbsolute, join } from "node:path";
 import { agentHome } from "./memory/agentMemory";
 import { mcpServers, publicMcpServers, saveMcpServer, listMcpTools, mcpRequirements, type McpServerConfig } from "./mcpServers";
 import { mcpRuntimeKind } from "./mcpRuntime";
-import { developmentPlan } from "./developmentRuntime";
+import { developmentPlan } from "./tools/developmentRuntime";
 import { credentialFragments } from "./security/secretValues";
-import { assertOperationMayCommit, operationEffects, settledOperationFailure } from "./operationEffects";
+import { assertOperationMayCommit, operationEffects, settledOperationFailure } from "./tools/operationEffects";
 
 const field = (value: unknown, name: string, max: number) => { if (typeof value !== "string" || !value.trim() || value.length > max || /[\0\r\n]/.test(value)) throw new Error(`Invalid ${name}.`); return value.trim(); };
 function publicUrl(value: unknown, name: string) {

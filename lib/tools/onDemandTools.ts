@@ -1,5 +1,5 @@
-import { db } from "./storage/db";
-import { wantsBotBuilding } from "./botBuilding";
+import { db } from "../storage/db";
+import { wantsBotBuilding } from "../botBuilding";
 
 /**
  * Tools that join a conversation only once it has asked for them.

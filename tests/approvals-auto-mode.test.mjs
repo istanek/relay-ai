@@ -6,10 +6,10 @@ import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { createConversation, closeDb, finishRun } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { executeTool } from "../lib/tools.ts";
-import { pendingApprovals, decideApproval, approveCodingAction } from "../lib/toolApprovals.ts";
-import { canStopAskingForApproval } from "../lib/toolApprovalPolicy.ts";
-import { readWorkspaceFile, editWorkspaceFile } from "../lib/workspace.ts";
+import { executeTool } from "../lib/tools/tools.ts";
+import { pendingApprovals, decideApproval, approveCodingAction } from "../lib/tools/toolApprovals.ts";
+import { canStopAskingForApproval } from "../lib/tools/toolApprovalPolicy.ts";
+import { readWorkspaceFile, editWorkspaceFile } from "../lib/tools/workspace.ts";
 import { GET } from "../app/api/tool-approvals/route.ts";
 
 const initial = { ...process.env }, cleanups = [];

@@ -7,7 +7,7 @@ import { prepareMessages, requestWindow, requiredInputReserve, estimateTokens } 
 import { tokenCounter } from '../lib/prompt/contextPolicy.ts';
 import { archiveIfLarge, recall, withHandle } from '../lib/prompt/observations.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
-import { executeTool } from '../lib/tools.ts';
+import { executeTool } from '../lib/tools/tools.ts';
 import { asCodingWorker, asWorker, workerInstruction } from '../lib/workerPolicy.ts';
 import { recordOutputRecovery } from '../lib/runLoopTurn.ts';
 import { bindRunToTask } from '../lib/taskCoordinator.ts';

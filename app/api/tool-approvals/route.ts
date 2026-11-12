@@ -1,4 +1,4 @@
-import { pendingApprovals, decideApproval } from "@/lib/toolApprovals";
+import { pendingApprovals, decideApproval } from "@/lib/tools/toolApprovals";
 import { harnessSettings, saveHarnessSettings } from "@/lib/storage/harnessSettings";
 import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";

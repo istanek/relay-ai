@@ -2,10 +2,10 @@ import { readConfig, envKey, type Endpoint } from "./provider";
 import { validateApiKey } from "../security/credentials";
 import { savedKeyUnopened } from "../security/secretStore";
 import type { ConnectionSettings } from "../types";
-import { imageGenerationPath } from "../imageGeneration";
+import { imageGenerationPath } from "../tools/imageGeneration";
 import { isReasoningChoice, type ReasoningChoice } from "./reasoning";
 import { legacyRequested, legacyWindow, localServerConnection } from "./localModelConnection";
-import { searchKeyRejection } from "../search";
+import { searchKeyRejection } from "../tools/search";
 
 const hasKey = (key?: string) => Boolean(key && key !== "not-needed");
 export function connectionSettings(): ConnectionSettings {

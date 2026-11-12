@@ -7,7 +7,7 @@ import { addMessage, closeDb, createConversation, finishRun, getRun, listMessage
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { answerAllowance, delegateTasks, delegatedRuns } from "../lib/delegation.ts";
 import { taskContext } from "../lib/taskCoordinator.ts";
-import { availableTools, executeTool } from "../lib/tools.ts";
+import { availableTools, executeTool } from "../lib/tools/tools.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 
 const initial = { ...process.env }, cleanups = [];

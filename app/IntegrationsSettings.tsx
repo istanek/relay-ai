@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import type { SkillCompatibility } from "@/lib/skillCompatibility";
+import type { SkillCompatibility } from "@/lib/tools/skillCompatibility";
 
 type Server = { id: string; name: string; enabled: boolean; transport: "stdio" | "http" | "sse"; url: string; command: string; args: string[]; cwd: string; tokenConfigured?: boolean; envNames?: string[]; status?: string; tools?: number; error?: string; requiredEnv?: string[]; publicEnv?: string[]; publicEnvValues?: Record<string, string>; authentication?: "none" | "bearer" | "oauth"; sourceUrl?: string; missing?: string[]; oauth?: boolean;
   oauthSignedIn?: boolean; authorization?: { status: "pending" | "exchanging" | "connected" | "cancelled" | "expired" | "error"; error?: string } | null };

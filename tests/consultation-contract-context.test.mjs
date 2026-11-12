@@ -8,7 +8,7 @@ import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, 
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { delegateTasks } from '../lib/delegation.ts';
 import { getBot, saveBot } from '../lib/bots.ts';
-import { executeTool } from '../lib/tools.ts';
+import { executeTool } from '../lib/tools/tools.ts';
 import { taskContext } from '../lib/taskCoordinator.ts';
 import { runEvidenceContract } from '../lib/prompt/runEvidenceContext.ts';
 

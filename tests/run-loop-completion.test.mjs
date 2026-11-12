@@ -11,7 +11,7 @@ import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { evaluateFinalAnswer, runResumeVerification } from "../lib/runLoopCompletion.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
 import { recordRunArtifacts } from "../lib/artifactRegistry.ts";
 import { hasVerifiableArtifacts } from "../lib/artifactVerification.ts";

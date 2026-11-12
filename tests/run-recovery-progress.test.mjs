@@ -11,7 +11,7 @@ import { recoveryPacket, recoveryInstruction } from "../lib/runRecovery.ts";
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages, saveContract, saveReceipt } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { runChat } from "../lib/llm.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { readContract } from "../lib/harness/contract.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 

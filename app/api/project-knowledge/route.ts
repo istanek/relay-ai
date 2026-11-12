@@ -1,5 +1,5 @@
 import { sameOriginJson } from "@/lib/security/http";
-import { workspaceRoot } from "@/lib/workspace";
+import { workspaceRoot } from "@/lib/tools/workspace";
 import { deleteProjectKnowledge, listProjectKnowledge, ProjectKnowledgeError, projectKnowledgeWorkspace, saveProjectKnowledge, shareProjectKnowledge } from "@/lib/memory/projectKnowledge";
 
 export const runtime = "nodejs";

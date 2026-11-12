@@ -2,8 +2,8 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { closeDb, createConversation, addMessage } from "../lib/storage/db.ts";
-import { ON_DEMAND_NAMES, ON_DEMAND_TOOLS, onDemandToolsFor } from "../lib/onDemandTools.ts";
-import { availableTools, tools } from "../lib/tools.ts";
+import { ON_DEMAND_NAMES, ON_DEMAND_TOOLS, onDemandToolsFor } from "../lib/tools/onDemandTools.ts";
+import { availableTools, tools } from "../lib/tools/tools.ts";
 import { minimumLocalWindow } from "../lib/models/localWindowMinimum.ts";
 import { tempWorkspace } from "./helpers.mjs";
 

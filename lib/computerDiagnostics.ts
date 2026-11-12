@@ -2,8 +2,8 @@ import { lstatSync, realpathSync, statSync } from "node:fs";
 import { arch, cpus, freemem, machine, platform, release, totalmem } from "node:os";
 import { delimiter, isAbsolute, join, resolve, win32 } from "node:path";
 import type { ComputerAccess } from "./botTypes";
-import { managedExecutable } from "./runtimePaths";
-import { listWorkspace, readWorkspaceFile, resolveInside } from "./workspace";
+import { managedExecutable } from "./tools/runtimePaths";
+import { listWorkspace, readWorkspaceFile, resolveInside } from "./tools/workspace";
 
 const samePath = (left: string, right: string) => process.platform === "win32"
   ? left.toLowerCase() === right.toLowerCase() : left === right;

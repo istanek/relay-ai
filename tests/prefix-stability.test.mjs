@@ -30,7 +30,7 @@ const { getBot, saveBot } = await import("../lib/bots.ts");
 const { delegateTasks } = await import("../lib/delegation.ts");
 const { WORKER_INSTRUCTION } = await import("../lib/workerPolicy.ts");
 const { saveUiPreferences } = await import("../lib/storage/uiPreferences.ts");
-const { availableTools, executeTool } = await import("../lib/tools.ts");
+const { availableTools, executeTool } = await import("../lib/tools/tools.ts");
 const { POST: chat } = await import("../app/api/chat/route.ts");
 
 const original = { ...process.env }, cleanups = [];

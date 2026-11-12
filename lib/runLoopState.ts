@@ -44,7 +44,7 @@ export function runStats(ledger: RunLedger, started: number, endpointLabel: stri
     ...(ledger.speed ? { speed: speedStats(ledger.speed) } : {}) };
 }
 
-/** When a tool's wait for another chat's workspace gives up (lib/toolOperations.ts): the run keeps its closing reserve. */
+/** When a tool's wait for another chat's workspace gives up (lib/tools/toolOperations.ts): the run keeps its closing reserve. */
 export function waitDeadline(ctx: Pick<RunContext, "remainingMs" | "summaryReserveMs">): number | undefined {
   const remaining = ctx.remainingMs?.();
   return remaining !== undefined && Number.isFinite(remaining) ? Date.now() + Math.max(0, remaining - ctx.summaryReserveMs) : undefined;

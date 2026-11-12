@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { describeMissingEdit, editWorkspaceFile, writeWorkspaceFile } from "../lib/workspace.ts";
+import { describeMissingEdit, editWorkspaceFile, writeWorkspaceFile } from "../lib/tools/workspace.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const cleanups = [];

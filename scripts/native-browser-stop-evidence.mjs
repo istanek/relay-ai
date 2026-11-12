@@ -10,7 +10,7 @@ import { closeDb, createConversation, finishRun } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { saveHarnessSettings } from '../lib/storage/harnessSettings.ts';
 import { runBrowser } from '../lib/browserTool.ts';
-import { operationsForRun, runToolOperation, assertExternalOperationReplayAllowed } from '../lib/toolOperations.ts';
+import { operationsForRun, runToolOperation, assertExternalOperationReplayAllowed } from '../lib/tools/toolOperations.ts';
 
 // Real hidden Chromium + production browser tool + SQLite journal + actual
 // loopback POST. Only the destination service is a fixture. No model or account.

@@ -178,7 +178,7 @@ try {
     const { getBot } = require(join(projectRoot, "lib/bots.ts"));
     const { withGoogleRun, googleAccountsForBot } = require(join(projectRoot, "lib/googleWorkspacePolicy.ts"));
     const { googleApiRequest } = require(join(projectRoot, "lib/googleWorkspace.ts"));
-    const { executeTool } = require(join(projectRoot, "lib/tools.ts"));
+    const { executeTool } = require(join(projectRoot, "lib/tools/tools.ts"));
     const conversation = createConversation("Live Google read verification", "spark");
     return withGoogleRun(conversation.id, "spark", async () => {
       const available = googleAccountsForBot();

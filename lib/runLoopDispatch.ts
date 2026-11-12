@@ -1,7 +1,7 @@
 import { addAttachment, addMessage, db, getObservation } from "./storage/db";
 import { archiveIfLarge, splitHandle, withHandle } from "./prompt/observations";
-import { STAGE_ICONS, STAGE_LABELS, availableTools, executeTool } from "./tools";
-import { classifyFailure } from "./failures";
+import { STAGE_ICONS, STAGE_LABELS, availableTools, executeTool } from "./tools/tools";
+import { classifyFailure } from "./tools/failures";
 import { botIdentity, type BotHandoff } from "./botTypes";
 import { SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "./platform/log";

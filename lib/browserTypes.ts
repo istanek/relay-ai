@@ -322,7 +322,7 @@ export type BrowserViewStatus = {
   seq: number;
 };
 
-/** A screenshot the browser tool saved (lib/artifacts.ts saveBrowserScreenshot): the live view already shows that page. */
+/** A screenshot the browser tool saved (lib/tools/artifacts.ts saveBrowserScreenshot): the live view already shows that page. */
 export const isBrowserScreenshot = (path: string): boolean => /^screenshots\/browser-[0-9a-f]{10}(?:[0-9a-f]{10}|-[0-9a-f]{8})?\.png$/.test(path);
 
 /**

@@ -1,6 +1,6 @@
 import { getRun } from "@/lib/storage/db";
-import { workspaceRoot } from "@/lib/workspace";
-import { openableArtifactPath, readImageArtifact, readPdfArtifact } from "@/lib/artifacts";
+import { workspaceRoot } from "@/lib/tools/workspace";
+import { openableArtifactPath, readImageArtifact, readPdfArtifact } from "@/lib/tools/artifacts";
 import { sameOriginJson } from "@/lib/security/http";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { ToolApprovalRequest } from "@/lib/types";
-import { APPROVAL_NOTES, STAGE_LABELS } from "@/lib/toolMetadata";
+import { APPROVAL_NOTES, STAGE_LABELS } from "@/lib/tools/toolMetadata";
 import { portableJson } from "./portableTypes";
 
 export default function PortableApproval({ conversationId, runId }: { conversationId: string; runId: string }) {

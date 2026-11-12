@@ -1,6 +1,6 @@
 import { boundedNumber, combinedSignal, wait } from "../platform/limits";
 import { sseData } from "../platform/sse";
-import type { ToolDefinition } from "../toolTypes";
+import type { ToolDefinition } from "../tools/toolTypes";
 import type { RunContextRef } from "../prompt/runContext";
 import { log, describeError } from "../platform/log";
 import { harnessSettings } from "../storage/harnessSettings";

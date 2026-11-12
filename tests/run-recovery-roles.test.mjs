@@ -9,7 +9,7 @@ import { runChat } from '../lib/llm.ts';
 import { recoveryInstruction, recoveryPacket } from '../lib/runRecovery.ts';
 import { PROGRESS_CORRECTION } from '../lib/runProgress.ts';
 import { bindRunToTask, recordTaskContract, taskContext } from '../lib/taskCoordinator.ts';
-import { executeTool } from '../lib/tools.ts';
+import { executeTool } from '../lib/tools/tools.ts';
 import { readContract } from '../lib/harness/contract.ts';
 import { asCodingWorker, asWorker } from '../lib/workerPolicy.ts';
 import { getBot } from '../lib/bots.ts';

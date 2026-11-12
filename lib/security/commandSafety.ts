@@ -13,7 +13,7 @@ import type { CommandRisk } from "../types";
  * (`Get-ChildItem C:\x | Remove-Item -Recurse`, `cd ~/old; rm -rf .`, `$p = "C:\x"; Remove-Item $p -Recurse`).
  *
  * The key-store rule (keyStoreReach) is judged over the whole text and the decoded body of an -EncodedCommand,
- * also for a stdio MCP server's command and folders (mcpServerReach) and a script a model writes (lib/toolApprovals.ts);
+ * also for a stdio MCP server's command and folders (mcpServerReach) and a script a model writes (lib/tools/toolApprovals.ts);
  * what passes it is listed below.
  */
 // Backtick, backslash and caret line continuations are joined first, so a path on the next line still belongs to its command.
@@ -140,7 +140,7 @@ const RULES: { kind: CommandRisk["kind"]; pattern: RegExp; reason: string; outsi
 // What passes, honestly: names built at run time ('config.' + 'env', character codes, a variable holding the whole
 // profile path), other encodings (hex, compression, a custom alphabet), base64 decoded into a file that a later command
 // runs, a script fetched from the web or written without naming the files or the decryption, a script saved under a
-// non-script extension and run through its interpreter (only script files are judged when written, lib/toolApprovals.ts,
+// non-script extension and run through its interpreter (only script files are judged when written, lib/tools/toolApprovals.ts,
 // since reports name DPAPI), a recursive search of the whole home folder for key-like text (every file, a bare *),
 // mcp_call arguments (never judged: a filesystem server reads any path inside the folders it was given), a wildcard or
 // step up more than 1,024 characters into a path past the profile or roaming folder, a Join-Path whose 'Local State'

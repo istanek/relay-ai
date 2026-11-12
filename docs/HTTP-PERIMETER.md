@@ -200,14 +200,14 @@ Proof and app-only screenshot stay under ignored `tests/.tmp/native-http-perimet
 ## fetch_page
 
 `fetch_page` reads a page the model names, so it has its own outbound boundary
-(2026-10-21, `lib/pageFetch.ts`). Before that it checked only the scheme,
+(2026-10-21, `lib/tools/pageFetch.ts`). Before that it checked only the scheme,
 followed redirects anywhere and buffered any body whole, so text injected into a
 page or an email could have the model read a local model server, ComfyUI, a
 router or an intranet page and send it on with a second fetch.
 
 - Every hop, the first and each redirect (at most five, followed by hand), is
   resolved first, and every address must be public (`publicAddress` in
-  `lib/publicDownload.ts`). The connection is pinned to the checked addresses,
+  `lib/tools/publicDownload.ts`). The connection is pinned to the checked addresses,
   so a name that answers differently a moment later (DNS rebinding) does not
   reach this machine.
 - A loopback or private host is read only when the user's own message in the

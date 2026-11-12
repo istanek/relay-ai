@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, renameSync, statfsSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { agentHome } from "./memory/agentMemory";
-import { commandEnvironment } from "./security/commandEnvironment";
-import { setSetting } from "./storage/db";
-import { assertNativePE, extractRuntimeZip, nativeArchitecture, saveVerifiedRuntime } from "./models/nativeRuntime";
-import { removeTreeSync } from "./platform/removeTree";
+import { agentHome } from "../memory/agentMemory";
+import { commandEnvironment } from "../security/commandEnvironment";
+import { setSetting } from "../storage/db";
+import { assertNativePE, extractRuntimeZip, nativeArchitecture, saveVerifiedRuntime } from "../models/nativeRuntime";
+import { removeTreeSync } from "../platform/removeTree";
 import { developmentEnvironment, findDevelopmentExecutable, findNpmCli, managedExecutable, type DevelopmentRuntime } from "./runtimePaths";
 import { resolveInside, startWorkspaceCommand } from "./workspace";
 import { assertOperationMayCommit, operationEffects, settledOperationFailure, withOperationEffects } from "./operationEffects";

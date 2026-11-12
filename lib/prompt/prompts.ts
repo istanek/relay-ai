@@ -1,11 +1,11 @@
 import type { ScheduledRunInfo } from "../taskTypes";
-import { workspaceRoot } from "../workspace";
-import { imageGenerationInstruction } from "../imageGeneration";
+import { workspaceRoot } from "../tools/workspace";
+import { imageGenerationInstruction } from "../tools/imageGeneration";
 import { harnessSettings } from "../storage/harnessSettings";
 import { mcpInstructions } from "../mcpServers";
-import { skillInstructions } from "../skills";
-import { developmentInstructions } from "../developmentRuntime";
-import { researchBudgetInstruction } from "../researchBudget";
+import { skillInstructions } from "../tools/skills";
+import { developmentInstructions } from "../tools/developmentRuntime";
+import { researchBudgetInstruction } from "../tools/researchBudget";
 
 /**
  * The response-language rule. Stated once per request, as the system message that closes it (lib/prompt/assembly.ts), because
@@ -44,7 +44,7 @@ const paragraphs = (rules: Rule[]) => rules.filter(rule => rule.when && rule.tex
  * The workspace is named here deliberately: a model that only meets it in a tool description tends to answer from
  * memory instead of reaching for the tools. Smaller local models especially.
  *
- * offered: the names of the tools this speaker is offered (lib/tools.ts availableTools). A rule about a tool travels
+ * offered: the names of the tools this speaker is offered (lib/tools/tools.ts availableTools). A rule about a tool travels
  * with the tool, so a worker without memory tools is not told how to use them. Without it, every rule is included.
  */
 export function systemPrompt(root = workspaceRoot(), personalContext = "", offered?: ReadonlySet<string>): string {

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { join, relative, isAbsolute, sep } from "node:path";
 import { listLocalModels, localServerState, type LocalModel } from "./localModels";
 import { modelHome, listDownloads } from "./modelLibrary";
-import { resolveInside } from "../workspace";
+import { resolveInside } from "../tools/workspace";
 import { setExternalModelsHidden } from "./localModelVisibility";
 import { removeTree } from "../platform/removeTree";
 import { listSafetensorsModels, managedSnapshot, readSnapshotJson } from "./offlineModelInventory";

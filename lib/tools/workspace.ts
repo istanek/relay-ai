@@ -4,15 +4,15 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, lstatSync
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
-import { getSetting, setSetting } from "./storage/db";
+import { getSetting, setSetting } from "../storage/db";
 import { notStarted } from "./failures";
-import { boundedNumber } from "./platform/limits";
+import { boundedNumber } from "../platform/limits";
 import { developmentEnvironment } from "./runtimePaths";
-import { runWindowsCommand } from "./platform/windowsJob";
-import { rewriteChains } from "./security/powershellChains";
-import { replaceFile } from "./platform/replaceFile";
+import { runWindowsCommand } from "../platform/windowsJob";
+import { rewriteChains } from "../security/powershellChains";
+import { replaceFile } from "../platform/replaceFile";
 import { assertOperationMayCommit, recordOperationResource, type OperationResource } from "./operationEffects";
-import { processBirth } from "./platform/processOwner";
+import { processBirth } from "../platform/processOwner";
 
 export const WORKSPACE_SETTING = "workspace.root";
 export const MAX_READ_BYTES = 2 * 1024 * 1024;
@@ -373,7 +373,7 @@ export function runWorkspaceCommand(command: string, timeoutMs = commandTimeoutM
   return startWorkspaceCommand(command, boundedNumber(timeoutMs, 120000, 100, 600000), root, signal);
 }
 
-/** What a caller watching a running command (lib/backgroundCommands.ts) gets besides the final result: the
+/** What a caller watching a running command (lib/tools/backgroundCommands.ts) gets besides the final result: the
  * command's pid, its output as it arrives, a synchronous kill for process exit, and extra environment. */
 export type CommandWatch = {
   resourceRole?: OperationResource["role"]; onResource?: (identity: Promise<OperationResource>) => void;
@@ -383,7 +383,7 @@ export type CommandWatch = {
 
 /** The same containment and && rewrite as runWorkspaceCommand, with the caller's own time bound. */
 export function startWorkspaceCommand(command: string, timeoutMs: number, root: string, signal?: AbortSignal, watch: CommandWatch = {}): Promise<CommandResult> {
-  // Nothing runs yet: a Stop or a missing folder here leaves no outcome to review (lib/toolOperations.ts).
+  // Nothing runs yet: a Stop or a missing folder here leaves no outcome to review (lib/tools/toolOperations.ts).
   try { assertOperationMayCommit(signal); ensureWorkspace(root); } catch (error) { throw notStarted(error); }
   const caller = watch, journalController = new AbortController();
   signal = signal ? AbortSignal.any([signal, journalController.signal]) : journalController.signal;

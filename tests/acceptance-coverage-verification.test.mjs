@@ -9,7 +9,7 @@ import { artifactManifest, contractDigest, verificationIsCurrent } from '../lib/
 import { codingStore, pinCodingConfig, prepareCodingConfig } from '../lib/codingOrchestrationState.ts';
 import { coordinatorProjectChecks, pinWorkerProjectChecks } from '../lib/codingVerification.ts';
 import { recordTaskContract, markTaskAction, taskContext } from '../lib/taskCoordinator.ts';
-import { executeTool } from '../lib/tools.ts';
+import { executeTool } from '../lib/tools/tools.ts';
 import { runChat } from '../lib/llm.ts';
 import { defineContract } from '../lib/harness/contract.ts';
 import { tempWorkspace, useProvider, fakeProvider, reply } from './helpers.mjs';

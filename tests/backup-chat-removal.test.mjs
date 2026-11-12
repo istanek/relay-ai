@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { addAttachment, addMessage, closeDb, createConversation, db, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { putAgentMemory } from "../lib/memory/agentMemory.ts";
-import { acquireWorkspaceWriter, settleOperation } from "../lib/toolOperations.ts";
+import { acquireWorkspaceWriter, settleOperation } from "../lib/tools/toolOperations.ts";
 import { backupDatabase, backupDatabaseIfDue, backupFolder, backupRemovalStatus, listBackups, restoreDatabase, resumeBackupRemoval, settleBackupRemoval } from "../lib/storage/dbBackup.ts";
 import { startScheduler, stopScheduler } from "../lib/scheduledTasks.ts";
 import { deleteHeldChats } from "../lib/storage/heldDeletions.ts";

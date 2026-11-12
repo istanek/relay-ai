@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { db, getRun } from "./storage/db";
-import { splitHandle } from "./prompt/observations";
+import { db, getRun } from "../storage/db";
+import { splitHandle } from "../prompt/observations";
 import { resolveInside } from "./workspace";
 
 const key = (path: string) => process.platform === "win32" ? path.toLowerCase() : path;

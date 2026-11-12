@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { addMessage, closeDb, createConversation, db, getAgentState, insertRun, listMessages, saveContract } from '../lib/storage/db.ts';
 import { bindRunToTask } from '../lib/taskCoordinator.ts';
 import { codingStore } from '../lib/codingOrchestrationState.ts';
-import { executeTool } from '../lib/tools.ts';
+import { executeTool } from '../lib/tools/tools.ts';
 import { requiredRunEvidence, runEvidenceIndex } from '../lib/prompt/runEvidenceContext.ts';
 import { contractInput, tempWorkspace, useProvider } from './helpers.mjs';
 import { contractForModel, readContract } from '../lib/harness/contract.ts';

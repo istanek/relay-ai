@@ -1,4 +1,4 @@
-import { STAGE_LABELS, STAGE_ICONS } from "./toolMetadata";
+import { STAGE_LABELS, STAGE_ICONS } from "./tools/toolMetadata";
 import { DEFAULT_BOT, type BotIdentity, type BotHandoff } from "./botTypes";
 import { runHasOnlyPartialReview } from "./reviewPresentation";
 import type { ResponsePart, ResponseStep } from "./responsePresentation";

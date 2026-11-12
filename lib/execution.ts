@@ -19,7 +19,7 @@ import { describeError, log } from "./platform/log";
 import { runFinishedFields } from "./runTelemetry";
 import { closeBrowserSession } from "./browserTool";
 import { maskKnownSecrets } from "./security/secretValues";
-import { releaseWorkspaceWriter } from "./toolOperations";
+import { releaseWorkspaceWriter } from "./tools/toolOperations";
 import { finalRunOutcome } from "./runLifecycle";
 import { db } from "./storage/db";
 import { startRunActivity } from "./runActivity";

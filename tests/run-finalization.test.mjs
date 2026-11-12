@@ -9,7 +9,7 @@ import { executeRun } from '../lib/execution.ts';
 import { cancelRunLearning, pendingRunLearning, settleRunLearning, startRunLearning } from '../lib/memory/runLearning.ts';
 import { prepareRunLearning } from '../lib/memory/learning.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
-import { acquireWorkspaceWriter } from '../lib/toolOperations.ts';
+import { acquireWorkspaceWriter } from '../lib/tools/toolOperations.ts';
 import { taskContext } from '../lib/taskCoordinator.ts';
 import { POST as postChat } from '../app/api/chat/route.ts';
 

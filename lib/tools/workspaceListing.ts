@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { boundedNumber } from "./platform/limits";
+import { boundedNumber } from "../platform/limits";
 import { displayPath, resolveInside, type WorkspaceEntry } from "./workspace";
 
 const SKIP = new Set(["node_modules", ".git", ".next", "dist", "__pycache__", ".venv"]);

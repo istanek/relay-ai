@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, db, finishRun, getRun, saveMemory } from '../lib/storage/db.ts';
 import { archiveIfLarge, withHandle } from '../lib/prompt/observations.ts';
 import { beginRun } from '../lib/runs.ts';
-import { executeTool } from '../lib/tools.ts';
-import { readWorkspaceFile } from '../lib/workspace.ts';
-import { ActionNotStarted, NO_ACCEPTANCE_CHECKS } from '../lib/failures.ts';
-import { imageGenerationFailure } from '../lib/imageGenerationError.ts';
-import { acquireWorkspaceWriter, operationsForRun, releaseReviewedOperations, releaseWorkspaceWriter, runToolOperation, workspaceBlockers } from '../lib/toolOperations.ts';
+import { executeTool } from '../lib/tools/tools.ts';
+import { readWorkspaceFile } from '../lib/tools/workspace.ts';
+import { ActionNotStarted, NO_ACCEPTANCE_CHECKS } from '../lib/tools/failures.ts';
+import { imageGenerationFailure } from '../lib/tools/imageGenerationError.ts';
+import { acquireWorkspaceWriter, operationsForRun, releaseReviewedOperations, releaseWorkspaceWriter, runToolOperation, workspaceBlockers } from '../lib/tools/toolOperations.ts';
 import { GET as blockersRoute } from '../app/api/runs/[id]/workspace-blockers/route.ts';
 import { fakeProvider, tempWorkspace, useProvider } from './helpers.mjs';
 

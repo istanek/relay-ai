@@ -10,7 +10,7 @@ import { executeRun } from "../lib/execution.ts";
 import { asWorker } from "../lib/workerPolicy.ts";
 import { scrub } from "../lib/platform/log.ts";
 import { interruptStep, queueMessage } from "../lib/steering.ts";
-import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
+import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { newSpeedLedger, recordRound } from "../lib/runTelemetry.ts";
 import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readLlamaTimings, turnLogFields } from "../lib/models/turnTelemetry.ts";
 import { THINKING_BUDGET } from "../lib/models/reasoning.ts";

@@ -1,17 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { sep } from "node:path";
-import { BACKGROUND_OPERATION, db, getConversation, getRun } from "./storage/db";
+import { BACKGROUND_OPERATION, db, getConversation, getRun } from "../storage/db";
 import { ActionNotStarted, NO_ACCEPTANCE_CHECKS } from "./failures";
 import { toolExecutionPolicy } from "./toolExecutionPolicy";
-import { boundedNumber } from "./platform/limits";
-import { log } from "./platform/log";
+import { boundedNumber } from "../platform/limits";
+import { log } from "../platform/log";
 import { ensureWorkspace } from "./workspace";
 import { settledCancelledImageOperations } from "./cancelledImageOperations";
-import { assertRunMayAct } from "./runLifecycle";
-import { taskTransaction } from "./storage/taskSchema";
+import { assertRunMayAct } from "../runLifecycle";
+import { taskTransaction } from "../storage/taskSchema";
 import { operationEffects, withOperationCommitScope, type OperationResource } from "./operationEffects";
-import { runOwnerAlive } from "./platform/processOwner";
+import { runOwnerAlive } from "../platform/processOwner";
 
 /** Durable exclusion is deliberately conservative after an uncertain side effect.
  * This coordinates this application's writers; a shell is not an OS sandbox. */

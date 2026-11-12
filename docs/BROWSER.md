@@ -500,7 +500,7 @@ without main.
   left for its answer, under the 384 that `tests/head-memory-budget.test.mjs`
   holds. The schema is at that edge now, so the next field added to this tool
   has to take its bytes from somewhere. The schema is `lib/browserSchema.ts`, which imports nothing that
-  reaches back to the catalog; `lib/tools.ts` loads the runner on the first
+  reaches back to the catalog; `lib/tools/tools.ts` loads the runner on the first
   call, because `lib/browserTool.ts` reaches the local model modules and they
   reach the catalog (`lib/models/localWindowMinimum.ts`).
   `availableTools` offers it only when the bridge is version 1, so it is
@@ -693,7 +693,7 @@ without main.
   - The buttons are "Don't allow" and "Allow once". "Nothing has been sent
     yet" tells the user the request waits.
   - The site is shown as its host for https, and with its scheme otherwise.
-- **Binding.** The approval is bound like every other one (`lib/toolApprovals.ts`):
+- **Binding.** The approval is bound like every other one (`lib/tools/toolApprovals.ts`):
   a changed bot, model or connection before the decision invalidates it, stops
   the run, and the held request is cancelled.
 

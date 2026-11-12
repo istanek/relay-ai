@@ -2,9 +2,9 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { generateImageBytes, generateImage } from "../lib/imageGeneration.ts";
-import { ImageGenerationError, imageGenerationFailure, classifyImageGenerationError } from "../lib/imageGenerationError.ts";
-import { MAX_IMAGE_BYTES } from "../lib/artifacts.ts";
+import { generateImageBytes, generateImage } from "../lib/tools/imageGeneration.ts";
+import { ImageGenerationError, imageGenerationFailure, classifyImageGenerationError } from "../lib/tools/imageGenerationError.ts";
+import { MAX_IMAGE_BYTES } from "../lib/tools/artifacts.ts";
 import { closeDb } from "../lib/storage/db.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
@@ -173,8 +173,8 @@ test("public failure extraction supports duplicated module copies without trusti
 // Audit 2026-11-11, confirmed by running: a path the image could never be saved at was found only after the paid
 // generation, reported as a save or service failure, and left the operation's outcome "unknown".
 test("an image path that cannot be used is refused before anything is generated", async () => {
-  const { imageTargetProblem, imagePathFormat } = await import("../lib/artifacts.ts");
-  const { executeTool } = await import("../lib/tools.ts");
+  const { imageTargetProblem, imagePathFormat } = await import("../lib/tools/artifacts.ts");
+  const { executeTool } = await import("../lib/tools/tools.ts");
   const { createConversation } = await import("../lib/storage/db.ts");
   const s = setup(success);
   writeFileSync(join(s.root, "hero.png"), png);

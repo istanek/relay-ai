@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
 import { closeDb, createConversation } from "../lib/storage/db.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];

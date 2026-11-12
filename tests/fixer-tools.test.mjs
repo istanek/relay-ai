@@ -7,11 +7,11 @@ import { closeDb, createConversation, finishRun, addMessage, listMessages, saveC
 import { getBot, saveBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { availableTools, executeTool } from "../lib/tools.ts";
-import { approveCodingAction, decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
+import { availableTools, executeTool } from "../lib/tools/tools.ts";
+import { approveCodingAction, decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { runChat } from "../lib/llm.ts";
 import { GET as getApprovals, POST as postApproval } from "../app/api/tool-approvals/route.ts";
-import { canStopAskingForApproval } from "../lib/toolApprovalPolicy.ts";
+import { canStopAskingForApproval } from "../lib/tools/toolApprovalPolicy.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {

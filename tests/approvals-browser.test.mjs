@@ -7,9 +7,9 @@ import { el, installFakeBrowser } from "./fakeBrowser.mjs";
 import { closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
-import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
+import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
 import { GET } from "../app/api/tool-approvals/route.ts";
 import { INTERRUPTED_BY_USER, beginStep, endStep, interruptStep, queueMessage, takeQueuedMessages } from "../lib/steering.ts";
 

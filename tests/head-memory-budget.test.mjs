@@ -11,13 +11,13 @@ import { recordAgentJournal, putAgentMemory, forgetAgentMemory } from "../lib/me
 import { conversationHead, DEFERRED_HEAD_MEMORY, projectedMemoryLimit } from "../lib/prompt/promptHead.ts";
 import { estimateTokens, prepareMessages, requiredInputReserve } from "../lib/prompt/assembly.ts";
 import { tokenCounter } from "../lib/prompt/contextPolicy.ts";
-import { availableTools, executeTool } from "../lib/tools.ts";
+import { availableTools, executeTool } from "../lib/tools/tools.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { outputBudgetInstruction } from "../lib/outputBudget.ts";
 import { taskRecoveryInstruction } from "../lib/taskCoordinator.ts";
 import { systemPrompt } from "../lib/prompt/prompts.ts";
 import { googleAccountInstructions } from "../lib/googleWorkspacePolicy.ts";
-import { researchBudgetInstruction, withResearchBudget } from "../lib/researchBudget.ts";
+import { researchBudgetInstruction, withResearchBudget } from "../lib/tools/researchBudget.ts";
 import { runChat } from "../lib/llm.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 

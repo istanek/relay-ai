@@ -166,7 +166,7 @@ export function recordRound(speed: SpeedLedger | undefined, facts: RoundFacts): 
     const { src, ...timing } = turnLogFields(t);
     const argChars = (facts.turn?.toolCalls ?? []).reduce((sum, call) => sum + call.function.arguments.length, 0) + (facts.cutOff ?? []).reduce((sum, call) => sum + call.argumentChars, 0);
     // Which catalog went with the request, and whether it differs from the previous request's: in 16 of 44 multi-round
-    // runs the tool count moved mid-run (lib/tools.ts availableTools), and each move rewrites the prompt head.
+    // runs the tool count moved mid-run (lib/tools/tools.ts availableTools), and each move rewrites the prompt head.
     const catalog = facts.catalog ? catalogHash(facts.catalog) : undefined;
     const catalogChanged = catalog !== undefined && speed.catalog !== undefined && catalog !== speed.catalog ? 1 : null;
     if (catalog !== undefined) speed.catalog = catalog;

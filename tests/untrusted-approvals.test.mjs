@@ -10,16 +10,16 @@ import { addMessage, closeDb, createConversation, db, finishRun, saveContract, s
 import { getBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { executeTool } from "../lib/tools.ts";
-import { UNATTENDED_APPROVAL_MS, decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
+import { executeTool } from "../lib/tools/tools.ts";
+import { UNATTENDED_APPROVAL_MS, decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { recordGoogleSource, withGoogleRun } from "../lib/googleWorkspacePolicy.ts";
 import { GOOGLE_SERVICE_SCOPES } from "../lib/googleWorkspaceTypes.ts";
 import { createTask } from "../lib/scheduledTasks.ts";
 import { asWorker } from "../lib/workerPolicy.ts";
-import { untrustedContentRisk } from "../lib/untrustedContent.ts";
+import { untrustedContentRisk } from "../lib/tools/untrustedContent.ts";
 
 /**
- * Approval escalation after untrusted content (lib/untrustedContent.ts, 2026-10-21). Before it, a crafted email could
+ * Approval escalation after untrusted content (lib/tools/untrustedContent.ts, 2026-10-21). Before it, a crafted email could
  * have the model fetch_page an address of its sender's with mailbox text in it - no click, even in Ask mode - and a
  * scheduled run in Auto mode could run a command a page asked for.
  */
@@ -145,7 +145,7 @@ test("the approval mode a profile has is untouched: the default stays Auto", () 
 });
 
 const okCommand = { command: process.platform === "win32" ? "Write-Output ok" : "echo ok" };
-/** The scheduler started this run: what lib/untrustedContent.ts unattendedRun looks for. */
+/** The scheduler started this run: what lib/tools/untrustedContent.ts unattendedRun looks for. */
 function scheduledRun(entry) {
   const task = createTask({ name: "Nightly digest", prompt: "Summarize the vendor's status page.", endpoint: "test", model: "test-model", next_run: Date.now() + 3_600_000, interval_minutes: 60, bot_id: "spark" });
   db().prepare("INSERT INTO scheduled_task_runs VALUES (?,?)").run(task.id, entry.run.id);

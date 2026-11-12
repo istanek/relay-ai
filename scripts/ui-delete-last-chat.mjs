@@ -32,9 +32,9 @@ Object.assign(process.env, { NODE_ENV: "production", SPARK_CHAT_PROFILE: profile
 delete process.env.ELECTRON_RUN_AS_NODE;
 const { addMessage, closeDb, createConversation, db, finishRun } = await import("../lib/storage/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
-const { executeTool } = await import("../lib/tools.ts");
-const { operationsForRun } = await import("../lib/toolOperations.ts");
-const { ActionNotStarted, NO_ACCEPTANCE_CHECKS } = await import("../lib/failures.ts");
+const { executeTool } = await import("../lib/tools/tools.ts");
+const { operationsForRun } = await import("../lib/tools/toolOperations.ts");
+const { ActionNotStarted, NO_ACCEPTANCE_CHECKS } = await import("../lib/tools/failures.ts");
 const other = createConversation("Keep unrelated Mia history", "coder");
 addMessage(other.id, "user", "This unrelated test chat must survive deletion.");
 const conversation = createConversation("Only Spark chat with old verification refusal", "spark");

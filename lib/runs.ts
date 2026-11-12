@@ -136,7 +136,7 @@ async function shutdown() {
     await Promise.race([settleBackupRemoval(), new Promise(resolve => setTimeout(resolve, BACKUP_REMOVAL_GRACE_MS).unref())]);
   } catch { /* The next start finishes it. */ }
   // A run that did not end in time still loses its background processes before the app goes.
-  const { stopAllBackgroundCommands } = await import("./backgroundCommands");
+  const { stopAllBackgroundCommands } = await import("./tools/backgroundCommands");
   await stopAllBackgroundCommands();
   const { disconnectMcp } = await import("./mcpServers");
   await disconnectMcp();

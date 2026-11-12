@@ -1,5 +1,5 @@
-import { availableTools } from "../tools";
-import { ON_DEMAND_NAMES } from "../onDemandTools";
+import { availableTools } from "../tools/tools";
+import { ON_DEMAND_NAMES } from "../tools/onDemandTools";
 import { systemPrompt } from "../prompt/prompts";
 
 /**
@@ -8,7 +8,7 @@ import { systemPrompt } from "../prompt/prompts";
  * local window keeps its short reply instead of being refused by the round-up. Runs budget the tools they send.
  *
  * The on-demand tools are left out for the same reason by a different route: they join a conversation only once one
- * has asked for them (lib/onDemandTools.ts), so counting them here would raise the window every local model must have
+ * has asked for them (lib/tools/onDemandTools.ts), so counting them here would raise the window every local model must have
  * for schemas almost no request carries. The conversation that does ask budgets them like any other tool. That list
  * is read from the registry rather than repeated here, because a hand-maintained copy of it is a copy that goes
  * stale the next time a tool joins it.

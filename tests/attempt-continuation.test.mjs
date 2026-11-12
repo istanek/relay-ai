@@ -7,7 +7,7 @@ import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { taskContext } from "../lib/taskCoordinator.ts";
-import { pendingApprovals } from "../lib/toolApprovals.ts";
+import { pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 

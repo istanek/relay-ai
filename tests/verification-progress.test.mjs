@@ -8,7 +8,7 @@ import { verificationForModel } from '../lib/verification.ts';
 import { observeProgress } from '../lib/runLoopDispatch.ts';
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages, saveContract } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
-import { executeTool } from '../lib/tools.ts';
+import { executeTool } from '../lib/tools/tools.ts';
 import { runChat } from '../lib/llm.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 

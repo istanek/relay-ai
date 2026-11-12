@@ -11,7 +11,7 @@ import { canvasStats } from "../electron/browser-page.js";
 import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages, setSetting } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
-import { availableTools, executeTool, tools } from "../lib/tools.ts";
+import { availableTools, executeTool, tools } from "../lib/tools/tools.ts";
 import { DESKTOP_ONLY, browserTimings, closeBrowserSession } from "../lib/browserTool.ts";
 import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
 import { PACK_THRESHOLD_BYTES } from "../lib/prompt/observations.ts";
@@ -687,7 +687,7 @@ test("scroll reports what came into view, and the snapshot's canvas figures say 
 });
 
 test("the stage label, icon and the Browser tool group", async () => {
-  const { STAGE_LABELS, STAGE_ICONS, TOOL_GROUPS, toolsInGroups } = await import("../lib/toolMetadata.ts");
+  const { STAGE_LABELS, STAGE_ICONS, TOOL_GROUPS, toolsInGroups } = await import("../lib/tools/toolMetadata.ts");
   const { ICONS } = await import("../lib/icons.ts");
   assert.equal(STAGE_LABELS.browser, "Using the browser"); assert.equal(STAGE_ICONS.browser, "globe"); assert.ok(ICONS.globe);
   assert.deepEqual(TOOL_GROUPS.find(group => group.id === "browser").tools, ["browser"]);

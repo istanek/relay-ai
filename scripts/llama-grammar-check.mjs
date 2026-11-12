@@ -20,7 +20,7 @@ if (!process.execArgv.some(flag => flag.includes("strip-types"))) {
   process.exit(result.status ?? 1);
 }
 Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", OLLAMA_LAN_DISCOVERY: "false", LLM_ENDPOINTS: "check", LLM_CHECK_URL: "http://127.0.0.1:9/v1", LLM_CHECK_TYPE: "openai" });
-const { tools } = await import("../lib/tools.ts");
+const { tools } = await import("../lib/tools/tools.ts");
 const { llamaToolSchema } = await import("../lib/models/llamaToolSchema.ts");
 
 const baseUrl = (process.argv[2] || "http://127.0.0.1:8080/v1").replace(/\/$/, "");

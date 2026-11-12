@@ -2,7 +2,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, isAbsolute, resolve } from "node:path";
 import { modelHome } from "./modelLibrary";
-import { resolveInside } from "../workspace";
+import { resolveInside } from "../tools/workspace";
 import type { OfflineModel } from "./offlineModels";
 
 export function readSnapshotJson(file: string): Record<string, unknown> | null {

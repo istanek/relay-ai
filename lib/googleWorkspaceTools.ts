@@ -1,6 +1,6 @@
 import { getGoogleAccount, googleApiRequest } from "./googleWorkspace";
 import type { GoogleAccount, GoogleService } from "./googleWorkspaceTypes";
-import type { ToolDefinition, ToolOutcome } from "./tools";
+import type { ToolDefinition, ToolOutcome } from "./tools/tools";
 import type { Attachment } from "./types";
 import { TEXT_EXTENSIONS } from "./prompt/attachmentTypes";
 import { googleResponseError } from "./googleWorkspaceErrors";
@@ -232,7 +232,7 @@ async function readDocument(label: string, name: string, kind: DocumentKind, byt
   const content = parts.filter(part => part.kind === "document").map(part => part.text).join("\n\n"), pictures = parts.filter(part => part.kind === "image");
   if (pictures.length && !(await acceptsImages())) throw noImageInput(label, name, kind);
   // Only decoded, bounded pixels reach the model: the same check and resize as every other forwarded picture.
-  const { attachmentImageEvidence } = await import("./imageEvidence");
+  const { attachmentImageEvidence } = await import("./tools/imageEvidence");
   const images: Attachment[] = [];
   for (const picture of pictures) {
     try { const { attachment } = await attachmentImageEvidence(picture, signal); images.push({ ...attachment, note: [picture.note, attachment.note].filter(Boolean).join("; ") }); }
@@ -244,7 +244,7 @@ async function readDocument(label: string, name: string, kind: DocumentKind, byt
 type Dependencies = { request: (accountId: string, url: string, init?: RequestInit) => Promise<Response>; account: (id: string) => Pick<GoogleAccount, "email" | "calendarIds"> | null };
 /**
  * What the calling bot and its model can take, asked only when a result depends on it. Without it (a script, a test)
- * every tool counts as offered and images as accepted; lib/tools.ts passes the real answers.
+ * every tool counts as offered and images as accepted; lib/tools/tools.ts passes the real answers.
  */
 export type GoogleToolCaller = { offers?: (tool: string) => boolean; acceptsImages?: () => Promise<boolean> };
 /** Dependencies are explicit so tests cannot accidentally call a real connected account. The caller enforces bot grants. */

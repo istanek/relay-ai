@@ -21,7 +21,7 @@ Object.assign(process.env, { SPARK_CHAT_DB: join(output, "proof.db"), SPARK_CHAT
 await import("../tests/register.mjs");
 const database = await import("../lib/storage/db.ts"), { beginRun } = await import("../lib/runs.ts");
 const { bots, getBot } = await import("../lib/bots.ts"), { readConfig, resolveEndpoint } = await import("../lib/models/provider.ts");
-const { RunProgress } = await import("../lib/runProgress.ts"), { executeTool } = await import("../lib/tools.ts");
+const { RunProgress } = await import("../lib/runProgress.ts"), { executeTool } = await import("../lib/tools/tools.ts");
 const { evaluateFinalAnswer } = await import("../lib/runLoopCompletion.ts"), { withTaskUsageContext } = await import("../lib/taskUsageContext.ts");
 const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
 saveHarnessSettings({ ...harnessSettings(), typeSafeEnabled: true, jevStartChecks: false, jevAssistance: false, jevAnswerReview: true });

@@ -3,9 +3,9 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, writeFileSyn
 import { delimiter, dirname, join, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { addSkill, listSkills, skillsHome } from "./skills";
-import { commandEnvironment } from "./security/commandEnvironment";
+import { commandEnvironment } from "../security/commandEnvironment";
 import { ensureDevelopmentRuntime, runDevelopmentHelper } from "./developmentRuntime";
-import { removeTreeSync } from "./platform/removeTree";
+import { removeTreeSync } from "../platform/removeTree";
 import { assertOperationMayCommit, operationEffects, settledOperationFailure } from "./operationEffects";
 
 export const SKILLS_CLI_VERSION = "1.7.0";

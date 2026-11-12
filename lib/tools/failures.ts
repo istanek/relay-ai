@@ -2,7 +2,7 @@ export type FailureClass = "cancelled" | "budget" | "invalid_arguments" | "envir
 
 /**
  * An action that failed before it started anything: a background command over its run's limit, Stop before the process
- * was spawned. lib/toolOperations.ts records its operation as failed, not as an unknown outcome that reserves the
+ * was spawned. lib/tools/toolOperations.ts records its operation as failed, not as an unknown outcome that reserves the
  * workspace until someone reviews it. Same message and name as the error it stands for.
  */
 export class ActionNotStarted extends Error {}
@@ -22,10 +22,10 @@ export function classifyFailure(message: string): { class: FailureClass; recover
   if (/do not open the private browser tool/.test(message)) return {
     class: /^Chrome tab reading was cancelled because the user/.test(message) ? "cancelled" : "environment_changed",
     recovery: "Tell the user what happened to their Chrome tab. Do not substitute the private browser, a browser CLI or native input, and do not retry automatically." };
-  // Another run holds the workspace (lib/toolOperations.ts) and was already waited for. Repeating the action at once
+  // Another run holds the workspace (lib/tools/toolOperations.ts) and was already waited for. Repeating the action at once
   // meets the same reservation: on 2026-09-25 a model did that until the identical-calls guard ended its run.
   if (/\bWorkspace busy: /.test(message)) return { class: "workspace_busy", recovery: "Do not repeat this action right away. Continue with work that changes no files, or tell the user why the workspace is busy." };
-  // A service refused the saved credentials (lib/search.ts). From 2026-10-19 the owner's refused Ollama search key came
+  // A service refused the saved credentials (lib/tools/search.ts). From 2026-10-19 the owner's refused Ollama search key came
   // back as a generic tool error whose recovery invited another try; every retry meets the same refusal.
   if (/rejected the API key|rejected this request\. Check the API key/i.test(message)) return { class: "configuration",
     recovery: "Only the user can fix this, in Settings. Tell them once what to change; do not retry this action in this run." };

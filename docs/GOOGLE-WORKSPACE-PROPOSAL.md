@@ -71,9 +71,9 @@ grant alone must not authorize a bot to send mail or modify documents.
 | Bot access | `lib/botTypes.ts`, `lib/bots.ts`, `app/BotSettings.tsx` | Persist and validate account/capability grants |
 | Desktop account setup | `electron/main.js` | Own browser sign-in, callback lifecycle and encrypted credential access |
 | Persistence | `lib/storage/db.ts`, `lib/security/credentials.ts` | Store public account metadata separately from a new credential vault |
-| Tool definitions/execution | `lib/tools.ts`, `lib/toolMetadata.ts` | Add typed Google tools; check grants both when advertising and executing tools |
+| Tool definitions/execution | `lib/tools/tools.ts`, `lib/tools/toolMetadata.ts` | Add typed Google tools; check grants both when advertising and executing tools |
 | Model adapters | `lib/models/provider.ts`, `lib/models/anthropicChat.ts`, `lib/models/ollamaChat.ts` | Pass active bot/run context to tool selection |
-| Actions | `lib/toolApprovals.ts` | Extend existing Ask/Auto handling to connector actions and exact action previews |
+| Actions | `lib/tools/toolApprovals.ts` | Extend existing Ask/Auto handling to connector actions and exact action previews |
 | Handoffs/workers | `lib/llm.ts`, `lib/delegation.ts`, `lib/workerPolicy.ts` | Recheck grants on bot changes; explicitly allow only selected read tools for workers |
 | Scheduled work | `lib/scheduledTasks.ts` | Pin account IDs, recheck current grants and surface reconnect requirements |
 | History/context | `lib/prompt/assembly.ts`, `lib/prompt/observations.ts`, `lib/memory/agentMemory.ts` | Track source accounts and govern reuse of retrieved content |

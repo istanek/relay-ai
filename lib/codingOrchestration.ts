@@ -4,7 +4,7 @@ import { asCodingWorker, isWorker } from "./workerPolicy";
 import { getBot } from "./bots";
 import { resolveEndpoint } from "./models/provider";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./googleWorkspacePolicy";
-import { operationsForRun, releaseWorkspaceWriter } from "./toolOperations";
+import { operationsForRun, releaseWorkspaceWriter } from "./tools/toolOperations";
 import { quiesceRunResources } from "./runResources";
 import { artifactManifest, artifactPaths, verificationIsCurrent, verificationWithSourcesIsCurrent } from "./artifactVerification";
 import { uniqueArtifactPaths } from "./artifactPaths";
@@ -14,12 +14,12 @@ import { taskTransaction } from "./storage/taskSchema";
 import { splitHandle } from "./prompt/observations";
 import { readFileSync, realpathSync } from "node:fs";
 import { extname, relative, resolve } from "node:path";
-import { readableAsText, resolveInside } from "./workspace";
+import { readableAsText, resolveInside } from "./tools/workspace";
 import { childWriteProgress } from "./codeProgress";
 import type { CodingPhase } from "./harness/completion";
-import { getFileChange, listFileChanges } from "./fileChanges";
+import { getFileChange, listFileChanges } from "./tools/fileChanges";
 import { lineDiff } from "./platform/lineDiff";
-import type { ToolContext } from "./tools";
+import type { ToolContext } from "./tools/tools";
 import { invalidCheckerReason } from "./verificationFailure";
 import { codingParentReviewReserve } from "./codingReviewBudget";
 import { codingWorkerEvidence } from "./codingWorkerEvidence";
@@ -249,7 +249,7 @@ function reviewScope(path: string, workspace: string, sha256: string, known: Set
     if (listed.limited) return "all";
     changes.push(...listed.changes);
   }
-  // Newest first. One writer at a time (lib/toolOperations.ts), so the main bot's and its workers' edits never interleave.
+  // Newest first. One writer at a time (lib/tools/toolOperations.ts), so the main bot's and its workers' edits never interleave.
   changes.sort((a, b) => b.createdAt - a.createdAt);
   let version = sha256, base: string | null = null;
   for (const change of changes) {

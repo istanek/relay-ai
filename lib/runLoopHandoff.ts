@@ -1,5 +1,5 @@
 import { getBot } from "./bots";
-import { approveBotHandoff } from "./toolApprovals";
+import { approveBotHandoff } from "./tools/toolApprovals";
 import { assertGoogleConversationAccess, setGoogleActiveBot } from "./googleWorkspacePolicy";
 import { localModelChanging } from "./models/localModels";
 import { assertImageInputSupported, hasImageInput } from "./models/imageInput";

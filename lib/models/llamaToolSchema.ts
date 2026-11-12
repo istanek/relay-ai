@@ -1,4 +1,4 @@
-import type { Schema, ToolDefinition } from "../toolTypes";
+import type { Schema, ToolDefinition } from "../tools/toolTypes";
 
 /**
  * llama.cpp compiles the tool schema into a GBNF grammar and turns every length,

@@ -5,10 +5,10 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, s
 import { join } from "node:path";
 import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun, getAgentState, saveVerification } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
-import { releaseWorkspaceWriter, runToolOperation } from "../lib/toolOperations.ts";
-import { FileChangeConflict, getFileChange, listFileChanges, undoFileChange } from "../lib/fileChanges.ts";
+import { releaseWorkspaceWriter, runToolOperation } from "../lib/tools/toolOperations.ts";
+import { FileChangeConflict, getFileChange, listFileChanges, undoFileChange } from "../lib/tools/fileChanges.ts";
 import { GET, POST } from "../app/api/file-changes/route.ts";
 import { PATCH } from "../app/api/workspace/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";

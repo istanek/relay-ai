@@ -10,7 +10,7 @@ import { OUTPUT_RECOVERY_HINT, PROSE_CONTINUATION_HINT } from "../lib/outputBudg
 import { beginRun } from "../lib/runs.ts";
 import { readContract } from "../lib/harness/contract.ts";
 import { recordTaskContract } from "../lib/taskCoordinator.ts";
-import { releaseWorkspaceWriter } from "../lib/toolOperations.ts";
+import { releaseWorkspaceWriter } from "../lib/tools/toolOperations.ts";
 import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 

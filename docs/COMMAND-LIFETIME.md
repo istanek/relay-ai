@@ -1,6 +1,6 @@
 # Workspace command lifetime on Windows
 
-`runWorkspaceCommand` in `lib/workspace.ts` delegates Windows commands to
+`runWorkspaceCommand` in `lib/tools/workspace.ts` delegates Windows commands to
 `lib/platform/windowsJob.ts`. A command has a bounded lifetime: ordinary descendants are
 terminated when the primary shell finishes, is cancelled, or reaches its timeout.
 Starting a background server from a command does not keep that server alive after
@@ -73,7 +73,7 @@ exits, so a long-running PowerShell script's own errors appear at its end.
 
 ## Background commands
 
-`run_command` with `background: true` (`lib/backgroundCommands.ts`) is for a dev
+`run_command` with `background: true` (`lib/tools/backgroundCommands.ts`) is for a dev
 server or a watcher the agent tests against. It takes the same path as a
 foreground command: Ask and Auto approvals with `lib/security/commandSafety.ts` first,
 the `&&`/`||` rewrite, the same job (or Unix process group) and the workspace

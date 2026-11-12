@@ -17,7 +17,7 @@ import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { createTask, settleTasks, stopScheduler, tickTasks } from "../lib/scheduledTasks.ts";
-import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
+import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { delegateTasks } from "../lib/delegation.ts";
 
 /**

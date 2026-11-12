@@ -7,9 +7,9 @@
  */
 
 import { createHash } from "node:crypto";
-import { combinedSignal } from "./platform/limits";
+import { combinedSignal } from "../platform/limits";
 import { fetchPublicPage, MAX_PAGE_BYTES, PageAddressError, PageAdmissionError, assertPageReadAllowed, type PageResponse, type PageFetchOptions } from "./pageFetch";
-import { sourcePageIssue, type SourcePageIssue } from "./sourcePageQuality";
+import { sourcePageIssue, type SourcePageIssue } from "../sourcePageQuality";
 
 export type SearchResult = {
   title: string;
@@ -371,7 +371,7 @@ export async function fetchPage(target: string, signal?: AbortSignal, options: O
   let privateHost = false;
 
   try {
-    // Public addresses only, each hop checked and pinned, the body capped (lib/pageFetch.ts).
+    // Public addresses only, each hop checked and pinned, the body capped (lib/tools/pageFetch.ts).
     response = await fetchPublicPage(url, {
       ...options,
       headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml,text/plain" },

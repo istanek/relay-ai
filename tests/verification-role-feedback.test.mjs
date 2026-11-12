@@ -8,8 +8,8 @@ import { codingChildren, pinCodingConfig, prepareCodingConfig, saveCodingOrchest
 import { runChat } from "../lib/llm.ts";
 import { beginRun } from "../lib/runs.ts";
 import { recordTaskContract, taskContext } from "../lib/taskCoordinator.ts";
-import { executeTool } from "../lib/tools.ts";
-import { releaseWorkspaceWriter } from "../lib/toolOperations.ts";
+import { executeTool } from "../lib/tools/tools.ts";
+import { releaseWorkspaceWriter } from "../lib/tools/toolOperations.ts";
 import { queueMessage, queuedMessages } from "../lib/steering.ts";
 import { verificationForModel } from "../lib/verification.ts";
 import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";

@@ -438,7 +438,7 @@ export function recoverInterruptedRuns(handle: DatabaseSync = db()) {
   settleOrphanedProcesses(handle);
 }
 
-/** run_command background (lib/backgroundCommands.ts) keeps its operation executing with this detail, and the pid,
+/** run_command background (lib/tools/backgroundCommands.ts) keeps its operation executing with this detail, and the pid,
  * until its run stops the process. */
 export const BACKGROUND_OPERATION = "Background process running";
 
@@ -454,7 +454,7 @@ function settleOrphanedProcesses(handle: DatabaseSync) {
   const held = handle.prepare(`SELECT o.id, o.tool, o.detail, o.resource_kind, o.resource_role, o.lifecycle_version, o.resource_pid, o.resource_started, o.resource_host_pid, o.resource_host_started, r.owner_pid, r.owner_instance, r.owner_started FROM tool_operations o JOIN runs r ON r.id = o.run_id
     WHERE o.state IN ('executing','outcome_unknown') AND o.local_settled=0 AND (o.resource_kind<>'' OR (o.lifecycle_version=0 AND o.tool='run_command' AND o.detail LIKE ?)) AND r.status <> 'running'`).all(`${BACKGROUND_OPERATION}%`) as { id: string; tool: string; detail: string; resource_kind: string; resource_role: string; lifecycle_version: number; resource_pid: number | null; resource_started: string; resource_host_pid: number | null; resource_host_started: string; owner_pid: number; owner_instance: string; owner_started: string }[];
   for (const operation of held) {
-    // This app's own process is still stopping it (lib/backgroundCommands.ts settles it), or another live app owns it.
+    // This app's own process is still stopping it (lib/tools/backgroundCommands.ts settles it), or another live app owns it.
     if (runOwnerAlive(operation)) continue;
     // Only old rows fall back to prose. New rows identify both the contained
     // process and (on Windows) the job host, which may still be draining children.

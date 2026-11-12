@@ -1,12 +1,12 @@
 import type { SearchResult } from "./search";
-import { judgeStart } from "./typesafe";
-import { harnessSettings, jevEnabled } from "./storage/harnessSettings";
-import { hasGoogleSources } from "./googleWorkspacePolicy";
-import { codingReviewApplicability } from "./reviewApplicability";
-import { getRun } from "./storage/db";
-import { taskContext } from "./taskCoordinator";
-import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
-import { combinedSignal, excerpt } from "./platform/limits";
+import { judgeStart } from "../typesafe";
+import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
+import { hasGoogleSources } from "../googleWorkspacePolicy";
+import { codingReviewApplicability } from "../reviewApplicability";
+import { getRun } from "../storage/db";
+import { taskContext } from "../taskCoordinator";
+import { withTaskUsageContext, withTaskUsagePhase } from "../taskUsageContext";
+import { combinedSignal, excerpt } from "../platform/limits";
 
 const LIMIT = 8, TIMEOUT_MS = 2500;
 // A conservative product gate, not a measured relevance-accuracy guarantee. Uncertain candidates retain provider order.

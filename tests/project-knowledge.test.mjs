@@ -13,7 +13,7 @@ import { runContextBlock } from "../lib/prompt/runContext.ts";
 import { recordGoogleSource } from "../lib/googleWorkspacePolicy.ts";
 import { GET, POST } from "../app/api/project-knowledge/route.ts";
 import { checkHttpRequest, SESSION_HEADER } from "../lib/security/httpPerimeter.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { getBot } from "../lib/bots.ts";
 
 const original = { ...process.env }, cleanups = [];

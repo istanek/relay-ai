@@ -2,8 +2,8 @@
 import { useEffect, useState } from "react";
 import type { ToolApprovalRequest } from "@/lib/types";
 import type { BrowserApprovalPreview } from "@/lib/browserTypes";
-import { STAGE_LABELS } from "@/lib/toolMetadata";
-import { canStopAskingForApproval } from "@/lib/toolApprovalPolicy";
+import { STAGE_LABELS } from "@/lib/tools/toolMetadata";
+import { canStopAskingForApproval } from "@/lib/tools/toolApprovalPolicy";
 import BotAvatar from "./BotAvatar";
 
 export default function ToolApproval({ conversationId, runId }: { conversationId: string; runId: string }) {

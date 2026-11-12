@@ -6,7 +6,7 @@ import { addMessage, createConversation, getAgentState, listMessages, closeDb } 
 import { estimateTokens, prepareMessages, requiredInputReserve } from '../lib/prompt/assembly.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
 import { asCodingWorker } from '../lib/workerPolicy.ts';
-import { executeTool } from '../lib/tools.ts';
+import { executeTool } from '../lib/tools/tools.ts';
 
 const original = { ...process.env };
 let temp;

@@ -4,7 +4,7 @@ import { extname, posix } from "node:path";
 import { Script } from "node:vm";
 import { db, getAgentState, listMessages, listRuns } from "./storage/db";
 import { splitHandle } from "./prompt/observations";
-import { resolveInside } from "./workspace";
+import { resolveInside } from "./tools/workspace";
 import type { CheckResult, Verification } from "./types";
 import { isCodeArtifact, planProjectChecks, projectCheckInputsCurrent, type ProjectCheckPlan } from "./projectChecks";
 import { codingArtifactPaths, codingTask } from "./codingOrchestrationState";

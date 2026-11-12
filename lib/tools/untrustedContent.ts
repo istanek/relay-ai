@@ -1,8 +1,8 @@
-import { browserCallSteps } from "./browserTypes";
-import { db } from "./storage/db";
-import { hasGoogleSources } from "./googleWorkspacePolicy";
+import { browserCallSteps } from "../browserTypes";
+import { db } from "../storage/db";
+import { hasGoogleSources } from "../googleWorkspacePolicy";
 import { userNamedHost } from "./pageFetch";
-import type { CommandRisk } from "./types";
+import type { CommandRisk } from "../types";
 
 /**
  * Approval escalation after untrusted content (2026-10-21; docs/AUTONOMY.md, "After untrusted content").
@@ -79,7 +79,7 @@ export function untrustedResultInRun(runId?: string): string | null {
 
 /**
  * Why this call pauses for the user, in either approval mode, because of what the chat or run has read; or null.
- * `commands` are the commands the call would run (lib/toolApprovals.ts actionCommands): a write_file's verify_command
+ * `commands` are the commands the call would run (lib/tools/toolApprovals.ts actionCommands): a write_file's verify_command
  * and a contract's command check run as surely as run_command does.
  */
 export function untrustedContentRisk(tool: string, args: Record<string, unknown>, context: { conversationId: string; runId?: string }, commands: readonly string[] = []): CommandRisk | null {

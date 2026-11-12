@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import * as real from '../../lib/workspace.ts';
-export * from '../../lib/workspace.ts';
+import * as real from '../../lib/tools/workspace.ts';
+export * from '../../lib/tools/workspace.ts';
 
 async function launch(command, timeout, root, signal, watch) {
   const fault = globalThis.verificationTerminationFault;

@@ -2,7 +2,7 @@ import { db, newId } from "./storage/db";
 import { BOT_PRESETS, DEFAULT_BOT, type BotProfile } from "./botTypes";
 import { resolveEndpoint } from "./models/provider";
 import { validBotImage } from "./botImage";
-import { ALL_TOOL_NAMES } from "./toolMetadata";
+import { ALL_TOOL_NAMES } from "./tools/toolMetadata";
 import { log } from "./platform/log";
 import bundled from "./defaultBots";
 import { FIXER_BOT, validateComputerAccess } from "./fixerBot";

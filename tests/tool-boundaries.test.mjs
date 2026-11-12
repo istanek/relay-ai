@@ -6,11 +6,11 @@ import sharp from 'sharp';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, saveContract, saveReceipt, setSetting } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
-import { executeTool, availableTools } from '../lib/tools.ts';
+import { executeTool, availableTools } from '../lib/tools/tools.ts';
 import { getBot } from '../lib/bots.ts';
 import { pinCodingConfig, prepareCodingConfig, codingStore } from '../lib/codingOrchestrationState.ts';
 import { taskContext } from '../lib/taskCoordinator.ts';
-import { operationsForRun, releaseWorkspaceWriter } from '../lib/toolOperations.ts';
+import { operationsForRun, releaseWorkspaceWriter } from '../lib/tools/toolOperations.ts';
 import { artifactPaths, verificationIsCurrent } from '../lib/artifactVerification.ts';
 import { registeredArtifacts } from '../lib/artifactRegistry.ts';
 import { buildReceipt } from '../lib/storage/receipts.ts';
@@ -19,7 +19,7 @@ import { verifyTask } from '../lib/verification.ts';
 import { coordinatorProjectChecks } from '../lib/codingVerification.ts';
 import { normalizeImageAttachments } from '../lib/prompt/attachmentNormalization.ts';
 import { extract } from '../lib/prompt/extract.ts';
-import { findDevelopmentExecutable, findNpmCli } from '../lib/runtimePaths.ts';
+import { findDevelopmentExecutable, findNpmCli } from '../lib/tools/runtimePaths.ts';
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(() => {

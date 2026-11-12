@@ -5,7 +5,7 @@ import { sseData } from "../lib/platform/sse.ts";
 import { fakeProvider, reply, useProvider } from "./helpers.mjs";
 import { modelContext, reportedContextLimit } from "../lib/models/modelContext.ts";
 import { isContextRejection } from "../lib/runLoopTurn.ts";
-import { availableTools, executeTool } from "../lib/tools.ts";
+import { availableTools, executeTool } from "../lib/tools/tools.ts";
 import { llamaToolSchema } from "../lib/models/llamaToolSchema.ts";
 const cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });

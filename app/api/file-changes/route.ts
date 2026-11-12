@@ -1,4 +1,4 @@
-import { FileChangeConflict, getFileChange, listFileChanges, undoFileChange } from "@/lib/fileChanges";
+import { FileChangeConflict, getFileChange, listFileChanges, undoFileChange } from "@/lib/tools/fileChanges";
 import { getRun } from "@/lib/storage/db";
 import { sameOriginJson } from "@/lib/security/http";
 

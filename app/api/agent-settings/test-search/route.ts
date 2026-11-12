@@ -1,5 +1,5 @@
 import { resolveOllamaSearchKey } from "@/lib/models/connections";
-import { searchOllama } from "@/lib/search";
+import { searchOllama } from "@/lib/tools/search";
 import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

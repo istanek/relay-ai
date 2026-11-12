@@ -679,7 +679,7 @@ retry queue for an unavailable vault.
 
 ### Web and X search
 
-[`lib/search.ts`](../../lib/search.ts) independently selects DuckDuckGo (default),
+[`lib/search.ts`](../../lib/tools/search.ts) independently selects DuckDuckGo (default),
 Brave, SearXNG, Google via Serper, Google CSE or Ollama search. Search connection
 credentials are separate from the chat endpoint. Queries go to the configured
 search provider. `fetchPage()` first uses HTTP fetch and HTML-to-text extraction,
@@ -693,12 +693,12 @@ loopback denylist or response-byte ceiling in this function. The disposable
 browser session is an identity/cookie boundary, not a network egress sandbox.
 This differs from the narrowly allowlisted and streamed Google transport.
 
-[`lib/xSearch.ts`](../../lib/xSearch.ts) calls the configured provider's Responses
+[`lib/xSearch.ts`](../../lib/tools/xSearch.ts) calls the configured provider's Responses
 API with X search required. Results must include provider-returned citations;
 generated text URLs alone do not satisfy evidence. The harness does not fetch
 and independently verify the cited original posts in that function. It retries
 one explicit rate-limit response, not an uncertain network action.
-[`lib/researchBudget.ts`](../../lib/researchBudget.ts) shares a reservation counter
+[`lib/researchBudget.ts`](../../lib/tools/researchBudget.ts) shares a reservation counter
 between parent and workers: four passes, closed after two consecutive failures.
 Reservation occurs before awaiting, so concurrent workers cannot exceed the
 built-in X allowance. Avoiding equivalent research via MCP/shell is additionally
@@ -786,14 +786,14 @@ remote tool's actual risk or make Auto mode read-only.
 
 ### Local skills and tool dispatch
 
-[`lib/skills.ts`](../../lib/skills.ts) registers enabled local skill directories,
+[`lib/skills.ts`](../../lib/tools/skills.ts) registers enabled local skill directories,
 checks compatibility, and supplies a catalog to the model. `read_skill` loads
 bounded relative text resources. A skill's scripts are not automatically run by
 reading it. Instructions cannot grant new permissions; script execution uses
 the ordinary command/approval path. Skills are not separate authenticated
 connectors or sandboxed processes.
 
-[`lib/tools.ts`](../../lib/tools.ts) is the central built-in schema and dispatch
+[`lib/tools.ts`](../../lib/tools/tools.ts) is the central built-in schema and dispatch
 point: clone/validate arguments, check cancellation, enforce worker restrictions,
 check conversation-account access, then perform operation-specific gates and
 execution. Low-level helpers called directly do not necessarily enforce every
@@ -804,7 +804,7 @@ allowlist through AsyncLocalStorage. Workers can search/read authorized Google
 data and selected files; they cannot run commands, mutate files/memory, call
 generic MCP actions or recursively delegate. They can update their own plan.
 
-[`lib/toolApprovals.ts`](../../lib/toolApprovals.ts) holds exact-argument pending
+[`lib/toolApprovals.ts`](../../lib/tools/toolApprovals.ts) holds exact-argument pending
 approvals in memory. Approval requires the matching active run and is consumed
 once; stop/restart expires pending approval. Ask mode covers file edits,
 commands, generic MCP calls/setup, runtime/skill installation and command-based

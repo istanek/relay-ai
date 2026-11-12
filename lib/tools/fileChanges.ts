@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, unlinkSync, chmodSync } from "node:fs";
 import { dirname, extname, relative, resolve, sep } from "node:path";
-import { db, getRun, saveVerification } from "./storage/db";
-import { taskTransaction } from "./storage/taskSchema";
+import { db, getRun, saveVerification } from "../storage/db";
+import { taskTransaction } from "../storage/taskSchema";
 import { MAX_READ_BYTES, resolveInside, writeWorkspaceFile } from "./workspace";
 
 /** Original bytes belong to the chat, independently of tool-message compaction. */

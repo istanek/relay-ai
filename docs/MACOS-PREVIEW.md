@@ -14,7 +14,7 @@ merged here. Do not reuse the original ZIP as a corrected Mac build.
 
 Since re-implemented here on 21 October 2026 (written on Windows from these
 notes, not the Mac agent's files, and not yet built on a Mac): `findNpmCli()` in
-`lib/runtimePaths.ts` for project checks and runtime verification; engine-update
+`lib/tools/runtimePaths.ts` for project checks and runtime verification; engine-update
 tests that set the platform they test, plus one proving a Mac is never offered
 the Windows engine; a feature guide that bundles the same on CRLF and LF
 checkouts; and a Dock click that reopens the window on the running server

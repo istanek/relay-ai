@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { withResearchBudget, withXResearchPass, researchBudgetInstruction, remainingXPasses } from "../lib/researchBudget.ts";
+import { withResearchBudget, withXResearchPass, researchBudgetInstruction, remainingXPasses } from "../lib/tools/researchBudget.ts";
 
 test("X passes reserve a shared bounded allowance across concurrent consultations", async () => {
   let sent = 0;

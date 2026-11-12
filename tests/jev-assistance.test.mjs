@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tempWorkspace, useProvider, jevAnswers } from './helpers.mjs';
 import * as db from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
-import { addSkill, updateSkill, skillInstructions } from '../lib/skills.ts';
+import { addSkill, updateSkill, skillInstructions } from '../lib/tools/skills.ts';
 import { suggestSkills, inspectExternalContent } from '../lib/jevAssistance.ts';
 import { clearChoice, choiceSignals, validChoiceDistribution } from '../lib/jevDecisionPolicy.ts';
 import { recordGoogleSource } from '../lib/googleWorkspacePolicy.ts';

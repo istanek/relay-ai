@@ -23,7 +23,7 @@ Object.assign(process.env, {
   LLM_MODEL: model, LLM_CONTEXT_TOKENS: '32768', LLM_MAX_TOKENS: '16384', AGENT_AUTO_LEARN: 'false', OLLAMA_LAN_DISCOVERY: 'false',
 });
 const { addAttachment, addMessage, closeDb, createConversation, insertRun, listAttachments } = await import('../lib/storage/db.ts');
-const { executeTool } = await import('../lib/tools.ts');
+const { executeTool } = await import('../lib/tools/tools.ts');
 const { prepareMessages, requiredInputReserve, imageTokens } = await import('../lib/prompt/assembly.ts');
 const { resolveEndpoint, streamTurn } = await import('../lib/models/provider.ts');
 const { modelContext } = await import('../lib/models/modelContext.ts');

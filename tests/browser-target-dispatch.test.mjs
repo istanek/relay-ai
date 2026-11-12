@@ -7,8 +7,8 @@ import { installFakeBrowser } from './fakeBrowser.mjs';
 import { addMessage, closeDb, createConversation, finishRun } from '../lib/storage/db.ts';
 import { getBot } from '../lib/bots.ts';
 import { beginRun } from '../lib/runs.ts';
-import { availableTools, executeTool } from '../lib/tools.ts';
-import { pendingApprovals } from '../lib/toolApprovals.ts';
+import { availableTools, executeTool } from '../lib/tools/tools.ts';
+import { pendingApprovals } from '../lib/tools/toolApprovals.ts';
 import { prepareMessages } from '../lib/prompt/assembly.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
 import { startSharedScreen, stopSharedScreen, updateSharedScreen } from '../lib/sharedScreen.ts';
@@ -262,7 +262,7 @@ test('a coding worker inherits its parent turn\'s pin: no private browser, no br
 
 test('in a pinned turn fetch_page is labelled as a separate logged-out copy, and a browser-driving MCP server is refused', async t => {
   const f = setup();
-  // A local page the user's own message names: fetch_page reaches loopback only then (lib/pageFetch.ts). The label is
+  // A local page the user's own message names: fetch_page reaches loopback only then (lib/tools/pageFetch.ts). The label is
   // under test here, not the network boundary.
   const server = createServer((_request, response) => { response.writeHead(200, { 'content-type': 'text/plain' }); response.end('Plain fixture text'); });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

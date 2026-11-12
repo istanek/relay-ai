@@ -1,6 +1,6 @@
-import { listWorkspace, readWorkspaceFile, setWorkspaceRoot, workspaceRoot, workspaceWeight, writeWorkspaceFile, resolveInside } from "@/lib/workspace";
+import { listWorkspace, readWorkspaceFile, setWorkspaceRoot, workspaceRoot, workspaceWeight, writeWorkspaceFile, resolveInside } from "@/lib/tools/workspace";
 import { getRun, listMessages, saveVerification } from "@/lib/storage/db";
-import { FileChangeConflict, withIdleWorkspace } from "@/lib/fileChanges";
+import { FileChangeConflict, withIdleWorkspace } from "@/lib/tools/fileChanges";
 import { sameOriginJson } from "@/lib/security/http";
 
 export const runtime = "nodejs";

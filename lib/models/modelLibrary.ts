@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { agentHome } from "../memory/agentMemory";
 import { setSetting } from "../storage/db";
-import { resolveInside } from "../workspace";
+import { resolveInside } from "../tools/workspace";
 import { saveConfigValues, validateApiKey } from "../security/credentials";
 import { ensureLlamaRuntime, llamaExecutable, nativeRuntimeStatus, runtimeSupport } from "./nativeRuntime";
 import { modelHardware } from "./modelHardware";

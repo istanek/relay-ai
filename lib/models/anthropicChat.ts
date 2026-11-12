@@ -1,6 +1,6 @@
 import type { Endpoint, Message, ToolCall, TurnConfig, TurnResult, StreamCallbacks } from "./provider";
 import { providerHeaders } from "./providerProtocol";
-import type { ToolDefinition } from "../toolTypes";
+import type { ToolDefinition } from "../tools/toolTypes";
 import { wait } from "../platform/limits";
 import { providerRetry, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
 import { sseData } from "../platform/sse";

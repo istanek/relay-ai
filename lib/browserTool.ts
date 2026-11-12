@@ -4,7 +4,7 @@ import { keyLabel, parseKey } from "../electron/browser-page.js";
 import { cssSelectorProblem } from "../electron/browser-acceptance-contract.js";
 import { browserStepSchema } from "./browserSchema";
 import { validate } from "./harness/arguments";
-import { saveBrowserScreenshot } from "./artifacts";
+import { saveBrowserScreenshot } from "./tools/artifacts";
 import { blockedOriginsFor, classifyAction, decide, decideRequest, normalizeTarget, requestLabel, requestReason, sendsWithoutAsking } from "./browserPolicy";
 import { type BrowserAction, type BrowserActed, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CancelledEntry, type CanvasFigure, type ConsoleEntry, type ElementFacts, type HeldRequest, type PageSnapshot, type RefusedRequest, type RequestEntry, type SnapshotElement } from "./browserTypes";
 import { botIdentity } from "./botTypes";
@@ -13,17 +13,17 @@ import { publishCodeProgress } from "./codeProgress";
 import { getSetting } from "./storage/db";
 import { harnessSettings } from "./storage/harnessSettings";
 import { httpSession } from "./security/httpPerimeter";
-import { readImageEvidence } from "./imageEvidence";
+import { readImageEvidence } from "./tools/imageEvidence";
 import { llamaBaseUrl } from "./models/localModelConnection";
 import { ownServerGeneration } from "./models/localModels";
 import { log } from "./platform/log";
 import { modelContext } from "./models/modelContext";
 import { contextLimit, readConfig, resolveEndpoint } from "./models/provider";
-import { approveBrowserAction, decideApproval, pendingApprovals } from "./toolApprovals";
-import type { ToolContext, ToolOutcome } from "./tools";
-import { ensureWorkspace } from "./workspace";
-import { assertOperationMayCommit } from "./operationEffects";
-import { assertExternalOperationReplayAllowed, recordExternalOperation } from "./toolOperations";
+import { approveBrowserAction, decideApproval, pendingApprovals } from "./tools/toolApprovals";
+import type { ToolContext, ToolOutcome } from "./tools/tools";
+import { ensureWorkspace } from "./tools/workspace";
+import { assertOperationMayCommit } from "./tools/operationEffects";
+import { assertExternalOperationReplayAllowed, recordExternalOperation } from "./tools/toolOperations";
 
 /**
  * The built-in browser as the model's `browser` tool (docs/BROWSER.md). The
@@ -51,12 +51,12 @@ import { assertExternalOperationReplayAllowed, recordExternalOperation } from ".
 export const DESKTOP_ONLY = "The built-in browser runs only inside the Relay AI desktop app; this server was started without it. Use fetch_page for page text, or start the app with npm run app.";
 const FIDELITY_NOTE = "Chrome/Edge block module scripts and fetch from file:// when the file is double-clicked; serve it (for example npx serve) or inline the code.";
 
-// The tool's schema is lib/browserSchema.ts, apart from this runner: lib/tools.ts reads it while its catalog loads.
+// The tool's schema is lib/browserSchema.ts, apart from this runner: lib/tools/tools.ts reads it while its catalog loads.
 
 type Shared = typeof globalThis & { sparkBrowserRuns?: Map<string, RunState> };
 const shared = globalThis as Shared;
 
-// The bridge lookup lives with the agent guidance, which lib/skills.ts reads without this module's imports.
+// The bridge lookup lives with the agent guidance, which lib/tools/skills.ts reads without this module's imports.
 export { browserAvailable, browserBridge };
 
 /**

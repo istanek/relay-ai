@@ -4,12 +4,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, setSetting } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
+import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { verificationIsCurrent } from "../lib/artifactVerification.ts";
 import { planProjectChecks, runProjectChecks } from "../lib/projectChecks.ts";
-import { findDevelopmentExecutable, findNpmCli } from "../lib/runtimePaths.ts";
+import { findDevelopmentExecutable, findNpmCli } from "../lib/tools/runtimePaths.ts";
 import { verificationForModel } from "../lib/verification.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 

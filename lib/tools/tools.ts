@@ -1,76 +1,76 @@
-import { executionPolicy, executionRole, specialistOutputs, workerToolAllowed, workerToolRefusal } from "./workerPolicy";
-import { computerToolAllowed } from "./security/computerAccessPolicy";
-import { hasSelectedSharedScreen, hasScreenControl, prepareScreenAction, readSharedScreen, type ScreenAction } from "./sharedScreen";
-import { canStartChromeRead, readChromeTab, blockChromeReadAfterInput } from "./chromeAuto";
-import { acceptanceCheckLaunch, assertBrowserTarget, assertNoSubstituteBrowser, browserDriverServer, browserLaunch, hasSelectedBrowserTarget, pinBrowserTarget, SEPARATE_COPY_NOTE } from "./browserTarget";
-import { assertComputerToolAccess } from "./security/computerAccess";
-import { computerInfo, computerFiles } from "./computerDiagnostics";
-import { assertWritableArgument } from "./prompt/historicalArguments";
-import { botToolText } from "./botImage";
-import { handoffContext } from "./handoffContext";
+import { executionPolicy, executionRole, specialistOutputs, workerToolAllowed, workerToolRefusal } from "../workerPolicy";
+import { computerToolAllowed } from "../security/computerAccessPolicy";
+import { hasSelectedSharedScreen, hasScreenControl, prepareScreenAction, readSharedScreen, type ScreenAction } from "../sharedScreen";
+import { canStartChromeRead, readChromeTab, blockChromeReadAfterInput } from "../chromeAuto";
+import { acceptanceCheckLaunch, assertBrowserTarget, assertNoSubstituteBrowser, browserDriverServer, browserLaunch, hasSelectedBrowserTarget, pinBrowserTarget, SEPARATE_COPY_NOTE } from "../browserTarget";
+import { assertComputerToolAccess } from "../security/computerAccess";
+import { computerInfo, computerFiles } from "../computerDiagnostics";
+import { assertWritableArgument } from "../prompt/historicalArguments";
+import { botToolText } from "../botImage";
+import { handoffContext } from "../handoffContext";
 import { runToolOperation } from "./toolOperations";
 import { toolExecutionPolicy } from "./toolExecutionPolicy";
-import { assertRunMayAct } from "./runLifecycle";
-import { log } from "./platform/log";
-import { runEvidenceContract, runEvidenceIndex } from "./prompt/runEvidenceContext";
+import { assertRunMayAct } from "../runLifecycle";
+import { log } from "../platform/log";
+import { runEvidenceContract, runEvidenceIndex } from "../prompt/runEvidenceContext";
 import { trackedFileMutation } from "./fileChanges";
 import { lastReadHash } from "./fileReadVersion";
 import { assertHtmlRecoveryCurrent, createHtmlVersion, htmlEditRecovery, htmlVersionConflict, nextHtmlVersion } from "./htmlFileVersions";
 import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand, stopBackgroundCommand } from "./backgroundCommands";
-import { markTaskAction, recordedTaskPlan, TASK_WORKING_NOTES_CHARS } from "./taskCoordinator";
+import { markTaskAction, recordedTaskPlan, TASK_WORKING_NOTES_CHARS } from "../taskCoordinator";
 import { testFailureGuidance } from "./testFailureGuidance";
-import { codingCoordinatorToolAllowed } from "./codingCapabilities";
-import { acknowledgeArtifactScope, assertOutputArtifactRoles, assertTemporaryArtifact, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "./artifactRegistry";
+import { codingCoordinatorToolAllowed } from "../codingCapabilities";
+import { acknowledgeArtifactScope, assertOutputArtifactRoles, assertTemporaryArtifact, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "../artifactRegistry";
 import { notStarted } from "./failures";
 import { imageTargetProblem } from "./artifacts";
-import type { BotProfile, BotHandoff } from "./botTypes";
-import { RECALL_PAGE_BYTES, imageFrameHandle, messageObservationHandle, recall, recallImage, splitHandle } from "./prompt/observations";
-import { db, getAgentState, getObservation, getRun, listAttachments, listMessages, listObservations, savePlan, saveVerification } from "./storage/db";
+import type { BotProfile, BotHandoff } from "../botTypes";
+import { RECALL_PAGE_BYTES, imageFrameHandle, messageObservationHandle, recall, recallImage, splitHandle } from "../prompt/observations";
+import { db, getAgentState, getObservation, getRun, listAttachments, listMessages, listObservations, savePlan, saveVerification } from "../storage/db";
 import { agentSearch, fetchPage } from "./search";
 import { userNamedHost } from "./pageFetch";
 import { editWorkspaceFile, editWorkspaceLines, readWorkspaceFile, resolveInside, runWorkspaceCommand, searchWorkspace, validateExpectedHash, workspaceRoot, writeWorkspaceFile } from "./workspace";
 import { listWorkspacePage } from "./workspaceListing";
-import { boundedNumber } from "./platform/limits";
+import { boundedNumber } from "../platform/limits";
 import { pageSource, sourcePageWireBytes } from "./sourcePaging";
-import { sourceReadPosition } from "./sourceReadCoverage";
-import type { Attachment, Emit, PlanStep } from "./types";
-import { prepareVerificationPlan, verificationForModel, verifyTask } from "./verification";
-import { contractInputChecks, contractToolDefinitions, CONTRACT_TOOLS, impliedContractTool, runContractTool } from "./taskContractTools";
-import { activeChecks } from "./harness/contract";
+import { sourceReadPosition } from "../sourceReadCoverage";
+import type { Attachment, Emit, PlanStep } from "../types";
+import { prepareVerificationPlan, verificationForModel, verifyTask } from "../verification";
+import { contractInputChecks, contractToolDefinitions, CONTRACT_TOOLS, impliedContractTool, runContractTool } from "../taskContractTools";
+import { activeChecks } from "../harness/contract";
 import { searchX, type XSearchArgs } from "./xSearch";
 import { remainingXPasses, withXResearchPass } from "./researchBudget";
 import { generateImage } from "./imageGeneration";
 import { attachmentImageEvidence, readImageEvidence } from "./imageEvidence";
 import { approveCodingAction } from "./toolApprovals";
-import { activeRunSignal } from "./runs";
-import { publishCodeProgress } from "./codeProgress";
-import { mcpServers, listMcpTools, callMcpTool } from "./mcpServers";
+import { activeRunSignal } from "../runs";
+import { publishCodeProgress } from "../codeProgress";
+import { mcpServers, listMcpTools, callMcpTool } from "../mcpServers";
 import { skillRegistry, readSkill } from "./skills";
-import { readLearnedProcedure } from "./memory/learnedProcedures";
+import { readLearnedProcedure } from "../memory/learnedProcedures";
 import { developmentPlan, ensureDevelopmentRuntime } from "./developmentRuntime";
 import { installSkill, skillInstallPlan } from "./skillInstall";
-import { mcpSetupCatalog, mcpSetupPlan, registerMcpFromAgent } from "./mcpSetup";
-import { agentDocument, saveAgentDocument, forgetAgentMemory, listAgentMemories, putAgentMemory, searchSessions } from "./memory/agentMemory";
-import { listProjectKnowledge } from "./memory/projectKnowledge";
-import { googleToolDefinitions, googleToolService, executeGoogleTool } from "./googleWorkspaceTools";
-import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, assertGoogleConversationAccess, hasGoogleSources, canRecallGoogleConversation, inheritGoogleSources, googleHistoryExclusions } from "./googleWorkspacePolicy";
+import { mcpSetupCatalog, mcpSetupPlan, registerMcpFromAgent } from "../mcpSetup";
+import { agentDocument, saveAgentDocument, forgetAgentMemory, listAgentMemories, putAgentMemory, searchSessions } from "../memory/agentMemory";
+import { listProjectKnowledge } from "../memory/projectKnowledge";
+import { googleToolDefinitions, googleToolService, executeGoogleTool } from "../googleWorkspaceTools";
+import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, assertGoogleConversationAccess, hasGoogleSources, canRecallGoogleConversation, inheritGoogleSources, googleHistoryExclusions } from "../googleWorkspacePolicy";
 // The runner (lib/browserTool.ts) is loaded on its first call: it reaches the local model modules, which reach this
 // catalog through lib/models/localWindowMinimum.ts, so a static import would be a cycle that reads the catalog half-built.
-import { browserAvailable } from "./browserGuidance";
+import { browserAvailable } from "../browserGuidance";
 import { ON_DEMAND_NAMES, onDemandToolsFor } from "./onDemandTools";
-import { withOutputFolders } from "./prompt/outputConventions";
+import { withOutputFolders } from "../prompt/outputConventions";
 import { xSearchConfigured } from "./xSearch";
-import { getBot, saveBot } from "./bots";
-import { botIdentity } from "./botTypes";
-import { generateBotIcon } from "./botIconGeneration";
+import { getBot, saveBot } from "../bots";
+import { botIdentity } from "../botTypes";
+import { generateBotIcon } from "../botIconGeneration";
 import { toolsInGroups } from "./toolMetadata";
-import { codingChildren, codingConversation, codingTask } from "./codingOrchestrationState";
-import { browserToolDefinition } from "./browserSchema";
-import { structured, validate } from "./harness/arguments";
+import { codingChildren, codingConversation, codingTask } from "../codingOrchestrationState";
+import { browserToolDefinition } from "../browserSchema";
+import { structured, validate } from "../harness/arguments";
 export { STAGE_ICONS, STAGE_LABELS } from "./toolMetadata";
 
 import type { Schema, ToolDefinition } from "./toolTypes";
-import type { ModelReasoning } from "./storage/uiPreferenceTypes";
+import type { ModelReasoning } from "../storage/uiPreferenceTypes";
 export type { Schema, ToolDefinition } from "./toolTypes";
 /** holdOperation: the action outlives the call (a background process); see runToolOperation. */
 export type ToolOutcome = { result: unknown; detail: string; images?: Attachment[]; holdOperation?: (id: string) => void };
@@ -316,7 +316,7 @@ function recalledEvidenceRecovery(context: ToolContext, result: { tool: string; 
 
 export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "teammates" | "computerAccess"> & { id?: string }, conversationId?: string, supportsImages?: boolean) => {
   // Read once for the whole catalog rather than once per tool, because building a catalog is on the way to every
-  // request. Empty unless one of these is in play (lib/onDemandTools.ts).
+  // request. Empty unless one of these is in play (lib/tools/onDemandTools.ts).
   const onDemand = onDemandToolsFor(conversationId);
   const coding = codingConversation(conversationId);
   const selectedBrowser = hasSelectedBrowserTarget(conversationId, bot?.id);
@@ -331,7 +331,7 @@ export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "te
   if (coding && !codingCoordinatorToolAllowed(name)) return false;
   if (bot?.tools && !bot.tools.includes(name) && !impliedContractTool(bot.tools, name)) return false;
   // Rare and deliberate, and a definition travels with every request: these join the catalog only once a
-  // conversation has asked for them, and then stay for the rest of it. See lib/onDemandTools.ts.
+  // conversation has asked for them, and then stay for the rest of it. See lib/tools/onDemandTools.ts.
   if (ON_DEMAND_NAMES.has(name)) return onDemand.has(name);
   if (name === "handoff_to_bot" && bot && (!bot.handoffs || !bot.teammates.length)) return false;
   if (name === "handoff_to_bot" && (selectedBrowser || hasSelectedSharedScreen(conversationId, bot?.id))) return false;
@@ -360,8 +360,8 @@ const blank = (value: unknown) => typeof value === "string" && !value.trim();
 
 /** Whether the speaking model takes images, as its server reports it (lib/models/modelContext.ts); unknown counts as yes. */
 async function modelTakesImages(context: ToolContext): Promise<boolean> {
-  const { resolveEndpoint, contextLimit } = await import("./models/provider");
-  const { modelContext } = await import("./models/modelContext");
+  const { resolveEndpoint, contextLimit } = await import("../models/provider");
+  const { modelContext } = await import("../models/modelContext");
   const endpoint = resolveEndpoint(context.endpoint || context.bot?.endpoint);
   return (await modelContext(endpoint, context.model || context.bot?.model || endpoint.model || "", contextLimit(endpoint), context.signal)).supportsImages !== false;
 }
@@ -432,16 +432,16 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   }
   if (name === "schedule_task") {
     // Imported on use: the scheduler reaches the run loop, which reaches this catalog.
-    const { scheduleTaskFromAgent } = await import("./agentScheduling");
+    const { scheduleTaskFromAgent } = await import("../agentScheduling");
     return scheduleTaskFromAgent(args, context, context.workspace ?? workspaceRoot());
   }
   if (name === "delegate_tasks") {
-    const { delegateTasks } = await import("./delegation");
-    const results = await delegateTasks(args.tasks as import("./delegation").DelegatedTask[], context);
+    const { delegateTasks } = await import("../delegation");
+    const results = await delegateTasks(args.tasks as import("../delegation").DelegatedTask[], context);
     return { result: { workers: results }, detail: `${results.length} delegated workers returned; review each status and evidence.` };
   }
   if (name === "dispatch_coding_worker") {
-    const { dispatchCodingWorker } = await import("./codingOrchestration");
+    const { dispatchCodingWorker } = await import("../codingOrchestration");
     return dispatchCodingWorker({ title: String(args.title), prompt: String(args.prompt) }, context);
   }
   if (name === "run_command" && args.background === true) {
@@ -523,7 +523,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     if (context.runId) acknowledgeArtifactScope(context.runId, root);
   }
   if (name === "verify_task" && parentCoding && context.runId && context.verificationIntent !== "resume") {
-    const { codingReviewState } = await import("./codingOrchestration");
+    const { codingReviewState } = await import("../codingOrchestration");
     const review = codingReviewState(context.runId);
     // Initial baseline checks remain available. Once a worker returns, inspect the source before testing it;
     // reject before preparing commands or asking for approval, so this reminder never spends an action.
@@ -624,7 +624,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
         detail: `${result.results.filter(check => check.passed).length}/${result.results.length} checks passed${coverage ? `; ${coverage.requirements.filter(item => item.state === "covered").length}/${coverage.requirements.length} requirements covered` : ""}` };
     }
     case "web_search": {
-      // A provider whose key was refused answers through DuckDuckGo, with a note, instead of costing a round (lib/search.ts).
+      // A provider whose key was refused answers through DuckDuckGo, with a note, instead of costing a round (lib/tools/search.ts).
       const { results, provider, note } = await agentSearch(args.query as string, args.count as number | undefined, context.signal);
       // On-demand import avoids the typesafe -> provider -> tools catalog initialization cycle.
       const { prioritizeSearchResults } = await import("./searchRelevance");
@@ -638,7 +638,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       return { result: { ...result, passesRemaining: remainingXPasses() }, detail: `${args.query} - ${result.sources.length} sources from X Search · ${Math.round(result.elapsedMs / 1000)}s${result.searchCalls ? ` · ${result.searchCalls} provider searches` : ""}` };
     }
     case "fetch_page": {
-      // Loopback and private hosts only when the user's own message names them (lib/pageFetch.ts).
+      // Loopback and private hosts only when the user's own message names them (lib/tools/pageFetch.ts).
       const page = await fetchPage(args.url as string, context.signal, {
         allowPrivate: host => userNamedHost(context.conversationId, host),
         retry: toolExecutionPolicy(name).retryScope === "plain-http-get", until: context.waitUntil,
@@ -652,7 +652,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       const separate = hasSelectedBrowserTarget(context.conversationId, context.bot?.id);
       return { result: separate ? { note: SEPARATE_COPY_NOTE, ...page } : page, detail: `${page.title.slice(0, 60)} - ${Buffer.byteLength(page.text)} bytes` };
     }
-    case "browser": { const { runBrowser } = await import("./browserTool"); return runBrowser(args, context, root); }
+    case "browser": { const { runBrowser } = await import("../browserTool"); return runBrowser(args, context, root); }
     case "list_files": {
       const page = await listWorkspacePage(args.path as string | undefined, args.depth as number | undefined, root, args.cursor as string | undefined, context.signal);
       return { result: { root, ...page }, detail: `${page.entries.length} entries${page.truncated ? "; more available" : ""}` };

@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, finishRun, getRun, saveContract } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
-import { readWorkspaceFile } from '../lib/workspace.ts';
+import { readWorkspaceFile } from '../lib/tools/workspace.ts';
 import { sourceReadEvidence } from '../lib/sourceReadEvidence.ts';
 import { verifyTask } from '../lib/verification.ts';
 import { verificationIsCurrent, verificationWithSourcesIsCurrent } from '../lib/artifactVerification.ts';

@@ -8,12 +8,12 @@ import { gzipSync } from "node:zlib";
 import { tempWorkspace } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, db, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { fetchPage } from "../lib/search.ts";
-import { MAX_PAGE_BYTES, PageAddressError, userNamedHost } from "../lib/pageFetch.ts";
-import { executeTool } from "../lib/tools.ts";
+import { fetchPage } from "../lib/tools/search.ts";
+import { MAX_PAGE_BYTES, PageAddressError, userNamedHost } from "../lib/tools/pageFetch.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 
 /**
- * fetch_page's network boundary (lib/pageFetch.ts). Until 2026-10-21 it read loopback, the LAN and link-local
+ * fetch_page's network boundary (lib/tools/pageFetch.ts). Until 2026-10-21 it read loopback, the LAN and link-local
  * addresses, followed redirects there and buffered any body whole.
  */
 const originalRender = globalThis.__sparkChatRenderPage, cleanups = [];

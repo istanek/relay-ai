@@ -17,10 +17,10 @@ import { closeDb, createConversation, finishRun, addMessage, listMessages, setSe
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { memorySafeText } from "../lib/memory/agentMemory.ts";
-import { workspaceRoot, setWorkspaceRoot, WORKSPACE_SETTING } from "../lib/workspace.ts";
+import { workspaceRoot, setWorkspaceRoot, WORKSPACE_SETTING } from "../lib/tools/workspace.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { availableTools, executeTool } from "../lib/tools.ts";
-import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
+import { availableTools, executeTool } from "../lib/tools/tools.ts";
+import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { runChat } from "../lib/llm.ts";
 import { commandEnvironment } from "../lib/security/commandEnvironment.ts";
 import { maskKnownSecrets } from "../lib/security/secretValues.ts";

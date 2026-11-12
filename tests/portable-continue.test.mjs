@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CONTINUE_PROMPT, continuePrompt, runNotice } from "../lib/reviewPresentation.ts";
-import { APPROVAL_NOTES, STAGE_LABELS } from "../lib/toolMetadata.ts";
+import { APPROVAL_NOTES, STAGE_LABELS } from "../lib/tools/toolMetadata.ts";
 
 /**
  * Fixer on a USB stick is used by people who are not developers. A stopped or limited run said "Run budget exhausted"

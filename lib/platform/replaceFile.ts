@@ -1,5 +1,5 @@
 import { renameSync } from "node:fs";
-import { assertOperationMayCommit } from "../operationEffects";
+import { assertOperationMayCommit } from "../tools/operationEffects";
 
 /**
  * Replace a file by renaming a complete temporary copy over it - the write either happened or it did not, with no

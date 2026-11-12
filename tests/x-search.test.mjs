@@ -1,8 +1,8 @@
 import test, { afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { closeDb } from "../lib/storage/db.ts";
-import { classifyFailure } from "../lib/failures.ts";
-import { searchX } from "../lib/xSearch.ts";
+import { classifyFailure } from "../lib/tools/failures.ts";
+import { searchX } from "../lib/tools/xSearch.ts";
 import { useProvider } from "./helpers.mjs";
 
 const initial = { ...process.env };

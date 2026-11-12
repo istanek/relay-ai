@@ -14,7 +14,7 @@ import {
 import type { Attachment, ChatMessage } from "@/lib/types";
 import { activeRun } from "@/lib/runs";
 import { codeProgress } from "@/lib/codeProgress";
-import { operationsForRun, recoverWorkspaceWriters } from "@/lib/toolOperations";
+import { operationsForRun, recoverWorkspaceWriters } from "@/lib/tools/toolOperations";
 import { runWithCurrentOperations } from "@/lib/storage/runOperationView";
 import { codingChildren, codingTask } from "@/lib/codingOrchestrationState";
 import { codingRoute } from "@/lib/codingRouteContext";

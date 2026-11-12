@@ -6,7 +6,7 @@ import { hostKind } from "./browser-policy.js";
 /**
  * Chromium is already in here, so a page that plain HTTP cannot read - one that
  * only exists after its JavaScript runs, or one behind a bot wall - can be
- * loaded properly and handed back as markup (fetch_page's fallback, lib/search.ts).
+ * loaded properly and handed back as markup (fetch_page's fallback, lib/tools/search.ts).
  *
  * The page is whatever a model asked for, so it gets what the HTML verifier and
  * the agent browser get, not Electron's defaults: until 2026-10-21 this window had
@@ -24,7 +24,7 @@ import { hostKind } from "./browser-policy.js";
  * and a response that came from there anyway, on a direct connection, is cancelled
  * and the render discarded. Like electron/browser-policy.js this is a policy, not
  * a network sandbox, and the server checks the address it asks for before it
- * calls this (lib/pageFetch.ts). At most MAX_RENDERED_CHARS of markup comes back.
+ * calls this (lib/tools/pageFetch.ts). At most MAX_RENDERED_CHARS of markup comes back.
  *
  * Takes Electron's classes rather than importing them, so a node test can play
  * the window (tests/page-renderer.test.mjs).
@@ -116,7 +116,7 @@ export function createPageRenderer({ BrowserWindow, session }, { resolve = host 
 
 /**
  * At most this much markup comes back into the main process, which also runs the server (review of 2026-10-21): the
- * plain fetch reads at most MAX_PAGE_BYTES (lib/pageFetch.ts), but a page that answered it with a 403 or a script
+ * plain fetch reads at most MAX_PAGE_BYTES (lib/tools/pageFetch.ts), but a page that answered it with a 403 or a script
  * shell had the whole DOM sent here, hundreds of MB if it liked. Cut in the page's own process, in a world of its own,
  * so the page's scripts cannot replace what does the cutting.
  */

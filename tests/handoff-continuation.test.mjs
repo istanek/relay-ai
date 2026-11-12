@@ -9,7 +9,7 @@ import { botConversationTurns, handoffTakeoverIndex } from "../lib/botConversati
 import { getBot, saveBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
-import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
+import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 

@@ -15,7 +15,7 @@ import { appWindow, buildDirectory, tempWorkspace, launchFolder } from "../tests
  */
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
-const { TOOL_GROUPS } = await import(pathToFileURL(join(root, "lib/toolMetadata.ts")).href);
+const { TOOL_GROUPS } = await import(pathToFileURL(join(root, "lib/tools/toolMetadata.ts")).href);
 const { computerToolAllowed } = await import(pathToFileURL(join(root, "lib/security/computerAccessPolicy.ts")).href);
 let app;
 const errors = [], output = join(root, "tests/.tmp/ui-diagnostics-tools");

@@ -5,9 +5,9 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, insertRun, listMessages, saveContract } from '../lib/storage/db.ts';
 import { bindRunToTask, recordTaskContract } from '../lib/taskCoordinator.ts';
 import { codingStore } from '../lib/codingOrchestrationState.ts';
-import { executeTool } from '../lib/tools.ts';
+import { executeTool } from '../lib/tools/tools.ts';
 import { finalReviewEvidence } from '../lib/finalReviewEvidence.ts';
-import { recordExternalOperation } from '../lib/toolOperations.ts';
+import { recordExternalOperation } from '../lib/tools/toolOperations.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 
 const initial = { ...process.env }, cleanups = [];

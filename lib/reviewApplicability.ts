@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs";
 import { db, getRun, listAttachments, listMessages } from "./storage/db";
 import { taskContext } from "./taskCoordinator";
 import { splitHandle } from "./prompt/observations";
-import { readWorkspaceFile, resolveInside } from "./workspace";
+import { readWorkspaceFile, resolveInside } from "./tools/workspace";
 import { sourceReadCoverage } from "./sourceReadCoverage";
 import type { RunReceipt } from "./types";
 

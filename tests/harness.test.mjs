@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createConversation, closeDb, listMessages, listRuns, getAgentState, addMessage, updateMessage, finishRun, markObservationsPacked } from "../lib/storage/db.ts";
 import { archiveIfLarge, project, recall, withHandle } from "../lib/prompt/observations.ts";
 import { parseArguments, runChat } from "../lib/llm.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { prepareMessages, summarizeForCompaction } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { beginRun } from "../lib/runs.ts";

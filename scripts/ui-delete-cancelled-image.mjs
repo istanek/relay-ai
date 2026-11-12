@@ -28,8 +28,8 @@ Object.assign(process.env, { NODE_ENV: "production", SPARK_BUILD_DIR: ".next-che
 
 const { addMessage, closeDb, createConversation, db, finishRun, saveReceipt } = await import("../lib/storage/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
-const { acquireWorkspaceWriter, operationsForRun } = await import("../lib/toolOperations.ts");
-const { ImageGenerationError } = await import("../lib/imageGenerationError.ts");
+const { acquireWorkspaceWriter, operationsForRun } = await import("../lib/tools/toolOperations.ts");
+const { ImageGenerationError } = await import("../lib/tools/imageGenerationError.ts");
 const { buildReceipt } = await import("../lib/storage/receipts.ts");
 const imageError = new ImageGenerationError("cancelled", "dispatch").message;
 assert.equal(imageError, "Image generation was cancelled. The provider may still finish or charge for the request; it was not retried.");

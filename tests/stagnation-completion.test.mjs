@@ -13,10 +13,10 @@ import { finalReviewEvidence } from '../lib/finalReviewEvidence.ts';
 import { codingReviewState } from '../lib/codingOrchestration.ts';
 import { verificationIsCurrent } from '../lib/artifactVerification.ts';
 import { queueMessage, queuedMessages } from '../lib/steering.ts';
-import { recordExternalOperation, operationsForRun } from '../lib/toolOperations.ts';
+import { recordExternalOperation, operationsForRun } from '../lib/tools/toolOperations.ts';
 import { reserveTaskRound, taskRequestAllowance } from '../lib/taskCoordinator.ts';
 import { PROGRESS_CORRECTION } from '../lib/runProgress.ts';
-import { pendingApprovals, decideApproval } from '../lib/toolApprovals.ts';
+import { pendingApprovals, decideApproval } from '../lib/tools/toolApprovals.ts';
 
 const initial = { ...process.env }, cleanup = [];
 afterEach(async () => {

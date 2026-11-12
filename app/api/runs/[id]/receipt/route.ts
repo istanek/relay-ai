@@ -1,6 +1,6 @@
 import { getRun } from "@/lib/storage/db";
 import { maskKnownSecrets } from "@/lib/security/secretValues";
-import { recoverWorkspaceWriters } from "@/lib/toolOperations";
+import { recoverWorkspaceWriters } from "@/lib/tools/toolOperations";
 import { buildRunExport } from "@/lib/storage/runExport";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

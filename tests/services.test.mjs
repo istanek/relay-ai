@@ -10,7 +10,7 @@ import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { connectionSettings, connectionConfigValues } from "../lib/models/connections.ts";
 import { EVIDENCE_BUDGET, reviewAnswer, reviewVerdict } from "../lib/typesafe.ts";
 import { reviewEvidence } from "../lib/reviewEvidence.ts";
-import { searchX } from "../lib/xSearch.ts";
+import { searchX } from "../lib/tools/xSearch.ts";
 import { validateEvidenceReceipt } from "../lib/prompt/evidenceReducer.ts";
 import { sameOriginJson } from "../lib/security/http.ts";
 import { GET as getSettings, POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";

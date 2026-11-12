@@ -1,6 +1,6 @@
 import type { BotBundle, TransferOptions } from "./botTransferTypes";
 import { validBotImage } from "./botImage";
-import { ALL_TOOL_NAMES } from "./toolMetadata";
+import { ALL_TOOL_NAMES } from "./tools/toolMetadata";
 import { parseComputerAccess } from "./security/computerAccessPolicy";
 const fail = () => { throw new Error("Invalid configuration file or mapping. Use a Spark bots export (version 1), with valid bot references and bounded fields."); };
 const obj = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : fail();

@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace } from "../tests/helpers.mjs";
-import { ensureDevelopmentRuntime } from "../lib/developmentRuntime.ts";
-import { runWorkspaceCommand } from "../lib/workspace.ts";
+import { ensureDevelopmentRuntime } from "../lib/tools/developmentRuntime.ts";
+import { runWorkspaceCommand } from "../lib/tools/workspace.ts";
 import { closeDb } from "../lib/storage/db.ts";
-import { installSkill } from "../lib/skillInstall.ts";
+import { installSkill } from "../lib/tools/skillInstall.ts";
 const temp = tempWorkspace(), root = join(temp.path, "project"); mkdirSync(root);
 Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_AGENT_HOME: join(temp.path, "agent"), PATH: [join(process.env.SystemRoot, "System32"), join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0")].join(";") });
 try {

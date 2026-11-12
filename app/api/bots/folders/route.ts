@@ -1,6 +1,6 @@
 import { validateComputerAccess } from "@/lib/fixerBot";
 import { sameOriginJson } from "@/lib/security/http";
-import { workspaceRoot } from "@/lib/workspace";
+import { workspaceRoot } from "@/lib/tools/workspace";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

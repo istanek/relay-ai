@@ -6,7 +6,7 @@ import sharp from 'sharp';
 import { addMessage, closeDb, createConversation, db, finishRun } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { getBot } from '../lib/bots.ts';
-import { availableTools } from '../lib/tools.ts';
+import { availableTools } from '../lib/tools/tools.ts';
 import { asWorker, asCodingWorker } from '../lib/workerPolicy.ts';
 import { blockChromeReadAfterInput, canReadChromeTab, chromeReadRequested, completeChromeRead, readChromeTab, refersToCurrentChrome, shouldSelectCurrentChromeTab } from '../lib/chromeAuto.ts';
 import { screenRequest } from '../lib/screenRoute.ts';

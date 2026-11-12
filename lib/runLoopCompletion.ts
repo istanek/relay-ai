@@ -23,7 +23,7 @@ import { CODING_WORKER_BATCH_TURNS, executionPolicy, executionRole, requiresArti
 import { writtenByRun } from "./artifactRegistry";
 import { quiesceRunResources } from "./runResources";
 import { finalReviewEvidence } from "./finalReviewEvidence";
-import { operationsForRun } from "./toolOperations";
+import { operationsForRun } from "./tools/toolOperations";
 import { taskRequestAllowance } from "./taskCoordinator";
 import { activeChecks } from "./harness/contract";
 import { evaluateCompletion, type CompletionSnapshot, type Role } from "./harness/completion";

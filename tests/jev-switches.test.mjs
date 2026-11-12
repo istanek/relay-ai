@@ -8,7 +8,7 @@ import { beginRun } from "../lib/runs.ts";
 import { harnessSettings, jevEnabled, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { judgeCheckableOutcomeProbability } from "../lib/typesafe.ts";
 import { inspectExternalContent } from "../lib/jevAssistance.ts";
-import { prioritizeSearchResults } from "../lib/searchRelevance.ts";
+import { prioritizeSearchResults } from "../lib/tools/searchRelevance.ts";
 import { POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";
 import { withSettingsRevision } from "./settings-request.mjs";
 const saveSettings = async request => settingsRoutePost(await withSettingsRevision(request));

@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parseDocument } from "yaml";
-import { agentHome } from "./memory/agentMemory";
-import { BROWSER_SKILL_NOTE, browserAvailable, isBrowserSkill } from "./browserGuidance";
-import { getSetting, setSetting } from "./storage/db";
+import { agentHome } from "../memory/agentMemory";
+import { BROWSER_SKILL_NOTE, browserAvailable, isBrowserSkill } from "../browserGuidance";
+import { getSetting, setSetting } from "../storage/db";
 import { resolveInside } from "./workspace";
 import { inspectSkill } from "./skillCompatibility";
-import { removeTreeSync } from "./platform/removeTree";
+import { removeTreeSync } from "../platform/removeTree";
 
 type Skill = { id: string; path: string; enabled: boolean };
 const key = "agent.skills";

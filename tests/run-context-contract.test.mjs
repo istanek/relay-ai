@@ -10,7 +10,7 @@ import { prepareMessages, requiredInputReserve } from '../lib/prompt/assembly.ts
 import { archiveIfLarge, withHandle } from '../lib/prompt/observations.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
 import { asCodingWorker, workerInstruction } from '../lib/workerPolicy.ts';
-import { executeTool } from '../lib/tools.ts';
+import { executeTool } from '../lib/tools/tools.ts';
 import { contractInput, tempWorkspace, useProvider } from './helpers.mjs';
 import { contractForModel } from '../lib/harness/contract.ts';
 

@@ -7,7 +7,7 @@ import { bots, getBot, personaInstruction, saveBot } from "../lib/bots.ts";
 import { assertBotRoutingConversation, assertBotRoutingTransfer, bindBotRoutingTransfer, suggestBot } from "../lib/botRouting.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
-import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
+import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { GOOGLE_SERVICE_SCOPES } from "../lib/googleWorkspaceTypes.ts";
 import { POST as suggestion } from "../app/api/bots/suggest/route.ts";

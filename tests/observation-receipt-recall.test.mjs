@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { addMessage, addObservation, closeDb, createConversation, listObservations } from '../lib/storage/db.ts';
 import { archiveIfLarge, recall, withHandle, messageObservationHandle, project } from '../lib/prompt/observations.ts';
-import { executeTool } from '../lib/tools.ts';
+import { executeTool } from '../lib/tools/tools.ts';
 import { observeProgress } from '../lib/runLoopDispatch.ts';
 import { RunProgress } from '../lib/runProgress.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';

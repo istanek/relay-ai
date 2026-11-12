@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import sharp from "sharp";
 import { tempWorkspace } from "./helpers.mjs";
-import { attachmentImageEvidence, MAX_IMAGE_EVIDENCE_BYTES, readImageEvidence } from "../lib/imageEvidence.ts";
+import { attachmentImageEvidence, MAX_IMAGE_EVIDENCE_BYTES, readImageEvidence } from "../lib/tools/imageEvidence.ts";
 
 const cleanups = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });

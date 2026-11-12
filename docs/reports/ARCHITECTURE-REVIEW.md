@@ -87,7 +87,7 @@ Důležité entity už existují:
 
 Zdroje: [taskSchema.ts](../../lib/storage/taskSchema.ts),
 [taskCoordinator.ts](../../lib/taskCoordinator.ts), [runs.ts](../../lib/runs.ts),
-[execution.ts](../../lib/execution.ts), [toolOperations.ts](../../lib/toolOperations.ts).
+[execution.ts](../../lib/execution.ts), [toolOperations.ts](../../lib/tools/toolOperations.ts).
 
 Handoff mění odpovědného bota uvnitř práce. Research delegation vytváří
 omezené konzultanty. Coding orchestration vytváří implementačního pracovníka
@@ -128,9 +128,9 @@ existující mechanismy by přidalo další vrstvu rozporů.
 
 **P1 · prokázáno skutečným během produkčních funkcí nad SQLite.**
 
-V [imageGeneration.ts](../../lib/imageGeneration.ts), ř. 36–38, se nastaví fáze
+V [imageGeneration.ts](../../lib/tools/imageGeneration.ts), ř. 36–38, se nastaví fáze
 dispatch ještě před rezervací task budgetu v modelovém transportu.
-[toolOperations.ts](../../lib/toolOperations.ts), ř. 240–246, pak většinu
+[toolOperations.ts](../../lib/tools/toolOperations.ts), ř. 240–246, pak většinu
 ne-cancel chyb image operace klasifikuje jako outcome_unknown. Patří sem
 i vyčerpaný budget před síťovým požadavkem a některá jednoznačná HTTP odmítnutí.
 
@@ -203,8 +203,8 @@ Již provedené vnější účinky Stop nezmění zpětně na neprovedené.
 
 **P2 · prokázáno skutečnou SQLite a soubory.**
 
-[tools.ts](../../lib/tools.ts), ř. 471, zavolá markTaskAction a zneplatní
-verification dřív, než [toolOperations.ts](../../lib/toolOperations.ts),
+[tools.ts](../../lib/tools/tools.ts), ř. 471, zavolá markTaskAction a zneplatní
+verification dřív, než [toolOperations.ts](../../lib/tools/toolOperations.ts),
 ř. 215, přijme writer. Workspace busy tedy znamená nula operací a nula
 zápisů, ale actionsStarted=true. Následné zadání kontraktu je již frozen
 ([taskCoordinator.ts](../../lib/taskCoordinator.ts), ř. 183).
@@ -240,7 +240,7 @@ aniž by uživatel musel podruhé zadávat původní záměr.
 **P2 · prokázáno skutečným zápisem přes PowerShell.**
 
 [codingOrchestrationState.ts](../../lib/codingOrchestrationState.ts), ř. 90,
-zakazuje implementaci rodičem i přes shell. Guard v [tools.ts](../../lib/tools.ts),
+zakazuje implementaci rodičem i přes shell. Guard v [tools.ts](../../lib/tools/tools.ts),
 ř. 338, však odmítá jen write_file/edit_file; run_command na ř. 717
 umožňuje tentýž obsah zapsat.
 
@@ -296,7 +296,7 @@ ne heuristikou, která uhladí průběh běhu.
 
 [scheduledTasks.ts](../../lib/scheduledTasks.ts), ř. 95, serializuje scheduled
 runs. [runs.ts](../../lib/runs.ts), ř. 70, pozastaví timeout během approval.
-Patnáctiminutový guard v [toolApprovals.ts](../../lib/toolApprovals.ts),
+Patnáctiminutový guard v [toolApprovals.ts](../../lib/tools/toolApprovals.ts),
 ř. 235, se vztahuje na konkrétní unattended untrusted-content větev,
 nikoli na běžný Ask zápis/příkaz. Expires v DB samo čekající promise neukončí.
 
@@ -396,7 +396,7 @@ použít picker i skutečný chat. Tento audit nepřináší nový živý Qwen v
 **Kontext a obrázky:** request budget není tokenový kontext a odhad tokenů
 není přesná vlastnost všech providerů. Navíc upload v
 [extract.ts](../../lib/prompt/extract.ts), ř. 166, předává původní image bytes, zatímco
-tool image evidence v [imageEvidence.ts](../../lib/imageEvidence.ts) má limit
+tool image evidence v [imageEvidence.ts](../../lib/tools/imageEvidence.ts) má limit
 pixelů a převod na menší reprezentaci. [context.ts](../../lib/prompt/assembly.ts),
 ř. 36, používá omezený odhad obrazu. To je rozdílný kontrakt, nikoli nově
 prokázané odmítnutí konkrétního provideru. Zachovat originál pro uživatele,

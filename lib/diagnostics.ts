@@ -4,7 +4,7 @@ import { db, dbPath } from "./storage/db";
 import { logDirectory, scrub } from "./platform/log";
 import { envKey, readConfig } from "./models/provider";
 import { harnessSettings } from "./storage/harnessSettings";
-import { workspaceRoot } from "./workspace";
+import { workspaceRoot } from "./tools/workspace";
 import { schedulerRunning } from "./scheduledTasks";
 import { lastEngineCheck } from "./models/nativeRuntime";
 import { bots } from "./bots";

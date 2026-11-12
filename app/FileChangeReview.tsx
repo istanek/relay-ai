@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import type { FileChange, FileChangeSummary } from "@/lib/fileChanges";
+import type { FileChange, FileChangeSummary } from "@/lib/tools/fileChanges";
 import type { ReviewFile } from "@/lib/types";
 import { lineDiff } from "@/lib/platform/lineDiff";
 

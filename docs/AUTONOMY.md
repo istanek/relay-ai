@@ -17,7 +17,7 @@ This is transport recovery within one tool call. Browser rendering can execute
 page scripts and is not automatically replayed. Writes, commands, image generation,
 verification commands and MCP calls receive no new automatic retry. Existing
 approvals and unknown-outcome operation locks still apply. Server-owned metadata
-in `lib/toolExecutionPolicy.ts` centralizes workspace operation tracking and
+in `lib/tools/toolExecutionPolicy.ts` centralizes workspace operation tracking and
 verification invalidation; a new/unclassified tool defaults to conservative
 tracking and no retry. This metadata does not grant permissions.
 
@@ -324,7 +324,7 @@ browser check.
 Text someone else wrote - an email, a document, a web page, an MCP result - can
 carry instructions, and a model may follow them. Since 2026-10-21 some actions
 pause for a one-time approval after such content, in Ask and Auto mode alike, with
-the reason on the card (`lib/untrustedContent.ts`, risk kind `untrusted-content`;
+the reason on the card (`lib/tools/untrustedContent.ts`, risk kind `untrusted-content`;
 the card has no "Approve and stop asking", because switching to Auto would not
 stop the pause):
 
@@ -353,7 +353,7 @@ refused instead and told to hand the address back. Rejecting stops the run, as
 for any other action.
 
 A scheduled run waits at most 15 minutes on a card that only this rule raised
-(`UNATTENDED_APPROVAL_MS` in `lib/toolApprovals.ts`). The scheduler runs one
+(`UNATTENDED_APPROVAL_MS` in `lib/tools/toolApprovals.ts`). The scheduler runs one
 scheduled task at a time and a waiting run's time limit stops, so an unanswered
 card used to hold every other schedule until someone came back. Unanswered, the
 card expires and the run stops as if rejected, with the reason in the task's
@@ -369,7 +369,7 @@ are unchanged: a profile that never chose one is in Auto mode
 (`lib/storage/harnessSettings.ts`). This is a policy over tool calls, not a sandbox, and
 it is not a measurement of how often a model follows injected text.
 
-One run at a time changes files in a workspace (`lib/toolOperations.ts`). A
+One run at a time changes files in a workspace (`lib/tools/toolOperations.ts`). A
 second chat's action waits for that run, polling every second for up to a
 minute; its tool row shows which chat it waits for (by its title, or while that
 chat is still "New chat", by the start of its first message), and Stop or Send

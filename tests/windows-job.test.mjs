@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { readWorkspaceFile, runWorkspaceCommand, startWorkspaceCommand } from "../lib/workspace.ts";
+import { readWorkspaceFile, runWorkspaceCommand, startWorkspaceCommand } from "../lib/tools/workspace.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const windows = process.platform === "win32";

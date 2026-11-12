@@ -1,5 +1,5 @@
 import type { Attachment } from "../types";
-import { attachmentImageEvidence } from "../imageEvidence";
+import { attachmentImageEvidence } from "../tools/imageEvidence";
 
 /** Only the model representation changes. Server-owned original-file IDs/paths stay attached. */
 export async function normalizeImageAttachments(attachments: Attachment[], signal?: AbortSignal): Promise<Attachment[]> {

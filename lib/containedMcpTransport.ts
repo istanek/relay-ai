@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
-import { startWorkspaceCommand, type CommandResult } from "./workspace";
+import { startWorkspaceCommand, type CommandResult } from "./tools/workspace";
 import { registerRunResource } from "./runResources";
-import type { OperationResource } from "./toolOperations";
+import type { OperationResource } from "./tools/toolOperations";
 
 /** The same process lifetime boundary as run_command, with a protocol stdin.
  * Each run owns its transport; closing it cannot cancel another run's server. */

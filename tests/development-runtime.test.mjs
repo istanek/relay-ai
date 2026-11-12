@@ -4,10 +4,10 @@ import { existsSync, mkdirSync, writeFileSync, readdirSync, readFileSync, realpa
 import { createHash } from "node:crypto";
 import { dirname, join, delimiter } from "node:path";
 import { closeDb, setSetting } from "../lib/storage/db.ts";
-import { developmentEnvironment, findNpmCli } from "../lib/runtimePaths.ts";
-import { developmentRelease, developmentHome, ensureDevelopmentRuntime } from "../lib/developmentRuntime.ts";
+import { developmentEnvironment, findNpmCli } from "../lib/tools/runtimePaths.ts";
+import { developmentRelease, developmentHome, ensureDevelopmentRuntime } from "../lib/tools/developmentRuntime.ts";
 import { tempWorkspace } from "./helpers.mjs";
-import { skillInstallPlan, downloadSkillSource } from "../lib/skillInstall.ts";
+import { skillInstallPlan, downloadSkillSource } from "../lib/tools/skillInstall.ts";
 const initial = { ...process.env }, originalFetch = globalThis.fetch, cleanups = [];
 afterEach(async () => { await globalThis.__sparkChatStopDevelopment?.(); closeDb(); globalThis.fetch = originalFetch; for (const fn of cleanups.splice(0).reverse()) fn(); for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial); });
 function setup() { const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_AGENT_HOME: join(temp.path, "agent") }); return temp.path; }

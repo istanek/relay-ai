@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
-import { resolveInside, startWorkspaceCommand } from "./workspace";
-import { findDevelopmentExecutable, findNpmCli } from "./runtimePaths";
+import { resolveInside, startWorkspaceCommand } from "./tools/workspace";
+import { findDevelopmentExecutable, findNpmCli } from "./tools/runtimePaths";
 import { excerpt } from "./platform/limits";
 import type { AcceptanceCheck, CheckResult, Emit } from "./types";
 

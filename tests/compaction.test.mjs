@@ -10,7 +10,7 @@ import { estimateTokens, prepareMessages, requestWindow, requiredInputReserve } 
 import { tokenCounter } from "../lib/prompt/contextPolicy.ts";
 import { COMPACTION } from "../lib/harness/context.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { activeRun } from "../lib/runs.ts";
 import { queueMessage } from "../lib/steering.ts";
 import { getBot, saveBot } from "../lib/bots.ts";

@@ -1,7 +1,7 @@
 import sharp from "sharp";
-import { generateImageBytes } from "./imageGeneration";
+import { generateImageBytes } from "./tools/imageGeneration";
 import { BOT_ICON_SIZE, validBotImage } from "./botImage";
-import { imageType, MAX_IMAGE_BYTES } from "./artifacts";
+import { imageType, MAX_IMAGE_BYTES } from "./tools/artifacts";
 export async function resizeBotIcon(bytes: Buffer): Promise<string> {
   if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error("Invalid icon image size.");
   imageType(bytes);

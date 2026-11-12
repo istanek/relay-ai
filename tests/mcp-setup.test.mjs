@@ -6,10 +6,10 @@ import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
 import { mcpSetupPlan, mcpSetupCatalog, registerMcpFromAgent } from "../lib/mcpSetup.ts";
 import { disconnectMcp, mcpServers, publicMcpServers, saveMcpServer, listMcpTools } from "../lib/mcpServers.ts";
-import { availableTools, executeTool } from "../lib/tools.ts";
+import { availableTools, executeTool } from "../lib/tools/tools.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
-import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
+import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -33,7 +33,7 @@ function run(root) {
 test("An empty MCP registry exposes installation; Auto registers, connects and discovers without invoking tools", async () => {
   const root = setup(), asked = createConversation("Connect a service");
   addMessage(asked.id, "user", "Connect the fixture MCP server.");
-  // Installation is offered once a conversation asks to connect or install something (lib/onDemandTools.ts).
+  // Installation is offered once a conversation asks to connect or install something (lib/tools/onDemandTools.ts).
   assert.ok(!availableTools().some(tool => tool.function.name === "install_mcp_server"));
   assert.ok(availableTools(undefined, asked.id).some(tool => tool.function.name === "install_mcp_server")); assert.ok(!availableTools().some(tool => tool.function.name === "mcp_call"));
   const result = await executeTool("install_mcp_server", config(), { conversationId: createConversation("Install").id, workspace: root });

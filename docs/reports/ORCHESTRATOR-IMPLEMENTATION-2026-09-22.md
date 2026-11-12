@@ -92,7 +92,7 @@ nevymýšlí pracovní identitu.
 
 ### Souhlasy a neměnnost kritérií
 
-[toolApprovals.ts](../../lib/toolApprovals.ts) uchovává přesnou žádost a její
+[toolApprovals.ts](../../lib/tools/toolApprovals.ts) uchovává přesnou žádost a její
 rozhodnutí. Transakční spotřeba je jednorázová. Vazba zahrnuje pokus, bota,
 efektivní model a konfiguraci endpointu, u handoffu také cíl, dostupné Google
 granty a u textové mutace aktuální hash souboru nebo jeho nepřítomnost. Změna
@@ -112,7 +112,7 @@ Verze kritérií sama nedokazuje, že agent původně navrhl dostatečné kontro
 
 ### Zápisy a nejisté operace
 
-[toolOperations.ts](../../lib/toolOperations.ts) eviduje intent před podporovanou
+[toolOperations.ts](../../lib/tools/toolOperations.ts) eviduje intent před podporovanou
 mutující operací a vlastníka kanonického workspace. Překrývající se adresáře
 nesmí mít různé současné vlastníky. Vlastnictví vzniká až před akcí, takže čistě
 čtecí konverzace nezíská předem výhradní zámek.

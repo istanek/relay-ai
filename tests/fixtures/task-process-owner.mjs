@@ -1,6 +1,6 @@
 import {createConversation,closeDb} from '../../lib/storage/db.ts';
 import {beginRun} from '../../lib/runs.ts';
-import {approveCodingAction,pendingApprovals} from '../../lib/toolApprovals.ts';
+import {approveCodingAction,pendingApprovals} from '../../lib/tools/toolApprovals.ts';
 import {harnessSettings,saveHarnessSettings} from '../../lib/storage/harnessSettings.ts';
 saveHarnessSettings({...harnessSettings(),approvalMode:'ask'});
 const conversation=createConversation('Isolated process recovery fixture');

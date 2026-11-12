@@ -460,7 +460,7 @@ export function failureNotice(reason: string, connections = "Settings → Connec
  * a blocker" while the blocker was the app's own (the search key, a paused share). Not one the run got past with a later
  * call of the same tool: a path refused early in a run that ended on a login page named the wrong cause (review 2026-10-21).
  */
-/** A refusal by the per-turn browser pin (lib/browserTarget.ts, lib/tools.ts): a choice the user made, not a fault. */
+/** A refusal by the per-turn browser pin (lib/browserTarget.ts, lib/tools/tools.ts): a choice the user made, not a fault. */
 const BROWSER_PIN = /would open another browser|selected for this user turn|asked for the user's paired Chrome tab|user selected a (?:Chrome tab|shared window|shared screen) for this turn/;
 
 function userSideBlocker(receipt: RunReceipt | null): RunReceipt["failures"][number] | undefined {

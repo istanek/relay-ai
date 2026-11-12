@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { editWorkspaceFile } from "../lib/workspace.ts";
+import { editWorkspaceFile } from "../lib/tools/workspace.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const cleanups = [];
@@ -43,7 +43,7 @@ test("text that is genuinely absent still fails, and an ambiguous one still says
 test("sending both ways of finding the edit says how to repair the call", async () => {
   // The old message named the mistake and left the repair to be guessed; a run spent its remaining rounds
   // re-sending the same pair until the loop guard stopped it with the file half-edited.
-  const { executeTool } = await import("../lib/tools.ts");
+  const { executeTool } = await import("../lib/tools/tools.ts");
   const { createConversation, closeDb } = await import("../lib/storage/db.ts");
   const root = workspace("a\r\nb\r\nc\r\n");
   const conversation = createConversation("Edit");

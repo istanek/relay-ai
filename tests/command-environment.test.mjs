@@ -8,12 +8,12 @@ import { environmentReport } from "./fixtures/env-report.mjs";
 import { commandEnvironment } from "../lib/security/commandEnvironment.ts";
 import { saveConfigValues } from "../lib/security/credentials.ts";
 import { closeDb, createConversation, finishRun, getRun } from "../lib/storage/db.ts";
-import { runDevelopmentHelper } from "../lib/developmentRuntime.ts";
+import { runDevelopmentHelper } from "../lib/tools/developmentRuntime.ts";
 import { callMcpTool, disconnectMcp, saveMcpServer } from "../lib/mcpServers.ts";
 import { beginRun } from "../lib/runs.ts";
-import { executeTool } from "../lib/tools.ts";
-import { releaseWorkspaceWriter } from "../lib/toolOperations.ts";
-import { stopBackgroundCommands } from "../lib/backgroundCommands.ts";
+import { executeTool } from "../lib/tools/tools.ts";
+import { releaseWorkspaceWriter } from "../lib/tools/toolOperations.ts";
+import { stopBackgroundCommands } from "../lib/tools/backgroundCommands.ts";
 
 /*
  * A model's processes get the user's environment without the app's configuration and secrets (lib/security/commandEnvironment.ts).

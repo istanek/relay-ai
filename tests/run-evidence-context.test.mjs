@@ -7,7 +7,7 @@ import { addMessage, closeDb, createConversation, getAgentState, insertRun, list
 import { recordedRunEvidence, runEvidenceInstruction, requiredRunEvidence, recordedReviewInspection, recordedReviewNotes } from '../lib/prompt/runEvidenceContext.ts';
 import { prepareMessages, estimateTokens } from '../lib/prompt/assembly.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
-import { executeTool } from '../lib/tools.ts';
+import { executeTool } from '../lib/tools/tools.ts';
 import { contractInput, tempWorkspace, useProvider } from './helpers.mjs';
 import { readContract } from '../lib/harness/contract.ts';
 import { bindRunToTask, recordTaskContract } from '../lib/taskCoordinator.ts';

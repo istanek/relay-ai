@@ -8,7 +8,7 @@ import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, 
 import { beginRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { delegateTasks, delegatedRuns } from "../lib/delegation.ts";
-import { availableTools, executeTool } from "../lib/tools.ts";
+import { availableTools, executeTool } from "../lib/tools/tools.ts";
 import { asWorker } from "../lib/workerPolicy.ts";
 import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint, streamTurn } from "../lib/models/provider.ts";

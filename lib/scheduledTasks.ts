@@ -4,15 +4,15 @@ import { addMessage, createConversation, db, getRun, newId, recoverInterruptedRu
 import { beginRun, stopRun } from "./runs";
 import { executeRun } from "./execution";
 import { resolveEndpoint } from "./models/provider";
-import { ensureWorkspace, workspaceRoot } from "./workspace";
+import { ensureWorkspace, workspaceRoot } from "./tools/workspace";
 import { llamaPort, localModelChanging, localServerState } from "./models/localModels";
-import { classifyFailure } from "./failures";
+import { classifyFailure } from "./tools/failures";
 import type { ScheduledRunInfo, ScheduledTask } from "./taskTypes";
 import { getBot } from "./bots";
 import { nextCron } from "./cronSchedule";
 import { pinGoogleTaskAccounts, bindGoogleTaskConversation } from "./googleWorkspacePolicy";
 import { describeError, log } from "./platform/log";
-import { expirePendingApprovals } from "./toolApprovals";
+import { expirePendingApprovals } from "./tools/toolApprovals";
 
 export function scheduledTasks(): ScheduledTask[] {
   return db().prepare("SELECT * FROM scheduled_tasks ORDER BY created DESC, id").all() as ScheduledTask[];

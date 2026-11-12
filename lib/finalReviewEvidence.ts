@@ -16,7 +16,7 @@ import { readContract, type ReviewObligation, type TaskContract } from "./harnes
 import { artifactManifest } from "./artifactVerification";
 import { splitHandle } from "./prompt/observations";
 import { taskContext } from "./taskCoordinator";
-import { resolveInside } from "./workspace";
+import { resolveInside } from "./tools/workspace";
 import { executionPolicy } from "./workerPolicy";
 
 export type ReviewState = {

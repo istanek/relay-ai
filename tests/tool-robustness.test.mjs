@@ -7,18 +7,18 @@ import { pathToFileURL } from "node:url";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun, getAgentState, getRun, listMessages } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
-import { executeTool, tools } from "../lib/tools.ts";
+import { executeTool, tools } from "../lib/tools/tools.ts";
 import { executeRun } from "../lib/execution.ts";
 import { runChat } from "../lib/llm.ts";
-import { classifyFailure } from "../lib/failures.ts";
-import { acquireWorkspaceWriter, operationsForRun, releaseWorkspaceWriter, runToolOperation, waitForWorkspaceWriter } from "../lib/toolOperations.ts";
-import { BACKGROUND_PER_RUN, startBackgroundCommand, stopBackgroundCommands } from "../lib/backgroundCommands.ts";
+import { classifyFailure } from "../lib/tools/failures.ts";
+import { acquireWorkspaceWriter, operationsForRun, releaseWorkspaceWriter, runToolOperation, waitForWorkspaceWriter } from "../lib/tools/toolOperations.ts";
+import { BACKGROUND_PER_RUN, startBackgroundCommand, stopBackgroundCommands } from "../lib/tools/backgroundCommands.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
-import { runWorkspaceCommand } from "../lib/workspace.ts";
+import { runWorkspaceCommand } from "../lib/tools/workspace.ts";
 import { plainStderr } from "../lib/platform/windowsJob.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
+import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { INTERRUPTED_BY_USER, interruptStep, queueMessage } from "../lib/steering.ts";
 import { recordedCommandOutcomes } from "../lib/codingWorkerEvidence.ts";
 
@@ -423,7 +423,7 @@ const { useProvider } = await import(${JSON.stringify(repo + "tests/helpers.mjs"
 useProvider("http://127.0.0.1:1/v1", { AGENT_WORKSPACE: root, SPARK_AGENT_HOME: join(root, "agent") });
 const { createConversation } = await import(${JSON.stringify(repo + "lib/storage/db.ts")});
 const { beginRun } = await import(${JSON.stringify(repo + "lib/runs.ts")});
-const { executeTool } = await import(${JSON.stringify(repo + "lib/tools.ts")});
+const { executeTool } = await import(${JSON.stringify(repo + "lib/tools/tools.ts")});
 const conv = createConversation("Owner"), entry = beginRun(conv.id, root, "test", "test-model");
 const started = await executeTool("run_command", { command: ${JSON.stringify(serverFixture(dir.path))}, background: true }, { conversationId: conv.id, runId: entry.run.id, workspace: root, signal: entry.controller.signal });
 console.log(JSON.stringify({ running: started.result.running, pid: started.result.pid }));
@@ -455,7 +455,7 @@ test("after an app killed during a background command, the restarted app settles
 useProvider("http://127.0.0.1:1/v1", ${JSON.stringify(env)});
 const { createConversation } = await import(${JSON.stringify(repo + "lib/storage/db.ts")});
 const { beginRun } = await import(${JSON.stringify(repo + "lib/runs.ts")});
-const { executeTool } = await import(${JSON.stringify(repo + "lib/tools.ts")});
+const { executeTool } = await import(${JSON.stringify(repo + "lib/tools/tools.ts")});
 const conv = createConversation("Owner"), entry = beginRun(conv.id, ${JSON.stringify(dir.path)}, "test", "test-model");
 const started = await executeTool("run_command", { command: ${JSON.stringify(serverFixture(dir.path))}, background: true }, { conversationId: conv.id, runId: entry.run.id, workspace: ${JSON.stringify(dir.path)}, signal: entry.controller.signal });
 console.log(JSON.stringify({ running: started.result.running, pid: started.result.pid, conversationId: conv.id, runId: entry.run.id }));
@@ -507,7 +507,7 @@ test("a fifth background command is refused before anything is recorded; one ref
   await assert.rejects(executeTool("run_command", { command: server(4999), background: true }, context), error => { refusal = error.message; return true; });
   assert.match(refusal, /^At most 4 background commands can run at once in one run; this one was not started\. Repeat a running one's exact call to read its output/);
   assert.deepEqual(operationsForRun(entry.run.id).map(operation => operation.state), Array(BACKGROUND_PER_RUN).fill("executing"), "the refused command recorded nothing");
-  // lib/backgroundCommands.ts checks again once the call runs; there, too, nothing has started.
+  // lib/tools/backgroundCommands.ts checks again once the call runs; there, too, nothing has started.
   await assert.rejects(runToolOperation("run_command", { command: server(4998), background: true }, entry.run.id, root, () => startBackgroundCommand(server(4998), root, entry.run.id)), /At most 4/);
   const stopped = AbortSignal.abort(new Error("Stopped by the user."));
   await assert.rejects(runToolOperation("run_command", { command: server(4997), background: true }, entry.run.id, root, () => startBackgroundCommand(server(4997), root, entry.run.id, stopped)), /^Error: Stopped by the user\.$/);
@@ -640,7 +640,7 @@ test("run_command describes bounded background lifetime and declared foreground 
 });
 
 test("a Chrome read that did not complete is classified by what happened, and its recovery forbids a substitute browser", async () => {
-  const { classifyFailure } = await import("../lib/failures.ts");
+  const { classifyFailure } = await import("../lib/tools/failures.ts");
   const { chromeReadFailure } = await import("../lib/chromeReadEnd.ts");
   const ended = classifyFailure(chromeReadFailure("sharing_ended", "operation_failed"));
   assert.equal(ended.class, "environment_changed", "the extension ending the session is not the user cancelling");

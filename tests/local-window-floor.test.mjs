@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { closeDb } from "../lib/storage/db.ts";
 import { minimumLocalWindow, reservedInputTokens } from "../lib/models/localWindowMinimum.ts";
-import { availableTools } from "../lib/tools.ts";
+import { availableTools } from "../lib/tools/tools.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];

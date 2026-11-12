@@ -16,12 +16,12 @@ import { codingChildren, codingTask } from "./codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
 import { planProjectChecks } from "./projectChecks";
 import { recordTaskContract, savedTaskContract, taskContext } from "./taskCoordinator";
-import { toolExecutionPolicy } from "./toolExecutionPolicy";
+import { toolExecutionPolicy } from "./tools/toolExecutionPolicy";
 import { assertGoogleConversationAccess } from "./googleWorkspacePolicy";
-import { resolveInside } from "./workspace";
+import { resolveInside } from "./tools/workspace";
 import { statSync } from "node:fs";
 import type { BotProfile } from "./botTypes";
-import type { Schema, ToolDefinition } from "./toolTypes";
+import type { Schema, ToolDefinition } from "./tools/toolTypes";
 import type { Emit } from "./types";
 
 export const CONTRACT_TOOLS = ["set_task_contract", "revise_checks"] as const;

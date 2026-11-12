@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
-import { imageType, MAX_IMAGE_BYTES, saveImageArtifact } from "./artifacts";
+import { imageType, MAX_IMAGE_BYTES, saveImageArtifact } from "./tools/artifacts";
 import { combinedSignal } from "./platform/limits";
-import { assertOperationMayCommit } from "./operationEffects";
+import { assertOperationMayCommit } from "./tools/operationEffects";
 
 /**
  * A picture an MCP server produced, kept the way a generated one is kept: a file in the workspace, so the chat shows it

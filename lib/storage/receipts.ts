@@ -1,9 +1,9 @@
 import { getAgentState, getJudgment, getRun, jevSkip, listMessages } from "./db";
 import { splitHandle } from "../prompt/observations";
-import { classifyFailure } from "../failures";
+import { classifyFailure } from "../tools/failures";
 import type { RunReceipt } from "../types";
 import { taskContext } from "../taskCoordinator";
-import { operationsForRun } from "../toolOperations";
+import { operationsForRun } from "../tools/toolOperations";
 import { codingStore, codingTask } from "../codingOrchestrationState";
 import { codingReviewApplicability } from "../reviewApplicability";
 import { sourcePageIssue } from "../sourcePageQuality";

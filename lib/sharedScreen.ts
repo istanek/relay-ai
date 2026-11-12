@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
-import { attachmentImageEvidence } from "./imageEvidence";
+import { attachmentImageEvidence } from "./tools/imageEvidence";
 import { log } from "./platform/log";
 import { destructiveCommand } from "./security/commandSafety";
 

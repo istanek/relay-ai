@@ -6,12 +6,12 @@ import http from "node:http";
 import https from "node:https";
 import { Readable } from "node:stream";
 import { sourcePageIssue } from "../lib/sourcePageQuality.ts";
-import { fetchPage } from "../lib/search.ts";
+import { fetchPage } from "../lib/tools/search.ts";
 
 const originalFetch = globalThis.fetch, originalRender = globalThis.__sparkChatRenderPage;
 afterEach(() => { globalThis.fetch = originalFetch; globalThis.__sparkChatRenderPage = originalRender; });
 
-// fetchPage makes its own pinned requests now (lib/pageFetch.ts). These play them through the fetch mocks below:
+// fetchPage makes its own pinned requests now (lib/tools/pageFetch.ts). These play them through the fetch mocks below:
 // every name has a public address, and a mocked response that says it came from another URL arrives as a redirect.
 mock.method(dns, "lookup", async () => [{ address: "140.82.121.4", family: 4 }]);
 const viaFetch = (url, _options, callback) => {

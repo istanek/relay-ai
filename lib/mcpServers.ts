@@ -12,9 +12,9 @@ import { isSecretMarker } from "./security/secretStore";
 import { credentialFragments, openSealed, sealCredentials, sealedIds } from "./security/secretValues";
 import { builtInMcpServers, EVERY_BUILT_IN_HIDDEN, hiddenBuiltInMcpServers, isBuiltInMcpServer } from "./mcpBuiltIn";
 import { savePictures, type McpPicture } from "./mcpImages";
-import { assertOperationMayCommit, operationEffects, operationId, operationLocalWriteStarted, operationRunId, withOperationEffects, type OperationEffects } from "./operationEffects";
+import { assertOperationMayCommit, operationEffects, operationId, operationLocalWriteStarted, operationRunId, withOperationEffects, type OperationEffects } from "./tools/operationEffects";
 import { ContainedMcpTransport } from "./containedMcpTransport";
-import { attachOperationResource, recordOperationDispatch } from "./toolOperations";
+import { attachOperationResource, recordOperationDispatch } from "./tools/toolOperations";
 
 export type McpServerConfig = { id: string; name: string; enabled: boolean; transport: "stdio" | "http" | "sse"; url: string; command: string; args: string[]; cwd: string; env: Record<string, string>; token: string; sourceUrl?: string; requiredEnv?: string[]; publicEnv?: string[]; authentication?: "none" | "bearer" | "oauth" };
 /** stale: made with a sign-in that has since been replaced, kept only while an agent runs (startMcpSignIn). */

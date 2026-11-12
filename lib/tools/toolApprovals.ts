@@ -1,29 +1,29 @@
 import { randomUUID, createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { AsyncResource } from "node:async_hooks";
-import { db, delegatedParentRun, getAgentState, getRun } from "./storage/db";
-import { harnessSettings, saveHarnessSettings } from "./storage/harnessSettings";
+import { db, delegatedParentRun, getAgentState, getRun } from "../storage/db";
+import { harnessSettings, saveHarnessSettings } from "../storage/harnessSettings";
 import { canStopAskingForApproval } from "./toolApprovalPolicy";
-import { pauseRunForApproval, stopRun } from "./runs";
+import { pauseRunForApproval, stopRun } from "../runs";
 import type { ToolContext } from "./tools";
-import type { ScheduledTaskPreview, ToolApprovalRequest } from "./types";
-import type { BotHandoff } from "./botTypes";
-import type { BrowserApprovalPreview } from "./browserTypes";
-import { taskContext } from "./taskCoordinator";
-import { appendTaskEvent, taskTransaction } from "./storage/taskSchema";
-import { getBot } from "./bots";
-import { resolveEndpoint } from "./models/provider";
-import { assertGoogleConversationAccess, googleAccountsForBot } from "./googleWorkspacePolicy";
+import type { ScheduledTaskPreview, ToolApprovalRequest } from "../types";
+import type { BotHandoff } from "../botTypes";
+import type { BrowserApprovalPreview } from "../browserTypes";
+import { taskContext } from "../taskCoordinator";
+import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
+import { getBot } from "../bots";
+import { resolveEndpoint } from "../models/provider";
+import { assertGoogleConversationAccess, googleAccountsForBot } from "../googleWorkspacePolicy";
 import { resolveInside, MAX_READ_BYTES, readWorkspaceFile, previewTextEdit, previewLineEdit } from "./workspace";
-import { destructiveCommand, hostPersistenceRisk, keyStoreReach, mcpServerReach } from "./security/commandSafety";
-import type { CommandRisk } from "./types";
-import { log } from "./platform/log";
-import { codingParentRun } from "./codingOrchestrationState";
-import { assertComputerToolAccess } from "./security/computerAccess";
-import { assertProjectCheckInputs, type ProjectCheckPlan } from "./projectChecks";
+import { destructiveCommand, hostPersistenceRisk, keyStoreReach, mcpServerReach } from "../security/commandSafety";
+import type { CommandRisk } from "../types";
+import { log } from "../platform/log";
+import { codingParentRun } from "../codingOrchestrationState";
+import { assertComputerToolAccess } from "../security/computerAccess";
+import { assertProjectCheckInputs, type ProjectCheckPlan } from "../projectChecks";
 import { unattendedRun, untrustedContentRisk } from "./untrustedContent";
-import { isCodingWorker, isWorker } from "./workerPolicy";
-import { assertRunMayAct } from "./runLifecycle";
+import { isCodingWorker, isWorker } from "../workerPolicy";
+import { assertRunMayAct } from "../runLifecycle";
 
 type Pending = { request: ToolApprovalRequest; decide: (approved: boolean) => void; verify: () => string };
 const shared = globalThis as typeof globalThis & { sparkToolApprovals?: Map<string, Pending> };
@@ -252,7 +252,7 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
   // runnable script writes that reach for keys or change host tasks/services.
   const written = writtenText(tool, args, workspace), commands = actionCommands(tool, args, checks);
   // After Gmail, Drive or Calendar content, or outside content in a scheduled run, some actions pause in Ask and Auto
-  // mode alike, including fetch_page and the browser's open, which otherwise never ask (lib/untrustedContent.ts).
+  // mode alike, including fetch_page and the browser's open, which otherwise never ask (lib/tools/untrustedContent.ts).
   const untrusted = untrustedContentRisk(tool, args, context, commands);
   const server = serverRisk(tool, args, workspace);
   // Host mutations require individual consent in either mode; an Ask card must not offer "Stop asking" for them.

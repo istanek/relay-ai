@@ -2,8 +2,8 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { listWorkspacePage } from '../lib/workspaceListing.ts';
-import { executeTool } from '../lib/tools.ts';
+import { listWorkspacePage } from '../lib/tools/workspaceListing.ts';
+import { executeTool } from '../lib/tools/tools.ts';
 import { closeDb, createConversation } from '../lib/storage/db.ts';
 import { tempWorkspace } from './helpers.mjs';
 

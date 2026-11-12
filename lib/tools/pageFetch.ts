@@ -4,9 +4,9 @@ import https from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import type { Readable } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
-import { db, getConversationDelegation } from "./storage/db";
+import { db, getConversationDelegation } from "../storage/db";
 import { publicAddress } from "./publicDownload";
-import { isContinuePrompt } from "./continuePrompt";
+import { isContinuePrompt } from "../continuePrompt";
 import { setTimeout as delay } from "node:timers/promises";
 import { readRetryDelay, retryAfterMilliseconds, transientReadCode, TRANSIENT_READ_STATUSES, type ReadRetryNotice } from "./httpReadRetry";
 
@@ -17,7 +17,7 @@ import { readRetryDelay, retryAfterMilliseconds, transientReadCode, TRANSIENT_RE
  * send the result out with a second fetch, and a multi-GB answer was held in the main process.
  *
  * Now every hop, the first and each redirect, is resolved here and connects only to the addresses checked: all of them
- * public (lib/publicDownload.ts publicAddress), or the host is one the user's own message names. The connection is
+ * public (lib/tools/publicDownload.ts publicAddress), or the host is one the user's own message names. The connection is
  * pinned to those addresses, so a name that answers differently a moment later (DNS rebinding) changes nothing.
  * Redirects are followed by hand, at most five, and the body is read up to MAX_PAGE_BYTES, decompressed.
  * The refusal does not send the model to the browser tool, as it first did: outside a chat with Google content that
@@ -32,7 +32,7 @@ export type PageResponse = { ok: boolean; status: number; url: string; contentTy
 export type PageFetchOptions = {
   signal?: AbortSignal;
   headers?: Record<string, string>;
-  /** A host the user named may be loopback or private: fetch_page asks lib/pageFetch.ts userNamedHost. */
+  /** A host the user named may be loopback or private: fetch_page asks lib/tools/pageFetch.ts userNamedHost. */
   allowPrivate?: (host: string) => boolean;
   retry?: boolean;
   until?: number;

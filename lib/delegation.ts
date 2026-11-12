@@ -3,21 +3,21 @@ import { beginRun } from "./runs";
 import { executeRun, runAnswer } from "./execution";
 import { asSpecialist, asWorker, isWorker } from "./workerPolicy";
 import { existsSync } from "node:fs";
-import { resolveInside } from "./workspace";
+import { resolveInside } from "./tools/workspace";
 import { quiesceRunResources } from "./runResources";
-import { releaseWorkspaceWriter } from "./toolOperations";
+import { releaseWorkspaceWriter } from "./tools/toolOperations";
 import { declaredArtifactPaths, recordRunArtifacts, writtenByRun } from "./artifactRegistry";
 import { codingTask } from "./codingOrchestrationState";
 import { childWriteProgress } from "./codeProgress";
 import { isCodeArtifact } from "./projectChecks";
-import type { ToolContext } from "./tools";
+import type { ToolContext } from "./tools/tools";
 import type { AgentRun, Attachment } from "./types";
 import { getBot } from "./bots";
 import { botIdentity, type BotProfile } from "./botTypes";
 import { localModelChanging } from "./models/localModels";
 import { contextLimit, resolveEndpoint } from "./models/provider";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./googleWorkspacePolicy";
-import { attachmentImageEvidence, MAX_DELEGATED_IMAGES, readImageEvidence } from "./imageEvidence";
+import { attachmentImageEvidence, MAX_DELEGATED_IMAGES, readImageEvidence } from "./tools/imageEvidence";
 import { NOT_VERIFIED, reviewReason, reviewRoute, reviewSummary, runReview } from "./reviewPresentation";
 
 /** outputs: files the teammate is to create in its specialty; without them the teammate only reads and advises. */

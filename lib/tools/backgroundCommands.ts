@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { ActionNotStarted, notStarted } from "./failures";
-import { log } from "./platform/log";
+import { log } from "../platform/log";
 import { attachOperationResource, settleOperation, type OperationResource } from "./toolOperations";
 import { startWorkspaceCommand, type CommandResult } from "./workspace";
-import { registerRunResource } from "./runResources";
+import { registerRunResource } from "../runResources";
 
 /**
  * run_command with `background`: a dev server or a watcher keeps running while the agent tests against it.

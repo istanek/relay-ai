@@ -22,7 +22,7 @@ if (!process.execArgv.some(flag => flag.includes("strip-types"))) {
   const result = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--import", pathToFileURL(join(root, "tests/register.mjs")).href, fileURLToPath(import.meta.url), ...process.argv.slice(2)], { stdio: "inherit", cwd: root });
   process.exit(result.status ?? 1);
 }
-const { toolsInGroups, ALL_TOOL_NAMES } = await import("../lib/toolMetadata.ts");
+const { toolsInGroups, ALL_TOOL_NAMES } = await import("../lib/tools/toolMetadata.ts");
 const { FIXER_BOT } = await import("../lib/fixerBot.ts");
 const { parseComputerAccess } = await import("../lib/security/computerAccessPolicy.ts");
 /**

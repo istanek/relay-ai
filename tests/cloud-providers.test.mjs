@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { streamTurn, completeText, resolveEndpoint } from "../lib/models/provider.ts";
-import { availableTools } from "../lib/tools.ts";
+import { availableTools } from "../lib/tools/tools.ts";
 import { listModels } from "../lib/models/modelDiscovery.ts";
 import { modelContext } from "../lib/models/modelContext.ts";
 import { connectionSettings, connectionConfigValues } from "../lib/models/connections.ts";

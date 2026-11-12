@@ -7,9 +7,9 @@ import { getBot, saveBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { delegateTasks, delegatedRuns } from "../lib/delegation.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { asWorker } from "../lib/workerPolicy.ts";
-import { withResearchBudget } from "../lib/researchBudget.ts";
+import { withResearchBudget } from "../lib/tools/researchBudget.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];

@@ -2,8 +2,8 @@ import { getBot } from "./bots";
 import { botIdentity, type BotProfile } from "./botTypes";
 import { nextCron } from "./cronSchedule";
 import { createTask, startScheduler } from "./scheduledTasks";
-import { approveScheduledTask } from "./toolApprovals";
-import type { ToolContext, ToolOutcome } from "./tools";
+import { approveScheduledTask } from "./tools/toolApprovals";
+import type { ToolContext, ToolOutcome } from "./tools/tools";
 import type { ScheduledTaskPreview } from "./types";
 import { log } from "./platform/log";
 

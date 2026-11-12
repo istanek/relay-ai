@@ -4,13 +4,13 @@ import { mkdirSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { createConversation, addMessage, closeDb, finishRun, getAgentState, db } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { artifactPaths, verificationIsCurrent } from "../lib/artifactVerification.ts";
 import { declaredArtifactPaths, declareRunArtifacts, noteArtifactScope, unresolvedArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "../lib/artifactRegistry.ts";
 import { taskContext } from "../lib/taskCoordinator.ts";
-import { acquireWorkspaceWriter, releaseWorkspaceWriter, runToolOperation, operationsForRun } from "../lib/toolOperations.ts";
+import { acquireWorkspaceWriter, releaseWorkspaceWriter, runToolOperation, operationsForRun } from "../lib/tools/toolOperations.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { readWorkspaceFile } from "../lib/workspace.ts";
+import { readWorkspaceFile } from "../lib/tools/workspace.ts";
 
 const cleanups = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); closeDb(); });

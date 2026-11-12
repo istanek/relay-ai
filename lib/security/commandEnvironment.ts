@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { storedSecretNames } from "./secretStore";
 
 /**
- * The environment of every process a model controls: run_command and background commands (lib/workspace.ts), the
- * development runtimes (lib/developmentRuntime.ts) and stdio MCP servers (lib/mcpRuntime.ts). No key the app holds is
+ * The environment of every process a model controls: run_command and background commands (lib/tools/workspace.ts), the
+ * development runtimes (lib/tools/developmentRuntime.ts) and stdio MCP servers (lib/mcpRuntime.ts). No key the app holds is
  * one `$env:` away from a command, a package's install script or a prompt-injected one-liner. It is not a sandbox:
  * such a process runs as the user, can read any file the user can and can ask the OS to decrypt the key store that
  * keeps the keys out of config.env (lib/security/secretStore.ts); lib/security/commandSafety.ts asks the owner before such a command.

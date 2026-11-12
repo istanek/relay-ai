@@ -2,7 +2,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { open, realpath, stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import sharp from "sharp";
-import type { Attachment } from "./types";
+import type { Attachment } from "../types";
 import { displayPath, resolveInside } from "./workspace";
 
 export const MAX_IMAGE_EVIDENCE_BYTES = 24 * 1024 * 1024;

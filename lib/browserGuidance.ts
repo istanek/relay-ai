@@ -4,12 +4,12 @@ import type { BrowserBridge } from "./browserTypes";
  * What points agents from browser CLIs and browser skills to the built-in browser tool (docs/BROWSER.md, "Agent
  * guidance"). Agents drove Chrome through the agent-browser CLI skill, which starts PowerShell and an x64-emulated CLI
  * for every step; one page open hung until the 120 s command timeout. Two nudges, both fixed text, neither blocking:
- * lib/skills.ts notes every enabled browser-like skill in the prompt's head, and lib/runLoopDispatch.ts adds a hint to
+ * lib/tools/skills.ts notes every enabled browser-like skill in the prompt's head, and lib/runLoopDispatch.ts adds a hint to
  * the first browser-like run_command result of a run whose speaker has the tool. The skill stays enabled and the
  * command runs.
  *
- * No runtime imports: lib/skills.ts asks whether the tool exists, and lib/browserTool.ts reaches lib/tools.ts, which
- * imports lib/skills.ts.
+ * No runtime imports: lib/tools/skills.ts asks whether the tool exists, and lib/browserTool.ts reaches lib/tools/tools.ts, which
+ * imports lib/tools/skills.ts.
  */
 
 /** Main's bridge (electron/browser-sessions.js, lib/browserTypes.ts), when this server runs inside the desktop app. */

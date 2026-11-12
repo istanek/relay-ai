@@ -10,7 +10,7 @@ import { hasSelectedSharedScreen } from "../sharedScreen";
 import { canStartChromeRead } from "../chromeAuto";
 import { browserTargetDescription } from "../browserTarget";
 import { isCodingWorker, isWorker } from "../workerPolicy";
-import { availableTools } from "../tools";
+import { availableTools } from "../tools/tools";
 import type { Emit } from "../types";
 import { harnessSettings } from "../storage/harnessSettings";
 import { reduceCommandLog, hasKnownSecret } from "./evidenceReducer";

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startWorkspaceCommand } from '../lib/workspace.ts';
+import { startWorkspaceCommand } from '../lib/tools/workspace.ts';
 import { tempWorkspace } from './helpers.mjs';
 
 test('POSIX commands retain empty-group proof after natural exit and cancellation', { skip: process.platform === 'win32' }, async () => {

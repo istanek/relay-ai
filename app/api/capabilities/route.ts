@@ -1,8 +1,8 @@
 import { browserAvailable } from "@/lib/browserGuidance";
 import { listObservations } from "@/lib/storage/db";
-import { canRenderPages, searchKeyRejection, searchProvider, searchReady } from "@/lib/search";
-import { listWorkspace, workspaceRoot } from "@/lib/workspace";
-import { xSearchConfigured } from "@/lib/xSearch";
+import { canRenderPages, searchKeyRejection, searchProvider, searchReady } from "@/lib/tools/search";
+import { listWorkspace, workspaceRoot } from "@/lib/tools/workspace";
+import { xSearchConfigured } from "@/lib/tools/xSearch";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,7 +25,7 @@ function workspaceNote() {
   }
 }
 
-/** A refused key is not "ready": searches then come from DuckDuckGo until the key is replaced (lib/search.ts). */
+/** A refused key is not "ready": searches then come from DuckDuckGo until the key is replaced (lib/tools/search.ts). */
 function searchNote() {
   const provider = searchProvider();
   const label = provider === "google" ? "Google · Serper" : provider === "google-cse" ? "Google · Custom Search" : provider === "ollama" ? "Ollama" : provider;

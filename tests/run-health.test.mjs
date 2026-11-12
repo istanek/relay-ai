@@ -12,7 +12,7 @@ import { withTaskUsageContext } from '../lib/taskUsageContext.ts';
 import { resolveEndpoint, streamTurn } from '../lib/models/provider.ts';
 import { RunActivityRecorder, runActivity, startRunActivity } from '../lib/runActivity.ts';
 import { runHealth, QUIET_RUN_MS } from '../lib/runHealth.ts';
-import { operationsForRun } from '../lib/toolOperations.ts';
+import { operationsForRun } from '../lib/tools/toolOperations.ts';
 import { GET as taskRoute } from '../app/api/runs/[id]/task/route.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 

@@ -5,7 +5,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createConversation, closeDb, getAgentState, addMessage, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { executeTool } from "../lib/tools.ts";
+import { executeTool } from "../lib/tools/tools.ts";
 import { disconnectMcp } from "../lib/mcpServers.ts";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), output = join(root, "tests/.tmp", `real-mcp-${Date.now()}`), workspace = join(output, "workspace");
