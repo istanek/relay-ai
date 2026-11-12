@@ -70,6 +70,8 @@ section gives their dates.
 
 **The harness**, newest first:
 
+- [LIVE-RUN-2026-11-12.md](reports/LIVE-RUN-2026-11-12.md): one team task on the 2.6.0 build with real models,
+  66 minutes and two Continues; the eight findings and the change made for each.
 - [HARNESS-AUDIT-2026-11-11.md](reports/HARNESS-AUDIT-2026-11-11.md) (Czech; in English as
   [HARNESS-AUDIT-EN-2026-11-11.md](reports/HARNESS-AUDIT-EN-2026-11-11.md)): four audits of the harness (contract
   and verification, the run loop and how a run ends, delegation and tool gates, efficiency in live runs) and which

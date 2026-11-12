@@ -37,8 +37,12 @@ What to look for:
   opened page should not be the only proof of a behavior.
 - **The specialist.** Picaso's run writes `night-shift/images/hero.png` and no other file. Mia's batches return to
   Spark.
-- **The review.** After a batch returns, Spark reads the changed source before it verifies. If a run stops at this
-  point, its notice says "Code review incomplete" and names the missing step.
+- **The review.** After a batch returns, Spark reads the changed source before it verifies: after a repair, the
+  lines around what changed and not the whole file. If a run stops at this point, its notice says "Code review
+  incomplete" and names the missing step.
+- **A review you asked for.** If your prompt also asks a teammate to review the result, every repair after a
+  review is followed by one more review of the repaired files. That takes time but needs no Continue from you: a run
+  that ends while it is doing this is a failure to report.
 - **A corrected check.** If the agent replaces a check, Run details lists it under "Replaced checks" with the
   reason.
 - **The end.** A completed run has every requirement covered by passing checks, and the preview opens and behaves
@@ -62,8 +66,9 @@ stopped.
 
 ## Built-in browser
 
-Ask a bot to open the preview, add one of each product and report the total. In Run details a browser call may
-list several actions; the reported total must match what the page shows.
+Ask a bot to open the preview, add one of each product and report the total. In Run details a browser call should
+list several actions (a click-through done one action a call is worth reporting, with the model's name); the
+reported total must match what the page shows.
 
 ## macOS and Linux ARM64
 

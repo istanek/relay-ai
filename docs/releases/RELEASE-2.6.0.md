@@ -16,8 +16,9 @@ more per call, and the source is reorganized and documented for people who want 
   browser check passes although it was already true before its steps ran, the result says so.
 - **One decision per final answer.** When the agent says it is done, the app decides from recorded evidence:
   complete, verify now, not finished (with what can still be done), or stop for your review. An unfinished answer is
-  sent back with its reason; when the same reason comes back a third time, the run ends with that reason instead of
-  looping.
+  sent back with its reason; when the same unfinished state comes back a third time, the run ends with that reason
+  instead of looping. An agent that did what it was told in between, such as getting a new review after each
+  repair, is not in the same state and goes on.
 - **A limit closes a run instead of discarding it.** At the round, time or request limit, when progress stops, or
   when a model keeps returning an unusable response, the run gets one closing answer without tools. If the work was
   already verified, the task still completes; otherwise the answer says what is recorded and what is not.
@@ -33,8 +34,12 @@ more per call, and the source is reorganized and documented for people who want 
 - **A teammate's approval request appears in your chat**, the one that delegated the work, and the chat shows what
   a teammate is writing while it works.
 - **Coding review.** After the coding worker returns, the coordinator is told exactly which lines and images it
-  still has to look at before it may verify, and an edit that failed no longer widens that list. A run that ends at
-  this step says "Code review incomplete" and which step is missing.
+  still has to look at before it may verify: the lines a repair changed, not the whole file again, and after
+  Continue nothing that is still as it last saw it. An edit that failed no longer widens that list. A run that ends
+  at this step says "Code review incomplete" and which step is missing.
+- **A review you ask for.** When your request has a teammate review the result, the task finishes only once that
+  teammate has reviewed the files as they are. The coordinator is told so with each review: what it repairs
+  afterwards is reviewed once more, and a finding it leaves as it is belongs in its answer.
 
 ## Built-in browser
 
@@ -42,6 +47,13 @@ more per call, and the source is reorganized and documented for people who want 
   step, which makes page testing faster and cheaper on small local models.
 - **Elements by CSS selector.** A control can be addressed by a selector that matches exactly one element, without
   taking a snapshot first.
+
+## Files and model connections
+
+- **Edits in a row.** An agent can edit the same file several times without reading it again between its own edits.
+  A change made by anyone else in between is still noticed and refused.
+- **A request that did not arrive.** When a model server answers that it did not receive a request whole, the same
+  request is sent once more instead of ending the run.
 
 ## Diagnostics
 
