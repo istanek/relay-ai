@@ -320,6 +320,50 @@ function reviewScope(path: string, workspace: string, sha256: string, known: Set
   catch { return "all"; }
 }
 
+/**
+ * The versions of the deliverables the main bot knows: one it read whole, one it wrote whole, its own edit of a version
+ * it knows, and one it reviewed the way the gate asks, by reading every line in which that version differed from one
+ * it knew. Each rule can build on the others, so they are applied until nothing is added. Without the last rule every
+ * worker pass was measured from the last version read whole: after five repairs of a few lines each, the main bot had
+ * read some 500 of a page's 570 lines five times (live run, 2026-11-12). Reads count up to `before`, the start of the
+ * latest worker; a few lines read to diagnose do not review the rest. `owners` are the main bot's runs, `runIds` those
+ * and its workers'.
+ */
+function knownVersions(ownerRows: ReturnType<typeof listMessages>, before: number, owners: string[], runIds: string[], workspace: string): Set<string> {
+  const seen = new Map<string, { path: string; total: number; ranges: LineRange[] }>();
+  for (const row of ownerRows) {
+    if (row.name !== "read_file" || row.state !== "done" || row.created >= before) continue;
+    try {
+      const value = JSON.parse(splitHandle(row.content).content);
+      if (typeof value.path !== "string" || typeof value.sha256 !== "string" || typeof value.content !== "string" || !Number.isSafeInteger(value.startLine) || value.startLine < 1 || !Number.isSafeInteger(value.totalLines) || value.totalLines < 1) continue;
+      const entry = seen.get(value.sha256) ?? { path: value.path, total: value.totalLines, ranges: [] as LineRange[] };
+      entry.ranges.push({ first: value.startLine, last: Math.min(value.totalLines, value.startLine + value.content.split("\n").length - 1) });
+      seen.set(value.sha256, entry);
+    } catch { /* Not a version it saw. */ }
+  }
+  for (const entry of seen.values()) entry.ranges.sort((a, b) => a.first - b.first);
+  const ownChanges = owners.flatMap(id => listFileChanges(id).changes).sort((a, b) => a.createdAt - b.createdAt);
+  const known = new Set([...seen].filter(([, entry]) => !missingLines(entry.ranges, [{ first: 1, last: entry.total }]).length).map(([sha256]) => sha256));
+  for (let grew = true; grew;) {
+    grew = false;
+    const learn = (sha256: string) => { known.add(sha256); grew = true; };
+    for (const change of ownChanges) {
+      if (change.state === "completed" && change.after.sha256 && !known.has(change.after.sha256)
+        && (change.operation === "write_file" || (change.before.sha256 && known.has(change.before.sha256)))) learn(change.after.sha256);
+    }
+    for (const [sha256, entry] of seen) {
+      if (known.has(sha256)) continue;
+      let changes: RecordedChange[] | null;
+      try { changes = recordedChanges(storedPath(entry.path, workspace), runIds); } catch { continue; }
+      const text = changes && versionText(sha256, changes);
+      if (!changes || text === null) continue;
+      const scope = changedLines({ sha256, text }, changes, known);
+      if (scope !== "all" && !missingLines(entry.ranges, scope).length) learn(sha256);
+    }
+  }
+  return known;
+}
+
 /** A deliverable's source the main bot has not been shown: the lines, or "all" of a file it has read nothing of. */
 type UnreadSource = { path: string; lines: LineRange[] | "all" };
 const lineRanges = (ranges: LineRange[]) => ranges.map(range => `${range.first}-${range.last}`).join(", ");
@@ -407,44 +451,8 @@ function reviewNeeds(runId: string, parent: CodingRun, children: CodingChildren,
       inspected.set(identity, coverage.ranges); totalLines.set(identity, coverage.totalLines);
     } catch { /* Missing current source cannot be treated as inspected. */ }
   }
-  // What the main bot read of each version before the worker started. A few lines read to diagnose do not review the rest.
-  const seen = new Map<string, { path: string; total: number; ranges: LineRange[] }>();
-  for (const row of ownerRows) {
-    if (row.name !== "read_file" || row.state !== "done" || row.created >= child.started) continue;
-    try {
-      const value = JSON.parse(splitHandle(row.content).content);
-      if (typeof value.path !== "string" || typeof value.sha256 !== "string" || typeof value.content !== "string" || !Number.isSafeInteger(value.startLine) || value.startLine < 1 || !Number.isSafeInteger(value.totalLines) || value.totalLines < 1) continue;
-      const entry = seen.get(value.sha256) ?? { path: value.path, total: value.totalLines, ranges: [] as LineRange[] };
-      entry.ranges.push({ first: value.startLine, last: Math.min(value.totalLines, value.startLine + value.content.split("\n").length - 1) });
-      seen.set(value.sha256, entry);
-    } catch { /* Not a version it saw. */ }
-  }
-  for (const entry of seen.values()) entry.ranges.sort((a, b) => a.first - b.first);
-  const runIds = [...new Set([...ownerRuns, runId]), ...children.map(run => run.id)];
-  const ownChanges = [...new Set([...ownerRuns, runId])].flatMap(id => listFileChanges(id).changes).sort((a, b) => a.createdAt - b.createdAt);
-  // The versions the main bot knows: one it read whole, one it wrote whole, its own edit of a version it knows, and one
-  // it reviewed the way this gate asks, by reading every line in which that version differed from one it knew. Each
-  // rule can build on the others, so they are applied until nothing is added. Without the last rule every worker pass
-  // was measured from the last version read whole: after five repairs of a few lines each, the main bot had read
-  // some 500 of a page's 570 lines five times (live run, 2026-11-12).
-  const known = new Set([...seen].filter(([, entry]) => !missingLines(entry.ranges, [{ first: 1, last: entry.total }]).length).map(([sha256]) => sha256));
-  for (let grew = true; grew;) {
-    grew = false;
-    const learn = (sha256: string) => { known.add(sha256); grew = true; };
-    for (const change of ownChanges) {
-      if (change.state === "completed" && change.after.sha256 && !known.has(change.after.sha256)
-        && (change.operation === "write_file" || (change.before.sha256 && known.has(change.before.sha256)))) learn(change.after.sha256);
-    }
-    for (const [sha256, entry] of seen) {
-      if (known.has(sha256)) continue;
-      let changes: RecordedChange[] | null;
-      try { changes = recordedChanges(storedPath(entry.path, parent.workspace), runIds); } catch { continue; }
-      const text = changes && versionText(sha256, changes);
-      if (!changes || text === null) continue;
-      const scope = changedLines({ sha256, text }, changes, known);
-      if (scope !== "all" && !missingLines(entry.ranges, scope).length) learn(sha256);
-    }
-  }
+  const owners = [...new Set([...ownerRuns, runId])], runIds = [...owners, ...children.map(run => run.id)];
+  const known = knownVersions(ownerRows, child.started, owners, runIds, parent.workspace);
   const unread = paths.flatMap((path, index): UnreadSource[] => {
     // Source review is for what read_file can show. A binary or legacy-encoded deliverable is covered by its hash and
     // its checks; demanding a read of it left verify_task refused for good (audit 2026-11-11).
