@@ -22,10 +22,8 @@ reports open with an English abstract.
 - [../tests/README.md](../tests/README.md) and [../scripts/README.md](../scripts/README.md): how the test suite is
   organized and what each development script is for.
 
-The current release is **2.5.0**: [release notes](releases/RELEASE-2.5.0.md),
-[repair update of 9 November 2026](releases/RELEASE-2.5.0-REPAIR-2026-11-09.md) and
-[tester guide](releases/TESTING-2.5.0.md). The source is ahead of it; [releases/README.md](releases/README.md)
-lists every release and what is unreleased.
+The current release is **2.6.0**: [release notes](releases/RELEASE-2.6.0.md) and
+[tester guide](releases/TESTING-2.6.0.md). [releases/README.md](releases/README.md) lists every release.
 
 ## Living documents
 

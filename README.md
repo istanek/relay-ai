@@ -10,23 +10,20 @@ pass on the current files.
 
 ## Status and platforms
 
-The current version is **2.5.0**. Its packages were replaced on 9 November 2026 by a repair update that keeps the
-version number: see the [release notes](docs/releases/RELEASE-2.5.0.md), the
-[repair update](docs/releases/RELEASE-2.5.0-REPAIR-2026-11-09.md) and the
-[tester guide](docs/releases/TESTING-2.5.0.md). The source in this repository is ahead of those packages; the
-[release index](docs/releases/README.md) lists what is unreleased and every earlier release.
+The current version is **2.6.0**: see the [release notes](docs/releases/RELEASE-2.6.0.md) and the
+[tester guide](docs/releases/TESTING-2.6.0.md). The [release index](docs/releases/README.md) lists every earlier
+release.
 
-| Platform | 2.5.0 package | Notes |
+| Platform | 2.6.0 package | Notes |
 | --- | --- | --- |
 | Windows x64 (Intel/AMD) | Installer | Unsigned. Desktop checks ran on this platform. |
 | Windows ARM64 | Installer | Unsigned. Cross-built and checked for its target architecture; native validation of this package is outstanding. |
-| Linux ARM64 | AppImage, tar.gz | Checked natively on one ARM64 system. vLLM, Python, CUDA and model weights are set up separately: [Linux guide](docs/LINUX-PREVIEW.md). |
-| macOS ARM64 (Apple Silicon) | DMG, ZIP | Ad-hoc signed, not notarized by Apple: [macOS guide](docs/MACOS-PREVIEW.md). |
-| macOS x64 (Intel) | None | Not built for 2.5.0. The last Intel packages are 2.4.0. |
+| macOS (Apple Silicon, Intel) | Built separately | Packages are built on macOS and added to the release once checked there; until then the latest are 2.5.0 for Apple Silicon and 2.4.0 for Intel. Ad-hoc signed, not notarized by Apple: [macOS guide](docs/MACOS-PREVIEW.md). |
+| Linux ARM64 | Built separately | Packages are built on Linux ARM64 and added to the release once checked there; until then the latest are 2.5.0. vLLM, Python, CUDA and model weights are set up separately: [Linux guide](docs/LINUX-PREVIEW.md). |
 | Linux x64 | None | Not built or tested. |
 
 Packages, checksums and package manifests are published on the project's GitLab releases and on the
-[GitHub release](https://github.com/istanek/relay-ai/releases/tag/v2.5.0) of tag `v2.5.0`.
+[GitHub release](https://github.com/istanek/relay-ai/releases/tag/v2.6.0) of tag `v2.6.0`.
 
 ## Install and first start
 

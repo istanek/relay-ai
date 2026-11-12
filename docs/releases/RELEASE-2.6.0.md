@@ -1,0 +1,79 @@
+# Relay AI 2.6.0
+
+This release rebuilds the part of Relay AI that decides when a task is finished. A task is recorded as a contract
+of requirements with checks, the checks are run by the app and not taken from what a model says, and a run that
+reaches a limit closes with what was actually verified. Delegation gains a second role, the built-in browser does
+more per call, and the source is reorganized and documented for people who want to read it.
+
+## Finishing a task
+
+- **Requirements stay, checks can be corrected.** The agent records what you asked for as requirements. Once work
+  has started they no longer change; only a new message from you changes what is asked. The checks that test them
+  are a ledger: a check can be added at any time, and a wrong check can be replaced only with a stated reason. The
+  replaced check stays visible in Run details, so a task cannot be made to pass by quietly weakening its test.
+- **A behavior needs a check that uses it.** "Clicking Add puts the item in the cart" is proved by a browser check
+  that clicks, a command or a project test, never by what a page shows when it opens or by text in a file. When a
+  browser check passes although it was already true before its steps ran, the result says so.
+- **One decision per final answer.** When the agent says it is done, the app decides from recorded evidence:
+  complete, verify now, not finished (with what can still be done), or stop for your review. An unfinished answer is
+  sent back with its reason; when the same reason comes back a third time, the run ends with that reason instead of
+  looping.
+- **A limit closes a run instead of discarding it.** At the round, time or request limit, when progress stops, or
+  when a model keeps returning an unusable response, the run gets one closing answer without tools. If the work was
+  already verified, the task still completes; otherwise the answer says what is recorded and what is not.
+- **Clearer verification results.** A failed check is named by its number in the contract, a browser check whose
+  page never answered says which phase timed out, and a requirement that no check can prove is listed as such.
+
+## Team
+
+- **Specialists.** A teammate can now be asked to produce files: Spark can have Picaso create an image or a
+  teammate write a text, and that teammate may write exactly the files it was given and nothing else. A teammate
+  asked without files is a consultant, as before: it reads, researches and can try a page in the browser, and
+  changes no file. Code in a coding task always goes to the coding worker, whose work is reviewed and verified.
+- **A teammate's approval request appears in your chat**, the one that delegated the work, and the chat shows what
+  a teammate is writing while it works.
+- **Coding review.** After the coding worker returns, the coordinator is told exactly which lines and images it
+  still has to look at before it may verify, and an edit that failed no longer widens that list. A run that ends at
+  this step says "Code review incomplete" and which step is missing.
+
+## Built-in browser
+
+- **Several actions in one call.** The agent can open a page, fill a form, click and take a snapshot in a single
+  step, which makes page testing faster and cheaper on small local models.
+- **Elements by CSS selector.** A control can be addressed by a selector that matches exactly one element, without
+  taking a snapshot first.
+
+## Diagnostics
+
+- **Session record.** Every way the desktop app can end is written to the log, and a session that was killed is
+  reported at the next start.
+- A tool call that a model writes as plain text is folded away in the chat instead of being shown as the answer.
+
+## For developers
+
+- The runtime under `lib/` is organized into folders by area, with the rules of the harness as pure modules in
+  `lib/harness/`.
+- New documentation: `docs/HARNESS.md` describes the harness end to end, `docs/ARCHITECTURE.md` has a code map by
+  folder, and `tests/README.md` and `scripts/README.md` say what is where.
+- An architecture ratchet (`scripts/architecture-metrics.mjs`) measures the structure of the source, and a test
+  fails when a metric gets worse.
+
+## Models and platforms
+
+Model quality still matters: these rules make the outcome of a run honest, they do not make every model able to
+finish every long task. Spectre observes runs and records stalls; it does not restart or replay work.
+
+This release provides Windows installers for x64 (Intel/AMD) and ARM64. The ARM64 installer is cross-built and
+checked for its architecture on the x64 build machine; running it on a Windows ARM computer remains the test that
+counts. macOS and Linux ARM64 packages are built separately and are added to the release once they have been
+checked on their own platforms; until then the latest packages for those platforms are 2.5.0. Windows installers
+are unsigned.
+
+## Installation and feedback
+
+Close Relay AI, choose x64 for Intel/AMD Windows or ARM64 for Windows on ARM, and keep the existing installation
+folder. The installer does not remove the application profile, chats, bot settings or workspace. Verify **2.6.0**
+in Settings > About after launching.
+
+Use the [tester guide](TESTING-2.6.0.md). When reporting a failure, include the full exported run record from Run
+details, the model and provider of each bot, the Windows architecture and the expected versus actual result.
