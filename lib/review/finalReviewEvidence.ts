@@ -15,9 +15,9 @@ import { db, getAgentState, getRun, type MessageRow } from "../storage/db";
 import { readContract, type ReviewObligation, type TaskContract } from "../harness/contract";
 import { artifactManifest } from "./artifactVerification";
 import { splitHandle } from "../prompt/observations";
-import { taskContext } from "../taskCoordinator";
+import { taskContext } from "../team/taskCoordinator";
 import { resolveInside } from "../tools/workspace";
-import { executionPolicy } from "../workerPolicy";
+import { executionPolicy } from "../team/workerPolicy";
 
 export type ReviewState = {
   reviewer: string;

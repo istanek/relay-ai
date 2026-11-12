@@ -71,9 +71,9 @@ const observer = qualityTransport({ fetchImpl: live ? originalFetch : mock, endp
 globalThis.fetch = observer.fetch;
 try {
   db = await import("../lib/storage/db.ts");
-  const { beginRun } = await import("../lib/runs.ts"), { automaticTaskRoute } = await import("../lib/taskRouting.ts"), { reviewAnswer } = await import("../lib/review/typesafe.ts");
+  const { beginRun } = await import("../lib/runs.ts"), { automaticTaskRoute } = await import("../lib/team/taskRouting.ts"), { reviewAnswer } = await import("../lib/review/typesafe.ts");
   const { suggestSkills, inspectExternalContent } = await import("../lib/review/jevAssistance.ts"), { addSkill } = await import("../lib/tools/skills.ts");
-  const { pinCodingConfig, prepareCodingConfig } = await import("../lib/codingOrchestrationState.ts"), { automaticCodingConfig } = await import("../lib/codingRouting.ts");
+  const { pinCodingConfig, prepareCodingConfig } = await import("../lib/team/codingOrchestrationState.ts"), { automaticCodingConfig } = await import("../lib/team/codingRouting.ts");
   const prepareHistory = async (conv, scenario, workspace) => {
     const entry = beginRun(conv.id, workspace, "eval", "eval-model", undefined, { botId: "spark" });
     pinCodingConfig(entry.run.id, prepareCodingConfig(automaticCodingConfig({ botId: scenario.botId, conversationId: conv.id, message: scenario.request }, "coder")));
@@ -85,7 +85,7 @@ try {
   const report = { schema: fixture.schema, created: new Date().toISOString(), mode: live ? "live" : "mock-preflight-not-model-quality", modelRequested: model,
     fixture: relative(root, fixturePath), split, maxCalls: maximum, expectedMaximumRequestsWithoutRetries: fixture.routing.length + fixture.sources.length + 2 * (fixture.suggestions?.length ?? 0) + (fixture.content?.length ?? 0),
     fixtureSha256: createHash("sha256").update(readFileSync(fixturePath)).digest("hex"),
-    sourceHashes: Object.fromEntries(["lib/taskRouting.ts", "lib/review/typesafe.ts", "lib/review/jevAssistance.ts", "lib/review/jevDecisionPolicy.ts", "lib/review/reviewPresentation.ts", "lib/review/researchChecks.ts", "lib/review/reviewEvidence.ts"].map(file => [file, createHash("sha256").update(readFileSync(join(root, file))).digest("hex")])),
+    sourceHashes: Object.fromEntries(["lib/team/taskRouting.ts", "lib/review/typesafe.ts", "lib/review/jevAssistance.ts", "lib/review/jevDecisionPolicy.ts", "lib/review/reviewPresentation.ts", "lib/review/researchChecks.ts", "lib/review/reviewEvidence.ts"].map(file => [file, createHash("sha256").update(readFileSync(join(root, file))).digest("hex")])),
     scope: fixture.scope, ...result, calls: observer.calls, usage: measuredUsage(observer.calls) };
   if (option("--baseline", "")) report.comparison = compareQualityReports(JSON.parse(readFileSync(resolve(option("--baseline", "")), "utf8")), report);
   mkdirSync(out, { recursive: true }); writeFileSync(join(out, "results.json"), JSON.stringify(report, null, 2) + "\n");

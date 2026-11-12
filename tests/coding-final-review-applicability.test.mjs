@@ -6,13 +6,13 @@ import { contractInput, fakeProvider, jevAnswers, reply, tempWorkspace, useProvi
 import { addMessage, closeDb, createConversation, db, getAgentState, getJudgment, getRun, insertRun, listMessages, saveJudgment } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
-import { getBot, saveBot } from '../lib/bots.ts';
-import { delegatedRuns } from '../lib/delegation.ts';
-import { pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from '../lib/codingOrchestrationState.ts';
+import { getBot, saveBot } from '../lib/team/bots.ts';
+import { delegatedRuns } from '../lib/team/delegation.ts';
+import { pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from '../lib/team/codingOrchestrationState.ts';
 import { codingReviewApplicability } from '../lib/review/reviewApplicability.ts';
 import { finalReviewEvidence } from '../lib/review/finalReviewEvidence.ts';
 import { buildReceipt } from '../lib/storage/receipts.ts';
-import { bindRunToTask, taskContext } from '../lib/taskCoordinator.ts';
+import { bindRunToTask, taskContext } from '../lib/team/taskCoordinator.ts';
 import { receiptReviewSummary } from '../lib/review/reviewPresentation.ts';
 
 const initial = { ...process.env }, cleanup = [];

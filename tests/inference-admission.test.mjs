@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { acquireInference, inferenceAdmissionSnapshot, inferencePolicy } from '../lib/models/inferenceAdmission.ts';
-import { taskModelFetch, withTaskUsageContext } from '../lib/taskUsageContext.ts';
+import { taskModelFetch, withTaskUsageContext } from '../lib/team/taskUsageContext.ts';
 import { streamTurn } from '../lib/models/provider.ts';
 import { newTurnTelemetry } from '../lib/models/turnTelemetry.ts';
 import { closeDb, createConversation, db } from '../lib/storage/db.ts';

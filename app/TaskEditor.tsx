@@ -1,9 +1,9 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { EndpointModels } from "@/lib/types";
-import type { ScheduledTask } from "@/lib/taskTypes";
-import type { BotProfile } from "@/lib/botTypes";
-import type { TaskReviewDraft } from "@/lib/taskReviewTypes";
+import type { ScheduledTask } from "@/lib/team/taskTypes";
+import type { BotProfile } from "@/lib/team/botTypes";
+import type { TaskReviewDraft } from "@/lib/team/taskReviewTypes";
 import TaskPromptReview from "./TaskPromptReview";
 const localDate = (time = Date.now() + 10 * 60000) => {
   const date = new Date(time);

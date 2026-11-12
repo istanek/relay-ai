@@ -10,7 +10,7 @@ import { resolveEndpoint } from '../lib/models/provider.ts';
 import { executeTool } from '../lib/tools/tools.ts';
 import { contractInput, tempWorkspace, useProvider } from './helpers.mjs';
 import { readContract } from '../lib/harness/contract.ts';
-import { bindRunToTask, recordTaskContract } from '../lib/taskCoordinator.ts';
+import { bindRunToTask, recordTaskContract } from '../lib/team/taskCoordinator.ts';
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(() => { closeDb(); for (const fn of cleanups.splice(0)) fn();

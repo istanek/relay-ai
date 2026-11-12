@@ -1,4 +1,4 @@
-import type { BotIdentity, ComputerAccess } from "@/lib/botTypes";
+import type { BotIdentity, ComputerAccess } from "@/lib/team/botTypes";
 
 export type PortableConfig = {
   bot: BotIdentity & { description: string; instructions: string; computerAccess: ComputerAccess };

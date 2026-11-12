@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import type { TaskReview, TaskReviewDraft } from "@/lib/taskReviewTypes";
+import type { TaskReview, TaskReviewDraft } from "@/lib/team/taskReviewTypes";
 
 /** The parent keys this component by the entire draft: edits discard stale reviews. */
 export default function TaskPromptReview({ draft, botName, disabled, onAccept }: {

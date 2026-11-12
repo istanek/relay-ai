@@ -7,7 +7,7 @@ import { splitHandle } from "../prompt/observations";
 import { resolveInside } from "../tools/workspace";
 import type { CheckResult, Verification } from "../types";
 import { isCodeArtifact, planProjectChecks, projectCheckInputsCurrent, type ProjectCheckPlan } from "./projectChecks";
-import { codingArtifactPaths, codingTask } from "../codingOrchestrationState";
+import { codingArtifactPaths, codingTask } from "../team/codingOrchestrationState";
 import { activeChecks, contractDigest as digestContract, contractStatus, type Outcomes } from "../harness/contract";
 import { coordinatorProjectChecks } from "./codingVerification";
 import { artifactPathKey, deliverableArtifactPaths, registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";

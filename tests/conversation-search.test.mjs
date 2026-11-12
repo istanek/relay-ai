@@ -5,8 +5,8 @@ import { addMessage, closeDb, createConversation, db, deleteConversation, finish
 import { searchConversations } from "../lib/storage/conversationSearch.ts";
 import { GET } from "../app/api/conversations/route.ts";
 import { beginRun } from "../lib/runs.ts";
-import { codingStore, pinCodingConfig, prepareCodingConfig } from "../lib/codingOrchestrationState.ts";
-import { taskContext } from "../lib/taskCoordinator.ts";
+import { codingStore, pinCodingConfig, prepareCodingConfig } from "../lib/team/codingOrchestrationState.ts";
+import { taskContext } from "../lib/team/taskCoordinator.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const initial = { ...process.env };

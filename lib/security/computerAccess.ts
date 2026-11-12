@@ -1,5 +1,5 @@
-import { getBot } from "../bots";
-import type { BotProfile, ComputerAccess } from "../botTypes";
+import { getBot } from "../team/bots";
+import type { BotProfile, ComputerAccess } from "../team/botTypes";
 import { getConversation } from "../storage/db";
 import { computerToolAllowed } from "./computerAccessPolicy";
 

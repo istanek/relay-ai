@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { closeDb, createConversation, db, finishRun, getRun } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { migrateTaskSchema } from "../lib/storage/taskSchema.ts";
-import { reserveTaskRound, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "../lib/taskCoordinator.ts";
+import { reserveTaskRound, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "../lib/team/taskCoordinator.ts";
 import { attemptToolRounds } from "../lib/runBudget.ts";
 import { runtimeNote } from "../lib/prompt/runContext.ts";
-import { reserveRoutingModelRequest, withRoutingModelBatch } from "../lib/routingModelUsage.ts";
+import { reserveRoutingModelRequest, withRoutingModelBatch } from "../lib/team/routingModelUsage.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];

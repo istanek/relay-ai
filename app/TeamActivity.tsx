@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
-import type { BotProfile } from "@/lib/botTypes";
+import type { BotProfile } from "@/lib/team/botTypes";
 import type { Conversation } from "@/lib/types";
 import { activityToken, codingActivityKind, readActivityState, taskActivity, taskActivitySummary, unreadActivity, type ActivityReadState } from "@/lib/teamActivity";
 import BotAvatar from "./BotAvatar";

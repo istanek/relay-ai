@@ -108,7 +108,7 @@ try {
     LLM_ENDPOINTS: "unconfigured", LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
   delete process.env.ELECTRON_RUN_AS_NODE;
   const { db, closeDb } = await import("../lib/storage/db.ts");
-  const { bots } = await import("../lib/bots.ts");
+  const { bots } = await import("../lib/team/bots.ts");
   const handle = db();
   const profiles = bots().filter(value => value.id !== bot.id);
   profiles.push({ ...bot, description: "Isolated recorded-history UI test", instructions: "Do not execute tasks.",

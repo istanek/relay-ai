@@ -5,7 +5,7 @@ import { createScreenPicker } from '../electron/screen-sharing.js';
 import { appPermissionAllowed } from '../electron/app-permissions.js';
 import { startSharedScreen, stopSharedScreen, updateSharedScreen, hasSharedScreen, readSharedScreen } from '../lib/integrations/sharedScreen.ts';
 import { availableTools } from '../lib/tools/tools.ts';
-import { FIXER_BOT } from '../lib/fixerBot.ts';
+import { FIXER_BOT } from '../lib/team/fixerBot.ts';
 import { RunProgress } from '../lib/runProgress.ts';
 const portable = process.env.SPARK_PORTABLE_FIXER;
 test('changing screen evidence is not an action loop; timestamps alone do not hide repeated unchanged reads', () => {

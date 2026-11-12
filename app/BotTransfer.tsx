@@ -1,9 +1,9 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
-import type { BotProfile } from "@/lib/botTypes";
+import type { BotProfile } from "@/lib/team/botTypes";
 import type { EndpointModels } from "@/lib/types";
-import { modelReferences, type BotBundle, type TransferOptions, type TransferReport } from "@/lib/botTransferTypes";
-import { parseBotBundle } from "@/lib/botTransferValidation";
+import { modelReferences, type BotBundle, type TransferOptions, type TransferReport } from "@/lib/team/botTransferTypes";
+import { parseBotBundle } from "@/lib/team/botTransferValidation";
 import BotAvatar from "./BotAvatar";
 import styles from "./settingsExtras.module.css";
 export default function BotTransfer({ endpoints, onImported }: { endpoints: EndpointModels[]; onImported: (bots: BotProfile[]) => void }) {

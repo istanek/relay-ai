@@ -5,7 +5,7 @@ import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from "./h
 import { addMessage, closeDb, createConversation, getRun } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
-import { taskContext } from "../lib/taskCoordinator.ts";
+import { taskContext } from "../lib/team/taskCoordinator.ts";
 
 /**
  * What the user waits through before the first model request, measured against slow fakes.

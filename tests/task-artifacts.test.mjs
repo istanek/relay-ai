@@ -7,7 +7,7 @@ import { beginRun } from "../lib/runs.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { artifactPaths, verificationIsCurrent } from "../lib/review/artifactVerification.ts";
 import { declaredArtifactPaths, declareRunArtifacts, noteArtifactScope, unresolvedArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "../lib/review/artifactRegistry.ts";
-import { taskContext } from "../lib/taskCoordinator.ts";
+import { taskContext } from "../lib/team/taskCoordinator.ts";
 import { acquireWorkspaceWriter, releaseWorkspaceWriter, runToolOperation, operationsForRun } from "../lib/tools/toolOperations.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { readWorkspaceFile } from "../lib/tools/workspace.ts";

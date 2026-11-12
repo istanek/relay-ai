@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import type { ComputerAccess } from "@/lib/botTypes";
+import type { ComputerAccess } from "@/lib/team/botTypes";
 import styles from "./computerAccessSettings.module.css";
 
 export default function ComputerAccessSettings({ value, protectedBot, disabled, onChange }: {

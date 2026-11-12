@@ -799,7 +799,7 @@ check conversation-account access, then perform operation-specific gates and
 execution. Low-level helpers called directly do not necessarily enforce every
 high-level policy; new entrypoints must preserve the dispatch boundary.
 
-[`lib/workerPolicy.ts`](../../lib/workerPolicy.ts) enforces a read-only worker
+[`lib/workerPolicy.ts`](../../lib/team/workerPolicy.ts) enforces a read-only worker
 allowlist through AsyncLocalStorage. Workers can search/read authorized Google
 data and selected files; they cannot run commands, mutate files/memory, call
 generic MCP actions or recursively delegate. They can update their own plan.

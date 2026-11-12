@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { BotIdentity } from "@/lib/botTypes";
+import type { BotIdentity } from "@/lib/team/botTypes";
 import type { RoutingDecision } from "@/lib/routingConfirmation";
 import BotAvatar from "./BotAvatar";
 import styles from "./routingConfirmation.module.css";

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { contractInput, tempWorkspace, useProvider } from './helpers.mjs';
 import { installFakeBrowser } from './fakeBrowser.mjs';
 import { addMessage, closeDb, createConversation, finishRun } from '../lib/storage/db.ts';
-import { getBot } from '../lib/bots.ts';
+import { getBot } from '../lib/team/bots.ts';
 import { beginRun } from '../lib/runs.ts';
 import { availableTools, executeTool } from '../lib/tools/tools.ts';
 import { pendingApprovals } from '../lib/tools/toolApprovals.ts';
@@ -240,7 +240,7 @@ test('in a pinned turn an acceptance check that opens a browser is refused when 
 
 test('a coding worker inherits its parent turn\'s pin: no private browser, no browser launch through its shell', async () => {
   const { db } = await import('../lib/storage/db.ts');
-  const { asCodingWorker } = await import('../lib/workerPolicy.ts');
+  const { asCodingWorker } = await import('../lib/team/workerPolicy.ts');
   const f = setup();
   const worker = createConversation('Coding worker: fixture', f.bot.id);
   const child = beginRun(worker.id, f.temp.path, 'test', 'test-model', 300, { parentRunId: f.entry.run.id, botId: f.bot.id });

@@ -1,5 +1,5 @@
 import { sameOriginJson } from "@/lib/security/http";
-import { reviewTask, TaskReviewError } from "@/lib/taskReview";
+import { reviewTask, TaskReviewError } from "@/lib/team/taskReview";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function POST(request: Request) {

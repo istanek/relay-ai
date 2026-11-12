@@ -7,7 +7,7 @@ import {
 } from "../lib/harness/context.ts";
 import { estimateTokens, observePromptTokens } from "../lib/prompt/assembly.ts";
 import { requestBudget, responseRole, sendsTools, tokenCounter } from "../lib/prompt/contextPolicy.ts";
-import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
+import { asCodingWorker, asWorker } from "../lib/team/workerPolicy.ts";
 
 /**
  * lib/harness/context.ts: counting as the model reads it, per-model calibration, and the input budget a request may

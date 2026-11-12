@@ -11,7 +11,7 @@
 import { BYTES_PER_TOKEN, contextBudget, countMessages, countTools, textTokens, TokenCalibration, type CalibrationState, type ContextBudget,
   type RawCount, type ResponseRole } from "../harness/context";
 import { contextLimit, type Message, type TurnConfig } from "../models/provider";
-import { executionRole } from "../workerPolicy";
+import { executionRole } from "../team/workerPolicy";
 
 export { COMPACTION, compactionTarget, shouldCompact } from "../harness/context";
 
@@ -64,7 +64,7 @@ export function observePromptTokens(cfg: ModelRef, messages: readonly Message[],
  */
 export const sendsTools = (cfg: Pick<TurnConfig, "withoutTools">): boolean => !cfg.withoutTools;
 
-/** Who answers a request that sends tools: the run's execution role (lib/workerPolicy.ts). */
+/** Who answers a request that sends tools: the run's execution role (lib/team/workerPolicy.ts). */
 function workingRole(): ResponseRole {
   const role = executionRole();
   return role === "implementation" ? "worker" : role === "consultation" ? "consultant" : "coordinator";

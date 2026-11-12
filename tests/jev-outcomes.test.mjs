@@ -7,13 +7,13 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { closeDb, createConversation, db, finishRun, insertRun, addMessage, saveReceipt } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
-import { bindRunToTask, recordTaskUsage } from '../lib/taskCoordinator.ts';
+import { bindRunToTask, recordTaskUsage } from '../lib/team/taskCoordinator.ts';
 import { beginJevRequest, finishJevRequest, withJevUsageBatch, currentJevUsageBatch } from '../lib/review/jevUsage.ts';
 import { withRoutingUsageBatch, bindRoutingUsageToRun } from '../lib/review/jevRoutingUsage.ts';
 import { recordRoutingDecision } from '../lib/review/jevDecisionTelemetry.ts';
 import { measuredUsage, recordedRunOutcome, readJevOutcomeReport } from '../lib/review/jevOutcomeEvaluation.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
-import { automaticTaskRoute } from '../lib/taskRouting.ts';
+import { automaticTaskRoute } from '../lib/team/taskRouting.ts';
 
 const original = { ...process.env }, cleanups = [];
 afterEach(() => { for(const done of cleanups.splice(0).reverse()) done(); closeDb(); for(const key of Object.keys(process.env))if(!(key in original))delete process.env[key]; Object.assign(process.env,original); });

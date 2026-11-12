@@ -139,8 +139,8 @@ try { live: {
     };
     const sourceDb = await import(pathToFileURL(join(sourceRoot, 'lib/storage/db.ts')).href);
     sourceDb.setSetting('bot_profiles', JSON.stringify(bots));
-    const { automaticTaskRoute } = await import(pathToFileURL(join(sourceRoot, 'lib/taskRouting.ts')).href);
-    proof.sourceCriteriaSha256 = digest(join(sourceRoot, 'lib/taskRouting.ts'));
+    const { automaticTaskRoute } = await import(pathToFileURL(join(sourceRoot, 'lib/team/taskRouting.ts')).href);
+    proof.sourceCriteriaSha256 = digest(join(sourceRoot, 'lib/team/taskRouting.ts'));
     proof.sourceServiceRehearsal = true;
     try {
       for (const [name, message, code] of [['original', original, true], ['stay', `${original}. Ale všechno udělej ty, nikomu to nedeleguj.`, false],

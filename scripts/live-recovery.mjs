@@ -34,7 +34,7 @@ const { addMessage, closeDb, getRun, listMessages, listObservations, getAgentSta
 const { beginRun, stopRun } = await import("../lib/runs.ts");
 const { executeRun } = await import("../lib/execution.ts");
 const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
-const { taskContext } = await import("../lib/taskCoordinator.ts");
+const { taskContext } = await import("../lib/team/taskCoordinator.ts");
 saveHarnessSettings({ ...harnessSettings(), contextTokens: 32768, maxOutputTokens: 8192, maxRounds: 24, maxRunSeconds: 600, typeSafeEnabled: false, reducerEndpoint: "", reducerModel: "", approvalMode: "auto" });
 const beforeMessages = listMessages(conversationId), originalContract = JSON.stringify(getAgentState(conversationId).contract);
 assert.ok(beforeMessages.length > 20, "Use the original real failure transcript.");

@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { tempWorkspace, fakeProvider, reply, useProvider, jevAnswers } from './helpers.mjs';
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getConversation, listMessages, listRuns, setSetting } from '../lib/storage/db.ts';
-import { getBot } from '../lib/bots.ts';
+import { getBot } from '../lib/team/bots.ts';
 import { beginRun } from '../lib/runs.ts';
-import { codingTask } from '../lib/codingOrchestrationState.ts';
-import { codingRoute } from '../lib/codingRouteContext.ts';
-import { taskContext, recordTaskContract } from '../lib/taskCoordinator.ts';
+import { codingTask } from '../lib/team/codingOrchestrationState.ts';
+import { codingRoute } from '../lib/team/codingRouteContext.ts';
+import { taskContext, recordTaskContract } from '../lib/team/taskCoordinator.ts';
 import { defineContract } from '../lib/harness/contract.ts';
-import { automaticTaskRoute } from '../lib/taskRouting.ts';
+import { automaticTaskRoute } from '../lib/team/taskRouting.ts';
 import { isTaskContinuationRequest } from '../lib/taskContinuationRequest.ts';
 import { POST as chat } from '../app/api/chat/route.ts';
 

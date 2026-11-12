@@ -1,6 +1,6 @@
 "use client";
 import { useId, useRef } from "react";
-import type { BotIdentity } from "@/lib/botTypes";
+import type { BotIdentity } from "@/lib/team/botTypes";
 import type { TaskPanelState, TaskPanelTab } from "@/lib/taskPanelState";
 import CodeReview from "./CodeReview";
 import TeamActivityView from "./TeamActivityView";

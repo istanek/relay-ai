@@ -6,15 +6,15 @@ import { contractInput, fakeProvider, jevAnswers, reply, tempWorkspace, useProvi
 import { addMessage, closeDb, createConversation, getAgentState, listMessages, saveVerification } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
-import { getBot, saveBot } from '../lib/bots.ts';
-import { delegatedRuns } from '../lib/delegation.ts';
-import { pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from '../lib/codingOrchestrationState.ts';
+import { getBot, saveBot } from '../lib/team/bots.ts';
+import { delegatedRuns } from '../lib/team/delegation.ts';
+import { pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from '../lib/team/codingOrchestrationState.ts';
 import { finalReviewEvidence } from '../lib/review/finalReviewEvidence.ts';
-import { codingReviewState } from '../lib/codingOrchestration.ts';
+import { codingReviewState } from '../lib/team/codingOrchestration.ts';
 import { verificationIsCurrent } from '../lib/review/artifactVerification.ts';
 import { queueMessage, queuedMessages } from '../lib/steering.ts';
 import { recordExternalOperation, operationsForRun } from '../lib/tools/toolOperations.ts';
-import { reserveTaskRound, taskRequestAllowance } from '../lib/taskCoordinator.ts';
+import { reserveTaskRound, taskRequestAllowance } from '../lib/team/taskCoordinator.ts';
 import { PROGRESS_CORRECTION } from '../lib/runProgress.ts';
 import { pendingApprovals, decideApproval } from '../lib/tools/toolApprovals.ts';
 

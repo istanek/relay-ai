@@ -1,6 +1,6 @@
 import { resolveEndpoint } from "../models/provider";
 import { combinedSignal, excerpt, wait } from "../platform/limits";
-import { taskModelFetch, reportTaskResponseUsage } from "../taskUsageContext";
+import { taskModelFetch, reportTaskResponseUsage } from "../team/taskUsageContext";
 
 export type XSearchArgs = { query: string; from_date?: string; to_date?: string; allowed_x_handles?: string[]; excluded_x_handles?: string[] };
 export const xSearchConfigured = () => Boolean(process.env.X_SEARCH_ENDPOINT?.trim());

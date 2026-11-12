@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, parse, relative } from "node:path";
 import { computerFiles, computerInfo } from "../lib/integrations/computerDiagnostics.ts";
-import { validateComputerAccess } from "../lib/fixerBot.ts";
+import { validateComputerAccess } from "../lib/team/fixerBot.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const cleanups = [];

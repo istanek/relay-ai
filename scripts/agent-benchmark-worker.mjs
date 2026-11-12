@@ -27,7 +27,7 @@ try {
   database = await import("../lib/storage/db.ts");
   const { beginRun } = await import("../lib/runs.ts");
   const { executeRun } = await import("../lib/execution.ts");
-  const { saveBot, getBot } = await import("../lib/bots.ts");
+  const { saveBot, getBot } = await import("../lib/team/bots.ts");
   saveBot({ ...getBot("spark"), handoffs: false, teammates: [], endpoint: "bench", model: process.env.LLM_MODEL,
     instructions: "Complete the user's bounded workspace task, inspect the supplied files, preserve unrelated content, and verify the result. If an input is missing, explain that and ask for it. Do not use network services or files outside this workspace.",
     tools: ["list_files", "read_file", "write_file", "edit_file", "run_command", "set_task_contract", "verify_task", "update_plan"] });

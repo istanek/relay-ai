@@ -1,15 +1,15 @@
 import { db, getAgentState, getRun, listMessages, listRuns, type MessageRow } from "../storage/db";
 import { activeChecks, contractStatus, readContract } from "../harness/contract";
 import { splitHandle } from "./observations";
-import { recordedTaskPlan, taskContext, TASK_WORKING_NOTES_CHARS } from "../taskCoordinator";
+import { recordedTaskPlan, taskContext, TASK_WORKING_NOTES_CHARS } from "../team/taskCoordinator";
 import { finalReviewEvidence } from "../review/finalReviewEvidence";
 import { verificationIsCurrent } from "../review/artifactVerification";
-import { codingReviewState } from "../codingOrchestration";
-import { codingIntakeInstruction, codingTask } from "../codingOrchestrationState";
+import { codingReviewState } from "../team/codingOrchestration";
+import { codingIntakeInstruction, codingTask } from "../team/codingOrchestrationState";
 import type { TaskContract } from "../types";
-import { recordedCommandOutcomes } from "../codingWorkerEvidence";
+import { recordedCommandOutcomes } from "../team/codingWorkerEvidence";
 import { posix } from "node:path";
-import { executionRole } from "../workerPolicy";
+import { executionRole } from "../team/workerPolicy";
 import { browserCallActions, browserCallLabel } from "../integrations/browserTypes";
 
 type Row = Pick<MessageRow, "id" | "run_id" | "role" | "name" | "tool_calls" | "tool_call_id" | "content" | "state">;

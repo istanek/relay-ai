@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import BotAvatar from "./BotAvatar";
-import type { BotProfile } from "@/lib/botTypes";
+import type { BotProfile } from "@/lib/team/botTypes";
 export default function BotIconEditor({ bot, disabled, onChange }: { bot: BotProfile; disabled: boolean; onChange: (image: string) => void }) {
   const [configured, setConfigured] = useState<boolean | null>(null), [description, setDescription] = useState("");
   const [proposal, setProposal] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");

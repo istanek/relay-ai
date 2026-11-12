@@ -39,12 +39,12 @@ try {
   database = await import("../lib/storage/db.ts");
   const { beginRun, stopRun } = await import("../lib/runs.ts");
   const { executeRun } = await import("../lib/execution.ts");
-  const { saveBot, getBot } = await import("../lib/bots.ts");
+  const { saveBot, getBot } = await import("../lib/team/bots.ts");
   const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
   const { canStopAskingForApproval } = await import("../lib/tools/toolApprovalPolicy.ts");
   const { pendingApprovals } = await import("../lib/tools/toolApprovals.ts");
   const { POST: approve } = await import("../app/api/tool-approvals/route.ts");
-  const { taskContext } = await import("../lib/taskCoordinator.ts");
+  const { taskContext } = await import("../lib/team/taskCoordinator.ts");
   const { operationsForRun, runToolOperation, releaseWorkspaceWriter } = await import("../lib/tools/toolOperations.ts");
   const allowed = ["list_files", "read_file", "search_files", "write_file", "edit_file", "run_command", "set_task_contract", "verify_task", "update_plan", "delegate_tasks"];
   saveBot({ ...getBot("spark"), endpoint: "bench", model: process.env.LLM_MODEL, tools: allowed, handoffs: false, teammates: [],

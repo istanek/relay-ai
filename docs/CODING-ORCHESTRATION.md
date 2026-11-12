@@ -306,7 +306,7 @@ startup hook automatically restarts a coding worker.
 
 ## Intent selection and limits
 
-`lib/taskRouting.ts` asks one TypeSafe Choice named `task_route`. Its options are `stay`,
+`lib/team/taskRouting.ts` asks one TypeSafe Choice named `task_route`. Its options are `stay`,
 `unclear`, `job_N` for permitted non-code roles, `code_N` for eligible coding roles, and
 `continue_code` when a coding team already exists in this chat. Role descriptions
 supply the meaning; names, IDs and keyword lists do not choose the specialist.

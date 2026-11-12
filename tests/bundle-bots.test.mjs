@@ -4,8 +4,8 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BOT_PRESETS } from "../lib/botTypes.ts";
-import { FIXER_BOT } from "../lib/fixerBot.ts";
+import { BOT_PRESETS } from "../lib/team/botTypes.ts";
+import { FIXER_BOT } from "../lib/team/fixerBot.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -13,10 +13,10 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 test("the bot bundler adds Fixer and strips machine grants without widening exported tool lists", () => {
   const temp = tempWorkspace();
   try {
-    for (const file of ["scripts/bundle-bots.mjs", "lib/prompt/outputConventions.ts", "lib/tools/toolMetadata.ts", "lib/fixerBot.ts", "lib/security/computerAccessPolicy.ts", "tests/register.mjs", "tests/resolve.mjs"]) {
+    for (const file of ["scripts/bundle-bots.mjs", "lib/prompt/outputConventions.ts", "lib/tools/toolMetadata.ts", "lib/team/fixerBot.ts", "lib/security/computerAccessPolicy.ts", "tests/register.mjs", "tests/resolve.mjs"]) {
       const target = join(temp.path, file); mkdirSync(dirname(target), { recursive: true }); copyFileSync(join(root, file), target);
     }
-    const source = join(temp.path, "source.json"), target = join(temp.path, "lib/defaultBots.ts");
+    const source = join(temp.path, "source.json"), target = join(temp.path, "lib/team/defaultBots.ts");
     const run = bots => {
       writeFileSync(source, JSON.stringify({ format: "spark-bot-config", bots }));
       return spawnSync(process.execPath, [join(temp.path, "scripts/bundle-bots.mjs"), source], { cwd: temp.path, encoding: "utf8", windowsHide: true, timeout: 20000 });

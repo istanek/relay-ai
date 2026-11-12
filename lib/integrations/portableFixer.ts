@@ -1,10 +1,10 @@
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { FIXER_BOT, validateComputerAccess } from "../fixerBot";
+import { FIXER_BOT, validateComputerAccess } from "../team/fixerBot";
 import { FIXER_AVATAR_IMAGE } from "./portableAvatar";
 import { normalizePortableConnectionImport } from "./portableConnectionImport";
-import type { BotProfile, ComputerAccess } from "../botTypes";
+import type { BotProfile, ComputerAccess } from "../team/botTypes";
 import type { Endpoint } from "../models/provider";
 import { replaceFile } from "../platform/replaceFile";
 import { validatePortableConnection, parsePortableEnvelope, encryptPortableConnection, decryptPortableConnection,

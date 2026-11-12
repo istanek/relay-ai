@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { workerResponsePresentation } from "../lib/workerResponsePresentation.ts";
+import { workerResponsePresentation } from "../lib/team/workerResponsePresentation.ts";
 import { presentResponses } from "../lib/responsePresentation.ts";
 
 const row = (id, content, extra = {}) => ({ id, content, run_id: "worker", role: "assistant", state: "done", detail: "", ...extra });

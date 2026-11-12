@@ -6,8 +6,8 @@ import { contractInput, fakeProvider, jevAnswers, reply, tempWorkspace, useProvi
 import { addMessage, closeDb, createConversation, db, getAgentState, getJudgment, listMessages } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
-import { getBot, saveBot } from '../lib/bots.ts';
-import { delegatedRuns } from '../lib/delegation.ts';
+import { getBot, saveBot } from '../lib/team/bots.ts';
+import { delegatedRuns } from '../lib/team/delegation.ts';
 import { finalReviewEvidence } from '../lib/review/finalReviewEvidence.ts';
 import { reviewReason, reviewRoute } from '../lib/review/reviewPresentation.ts';
 import { cancelRunLearning, settleRunLearning } from '../lib/memory/runLearning.ts';

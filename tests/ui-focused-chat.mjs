@@ -41,7 +41,7 @@ try {
   // Use the same schema and snapshots as persisted chats, without generating runs.
   const seed = `
     import { db, createConversation, addMessage, deleteConversation } from ${JSON.stringify(pathToFileURL(join(root, "lib/storage/db.ts")).href)};
-    import { bots } from ${JSON.stringify(pathToFileURL(join(root, "lib/bots.ts")).href)};
+    import { bots } from ${JSON.stringify(pathToFileURL(join(root, "lib/team/bots.ts")).href)};
     const profiles = bots(), snapshot = id => JSON.stringify(profiles.find(bot => bot.id === id));
     const title = createConversation("Nebula project overview", "spark");
     addMessage(title.id, "user", "Keep these planning notes.");

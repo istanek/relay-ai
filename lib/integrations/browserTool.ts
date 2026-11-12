@@ -7,7 +7,7 @@ import { validate } from "../harness/arguments";
 import { saveBrowserScreenshot } from "../tools/artifacts";
 import { blockedOriginsFor, classifyAction, decide, decideRequest, normalizeTarget, requestLabel, requestReason, sendsWithoutAsking } from "./browserPolicy";
 import { type BrowserAction, type BrowserActed, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CancelledEntry, type CanvasFigure, type ConsoleEntry, type ElementFacts, type HeldRequest, type PageSnapshot, type RefusedRequest, type RequestEntry, type SnapshotElement } from "./browserTypes";
-import { botIdentity } from "../botTypes";
+import { botIdentity } from "../team/botTypes";
 import { browserAvailable, browserBridge } from "./browserGuidance";
 import { publishCodeProgress } from "../codeProgress";
 import { getSetting } from "../storage/db";
@@ -43,7 +43,7 @@ import { assertExternalOperationReplayAllowed, recordExternalOperation } from ".
  * session's state also carries the live view's line, what the agent does now or
  * did last (lib/integrations/browserView.ts), and each open tells the chat to show the view.
  * Every role can use it under its bot's permissions, delegated consultants and specialists
- * included (lib/workerPolicy.ts). Without the
+ * included (lib/team/workerPolicy.ts). Without the
  * bridge (`npm run dev`, `app:dev`, node tests) the tool is not offered, so the
  * catalog stays the same there.
  */

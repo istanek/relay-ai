@@ -2,7 +2,7 @@ import { addMessage, db, getRun } from "../storage/db";
 import { recordAgentJournal } from "./agentMemory";
 import { backupAgentRun } from "../integrations/obsidian";
 import { learnFromSnapshot, type LearningSnapshot } from "./learning";
-import { withTaskUsageContext, withTaskUsagePhase } from "../taskUsageContext";
+import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
 import { describeError, log } from "../platform/log";
 import { runFamilyIds } from "../runFamily";
 

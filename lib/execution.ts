@@ -7,14 +7,14 @@ import { recordAgentJournal, runMemoryBots } from "./memory/agentMemory";
 import { prepareRunLearning, type LearningSnapshot } from "./memory/learning";
 import { startRunLearning, recordLearningState } from "./memory/runLearning";
 import { backupAgentRun } from "./integrations/obsidian";
-import { isWorker, requiresArtifactVerification } from "./workerPolicy";
+import { isWorker, requiresArtifactVerification } from "./team/workerPolicy";
 import { verificationWithSourcesIsCurrent } from "./review/artifactVerification";
-import type { ScheduledRunInfo } from "./taskTypes";
-import { getBot } from "./bots";
+import type { ScheduledRunInfo } from "./team/taskTypes";
+import { getBot } from "./team/bots";
 import type { Emit, RunStats, RunStatus } from "./types";
 import type { ModelReasoning } from "./storage/uiPreferenceTypes";
-import { bindRunToTask, isTaskBudgetError } from "./taskCoordinator";
-import { withTaskUsageContext } from "./taskUsageContext";
+import { bindRunToTask, isTaskBudgetError } from "./team/taskCoordinator";
+import { withTaskUsageContext } from "./team/taskUsageContext";
 import { describeError, log } from "./platform/log";
 import { runFinishedFields } from "./runTelemetry";
 import { closeBrowserSession } from "./integrations/browserTool";
@@ -28,7 +28,7 @@ import { drainQueuedContinuations } from "./queuedContinuations";
 import { finalReviewEvidence } from "./review/finalReviewEvidence";
 import { PROSE_CONTINUATION_HINT } from "./outputBudget";
 import { textToolCalls } from "./answerRevision";
-import { recoverStalledCodingContinuation } from "./codingOrchestrationState";
+import { recoverStalledCodingContinuation } from "./team/codingOrchestrationState";
 import type { MessageRow } from "./storage/db";
 
 /** How the run's last Jev review routed it (reviewRoute); null when no review ran. */

@@ -1,4 +1,4 @@
-import { getBot } from "./bots";
+import { getBot } from "./team/bots";
 import { approveBotHandoff } from "./tools/toolApprovals";
 import { assertGoogleConversationAccess, setGoogleActiveBot } from "./integrations/googleWorkspacePolicy";
 import { localModelChanging } from "./models/localModels";
@@ -6,9 +6,9 @@ import { assertImageInputSupported, hasImageInput } from "./models/imageInput";
 import { modelContext } from "./models/modelContext";
 import { outputReserveFor } from "./prompt/assembly";
 import { contextLimit, resolveEndpoint, type Message, type TurnConfig } from "./models/provider";
-import { recordTaskHandoff } from "./taskCoordinator";
-import { isWorker } from "./workerPolicy";
-import { botIdentity, type BotHandoff } from "./botTypes";
+import { recordTaskHandoff } from "./team/taskCoordinator";
+import { isWorker } from "./team/workerPolicy";
+import { botIdentity, type BotHandoff } from "./team/botTypes";
 import { adoptHandoffCapacity } from "./runBudget";
 import { modelReasoningSnapshot, runReasoning } from "./models/modelReasoning";
 import { logCapacity } from "./runTelemetry";

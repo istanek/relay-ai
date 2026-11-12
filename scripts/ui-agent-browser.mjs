@@ -58,7 +58,7 @@ const output = join(root, "tests/.tmp", `ui-agent-browser-${Date.now()}`), works
 mkdirSync(workspace, { recursive: true });
 
 // ---- A profile an older version stored, before the browser tool: Forge's list has run_command, Scout's has not ----
-// The app's first read gives Forge the browser once (lib/bots.ts, bot_tools_browser_v1) and leaves Scout as it was.
+// The app's first read gives Forge the browser once (lib/team/bots.ts, bot_tools_browser_v1) and leaves Scout as it was.
 const LEGACY_TEAM = [["spark", "Spark", "S", "#a78bfa"], ["researcher", "Scout", "R", "#38bdf8", ["web_search", "fetch_page", "read_file"]],
   ["coder", "Forge", "F", "#fb923c", ["list_files", "read_file", "write_file", "edit_file", "run_command"]], ["reviewer", "Sage", "V", "#4ade80"]]
   .map(([id, name, avatar, color, tools]) => ({ id, name, avatar, color, description: `${name}, a fixture bot.`, instructions: `Work as ${name}.`, handoffs: true, endpoint: "", model: "",

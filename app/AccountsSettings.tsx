@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BotIdentity } from "@/lib/botTypes";
+import type { BotIdentity } from "@/lib/team/botTypes";
 import { GOOGLE_SERVICE_SCOPES, type GoogleAccount, type GoogleGrant, type GoogleService,
   type GoogleWorkspaceSummary } from "@/lib/integrations/googleWorkspaceTypes";
 import "./accounts.css";

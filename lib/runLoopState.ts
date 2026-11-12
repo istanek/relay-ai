@@ -1,5 +1,5 @@
 import type { Emit, RunStats, RunStatus } from "./types";
-import type { BotHandoff, BotProfile } from "./botTypes";
+import type { BotHandoff, BotProfile } from "./team/botTypes";
 import type { Endpoint, LlmConfig } from "./models/provider";
 import type { RunProgress } from "./runProgress";
 import type { ModelReasoning } from "./storage/uiPreferenceTypes";

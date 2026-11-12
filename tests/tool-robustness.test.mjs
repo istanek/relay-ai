@@ -20,7 +20,7 @@ import { plainStderr } from "../lib/platform/windowsJob.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { INTERRUPTED_BY_USER, interruptStep, queueMessage } from "../lib/steering.ts";
-import { recordedCommandOutcomes } from "../lib/codingWorkerEvidence.ts";
+import { recordedCommandOutcomes } from "../lib/team/codingWorkerEvidence.ts";
 
 /*
  * Tool robustness from the owner's real runs (2026-09-25): small models send "" for a default, two chats met at

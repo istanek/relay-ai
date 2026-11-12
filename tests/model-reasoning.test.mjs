@@ -15,10 +15,10 @@ import { CODER_NEXT_TEMPLATE, LAGUNA_TEMPLATE, QWEN38_TEMPLATE, qwen38EffortErro
 import { adoptHandoffCapacity } from "../lib/runBudget.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
-import { getBot, saveBot } from "../lib/bots.ts";
-import { createTask, settleTasks, stopScheduler, tickTasks } from "../lib/scheduledTasks.ts";
+import { getBot, saveBot } from "../lib/team/bots.ts";
+import { createTask, settleTasks, stopScheduler, tickTasks } from "../lib/team/scheduledTasks.ts";
 import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
-import { delegateTasks } from "../lib/delegation.ts";
+import { delegateTasks } from "../lib/team/delegation.ts";
 
 /**
  * The model menu's per-model Reasoning choice (lib/storage/uiPreferences.ts, lib/models/modelReasoning.ts): stored with the UI

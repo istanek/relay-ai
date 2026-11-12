@@ -3,8 +3,8 @@ import type { Message, TurnConfig, TurnResult, ToolCall, StreamCallbacks } from 
 import { reasoningFor } from "./reasoning";
 import { wait } from "../platform/limits";
 import { OutputLimitError } from "../outputBudget";
-import { taskModelFetch, reportTaskResponseUsage } from "../taskUsageContext";
-import { isTaskBudgetError } from "../taskCoordinator";
+import { taskModelFetch, reportTaskResponseUsage } from "../team/taskUsageContext";
+import { isTaskBudgetError } from "../team/taskCoordinator";
 import { InterruptedModelStreamError } from "./interruptedStream";
 import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readOllamaDone, type TurnTelemetry } from "./turnTelemetry";
 import { cancelOnAbort } from "../platform/sse";

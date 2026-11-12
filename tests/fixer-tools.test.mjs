@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider, fakeProvider, reply } from "./helpers.mjs";
 import { closeDb, createConversation, finishRun, addMessage, listMessages, saveContract } from "../lib/storage/db.ts";
-import { getBot, saveBot } from "../lib/bots.ts";
+import { getBot, saveBot } from "../lib/team/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { availableTools, executeTool } from "../lib/tools/tools.ts";

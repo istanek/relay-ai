@@ -3,7 +3,7 @@ import { db, getConversation, getConversationDelegation, listMessages } from "..
 import { chromeTabBridge, cancelChromePair, chromeInvitationProof, chromeScope } from "./chromeTab";
 import { activeRunSignal } from "../runs";
 import { hasSelectedSharedScreen, readSharedScreen, screenPicker, sharedScreenFrameGeneration, stopSharedScreen } from "./sharedScreen";
-import { isWorker } from "../workerPolicy";
+import { isWorker } from "../team/workerPolicy";
 import { pinBrowserTarget } from "./browserTarget";
 import { CHROME_READ_NEXT, chromeReadFailure } from "./chromeReadEnd";
 

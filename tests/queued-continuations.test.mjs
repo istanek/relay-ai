@@ -5,7 +5,7 @@ import { closeDb, createConversation, finishRun, getRun, listRuns, listMessages 
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { queueMessage, claimLeftovers } from '../lib/steering.ts';
 import { getUserCommand } from '../lib/userCommands.ts';
-import { taskContext } from '../lib/taskCoordinator.ts';
+import { taskContext } from '../lib/team/taskCoordinator.ts';
 import { drainQueuedContinuations, assertQueuedContinuation } from '../lib/queuedContinuations.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 const original = { ...process.env }, cleanups = [], entries = [];

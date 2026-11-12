@@ -6,7 +6,7 @@ import { addMessage, closeDb, createConversation, finishRun, getRun, listMessage
 import { estimateTokens } from '../lib/prompt/assembly.ts';
 import { runChat } from '../lib/llm.ts';
 import { beginRun } from '../lib/runs.ts';
-import { taskRequestAllowance } from '../lib/taskCoordinator.ts';
+import { taskRequestAllowance } from '../lib/team/taskCoordinator.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 
 const original = { ...process.env }, cleanup = [];

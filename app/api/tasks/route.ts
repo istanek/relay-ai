@@ -1,6 +1,6 @@
 import { pendingApprovals } from "@/lib/tools/toolApprovals";
-import { changeTask, createTask, updateTask, scheduledTasks, startScheduler, taskHistory } from "@/lib/scheduledTasks";
-import { cronDates } from "@/lib/cronSchedule";
+import { changeTask, createTask, updateTask, scheduledTasks, startScheduler, taskHistory } from "@/lib/team/scheduledTasks";
+import { cronDates } from "@/lib/team/cronSchedule";
 import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

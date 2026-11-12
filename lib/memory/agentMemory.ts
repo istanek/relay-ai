@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync, unlinkSync, statSync } from "no
 import { dirname, join, resolve } from "node:path";
 import { db, dbPath, getConversation, getRun, getSetting, listMessages, listRuns, setSetting, type MessageRow } from "../storage/db";
 import type { AgentMemoryEntry } from "../types";
-import { botToolText } from "../botImage";
+import { botToolText } from "../team/botImage";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { runReviewSummary } from "../review/reviewPresentation";
 import { replaceFile } from "../platform/replaceFile";

@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
-import { answerAllowance, delegateTasks, delegatedRuns } from "../lib/delegation.ts";
-import { taskContext } from "../lib/taskCoordinator.ts";
+import { answerAllowance, delegateTasks, delegatedRuns } from "../lib/team/delegation.ts";
+import { taskContext } from "../lib/team/taskCoordinator.ts";
 import { availableTools, executeTool } from "../lib/tools/tools.ts";
-import { getBot, saveBot } from "../lib/bots.ts";
+import { getBot, saveBot } from "../lib/team/bots.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {

@@ -70,7 +70,7 @@ Setup, commands, tests and the engineering rules for working on Relay AI. How th
    one, write the baseline again (`node scripts/architecture-metrics.mjs --write-baseline`) in the same commit.
 5. `lib/` has no runtime import cycles (`tests/import-cycles.test.mjs`).
 6. Generated files change only through their scripts: `lib/featureGuide.ts` (`scripts/bundle-feature-guide.mjs`)
-   and `lib/integrations/portableAvatar.ts` (`scripts/make-fixer-icon.mjs`). The source of `lib/defaultBots.ts`
+   and `lib/integrations/portableAvatar.ts` (`scripts/make-fixer-icon.mjs`). The source of `lib/team/defaultBots.ts`
    (`scripts/bundle-bots.mjs`) is an export not in the repository; until it is added, persona edits are made in the
    file, noted in its header line, and count as prompt changes.
 

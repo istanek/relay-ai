@@ -8,7 +8,7 @@ import { addMessage, closeDb, createConversation, finishRun, listMessages } from
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { executeTool } from "../lib/tools/tools.ts";
-import { getBot } from "../lib/bots.ts";
+import { getBot } from "../lib/team/bots.ts";
 import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { closeBrowserSession } from "../lib/integrations/browserTool.ts";

@@ -4,13 +4,13 @@ import { join } from "node:path";
 import { readFileSync } from "node:fs";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, finishRun, getSetting, listConversations, listMessages, setSetting } from "../lib/storage/db.ts";
-import { bots, getBot, saveBot } from "../lib/bots.ts";
-import { automaticTaskRoute } from "../lib/taskRouting.ts";
-import { bindCodingRoute } from "../lib/codingRouting.ts";
-import { automaticCodingConfig } from "../lib/codingRouting.ts";
-import { pinCodingConfig, prepareCodingConfig } from "../lib/codingOrchestrationState.ts";
+import { bots, getBot, saveBot } from "../lib/team/bots.ts";
+import { automaticTaskRoute } from "../lib/team/taskRouting.ts";
+import { bindCodingRoute } from "../lib/team/codingRouting.ts";
+import { automaticCodingConfig } from "../lib/team/codingRouting.ts";
+import { pinCodingConfig, prepareCodingConfig } from "../lib/team/codingOrchestrationState.ts";
 import { beginRun } from "../lib/runs.ts";
-import { recordTaskContract } from "../lib/taskCoordinator.ts";
+import { recordTaskContract } from "../lib/team/taskCoordinator.ts";
 
 import { startSharedScreen, updateSharedScreen, stopSharedScreen } from "../lib/integrations/sharedScreen.ts";
 

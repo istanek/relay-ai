@@ -8,7 +8,7 @@ import { addMessage, closeDb, createConversation, listMessages } from "../lib/st
 import { tokenCounter } from "../lib/prompt/contextPolicy.ts";
 import { estimateTokens, requestWindow } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
-import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
+import { asCodingWorker, asWorker } from "../lib/team/workerPolicy.ts";
 import { runChat } from "../lib/llm.ts";
 
 /**

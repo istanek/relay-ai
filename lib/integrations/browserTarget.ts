@@ -1,6 +1,6 @@
 import { db, getConversation, getConversationDelegation } from "../storage/db";
 import { hasSelectedSharedScreen, screenPicker } from "./sharedScreen";
-import { isWorker } from "../workerPolicy";
+import { isWorker } from "../team/workerPolicy";
 
 /** `requestedOnly`: this user turn called read_chrome_tab, but no tab is selected for it - the read failed, was
  * cancelled, or its sharing ended before a frame arrived. The turn is pinned all the same. `inherited`: a delegated or

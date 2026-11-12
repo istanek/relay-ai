@@ -1,4 +1,4 @@
-import { teamActivitySnapshot } from "@/lib/teamActivitySnapshot";
+import { teamActivitySnapshot } from "@/lib/team/teamActivitySnapshot";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {

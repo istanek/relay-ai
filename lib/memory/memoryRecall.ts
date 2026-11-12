@@ -4,7 +4,7 @@ import { rankMemory } from "./memoryRanking";
 import { db, getRun, getSetting, listMessages } from "../storage/db";
 import { completeText, type Endpoint } from "../models/provider";
 import { combinedSignal } from "../platform/limits";
-import { withTaskUsagePhase } from "../taskUsageContext";
+import { withTaskUsagePhase } from "../team/taskUsageContext";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { listProjectKnowledge, projectKnowledgeReference } from "./projectKnowledge";
 

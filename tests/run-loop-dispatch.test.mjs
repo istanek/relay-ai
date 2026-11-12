@@ -7,11 +7,11 @@ import { jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addAttachment, addMessage, addObservation, closeDb, createConversation, finishRun, getAgentState, listAttachments, listMessages } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
-import { bots, getBot } from "../lib/bots.ts";
+import { bots, getBot } from "../lib/team/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { SUMMARY_TIME_REASON } from "../lib/runBudget.ts";
 import { dispatchToolCall, observeProgress, parseArguments } from "../lib/runLoopDispatch.ts";
-import { teamActivitySnapshot } from "../lib/teamActivitySnapshot.ts";
+import { teamActivitySnapshot } from "../lib/team/teamActivitySnapshot.ts";
 import { waitDeadline } from "../lib/runLoopState.ts";
 
 const initial = { ...process.env }, cleanups = [];

@@ -5,22 +5,22 @@ import { join } from "node:path";
 import sharp from "sharp";
 import { tempWorkspace, fakeProvider, reply, useProvider, jevAnswers } from "./helpers.mjs";
 import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, getAgentState, getJudgment, getRun, listMessages, saveJudgment, saveVerification, setSetting } from "../lib/storage/db.ts";
-import { getBot } from "../lib/bots.ts";
+import { getBot } from "../lib/team/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { availableTools, executeTool } from "../lib/tools/tools.ts";
-import { asWorker, asCodingWorker, CODING_WORKER_BATCH_TURNS } from "../lib/workerPolicy.ts";
-import { codingArtifactPaths, codingChildren, codingStore, codingTask, codingOrchestrationConfig, prepareCodingConfig, pinCodingConfig, saveCodingOrchestrationConfig } from "../lib/codingOrchestrationState.ts";
+import { asWorker, asCodingWorker, CODING_WORKER_BATCH_TURNS } from "../lib/team/workerPolicy.ts";
+import { codingArtifactPaths, codingChildren, codingStore, codingTask, codingOrchestrationConfig, prepareCodingConfig, pinCodingConfig, saveCodingOrchestrationConfig } from "../lib/team/codingOrchestrationState.ts";
 import { declareRunArtifacts, recordRunArtifacts, registeredArtifacts } from "../lib/review/artifactRegistry.ts";
-import { dispatchCodingWorker, codingReviewGap, codingReviewState } from "../lib/codingOrchestration.ts";
+import { dispatchCodingWorker, codingReviewGap, codingReviewState } from "../lib/team/codingOrchestration.ts";
 import { listFileChanges, trackedFileMutation } from "../lib/tools/fileChanges.ts";
 import { acquireWorkspaceWriter, operationsForRun, releaseWorkspaceWriter, runToolOperation } from "../lib/tools/toolOperations.ts";
-import { taskContext, markTaskAction, recordTaskContract, reserveTaskRound } from "../lib/taskCoordinator.ts";
+import { taskContext, markTaskAction, recordTaskContract, reserveTaskRound } from "../lib/team/taskCoordinator.ts";
 import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
 import { readWorkspaceFile } from "../lib/tools/workspace.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
 import { codingReviewApplicability } from "../lib/review/reviewApplicability.ts";
-import { codingAssignment } from "../lib/codingAssignment.ts";
+import { codingAssignment } from "../lib/team/codingAssignment.ts";
 import { humanConversationContext, renderHumanConversation } from "../lib/prompt/humanConversationContext.ts";
 import { recall } from "../lib/prompt/observations.ts";
 import { receiptReviewSummary, runNotice } from "../lib/review/reviewPresentation.ts";
@@ -1523,7 +1523,7 @@ test("settings endpoint validates same origin and chat rejects mode changes and 
 // Audit 2026-11-11: after six batches lost to a model that did not answer, the task could never dispatch again, even
 // once the server was back; and a Continue the next morning still waited the full five minutes.
 test("waiting for the worker's model counts from the last failure, and gives up only while the failures are recent", async () => {
-  const { workerModelWait, workerModelUnavailable } = await import("../lib/codingOrchestration.ts");
+  const { workerModelWait, workerModelUnavailable } = await import("../lib/team/codingOrchestration.ts");
   const down = ended => ({ id: `w${ended}`, status: "failed", error: 'Model endpoint "Local" returned 503.', ended });
   const now = 1_000_000;
   assert.deepEqual(workerModelWait([], now), { streak: 0, waitMs: 0, giveUp: false });
@@ -1539,7 +1539,7 @@ test("waiting for the worker's model counts from the last failure, and gives up 
 });
 
 test("a batch whose model never answered is not a repair attempt; one that ran and failed is", async () => {
-  const { repairAttempts } = await import("../lib/codingOrchestration.ts");
+  const { repairAttempts } = await import("../lib/team/codingOrchestration.ts");
   const worked = { status: "needs_review", error: "" }, silent = { status: "failed", error: "Could not reach the model connection (fetch failed)." };
   assert.deepEqual(repairAttempts([worked, silent, silent]), [worked]);
   assert.equal(repairAttempts([{ status: "failed", error: "The worker's checks failed." }, { status: "stopped", error: "" }]).length, 2);

@@ -35,11 +35,11 @@ Object.assign(process.env,{SPARK_CHAT_DB:join(temp.path,'history.db'),SPARK_DEFA
   LLM_ENDPOINTS:'localtest',LLM_LOCALTEST_URL:capture.url,LLM_LOCALTEST_TYPE:'openai',LLM_MODEL:model,LLM_ENABLE_THINKING:'false',
   AGENT_MAX_RUN_SECONDS:'900',SPARK_TASK_MAX_ROUNDS:'1000'});
 const {addMessage,closeDb,createConversation,db,finishRun,getRun,setSetting}=await import('../lib/storage/db.ts');
-const {getBot}=await import('../lib/bots.ts');
+const {getBot}=await import('../lib/team/bots.ts');
 const {beginRun}=await import('../lib/runs.ts');
-const {recordTaskContract}=await import('../lib/taskCoordinator.ts');
-const {pinCodingConfig,prepareCodingConfig,saveCodingOrchestrationConfig}=await import('../lib/codingOrchestrationState.ts');
-const {dispatchCodingWorker}=await import('../lib/codingOrchestration.ts');
+const {recordTaskContract}=await import('../lib/team/taskCoordinator.ts');
+const {pinCodingConfig,prepareCodingConfig,saveCodingOrchestrationConfig}=await import('../lib/team/codingOrchestrationState.ts');
+const {dispatchCodingWorker}=await import('../lib/team/codingOrchestration.ts');
 setSetting('development.node',process.execPath);
 setSetting('bot_profiles',JSON.stringify(['spark','coder'].map(id=>({...getBot(id),endpoint:'localtest',model}))));
 saveCodingOrchestrationConfig({orchestratorBotId:'spark',workerBotId:'coder',maxRepairs:1});
@@ -50,7 +50,7 @@ recordTaskContract(parent.run.id,{...recorded[0].state.contract,runId:parent.run
 let timer;
 try {
   log({event:'starting',model,original,assignment,hashes,baseline:before.stdout.trim().split('\n').at(-1),
-    sourceHash:sha(readFileSync(new URL('../lib/codingOrchestration.ts',import.meta.url)))});
+    sourceHash:sha(readFileSync(new URL('../lib/team/codingOrchestration.ts',import.meta.url)))});
   timer=setInterval(()=>log({event:'progress',runs:db().prepare('SELECT id,status FROM runs').all(),
     tools:db().prepare("SELECT name,count(*) AS count FROM messages WHERE role='tool' GROUP BY name").all()}),15000);
   const result=await dispatchCodingWorker({title:'Recorded remaining repair',prompt:assignment},

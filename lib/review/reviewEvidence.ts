@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { excerpt } from "../platform/limits";
 import { splitHandle } from "../prompt/observations";
-import { botToolText } from "../botImage";
+import { botToolText } from "../team/botImage";
 import { reviewGaps } from "./reviewCoverage";
 import type { CoverageGap, EvidenceIndexEntry } from "../types";
 type Row = { id: string; name: string; content: string; created: number; state: string; role: string; tool_calls?: string; tool_call_id?: string };

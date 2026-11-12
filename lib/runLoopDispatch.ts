@@ -2,7 +2,7 @@ import { addAttachment, addMessage, db, getObservation } from "./storage/db";
 import { archiveIfLarge, splitHandle, withHandle } from "./prompt/observations";
 import { STAGE_ICONS, STAGE_LABELS, availableTools, executeTool } from "./tools/tools";
 import { classifyFailure } from "./tools/failures";
-import { botIdentity, type BotHandoff } from "./botTypes";
+import { botIdentity, type BotHandoff } from "./team/botTypes";
 import { SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "./platform/log";
 import { BROWSER_COMMAND_HINT, isBrowserCommand } from "./integrations/browserGuidance";

@@ -4,8 +4,8 @@ import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { codingReviewApplicability } from "../review/reviewApplicability";
 import { getRun } from "../storage/db";
-import { taskContext } from "../taskCoordinator";
-import { withTaskUsageContext, withTaskUsagePhase } from "../taskUsageContext";
+import { taskContext } from "../team/taskCoordinator";
+import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
 import { combinedSignal, excerpt } from "../platform/limits";
 
 const LIMIT = 8, TIMEOUT_MS = 2500;

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { AgentRun } from "@/lib/types";
 import { runReviewSummary } from "@/lib/review/reviewPresentation";
 import BotAvatar from "./BotAvatar";
-import { DEFAULT_BOT, type BotIdentity } from "@/lib/botTypes";
+import { DEFAULT_BOT, type BotIdentity } from "@/lib/team/botTypes";
 type Worker = AgentRun & { title: string; answer: string };
 export default function WorkerResults({ run, onOpenConversation }: { run: AgentRun; onOpenConversation?: (id: string) => void }) {
   const [workers, setWorkers] = useState<Worker[]>([]), [error, setError] = useState("");

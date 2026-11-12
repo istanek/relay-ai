@@ -19,7 +19,7 @@ import { appendRemoteConnection, emptyRemoteConnectionForm, hasRemoteConnectionF
 import { mergeSettingsDraft, unsavedSections } from "@/lib/settingsDraft";
 import { LocalWindowNote } from "./LocalWindowLimits";
 import ServerContextWindow, { windowSavesSettled, type WindowSaved } from "./ServerContextWindow";
-import type { BotProfile } from "@/lib/botTypes";
+import type { BotProfile } from "@/lib/team/botTypes";
 import type { ReasoningChoice } from "@/lib/models/reasoning";
 import { ANTHROPIC_REASONING_NOTE, connectionReasoningOptions } from "@/lib/models/reasoningMenu";
 

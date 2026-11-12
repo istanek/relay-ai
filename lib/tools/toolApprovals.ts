@@ -7,22 +7,22 @@ import { canStopAskingForApproval } from "./toolApprovalPolicy";
 import { pauseRunForApproval, stopRun } from "../runs";
 import type { ToolContext } from "./tools";
 import type { ScheduledTaskPreview, ToolApprovalRequest } from "../types";
-import type { BotHandoff } from "../botTypes";
+import type { BotHandoff } from "../team/botTypes";
 import type { BrowserApprovalPreview } from "../integrations/browserTypes";
-import { taskContext } from "../taskCoordinator";
+import { taskContext } from "../team/taskCoordinator";
 import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
-import { getBot } from "../bots";
+import { getBot } from "../team/bots";
 import { resolveEndpoint } from "../models/provider";
 import { assertGoogleConversationAccess, googleAccountsForBot } from "../integrations/googleWorkspacePolicy";
 import { resolveInside, MAX_READ_BYTES, readWorkspaceFile, previewTextEdit, previewLineEdit } from "./workspace";
 import { destructiveCommand, hostPersistenceRisk, keyStoreReach, mcpServerReach } from "../security/commandSafety";
 import type { CommandRisk } from "../types";
 import { log } from "../platform/log";
-import { codingParentRun } from "../codingOrchestrationState";
+import { codingParentRun } from "../team/codingOrchestrationState";
 import { assertComputerToolAccess } from "../security/computerAccess";
 import { assertProjectCheckInputs, type ProjectCheckPlan } from "../review/projectChecks";
 import { unattendedRun, untrustedContentRisk } from "./untrustedContent";
-import { isCodingWorker, isWorker } from "../workerPolicy";
+import { isCodingWorker, isWorker } from "../team/workerPolicy";
 import { assertRunMayAct } from "../runLifecycle";
 
 type Pending = { request: ToolApprovalRequest; decide: (approved: boolean) => void; verify: () => string };
@@ -296,7 +296,7 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
 
 /**
  * How long any scheduled run waits for a human (including Ask, handoff and browser consent). The scheduler runs
- * one scheduled task at a time (lib/scheduledTasks.ts claimTask) and a waiting run's time limit stops, so an unanswered
+ * one scheduled task at a time (lib/team/scheduledTasks.ts claimTask) and a waiting run's time limit stops, so an unanswered
  * card held every other schedule until someone came back to it, a weekend if need be (2026-10-21). After this the card
  * expires and the run stops as if rejected; the task records the stop like any other failed run.
  */

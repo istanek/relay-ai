@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { tempWorkspace, fakeProvider, reply, useProvider } from "./helpers.mjs";
 import { closeDb } from "../lib/storage/db.ts";
-import { createTask, scheduledTasks, taskHistory } from "../lib/scheduledTasks.ts";
+import { createTask, scheduledTasks, taskHistory } from "../lib/team/scheduledTasks.ts";
 
 function message(child, type) {
   return new Promise((resolve, reject) => {

@@ -1,5 +1,5 @@
 "use client";
-import { codingFollowUpAction } from "@/lib/codingRequest";
+import { codingFollowUpAction } from "@/lib/team/codingRequest";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ICONS, type IconName } from "@/lib/icons";
@@ -22,7 +22,7 @@ import TasksPanel from "./TasksPanel";
 import BotAvatar from "./BotAvatar";
 import BotSettings from "./BotSettings";
 import BotMenu from "./BotMenu";
-import { DEFAULT_BOT, type BotProfile, type BotIdentity } from "@/lib/botTypes";
+import { DEFAULT_BOT, type BotProfile, type BotIdentity } from "@/lib/team/botTypes";
 import AgentSettings from "./AgentSettings";
 import ApprovalMode from "./ApprovalMode";
 import CodingWorkerActivity from "./CodingWorkerActivity";
@@ -48,7 +48,7 @@ import LocalModelsPage, { type LocalView } from "./LocalModelsPage";
 import ToolApproval from "./ToolApproval";
 import type { OfflineModel as LocalModel } from "@/lib/models/offlineModels";
 import TurnResponses, { replyLanguage, StepRows } from "./TurnResponses";
-import { botConversationTurns, handoffTakeoverIndex } from "@/lib/botConversationView";
+import { botConversationTurns, handoffTakeoverIndex } from "@/lib/team/botConversationView";
 import { CodeReviewContext, CopyCodeButton, type ReviewTarget } from "./CodeReview";
 import { BrowserViewButton } from "./BrowserView";
 import { browserTargetForRun } from "@/lib/browserViewTarget";

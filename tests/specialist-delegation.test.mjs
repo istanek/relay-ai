@@ -7,14 +7,14 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages, saveVerification, setSetting } from "../lib/storage/db.ts";
-import { getBot } from "../lib/bots.ts";
+import { getBot } from "../lib/team/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
-import { delegateTasks } from "../lib/delegation.ts";
+import { delegateTasks } from "../lib/team/delegation.ts";
 import { registeredArtifacts } from "../lib/review/artifactRegistry.ts";
 import { executeTool } from "../lib/tools/tools.ts";
-import { asSpecialist, asWorker, executionRole, workerToolAllowed, specialistOutputs } from "../lib/workerPolicy.ts";
+import { asSpecialist, asWorker, executionRole, workerToolAllowed, specialistOutputs } from "../lib/team/workerPolicy.ts";
 import { evaluateCompletion } from "../lib/harness/completion.ts";
-import { pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from "../lib/codingOrchestrationState.ts";
+import { pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from "../lib/team/codingOrchestrationState.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 

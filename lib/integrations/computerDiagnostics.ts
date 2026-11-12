@@ -1,7 +1,7 @@
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { arch, cpus, freemem, machine, platform, release, totalmem } from "node:os";
 import { delimiter, isAbsolute, join, resolve, win32 } from "node:path";
-import type { ComputerAccess } from "../botTypes";
+import type { ComputerAccess } from "../team/botTypes";
 import { managedExecutable } from "../tools/runtimePaths";
 import { listWorkspace, readWorkspaceFile, resolveInside } from "../tools/workspace";
 

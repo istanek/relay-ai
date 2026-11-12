@@ -13,12 +13,12 @@ import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { availableTools, executeTool, tools } from "../lib/tools/tools.ts";
 import { DESKTOP_ONLY, browserTimings, closeBrowserSession } from "../lib/integrations/browserTool.ts";
-import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
+import { asCodingWorker, asWorker } from "../lib/team/workerPolicy.ts";
 import { PACK_THRESHOLD_BYTES } from "../lib/prompt/observations.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { dispatchToolCall } from "../lib/runLoopDispatch.ts";
 import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
-import { bots, getBot } from "../lib/bots.ts";
+import { bots, getBot } from "../lib/team/bots.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
 import { INTERRUPTED_BY_USER, beginStep, endStep, interruptStep, queueMessage, takeQueuedMessages } from "../lib/steering.ts";
 

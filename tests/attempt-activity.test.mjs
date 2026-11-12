@@ -4,9 +4,9 @@ import { closeDb, createConversation, db, finishRun, getRun } from '../lib/stora
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { startRunActivity } from '../lib/runActivity.ts';
 import { attemptActivities } from '../lib/attemptActivity.ts';
-import { teamActivitySnapshot } from '../lib/teamActivitySnapshot.ts';
+import { teamActivitySnapshot } from '../lib/team/teamActivitySnapshot.ts';
 import { GET } from '../app/api/conversations/route.ts';
-import { taskContext } from '../lib/taskCoordinator.ts';
+import { taskContext } from '../lib/team/taskCoordinator.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 const original = { ...process.env }, entries = [], cleanups = [];
 afterEach(() => {

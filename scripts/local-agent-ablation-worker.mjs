@@ -11,8 +11,8 @@ for (const [name,content] of Object.entries(scenario.initial)) writeFileSync(joi
 const { beginRun, stopRun }=await import('../lib/runs.ts');
 const database=await import('../lib/storage/db.ts');
 const { executeRun }=await import('../lib/execution.ts');
-const { saveBot,getBot }=await import('../lib/bots.ts');
-const { pinCodingConfig,prepareCodingConfig }=await import('../lib/codingOrchestrationState.ts');
+const { saveBot,getBot }=await import('../lib/team/bots.ts');
+const { pinCodingConfig,prepareCodingConfig }=await import('../lib/team/codingOrchestrationState.ts');
 const { inferenceAdmissionSnapshot }=await import('../lib/models/inferenceAdmission.ts');
 const common='Complete the assigned workspace task. Inspect files, preserve unrelated content, verify results and report concrete findings. Use no network services or files outside this workspace.';
 const tools=['list_files','read_file','write_file','edit_file','run_command','set_task_contract','verify_task','update_plan'];

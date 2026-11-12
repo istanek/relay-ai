@@ -3,15 +3,15 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, insertRun, listMessages, saveContract } from '../lib/storage/db.ts';
-import { bindRunToTask, recordTaskContract, recordedTaskPlan, taskContext } from '../lib/taskCoordinator.ts';
-import { codingStore } from '../lib/codingOrchestrationState.ts';
+import { bindRunToTask, recordTaskContract, recordedTaskPlan, taskContext } from '../lib/team/taskCoordinator.ts';
+import { codingStore } from '../lib/team/codingOrchestrationState.ts';
 import { executeTool } from '../lib/tools/tools.ts';
 import { finalReviewEvidence } from '../lib/review/finalReviewEvidence.ts';
 import { requiredRunEvidence } from '../lib/prompt/runEvidenceContext.ts';
 import { prepareMessages, requiredInputReserve } from '../lib/prompt/assembly.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
 import { runChat } from '../lib/llm.ts';
-import { asWorker } from '../lib/workerPolicy.ts';
+import { asWorker } from '../lib/team/workerPolicy.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 
 const initial = { ...process.env }, cleanups = [];

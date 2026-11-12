@@ -1,4 +1,4 @@
-import type { ComputerAccess } from "../botTypes";
+import type { ComputerAccess } from "../team/botTypes";
 
 const diagnosticTools = new Set([
   "computer_info", "computer_files", "list_files", "read_file", "search_files", "view_image", "view_shared_screen", "read_chrome_tab",

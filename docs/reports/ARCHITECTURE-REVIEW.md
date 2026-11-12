@@ -86,7 +86,7 @@ Důležité entity už existují:
 | Receipt / artifact | Záznam výsledku a výstupy pro uživatele. Doručení artefaktu není jednotnou podmínkou dokončení každého typu úkolu. |
 
 Zdroje: [taskSchema.ts](../../lib/storage/taskSchema.ts),
-[taskCoordinator.ts](../../lib/taskCoordinator.ts), [runs.ts](../../lib/runs.ts),
+[taskCoordinator.ts](../../lib/team/taskCoordinator.ts), [runs.ts](../../lib/runs.ts),
 [execution.ts](../../lib/execution.ts), [toolOperations.ts](../../lib/tools/toolOperations.ts).
 
 Handoff mění odpovědného bota uvnitř práce. Research delegation vytváří
@@ -207,7 +207,7 @@ Již provedené vnější účinky Stop nezmění zpětně na neprovedené.
 verification dřív, než [toolOperations.ts](../../lib/tools/toolOperations.ts),
 ř. 215, přijme writer. Workspace busy tedy znamená nula operací a nula
 zápisů, ale actionsStarted=true. Následné zadání kontraktu je již frozen
-([taskCoordinator.ts](../../lib/taskCoordinator.ts), ř. 183).
+([taskCoordinator.ts](../../lib/team/taskCoordinator.ts), ř. 183).
 
 To vysvětluje, proč se běh může dostat do slepé uličky i po „bezpečném“
 odmítnutí. Ochrana neměnných kritérií je správná, okamžik její aktivace nikoli.
@@ -239,7 +239,7 @@ aniž by uživatel musel podruhé zadávat původní záměr.
 
 **P2 · prokázáno skutečným zápisem přes PowerShell.**
 
-[codingOrchestrationState.ts](../../lib/codingOrchestrationState.ts), ř. 90,
+[codingOrchestrationState.ts](../../lib/team/codingOrchestrationState.ts), ř. 90,
 zakazuje implementaci rodičem i přes shell. Guard v [tools.ts](../../lib/tools/tools.ts),
 ř. 338, však odmítá jen write_file/edit_file; run_command na ř. 717
 umožňuje tentýž obsah zapsat.
@@ -294,7 +294,7 @@ ne heuristikou, která uhladí průběh běhu.
 
 **P2 · kód.**
 
-[scheduledTasks.ts](../../lib/scheduledTasks.ts), ř. 95, serializuje scheduled
+[scheduledTasks.ts](../../lib/team/scheduledTasks.ts), ř. 95, serializuje scheduled
 runs. [runs.ts](../../lib/runs.ts), ř. 70, pozastaví timeout během approval.
 Patnáctiminutový guard v [toolApprovals.ts](../../lib/tools/toolApprovals.ts),
 ř. 235, se vztahuje na konkrétní unattended untrusted-content větev,
@@ -475,7 +475,7 @@ nikoli spustit další worker a následně tvrdit, že úkol dokončil.
 Sdílený task budget je počet požadavků, nikoli univerzální tokenový či finanční
 strop. Startup Jev posouzení může být záměrně mimo task budget
 ([typeSafe.ts](../../lib/review/typesafe.ts), ř. 287); routing má samostatnou omezenou
-evidenci ([routingModelUsage.ts](../../lib/routingModelUsage.ts)).
+evidenci ([routingModelUsage.ts](../../lib/team/routingModelUsage.ts)).
 
 ## Cílové invarianty
 

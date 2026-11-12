@@ -5,7 +5,7 @@ import { SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepare
 import { isContextRejection, canRecoverStream, canRecoverOutput } from "../lib/runLoopTurn.ts";
 import { InterruptedModelStreamError } from "../lib/models/interruptedStream.ts";
 import { OUTPUT_RECOVERY_HINT } from "../lib/outputBudget.ts";
-import { WORKER_INSTRUCTION } from "../lib/workerPolicy.ts";
+import { WORKER_INSTRUCTION } from "../lib/team/workerPolicy.ts";
 
 const endpoint = (id, extra = {}) => ({ id, label: id, baseUrl: `http://127.0.0.1:1/${id}`, type: "openai", apiKey: "not-needed", ...extra });
 const ledger = (extra = {}) => ({ promptTokens: 10, completionTokens: 5, generatedChars: 0, rounds: 2, toolCount: 3, contextTokens: 400, contextWindow: 32768, servedModel: "served", modelsUsed: new Set(["Test: a"]), ...extra });

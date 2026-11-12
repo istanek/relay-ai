@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, getSetting, listConversations, listMessages, setSetting } from "../lib/storage/db.ts";
-import { getBot, saveBot } from "../lib/bots.ts";
-import { automaticCodingRoute, judgeCodingIntent } from "../lib/codingIntent.ts";
+import { getBot, saveBot } from "../lib/team/bots.ts";
+import { automaticCodingRoute, judgeCodingIntent } from "../lib/team/codingIntent.ts";
 import { POST as suggest } from "../app/api/bots/suggest/route.ts";
 
 const initial = { ...process.env }, cleanups = [];

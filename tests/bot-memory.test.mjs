@@ -11,7 +11,7 @@ import { cancelRunLearning, settleRunLearning } from "../lib/memory/runLearning.
 import { agentSnapshot, forgetAgentMemory, listAgentJournal, listAgentMemories, putAgentMemory, recordAgentJournal, searchSessions } from "../lib/memory/agentMemory.ts";
 import { learnFromRun, learningEnabled, setLearningEnabled } from "../lib/memory/learning.ts";
 import { backupAgentRun, obsidianBackupStatus, saveObsidianVault, setObsidianAutoBackup } from "../lib/integrations/obsidian.ts";
-import { getBot } from "../lib/bots.ts";
+import { getBot } from "../lib/team/bots.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 
 const initial = { ...process.env }, cleanups = [];

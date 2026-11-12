@@ -1,14 +1,14 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { bots, bundledBots, getBot, saveBot } from "../lib/bots.ts";
-import { BOT_PRESETS } from "../lib/botTypes.ts";
-import { validBotImage } from "../lib/botImage.ts";
+import { bots, bundledBots, getBot, saveBot } from "../lib/team/bots.ts";
+import { BOT_PRESETS } from "../lib/team/botTypes.ts";
+import { validBotImage } from "../lib/team/botImage.ts";
 import { closeDb } from "../lib/storage/db.ts";
 
 const original = { ...process.env };
 afterEach(() => { closeDb(); for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key]; Object.assign(process.env, original); });
-import file from "../lib/defaultBots.ts";
-import { FIXER_BOT } from "../lib/fixerBot.ts";
+import file from "../lib/team/defaultBots.ts";
+import { FIXER_BOT } from "../lib/team/fixerBot.ts";
 import { computerToolAllowed } from "../lib/security/computerAccessPolicy.ts";
 
 test("the bundled team is a valid, credential-free default: unique ids, the coordinator, resolvable teammates, empty connections and valid avatars", () => {

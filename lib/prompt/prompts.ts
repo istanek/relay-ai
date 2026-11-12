@@ -1,4 +1,4 @@
-import type { ScheduledRunInfo } from "../taskTypes";
+import type { ScheduledRunInfo } from "../team/taskTypes";
 import { workspaceRoot } from "../tools/workspace";
 import { imageGenerationInstruction } from "../tools/imageGeneration";
 import { harnessSettings } from "../storage/harnessSettings";
@@ -24,7 +24,7 @@ export function responseLanguageReminder(language?: { name: string } | null): st
     + ` unless that request explicitly asks for another language. ${rest}`;
 }
 
-/** What an unattended scheduled run is told about itself, in its run context block (lib/scheduledTasks.ts → runChat). */
+/** What an unattended scheduled run is told about itself, in its run context block (lib/team/scheduledTasks.ts → runChat). */
 export function scheduledRunInstruction(info: ScheduledRunInfo): string {
   const repeat = info.cron ? `It repeats on the cron schedule "${info.cron}" (${info.timezone}).` : info.intervalMinutes ? `It repeats every ${info.intervalMinutes} minutes.` : "It runs once.";
   const previous = info.previousRunAt ? `The previous run started ${new Date(info.previousRunAt).toISOString()}.` : "This is the first run.";

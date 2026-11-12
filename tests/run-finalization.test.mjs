@@ -10,7 +10,7 @@ import { cancelRunLearning, pendingRunLearning, settleRunLearning, startRunLearn
 import { prepareRunLearning } from '../lib/memory/learning.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
 import { acquireWorkspaceWriter } from '../lib/tools/toolOperations.ts';
-import { taskContext } from '../lib/taskCoordinator.ts';
+import { taskContext } from '../lib/team/taskCoordinator.ts';
 import { POST as postChat } from '../app/api/chat/route.ts';
 
 const original = { ...process.env }, cleanups = [], entries = [];

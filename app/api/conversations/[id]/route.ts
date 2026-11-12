@@ -16,8 +16,8 @@ import { activeRun } from "@/lib/runs";
 import { codeProgress } from "@/lib/codeProgress";
 import { operationsForRun, recoverWorkspaceWriters } from "@/lib/tools/toolOperations";
 import { runWithCurrentOperations } from "@/lib/storage/runOperationView";
-import { codingChildren, codingTask } from "@/lib/codingOrchestrationState";
-import { codingRoute } from "@/lib/codingRouteContext";
+import { codingChildren, codingTask } from "@/lib/team/codingOrchestrationState";
+import { codingRoute } from "@/lib/team/codingRouteContext";
 import { browserViewStatus } from "@/lib/integrations/browserView";
 
 export const runtime = "nodejs";

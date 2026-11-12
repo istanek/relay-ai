@@ -28,9 +28,9 @@ Object.assign(process.env, { SPARK_CHAT_DB: join(folder, 'test.db'), SPARK_AGENT
   LLM_ENDPOINTS: 'actual', LLM_ACTUAL_URL: process.env.SPARK_LIVE_MODEL_URL || 'http://100.89.157.29:8001/v1',
   LLM_ACTUAL_TYPE: process.env.SPARK_LIVE_MODEL_TYPE || 'ollama', LLM_ACTUAL_MODEL: process.env.SPARK_LIVE_MODEL || 'glm-5.3-flash' });
 const { closeDb, setSetting } = await import('../lib/storage/db.ts');
-const { automaticTaskRoute } = await import('../lib/taskRouting.ts');
+const { automaticTaskRoute } = await import('../lib/team/taskRouting.ts');
 const { withRoutingUsageBatch } = await import('../lib/review/jevRoutingUsage.ts');
-const { bots } = await import('../lib/bots.ts');
+const { bots } = await import('../lib/team/bots.ts');
 const roster = bots();
 setSetting('harness.settings', JSON.stringify({ typeSafeEnabled: false, maxTaskRequests: 160 }));
 const original = 'Muzes mi vymyslet brand kavy pro nocni programatory, udelat mi k tomu grafiku a vysmyslet cool web treba s pouzitim webgl';

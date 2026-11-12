@@ -6,8 +6,8 @@ import { listSkills, readSkill } from "../tools/skills";
 import { TOOL_GROUPS } from "../tools/toolMetadata";
 import { judgeStart, typeSafeMask } from "./typesafe";
 import { clearChoice } from "./jevDecisionPolicy";
-import { taskRequestAllowance } from "../taskCoordinator";
-import { withTaskUsageContext, withTaskUsagePhase } from "../taskUsageContext";
+import { taskRequestAllowance } from "../team/taskCoordinator";
+import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
 import { combinedSignal } from "../platform/limits";
 
 export type AssistanceContext = { conversationId: string; runId?: string; signal?: AbortSignal; waitUntil?: number };

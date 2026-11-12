@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { codingWorkerEvidence } from "../lib/codingWorkerEvidence.ts";
+import { codingWorkerEvidence } from "../lib/team/codingWorkerEvidence.ts";
 
 const row = (id, name, value, extra = {}) => ({ id, role: "tool", run_id: "worker", tool_call_id: id, name,
   content: JSON.stringify(value), detail: "Recorded tool result", state: "done", ...extra });

@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { closeDb, createConversation, db, finishRun, getRun, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { taskContext } from "../lib/taskCoordinator.ts";
+import { taskContext } from "../lib/team/taskCoordinator.ts";
 import { prioritizeSearchResults } from "../lib/tools/searchRelevance.ts";
 import { executeTool } from "../lib/tools/tools.ts";
-import { getBot } from "../lib/bots.ts";
-import { codingStore, pinCodingConfig, prepareCodingConfig } from "../lib/codingOrchestrationState.ts";
+import { getBot } from "../lib/team/bots.ts";
+import { codingStore, pinCodingConfig, prepareCodingConfig } from "../lib/team/codingOrchestrationState.ts";
 import { recordGoogleSource } from "../lib/integrations/googleWorkspacePolicy.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 

@@ -1,5 +1,5 @@
 /** One line of the conversation, in the shape the OpenAI chat API expects. */
-import type { BotIdentity, BotHandoff } from "./botTypes";
+import type { BotIdentity, BotHandoff } from "./team/botTypes";
 import type { BrowserApprovalPreview } from "./integrations/browserTypes";
 import type { ReasoningChoice } from "./models/reasoning";
 import type { ModelThinking } from "./models/reasoningMenu";

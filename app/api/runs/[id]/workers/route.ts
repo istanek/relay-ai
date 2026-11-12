@@ -1,8 +1,8 @@
 import { getRun, listMessages } from "@/lib/storage/db";
-import { delegatedRuns, workerResult } from "@/lib/delegation";
-import { codingChildren } from "@/lib/codingOrchestrationState";
-import { workerResponsePresentation } from "@/lib/workerResponsePresentation";
-import { codingDispatchMessage } from "@/lib/codingTranscript";
+import { delegatedRuns, workerResult } from "@/lib/team/delegation";
+import { codingChildren } from "@/lib/team/codingOrchestrationState";
+import { workerResponsePresentation } from "@/lib/team/workerResponsePresentation";
+import { codingDispatchMessage } from "@/lib/team/codingTranscript";
 import { splitHandle } from "@/lib/prompt/observations";
 import { attemptActivities } from "@/lib/attemptActivity";
 export const runtime = "nodejs";

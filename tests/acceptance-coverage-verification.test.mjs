@@ -6,9 +6,9 @@ import { addMessage, closeDb, createConversation, finishRun, getAgentState, getR
 import { beginRun } from '../lib/runs.ts';
 import { verifyTask, verificationForModel } from '../lib/review/verification.ts';
 import { artifactManifest, contractDigest, verificationIsCurrent } from '../lib/review/artifactVerification.ts';
-import { codingStore, pinCodingConfig, prepareCodingConfig } from '../lib/codingOrchestrationState.ts';
+import { codingStore, pinCodingConfig, prepareCodingConfig } from '../lib/team/codingOrchestrationState.ts';
 import { coordinatorProjectChecks, pinWorkerProjectChecks } from '../lib/review/codingVerification.ts';
-import { recordTaskContract, markTaskAction, taskContext } from '../lib/taskCoordinator.ts';
+import { recordTaskContract, markTaskAction, taskContext } from '../lib/team/taskCoordinator.ts';
 import { executeTool } from '../lib/tools/tools.ts';
 import { runChat } from '../lib/llm.ts';
 import { defineContract } from '../lib/harness/contract.ts';

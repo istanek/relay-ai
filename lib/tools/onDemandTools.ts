@@ -1,5 +1,5 @@
 import { db } from "../storage/db";
-import { wantsBotBuilding } from "../botBuilding";
+import { wantsBotBuilding } from "../team/botBuilding";
 
 /**
  * Tools that join a conversation only once it has asked for them.
@@ -18,7 +18,7 @@ import { wantsBotBuilding } from "../botBuilding";
  * Obsidian as a plugin", so connecting, installing and integrating all count. A server that crashed does not.
  * Scheduling comes with any word about later or recurring work ("every morning", "remind me", "každý den").
  *
- * Three things this inherits from lib/botBuilding.ts and does not get to change:
+ * Three things this inherits from lib/team/botBuilding.ts and does not get to change:
  *
  * - It is a word match, decided before the model sees anything, because the catalog has to be built first.
  * - It reads the whole conversation, not the latest message, so a tool stays once it has appeared - otherwise it

@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { addAttachment, addMessage, closeDb, createConversation, db, deleteConversation, getConversation, listAttachments, listConversations, listMessages, listRuns, setSetting } from "../lib/storage/db.ts";
-import { getBot, saveBot } from "../lib/bots.ts";
+import { getBot, saveBot } from "../lib/team/bots.ts";
 import { googleConversationSources, recordGoogleSource } from "../lib/integrations/googleWorkspacePolicy.ts";
 import { GOOGLE_SERVICE_SCOPES } from "../lib/integrations/googleWorkspaceTypes.ts";
 import { POST as create } from "../app/api/conversations/route.ts";

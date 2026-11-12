@@ -6,7 +6,7 @@ model. An unavailable Jev service still has the existing current-model fallback.
 
 ## Runtime evidence
 
-`lib/taskRouting.ts` writes one best-effort `jev_route_decisions` record at its existing
+`lib/team/taskRouting.ts` writes one best-effort `jev_route_decisions` record at its existing
 return boundary. It records the offered workflow choices, explicit bot model overrides,
 selected choice/source, fixed reason category, timings and numerical input coverage.
 It stores no prompt, persona description, provider URL, response body or credential.

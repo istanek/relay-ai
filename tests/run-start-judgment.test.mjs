@@ -6,8 +6,8 @@ import { contractInput, fakeProvider, jevAnswers, reply, tempWorkspace, useProvi
 import { addAttachment, addMessage, closeDb, createConversation, getRun, listMessages } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
-import { judgedSuggestion, suggestBot } from "../lib/botRouting.ts";
-import { saveBot } from "../lib/bots.ts";
+import { judgedSuggestion, suggestBot } from "../lib/team/botRouting.ts";
+import { saveBot } from "../lib/team/bots.ts";
 
 /**
  * What an independent reviewer is asked BEFORE a run has done anything, and what its answer is allowed to change.
@@ -248,7 +248,7 @@ test("the specialist judgment fills the keyword router's silence, and only where
   saveBot({ name: "Picaso", description: "Draws and paints illustrations", instructions: "You illustrate.", handoffs: true,
     endpoint: "test", model: "test-model", avatar: "P", color: "#8a5cf6", teammates: [] });
   const spark = "spark";
-  const roster = (await import("../lib/bots.ts")).bots();
+  const roster = (await import("../lib/team/bots.ts")).bots();
   const picaso = roster.find(bot => bot.name === "Picaso");
   saveBot({ ...roster.find(bot => bot.id === spark), teammates: [picaso.id] });
 

@@ -7,8 +7,8 @@ import { sseData } from "../platform/sse";
 import { OutputLimitError } from "../outputBudget";
 import { ModelEndpointError } from "./modelEndpointError";
 import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";
-import { taskModelFetch, reportTaskResponseUsage } from "../taskUsageContext";
-import { isTaskBudgetError } from "../taskCoordinator";
+import { taskModelFetch, reportTaskResponseUsage } from "../team/taskUsageContext";
+import { isTaskBudgetError } from "../team/taskCoordinator";
 import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readAnthropicUsage, type TurnTelemetry } from "./turnTelemetry";
 
 type Block = Record<string, unknown> & { type: string };

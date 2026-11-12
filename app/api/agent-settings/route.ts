@@ -10,7 +10,7 @@ import type { HarnessSettings } from "@/lib/types";
 import { typeSafeKeyConfigured, saveConfigValues, validateApiKey } from "@/lib/security/credentials";
 import { connectionSettings, connectionConfigValues } from "@/lib/models/connections";
 import { db } from "@/lib/storage/db";
-import { updatePendingTaskRequestLimits } from "@/lib/taskCoordinator";
+import { updatePendingTaskRequestLimits } from "@/lib/team/taskCoordinator";
 import { sameOriginJson } from "@/lib/security/http";
 import { protectionNote, savedKeyUnopened, secretProtection } from "@/lib/security/secretStore";
 export const runtime = "nodejs";

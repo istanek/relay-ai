@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef } from "react";
-import type { BotIdentity } from "@/lib/botTypes";
+import type { BotIdentity } from "@/lib/team/botTypes";
 import BotAvatar from "./BotAvatar";
 
 export default function BotRoutingPrompt({ current, suggested, reason, onAccept, onKeep, onCancel }: {

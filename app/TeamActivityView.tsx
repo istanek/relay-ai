@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
-import type { BotIdentity } from "@/lib/botTypes";
-import type { TeamActivityNode, TeamActivitySnapshot } from "@/lib/teamActivityTypes";
+import type { BotIdentity } from "@/lib/team/botTypes";
+import type { TeamActivityNode, TeamActivitySnapshot } from "@/lib/team/teamActivityTypes";
 import BotAvatar from "./BotAvatar";
 import { teamActivityPresentation } from "@/lib/teamActivityPresentation";
 

@@ -11,10 +11,10 @@ import { resolveEndpoint } from '../lib/models/provider.ts';
 import { RunProgress } from '../lib/runProgress.ts';
 import { pageSource, sourcePageWireBytes } from '../lib/tools/sourcePaging.ts';
 import { sourceReadCoverage } from '../lib/review/sourceReadCoverage.ts';
-import { asCodingWorker, workerInstruction } from '../lib/workerPolicy.ts';
+import { asCodingWorker, workerInstruction } from '../lib/team/workerPolicy.ts';
 import { beginRun } from '../lib/runs.ts';
 import { runChat } from '../lib/llm.ts';
-import { getBot } from '../lib/bots.ts';
+import { getBot } from '../lib/team/bots.ts';
 import { splitHandle } from '../lib/prompt/observations.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 

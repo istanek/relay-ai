@@ -10,7 +10,7 @@ import { beginRun } from "../lib/runs.ts";
 import { putAgentMemory } from "../lib/memory/agentMemory.ts";
 import { acquireWorkspaceWriter, settleOperation } from "../lib/tools/toolOperations.ts";
 import { backupDatabase, backupDatabaseIfDue, backupFolder, backupRemovalStatus, listBackups, restoreDatabase, resumeBackupRemoval, settleBackupRemoval } from "../lib/storage/dbBackup.ts";
-import { startScheduler, stopScheduler } from "../lib/scheduledTasks.ts";
+import { startScheduler, stopScheduler } from "../lib/team/scheduledTasks.ts";
 import { deleteHeldChats } from "../lib/storage/heldDeletions.ts";
 import { checkHttpRequest, SESSION_HEADER } from "../lib/security/httpPerimeter.ts";
 import { DELETE } from "../app/api/conversations/[id]/route.ts";

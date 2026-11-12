@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync, readFileSync } from "node:fs";
 import { addMessage, closeDb, createConversation, db, finishRun, getSetting, setSetting } from "../lib/storage/db.ts";
-import { getBot } from "../lib/bots.ts";
+import { getBot } from "../lib/team/bots.ts";
 import { availableTools, executeTool } from "../lib/tools/tools.ts";
 import { runChat } from "../lib/llm.ts";
 import { prepareMessages } from "../lib/prompt/assembly.ts";
@@ -13,7 +13,7 @@ import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from "../lib
 import { learnFromRun } from "../lib/memory/learning.ts";
 import { reviewAnswer } from "../lib/review/typesafe.ts";
 import { beginRun } from "../lib/runs.ts";
-import { asWorker } from "../lib/workerPolicy.ts";
+import { asWorker } from "../lib/team/workerPolicy.ts";
 import { writeGoogleCredential } from "../lib/integrations/googleCredentialStore.ts";
 import { GOOGLE_SERVICE_SCOPES } from "../lib/integrations/googleWorkspaceTypes.ts";
 import { withGoogleRun, googleAccountsForBot, googleAccountInstructions, assertGoogleToolAccess, assertGoogleConversationAccess,

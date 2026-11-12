@@ -8,7 +8,7 @@ import { addSkill, updateSkill, skillInstructions } from '../lib/tools/skills.ts
 import { suggestSkills, inspectExternalContent } from '../lib/review/jevAssistance.ts';
 import { clearChoice, choiceSignals, validChoiceDistribution } from '../lib/review/jevDecisionPolicy.ts';
 import { recordGoogleSource } from '../lib/integrations/googleWorkspacePolicy.ts';
-import { taskContext, taskRequestAllowance } from '../lib/taskCoordinator.ts';
+import { taskContext, taskRequestAllowance } from '../lib/team/taskCoordinator.ts';
 
 const env = { ...process.env }, fetchOriginal = globalThis.fetch, cleanup = [];
 afterEach(() => { globalThis.fetch = fetchOriginal; for (const fn of cleanup.splice(0).reverse()) fn(); db.closeDb(); for (const k of Object.keys(process.env)) if (!(k in env)) delete process.env[k]; Object.assign(process.env, env); });

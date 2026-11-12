@@ -7,12 +7,12 @@ import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, listAttachments, listMessages, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
-import { delegateTasks, delegatedRuns } from "../lib/delegation.ts";
+import { delegateTasks, delegatedRuns } from "../lib/team/delegation.ts";
 import { availableTools, executeTool } from "../lib/tools/tools.ts";
-import { asWorker } from "../lib/workerPolicy.ts";
+import { asWorker } from "../lib/team/workerPolicy.ts";
 import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint, streamTurn } from "../lib/models/provider.ts";
-import { getBot } from "../lib/bots.ts";
+import { getBot } from "../lib/team/bots.ts";
 import { GOOGLE_SERVICE_SCOPES } from "../lib/integrations/googleWorkspaceTypes.ts";
 
 const initial = { ...process.env }, cleanups = [];

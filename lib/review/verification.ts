@@ -13,7 +13,7 @@ import { sourcePageIssue } from "./sourcePageQuality";
 import { sameSourceDocument } from "./sourceUrlIdentity";
 import { NO_ACCEPTANCE_CHECKS, notStarted } from "../tools/failures";
 import { htmlVersionEvidence, htmlVerificationTarget, HTML_VERSION_COMMAND_BLOCKER } from "./htmlVersionVerification";
-import { codingTask } from "../codingOrchestrationState";
+import { codingTask } from "../team/codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
 import { artifactScopeAcknowledged, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";

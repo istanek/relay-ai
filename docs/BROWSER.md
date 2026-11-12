@@ -511,7 +511,7 @@ without main.
   desktop app…". Its own tool group, **Browser**, keeps the existing groups
   unchanged. The stage label is "Using the browser" with a globe icon.
 - **Who may use it.** Every role: the owner, serial coding workers, and delegated consultants and
-  specialists, who try pages without changing workspace files (`lib/workerPolicy.ts`). A bot's allow-list applies as for every tool, and a
+  specialists, who try pages without changing workspace files (`lib/team/workerPolicy.ts`). A bot's allow-list applies as for every tool, and a
   list with `run_command` includes it (see [Bots](#bots)).
 - **Sessions.** The key is the run id, so handoffs inside a run share one
   session; without a run it is `conv:<conversationId>`. `lib/execution.ts`
@@ -838,7 +838,7 @@ A bot's tool list is an allow-list; a bot without one sees every tool.
   browser through the shell, as the agent-browser skill does, so it gets
   `browser` too: the faster channel for the same thing, whose requests to
   external sites always ask. A list without `run_command` is left as it is.
-- **The bundled team.** `lib/defaultBots.ts` is generated from an export and not
+- **The bundled team.** `lib/team/defaultBots.ts` is generated from an export and not
   edited by hand; `bundledBots()` applies the rule when the team loads. Picaso
   and Einstein get the browser, Elon (no `run_command`) does not, and Spark and
   Mia, without a list, see it anyway. The presets the tests use have no lists.
@@ -847,7 +847,7 @@ A bot's tool list is an allow-list; a bot without one sees every tool.
   lists the bots that got it (`[]` when none did, a fresh profile included). It
   only adds: no other field and no other list changes. The lists and the flag
   are written in one statement, so they land together, also inside the import
-  transaction of `lib/botTransfer.ts`. From then on the lists are the user's: a
+  transaction of `lib/team/botTransfer.ts`. From then on the lists are the user's: a
   bot the user takes the Browser group from keeps that choice. The log line
   `bots.migrated` counts the bots that got it.
 - **Release notes.** The migration changes what Picaso, Einstein and every

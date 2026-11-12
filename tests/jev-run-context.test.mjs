@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, finishRun, getJudgment, getRun, runContextBlocks, setSetting } from "../lib/storage/db.ts";
-import { getBot } from "../lib/bots.ts";
+import { getBot } from "../lib/team/bots.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
-import { codingStore, codingTask, pinCodingConfig, prepareCodingConfig } from "../lib/codingOrchestrationState.ts";
+import { codingStore, codingTask, pinCodingConfig, prepareCodingConfig } from "../lib/team/codingOrchestrationState.ts";
 import { beginJevRequest, finishJevRequest, jevUsageForRun } from "../lib/review/jevUsage.ts";
 import { jevRunInstruction, jevRunState } from "../lib/review/jevRunContext.ts";
 

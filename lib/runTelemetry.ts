@@ -3,7 +3,7 @@ import { log } from "./platform/log";
 import { contextLimit, sendsSystemFirst, type Message, type ToolCall, type TurnConfig, type TurnResult } from "./models/provider";
 import { harnessSettings } from "./storage/harnessSettings";
 import { systemMessagesFirst } from "./models/messageOrder";
-import { isWorker } from "./workerPolicy";
+import { isWorker } from "./team/workerPolicy";
 import { turnLogFields, type TurnTelemetry } from "./models/turnTelemetry";
 import { reasoningFor, reasoningLabel, recordedLevelFor, rememberBuild, seenBuild } from "./models/reasoning";
 import { echoScope } from "./prompt/reasoningEcho";

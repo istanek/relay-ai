@@ -59,7 +59,7 @@ sequenceDiagram
 ```
 
 1. **In the UI**, `send` in `app/page.tsx` first routes a new task: `POST /api/bots/suggest` runs
-   `automaticTaskRoute` (`lib/taskRouting.ts`), the user confirms a proposed bot, and `POST /api/conversations` binds
+   `automaticTaskRoute` (`lib/team/taskRouting.ts`), the user confirms a proposed bot, and `POST /api/conversations` binds
    the chat and its coding route. Then `submitChatCommand` (`lib/conversationClient.ts`) posts to `/api/chat`, reads
    the SSE stream with `sseData` (`lib/platform/sse.ts`) and feeds each event to `chatViewReducer` (`lib/chatView.ts`). A
    dropped stream does not stop the run: the client recovers it by the command id.
@@ -76,7 +76,7 @@ sequenceDiagram
 `runChat` → `runChatWithAccounts` (`lib/llm.ts`) runs one run as a sequence of **rounds**:
 
 - **Run setup.** Build the prompt head (`lib/prompt/prompts.ts`, `lib/prompt/promptHead.ts`, `lib/prompt/runContext.ts`), discover the
-  model's capacity once, set budgets (`lib/runBudget.ts`, `lib/taskCoordinator.ts`).
+  model's capacity once, set budgets (`lib/runBudget.ts`, `lib/team/taskCoordinator.ts`).
 - **Round preparation.** `prepareMessages` (`lib/prompt/assembly.ts`) rebuilds the conversation from SQLite, including tool
   rows, fits it into the token budget (`lib/harness/context.ts`, `lib/prompt/contextPolicy.ts`) and compacts old history
   when needed.
@@ -104,7 +104,7 @@ edited or regenerated. Continue resumes an unfinished task from its recorded evi
   `lib/integrations/googleWorkspaceTools.ts`, `lib/integrations/browserSchema.ts` and the contract tools in `lib/review/taskContractTools.ts`.
   `availableTools(bot)` filters them for the bot, the role and what is configured (an absent integration offers no
   tool). On-demand groups (`lib/tools/onDemandTools.ts`) keep rarely used tools out of the catalog until asked for.
-- **Execution.** `executeTool` checks role permission (`workerToolAllowed`, `lib/workerPolicy.ts`), asks for approval
+- **Execution.** `executeTool` checks role permission (`workerToolAllowed`, `lib/team/workerPolicy.ts`), asks for approval
   when needed (`lib/tools/toolApprovals.ts`), then runs the `perform` switch. Workspace writes go through
   `lib/tools/toolOperations.ts` (one writer at a time, an operation journal for outcomes that may be unknown).
 - **Policy.** `TOOL_EXECUTION_POLICIES` (`lib/tools/toolExecutionPolicy.ts`) gives each tool an effect (`read`, `write`,
@@ -122,34 +122,34 @@ Known debt: the same tool names are listed by hand in many modules (see section 
 
 ## 5. Bots and teams
 
-- **Bots** (`lib/bots.ts`, defaults generated into `lib/defaultBots.ts`) have a persona, a model connection, an
+- **Bots** (`lib/team/bots.ts`, defaults generated into `lib/team/defaultBots.ts`) have a persona, a model connection, an
   allowed tool list and teammates. `personaInstruction` renders the team, one line per teammate.
-- **Routing** (`lib/botRouting.ts`, `lib/taskRouting.ts`) picks the bot for a new task; **handoff**
-  (`lib/runLoopHandoff.ts`, `lib/handoffContext.ts`) passes the whole task to a teammate after the user agrees.
-- **Delegation** (`delegate_tasks`, `lib/delegation.ts`) runs teammates as child runs under one role each
-  (`lib/workerPolicy.ts`):
+- **Routing** (`lib/team/botRouting.ts`, `lib/team/taskRouting.ts`) picks the bot for a new task; **handoff**
+  (`lib/runLoopHandoff.ts`, `lib/team/handoffContext.ts`) passes the whole task to a teammate after the user agrees.
+- **Delegation** (`delegate_tasks`, `lib/team/delegation.ts`) runs teammates as child runs under one role each
+  (`lib/team/workerPolicy.ts`):
   - a **consultant** (no `outputs`) reads, researches and tries pages in the browser, and changes no file;
     consultations run in parallel;
   - a **specialist** (with `outputs`) creates exactly those files in its field (an image, a text) and nothing else;
     specialists take turns, because the workspace writer lease covers the whole workspace. In a coding task code is
     never a specialist output (`isCodeArtifact`): it goes to the coding worker.
 - **Coding orchestration.** With coding enabled, a coordinator bot plans, defines the contract and reviews, and a
-  coding worker implements (`dispatch_coding_worker`, `lib/codingOrchestration.ts`, child runs under
+  coding worker implements (`dispatch_coding_worker`, `lib/team/codingOrchestration.ts`, child runs under
   `asCodingWorker`). Ownership:
 
   | Concern | Modules |
   |---|---|
-  | Route selection | `automaticTaskRoute` (`lib/taskRouting.ts`) through `/api/bots/suggest`; candidates checked by `automaticCodingConfig` and bound by `bindCodingRoute` (`lib/codingRouting.ts`); read back with `lib/codingRouteContext.ts`. `lib/codingIntent.ts` answers only explicit `checkCoding` requests. |
-  | Applying the route to a message | `app/api/chat/route.ts` with `lib/codingRequest.ts`; the pinned team in `lib/codingOrchestrationState.ts` |
-  | Worker dispatch and evidence | `lib/codingOrchestration.ts`, `lib/codingAssignment.ts`, `lib/codingWorkerEvidence.ts` |
-  | Roles and limits | `lib/workerPolicy.ts` (allow-lists per role), `lib/codingCapabilities.ts` (what the coordinator may not do) |
+  | Route selection | `automaticTaskRoute` (`lib/team/taskRouting.ts`) through `/api/bots/suggest`; candidates checked by `automaticCodingConfig` and bound by `bindCodingRoute` (`lib/team/codingRouting.ts`); read back with `lib/team/codingRouteContext.ts`. `lib/team/codingIntent.ts` answers only explicit `checkCoding` requests. |
+  | Applying the route to a message | `app/api/chat/route.ts` with `lib/team/codingRequest.ts`; the pinned team in `lib/team/codingOrchestrationState.ts` |
+  | Worker dispatch and evidence | `lib/team/codingOrchestration.ts`, `lib/team/codingAssignment.ts`, `lib/team/codingWorkerEvidence.ts` |
+  | Roles and limits | `lib/team/workerPolicy.ts` (allow-lists per role), `lib/team/codingCapabilities.ts` (what the coordinator may not do) |
   | Contract and checks | `lib/harness/contract.ts`, `lib/harness/checks.ts`, through `lib/review/taskContractTools.ts`; no command checks for a coordinator |
   | Verification | `lib/review/verification.ts`; project checks pinned at worker handback (`pinWorkerProjectChecks`, `lib/review/codingVerification.ts`) |
-  | Review gate before verification | `codingReviewState` in `lib/codingOrchestration.ts` |
+  | Review gate before verification | `codingReviewState` in `lib/team/codingOrchestration.ts` |
   | Completion | `lib/runLoopCompletion.ts` and `lib/harness/completion.ts`; a worker hands back, only the coordinator completes |
-  | Shared request budget | `lib/taskCoordinator.ts` |
+  | Shared request budget | `lib/team/taskCoordinator.ts` |
 
-- **Scheduled tasks** (`lib/scheduledTasks.ts`, `lib/cronSchedule.ts`) start runs through the same `executeRun`.
+- **Scheduled tasks** (`lib/team/scheduledTasks.ts`, `lib/team/cronSchedule.ts`) start runs through the same `executeRun`.
 - **Memory** (`lib/memory/agentMemory.ts`, `lib/memory/memoryRecall.ts`) and lessons learned after runs (`lib/memory/learning.ts`,
   `lib/memory/learnedProcedures.ts`) feed later prompts; shared project knowledge is user-managed (`lib/memory/projectKnowledge.ts`).
 
@@ -227,7 +227,7 @@ Default deny; these modules may be moved, but changing what they allow needs the
 | `lib/security/secretStore.ts`, `lib/security/credentials.ts` | Keys encrypted at rest, never shown to models or logs |
 | `lib/tools/untrustedContent.ts` | After outside content, actions that run code or reach the network ask first |
 | `lib/integrations/browserPolicy.ts`, `electron/browser-policy.js` | Requests a page may send to external sites; no secrets typed there |
-| `lib/workerPolicy.ts`, `lib/codingCapabilities.ts` | What each delegated role may do |
+| `lib/team/workerPolicy.ts`, `lib/team/codingCapabilities.ts` | What each delegated role may do |
 | `lib/security/computerAccessPolicy.ts` | The Fixer bot's diagnostic access to this computer |
 | `lib/integrations/googleWorkspacePolicy.ts` | Google account data per conversation |
 
@@ -243,7 +243,7 @@ The modules to open first in each area; the rest of an area shares their name pr
 | Runs and the loop | `lib/runs.ts`, `execution.ts`, `llm.ts`, `runLoopTurn.ts`, `runLoopDispatch.ts`, `runLoopCompletion.ts`, `runLoopHandoff.ts`, `runLoopState.ts`, `runBudget.ts`, `runProgress.ts`, `steering.ts`, `turnRewind.ts`, `continuePrompt.ts`, `runRecovery.ts` |
 | Prompt and context | `lib/prompt/prompts.ts`, `promptHead.ts`, `runContext.ts`, `context.ts` (history assembly, compaction), `contextPolicy.ts`, `outputBudget.ts`, `responseLanguage.ts` |
 | Tools | `lib/tools/tools.ts`, `toolExecutionPolicy.ts`, `toolMetadata.ts`, `toolApprovals.ts`, `toolApprovalPolicy.ts`, `toolOperations.ts`, `onDemandTools.ts`, `untrustedContent.ts`, `backgroundCommands.ts`, `browserTool.ts`, `pageFetch.ts`, `search.ts`, `xSearch.ts`, `imageGeneration.ts`, `skills.ts` |
-| Team | `lib/bots.ts`, `defaultBots.ts` (generated), `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
+| Team | `lib/team/bots.ts`, `defaultBots.ts` (generated), `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
 | Harness and verification | the pure `lib/harness/`; `lib/review/taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts` |
 | Review (Jev) | `lib/review/typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts` |
 | Memory and learning | `lib/memory/agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |
@@ -265,9 +265,9 @@ The modules to open first in each area; the rest of an area shares their name pr
 4. Go through the hand-kept lists; no test catches a missing entry, and two of them fail open:
    - **approval**: a tool that writes or acts outside must be added to the list in `approveCodingAction`
      (`lib/tools/toolApprovals.ts`), or Ask mode runs it without asking;
-   - **coding coordinator**: a tool that writes must be added to `implementationTools` (`lib/codingCapabilities.ts`),
+   - **coding coordinator**: a tool that writes must be added to `implementationTools` (`lib/team/codingCapabilities.ts`),
      or the coordinator may use it;
-   - **roles**: the allow-lists in `lib/workerPolicy.ts` (closed by default) and `lib/security/computerAccessPolicy.ts`;
+   - **roles**: the allow-lists in `lib/team/workerPolicy.ts` (closed by default) and `lib/security/computerAccessPolicy.ts`;
    - **turn rewind**: a read-only tool goes in `READ_ONLY_TOOLS` (`lib/turnRewind.ts`);
    - **untrusted content**: a tool that returns text from outside goes in `UNTRUSTED_RESULT_TOOLS`, one that runs
      things in `RUNNERS` (`lib/tools/untrustedContent.ts`).
@@ -320,9 +320,9 @@ worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseli
 - **Flat `lib/`.** About 330 modules sit in the `lib/` root; only `lib/harness/` is a folder.
 - **Long functions.** `runChatWithAccounts` (`lib/llm.ts`) and `executeTool`/`perform` (`lib/tools/tools.ts`) run to
   hundreds of lines; `app/page.tsx` holds a very large component.
-- **Hand-maintained tool lists.** Tool names are repeated in dozens of lists (`lib/workerPolicy.ts`,
+- **Hand-maintained tool lists.** Tool names are repeated in dozens of lists (`lib/team/workerPolicy.ts`,
   `lib/turnRewind.ts`, `lib/tools/toolMetadata.ts`, …) that can disagree. Two of them fail open for a tool nobody added:
-  the approval list in `lib/tools/toolApprovals.ts` and the coordinator's deny-list in `lib/codingCapabilities.ts`. The
+  the approval list in `lib/tools/toolApprovals.ts` and the coordinator's deny-list in `lib/team/codingCapabilities.ts`. The
   plan: one registry from which every list is derived, where a missing property means the most restrictive value.
 - **SQL everywhere.** About 85 modules outside `lib/storage/db.ts` run SQL; some create tables lazily.
 - **One large import cycle** (about 160 modules counting type-only imports), with dynamic imports used to break

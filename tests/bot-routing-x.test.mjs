@@ -2,8 +2,8 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { closeDb } from "../lib/storage/db.ts";
-import { getBot, saveBot } from "../lib/bots.ts";
-import { suggestBot } from "../lib/botRouting.ts";
+import { getBot, saveBot } from "../lib/team/bots.ts";
+import { suggestBot } from "../lib/team/botRouting.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env };

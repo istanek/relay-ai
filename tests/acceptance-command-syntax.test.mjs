@@ -6,7 +6,7 @@ import { acceptanceCommandSyntax, assertAcceptanceCommandSyntax } from "../lib/r
 import { executeTool } from "../lib/tools/tools.ts";
 import { closeDb, createConversation, getAgentState, getRun, finishRun, saveContract, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { taskContext, markTaskAction } from "../lib/taskCoordinator.ts";
+import { taskContext, markTaskAction } from "../lib/team/taskCoordinator.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { verifyTask } from "../lib/review/verification.ts";
 import { runWorkspaceCommand } from "../lib/tools/workspace.ts";

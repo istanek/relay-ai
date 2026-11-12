@@ -1,8 +1,8 @@
-import { codingParentRun, codingTask } from "../codingOrchestrationState";
+import { codingParentRun, codingTask } from "../team/codingOrchestrationState";
 import { readContract } from "../harness/contract";
 import { realpathSync } from "node:fs";
 import { db, getRun, listAttachments, listMessages } from "../storage/db";
-import { taskContext } from "../taskCoordinator";
+import { taskContext } from "../team/taskCoordinator";
 import { splitHandle } from "../prompt/observations";
 import { readWorkspaceFile, resolveInside } from "../tools/workspace";
 import { sourceReadCoverage } from "./sourceReadCoverage";

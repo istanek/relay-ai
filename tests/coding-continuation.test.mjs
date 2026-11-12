@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { tempWorkspace } from './helpers.mjs';
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, setSetting } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
-import { getBot } from '../lib/bots.ts';
+import { getBot } from '../lib/team/bots.ts';
 import { recordRunArtifacts } from '../lib/review/artifactRegistry.ts';
-import { recordTaskContract, reserveTaskRound, taskContext, taskEvents } from '../lib/taskCoordinator.ts';
-import { codingTask, pinCodingConfig, prepareCodingConfig, recoverStalledCodingContinuation } from '../lib/codingOrchestrationState.ts';
+import { recordTaskContract, reserveTaskRound, taskContext, taskEvents } from '../lib/team/taskCoordinator.ts';
+import { codingTask, pinCodingConfig, prepareCodingConfig, recoverStalledCodingContinuation } from '../lib/team/codingOrchestrationState.ts';
 import { INSPECTION_STALL_REASON } from '../lib/runProgress.ts';
 
 const initial = { ...process.env }, cleanups = [];

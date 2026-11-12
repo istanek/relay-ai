@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
 import { addAttachment, addMessage, closeDb, createConversation, listMessages, listRuns } from "../lib/storage/db.ts";
-import { getBot, saveBot } from "../lib/bots.ts";
+import { getBot, saveBot } from "../lib/team/bots.ts";
 import { estimateTokens } from "../lib/prompt/assembly.ts";
 import { tokenCounter } from "../lib/prompt/contextPolicy.ts";
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";

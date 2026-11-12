@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { codingDispatchMessage, codingWorkerAnchor, codingWorkerPhase } from "../lib/codingTranscript.ts";
+import { codingDispatchMessage, codingWorkerAnchor, codingWorkerPhase } from "../lib/team/codingTranscript.ts";
 import { toTurns } from "../lib/chatTurns.ts";
 import { presentResponses } from "../lib/responsePresentation.ts";
 

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { tempWorkspace, useProvider } from './helpers.mjs';
-import { getBot } from '../lib/bots.ts';
+import { getBot } from '../lib/team/bots.ts';
 import { createConversation, closeDb } from '../lib/storage/db.ts';
 import { screenRequest } from '../lib/integrations/screenRoute.ts';
 import { beginChromePair, cancelChromePair, chromePairStatus } from '../lib/integrations/chromeTab.ts';

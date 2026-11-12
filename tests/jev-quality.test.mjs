@@ -6,7 +6,7 @@ import { compareQualityReports, selectQualitySplit, evaluateQuality, measuredUsa
 import { buildReviewScenario, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import * as db from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { automaticTaskRoute } from "../lib/taskRouting.ts";
+import { automaticTaskRoute } from "../lib/team/taskRouting.ts";
 import { reviewAnswer } from "../lib/review/typesafe.ts";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/jev-quality-2026-10-13.json", import.meta.url), "utf8"));

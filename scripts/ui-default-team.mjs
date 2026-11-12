@@ -6,14 +6,14 @@ import { appWindow, buildDirectory, tempWorkspace, launchFolder } from "../tests
 import { openBotMenu } from "./bot-menu-driver.mjs";
 
 /**
- * First launch with an empty profile shows the bundled team (lib/defaultBots.ts):
+ * First launch with an empty profile shows the bundled team (lib/team/defaultBots.ts):
  * every bot tab, generated avatars, and an existing profile's own bots untouched.
  *
  *   SPARK_PLAYWRIGHT_MODULE=<playwright/index.mjs> SPARK_BUILD_DIR=.next-check node scripts/ui-default-team.mjs
  */
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
-const bundled = (await import(pathToFileURL(join(root, "lib/defaultBots.ts")).href)).default;
+const bundled = (await import(pathToFileURL(join(root, "lib/team/defaultBots.ts")).href)).default;
 let app;
 const errors = [], output = join(root, "tests/.tmp/ui-default-team");
 try {

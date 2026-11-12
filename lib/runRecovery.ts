@@ -1,10 +1,10 @@
 import { db, getRun } from "./storage/db";
 import { assertGoogleConversationAccess } from "./integrations/googleWorkspacePolicy";
 import { memorySafeText } from "./memory/agentMemory";
-import { taskContext } from "./taskCoordinator";
+import { taskContext } from "./team/taskCoordinator";
 import { runEvidenceIndex } from "./prompt/runEvidenceContext";
-import { executionPolicy, executionRole } from "./workerPolicy";
-import { codingTask } from "./codingOrchestrationState";
+import { executionPolicy, executionRole } from "./team/workerPolicy";
+import { codingTask } from "./team/codingOrchestrationState";
 
 /** A projection of the existing evidence index, never a second history summary.
  * Explicit Continue ancestry wins over newer runs or mutable chat projections. */

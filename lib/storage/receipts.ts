@@ -2,9 +2,9 @@ import { getAgentState, getJudgment, getRun, jevSkip, listMessages } from "./db"
 import { splitHandle } from "../prompt/observations";
 import { classifyFailure } from "../tools/failures";
 import type { RunReceipt } from "../types";
-import { taskContext } from "../taskCoordinator";
+import { taskContext } from "../team/taskCoordinator";
 import { operationsForRun } from "../tools/toolOperations";
-import { codingStore, codingTask } from "../codingOrchestrationState";
+import { codingStore, codingTask } from "../team/codingOrchestrationState";
 import { codingReviewApplicability } from "../review/reviewApplicability";
 import { sourcePageIssue } from "../review/sourcePageQuality";
 import { jevUsageForRun } from "../review/jevUsage";

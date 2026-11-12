@@ -127,7 +127,7 @@ try {
       catch (error) { if (error.code !== "ERR_MODULE_NOT_FOUND" || (!specifier.startsWith(".") && !specifier.startsWith("file:"))) throw error; return nextResolve(specifier + ".ts", context); }
     } });
     const { createConversation } = require(join(options.root, "lib/storage/db.ts"));
-    const { getBot } = require(join(options.root, "lib/bots.ts"));
+    const { getBot } = require(join(options.root, "lib/team/bots.ts"));
     const { executeTool } = require(join(options.root, "lib/tools/tools.ts"));
     const { withGoogleRun, googleAccountsForBot } = require(join(options.root, "lib/integrations/googleWorkspacePolicy.ts"));
     const { googleApiRequest } = require(join(options.root, "lib/integrations/googleWorkspace.ts"));

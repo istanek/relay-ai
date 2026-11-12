@@ -74,7 +74,7 @@ try {
         row("tool", JSON.stringify({ handoff, approved: true }), "", spark, { callId, name: "handoff_to_bot" });
         row("assistant", "Fixture finished with a meaningful final answer.", "Synthetic final-round reasoning.", mia);
         row("assistant", "  ", "", mia); // Empty trailing rounds must not erase the final answer.
-        // What a real handoff leaves behind: recordTaskHandoff (lib/taskCoordinator.ts) moves the conversation to
+        // What a real handoff leaves behind: recordTaskHandoff (lib/team/taskCoordinator.ts) moves the conversation to
         // the recipient. Without this the fixture was a state the app never produces, and opening it showed the
         // sender's view - where botConversationTurns correctly filters the recipient's answer out.
         // And the task ledger the owner is derived from (conversationHandoffOwners, lib/storage/db.ts), plus the column
@@ -102,7 +102,7 @@ try {
   assert.equal(await page.locator(".sp-bot-response .sp-author strong").innerText(), recipient.name);
   assert.match(await page.locator(".sp-bot-response .sp-reply").innerText(), /meaningful final answer/);
   // In the recipient's view the transfer is the banner at the top of the chat, not a row inside the turn: the
-  // turns before the takeover are the sender's, and botConversationTurns cuts them (lib/botConversationView.ts).
+  // turns before the takeover are the sender's, and botConversationTurns cuts them (lib/team/botConversationView.ts).
   await page.locator(".sp-delegated-context").filter({ hasText: "Task from Spark" }).waitFor();
   assert.equal(await page.getByText("Synthetic reasoning round 40.", { exact: true }).count(), 0, "Collapsed history is not mounted");
   await capture("collapsed-chat.png");

@@ -8,7 +8,7 @@ import remarkGfm from "remark-gfm";
 import { deepEqual, keepIfEqual } from "../lib/platform/deepEqual.ts";
 import { newTurn, reconcileTurns } from "../lib/chatTurns.ts";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/chatView.ts";
-import { botConversationTurns } from "../lib/botConversationView.ts";
+import { botConversationTurns } from "../lib/team/botConversationView.ts";
 import { markdownCache, renderMarkdown } from "../lib/markdownRender.ts";
 
 /*

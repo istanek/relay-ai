@@ -1,5 +1,5 @@
 import { sameOriginJson } from "@/lib/security/http";
-import { exportBotBundle, importBotBundle, previewBotImport, transferDestinations } from "@/lib/botTransfer";
+import { exportBotBundle, importBotBundle, previewBotImport, transferDestinations } from "@/lib/team/botTransfer";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "cache-control": "no-store" };

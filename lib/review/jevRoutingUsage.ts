@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { db, getConversation } from "../storage/db";
-import type { BotRoutingRequest } from "../botRouting";
+import type { BotRoutingRequest } from "../team/botRouting";
 import { taskTransaction } from "../storage/taskSchema";
 import { bindJevUsageBatch, withJevUsageBatch } from "./jevUsage";
-import { bindRoutingModelUsage, withRoutingModelBatch } from "../routingModelUsage";
+import { bindRoutingModelUsage, withRoutingModelBatch } from "../team/routingModelUsage";
 
 const validToken = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const digest = (prompt: string) => createHash("sha256").update(prompt.trim()).digest("hex");

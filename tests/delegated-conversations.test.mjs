@@ -7,8 +7,8 @@ import { GET as list } from "../app/api/conversations/route.ts";
 import { GET as detail, PATCH, DELETE } from "../app/api/conversations/[id]/route.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { codingStore, pinCodingConfig, prepareCodingConfig } from "../lib/codingOrchestrationState.ts";
-import { taskContext } from "../lib/taskCoordinator.ts";
+import { codingStore, pinCodingConfig, prepareCodingConfig } from "../lib/team/codingOrchestrationState.ts";
+import { taskContext } from "../lib/team/taskCoordinator.ts";
 
 const initial = { ...process.env };
 let workspace;

@@ -8,12 +8,12 @@ import { beginRun } from '../lib/runs.ts';
 import { runChat } from '../lib/llm.ts';
 import { recoveryInstruction, recoveryPacket } from '../lib/runRecovery.ts';
 import { PROGRESS_CORRECTION } from '../lib/runProgress.ts';
-import { bindRunToTask, recordTaskContract, taskContext } from '../lib/taskCoordinator.ts';
+import { bindRunToTask, recordTaskContract, taskContext } from '../lib/team/taskCoordinator.ts';
 import { executeTool } from '../lib/tools/tools.ts';
 import { readContract } from '../lib/harness/contract.ts';
-import { asCodingWorker, asWorker } from '../lib/workerPolicy.ts';
-import { getBot } from '../lib/bots.ts';
-import { codingChildren, pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from '../lib/codingOrchestrationState.ts';
+import { asCodingWorker, asWorker } from '../lib/team/workerPolicy.ts';
+import { getBot } from '../lib/team/bots.ts';
+import { codingChildren, pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from '../lib/team/codingOrchestrationState.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 
 const cleanup = [], initial = { ...process.env };

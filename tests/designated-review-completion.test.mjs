@@ -6,8 +6,8 @@ import { contractInput, fakeProvider, reply, tempWorkspace, useProvider } from '
 import { addMessage, closeDb, createConversation, getAgentState, listMessages } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
-import { getBot, saveBot } from '../lib/bots.ts';
-import { delegatedRuns } from '../lib/delegation.ts';
+import { getBot, saveBot } from '../lib/team/bots.ts';
+import { delegatedRuns } from '../lib/team/delegation.ts';
 import { finalReviewEvidence } from '../lib/review/finalReviewEvidence.ts';
 
 const initial = { ...process.env }, cleanup = [];

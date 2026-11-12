@@ -1,4 +1,4 @@
-import { validateComputerAccess } from "@/lib/fixerBot";
+import { validateComputerAccess } from "@/lib/team/fixerBot";
 import { sameOriginJson } from "@/lib/security/http";
 import { workspaceRoot } from "@/lib/tools/workspace";
 

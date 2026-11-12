@@ -1,4 +1,4 @@
-import { executionPolicy, executionRole, specialistOutputs, workerToolAllowed, workerToolRefusal } from "../workerPolicy";
+import { executionPolicy, executionRole, specialistOutputs, workerToolAllowed, workerToolRefusal } from "../team/workerPolicy";
 import { computerToolAllowed } from "../security/computerAccessPolicy";
 import { hasSelectedSharedScreen, hasScreenControl, prepareScreenAction, readSharedScreen, type ScreenAction } from "../integrations/sharedScreen";
 import { canStartChromeRead, readChromeTab, blockChromeReadAfterInput } from "../integrations/chromeAuto";
@@ -6,8 +6,8 @@ import { acceptanceCheckLaunch, assertBrowserTarget, assertNoSubstituteBrowser, 
 import { assertComputerToolAccess } from "../security/computerAccess";
 import { computerInfo, computerFiles } from "../integrations/computerDiagnostics";
 import { assertWritableArgument } from "../prompt/historicalArguments";
-import { botToolText } from "../botImage";
-import { handoffContext } from "../handoffContext";
+import { botToolText } from "../team/botImage";
+import { handoffContext } from "../team/handoffContext";
 import { runToolOperation } from "./toolOperations";
 import { toolExecutionPolicy } from "./toolExecutionPolicy";
 import { assertRunMayAct } from "../runLifecycle";
@@ -17,13 +17,13 @@ import { trackedFileMutation } from "./fileChanges";
 import { lastReadHash } from "./fileReadVersion";
 import { assertHtmlRecoveryCurrent, createHtmlVersion, htmlEditRecovery, htmlVersionConflict, nextHtmlVersion } from "./htmlFileVersions";
 import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand, stopBackgroundCommand } from "./backgroundCommands";
-import { markTaskAction, recordedTaskPlan, TASK_WORKING_NOTES_CHARS } from "../taskCoordinator";
+import { markTaskAction, recordedTaskPlan, TASK_WORKING_NOTES_CHARS } from "../team/taskCoordinator";
 import { testFailureGuidance } from "./testFailureGuidance";
-import { codingCoordinatorToolAllowed } from "../codingCapabilities";
+import { codingCoordinatorToolAllowed } from "../team/codingCapabilities";
 import { acknowledgeArtifactScope, assertOutputArtifactRoles, assertTemporaryArtifact, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "../review/artifactRegistry";
 import { notStarted } from "./failures";
 import { imageTargetProblem } from "./artifacts";
-import type { BotProfile, BotHandoff } from "../botTypes";
+import type { BotProfile, BotHandoff } from "../team/botTypes";
 import { RECALL_PAGE_BYTES, imageFrameHandle, messageObservationHandle, recall, recallImage, splitHandle } from "../prompt/observations";
 import { db, getAgentState, getObservation, getRun, listAttachments, listMessages, listObservations, savePlan, saveVerification } from "../storage/db";
 import { agentSearch, fetchPage } from "./search";
@@ -60,11 +60,11 @@ import { browserAvailable } from "../integrations/browserGuidance";
 import { ON_DEMAND_NAMES, onDemandToolsFor } from "./onDemandTools";
 import { withOutputFolders } from "../prompt/outputConventions";
 import { xSearchConfigured } from "./xSearch";
-import { getBot, saveBot } from "../bots";
-import { botIdentity } from "../botTypes";
-import { generateBotIcon } from "../botIconGeneration";
+import { getBot, saveBot } from "../team/bots";
+import { botIdentity } from "../team/botTypes";
+import { generateBotIcon } from "../team/botIconGeneration";
 import { toolsInGroups } from "./toolMetadata";
-import { codingChildren, codingConversation, codingTask } from "../codingOrchestrationState";
+import { codingChildren, codingConversation, codingTask } from "../team/codingOrchestrationState";
 import { browserToolDefinition } from "../integrations/browserSchema";
 import { structured, validate } from "../harness/arguments";
 export { STAGE_ICONS, STAGE_LABELS } from "./toolMetadata";
@@ -432,16 +432,16 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   }
   if (name === "schedule_task") {
     // Imported on use: the scheduler reaches the run loop, which reaches this catalog.
-    const { scheduleTaskFromAgent } = await import("../agentScheduling");
+    const { scheduleTaskFromAgent } = await import("../team/agentScheduling");
     return scheduleTaskFromAgent(args, context, context.workspace ?? workspaceRoot());
   }
   if (name === "delegate_tasks") {
-    const { delegateTasks } = await import("../delegation");
-    const results = await delegateTasks(args.tasks as import("../delegation").DelegatedTask[], context);
+    const { delegateTasks } = await import("../team/delegation");
+    const results = await delegateTasks(args.tasks as import("../team/delegation").DelegatedTask[], context);
     return { result: { workers: results }, detail: `${results.length} delegated workers returned; review each status and evidence.` };
   }
   if (name === "dispatch_coding_worker") {
-    const { dispatchCodingWorker } = await import("../codingOrchestration");
+    const { dispatchCodingWorker } = await import("../team/codingOrchestration");
     return dispatchCodingWorker({ title: String(args.title), prompt: String(args.prompt) }, context);
   }
   if (name === "run_command" && args.background === true) {
@@ -523,7 +523,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     if (context.runId) acknowledgeArtifactScope(context.runId, root);
   }
   if (name === "verify_task" && parentCoding && context.runId && context.verificationIntent !== "resume") {
-    const { codingReviewState } = await import("../codingOrchestration");
+    const { codingReviewState } = await import("../team/codingOrchestration");
     const review = codingReviewState(context.runId);
     // Initial baseline checks remain available. Once a worker returns, inspect the source before testing it;
     // reject before preparing commands or asking for approval, so this reminder never spends an action.

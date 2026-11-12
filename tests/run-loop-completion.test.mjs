@@ -8,11 +8,11 @@ import { buildReceipt } from "../lib/storage/receipts.ts";
 import { receiptReviewSummary } from "../lib/review/reviewPresentation.ts";
 import { beginRun } from "../lib/runs.ts";
 import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
-import { bots, getBot } from "../lib/bots.ts";
+import { bots, getBot } from "../lib/team/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { evaluateFinalAnswer, runResumeVerification } from "../lib/runLoopCompletion.ts";
 import { executeTool } from "../lib/tools/tools.ts";
-import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
+import { asCodingWorker, asWorker } from "../lib/team/workerPolicy.ts";
 import { recordRunArtifacts } from "../lib/review/artifactRegistry.ts";
 import { hasVerifiableArtifacts } from "../lib/review/artifactVerification.ts";
 

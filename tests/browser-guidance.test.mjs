@@ -7,9 +7,9 @@ import { installFakeBrowser } from "./fakeBrowser.mjs";
 import { closeDb, createConversation, db, finishRun, getSetting, listMessages, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
-import { bots, bundledBots, getBot, saveBot } from "../lib/bots.ts";
-import { BOT_PRESETS } from "../lib/botTypes.ts";
-import file from "../lib/defaultBots.ts";
+import { bots, bundledBots, getBot, saveBot } from "../lib/team/bots.ts";
+import { BOT_PRESETS } from "../lib/team/botTypes.ts";
+import file from "../lib/team/defaultBots.ts";
 import { availableTools } from "../lib/tools/tools.ts";
 import { addSkill, listSkills, skillInstructions, updateSkill } from "../lib/tools/skills.ts";
 import { systemPrompt } from "../lib/prompt/prompts.ts";
@@ -182,7 +182,7 @@ test("a fresh profile is marked on its first read, so a list the user saves with
 test("the migration writes inside a caller's transaction and goes back with it", () => {
   setup();
   setSetting("bot_profiles", JSON.stringify(legacy()));
-  db().exec("BEGIN IMMEDIATE"); // as lib/botTransfer.ts imports bots
+  db().exec("BEGIN IMMEDIATE"); // as lib/team/botTransfer.ts imports bots
   try { assert.ok(getBot("coder").tools.includes("browser")); } finally { db().exec("ROLLBACK"); }
   assert.equal(getSetting("bot_tools_browser_v1"), null);
   assert.ok(!JSON.parse(getSetting("bot_profiles")).find(bot => bot.id === "coder").tools.includes("browser"));

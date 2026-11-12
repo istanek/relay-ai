@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { closeDb, createConversation, addMessage, db, finishRun, getJudgment } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { taskContext } from "../lib/taskCoordinator.ts";
-import { withTaskUsageContext } from "../lib/taskUsageContext.ts";
+import { taskContext } from "../lib/team/taskCoordinator.ts";
+import { withTaskUsageContext } from "../lib/team/taskUsageContext.ts";
 import { judgeStart, reviewAnswer } from "../lib/review/typesafe.ts";
 import { jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 

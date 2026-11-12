@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
 import { closeDb, createConversation, db, finishRun, getRun, setSetting } from "../lib/storage/db.ts";
-import { getBot } from "../lib/bots.ts";
+import { getBot } from "../lib/team/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
-import { codingStore, pinCodingConfig } from "../lib/codingOrchestrationState.ts";
+import { codingStore, pinCodingConfig } from "../lib/team/codingOrchestrationState.ts";
 import { startRunActivity } from "../lib/runActivity.ts";
-import { codingActivities } from "../lib/codingActivity.ts";
+import { codingActivities } from "../lib/team/codingActivity.ts";
 import { botActivity } from "../lib/botActivity.ts";
-import { taskContext } from "../lib/taskCoordinator.ts";
+import { taskContext } from "../lib/team/taskCoordinator.ts";
 import { codingActivityKind, taskActivity, unreadActivity, activityToken } from "../lib/teamActivity.ts";
 import { GET } from "../app/api/conversations/route.ts";
 

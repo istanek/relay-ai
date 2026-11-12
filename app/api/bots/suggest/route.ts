@@ -1,6 +1,6 @@
-import { judgedSuggestion, routingRoster, suggestBot, type BotRoutingRequest } from "@/lib/botRouting";
-import { automaticCodingRoute } from "@/lib/codingIntent";
-import { automaticTaskRoute } from "@/lib/taskRouting";
+import { judgedSuggestion, routingRoster, suggestBot, type BotRoutingRequest } from "@/lib/team/botRouting";
+import { automaticCodingRoute } from "@/lib/team/codingIntent";
+import { automaticTaskRoute } from "@/lib/team/taskRouting";
 import { sameOriginJson } from "@/lib/security/http";
 import { withRoutingUsageBatch } from "@/lib/review/jevRoutingUsage";
 

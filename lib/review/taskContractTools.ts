@@ -8,19 +8,19 @@
  */
 import { BROWSER_ASSERTIONS, BROWSER_STEP_ACTIONS } from "../../electron/browser-acceptance-contract.js";
 import { getAgentState, getRun, listMessages, saveContract } from "../storage/db";
-import { bots, getBot } from "../bots";
+import { bots, getBot } from "../team/bots";
 import { CHECK_KINDS, type CheckSpec } from "../harness/checks";
 import { ContractError, contractForModel, contractStatus, defineContract, reviseChecks, type ContractUpdate, type DefineInput, type ReviseInput, type TaskContract } from "../harness/contract";
 import { pathDigest } from "./pathDigest";
-import { codingChildren, codingTask } from "../codingOrchestrationState";
+import { codingChildren, codingTask } from "../team/codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
 import { planProjectChecks } from "./projectChecks";
-import { recordTaskContract, savedTaskContract, taskContext } from "../taskCoordinator";
+import { recordTaskContract, savedTaskContract, taskContext } from "../team/taskCoordinator";
 import { toolExecutionPolicy } from "../tools/toolExecutionPolicy";
 import { assertGoogleConversationAccess } from "../integrations/googleWorkspacePolicy";
 import { resolveInside } from "../tools/workspace";
 import { statSync } from "node:fs";
-import type { BotProfile } from "../botTypes";
+import type { BotProfile } from "../team/botTypes";
 import type { Schema, ToolDefinition } from "../tools/toolTypes";
 import type { Emit } from "../types";
 

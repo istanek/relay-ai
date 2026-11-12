@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { addMessage, closeDb, createConversation, db, finishRun, listRuns, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { getBot } from "../lib/bots.ts";
+import { getBot } from "../lib/team/bots.ts";
 import { beginJevRequest, finishJevRequest, jevUsageForRun } from "../lib/review/jevUsage.ts";
 import { bindRoutingUsageToRun, registerRoutingUsageTarget, routingUsageStore, withRoutingUsageBatch } from "../lib/review/jevRoutingUsage.ts";
 import { POST as suggest } from "../app/api/bots/suggest/route.ts";

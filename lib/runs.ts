@@ -1,8 +1,8 @@
 import { db, delegatedParentRun, getRun, getConversation, insertRun, listRuns, newId, repairInterruptedCalls } from "./storage/db";
-import { getBot } from "./bots";
+import { getBot } from "./team/bots";
 import { harnessSettings } from "./storage/harnessSettings";
 import type { AgentRun } from "./types";
-import { bindRunToTask, resumeTaskOwner } from "./taskCoordinator";
+import { bindRunToTask, resumeTaskOwner } from "./team/taskCoordinator";
 import { taskTransaction } from "./storage/taskSchema";
 import { log } from "./platform/log";
 import { cancelRunLearning, pendingRunLearning } from "./memory/runLearning";

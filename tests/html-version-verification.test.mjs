@@ -6,12 +6,12 @@ import { addMessage, closeDb, createConversation, finishRun, getAgentState, getR
 import { buildReceipt } from '../lib/storage/receipts.ts';
 import { beginRun } from '../lib/runs.ts';
 import { executeTool } from '../lib/tools/tools.ts';
-import { recordTaskContract, taskContext } from '../lib/taskCoordinator.ts';
+import { recordTaskContract, taskContext } from '../lib/team/taskCoordinator.ts';
 import { operationsForRun, releaseWorkspaceWriter } from '../lib/tools/toolOperations.ts';
 import { readWorkspaceFile } from '../lib/tools/workspace.ts';
 import { prepareVerificationPlan, verifyTask } from '../lib/review/verification.ts';
-import { codingStore, pinCodingConfig } from '../lib/codingOrchestrationState.ts';
-import { getBot } from '../lib/bots.ts';
+import { codingStore, pinCodingConfig } from '../lib/team/codingOrchestrationState.ts';
+import { getBot } from '../lib/team/bots.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 
 const initial = { ...process.env }, cleanup = [];

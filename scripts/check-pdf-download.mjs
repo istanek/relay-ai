@@ -69,7 +69,7 @@ try {
     LLAMA_MODEL_DIRS: join(output, 'no-models'), LLM_ENDPOINTS: 'unconfigured', LLM_UNCONFIGURED_URL: 'http://127.0.0.1:9/v1', LLM_UNCONFIGURED_TYPE: 'openai', LLM_MODEL: '' });
   for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key]; Object.assign(process.env, env);
   const { db, closeDb } = await import('../lib/storage/db.ts');
-  const { bots } = await import('../lib/bots.ts');
+  const { bots } = await import('../lib/team/bots.ts');
   const allBots = bots(), matching = allBots.find(item => item.id === bot.id);
   if (!matching) {
     const replayBot = { ...(allBots.find(item => item.name === bot.name) || allBots[0]), id: bot.id, name: bot.name, endpoint: '', model: '', teammates: [] };

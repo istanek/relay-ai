@@ -3,7 +3,7 @@ import { endCodeProgress } from "./codeProgress";
 import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, OUTPUT_RECOVERY_STRICT_HINT, PROSE_CONTINUATION_HINT } from "./outputBudget";
 import { InterruptedModelStreamError } from "./models/interruptedStream";
 import { providerWords } from "./models/modelEndpointError";
-import { botIdentity } from "./botTypes";
+import { botIdentity } from "./team/botTypes";
 import { log } from "./platform/log";
 import type { TurnConfig } from "./models/provider";
 import type { OutputBudget, RecoveryCounters, RunContext, RunLedger, Speaker } from "./runLoopState";

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { closeDb, createConversation, db, finishRun, getRun } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
-import { taskContext, isTaskBudgetError } from '../lib/taskCoordinator.ts';
-import { withTaskUsageContext, withTaskUsagePhase } from '../lib/taskUsageContext.ts';
+import { taskContext, isTaskBudgetError } from '../lib/team/taskCoordinator.ts';
+import { withTaskUsageContext, withTaskUsagePhase } from '../lib/team/taskUsageContext.ts';
 import { completeText, resolveEndpoint, streamTurn } from '../lib/models/provider.ts';
 import { searchX } from '../lib/tools/xSearch.ts';
 import { generateImageBytes } from '../lib/tools/imageGeneration.ts';
@@ -110,10 +110,10 @@ test('X research and image generation charge their actual calls without copying 
 
 test('independent server module copies share async ownership and response usage association',async()=>{
   const {entry,cfg}=await setup((_body,response)=>json(response,{usage:{prompt_tokens:4,completion_tokens:0}}));
-  const duplicate=await import('../lib/taskUsageContext.ts?separate-server-chunk');
-  const duplicateCoordinator=await import('../lib/taskCoordinator.ts?separate-server-chunk');
+  const duplicate=await import('../lib/team/taskUsageContext.ts?separate-server-chunk');
+  const duplicateCoordinator=await import('../lib/team/taskCoordinator.ts?separate-server-chunk');
   assert.equal(isTaskBudgetError(new duplicateCoordinator.TaskBudgetError(1)),true);
-  const {reportTaskResponseUsage}=await import('../lib/taskUsageContext.ts');
+  const {reportTaskResponseUsage}=await import('../lib/team/taskUsageContext.ts');
   await withTaskUsageContext(entry.run.id,async()=>{
     const response=await duplicate.taskModelFetch({purpose:'chunk-fixture',endpoint:cfg.endpoint.id,model:cfg.model},cfg.endpoint.baseUrl+'/chat/completions',{method:'POST',body:'{}'});
     const body=await response.json();reportTaskResponseUsage(response,{promptTokens:body.usage.prompt_tokens,completionTokens:body.usage.completion_tokens});

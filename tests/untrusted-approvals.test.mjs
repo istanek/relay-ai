@@ -7,15 +7,15 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, db, finishRun, saveContract, setSetting } from "../lib/storage/db.ts";
-import { getBot } from "../lib/bots.ts";
+import { getBot } from "../lib/team/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { UNATTENDED_APPROVAL_MS, decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { recordGoogleSource, withGoogleRun } from "../lib/integrations/googleWorkspacePolicy.ts";
 import { GOOGLE_SERVICE_SCOPES } from "../lib/integrations/googleWorkspaceTypes.ts";
-import { createTask } from "../lib/scheduledTasks.ts";
-import { asWorker } from "../lib/workerPolicy.ts";
+import { createTask } from "../lib/team/scheduledTasks.ts";
+import { asWorker } from "../lib/team/workerPolicy.ts";
 import { untrustedContentRisk } from "../lib/tools/untrustedContent.ts";
 
 /**
@@ -150,7 +150,7 @@ function scheduledRun(entry) {
   const task = createTask({ name: "Nightly digest", prompt: "Summarize the vendor's status page.", endpoint: "test", model: "test-model", next_run: Date.now() + 3_600_000, interval_minutes: 60, bot_id: "spark" });
   db().prepare("INSERT INTO scheduled_task_runs VALUES (?,?)").run(task.id, entry.run.id);
 }
-/** A delegated or coding worker of `parent`, in its own chat, as lib/delegation.ts records one. */
+/** A delegated or coding worker of `parent`, in its own chat, as lib/team/delegation.ts records one. */
 function workerOf(parent, folder) {
   const conversation = createConversation("Worker: research", "spark"), entry = beginRun(conversation.id, folder, "test", "test-model");
   cleanups.push(() => { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); entry.dispose(); });

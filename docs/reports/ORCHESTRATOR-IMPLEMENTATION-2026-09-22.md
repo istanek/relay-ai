@@ -18,7 +18,7 @@ a `task_approvals`. Staré zprávy a poznámky se nepřepisují. Stavové tabulk
 autoritou; události jsou audit. Nejde o plný event sourcing ani o mechanismus
 pro automatické opakování externích akcí.
 
-[taskCoordinator.ts](../../lib/taskCoordinator.ts), `bindRunToTask`, vytváří jednu
+[taskCoordinator.ts](../../lib/team/taskCoordinator.ts), `bindRunToTask`, vytváří jednu
 pracovní identitu nad runy. Explicitní Continue vytvoří nový pokus s vazbou na
 předchůdce a stejným kořenem. Delegovaný run dostává `parent_run_id` a sdílí kořen
 rodiče. Nové běžné zadání, které není Continue, dostává nový kořen. Identita vzniká
@@ -49,16 +49,16 @@ Opakované Continue se tedy nevrací potichu k původnímu botovi konverzace.
 Chybějící vlastník vyvolá vysvětlující chybu; není nahrazen Sparkem ani cloudem.
 Nové zadání nadále používá bota zvolené konverzace.
 
-Existující handoff packet v [handoffContext.ts](../../lib/handoffContext.ts) nese
+Existující handoff packet v [handoffContext.ts](../../lib/team/handoffContext.ts) nese
 cíl, artefakty, důkazy, stav, překážky a další krok odvozené z uložených záznamů.
-Guard v [handoffContinuation.ts](../../lib/handoffContinuation.ts) zachovává jednu
+Guard v [handoffContinuation.ts](../../lib/team/handoffContinuation.ts) zachovává jednu
 omezenou opravu známé odpovědi „čekám na schválení předání“, které už schválené je.
 Opakovaný takový výrok není completed. Packet ani guard nejsou zárukou, že model
 provede správný první krok.
 
 ### Kumulativní rozpočet a evidence spotřeby
 
-[taskUsageContext.ts](../../lib/taskUsageContext.ts) váže asynchronní práci na run.
+[taskUsageContext.ts](../../lib/team/taskUsageContext.ts) váže asynchronní práci na run.
 `AsyncLocalStorage` a asociace HTTP odpovědí jsou sdílené přes `globalThis`, aby
 se neztratily mezi oddělenými serverovými chunky Nextu. Každý worker přepne
 vlastní run ID, přesto utrácí společný kořen.

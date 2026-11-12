@@ -9,7 +9,7 @@ import { addAttachment, addMessage, closeDb, createConversation, db, listAttachm
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { candidateName, clipboardName, discardPendingUploads, ORIGINAL_NOT_KEPT, pendingUploadsDir, readPendingUpload, safeAttachmentName, saveAttachmentFile, saveFailure, saveUploads, stashUpload, sweepPendingUploads, uploadName } from "../lib/prompt/attachmentFiles.ts";
 import { setWorkspaceRoot } from "../lib/tools/workspace.ts";
-import { stopScheduler } from "../lib/scheduledTasks.ts";
+import { stopScheduler } from "../lib/team/scheduledTasks.ts";
 import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/chatView.ts";

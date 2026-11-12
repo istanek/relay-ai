@@ -6,10 +6,10 @@ import { contractInput, fakeProvider, reply, tempWorkspace, useProvider } from '
 import { contractForModel } from '../lib/harness/contract.ts';
 import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, listMessages, runContextBlocks } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
-import { delegateTasks } from '../lib/delegation.ts';
-import { getBot, saveBot } from '../lib/bots.ts';
+import { delegateTasks } from '../lib/team/delegation.ts';
+import { getBot, saveBot } from '../lib/team/bots.ts';
 import { executeTool } from '../lib/tools/tools.ts';
-import { taskContext } from '../lib/taskCoordinator.ts';
+import { taskContext } from '../lib/team/taskCoordinator.ts';
 import { runEvidenceContract } from '../lib/prompt/runEvidenceContext.ts';
 
 const initial = { ...process.env }, cleanups = [];

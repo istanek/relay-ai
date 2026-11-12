@@ -5,7 +5,7 @@ import { tempWorkspace, useProvider } from './helpers.mjs';
 import { addMessage, createConversation, getAgentState, listMessages, closeDb } from '../lib/storage/db.ts';
 import { estimateTokens, prepareMessages, requiredInputReserve } from '../lib/prompt/assembly.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
-import { asCodingWorker } from '../lib/workerPolicy.ts';
+import { asCodingWorker } from '../lib/team/workerPolicy.ts';
 import { executeTool } from '../lib/tools/tools.ts';
 
 const original = { ...process.env };

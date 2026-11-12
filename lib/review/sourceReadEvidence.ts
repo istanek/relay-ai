@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { db, getRun } from "../storage/db";
 import { splitHandle } from "../prompt/observations";
-import { taskContext } from "../taskCoordinator";
+import { taskContext } from "../team/taskCoordinator";
 import { sourceReadPosition } from "./sourceReadCoverage";
 import type { AcceptanceCheck, CheckResult } from "../types";
 

@@ -3,7 +3,7 @@ import type { ModelContext } from "./models/modelContext";
 import type { OutputBudget } from "./runLoopState";
 import type { RunReasoning } from "./models/modelReasoning";
 import { effectiveOutputTokens, reduceOutputReasoning } from "./outputBudget";
-import { workerInstruction } from "./workerPolicy";
+import { workerInstruction } from "./team/workerPolicy";
 
 /** Auto works continuously within the durable shared allowance, preserving the
  * same Stop/deadline/loop guards. Positive settings and worker caps stay explicit.

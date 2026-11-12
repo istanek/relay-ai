@@ -1,4 +1,4 @@
-import { codingOrchestrationConfig, saveCodingOrchestrationConfig } from "@/lib/codingOrchestrationState";
+import { codingOrchestrationConfig, saveCodingOrchestrationConfig } from "@/lib/team/codingOrchestrationState";
 import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

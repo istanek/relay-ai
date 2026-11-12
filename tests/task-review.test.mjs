@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 import { closeDb, db, listConversations } from "../lib/storage/db.ts";
-import { getBot, saveBot } from "../lib/bots.ts";
-import { createTask, scheduledTasks } from "../lib/scheduledTasks.ts";
+import { getBot, saveBot } from "../lib/team/bots.ts";
+import { createTask, scheduledTasks } from "../lib/team/scheduledTasks.ts";
 import { POST } from "../app/api/tasks/review/route.ts";
 
 const original = { ...process.env }, cleanups = [];

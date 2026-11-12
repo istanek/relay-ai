@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { closeDb, createConversation, addMessage } from "../lib/storage/db.ts";
-import { getBot, saveBot, bundledBots } from "../lib/bots.ts";
+import { getBot, saveBot, bundledBots } from "../lib/team/bots.ts";
 import { availableTools, executeTool, tools } from "../lib/tools/tools.ts";
 import { ALL_TOOL_NAMES, TOOL_GROUPS, toolsInGroups } from "../lib/tools/toolMetadata.ts";
-import { asWorker } from "../lib/workerPolicy.ts";
+import { asWorker } from "../lib/team/workerPolicy.ts";
 import { runChat } from "../lib/llm.ts";
 
 const original = { ...process.env }, cleanups = [];

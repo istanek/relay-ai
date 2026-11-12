@@ -11,7 +11,7 @@ import { fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, listMessages } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
-import { getBot, saveBot } from "../lib/bots.ts";
+import { getBot, saveBot } from "../lib/team/bots.ts";
 
 const initial = { ...process.env }, originalRender = globalThis.__sparkChatRenderPage, cleanups = [];
 afterEach(async () => {

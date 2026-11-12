@@ -68,16 +68,16 @@ grant alone must not authorize a bot to send mail or modify documents.
 | Area | Existing integration point | Proposed change |
 | --- | --- | --- |
 | Settings | `app/AgentSettings.tsx`, `app/IntegrationsSettings.tsx` | Add an Accounts & apps section and a dedicated account component |
-| Bot access | `lib/botTypes.ts`, `lib/bots.ts`, `app/BotSettings.tsx` | Persist and validate account/capability grants |
+| Bot access | `lib/team/botTypes.ts`, `lib/team/bots.ts`, `app/BotSettings.tsx` | Persist and validate account/capability grants |
 | Desktop account setup | `electron/main.js` | Own browser sign-in, callback lifecycle and encrypted credential access |
 | Persistence | `lib/storage/db.ts`, `lib/security/credentials.ts` | Store public account metadata separately from a new credential vault |
 | Tool definitions/execution | `lib/tools/tools.ts`, `lib/tools/toolMetadata.ts` | Add typed Google tools; check grants both when advertising and executing tools |
 | Model adapters | `lib/models/provider.ts`, `lib/models/anthropicChat.ts`, `lib/models/ollamaChat.ts` | Pass active bot/run context to tool selection |
 | Actions | `lib/tools/toolApprovals.ts` | Extend existing Ask/Auto handling to connector actions and exact action previews |
-| Handoffs/workers | `lib/llm.ts`, `lib/delegation.ts`, `lib/workerPolicy.ts` | Recheck grants on bot changes; explicitly allow only selected read tools for workers |
-| Scheduled work | `lib/scheduledTasks.ts` | Pin account IDs, recheck current grants and surface reconnect requirements |
+| Handoffs/workers | `lib/llm.ts`, `lib/team/delegation.ts`, `lib/team/workerPolicy.ts` | Recheck grants on bot changes; explicitly allow only selected read tools for workers |
+| Scheduled work | `lib/team/scheduledTasks.ts` | Pin account IDs, recheck current grants and surface reconnect requirements |
 | History/context | `lib/prompt/assembly.ts`, `lib/prompt/observations.ts`, `lib/memory/agentMemory.ts` | Track source accounts and govern reuse of retrieved content |
-| Configuration transfer | `lib/botTransfer.ts`, `lib/botTransferValidation.ts` | Export capability requirements only; require account mapping after import |
+| Configuration transfer | `lib/team/botTransfer.ts`, `lib/team/botTransferValidation.ts` | Export capability requirements only; require account mapping after import |
 
 Proposed new modules: `lib/connectors/types.ts`, `lib/connectors/accounts.ts`,
 `lib/connectors/policy.ts`, `lib/connectors/google/auth.ts`, and separate Gmail,

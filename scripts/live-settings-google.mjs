@@ -175,7 +175,7 @@ try {
       }
     } });
     const { createConversation } = require(join(projectRoot, "lib/storage/db.ts"));
-    const { getBot } = require(join(projectRoot, "lib/bots.ts"));
+    const { getBot } = require(join(projectRoot, "lib/team/bots.ts"));
     const { withGoogleRun, googleAccountsForBot } = require(join(projectRoot, "lib/integrations/googleWorkspacePolicy.ts"));
     const { googleApiRequest } = require(join(projectRoot, "lib/integrations/googleWorkspace.ts"));
     const { executeTool } = require(join(projectRoot, "lib/tools/tools.ts"));

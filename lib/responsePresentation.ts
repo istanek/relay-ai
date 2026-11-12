@@ -1,4 +1,4 @@
-import type { BotHandoff, BotIdentity } from "./botTypes";
+import type { BotHandoff, BotIdentity } from "./team/botTypes";
 import type { Attachment, ToolStageState } from "./types";
 import { reviewRevisionLabel, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 
