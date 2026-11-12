@@ -241,14 +241,23 @@ export function savedTaskContract(runId?: string): TaskContract | null {
  * What may change is decided by lib/harness/contract.ts before this is called; a contract that did not change
  * is not a new version, so retries never look like progress. `revisions` are the checks this version replaced after
  * work started; they are recorded with it and shown with the result.
+ *
+ * The active owner is the task's own root run in the task's chat, acting for the bot that owns the task.
+ * `actingBotId` is the bot that speaks in the run now. The owner is who acts, not whose chat it is: a coding task is
+ * owned by its coordinator while the chat stays with the bot the user addressed (pinCodingConfig in
+ * lib/team/codingOrchestrationState.ts), and a handoff inside a run moves the owner to the next speaker
+ * (recordTaskHandoff). Compared with the chat's bot, as it was from 2026-11-04, a coordinator in a colleague's chat
+ * could never record its contract, so no worker started and the run ended as needing review (UI check
+ * ui-coding-orchestration, 2026-11-12). A call that names no bot is judged by the chat's bot, as before.
  */
-export function recordTaskContract(runId: string | undefined, contract: TaskContract, revisions: Revision[] = []) {
+export function recordTaskContract(runId: string | undefined, contract: TaskContract, revisions: Revision[] = [], actingBotId?: string) {
   const context = taskContext(runId);
   if (!context || !runId) return;
   return taskTransaction(db(), () => {
     assertRunMayAct(db(), runId);
     const owner = task(context.taskId), run = getRun(runId)!;
-    if (context.parentRunId || run.conversation_id !== owner.conversation_id || getConversation(run.conversation_id)?.bot_id !== owner.owner_bot_id)
+    const acting = actingBotId ?? getConversation(run.conversation_id)?.bot_id;
+    if (context.parentRunId || run.conversation_id !== owner.conversation_id || acting !== owner.owner_bot_id)
       throw new Error("Only the task's active owner may record or change its contract; workers return findings to the owner.");
     const hash = contractDigest(contract);
     const previous = owner.contract_version

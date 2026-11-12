@@ -1599,3 +1599,25 @@ test("a batch whose model never answered is not a repair attempt; one that ran a
   assert.equal(repairAttempts([{ status: "failed", error: "The worker's checks failed." }, { status: "stopped", error: "" }]).length, 2);
   assert.equal(repairAttempts([]).length, 0);
 });
+
+// UI check ui-coding-orchestration, 2026-11-12: the user addresses a colleague, the route gives the code to the worker
+// with the coordinator reviewing, and the chat stays with the colleague. The coordinator's set_task_contract was
+// refused as "Only the task's active owner…" because the owner was compared with the chat's bot; no worker ever started.
+test("the coordinator of a coding task records its contract in a chat that belongs to another bot", async () => {
+  const s = await setup(), colleagueChat = createConversation("Asked a colleague", "coder");
+  const p = parent(s, { checks: false, conversation: colleagueChat });
+  assert.equal(codingTask(p.entry.run.id)?.orchestratorBotId, "spark");
+  assert.equal(getAgentState(p.conv.id).contract, null);
+  // The coordinator speaks in the run: it owns the task, whoever the chat belongs to.
+  const saved = (await executeTool("set_task_contract", contractArgs(), p.context)).result;
+  assert.equal(saved.saved, true, JSON.stringify(saved));
+  assert.equal(getAgentState(p.conv.id).contract.requirements.length, 1);
+  // Its checks can be revised the same way, by the same function.
+  const linked = (await executeTool("revise_checks", linkProjectTest.args, p.context)).result;
+  assert.equal(linked.error, undefined, JSON.stringify(linked));
+  // The colleague is not the owner: the bot the chat belongs to cannot change the coordinator's contract.
+  assert.throws(() => recordTaskContract(p.entry.run.id, contract(p.entry.run.id), [], "coder"), /Only the task's active owner may record or change its contract/);
+  // A call that names no bot is judged by the chat's bot, as before: here that is the colleague, so it is refused too.
+  assert.throws(() => recordTaskContract(p.entry.run.id, contract(p.entry.run.id)), /Only the task's active owner/);
+  assert.doesNotThrow(() => recordTaskContract(p.entry.run.id, contract(p.entry.run.id), [], "spark"));
+});

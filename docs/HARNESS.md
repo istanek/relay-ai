@@ -482,7 +482,11 @@ The parts of a verification in detail:
 ## 10. Coding orchestration
 
 With coding enabled for a task, the owner is a **coordinator** that plans, records the contract and reviews, and a
-**coding worker** implements (`codingTask` in `lib/team/codingOrchestrationState.ts`). Route selection is in
+**coding worker** implements (`codingTask` in `lib/team/codingOrchestrationState.ts`). The coordinator owns the task
+in whichever chat it was started: when the user addressed another bot, the chat stays with that bot and the task is
+the coordinator's (`pinCodingConfig`). The owner is therefore the bot that acts in the task's root run, not the bot
+the chat belongs to, and that is who may record or revise the contract (`recordTaskContract` in
+`lib/team/taskCoordinator.ts`). Route selection is in
 [ARCHITECTURE.md](ARCHITECTURE.md), section 5; approvals and the user's view are in
 [CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md).
 
