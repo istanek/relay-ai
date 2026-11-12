@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sourceReadCoverage, sourceReadPosition } from '../lib/sourceReadCoverage.ts';
+import { sourceReadCoverage, sourceReadPosition } from '../lib/review/sourceReadCoverage.ts';
 
 test('source pages and Unicode fragments only cover exact complete current lines', () => {
   const text = 'before\r\nabcdef😀ghij\r\nafter';

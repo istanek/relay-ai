@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentRun, EndpointModels } from "@/lib/types";
 import type { ScheduledTask } from "@/lib/taskTypes";
 import type { BotProfile } from "@/lib/botTypes";
-import { runReviewSummary } from "@/lib/reviewPresentation";
+import { runReviewSummary } from "@/lib/review/reviewPresentation";
 import BotAvatar from "./BotAvatar";
 import TaskEditor from "./TaskEditor";
 export type Task = ScheduledTask & { history: AgentRun[]; waiting?: boolean };

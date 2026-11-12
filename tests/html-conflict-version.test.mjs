@@ -7,7 +7,7 @@ import { beginRun } from '../lib/runs.ts';
 import { executeTool } from '../lib/tools/tools.ts';
 import { readWorkspaceFile, WorkspaceHashConflict } from '../lib/tools/workspace.ts';
 import { createHtmlVersion, htmlVersionConflict } from '../lib/tools/htmlFileVersions.ts';
-import { htmlVersionEvidence, htmlVerificationTarget } from '../lib/htmlVersionVerification.ts';
+import { htmlVersionEvidence, htmlVerificationTarget } from '../lib/review/htmlVersionVerification.ts';
 import { getFileChange, listFileChanges } from '../lib/tools/fileChanges.ts';
 import { acquireWorkspaceWriter, operationsForRun, releaseWorkspaceWriter, runToolOperation } from '../lib/tools/toolOperations.ts';
 import { decideApproval, pendingApprovals } from '../lib/tools/toolApprovals.ts';

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { prepareResearchChecks } from "../lib/researchChecks.ts";
+import { prepareResearchChecks } from "../lib/review/researchChecks.ts";
 
 const requested = "https://docs.vllm.ai/en/latest/getting_started/installation/gpu.html";
 const final = "https://docs.vllm.ai/en/latest/getting_started/installation/gpu/";

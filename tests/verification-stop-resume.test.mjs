@@ -7,7 +7,7 @@ import { addMessage, closeDb, createConversation, db, getAgentState, getRun, lis
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
 import { executeTool } from '../lib/tools/tools.ts';
-import { prepareVerificationPlan } from '../lib/verification.ts';
+import { prepareVerificationPlan } from '../lib/review/verification.ts';
 import { splitHandle } from '../lib/prompt/observations.ts';
 
 const originalEnv = { ...process.env };

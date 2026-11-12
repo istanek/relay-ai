@@ -2,7 +2,7 @@ import { judgedSuggestion, routingRoster, suggestBot, type BotRoutingRequest } f
 import { automaticCodingRoute } from "@/lib/codingIntent";
 import { automaticTaskRoute } from "@/lib/taskRouting";
 import { sameOriginJson } from "@/lib/security/http";
-import { withRoutingUsageBatch } from "@/lib/jevRoutingUsage";
+import { withRoutingUsageBatch } from "@/lib/review/jevRoutingUsage";
 
 import { hasSelectedSharedScreen } from "@/lib/integrations/sharedScreen";
 import { chromeReadRequested } from "@/lib/integrations/chromeAuto";

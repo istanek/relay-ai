@@ -5,7 +5,7 @@ needs verification. Coding files now enter that same path even when the model om
 command checks. Existing contracts stay authoritative; this does not generate new tests
 or replace requested acceptance criteria.
 
-`lib/projectChecks.ts` inspects the nearest `package.json` inside the task workspace.
+`lib/review/projectChecks.ts` inspects the nearest `package.json` inside the task workspace.
 It selects existing `typecheck`, `test`, and `build` scripts, skipping explicit
 watch/server commands, placeholder tests and commands requesting package installation
 or downloads. Missing Node/npm or `node_modules` are reported; verification installs

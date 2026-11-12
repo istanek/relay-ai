@@ -11,7 +11,7 @@ import { useComposerDrafts } from "../useComposerDrafts";
 import { createRunStopIntents, requestRunStop } from "@/lib/runStop";
 import { detectLanguage } from "@/lib/prompt/responseLanguage";
 import { presentResponses, type PresentedResponse } from "@/lib/responsePresentation";
-import { CONTINUE_PROMPT, continuePrompt, runNotice } from "@/lib/reviewPresentation";
+import { CONTINUE_PROMPT, continuePrompt, runNotice } from "@/lib/review/reviewPresentation";
 import { isContinuePrompt } from "@/lib/continuePrompt";
 import { deferredDeletes, serverHolds } from "@/lib/storage/undoableDelete";
 import { createDeletionCleanupWatcher } from "@/lib/deletionCleanupClient";
@@ -65,7 +65,7 @@ function EarlierResponse({ part }: { part: PresentedResponse }) {
 function ConversationTurn({ turn, name, avatarImage, onContinue }: { turn: Turn; name: string; avatarImage?: string; onContinue?: (prompt: string) => void }) {
   const parts = presentResponses(turn.responses ?? [], true, !turn.done).visible.filter(part => part.content.trim());
   const active = [...turn.stages].reverse().find(stage => stage.state === "active");
-  // The same outcome and the same Continue as Relay AI's run receipt (lib/reviewPresentation.ts). A stopped or limited
+  // The same outcome and the same Continue as Relay AI's run receipt (lib/review/reviewPresentation.ts). A stopped or limited
   // Fixer run used to say "Run budget exhausted · …" and offer nothing to do next (audit 2026-10-21).
   // Fixer keeps its connections in its own dialog, not in Relay's Settings.
   const notice = turn.done ? runNotice(turn.run, turn.error, "Connection & access") : null;
@@ -85,7 +85,7 @@ function ConversationTurn({ turn, name, avatarImage, onContinue }: { turn: Turn;
       {(notice || unfinished) && <div className="pf-run-notice" data-tone={notice?.tone ?? "neutral"} role="status">
         <p><strong>{notice?.title ?? `Run ${turn.run!.status.replaceAll("_", " ")}`}</strong>{notice && ` · ${notice.message}`}</p>
         {turn.run?.error && !turn.error && <p className="pf-note">{turn.run.error}</p>}
-        {/* Not where Continue would meet the same failure - a refused key, a missing model (lib/reviewPresentation.ts). */}
+        {/* Not where Continue would meet the same failure - a refused key, a missing model (lib/review/reviewPresentation.ts). */}
         {onContinue && notice?.canContinue !== false && <button type="button" className="pf-primary" onClick={() => onContinue(continuePrompt(turn.run))}>{continuePrompt(turn.run) === CONTINUE_PROMPT ? "Continue task" : "Continue and address the review"}</button>}
       </div>}
     </div>

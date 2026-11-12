@@ -1,6 +1,6 @@
 import { STAGE_LABELS, STAGE_ICONS } from "./tools/toolMetadata";
 import { DEFAULT_BOT, type BotIdentity, type BotHandoff } from "./botTypes";
-import { runHasOnlyPartialReview } from "./reviewPresentation";
+import { runHasOnlyPartialReview } from "./review/reviewPresentation";
 import type { ResponsePart, ResponseStep } from "./responsePresentation";
 import { decodeAnswerDetail } from "./answerRevision";
 import { deepEqual } from "./platform/deepEqual";

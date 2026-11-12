@@ -1,7 +1,7 @@
 import { bots, getBot } from "./bots";
 import { botIdentity, type BotIdentity, type BotProfile } from "./botTypes";
 import { db, getConversation, getConversationDelegation, listMessages } from "./storage/db";
-import { judgeSpecialist } from "./typesafe";
+import { judgeSpecialist } from "./review/typesafe";
 import { assertGoogleConversationAccess, inheritGoogleSources } from "./integrations/googleWorkspacePolicy";
 import type { AgentRun } from "./types";
 import { explicitCodingAction } from "./codingRequest";
@@ -124,7 +124,7 @@ export function routingRoster(input: BotRoutingRequest): { current: BotProfile; 
  * suggestBot matches literal words and deliberately says nothing whenever two specialities match, the scores tie, or
  * the current bot already looks right - which is most real messages. This fills that silence with a judgment over the
  * same permitted roster, and it is still only an offer: the user accepts it, nothing is transferred by a probability.
- * Unlike suggestBot this one reaches the network, so it never throws and never waits long (lib/typesafe.ts).
+ * Unlike suggestBot this one reaches the network, so it never throws and never waits long (lib/review/typesafe.ts).
  */
 export async function judgedSuggestion(input: BotRoutingRequest, signal?: AbortSignal): Promise<BotSuggestion | null> {
   const { current, permitted, followUp } = routingRoster(input);

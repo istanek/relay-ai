@@ -211,7 +211,7 @@ export type ConnectionSettings = {
   imageSize?: string;
   imageAlwaysUse?: boolean;
 };
-/** What the reviewer did not see whole; lib/reviewCoverage.ts says which gaps can change a status. */
+/** What the reviewer did not see whole; lib/review/reviewCoverage.ts says which gaps can change a status. */
 export type CoverageGap = "answer_truncated" | "request_truncated" | "evidence_truncated" | "tools_omitted" | "criteria_omitted" | "actions_truncated" | "context_trimmed" | "context_omitted" | "earlier_runs_omitted" | "attachment_truncated" | "images_omitted";
 /** One typed answer per review question with the decision taken at the stored thresholds; a noul carries no confidence, a choice does. */
 export type ReviewAnswer =
@@ -247,9 +247,9 @@ export type ReviewWeek = {
 };
 export type SemanticReview = {
   /** Bounded cited claims paired with the exact source passages supplied; not whole-answer verification. */
-  researchChecks?: import("./researchChecks").ResearchChecks;
+  researchChecks?: import("./review/researchChecks").ResearchChecks;
   criteria?: Record<string, string>;
-  /** earlierRuns / earlierOmitted: results of the conversation's earlier runs supplied to a follow-up, and left out (lib/reviewEvidence.ts). */
+  /** earlierRuns / earlierOmitted: results of the conversation's earlier runs supplied to a follow-up, and left out (lib/review/reviewEvidence.ts). */
   evidenceBytes?: { supplied: number; original: number; omittedTools: number; earlierRuns?: number; earlierOmitted?: number };
   /** Code-computed notes that never change the status: stale research presented as current, a source that steers the reader, a served model other than the configured one. */
   advisory?: string;
@@ -281,7 +281,7 @@ export type Verification = { passed: boolean; results: CheckResult[]; checkedAt:
   checksPassed?: boolean; acceptanceCoverage?: import("./harness/contract").ContractStatus;
   projectChecks?: { notes: string[]; configFiles: { path: string; sha256: string; bytes: number; missing?: true }[] } };
 export type RunReceipt = {
-  jevUsage?: import("./jevUsageTypes").JevUsageSummary;
+  jevUsage?: import("./review/jevUsageTypes").JevUsageSummary;
   /** An explicit workflow exemption, not a successful semantic judgment or a test result. */
   jevReview?: { applicability: "not_applicable"; reason: "coding_orchestration" | "screen_evidence" };
   /** Direct coding children of this attempt only; counts come from their saved receipts, never parent authorship. */

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { researchEvidence, reviewEvidence } from "../lib/reviewEvidence.ts";
-import { prepareResearchChecks } from "../lib/researchChecks.ts";
+import { researchEvidence, reviewEvidence } from "../lib/review/reviewEvidence.ts";
+import { prepareResearchChecks } from "../lib/review/researchChecks.ts";
 
 const result = (id, name, content = {}, extra = {}) => ({
   id, name, content: typeof content === "string" ? content : JSON.stringify(content), created: 1, state: "done", role: "tool", ...extra,

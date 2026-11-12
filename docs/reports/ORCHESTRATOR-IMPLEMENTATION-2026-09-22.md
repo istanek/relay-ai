@@ -159,8 +159,8 @@ neprůhledný odkaz místo snadno kopírovatelného úryvku kódu.
 syntetického obalu archivu do souboru; dovoluje jeho odstranění přes `old_text`.
 To není univerzální detektor všech poškození kódu nebo všech podob ellipsy.
 
-[artifactVerification.ts](../../lib/artifactVerification.ts) a
-[verification.ts](../../lib/verification.ts) vážou kontrolu na hash kritérií a
+[artifactVerification.ts](../../lib/review/artifactVerification.ts) a
+[verification.ts](../../lib/review/verification.ts) vážou kontrolu na hash kritérií a
 manifest skutečných souborů. Součástí jsou parsování JSON, kompilace klasických
 inline skriptů, dekódování podporovaných obrázků a v desktopu izolované načtení
 HTML. Menší artefakty se uchovávají jako neměnné kopie v SQLite, větší jen jako

@@ -2,13 +2,13 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { acceptanceCommandSyntax, assertAcceptanceCommandSyntax } from "../lib/acceptanceCommandSyntax.ts";
+import { acceptanceCommandSyntax, assertAcceptanceCommandSyntax } from "../lib/review/acceptanceCommandSyntax.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { closeDb, createConversation, getAgentState, getRun, finishRun, saveContract, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { taskContext, markTaskAction } from "../lib/taskCoordinator.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { verifyTask } from "../lib/verification.ts";
+import { verifyTask } from "../lib/review/verification.ts";
 import { runWorkspaceCommand } from "../lib/tools/workspace.ts";
 
 const windowsOnly = { skip: process.platform !== "win32" }, cleanups = [], launchEnvironment = globalThis.__sparkChatLaunchEnvironment;

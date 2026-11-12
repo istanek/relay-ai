@@ -1,5 +1,5 @@
 import { listMessages } from "./storage/db";
-import { judgeStart } from "./typesafe";
+import { judgeStart } from "./review/typesafe";
 import { eligibleCodingRoute } from "./codingRouting";
 import type { BotRoutingRequest } from "./botRouting";
 

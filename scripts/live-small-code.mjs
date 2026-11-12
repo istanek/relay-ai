@@ -49,7 +49,7 @@ const { addMessage, closeDb, createConversation, getAgentState, getRun, listMess
 const { beginRun, stopRun } = await import("../lib/runs.ts");
 const { executeRun } = await import("../lib/execution.ts");
 const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
-const { verificationIsCurrent } = await import("../lib/artifactVerification.ts");
+const { verificationIsCurrent } = await import("../lib/review/artifactVerification.ts");
 saveHarnessSettings({ ...harnessSettings(), contextTokens: CTX, maxOutputTokens: MAX_TOKENS, maxRounds: 12, maxRunSeconds: 360,
   typeSafeEnabled: false, reducerEndpoint: "", reducerModel: "", approvalMode: "auto" });
 const conversation = createConversation("Actual local bounded coding task"), entry = beginRun(conversation.id, workspace, "live", model, 360);

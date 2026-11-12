@@ -8,8 +8,8 @@ import { beginRun } from "../lib/runs.ts";
 import { harnessSettings } from "../lib/storage/harnessSettings.ts";
 import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { connectionSettings, connectionConfigValues } from "../lib/models/connections.ts";
-import { EVIDENCE_BUDGET, reviewAnswer, reviewVerdict } from "../lib/typesafe.ts";
-import { reviewEvidence } from "../lib/reviewEvidence.ts";
+import { EVIDENCE_BUDGET, reviewAnswer, reviewVerdict } from "../lib/review/typesafe.ts";
+import { reviewEvidence } from "../lib/review/reviewEvidence.ts";
 import { searchX } from "../lib/tools/xSearch.ts";
 import { validateEvidenceReceipt } from "../lib/prompt/evidenceReducer.ts";
 import { sameOriginJson } from "../lib/security/http.ts";
@@ -22,8 +22,8 @@ import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.
 import { contextFor } from "../lib/models/localModels.ts";
 import { minimumLocalWindow, reservedInputTokens } from "../lib/models/localWindowMinimum.ts";
 import { clearModelContextCache, modelContext } from "../lib/models/modelContext.ts";
-import { choiceDecision, noulDecision, onlyPartialReview, reviewGapNotes, reviewRows, reviewSummary } from "../lib/reviewPresentation.ts";
-import { evidenceCoverage, reviewGaps } from "../lib/reviewCoverage.ts";
+import { choiceDecision, noulDecision, onlyPartialReview, reviewGapNotes, reviewRows, reviewSummary } from "../lib/review/reviewPresentation.ts";
+import { evidenceCoverage, reviewGaps } from "../lib/review/reviewCoverage.ts";
 
 const originalEnv = { ...process.env };
 const cleanups = [];

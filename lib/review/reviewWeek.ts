@@ -1,6 +1,6 @@
-import { db } from "./storage/db";
+import { db } from "../storage/db";
 import { leanReason, negativeLeans, reviewRoute } from "./reviewPresentation";
-import type { ReviewWeek, SemanticReview } from "./types";
+import type { ReviewWeek, SemanticReview } from "../types";
 
 /**
  * What Jev caught in the last seven days, counted from the receipts the runs already stored.
@@ -11,7 +11,7 @@ import type { ReviewWeek, SemanticReview } from "./types";
  * a prompt that needs fixing, not a reviewer that needs tuning.
  *
  * Counted from `runs.receipt`, not from the review log, so the summary needs no log file and survives a profile
- * whose logs have rotated. `reviewWeekLine` (lib/reviewPresentation.ts) says the result in one sentence.
+ * whose logs have rotated. `reviewWeekLine` (lib/review/reviewPresentation.ts) says the result in one sentence.
  */
 const DAY = 24 * 60 * 60 * 1000;
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateShadowProposal } from '../lib/jevShadowEvaluation.ts';
+import { evaluateShadowProposal } from '../lib/review/jevShadowEvaluation.ts';
 const set={id:'decision',revision:'v1',created:100,expires:200,cancelled:false,baselineCandidateId:'base',candidates:[{id:'base',choice:'stay',workflow:'stay',botId:'spark',endpoint:'local',model:'small'},{id:'candidate',choice:'code_1',workflow:'coding',botId:'coder',endpoint:'permitted',model:'configured'}]};
 const proposal={decisionId:'decision',revision:'v1',candidateId:'candidate',reason:'measured_quality'};
 function rows(provenance='held_out_runtime') {return Array.from({length:20},(_,n)=>['baseline','shadow'].map(variant=>({caseId:`case-${n}`,variant,candidateId:variant==='baseline'?'base':'candidate',provenance,comparisonProtocol:'paired-v1',verificationProtocol:'checks-v1',verifiedCompletion:variant==='baseline'?n!==0:true,latencyMs:variant==='baseline'?100:90,inputTokens:12,outputTokens:4}))).flat();}

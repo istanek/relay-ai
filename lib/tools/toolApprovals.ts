@@ -20,7 +20,7 @@ import type { CommandRisk } from "../types";
 import { log } from "../platform/log";
 import { codingParentRun } from "../codingOrchestrationState";
 import { assertComputerToolAccess } from "../security/computerAccess";
-import { assertProjectCheckInputs, type ProjectCheckPlan } from "../projectChecks";
+import { assertProjectCheckInputs, type ProjectCheckPlan } from "../review/projectChecks";
 import { unattendedRun, untrustedContentRisk } from "./untrustedContent";
 import { isCodingWorker, isWorker } from "../workerPolicy";
 import { assertRunMayAct } from "../runLifecycle";

@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { excerpt } from "./platform/limits";
-import { splitHandle } from "./prompt/observations";
-import { botToolText } from "./botImage";
+import { excerpt } from "../platform/limits";
+import { splitHandle } from "../prompt/observations";
+import { botToolText } from "../botImage";
 import { reviewGaps } from "./reviewCoverage";
-import type { CoverageGap, EvidenceIndexEntry } from "./types";
+import type { CoverageGap, EvidenceIndexEntry } from "../types";
 type Row = { id: string; name: string; content: string; created: number; state: string; role: string; tool_calls?: string; tool_call_id?: string };
 /** What Jev sees per tool result: a stable label to refer to, the action and its outcome. Provenance stays in the index next
  * to the judgment. earlier_run: a result from an earlier run of the conversation, present only on those entries. */

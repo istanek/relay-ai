@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { addObservation, db, getObservation, newId, type AttachmentRow } from "../storage/db";
 import { boundedNumber, excerpt } from "../platform/limits";
 import { projectGoogleObservation } from "../integrations/googleObservation";
-import { projectVerificationObservation } from "../verificationObservation";
+import { projectVerificationObservation } from "../review/verificationObservation";
 
 export const PACK_THRESHOLD_BYTES = 10 * 1024;
 export const EXCERPT_BYTES = 1024;

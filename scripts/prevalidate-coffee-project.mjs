@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareCoffeeAcceptance } from './coffee-repair-fixture.mjs';
 import { coffeeRepairContract } from './coffee-repair-checks.mjs';
-import { planProjectChecks, runProjectChecks } from '../lib/projectChecks.ts';
+import { planProjectChecks, runProjectChecks } from '../lib/review/projectChecks.ts';
 import { contractCoverage } from '../lib/contractCoverage.ts';
 import { closeDb, setSetting } from '../lib/storage/db.ts';
 

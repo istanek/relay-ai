@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { prepareResearchChecks } from "../lib/researchChecks.ts";
+import { prepareResearchChecks } from "../lib/review/researchChecks.ts";
 
 const release = "https://github.com/acme/orion/releases/tag/b11429";
 const older = "https://github.com/acme/orion/releases/tag/b10173";

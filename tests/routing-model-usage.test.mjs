@@ -6,8 +6,8 @@ import { addMessage, closeDb, createConversation, db, finishRun, setSetting } fr
 import { beginRun } from '../lib/runs.ts';
 import { taskContext, reserveTaskRound } from '../lib/taskCoordinator.ts';
 import { POST as suggest } from '../app/api/bots/suggest/route.ts';
-import { bindRoutingUsageToRun } from '../lib/jevRoutingUsage.ts';
-import { jevUsageForRun } from '../lib/jevUsage.ts';
+import { bindRoutingUsageToRun } from '../lib/review/jevRoutingUsage.ts';
+import { jevUsageForRun } from '../lib/review/jevUsage.ts';
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => { for (const fn of cleanups.splice(0).reverse()) await fn(); closeDb(); for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key]; Object.assign(process.env, original); });
 const req = body => new Request('http://localhost/api/bots/suggest', { method: 'POST', headers: { origin: 'http://localhost', 'content-type': 'application/json' }, body: JSON.stringify(body) });

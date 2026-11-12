@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runNotice } from "../lib/reviewPresentation.ts";
+import { runNotice } from "../lib/review/reviewPresentation.ts";
 
 const run = (checksPassed, complete, status = "needs_review") => ({ status,
   error: "Verification incomplete: requirements lack evidence.",

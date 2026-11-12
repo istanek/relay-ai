@@ -16,12 +16,12 @@ const database = option('--db'), shadow = option('--shadow'), output = option('-
 if (Boolean(database) === Boolean(shadow)) throw new Error('Choose exactly one: --db explicit-history.db or --shadow decision-and-measurements.json; optional --out report.json.');
 let report;
 if (database) {
-  const { readJevOutcomeReport } = await import('../lib/jevOutcomeEvaluation.ts');
+  const { readJevOutcomeReport } = await import('../lib/review/jevOutcomeEvaluation.ts');
   const handle = new DatabaseSync(database, { readOnly: true });
   try { handle.exec('BEGIN'); report = readJevOutcomeReport(handle, { since: Number(option('--since') ?? 0), limit: Number(option('--limit') ?? 1000) }); }
   finally { handle.close(); }
 } else {
-  const { evaluateShadowProposal } = await import('../lib/jevShadowEvaluation.ts');
+  const { evaluateShadowProposal } = await import('../lib/review/jevShadowEvaluation.ts');
   const input = JSON.parse(readFileSync(shadow, 'utf8'));
   report = evaluateShadowProposal(input.decisionSet, input.proposal, input.measurements ?? []);
 }

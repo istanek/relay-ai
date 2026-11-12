@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verificationScope } from '../lib/verificationScope.ts';
-import { verificationForModel } from '../lib/verification.ts';
-import { runNotice } from '../lib/reviewPresentation.ts';
+import { verificationScope } from '../lib/review/verificationScope.ts';
+import { verificationForModel } from '../lib/review/verification.ts';
+import { runNotice } from '../lib/review/reviewPresentation.ts';
 
 const result = (kind, extra = {}) => ({ check: { kind, target: 'result.csv', description: 'Recorded check', ...extra }, passed: true, detail: 'Passed', evidence: {} });
 const basic = { passed: true, checkedAt: 1, artifacts: [{ path: 'result.csv', sha256: 'recorded', bytes: 10 }],

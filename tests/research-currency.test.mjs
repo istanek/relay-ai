@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { currencyAdvisory, researchCurrency, reviewVerdict } from "../lib/typesafe.ts";
+import { currencyAdvisory, researchCurrency, reviewVerdict } from "../lib/review/typesafe.ts";
 
 const reviewTime = Date.UTC(2026, 9, 12, 9, 54);
 const empty = { newest: null, ageDays: null, found: 0 };

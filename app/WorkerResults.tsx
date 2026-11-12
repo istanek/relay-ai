@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { AgentRun } from "@/lib/types";
-import { runReviewSummary } from "@/lib/reviewPresentation";
+import { runReviewSummary } from "@/lib/review/reviewPresentation";
 import BotAvatar from "./BotAvatar";
 import { DEFAULT_BOT, type BotIdentity } from "@/lib/botTypes";
 type Worker = AgentRun & { title: string; answer: string };

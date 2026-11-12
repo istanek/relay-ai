@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import http from "node:http";
 import https from "node:https";
 import { Readable } from "node:stream";
-import { sourcePageIssue } from "../lib/sourcePageQuality.ts";
+import { sourcePageIssue } from "../lib/review/sourcePageQuality.ts";
 import { fetchPage } from "../lib/tools/search.ts";
 
 const originalFetch = globalThis.fetch, originalRender = globalThis.__sparkChatRenderPage;

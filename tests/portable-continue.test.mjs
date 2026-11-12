@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CONTINUE_PROMPT, continuePrompt, runNotice } from "../lib/reviewPresentation.ts";
+import { CONTINUE_PROMPT, continuePrompt, runNotice } from "../lib/review/reviewPresentation.ts";
 import { APPROVAL_NOTES, STAGE_LABELS } from "../lib/tools/toolMetadata.ts";
 
 /**
@@ -18,11 +18,11 @@ test("Continue sends what Relay AI sends: the reviewer's points when it held the
   assert.match(continuePrompt(held), /no install appears in the evidence/);
   assert.equal(runNotice({ status: "stopped", error: "", receipt: "" })?.title, "Stopped");
   // Relay AI's own Continue uses the same sentence, from the same place: lib/continuePrompt.ts, which
-  // lib/reviewPresentation.ts re-exports for Fixer.
+  // lib/review/reviewPresentation.ts re-exports for Fixer.
   assert.match(read("app/page.tsx"), /import \{ CONTINUE_PROMPT, isContinuePrompt \} from "@\/lib\/continuePrompt";/);
   assert.doesNotMatch(read("app/page.tsx"), /const CONTINUE_PROMPT = /);
-  assert.match(read("lib/reviewPresentation.ts"), /import \{ CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD \} from "\.\/continuePrompt";[\s\S]*export \{ CONTINUE_PROMPT \};/);
-  assert.doesNotMatch(read("lib/reviewPresentation.ts"), /const CONTINUE_PROMPT = /);
+  assert.match(read("lib/review/reviewPresentation.ts"), /import \{ CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD \} from "\.\/continuePrompt";[\s\S]*export \{ CONTINUE_PROMPT \};/);
+  assert.doesNotMatch(read("lib/review/reviewPresentation.ts"), /const CONTINUE_PROMPT = /);
 });
 
 test("a finished Fixer run says what happened and offers Continue on the latest turn, as the same task", () => {

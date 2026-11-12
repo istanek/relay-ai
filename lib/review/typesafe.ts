@@ -1,21 +1,21 @@
 import { createHash } from "node:crypto";
 import { REVIEW_THRESHOLDS, decideAnswer, noulDecision, openQuestions, reviewCriterionLabel } from "./reviewPresentation";
 import { EVIDENCE_GAPS, blockingGaps, evidenceCoverage, reviewGaps } from "./reviewCoverage";
-import { log, scrub } from "./platform/log";
-import { mcpServers } from "./integrations/mcpServers";
-import { knownSecretValues } from "./security/secretValues";
-import { isSecretMarker } from "./security/secretStore";
-import { getAgentState, getJudgment, listMessages, listAttachments, imageAttachmentCounts, saveJudgment } from "./storage/db";
-import { harnessSettings, jevEnabled, type JevPart } from "./storage/harnessSettings";
-import { combinedSignal, excerpt, wait, boundedNumber } from "./platform/limits";
+import { log, scrub } from "../platform/log";
+import { mcpServers } from "../integrations/mcpServers";
+import { knownSecretValues } from "../security/secretValues";
+import { isSecretMarker } from "../security/secretStore";
+import { getAgentState, getJudgment, listMessages, listAttachments, imageAttachmentCounts, saveJudgment } from "../storage/db";
+import { harnessSettings, jevEnabled, type JevPart } from "../storage/harnessSettings";
+import { combinedSignal, excerpt, wait, boundedNumber } from "../platform/limits";
 import { reviewEvidence, researchEvidence, RESEARCH_TOOLS } from "./reviewEvidence";
 import { prepareResearchChecks } from "./researchChecks";
 import { reviewLogFields } from "./reviewLog";
-import type { CoverageGap, ReviewAnswer, ReviewThresholds, SemanticReview } from "./types";
-import { hasGoogleSources } from "./integrations/googleWorkspacePolicy";
-import { taskModelFetch, reportTaskResponseUsage, taskUsageRunId } from "./taskUsageContext";
+import type { CoverageGap, ReviewAnswer, ReviewThresholds, SemanticReview } from "../types";
+import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
+import { taskModelFetch, reportTaskResponseUsage, taskUsageRunId } from "../taskUsageContext";
 import { beginJevRequest, finishJevRequest } from "./jevUsage";
-import { isTaskBudgetError } from "./taskCoordinator";
+import { isTaskBudgetError } from "../taskCoordinator";
 import { typeSafeTransportFailure, typeSafeTransportMessage } from "./typeSafeTransport";
 import { sourcePageIssue } from "./sourcePageQuality";
 import { validChoiceDistribution } from "./jevDecisionPolicy";
@@ -41,7 +41,7 @@ const probability = (value: unknown): value is number => typeof value === "numbe
  * criteria never appear in any branch. Thresholds default to the routing
  * settings in force; `scripts/jev-eval.mjs` passes others to re-score a
  * labelled set (phase C). What a status does to the run is reviewRoute's
- * (lib/reviewPresentation.ts): an uncertain verdict ends needs_review only for a
+ * (lib/review/reviewPresentation.ts): an uncertain verdict ends needs_review only for a
  * blocker or a lean toward a problem, otherwise the run completes not verified.
  * The completion coordinator may use a specific evidence-backed finding for recovery;
  * this verdict alone never starts a rewrite or authorizes an action.
@@ -470,7 +470,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
   const messages = listMessages(conversationId);
   const rows = messages.filter(row => row.run_id === runId);
   const firstRow = messages.findIndex(row => row.run_id === runId);
-  // A follow-up that recounts earlier work has few results of its own: earlier runs' tool calls and results (lib/reviewEvidence.ts).
+  // A follow-up that recounts earlier work has few results of its own: earlier runs' tool calls and results (lib/review/reviewEvidence.ts).
   const earlierRows = messages.slice(0, Math.max(0, firstRow)).filter(row => row.run_id);
   const task = getAgentState(conversationId);
   // Every key the app knows by value (lib/security/secretValues.ts: the decrypted store and the MCP tokens), plus, for this stricter

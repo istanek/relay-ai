@@ -1,8 +1,8 @@
 import type { SearchResult } from "./search";
-import { judgeStart } from "../typesafe";
+import { judgeStart } from "../review/typesafe";
 import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
-import { codingReviewApplicability } from "../reviewApplicability";
+import { codingReviewApplicability } from "../review/reviewApplicability";
 import { getRun } from "../storage/db";
 import { taskContext } from "../taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "../taskUsageContext";

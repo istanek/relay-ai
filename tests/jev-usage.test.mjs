@@ -5,8 +5,8 @@ import { closeDb, createConversation, addMessage, db, finishRun, insertRun, save
 import { beginRun } from '../lib/runs.ts';
 import { bindRunToTask, taskContext } from '../lib/taskCoordinator.ts';
 import { withTaskUsageContext } from '../lib/taskUsageContext.ts';
-import { judgeStart, reviewAnswer } from '../lib/typesafe.ts';
-import { beginJevRequest, finishJevRequest, jevUsageForRun, jevUsageForTask, jevUsageWeek, withJevUsageBatch, bindJevUsageBatch } from '../lib/jevUsage.ts';
+import { judgeStart, reviewAnswer } from '../lib/review/typesafe.ts';
+import { beginJevRequest, finishJevRequest, jevUsageForRun, jevUsageForTask, jevUsageWeek, withJevUsageBatch, bindJevUsageBatch } from '../lib/review/jevUsage.ts';
 import { buildReceipt } from '../lib/storage/receipts.ts';
 import { GET as getTask } from '../app/api/runs/[id]/task/route.ts';
 import { GET as getReceipt } from '../app/api/runs/[id]/receipt/route.ts';
@@ -134,7 +134,7 @@ test('pending calls, whole-task Continue and worker totals stay distinct from ru
 
 test('server module copies share batch attribution, binding checks ownership and conversation deletion removes its metadata', async () => {
   const { entry, conversation } = setup();
-  const duplicate = await import('../lib/jevUsage.ts?server-chunk');
+  const duplicate = await import('../lib/review/jevUsage.ts?server-chunk');
   const id = await withJevUsageBatch('random-batch', async () => duplicate.beginJevRequest({ purpose: 'start_task_route', model: 'fixture', conversationId: conversation.id }));
   finishJevRequest(id, { durationMs: 1, error: secret });
   assert.equal(rows()[0].batch_id, 'random-batch'); assert.equal(rows()[0].error, 'TransportError');

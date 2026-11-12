@@ -149,7 +149,7 @@ try {
     SPARK_AGENT_HOME: join(profile, 'agent'), SPARK_CHAT_CONFIG_FILE: join(profile, 'config.env'),
     SPARK_DEFAULT_TEAM: 'presets', SPARK_MCP_HIDDEN: '*', LLM_TEST_URL: 'http://127.0.0.1:1/v1' });
   const db = await import('../lib/storage/db.ts'), { beginRun } = await import('../lib/runs.ts');
-  const { executeTool } = await import('../lib/tools/tools.ts'), { verifyTask } = await import('../lib/verification.ts');
+  const { executeTool } = await import('../lib/tools/tools.ts'), { verifyTask } = await import('../lib/review/verification.ts');
   const conversation = db.createConversation('Native acceptance integration'), entry = beginRun(conversation.id, workspace, 'test', 'unused');
   let verifierCalls = 0;
   globalThis.__sparkChatVerifyHtml = async input => { verifierCalls++; return app.evaluate(async (_, input) => globalThis.verify(input), input); };

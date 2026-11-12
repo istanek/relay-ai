@@ -15,7 +15,7 @@ import { resizeBotIcon, generateBotIcon } from "../lib/botIconGeneration.ts";
 import { validBotImage, BOT_ICON_SIZE, BOT_ICON_MAX_CHARS } from "../lib/botImage.ts";
 import { beginRun } from "../lib/runs.ts";
 import { prepareMessages } from "../lib/prompt/assembly.ts";
-import { reviewEvidence } from "../lib/reviewEvidence.ts";
+import { reviewEvidence } from "../lib/review/reviewEvidence.ts";
 import { searchSessions } from "../lib/memory/agentMemory.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";

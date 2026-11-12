@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, finishRun, getRun, saveContract } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { readWorkspaceFile } from '../lib/tools/workspace.ts';
-import { sourceReadEvidence } from '../lib/sourceReadEvidence.ts';
-import { verifyTask } from '../lib/verification.ts';
-import { verificationIsCurrent, verificationWithSourcesIsCurrent } from '../lib/artifactVerification.ts';
+import { sourceReadEvidence } from '../lib/review/sourceReadEvidence.ts';
+import { verifyTask } from '../lib/review/verification.ts';
+import { verificationIsCurrent, verificationWithSourcesIsCurrent } from '../lib/review/artifactVerification.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 
 const cleanups = [], original = { ...process.env };

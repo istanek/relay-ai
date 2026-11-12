@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { prepareResearchChecks } from "../lib/researchChecks.ts";
+import { prepareResearchChecks } from "../lib/review/researchChecks.ts";
 
 // Authored fixtures exercise rendered report layouts, not a copied private run.
 const alphaUrl = "https://example.com/alpha/storage";

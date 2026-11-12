@@ -5,7 +5,7 @@ import { join } from 'node:path';
 register('./verification-termination-loader.mjs', import.meta.url);
 const { createConversation, db, finishRun, closeDb, saveContract, getAgentState, getRun } = await import('../../lib/storage/db.ts');
 const { beginRun } = await import('../../lib/runs.ts');
-const { prepareVerificationPlan, verifyTask } = await import('../../lib/verification.ts');
+const { prepareVerificationPlan, verifyTask } = await import('../../lib/review/verification.ts');
 const { runToolOperation, releaseReviewedOperations } = await import('../../lib/tools/toolOperations.ts');
 const { writeWorkspaceFile } = await import('../../lib/tools/workspace.ts');
 const [mode, root] = process.argv.slice(2);

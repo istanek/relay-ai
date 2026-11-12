@@ -5,11 +5,11 @@ import { getBot } from "./bots";
 import { resolveEndpoint } from "./models/provider";
 import { recordedTaskPlan, taskContext } from "./taskCoordinator";
 import { splitHandle } from "./prompt/observations";
-import { deliverableArtifactPaths, registeredArtifacts } from "./artifactRegistry";
+import { deliverableArtifactPaths, registeredArtifacts } from "./review/artifactRegistry";
 import type { BotProfile } from "./botTypes";
 import { activeChecks } from "./harness/contract";
 import { INSPECTION_STALL_REASON } from "./runProgress";
-import { planProjectChecks } from "./projectChecks";
+import { planProjectChecks } from "./review/projectChecks";
 import { appendTaskEvent, taskTransaction } from "./storage/taskSchema";
 
 export type CodingOrchestrationConfig = { orchestratorBotId: string; workerBotId: string; maxRepairs: number; autoRouting: boolean };

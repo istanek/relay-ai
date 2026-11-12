@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { prepareResearchChecks } from "../lib/researchChecks.ts";
+import { prepareResearchChecks } from "../lib/review/researchChecks.ts";
 
 const page = (id, url, text, title = "Recorded source") => ({
   id, tool: "fetch_page", state: "done", requested_action: JSON.stringify({ url }), action_excerpted: false,

@@ -1,8 +1,8 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { closeDb, createConversation, db, insertRun, saveReceipt } from "../lib/storage/db.ts";
-import { reviewWeekLine } from "../lib/reviewPresentation.ts";
-import { reviewWeek } from "../lib/reviewWeek.ts";
+import { reviewWeekLine } from "../lib/review/reviewPresentation.ts";
+import { reviewWeek } from "../lib/review/reviewWeek.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];

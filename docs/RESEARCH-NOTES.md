@@ -72,7 +72,7 @@ whichever option ranks first, once the two hold at least half of its probability
 review stored at those keeps them) yield `needs_review`. Since the owner's
 decision of 2026-09-25 any other abstention completes the run marked "Jev: not
 verified", and a service failure completes it marked "Jev: unavailable"
-(`reviewRoute` in `lib/reviewPresentation.ts`).
+(`reviewRoute` in `lib/review/reviewPresentation.ts`).
 Thresholds 0.85/0.15 are provisional routing settings, not calibrated accuracy.
 Typed output does not establish truth. Deterministic checks remain independent.
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reviewSummary, reviewRoute, runNotice, runReviewSummary } from "../lib/reviewPresentation.ts";
+import { reviewSummary, reviewRoute, runNotice, runReviewSummary } from "../lib/review/reviewPresentation.ts";
 
 test("unavailable review explains legacy and new network failures without changing task success", () => {
   for (const detail of ["fetch failed", "TypeSafe connection failed (ECONNRESET) after 3 attempts. Validation was not completed."]) {

@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { normalize } from "node:path";
-import { displayPath, resolveInside } from "./tools/workspace";
+import { displayPath, resolveInside } from "../tools/workspace";
 
 /** One workspace file is one artifact. Windows slash/case aliases must not inflate evidence. */
 export function uniqueArtifactPaths(paths: readonly string[], root?: string): string[] {

@@ -6,23 +6,23 @@
  * The rules live in lib/harness/contract.ts and lib/harness/checks.ts. This file only gathers what those pure
  * modules need (the saved contract, whether work has started, the role, the workspace) and saves the result.
  */
-import { BROWSER_ASSERTIONS, BROWSER_STEP_ACTIONS } from "../electron/browser-acceptance-contract.js";
-import { getAgentState, getRun, listMessages, saveContract } from "./storage/db";
-import { bots, getBot } from "./bots";
-import { CHECK_KINDS, type CheckSpec } from "./harness/checks";
-import { ContractError, contractForModel, contractStatus, defineContract, reviseChecks, type ContractUpdate, type DefineInput, type ReviseInput, type TaskContract } from "./harness/contract";
+import { BROWSER_ASSERTIONS, BROWSER_STEP_ACTIONS } from "../../electron/browser-acceptance-contract.js";
+import { getAgentState, getRun, listMessages, saveContract } from "../storage/db";
+import { bots, getBot } from "../bots";
+import { CHECK_KINDS, type CheckSpec } from "../harness/checks";
+import { ContractError, contractForModel, contractStatus, defineContract, reviseChecks, type ContractUpdate, type DefineInput, type ReviseInput, type TaskContract } from "../harness/contract";
 import { pathDigest } from "./pathDigest";
-import { codingChildren, codingTask } from "./codingOrchestrationState";
+import { codingChildren, codingTask } from "../codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
 import { planProjectChecks } from "./projectChecks";
-import { recordTaskContract, savedTaskContract, taskContext } from "./taskCoordinator";
-import { toolExecutionPolicy } from "./tools/toolExecutionPolicy";
-import { assertGoogleConversationAccess } from "./integrations/googleWorkspacePolicy";
-import { resolveInside } from "./tools/workspace";
+import { recordTaskContract, savedTaskContract, taskContext } from "../taskCoordinator";
+import { toolExecutionPolicy } from "../tools/toolExecutionPolicy";
+import { assertGoogleConversationAccess } from "../integrations/googleWorkspacePolicy";
+import { resolveInside } from "../tools/workspace";
 import { statSync } from "node:fs";
-import type { BotProfile } from "./botTypes";
-import type { Schema, ToolDefinition } from "./tools/toolTypes";
-import type { Emit } from "./types";
+import type { BotProfile } from "../botTypes";
+import type { Schema, ToolDefinition } from "../tools/toolTypes";
+import type { Emit } from "../types";
 
 export const CONTRACT_TOOLS = ["set_task_contract", "revise_checks"] as const;
 

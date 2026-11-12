@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sourcePassage, SOURCE_PASSAGE_SEPARATOR as marker } from "../lib/researchPassages.ts";
+import { sourcePassage, SOURCE_PASSAGE_SEPARATOR as marker } from "../lib/review/researchPassages.ts";
 
 const gap = () => "Unrelated historical metadata without technical facts. ".repeat(100);
 function exactOrderedSlices(source, result, limit) {

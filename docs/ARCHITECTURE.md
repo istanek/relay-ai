@@ -101,7 +101,7 @@ edited or regenerated. Continue resumes an unfinished task from its recorded evi
 ## 4. Tools
 
 - **Catalog.** `tools[]` in `lib/tools/tools.ts` holds the definitions (`define(name, description, parameters)`), plus
-  `lib/integrations/googleWorkspaceTools.ts`, `lib/integrations/browserSchema.ts` and the contract tools in `lib/taskContractTools.ts`.
+  `lib/integrations/googleWorkspaceTools.ts`, `lib/integrations/browserSchema.ts` and the contract tools in `lib/review/taskContractTools.ts`.
   `availableTools(bot)` filters them for the bot, the role and what is configured (an absent integration offers no
   tool). On-demand groups (`lib/tools/onDemandTools.ts`) keep rarely used tools out of the catalog until asked for.
 - **Execution.** `executeTool` checks role permission (`workerToolAllowed`, `lib/workerPolicy.ts`), asks for approval
@@ -143,8 +143,8 @@ Known debt: the same tool names are listed by hand in many modules (see section 
   | Applying the route to a message | `app/api/chat/route.ts` with `lib/codingRequest.ts`; the pinned team in `lib/codingOrchestrationState.ts` |
   | Worker dispatch and evidence | `lib/codingOrchestration.ts`, `lib/codingAssignment.ts`, `lib/codingWorkerEvidence.ts` |
   | Roles and limits | `lib/workerPolicy.ts` (allow-lists per role), `lib/codingCapabilities.ts` (what the coordinator may not do) |
-  | Contract and checks | `lib/harness/contract.ts`, `lib/harness/checks.ts`, through `lib/taskContractTools.ts`; no command checks for a coordinator |
-  | Verification | `lib/verification.ts`; project checks pinned at worker handback (`pinWorkerProjectChecks`, `lib/codingVerification.ts`) |
+  | Contract and checks | `lib/harness/contract.ts`, `lib/harness/checks.ts`, through `lib/review/taskContractTools.ts`; no command checks for a coordinator |
+  | Verification | `lib/review/verification.ts`; project checks pinned at worker handback (`pinWorkerProjectChecks`, `lib/review/codingVerification.ts`) |
   | Review gate before verification | `codingReviewState` in `lib/codingOrchestration.ts` |
   | Completion | `lib/runLoopCompletion.ts` and `lib/harness/completion.ts`; a worker hands back, only the coordinator completes |
   | Shared request budget | `lib/taskCoordinator.ts` |
@@ -174,12 +174,12 @@ loop, a small API, and a header that explains every outcome. Another harness can
   specialist (finished when its files exist).
 - **`context.ts`: token budgets.** Calibrates token estimates and splits the window between head, history and output.
 
-The app side: `lib/taskContractTools.ts` connects the tools to the contract; `lib/verification.ts` runs checks
-(browser checks in the Electron HTML verifier, batched per page); `lib/artifactVerification.ts` defines the task's
+The app side: `lib/review/taskContractTools.ts` connects the tools to the contract; `lib/review/verification.ts` runs checks
+(browser checks in the Electron HTML verifier, batched per page); `lib/review/artifactVerification.ts` defines the task's
 **deliverables** (`artifactPaths`), the one list verification, worker handback and the coding review gate share;
 `lib/runLoopCompletion.ts` builds the completion snapshot and turns a decision into the next step.
 
-**Jev** (`lib/typesafe.ts` and `lib/jev*.ts`) is an optional external reviewer. It routes tasks, checks content and
+**Jev** (`lib/review/typesafe.ts` and `lib/jev*.ts`) is an optional external reviewer. It routes tasks, checks content and
 reviews the final answer against recorded evidence. It is advisory: on verified work an uncertain Jev is a warning,
 and only a confirmed concern blocks. It does not review coding-orchestration runs; their code is checked by the
 coordinator and tests.
@@ -190,7 +190,7 @@ The full design record, with measurements and the live runs behind each rule, is
 ## 7. Data and persistence
 
 - **SQLite** through `node:sqlite` (`lib/storage/db.ts`): conversations, messages (including tool rows), runs, agent state
-  (contract, verification), settings, tasks (`lib/storage/taskSchema.ts`), artifacts (`lib/artifactRegistry.ts`), the
+  (contract, verification), settings, tasks (`lib/storage/taskSchema.ts`), artifacts (`lib/review/artifactRegistry.ts`), the
   operation journal (`lib/tools/toolOperations.ts`) and more. Tests use an in-memory database.
 - **Settings.** Agent settings are a JSON row (`harnessSettings`, `lib/storage/harnessSettings.ts`); connections and their
   keys are in `config.env` and the encrypted secret store; UI preferences in `lib/storage/uiPreferences.ts`.
@@ -244,8 +244,8 @@ The modules to open first in each area; the rest of an area shares their name pr
 | Prompt and context | `lib/prompt/prompts.ts`, `promptHead.ts`, `runContext.ts`, `context.ts` (history assembly, compaction), `contextPolicy.ts`, `outputBudget.ts`, `responseLanguage.ts` |
 | Tools | `lib/tools/tools.ts`, `toolExecutionPolicy.ts`, `toolMetadata.ts`, `toolApprovals.ts`, `toolApprovalPolicy.ts`, `toolOperations.ts`, `onDemandTools.ts`, `untrustedContent.ts`, `backgroundCommands.ts`, `browserTool.ts`, `pageFetch.ts`, `search.ts`, `xSearch.ts`, `imageGeneration.ts`, `skills.ts` |
 | Team | `lib/bots.ts`, `defaultBots.ts` (generated), `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
-| Harness and verification | the pure `lib/harness/`; `lib/taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts` |
-| Review (Jev) | `lib/typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts` |
+| Harness and verification | the pure `lib/harness/`; `lib/review/taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts` |
+| Review (Jev) | `lib/review/typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts` |
 | Memory and learning | `lib/memory/agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |
 | Models | `lib/models/provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
 | Data | `lib/storage/db.ts`, `taskSchema.ts`, `dbBackup.ts`, `deletionOutbox.ts`, `undoableDelete.ts`, `harnessSettings.ts`, `uiPreferences.ts`, `receipts.ts`, `runExport.ts` |

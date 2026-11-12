@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { detectLanguage, responseLanguage } from "../lib/prompt/responseLanguage.ts";
 import { responseLanguageReminder } from "../lib/prompt/prompts.ts";
 import { CONTINUE_PROMPT, isContinuePrompt } from "../lib/continuePrompt.ts";
-import { continuationBrief } from "../lib/reviewPresentation.ts";
+import { continuationBrief } from "../lib/review/reviewPresentation.ts";
 
 const code = text => detectLanguage(text)?.code ?? null;
 

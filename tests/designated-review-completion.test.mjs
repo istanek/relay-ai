@@ -8,7 +8,7 @@ import { beginRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
 import { getBot, saveBot } from '../lib/bots.ts';
 import { delegatedRuns } from '../lib/delegation.ts';
-import { finalReviewEvidence } from '../lib/finalReviewEvidence.ts';
+import { finalReviewEvidence } from '../lib/review/finalReviewEvidence.ts';
 
 const initial = { ...process.env }, cleanup = [];
 afterEach(async () => {

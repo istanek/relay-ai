@@ -1,4 +1,4 @@
-import type { Verification } from "./types";
+import type { Verification } from "../types";
 
 /** A shell could not start the saved checker. This is not a failed assertion
  * about the product. Preserve the recorded failure even if a later wrapper makes

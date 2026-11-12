@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { VerificationPlan } from "./verification";
-import { activeChecks } from "./harness/contract";
+import { activeChecks } from "../harness/contract";
 
 // Next may emit this module in more than one server chunk. Share the ALS instance,
 // never a process-wide boolean, so one conversation cannot restrict another.

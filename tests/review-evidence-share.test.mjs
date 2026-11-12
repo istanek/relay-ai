@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evidenceShare, reviewRoute, reviewSummary } from "../lib/reviewPresentation.ts";
+import { evidenceShare, reviewRoute, reviewSummary } from "../lib/review/reviewPresentation.ts";
 
 /** An abstention with no leaning criterion: the shape that comes back as "Jev: not verified". */
 const uncertain = (evidenceBytes, gaps = ["evidence_truncated"]) => ({

@@ -248,7 +248,7 @@ export type ContractStatus = {
 
 /**
  * A project test runs the project's behavior; a build or typecheck only proves that it compiles. The name is the label
- * lib/projectChecks.ts generates ("Existing project test: <folder>"): the word "test" in a folder name does not count.
+ * lib/review/projectChecks.ts generates ("Existing project test: <folder>"): the word "test" in a folder name does not count.
  */
 export const projectCheckRunsBehavior = (name: string) => /^Existing project test: /.test(name);
 

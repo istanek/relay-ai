@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { closeDb, createConversation, getConversation, renameConversation, addMessage, updateMessage, listRuns, finishRun, deleteConversation } from "../lib/storage/db.ts";
 import { agentDocument, saveAgentDocument, agentSnapshot, putAgentMemory, listAgentMemories, forgetAgentMemory, searchSessions, recordAgentJournal, removeJournalFiles } from "../lib/memory/agentMemory.ts";
 import { executeTool } from "../lib/tools/tools.ts";
-import { EVIDENCE_BUDGET } from "../lib/typesafe.ts";
+import { EVIDENCE_BUDGET } from "../lib/review/typesafe.ts";
 import { splitHandle } from "../lib/prompt/observations.ts";
 import { beginRun } from "../lib/runs.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
@@ -15,7 +15,7 @@ import { withSettingsRevision } from "./settings-request.mjs";
 const saveSettings = async request => settingsRoutePost(await withSettingsRevision(request));
 import { search, searchReady } from "../lib/tools/search.ts";
 import { connectionSettings } from "../lib/models/connections.ts";
-import { onlyPartialReview, runHasOnlyPartialReview } from "../lib/reviewPresentation.ts";
+import { onlyPartialReview, runHasOnlyPartialReview } from "../lib/review/reviewPresentation.ts";
 import { jevAnswers, fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
 
 const originalEnv = { ...process.env }, originalFetch = globalThis.fetch, cleanups = [];
@@ -45,7 +45,7 @@ test("partial-review presentation never hides genuine concerns, uncertainty or f
 
 test("automatic chat titles also work after partial Jev review and cannot overwrite a manual rename", async () => {
   const root = setup();
-  // Larger than the reviewer is ever shown, so the review is genuinely one made on excerpts (lib/typesafe.ts).
+  // Larger than the reviewer is ever shown, so the review is genuinely one made on excerpts (lib/review/typesafe.ts).
   writeFileSync(join(root, "evidence.txt"), "Evidence ".repeat(Math.ceil(EVIDENCE_BUDGET / 9) + 2000));
   const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, {}, "jev-test"))));
   cleanups.push(() => jev.close()); Object.assign(process.env, { TYPESAFE_ENABLED: "true", TYPESAFE_API_KEY: "test-jev-only", TYPESAFE_BASE_URL: jev.url });

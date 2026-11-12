@@ -6,8 +6,8 @@ import { resolveEndpoint } from "./models/provider";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./integrations/googleWorkspacePolicy";
 import { operationsForRun, releaseWorkspaceWriter } from "./tools/toolOperations";
 import { quiesceRunResources } from "./runResources";
-import { artifactManifest, artifactPaths, verificationIsCurrent, verificationWithSourcesIsCurrent } from "./artifactVerification";
-import { uniqueArtifactPaths } from "./artifactPaths";
+import { artifactManifest, artifactPaths, verificationIsCurrent, verificationWithSourcesIsCurrent } from "./review/artifactVerification";
+import { uniqueArtifactPaths } from "./review/artifactPaths";
 import { codingChildren, codingConnectionHash, codingContractRequirement, codingStore, codingTask } from "./codingOrchestrationState";
 import { markTaskAction, taskContext } from "./taskCoordinator";
 import { taskTransaction } from "./storage/taskSchema";
@@ -20,10 +20,10 @@ import type { CodingPhase } from "./harness/completion";
 import { getFileChange, listFileChanges } from "./tools/fileChanges";
 import { lineDiff } from "./platform/lineDiff";
 import type { ToolContext } from "./tools/tools";
-import { invalidCheckerReason } from "./verificationFailure";
+import { invalidCheckerReason } from "./review/verificationFailure";
 import { codingParentReviewReserve } from "./codingReviewBudget";
 import { codingWorkerEvidence } from "./codingWorkerEvidence";
-import { sourceReadCoverage } from "./sourceReadCoverage";
+import { sourceReadCoverage } from "./review/sourceReadCoverage";
 import { codingAssignment } from "./codingAssignment";
 
 /** A worker batch that ended because its model did not answer (HTTP 5xx/429, a connection that failed or dropped, no output). */
@@ -295,7 +295,7 @@ type CodingChildren = ReturnType<typeof codingChildren>;
  * The review gate asks this before verify_task; it is one question with one answer, whoever asks.
  */
 function reviewNeeds(runId: string, parent: CodingRun, children: CodingChildren, child: CodingChildren[number]): ReviewNeeds | { blocked: string } {
-  // The same deliverables verification checks (lib/artifactVerification.ts artifactPaths): one list, so the review can
+  // The same deliverables verification checks (lib/review/artifactVerification.ts artifactPaths): one list, so the review can
   // never ask about a file verification no longer counts, such as the target of a replaced check (live ABYSS run, 2026-11-10).
   let paths: string[];
   try { paths = uniqueArtifactPaths(artifactPaths(parent.conversation_id, runId), parent.workspace); }

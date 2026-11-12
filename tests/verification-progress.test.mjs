@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RunProgress, PROGRESS_CORRECTION } from '../lib/runProgress.ts';
-import { verificationForModel } from '../lib/verification.ts';
+import { verificationForModel } from '../lib/review/verification.ts';
 import { observeProgress } from '../lib/runLoopDispatch.ts';
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages, saveContract } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';

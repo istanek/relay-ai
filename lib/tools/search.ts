@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { combinedSignal } from "../platform/limits";
 import { fetchPublicPage, MAX_PAGE_BYTES, PageAddressError, PageAdmissionError, assertPageReadAllowed, type PageResponse, type PageFetchOptions } from "./pageFetch";
-import { sourcePageIssue, type SourcePageIssue } from "../sourcePageQuality";
+import { sourcePageIssue, type SourcePageIssue } from "../review/sourcePageQuality";
 
 export type SearchResult = {
   title: string;

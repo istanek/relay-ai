@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { closeDb, createConversation, addMessage, finishRun, saveContract } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { reviewAnswer, reviewVerdict } from "../lib/typesafe.ts";
-import { EARLIER_ROWS, FEW_TOOL_ROWS, reviewEvidence } from "../lib/reviewEvidence.ts";
-import { REVIEW_LOG_BYTES, reviewLogFields } from "../lib/reviewLog.ts";
-import { GAP_ORDER, blockingGaps } from "../lib/reviewCoverage.ts";
-import { LEAN_MASS, PROBLEM_LEAN, REVIEW_THRESHOLDS, choiceDecision, negativeLeans, noulDecision, reviewGapNotes } from "../lib/reviewPresentation.ts";
+import { reviewAnswer, reviewVerdict } from "../lib/review/typesafe.ts";
+import { EARLIER_ROWS, FEW_TOOL_ROWS, reviewEvidence } from "../lib/review/reviewEvidence.ts";
+import { REVIEW_LOG_BYTES, reviewLogFields } from "../lib/review/reviewLog.ts";
+import { GAP_ORDER, blockingGaps } from "../lib/review/reviewCoverage.ts";
+import { LEAN_MASS, PROBLEM_LEAN, REVIEW_THRESHOLDS, choiceDecision, negativeLeans, noulDecision, reviewGapNotes } from "../lib/review/reviewPresentation.ts";
 import { scrub } from "../lib/platform/log.ts";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 

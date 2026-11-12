@@ -32,7 +32,7 @@ const digest = file => createHash("sha256").update(readFileSync(file)).digest("h
 const proof = { actualJev: true, actualLocalReadTool: true, providerMocks: false, seededCandidates: true,
   autonomousEndToEnd: false, installedProfileAccessed: false, secretFilesWritten: false,
   evidenceSha256: digest(join(workspace, "reference.txt")), sourceSha256: Object.fromEntries(
-    ["lib/reviewRecovery.ts", "lib/reviewRecoveryScope.ts", "lib/runLoopCompletion.ts", "lib/typesafe.ts"].map(file => [file, digest(join(root, file))])),
+    ["lib/review/reviewRecovery.ts", "lib/review/reviewRecoveryScope.ts", "lib/runLoopCompletion.ts", "lib/review/typesafe.ts"].map(file => [file, digest(join(root, file))])),
   scenarios: [], passed: false };
 const runs = [];
 async function scenario(name) {

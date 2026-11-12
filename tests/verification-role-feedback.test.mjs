@@ -11,7 +11,7 @@ import { recordTaskContract, taskContext } from "../lib/taskCoordinator.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { releaseWorkspaceWriter } from "../lib/tools/toolOperations.ts";
 import { queueMessage, queuedMessages } from "../lib/steering.ts";
-import { verificationForModel } from "../lib/verification.ts";
+import { verificationForModel } from "../lib/review/verification.ts";
 import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
 import { defineContract } from "../lib/harness/contract.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { prepareResearchChecks } from "../lib/researchChecks.ts";
+import { prepareResearchChecks } from "../lib/review/researchChecks.ts";
 
 const evidence = (id, tool, result, extra = {}) => ({ id, tool, state: "done", requested_action: null, action_excerpted: false,
   result: typeof result === "string" ? result : JSON.stringify(result), excerpted: false, ...extra });

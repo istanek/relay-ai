@@ -71,7 +71,7 @@ async function request(messages: Message[], cfg: TurnConfig, stream: boolean, si
       if (retry) { await waitForProviderRetry(retry, cfg.endpoint.id, cfg.model, signal, retryObserver); continue; }
     }
     // In the OpenAI-compatible path's words, so the run's banner names the connection and hides Continue for a refused
-    // key (lib/reviewPresentation.ts failureNotice; review 2026-10-21).
+    // key (lib/review/reviewPresentation.ts failureNotice; review 2026-10-21).
     throw new ModelEndpointError(`Model endpoint "${cfg.endpoint.label}" returned ${response.status}. ${detail}`, detail);
   }
   throw new Error("Anthropic returned no response.");

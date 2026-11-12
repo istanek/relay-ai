@@ -2,7 +2,7 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import type { DiagnosticsReport } from "@/lib/diagnostics";
 import type { BackupRemovalStatus } from "@/lib/storage/dbBackup";
-import { reviewWeekLine } from "@/lib/reviewPresentation";
+import { reviewWeekLine } from "@/lib/review/reviewPresentation";
 import { LocalWindowLimits } from "./LocalWindowLimits";
 import JevUsageView from "./JevUsageView";
 

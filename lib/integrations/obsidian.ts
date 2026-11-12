@@ -7,7 +7,7 @@ import { getBot } from "../bots";
 import { agentJournalMetadata, listAgentMemories, memoryBotId, memorySafeText } from "../memory/agentMemory";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { resolveInside, workspaceRoot } from "../tools/workspace";
-import { receiptReviewSummary } from "../reviewPresentation";
+import { receiptReviewSummary } from "../review/reviewPresentation";
 import { maskKnownSecrets } from "../security/secretValues";
 import type { RunReceipt } from "../types";
 import { listLearnedProcedures } from "../memory/learnedProcedures";

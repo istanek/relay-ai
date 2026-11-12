@@ -29,7 +29,7 @@ Object.assign(process.env, { SPARK_CHAT_DB: join(folder, 'test.db'), SPARK_AGENT
   LLM_ACTUAL_TYPE: process.env.SPARK_LIVE_MODEL_TYPE || 'ollama', LLM_ACTUAL_MODEL: process.env.SPARK_LIVE_MODEL || 'glm-5.3-flash' });
 const { closeDb, setSetting } = await import('../lib/storage/db.ts');
 const { automaticTaskRoute } = await import('../lib/taskRouting.ts');
-const { withRoutingUsageBatch } = await import('../lib/jevRoutingUsage.ts');
+const { withRoutingUsageBatch } = await import('../lib/review/jevRoutingUsage.ts');
 const { bots } = await import('../lib/bots.ts');
 const roster = bots();
 setSetting('harness.settings', JSON.stringify({ typeSafeEnabled: false, maxTaskRequests: 160 }));

@@ -191,7 +191,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
       log("warn", "provider.fetch_failed", { endpoint: cfg.endpoint.id, attempt: retries + 1, ...describeError(error) });
       if (retries++ < 2) { await wait(300 * retries, signal); continue; }
       // A bare "fetch failed" named neither the connection nor the reason (2026-10-17: three connect timeouts on the
-      // Tailscale server). The run's banner reads both from here (lib/reviewPresentation.ts failureNotice). Only fetch's
+      // Tailscale server). The run's banner reads both from here (lib/review/reviewPresentation.ts failureNotice). Only fetch's
       // own TypeError is the network; the task ledger's refusals keep their words.
       if (!(error instanceof TypeError)) throw error;
       const code = describeError(error).code ?? "connection failed";

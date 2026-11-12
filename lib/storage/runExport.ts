@@ -1,8 +1,8 @@
 import { db, getRun } from "./db";
 import { splitHandle } from "../prompt/observations";
 import { snapshotSecretMasker } from "../security/secretValues";
-import { receiptReviewSummary } from "../reviewPresentation";
-import { jevUsageForRun } from "../jevUsage";
+import { receiptReviewSummary } from "../review/reviewPresentation";
+import { jevUsageForRun } from "../review/jevUsage";
 import { runWithCurrentOperations } from "./runOperationView";
 
 /** A user-requested diagnostic download, not a prompt, backup or replay format. */

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { invalidCheckerReason } from "../lib/verificationFailure.ts";
+import { invalidCheckerReason } from "../lib/review/verificationFailure.ts";
 
 const result = (target, stderr, passed = false) => ({ passed, results: [{ passed, check: { kind: "command", target, description: "Check UI" }, evidence: { stderr } }] });
 const missing = "browser-based : The term 'browser-based' is not recognized\n + FullyQualifiedErrorId : CommandNotFoundException";

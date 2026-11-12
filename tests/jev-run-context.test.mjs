@@ -7,8 +7,8 @@ import { getBot } from "../lib/bots.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { codingStore, codingTask, pinCodingConfig, prepareCodingConfig } from "../lib/codingOrchestrationState.ts";
-import { beginJevRequest, finishJevRequest, jevUsageForRun } from "../lib/jevUsage.ts";
-import { jevRunInstruction, jevRunState } from "../lib/jevRunContext.ts";
+import { beginJevRequest, finishJevRequest, jevUsageForRun } from "../lib/review/jevUsage.ts";
+import { jevRunInstruction, jevRunState } from "../lib/review/jevRunContext.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {

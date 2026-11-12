@@ -2,7 +2,7 @@
  * The check vocabulary of a task contract: what a check can say, and whether a given check is well formed.
  *
  * Pure module. It knows nothing about the database, Electron or the run loop, so another harness can use it
- * as is. Running checks is the job of the runners in lib/verification.ts; this file only decides whether a
+ * as is. Running checks is the job of the runners in lib/review/verification.ts; this file only decides whether a
  * check is valid and which requirements it can prove.
  *
  * Every rule here exists for one of two reasons:

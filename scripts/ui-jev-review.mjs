@@ -238,7 +238,7 @@ try {
       assert.equal(await page.getByRole("button", { name: "Continue task", exact: true }).count(), 0, "a completed run offers no Continue");
       await shot("not-verified-receipt-light.png");
       // The step list in Run details says the same in words. It does not repeat the badge's "Jev: not verified"
-      // (lib/reviewPresentation.ts): the state carries the mark and the detail says what was and was not judged.
+      // (lib/review/reviewPresentation.ts): the state carries the mark and the detail says what was and was not judged.
       await page.locator('.sp-run-steps li[data-state="unverified"]')
         .getByText(/neither a verification pass nor a confirmed error/).waitFor();
       // The downloaded run record says the same as the badge.
@@ -257,7 +257,7 @@ try {
       await shot("leaning-dark.png");
       await page.locator(".sp-run-outcome").getByRole("button", { name: "View details", exact: true }).click();
       // A lean gives continuationBrief something to hand the next run, so the button carries it instead of saying
-      // only "Continue task" (lib/reviewPresentation.ts).
+      // only "Continue task" (lib/review/reviewPresentation.ts).
       await page.getByRole("button", { name: "Continue and address the review", exact: true }).waitFor();
       // The run's reason is the lean, on the Jev step and in the run record, and Run details does not repeat it as an error.
       assert.equal((await (await reviewStep("warning")).locator("small").first().textContent()).trim(), reason);

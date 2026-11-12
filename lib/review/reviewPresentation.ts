@@ -1,6 +1,6 @@
-import type { AgentRun, CoverageGap, ReviewAnswer, ReviewThresholds, ReviewWeek, SemanticReview, RunReceipt } from "./types";
+import type { AgentRun, CoverageGap, ReviewAnswer, ReviewThresholds, ReviewWeek, SemanticReview, RunReceipt } from "../types";
 import { blockingGaps } from "./reviewCoverage";
-import { CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD } from "./continuePrompt";
+import { CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD } from "../continuePrompt";
 import { verificationScope } from "./verificationScope";
 /** Fixer imports it from here; the one definition is lib/continuePrompt.ts. */
 export { CONTINUE_PROMPT };
@@ -27,7 +27,7 @@ export const NOUL_YES = 0.80, NOUL_NO = 0.30, NOUL_YES_WITH_GAP = 0.85, CHOICE_D
  * 2026-09-25 removes, while a lean below the cut still completes visibly as "Jev: not verified". Step R shipped 0.60;
  * the owner raised it to 0.70 on 2026-10-01 (too low a cut). So unsupported_completion leans from 0.70 up to its flag at
  * 0.80, while a noul whose problem answer is "no" (research_grounded) reaches 70 % only where NOUL_NO already decides it.
- * review.finished logs the split of every answer that leans by its split (lib/reviewLog.ts) to check the cut against
+ * review.finished logs the split of every answer that leans by its split (lib/review/reviewLog.ts) to check the cut against
  * real reviews. Every review stores it, so a retune applies to new runs only.
  */
 export const PROBLEM_LEAN = 0.70;

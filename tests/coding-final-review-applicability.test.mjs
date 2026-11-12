@@ -9,11 +9,11 @@ import { executeRun } from '../lib/execution.ts';
 import { getBot, saveBot } from '../lib/bots.ts';
 import { delegatedRuns } from '../lib/delegation.ts';
 import { pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from '../lib/codingOrchestrationState.ts';
-import { codingReviewApplicability } from '../lib/reviewApplicability.ts';
-import { finalReviewEvidence } from '../lib/finalReviewEvidence.ts';
+import { codingReviewApplicability } from '../lib/review/reviewApplicability.ts';
+import { finalReviewEvidence } from '../lib/review/finalReviewEvidence.ts';
 import { buildReceipt } from '../lib/storage/receipts.ts';
 import { bindRunToTask, taskContext } from '../lib/taskCoordinator.ts';
-import { receiptReviewSummary } from '../lib/reviewPresentation.ts';
+import { receiptReviewSummary } from '../lib/review/reviewPresentation.ts';
 
 const initial = { ...process.env }, cleanup = [];
 const codingNA = { applicability: 'not_applicable', reason: 'coding_orchestration' };

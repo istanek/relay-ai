@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { githubDocumentIdentity, sameSourceDocument } from "../lib/sourceUrlIdentity.ts";
-import { prepareResearchChecks } from "../lib/researchChecks.ts";
+import { githubDocumentIdentity, sameSourceDocument } from "../lib/review/sourceUrlIdentity.ts";
+import { prepareResearchChecks } from "../lib/review/researchChecks.ts";
 
 const blob = "https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md";
 const raw = "https://raw.githubusercontent.com/ggml-org/llama.cpp/master/docs/build.md";

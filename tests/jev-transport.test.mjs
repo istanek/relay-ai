@@ -5,7 +5,7 @@ import { closeDb, createConversation, addMessage, db, finishRun, getJudgment } f
 import { beginRun } from "../lib/runs.ts";
 import { taskContext } from "../lib/taskCoordinator.ts";
 import { withTaskUsageContext } from "../lib/taskUsageContext.ts";
-import { judgeStart, reviewAnswer } from "../lib/typesafe.ts";
+import { judgeStart, reviewAnswer } from "../lib/review/typesafe.ts";
 import { jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, originalFetch = globalThis.fetch, cleanups = [];

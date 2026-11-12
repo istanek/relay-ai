@@ -12,9 +12,9 @@ import type { AgentRun, Attachment, RunReceipt, RunStats, ToolStageState } from 
 import type { ReviewFile } from "./CodeReview";
 import { isMarkdown, isImage, OpenFileButton } from "./ArtifactPreview";
 import { declaredArtifactsFromRun, websiteArtifactsFromRun } from "@/lib/chatTurns";
-import { verificationScope } from "@/lib/verificationScope";
+import { verificationScope } from "@/lib/review/verificationScope";
 type Stage = { id: string; label: string; detail?: string; state: ToolStageState; attachments?: Attachment[] };
-import { continuationBrief, isReviewReason, reviewGapNotes, reviewRows, receiptReviewSummary, runNotice } from "@/lib/reviewPresentation";
+import { continuationBrief, isReviewReason, reviewGapNotes, reviewRows, receiptReviewSummary, runNotice } from "@/lib/review/reviewPresentation";
 
 import MemoryActivity from "./MemoryActivity";
 const NO_STAGES: Stage[] = [];

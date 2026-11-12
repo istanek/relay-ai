@@ -2,8 +2,8 @@ import { db, getAgentState, getRun, listMessages, listRuns, type MessageRow } fr
 import { activeChecks, contractStatus, readContract } from "../harness/contract";
 import { splitHandle } from "./observations";
 import { recordedTaskPlan, taskContext, TASK_WORKING_NOTES_CHARS } from "../taskCoordinator";
-import { finalReviewEvidence } from "../finalReviewEvidence";
-import { verificationIsCurrent } from "../artifactVerification";
+import { finalReviewEvidence } from "../review/finalReviewEvidence";
+import { verificationIsCurrent } from "../review/artifactVerification";
 import { codingReviewState } from "../codingOrchestration";
 import { codingIntakeInstruction, codingTask } from "../codingOrchestrationState";
 import type { TaskContract } from "../types";

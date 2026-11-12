@@ -1,4 +1,4 @@
-import type { ReviewAnswer, SemanticReview } from "./types";
+import type { ReviewAnswer, SemanticReview } from "../types";
 import { reviewAnswers } from "./reviewPresentation";
 
 /**

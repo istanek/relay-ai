@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { researchSentences } from "../lib/researchSentences.ts";
-import { prepareResearchChecks } from "../lib/researchChecks.ts";
+import { researchSentences } from "../lib/review/researchSentences.ts";
+import { prepareResearchChecks } from "../lib/review/researchChecks.ts";
 
 function sentences(text) {
   const ranges = researchSentences(text);

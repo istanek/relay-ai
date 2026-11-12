@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { failureNotice, runNotice } from "../lib/reviewPresentation.ts";
+import { failureNotice, runNotice } from "../lib/review/reviewPresentation.ts";
 
 /**
  * A failed run used to read "The agent could not finish this task" whatever broke: on 2026-10-17 the Tailscale server

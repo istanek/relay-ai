@@ -1,12 +1,12 @@
-import { codingParentRun, codingTask } from "./codingOrchestrationState";
-import { readContract } from "./harness/contract";
+import { codingParentRun, codingTask } from "../codingOrchestrationState";
+import { readContract } from "../harness/contract";
 import { realpathSync } from "node:fs";
-import { db, getRun, listAttachments, listMessages } from "./storage/db";
-import { taskContext } from "./taskCoordinator";
-import { splitHandle } from "./prompt/observations";
-import { readWorkspaceFile, resolveInside } from "./tools/workspace";
+import { db, getRun, listAttachments, listMessages } from "../storage/db";
+import { taskContext } from "../taskCoordinator";
+import { splitHandle } from "../prompt/observations";
+import { readWorkspaceFile, resolveInside } from "../tools/workspace";
 import { sourceReadCoverage } from "./sourceReadCoverage";
-import type { RunReceipt } from "./types";
+import type { RunReceipt } from "../types";
 
 const LOCAL_SOURCE_TOOLS = new Set(["list_files", "read_file", "search_files", "view_image"]);
 const canonicalPath = (path: string) => { const value = realpathSync(path); return process.platform === "win32" ? value.toLowerCase() : value; };
@@ -81,7 +81,7 @@ const SCREEN_TOOLS = new Set(["view_shared_screen", "read_chrome_tab", "control_
 /** The run's own bookkeeping: rows no answer rests on. */
 const NO_EVIDENCE_TOOLS = new Set(["update_plan", "set_task_contract", "revise_checks", "review_answer", "learn_run", "recover_output", "recover_stream"]);
 /**
- * Jev reads text only (lib/typesafe.ts, images_omitted). A run that worked from the shared screen or a Chrome tab, and
+ * Jev reads text only (lib/review/typesafe.ts, images_omitted). A run that worked from the shared screen or a Chrome tab, and
  * from nothing else, has its evidence in pixels Jev never receives: from 2026-10-16, 16 of 26 reviews had images
  * omitted and gave 13 abstentions, most of which held the run for review. The badge stopped meaning anything, and each
  * review was a metered request. Such a run is not sent; its receipt says it was not checked. A run with any other

@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { uniqueArtifactPaths } from '../lib/artifactPaths.ts';
-import { artifactManifest, independentArtifactChecks } from '../lib/artifactVerification.ts';
+import { uniqueArtifactPaths } from '../lib/review/artifactPaths.ts';
+import { artifactManifest, independentArtifactChecks } from '../lib/review/artifactVerification.ts';
 import { tempWorkspace } from './helpers.mjs';
 
 function aliasedWorkspace(t) {

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { resolveInside } from "./tools/workspace";
+import { resolveInside } from "../tools/workspace";
 
 const MAX_FILES = 5000;
 

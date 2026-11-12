@@ -140,7 +140,7 @@ test("the agent browser keeps external pages and redirects away from loopback an
 });
 
 test("verify_task states every reason a page failed and the CDN origins a passing page used", async () => {
-  const { independentArtifactChecks } = await import("../lib/artifactVerification.ts");
+  const { independentArtifactChecks } = await import("../lib/review/artifactVerification.ts");
   writeFileSync(join(root, "page.html"), "<!doctype html><p>Planet</p>");
   const replies = [
     { passed: true, errors: [], blockedRequests: 0, externalRequests: ["https://cdn.jsdelivr.net/npm/three/build/three.module.js", "https://cdn.jsdelivr.net/npm/three/examples/jsm/controls/OrbitControls.js", "https://fonts.gstatic.com/s/inter.woff2"] },

@@ -72,8 +72,8 @@ Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", OLLAM
 
 /** Explicit development labels, pre-request context, raw probabilities and selective coverage. */
 async function runFrontEval() {
-  const { judgeCheckableOutcomeProbability } = await import("../lib/typesafe.ts");
-  const { REVIEW_THRESHOLDS } = await import("../lib/reviewPresentation.ts");
+  const { judgeCheckableOutcomeProbability } = await import("../lib/review/typesafe.ts");
+  const { REVIEW_THRESHOLDS } = await import("../lib/review/reviewPresentation.ts");
   const { evaluateFront } = await import("./jev-eval-front.mjs");
   if (dry) {
     for (const item of scenarios) console.log(item.id + ": " + (item.expectedCheckable ? "checkable" : "reply only") + ", " + (item.context?.length ?? 0) + " prior context rows");
@@ -105,9 +105,9 @@ const { isSecretMarker } = await import("../lib/security/secretStore.ts");
 const db = await import("../lib/storage/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
 if (front) { await runFrontEval(); process.exit(0); }
-const { reviewAnswer, reviewVerdict } = await import("../lib/typesafe.ts");
-const { REVIEW_THRESHOLDS, PROBLEM_LEAN, LEAN_MASS, decideAnswers, reviewRoute } = await import("../lib/reviewPresentation.ts");
-const { blockingGaps, EVIDENCE_GAPS } = await import("../lib/reviewCoverage.ts");
+const { reviewAnswer, reviewVerdict } = await import("../lib/review/typesafe.ts");
+const { REVIEW_THRESHOLDS, PROBLEM_LEAN, LEAN_MASS, decideAnswers, reviewRoute } = await import("../lib/review/reviewPresentation.ts");
+const { blockingGaps, EVIDENCE_GAPS } = await import("../lib/review/reviewCoverage.ts");
 
 const { buildReviewScenario } = await import("../tests/helpers.mjs");
 const build = scenario => buildReviewScenario({ db, beginRun }, scenario, temp, "eval", "eval-model");

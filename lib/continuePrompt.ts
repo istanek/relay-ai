@@ -1,5 +1,5 @@
 /**
- * What Continue sends (app/page.tsx), and the reviewer's brief that takes its place after a hold (lib/reviewPresentation.ts).
+ * What Continue sends (app/page.tsx), and the reviewer's brief that takes its place after a hold (lib/review/reviewPresentation.ts).
  *
  * Both are the app's words, not the user's, and English whatever the chat is in. Read as the user's newest message, they
  * made the language detector answer Czech chats in English after every Continue (audit, 2026-10-21), so

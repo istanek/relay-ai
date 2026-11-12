@@ -8,8 +8,8 @@ import { beginRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
 import { getBot, saveBot } from '../lib/bots.ts';
 import { delegatedRuns } from '../lib/delegation.ts';
-import { finalReviewEvidence } from '../lib/finalReviewEvidence.ts';
-import { reviewReason, reviewRoute } from '../lib/reviewPresentation.ts';
+import { finalReviewEvidence } from '../lib/review/finalReviewEvidence.ts';
+import { reviewReason, reviewRoute } from '../lib/review/reviewPresentation.ts';
 import { cancelRunLearning, settleRunLearning } from '../lib/memory/runLearning.ts';
 
 const originalEnv = { ...process.env }, cleanups = [];

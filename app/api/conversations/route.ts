@@ -4,7 +4,7 @@ import type { RunStatus } from "@/lib/types";
 import { assertBotRoutingTransfer, bindBotRoutingTransfer } from "@/lib/botRouting";
 import { assertCodingRoute, automaticCodingConfig, bindCodingRoute } from "@/lib/codingRouting";
 import { codingStore } from "@/lib/codingOrchestrationState";
-import { registerRoutingUsageTarget } from "@/lib/jevRoutingUsage";
+import { registerRoutingUsageTarget } from "@/lib/review/jevRoutingUsage";
 import { isPortableFixer } from "@/lib/integrations/portableFixer";
 import { searchConversations } from "@/lib/storage/conversationSearch";
 import { codingActivities } from "@/lib/codingActivity";

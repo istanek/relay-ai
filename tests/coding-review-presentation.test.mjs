@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { receiptReviewSummary, runReviewSummary, runNotice } from "../lib/reviewPresentation.ts";
+import { receiptReviewSummary, runReviewSummary, runNotice } from "../lib/review/reviewPresentation.ts";
 
 test("coding N/A is persisted neutral workflow context, never a check pass or a yellow warning", () => {
   const receipt = { semanticReview: null, jevReview: { applicability: "not_applicable", reason: "coding_orchestration" } };

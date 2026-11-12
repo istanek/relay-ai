@@ -6,7 +6,7 @@ import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, 
 import { bindRunToTask, recordTaskContract } from '../lib/taskCoordinator.ts';
 import { codingStore } from '../lib/codingOrchestrationState.ts';
 import { executeTool } from '../lib/tools/tools.ts';
-import { finalReviewEvidence } from '../lib/finalReviewEvidence.ts';
+import { finalReviewEvidence } from '../lib/review/finalReviewEvidence.ts';
 import { recordExternalOperation } from '../lib/tools/toolOperations.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 

@@ -10,7 +10,7 @@ import { addMessage, closeDb, createConversation, finishRun, getAgentState, list
 import { getBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { delegateTasks } from "../lib/delegation.ts";
-import { registeredArtifacts } from "../lib/artifactRegistry.ts";
+import { registeredArtifacts } from "../lib/review/artifactRegistry.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { asSpecialist, asWorker, executionRole, workerToolAllowed, specialistOutputs } from "../lib/workerPolicy.ts";
 import { evaluateCompletion } from "../lib/harness/completion.ts";

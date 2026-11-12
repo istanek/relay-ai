@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { continuationBrief } from "../lib/reviewPresentation.ts";
+import { continuationBrief } from "../lib/review/reviewPresentation.ts";
 
 /**
  * Continue used to send the same sentence whatever had happened, so a run the reviewer held back resumed with no word

@@ -1,5 +1,5 @@
-import type { AcceptanceCheck, BrowserCheckStep } from "./types";
-import { normalizeBrowserAssertion } from "../electron/browser-acceptance-contract.js";
+import type { AcceptanceCheck, BrowserCheckStep } from "../types";
+import { normalizeBrowserAssertion } from "../../electron/browser-acceptance-contract.js";
 
 export type BrowserAssertion = { assertion: NonNullable<AcceptanceCheck["assertion"]>; selector: string; expected?: string; minCount?: number; animated?: boolean };
 /** heldBeforeSteps: it passed, and was already true on the fresh page before the check's steps (electron/browser-acceptance-contract.js, comparableBeforeSteps). */

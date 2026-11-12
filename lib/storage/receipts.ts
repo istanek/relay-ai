@@ -5,13 +5,13 @@ import type { RunReceipt } from "../types";
 import { taskContext } from "../taskCoordinator";
 import { operationsForRun } from "../tools/toolOperations";
 import { codingStore, codingTask } from "../codingOrchestrationState";
-import { codingReviewApplicability } from "../reviewApplicability";
-import { sourcePageIssue } from "../sourcePageQuality";
-import { jevUsageForRun } from "../jevUsage";
+import { codingReviewApplicability } from "../review/reviewApplicability";
+import { sourcePageIssue } from "../review/sourcePageQuality";
+import { jevUsageForRun } from "../review/jevUsage";
 import { actionFingerprint, successfulToolResult } from "../failureCorrelation";
-import { registeredArtifacts } from "../artifactRegistry";
-import { pinWorkerProjectChecks } from "../codingVerification";
-import { artifactPaths } from "../artifactVerification";
+import { registeredArtifacts } from "../review/artifactRegistry";
+import { pinWorkerProjectChecks } from "../review/codingVerification";
+import { artifactPaths } from "../review/artifactVerification";
 
 const artifactKey = (path: string) => process.platform === "win32" ? path.replaceAll("\\", "/").toLowerCase() : path;
 

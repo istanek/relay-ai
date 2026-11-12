@@ -1,4 +1,4 @@
-import type { JevUsageSummary, JevUsageTotals } from "./jevUsageTypes";
+import type { JevUsageSummary, JevUsageTotals } from "./review/jevUsageTypes";
 
 const count = (value: number) => value.toLocaleString("en-US");
 const PURPOSE_LABELS: Record<string, string> = {

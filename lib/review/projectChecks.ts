@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
-import { resolveInside, startWorkspaceCommand } from "./tools/workspace";
-import { findDevelopmentExecutable, findNpmCli } from "./tools/runtimePaths";
-import { excerpt } from "./platform/limits";
-import type { AcceptanceCheck, CheckResult, Emit } from "./types";
+import { resolveInside, startWorkspaceCommand } from "../tools/workspace";
+import { findDevelopmentExecutable, findNpmCli } from "../tools/runtimePaths";
+import { excerpt } from "../platform/limits";
+import type { AcceptanceCheck, CheckResult, Emit } from "../types";
 
 export type ProjectCheckInput = { path: string; sha256: string; bytes: number; missing?: true };
 export type ProjectCheck = { check: AcceptanceCheck; cwd: string; timeoutMs: number; script?: string; kind: "syntax" | "project" };

@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { db, getAgentState, getRun, saveVerification } from "./storage/db";
-import { taskContext } from "./taskCoordinator";
-import { appendTaskEvent, taskTransaction } from "./storage/taskSchema";
-import { assertRunMayAct } from "./runLifecycle";
-import { resolveInside } from "./tools/workspace";
-import { splitHandle } from "./prompt/observations";
+import { db, getAgentState, getRun, saveVerification } from "../storage/db";
+import { taskContext } from "../taskCoordinator";
+import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
+import { assertRunMayAct } from "../runLifecycle";
+import { resolveInside } from "../tools/workspace";
+import { splitHandle } from "../prompt/observations";
 
 export type RegisteredArtifact = { runId: string; path: string; producer: string; sha256: string | null; bytes: number | null; temporary?: boolean };
 function store() {

@@ -7,10 +7,10 @@ import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
-import { verificationIsCurrent } from "../lib/artifactVerification.ts";
-import { planProjectChecks, runProjectChecks } from "../lib/projectChecks.ts";
+import { verificationIsCurrent } from "../lib/review/artifactVerification.ts";
+import { planProjectChecks, runProjectChecks } from "../lib/review/projectChecks.ts";
 import { findDevelopmentExecutable, findNpmCli } from "../lib/tools/runtimePaths.ts";
-import { verificationForModel } from "../lib/verification.ts";
+import { verificationForModel } from "../lib/review/verification.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const initial = { ...process.env }, cleanups = [];

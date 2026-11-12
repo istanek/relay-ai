@@ -10,8 +10,8 @@ import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { evaluateFinalAnswer } from "../lib/runLoopCompletion.ts";
 import { dispatchToolCall } from "../lib/runLoopDispatch.ts";
-import { currentReviewRecovery, reviewRecoveryIssues, assertReviewRecoveryTool } from "../lib/reviewRecovery.ts";
-import { REVIEW_THRESHOLDS } from "../lib/reviewPresentation.ts";
+import { currentReviewRecovery, reviewRecoveryIssues, assertReviewRecoveryTool } from "../lib/review/reviewRecovery.ts";
+import { REVIEW_THRESHOLDS } from "../lib/review/reviewPresentation.ts";
 import { CONTINUE_PROMPT } from "../lib/continuePrompt.ts";
 
 const initial = { ...process.env }, cleanup = [];

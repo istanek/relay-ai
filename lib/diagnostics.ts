@@ -10,12 +10,12 @@ import { lastEngineCheck } from "./models/nativeRuntime";
 import { bots } from "./bots";
 import type { ReviewWeek, RunSpeed, RunStats } from "./types";
 import { describeLocalWindow, type LocalWindowFacts, type WindowLimit } from "./models/localWindow";
-import { reviewSummary } from "./reviewPresentation";
-import { reviewWeek } from "./reviewWeek";
+import { reviewSummary } from "./review/reviewPresentation";
+import { reviewWeek } from "./review/reviewWeek";
 import { configPath, protectionNote, secretProtection } from "./security/secretStore";
 import { knownSecretValues } from "./security/secretValues";
 import { catalogBreakdown } from "./models/localWindowMinimum";
-import { jevUsageWeek } from "./jevUsage";
+import { jevUsageWeek } from "./review/jevUsage";
 import { runtimeHealthSnapshot, type RuntimeHealth } from "./platform/runtimeHealth";
 
 /**

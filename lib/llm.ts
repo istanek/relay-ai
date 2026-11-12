@@ -11,8 +11,8 @@ import { modelContext, reportedContextLimit } from "./models/modelContext";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "./prompt/promptHead";
 import { recallTaskMemory } from "./memory/memoryRecall";
 import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "./prompt/runContext";
-import { judgeCheckableOutcome, judgePlan } from "./typesafe";
-import { codingReviewApplicability } from "./reviewApplicability";
+import { judgeCheckableOutcome, judgePlan } from "./review/typesafe";
+import { codingReviewApplicability } from "./review/reviewApplicability";
 import { workspaceRoot } from "./tools/workspace";
 import type { Emit, RunStats, RunStatus } from "./types";
 import { OUTPUT_RECOVERY_HINT, OutputLimitError, effectiveOutputTokens, limitToTell, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, statedOutputTokens } from "./outputBudget";
@@ -31,7 +31,7 @@ import { handoffReferenceInstruction } from "./handoffReference";
 import { RunProgress, PROGRESS_CORRECTION } from "./runProgress";
 import { RunRecoveryEpisode } from "./runRecoveryEpisode";
 import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./steering";
-import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "./artifactVerification";
+import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "./review/artifactVerification";
 import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, unusableResponseReason, prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
@@ -47,9 +47,9 @@ import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type
 import { newTurnTelemetry } from "./models/turnTelemetry";
 import { modelReasoningSnapshot, runReasoning } from "./models/modelReasoning";
 import { echoAtRunStart } from "./prompt/reasoningEcho";
-import { suggestSkills } from "./jevAssistance";
-import { jevRunInstruction } from "./jevRunContext";
-import { missingRequestBrief } from "./requestBrief";
+import { suggestSkills } from "./review/jevAssistance";
+import { jevRunInstruction } from "./review/jevRunContext";
+import { missingRequestBrief } from "./review/requestBrief";
 import { runEvidenceContract } from "./prompt/runEvidenceContext";
 import { hasSelectedSharedScreen } from "./integrations/sharedScreen";
 import { chromeReadRequested, shouldSelectCurrentChromeTab } from "./integrations/chromeAuto";
@@ -410,7 +410,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     // Asked once, before the first round: does this request end in something a later check could look at? A run that
     // leaves a file or a command result behind is worth a contract, and almost none of them get one - the reviewer at
     // the end then has nothing to judge but two general questions. The judgment is advisory and fail-open: no answer,
-    // a slow service or a switched-off reviewer all leave the block exactly as it was (lib/typesafe.ts).
+    // a slow service or a switched-off reviewer all leave the block exactly as it was (lib/review/typesafe.ts).
     let assistance = "";
     if (!options.resume && !clarifyOnly) {
       try {

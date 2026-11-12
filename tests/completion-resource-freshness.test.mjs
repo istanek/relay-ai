@@ -10,7 +10,7 @@ import { addMessage, closeDb, createConversation, getAgentState, listMessages } 
 import { beginRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
 import { registerRunResource } from '../lib/runResources.ts';
-import { verificationIsCurrent } from '../lib/artifactVerification.ts';
+import { verificationIsCurrent } from '../lib/review/artifactVerification.ts';
 import { asWorker, asCodingWorker, requiresArtifactVerification } from '../lib/workerPolicy.ts';
 
 const cleanups = [], original = { ...process.env };

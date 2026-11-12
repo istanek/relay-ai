@@ -6,7 +6,7 @@ import { tempWorkspace } from './helpers.mjs';
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, setSetting } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { getBot } from '../lib/bots.ts';
-import { recordRunArtifacts } from '../lib/artifactRegistry.ts';
+import { recordRunArtifacts } from '../lib/review/artifactRegistry.ts';
 import { recordTaskContract, reserveTaskRound, taskContext, taskEvents } from '../lib/taskCoordinator.ts';
 import { codingTask, pinCodingConfig, prepareCodingConfig, recoverStalledCodingContinuation } from '../lib/codingOrchestrationState.ts';
 import { INSPECTION_STALL_REASON } from '../lib/runProgress.ts';

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { taskBudgetLabels, runNotice } from "../lib/reviewPresentation.ts";
+import { taskBudgetLabels, runNotice } from "../lib/review/reviewPresentation.ts";
 
 test("historical 21/80 attempt exhaustion does not claim shared task exhaustion", () => {
   const labels = taskBudgetLabels({ state: "budget_exhausted", attemptState: "budget_exhausted", roundsRemaining: 59 });

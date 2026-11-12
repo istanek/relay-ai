@@ -10,7 +10,7 @@ import { executeTool } from '../lib/tools/tools.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
 import { RunProgress } from '../lib/runProgress.ts';
 import { pageSource, sourcePageWireBytes } from '../lib/tools/sourcePaging.ts';
-import { sourceReadCoverage } from '../lib/sourceReadCoverage.ts';
+import { sourceReadCoverage } from '../lib/review/sourceReadCoverage.ts';
 import { asCodingWorker, workerInstruction } from '../lib/workerPolicy.ts';
 import { beginRun } from '../lib/runs.ts';
 import { runChat } from '../lib/llm.ts';

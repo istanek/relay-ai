@@ -258,10 +258,10 @@ Review musí mít vazbu na worker a konkrétní verzi jeho artefaktů.
 
 **P2 · kód.**
 
-[artifactVerification.ts](../../lib/artifactVerification.ts), ř. 18–37,
+[artifactVerification.ts](../../lib/review/artifactVerification.ts), ř. 18–37,
 odvozuje artefakty z konkrétních file checks a výsledků pojmenovaných
 file/image tools. HTML vytvořené shellem s čistě command kontraktem může
-zůstat mimo manifest. [verification.ts](../../lib/verification.ts),
+zůstat mimo manifest. [verification.ts](../../lib/review/verification.ts),
 ř. 81–85 a 131, může takové příkazy vyhodnotit jako úspěšné s prázdným
 seznamem artefaktů. Website/Open odkaz potřebuje právě důkaz artefaktu
 ([chatTurns.ts](../../lib/chatTurns.ts), ř. 57–75).
@@ -474,7 +474,7 @@ vyčerpáním ponechat prostor pro předání dosavadního výsledku a popis př
 nikoli spustit další worker a následně tvrdit, že úkol dokončil.
 Sdílený task budget je počet požadavků, nikoli univerzální tokenový či finanční
 strop. Startup Jev posouzení může být záměrně mimo task budget
-([typeSafe.ts](../../lib/typeSafe.ts), ř. 287); routing má samostatnou omezenou
+([typeSafe.ts](../../lib/review/typesafe.ts), ř. 287); routing má samostatnou omezenou
 evidenci ([routingModelUsage.ts](../../lib/routingModelUsage.ts)).
 
 ## Cílové invarianty

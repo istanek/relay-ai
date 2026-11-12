@@ -10,7 +10,7 @@ import { buildReceipt } from "../lib/storage/receipts.ts";
 import { GET as exportReceipt } from "../app/api/runs/[id]/receipt/route.ts";
 import { jevAnswers, fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
 import { disconnectMcp } from "../lib/integrations/mcpServers.ts";
-import { registeredArtifacts } from "../lib/artifactRegistry.ts";
+import { registeredArtifacts } from "../lib/review/artifactRegistry.ts";
 const cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); closeDb(); });
 function setup() {

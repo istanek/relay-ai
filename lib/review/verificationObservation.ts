@@ -1,5 +1,5 @@
-import { excerpt } from "./platform/limits";
-import { readContractStatus } from "./harness/contract";
+import { excerpt } from "../platform/limits";
+import { readContractStatus } from "../harness/contract";
 
 /** A bounded view of a saved verifier receipt, not a new verdict. Large test
  * output must not evict the requirements needed for the next repair. Full

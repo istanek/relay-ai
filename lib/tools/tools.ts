@@ -20,7 +20,7 @@ import { backgroundLimitError, pollBackgroundCommand, startBackgroundCommand, st
 import { markTaskAction, recordedTaskPlan, TASK_WORKING_NOTES_CHARS } from "../taskCoordinator";
 import { testFailureGuidance } from "./testFailureGuidance";
 import { codingCoordinatorToolAllowed } from "../codingCapabilities";
-import { acknowledgeArtifactScope, assertOutputArtifactRoles, assertTemporaryArtifact, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "../artifactRegistry";
+import { acknowledgeArtifactScope, assertOutputArtifactRoles, assertTemporaryArtifact, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "../review/artifactRegistry";
 import { notStarted } from "./failures";
 import { imageTargetProblem } from "./artifacts";
 import type { BotProfile, BotHandoff } from "../botTypes";
@@ -32,10 +32,10 @@ import { editWorkspaceFile, editWorkspaceLines, readWorkspaceFile, resolveInside
 import { listWorkspacePage } from "./workspaceListing";
 import { boundedNumber } from "../platform/limits";
 import { pageSource, sourcePageWireBytes } from "./sourcePaging";
-import { sourceReadPosition } from "../sourceReadCoverage";
+import { sourceReadPosition } from "../review/sourceReadCoverage";
 import type { Attachment, Emit, PlanStep } from "../types";
-import { prepareVerificationPlan, verificationForModel, verifyTask } from "../verification";
-import { contractInputChecks, contractToolDefinitions, CONTRACT_TOOLS, impliedContractTool, runContractTool } from "../taskContractTools";
+import { prepareVerificationPlan, verificationForModel, verifyTask } from "../review/verification";
+import { contractInputChecks, contractToolDefinitions, CONTRACT_TOOLS, impliedContractTool, runContractTool } from "../review/taskContractTools";
 import { activeChecks } from "../harness/contract";
 import { searchX, type XSearchArgs } from "./xSearch";
 import { remainingXPasses, withXResearchPass } from "./researchBudget";

@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { AgentRun } from "@/lib/types";
-import { taskBudgetLabels } from "@/lib/reviewPresentation";
-import type { JevUsageSummary } from "@/lib/jevUsageTypes";
+import { taskBudgetLabels } from "@/lib/review/reviewPresentation";
+import type { JevUsageSummary } from "@/lib/review/jevUsageTypes";
 import JevUsageView from "./JevUsageView";
 import RunHealthView from "./RunHealthView";
 import type { RunHealthReport } from "@/lib/runHealth";

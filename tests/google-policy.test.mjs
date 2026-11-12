@@ -11,7 +11,7 @@ import { resolveEndpoint } from "../lib/models/provider.ts";
 import { putAgentMemory, recordAgentJournal } from "../lib/memory/agentMemory.ts";
 import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from "../lib/integrations/obsidian.ts";
 import { learnFromRun } from "../lib/memory/learning.ts";
-import { reviewAnswer } from "../lib/typesafe.ts";
+import { reviewAnswer } from "../lib/review/typesafe.ts";
 import { beginRun } from "../lib/runs.ts";
 import { asWorker } from "../lib/workerPolicy.ts";
 import { writeGoogleCredential } from "../lib/integrations/googleCredentialStore.ts";

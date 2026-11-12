@@ -9,7 +9,7 @@ import { executeTool } from '../lib/tools/tools.ts';
 import { recordTaskContract, taskContext } from '../lib/taskCoordinator.ts';
 import { operationsForRun, releaseWorkspaceWriter } from '../lib/tools/toolOperations.ts';
 import { readWorkspaceFile } from '../lib/tools/workspace.ts';
-import { prepareVerificationPlan, verifyTask } from '../lib/verification.ts';
+import { prepareVerificationPlan, verifyTask } from '../lib/review/verification.ts';
 import { codingStore, pinCodingConfig } from '../lib/codingOrchestrationState.ts';
 import { getBot } from '../lib/bots.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';

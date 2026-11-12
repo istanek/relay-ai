@@ -11,7 +11,7 @@ import { saveConfigValues } from "../lib/security/credentials.ts";
 import { systemPrompt } from "../lib/prompt/prompts.ts";
 import { createConversation, addMessage, closeDb, listMessages } from "../lib/storage/db.ts";
 import { runChat } from "../lib/llm.ts";
-import { failureNotice } from "../lib/reviewPresentation.ts";
+import { failureNotice } from "../lib/review/reviewPresentation.ts";
 import { isContextRejection } from "../lib/runLoopTurn.ts";
 import { fakeProvider, tempWorkspace, useProvider, reply } from "./helpers.mjs";
 

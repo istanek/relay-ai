@@ -1,4 +1,4 @@
-import type { Verification } from "./types";
+import type { Verification } from "../types";
 
 /** Describe executed evidence, not the truth of a model's answer. Shared by
  * tool feedback and receipts, including older receipts. Never a new loop gate:

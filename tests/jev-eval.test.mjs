@@ -7,8 +7,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildReviewScenario, fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import * as db from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { reviewAnswer, reviewVerdict, judgeCheckableOutcome, judgeCheckableOutcomeProbability } from "../lib/typesafe.ts";
-import { REVIEW_THRESHOLDS, decideAnswers, noulDecision, choiceDecision } from "../lib/reviewPresentation.ts";
+import { reviewAnswer, reviewVerdict, judgeCheckableOutcome, judgeCheckableOutcomeProbability } from "../lib/review/typesafe.ts";
+import { REVIEW_THRESHOLDS, decideAnswers, noulDecision, choiceDecision } from "../lib/review/reviewPresentation.ts";
 import { evaluateFront, summarizeFront } from "../scripts/jev-eval-front.mjs";
 
 const original = { ...process.env }, cleanups = [];

@@ -1,4 +1,4 @@
-import type { CoverageGap } from "./types";
+import type { CoverageGap } from "../types";
 
 /**
  * What the reviewer did not see whole, as a canonical ordered list instead of

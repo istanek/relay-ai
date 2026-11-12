@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
-import { rewriteChains } from "./security/powershellChains";
-import { developmentEnvironment } from "./tools/runtimePaths";
-import type { TaskContract } from "./types";
+import { rewriteChains } from "../security/powershellChains";
+import { developmentEnvironment } from "../tools/runtimePaths";
+import type { TaskContract } from "../types";
 
 export type CommandSyntaxIssue = { checkIndex: number; code: string; message: string; line: number; column: number };
 

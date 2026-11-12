@@ -5,7 +5,7 @@ import { db, dbPath, getConversation, getRun, getSetting, listMessages, listRuns
 import type { AgentMemoryEntry } from "../types";
 import { botToolText } from "../botImage";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
-import { runReviewSummary } from "../reviewPresentation";
+import { runReviewSummary } from "../review/reviewPresentation";
 import { replaceFile } from "../platform/replaceFile";
 import { maskKnownSecrets } from "../security/secretValues";
 import { rankMemory } from "./memoryRanking";

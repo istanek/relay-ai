@@ -2,11 +2,11 @@ import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { db, getRun } from "./storage/db";
-import { splitHandle } from "./prompt/observations";
-import { taskContext } from "./taskCoordinator";
+import { db, getRun } from "../storage/db";
+import { splitHandle } from "../prompt/observations";
+import { taskContext } from "../taskCoordinator";
 import { sourceReadPosition } from "./sourceReadCoverage";
-import type { AcceptanceCheck, CheckResult } from "./types";
+import type { AcceptanceCheck, CheckResult } from "../types";
 
 const MAX_FILES = 10000, MAX_BYTES = 32 * 1024 * 1024;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
