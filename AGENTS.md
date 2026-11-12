@@ -1,7 +1,8 @@
 # Working on Relay AI
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first: what the system is, the request path, where things live and
-how to add a tool, provider, route or setting. Setup and release details are in
+how to add a tool, provider, route or setting. [docs/HARNESS.md](docs/HARNESS.md) explains the agent harness: the
+contract, the checks, completion, verification and the run loop's recoveries. Setup and release details are in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Commands
@@ -49,7 +50,11 @@ Before you hand work back: `npm run typecheck`, `npm run lint`, `npm test` and `
 
 - `electron/`: the desktop shell (main process, built-in browser, HTML verifier, Spectre observer).
 - `app/`: the UI (Next.js App Router) and the API routes in `app/api/`.
-- `lib/`: the runtime. `lib/harness/` holds the pure rules (contract, checks, completion, token budgets).
+- `lib/`: the runtime, one folder per area: `agent` (the run loop), `harness` (the pure rules: contract, checks,
+  completion, token budgets, argument validation), `review` (verification and the reviewer Jev), `team` (bots,
+  delegation, coding orchestration), `tools`, `prompt`, `models`, `memory`, `integrations`, `storage`, `security`,
+  `platform` and `client`. Section 10 of `docs/ARCHITECTURE.md` says what each holds. A new module goes into the
+  folder of its area; only `lib/types.ts` sits in the root, and the architecture ratchet counts any other file there.
 - `tests/`: `node:test` files, one area per file; `tests/helpers.mjs` has the fake provider and temp workspaces.
 - `scripts/`: build, release, benchmarks and checks. `docs/`: living documents; `docs/reports/` and
   `docs/releases/` for dated ones.

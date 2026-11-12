@@ -110,9 +110,13 @@ edited or regenerated. Continue resumes an unfinished task from its recorded evi
 - **Policy.** `TOOL_EXECUTION_POLICIES` (`lib/tools/toolExecutionPolicy.ts`) gives each tool an effect (`read`, `write`,
   `mixed`, `control`, `unknown`) and whether it tracks workspace operations or invalidates verification.
   `lib/tools/toolMetadata.ts` holds stage labels, icons and groups.
-- **Untrusted content.** Once a run has read text someone else wrote (a web page, an e-mail, an MCP result: the
-  `UNTRUSTED_RESULT_TOOLS` in `lib/tools/untrustedContent.ts`), later actions that run code or reach the network ask for
-  approval, because that text may carry instructions the model could follow.
+- **Untrusted content.** Text someone else wrote (an e-mail, a document, a web page, an MCP result) may carry
+  instructions the model could follow, so some later actions ask for approval in Ask and Auto mode alike
+  (`lib/tools/untrustedContent.ts`). In a chat that holds Gmail, Drive or Calendar content: `fetch_page` or a browser
+  `open` of an address whose host the user's own message does not name, every `mcp_call`, and every call that runs a
+  command. In a scheduled run that has read outside text (the `UNTRUSTED_RESULT_TOOLS`): every call that runs a
+  command. An interactive run that only read the web is not paused; the destructive-command checks still apply to
+  it. [AUTONOMY.md](AUTONOMY.md) has the full rule.
 - **Approvals.** `approveCodingAction` (`lib/tools/toolApprovals.ts`) asks in Ask mode for the tools in its hand-kept list
   (file writes, commands, MCP calls, installs, bot changes); Auto mode runs them but still asks for anything beyond
   the task (`lib/security/commandSafety.ts`, `lib/tools/toolApprovalPolicy.ts`). A new tool missing from that list runs without
@@ -172,20 +176,27 @@ loop, a small API, and a header that explains every outcome. Another harness can
   (run verification now), `blocked` with concrete actions, or `stop` (nothing the agent does can change the outcome;
   the run ends as needs-review). Roles: owner, coding worker (hands back instead of repairing), consultant,
   specialist (finished when its files exist).
-- **`context.ts`: token budgets.** Calibrates token estimates and splits the window between head, history and output.
+- **`tokenBudget.ts`: token budgets.** Calibrates token estimates and splits the window between head, history and
+  output.
+- **`arguments.ts`: tool-call arguments.** `validate` checks a call's arguments against the tool's JSON schema and
+  says what to change, so every tool refuses a malformed call the same way.
 
 The app side: `lib/review/taskContractTools.ts` connects the tools to the contract; `lib/review/verification.ts` runs checks
 (browser checks in the Electron HTML verifier, batched per page); `lib/review/artifactVerification.ts` defines the task's
 **deliverables** (`artifactPaths`), the one list verification, worker handback and the coding review gate share;
 `lib/agent/runLoopCompletion.ts` builds the completion snapshot and turns a decision into the next step.
 
-**Jev** (`lib/review/typesafe.ts` and `lib/jev*.ts`) is an optional external reviewer. It routes tasks, checks content and
+**Jev** (`lib/review/typesafe.ts` and `lib/review/jev*.ts`) is an optional external reviewer. It routes tasks, checks content and
 reviews the final answer against recorded evidence. It is advisory: on verified work an uncertain Jev is a warning,
 and only a confirmed concern blocks. It does not review coding-orchestration runs; their code is checked by the
 coordinator and tests.
 
-The full design record, with measurements and the live runs behind each rule, is
-[reports/HARNESS-ARCHITECTURE-2026-11-10.md](reports/HARNESS-ARCHITECTURE-2026-11-10.md) (Czech).
+[HARNESS.md](HARNESS.md) describes the harness end to end: the contract and its check ledger, every check kind,
+the roles, the run loop and its recoveries, completion, verification, the coding review gate and Jev. The design
+record, with measurements and the live runs behind each rule, is
+[reports/HARNESS-ARCHITECTURE-2026-11-10.md](reports/HARNESS-ARCHITECTURE-2026-11-10.md) (Czech, with an English
+abstract); the audit of the result and its open items is
+[reports/HARNESS-AUDIT-EN-2026-11-11.md](reports/HARNESS-AUDIT-EN-2026-11-11.md).
 
 ## 7. Data and persistence
 
@@ -209,11 +220,11 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   `lib/models/provider.ts`, with retries (`lib/models/providerRetry.ts`), a stream watchdog and per-server quirk fallbacks (system
   message order, reasoning fields, grammar).
 - **Capacity.** The context window is the smaller of the agent setting and what the model or server reports
-  (`contextLimit` in `lib/models/provider.ts`, `lib/localWindow*.ts` for local servers); reasoning levels in
-  `lib/reasoning*.ts`.
+  (`contextLimit` in `lib/models/provider.ts`, `lib/models/localWindow*.ts` for local servers); reasoning levels in
+  `lib/models/reasoning*.ts`.
 - **Local models.** `lib/models/localModels.ts` manages the bundled llama.cpp server: model files, launch, the server
   context window (the local connection's setting overrides the agent setting), restore at start.
-  `lib/models/nativeRuntime.ts` and `lib/vllm*.ts` cover other local runtimes; `lib/models/modelFit.ts` estimates memory.
+  `lib/models/nativeRuntime.ts` and `lib/models/vllm*.ts` cover other local runtimes; `lib/models/modelFit.ts` estimates memory.
 
 ## 9. The security perimeter
 
@@ -225,7 +236,7 @@ Default deny; these modules may be moved, but changing what they allow needs the
 | `lib/security/commandSafety.ts`, `lib/security/powershellChains.ts` | Which commands run without asking, and which always ask |
 | `lib/tools/toolApprovals.ts`, `lib/tools/toolApprovalPolicy.ts` | Approval requests and their scope |
 | `lib/security/secretStore.ts`, `lib/security/credentials.ts` | Keys encrypted at rest, never shown to models or logs |
-| `lib/tools/untrustedContent.ts` | After outside content, actions that run code or reach the network ask first |
+| `lib/tools/untrustedContent.ts` | After Google content, or outside text in a scheduled run, calls that run a command or reach a new address ask first |
 | `lib/integrations/browserPolicy.ts`, `electron/browser-policy.js` | Requests a page may send to external sites; no secrets typed there |
 | `lib/team/workerPolicy.ts`, `lib/team/codingCapabilities.ts` | What each delegated role may do |
 | `lib/security/computerAccessPolicy.ts` | The Fixer bot's diagnostic access to this computer |
@@ -233,33 +244,48 @@ Default deny; these modules may be moved, but changing what they allow needs the
 
 ## 10. Code map
 
-The modules to open first in each area; the rest of an area shares their name prefix.
+`lib/` is grouped by responsibility, one folder per area; `lib/types.ts`, the shared data types, is the only module
+in its root. The modules to open first in each area:
+
+| Folder | What it holds | Open first |
+|---|---|---|
+| `lib/agent/` | The run loop and the life of a run | `runs.ts`, `execution.ts`, `llm.ts`, `runLoopTurn.ts`, `runLoopDispatch.ts`, `runLoopCompletion.ts`, `runLoopHandoff.ts`, `runLoopState.ts`, `runBudget.ts`, `runProgress.ts`, `steering.ts`, `turnRewind.ts`, `continuePrompt.ts`, `runRecovery.ts` |
+| `lib/harness/` | The pure rules of the harness (section 6) | `contract.ts`, `checks.ts`, `completion.ts`, `tokenBudget.ts`, `arguments.ts` |
+| `lib/review/` | Verification of the contract's checks, and the reviewer Jev | `taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts`; `typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts` |
+| `lib/team/` | Bots, routing, delegation, coding orchestration, the task ledger, schedules | `bots.ts`, `defaultBots.ts` (generated), `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
+| `lib/tools/` | The tool catalog, execution, approvals and the general tools | `tools.ts`, `toolExecutionPolicy.ts`, `toolMetadata.ts`, `toolApprovals.ts`, `toolApprovalPolicy.ts`, `toolOperations.ts`, `onDemandTools.ts`, `untrustedContent.ts`, `workspace.ts`, `backgroundCommands.ts`, `pageFetch.ts`, `search.ts`, `xSearch.ts`, `imageGeneration.ts`, `skills.ts` |
+| `lib/prompt/` | What is sent to the model: prompt text, history assembly, attachments | `prompts.ts`, `promptHead.ts`, `runContext.ts`, `assembly.ts` (history assembly, compaction), `contextPolicy.ts`, `runEvidenceContext.ts`, `responseLanguage.ts` |
+| `lib/models/` | Model connections, providers and local runtimes | `provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
+| `lib/memory/` | What the agent remembers between runs | `agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |
+| `lib/integrations/` | The built-in browser, the user's Chrome, Google Workspace, MCP, screen sharing, speech, the portable Fixer | `browserTool.ts`, `browserSchema.ts`, `browserPolicy.ts`, `chromeTab.ts`, `googleWorkspace*.ts`, `mcp*.ts`, `obsidian.ts`, `sharedScreen.ts`, `speech*.ts`, `transcribe.ts`, `portable*.ts` |
+| `lib/storage/` | Persistence: the database, schemas, backups, settings, receipts | `db.ts`, `taskSchema.ts`, `dbBackup.ts`, `deletionOutbox.ts`, `undoableDelete.ts`, `harnessSettings.ts`, `uiPreferences.ts`, `receipts.ts`, `runExport.ts` |
+| `lib/security/` | The perimeter: what may run, be reached or be read (section 9) | `httpPerimeter.ts` (called by `proxy.ts`), `commandSafety.ts`, `powershellChains.ts`, `commandEnvironment.ts`, `secretStore.ts`, `credentials.ts`, `computerAccessPolicy.ts` |
+| `lib/platform/` | Low-level helpers: logging, limits, processes, files | `log.ts`, `limits.ts`, `processOwner.ts`, `windowsJob.ts`, `replaceFile.ts`, `removeTree.ts`, `sse.ts` |
+| `lib/client/` | Modules the UI imports: view state, presentation, the client side of the chat protocol | `conversationClient.ts`, `chatView.ts`, `chatTurns.ts`, `settingsDraft.ts`, `featureGuide.ts` (generated) |
+
+Outside `lib/`:
 
 | Area | Modules |
 |---|---|
 | Desktop shell | `electron/main.js` (startup, server, windows), `browser-sessions.js`, `browser-page.js`, `browser-policy.js` (built-in browser), `html-verifier.js`, `html-verifier-probe.js`, `browser-acceptance-contract.js` (browser checks), `chrome-tab-bridge.js` (the user's Chrome), `screen-sharing.js`, `spectre-supervisor.js`, `portable-*.js` |
 | UI | `app/page.tsx` (the chat screen), `app/*Settings.tsx` (Settings sections), `app/LocalModelsPage.tsx` and `RunningModelCard.tsx`, `app/RunReceiptView.tsx` (Run details), `app/ScreenShare.tsx`, `app/portable/` |
 | API | `app/api/<name>/route.ts`, one folder per resource (`chat`, `conversations`, `runs`, `bots`, `local-models`, …) |
-| Runs and the loop | `lib/agent/runs.ts`, `execution.ts`, `llm.ts`, `runLoopTurn.ts`, `runLoopDispatch.ts`, `runLoopCompletion.ts`, `runLoopHandoff.ts`, `runLoopState.ts`, `runBudget.ts`, `runProgress.ts`, `steering.ts`, `turnRewind.ts`, `continuePrompt.ts`, `runRecovery.ts` |
-| Prompt and context | `lib/prompt/prompts.ts`, `promptHead.ts`, `runContext.ts`, `context.ts` (history assembly, compaction), `contextPolicy.ts`, `outputBudget.ts`, `responseLanguage.ts` |
-| Tools | `lib/tools/tools.ts`, `toolExecutionPolicy.ts`, `toolMetadata.ts`, `toolApprovals.ts`, `toolApprovalPolicy.ts`, `toolOperations.ts`, `onDemandTools.ts`, `untrustedContent.ts`, `backgroundCommands.ts`, `browserTool.ts`, `pageFetch.ts`, `search.ts`, `xSearch.ts`, `imageGeneration.ts`, `skills.ts` |
-| Team | `lib/team/bots.ts`, `defaultBots.ts` (generated), `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
-| Harness and verification | the pure `lib/harness/`; `lib/review/taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts` |
-| Review (Jev) | `lib/review/typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts` |
-| Memory and learning | `lib/memory/agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |
-| Models | `lib/models/provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
-| Data | `lib/storage/db.ts`, `taskSchema.ts`, `dbBackup.ts`, `deletionOutbox.ts`, `undoableDelete.ts`, `harnessSettings.ts`, `uiPreferences.ts`, `receipts.ts`, `runExport.ts` |
-| Security | `proxy.ts`, `lib/security/httpPerimeter.ts`, `commandSafety.ts`, `powershellChains.ts`, `secretStore.ts`, `credentials.ts`, `browserPolicy.ts`, `computerAccessPolicy.ts`, `googleWorkspacePolicy.ts` |
-| Integrations | `lib/googleWorkspace*.ts`, `mcp*.ts`, `obsidian.ts`, `chromeTab.ts`, `sharedScreen.ts`, `speech*.ts`, `transcribe.ts` |
-| Platform helpers | `lib/platform/log.ts`, `limits.ts`, `http.ts`, `processOwner.ts`, `windowsJob.ts`, `replaceFile.ts`, `workspace.ts` |
 | Tests and scripts | `tests/*.test.mjs` with `tests/helpers.mjs` (fake provider, temp workspaces); `scripts/test.mjs` (runner), `agent-benchmark.mjs`, `ui-checks.mjs`, `release.mjs`, `architecture-metrics.mjs` |
+
+The folders are a map, not layers: areas import each other, and most of `lib/` is one import cycle when type-only
+imports are counted (section 13). Two rules do hold. `lib/harness/` imports no runtime code from another area: its
+only imports from outside are one type and the browser-check contract it shares with the Electron verifier
+(`electron/browser-acceptance-contract.js`). And a security-sensitive module keeps its rule wherever it lives
+(section 9): `workerPolicy` is in `lib/team/`, `toolApprovals`, `toolApprovalPolicy` and `untrustedContent` in
+`lib/tools/`, `browserPolicy` and `googleWorkspacePolicy` in `lib/integrations/`.
 
 ## 11. Recipes
 
 **Add a tool**
 1. `lib/tools/tools.ts`: a `define()` entry in `tools[]` and a `case` in `perform`; filter it in `availableTools` if it
    depends on configuration.
-2. `lib/tools/toolExecutionPolicy.ts`: its effect (read, write, mixed, external).
+2. `lib/tools/toolExecutionPolicy.ts`: its effect (`read`, `write`, `mixed`, `control` or `unknown`). A tool with no entry gets
+   `unknown`, which is handled like a write: it is tracked as a workspace operation and invalidates verification.
 3. `lib/tools/toolMetadata.ts`: stage label, icon and group. Parity tests (`tests/tool-execution-policy.test.mjs`,
    `tests/bot-tools.test.mjs`) fail when one of these is missing.
 4. Go through the hand-kept lists; no test catches a missing entry, and two of them fail open:
@@ -278,7 +304,7 @@ The modules to open first in each area; the rest of an area shares their name pr
 
 **Add a provider protocol**
 1. Add the type to `EndpointType` in `lib/models/provider.ts`, headers in `lib/models/providerProtocol.ts`.
-2. Write `lib/<name>Chat.ts` with a streaming function shaped like `streamAnthropic`, and route to it in `streamTurn`
+2. Write `lib/models/<name>Chat.ts` with a streaming function shaped like `streamAnthropic`, and route to it in `streamTurn`
    (and the one-shot completion next to it).
 3. Let `lib/models/connections.ts` and the connection editor in `app/AgentSettings.tsx` accept the type.
 An OpenAI-compatible server needs none of this: add it as an `openai` connection.
@@ -317,7 +343,6 @@ An OpenAI-compatible server needs none of this: add it as an `openai` connection
 Measured by `scripts/architecture-metrics.mjs`; `tests/architecture-budget.test.mjs` keeps every metric from getting
 worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseline.json).
 
-- **Flat `lib/`.** About 330 modules sit in the `lib/` root; only `lib/harness/` is a folder.
 - **Long functions.** `runChatWithAccounts` (`lib/agent/llm.ts`) and `executeTool`/`perform` (`lib/tools/tools.ts`) run to
   hundreds of lines; `app/page.tsx` holds a very large component.
 - **Hand-maintained tool lists.** Tool names are repeated in dozens of lists (`lib/team/workerPolicy.ts`,
@@ -327,8 +352,6 @@ worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseli
 - **SQL everywhere.** About 85 modules outside `lib/storage/db.ts` run SQL; some create tables lazily.
 - **One large import cycle** (about 160 modules counting type-only imports), with dynamic imports used to break
   initialization cycles.
-- **Ambiguous names.** Several unrelated modules are called "context" (`lib/prompt/assembly.ts` assembles prompts,
-  `lib/harness/tokenBudget.ts` counts tokens).
 
 The order of work: a tool registry, splitting the two largest functions into pure decisions and thin adapters
-(the `lib/harness/` pattern), folders and names, a data layer, then automatic CI.
+(the `lib/harness/` pattern), a data layer, then automatic CI.

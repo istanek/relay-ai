@@ -1,0 +1,647 @@
+# The agent harness
+
+How Relay AI turns a model that proposes text and tool calls into a task that ends in a known state. This is a living
+document: a change to a rule described here updates it in the same merge request. The system around the harness
+(desktop shell, request path, tools, models, persistence) is in [ARCHITECTURE.md](ARCHITECTURE.md) and is not
+repeated. Every rule names the file and symbol that holds it; numbers come with their constant where one exists.
+
+## 1. What the harness is, and its design rules
+
+The harness decides three things for every run: which tools the model may use, whether the run goes on, and whether an
+answer may end the task. **The pure rules** are the modules in `lib/harness/`: no database, no Electron, no run loop.
+Storage, file hashing and check execution are passed in by the caller, so another harness can use them as they are.
+
+| Module | Holds | Entry points |
+|---|---|---|
+| `lib/harness/checks.ts` | The check vocabulary: the kinds, whether a check is well formed, which kind of requirement it can prove | `CHECK_KINDS`, `checkProblems`, `checkProves`, `normalizeCheck` |
+| `lib/harness/contract.ts` | The task contract: requirements, the check ledger, review obligations, and the status of each requirement given check results | `defineContract`, `reviseChecks`, `contractStatus`, `activeChecks`, `contractDigest`, `contractForModel`, `readContract` |
+| `lib/harness/completion.ts` | The one decision about a final answer | `evaluateCompletion(snapshot)` |
+| `lib/harness/tokenBudget.ts` | Token counting, per-model calibration, the input budget of a request, compaction thresholds | `countMessages`, `TokenCalibration`, `contextBudget`, `shouldCompact` |
+| `lib/harness/arguments.ts` | Checking a tool call's arguments against the tool's schema | `validate`, `structured` |
+
+The browser part of the check vocabulary is `electron/browser-acceptance-contract.js`, a plain module that `checks.ts`
+and the Electron verifier both import, so a check that saves is a check that can run. **The application layer**
+connects the rules to storage, tools and the model:
+
+| Concern | Modules |
+|---|---|
+| Contract tools | `lib/review/taskContractTools.ts` (`runContractTool`); contract versions in `lib/team/taskCoordinator.ts` (`recordTaskContract`) |
+| Verification and reviews | `lib/review/verification.ts` (`prepareVerificationPlan`, `verifyTask`, `verificationForModel`), `lib/review/artifactVerification.ts` (deliverables, currency, independent artifact checks), `lib/review/projectChecks.ts`, `electron/html-verifier.js` with `electron/html-verifier-probe.js`; teammate reviews in `lib/review/finalReviewEvidence.ts` |
+| Roles and delegation | `lib/team/workerPolicy.ts`, `lib/team/delegation.ts`, `lib/team/codingCapabilities.ts`; enforced in `lib/tools/tools.ts` (`availableTools`, `executeTool`) |
+| The run loop and budgets | `lib/agent/runs.ts` (`beginRun`), `lib/agent/execution.ts` (`executeRun`), `lib/agent/llm.ts` (`runChat`), `lib/agent/runLoopTurn.ts`, `runLoopDispatch.ts`, `runLoopCompletion.ts`, `runLoopState.ts`, `runBudget.ts`, `runProgress.ts`, `runRecoveryEpisode.ts`, `steering.ts`; tasks and the shared budget in `lib/team/taskCoordinator.ts`, `lib/team/taskUsageContext.ts` |
+| Coding orchestration | `lib/team/codingOrchestration.ts`, `codingOrchestrationState.ts`, `codingAssignment.ts`, `codingWorkerEvidence.ts`, `codingReviewBudget.ts`; `lib/review/codingVerification.ts` |
+| Jev | `lib/review/typesafe.ts`, `reviewPresentation.ts`, `reviewApplicability.ts`, `reviewRecovery.ts`, `jevAssistance.ts`, `jevRunContext.ts` |
+
+Design rules that the rest of this document applies:
+
+1. **One definition per rule.** A rule two places need is one function both call: the task's deliverables are
+   `artifactPaths`, read by verification, the worker handback and the coding review gate.
+2. **Decisions are made in code from recorded evidence.** A check passes when running it says so (`verifyTask`),
+   progress is measured from tool results (`RunProgress`), and a teammate's review is read from its recorded run
+   (`finalReviewEvidence`). What the model claims in an answer decides nothing.
+3. **Every refusal says what to change.** `validate` names the bound and what arrived, `checkProblems` the field and
+   the fix, and a `blocked` completion always lists actions.
+4. **A stuck state ends, with its reason.** The same unfinished state is pointed out `SAME_BLOCK_LIMIT` times; then
+   the run ends as `needs_review` with the reason the agent saw.
+5. **A limit closes a run; it does not discard it.** At a limit the run gets one closing turn judged on recorded
+   evidence, so verified work still completes.
+
+## 2. Vocabulary
+
+| Term | Meaning | In the code |
+|---|---|---|
+| Run | One execution of one bot in one conversation, from `beginRun` to a terminal status and a receipt. Every delegated worker is its own run in its own conversation | `runs` rows; `lib/agent/runs.ts` |
+| Round | One model request and the tool calls of its response: one iteration of the loop. `CODING_WORKER_BATCH_TURNS` calls it a turn. A **request** is any model call charged to the task (a round, its retry, a compaction summary, a Jev review), so a task spends at least as many requests as rounds | the loop in `runChatWithAccounts` |
+| Task, attempt | A **task** is what the user asked for, across runs: it carries the owner, the versioned contract, the shared request allowance and whether work has started. An **attempt** is a run bound to a task: in the owner's conversation the first run and each Continue after it; a child run is an attempt of the same task with a parent run | `agent_tasks`, `task_attempts`; `TaskContext` and `bindRunToTask` in `lib/team/taskCoordinator.ts` |
+| Owner | The bot responsible for the task; only it may change the contract or complete the task. In a coding task the owner is the **coordinator**; code and prompts also say orchestrator, main bot and parent | role `owner`; `orchestratorBotId` |
+| Coding worker | A child run that implements one batch for the coordinator. What it returns is a **handback**; a **handoff** is something else: passing the whole task to another bot after the user agrees | role `implementation`; `asCodingWorker`; `dispatchCodingWorker` |
+| Consultant | A delegated teammate that reads, researches and advises, and changes no file. Prompts say delegated worker; the act is a consultation | role `consultation`; `asWorker` |
+| Specialist | A delegated teammate that creates exactly the files assigned to it | role `specialist`; `asSpecialist` |
+| Contract | The task as the agent recorded it: objective, requirements, check ledger, review obligations | `TaskContract` |
+| Requirement | One thing the user asked for, of kind `artifact`, `behavior` or `source`. Older names in types and stored data: acceptance, acceptance criterion | `Requirement`, ids `r1`, `r2`, … |
+| Check | One machine-run test of one requirement. Older name: acceptance check | `ContractCheck`, ids `c1`, `c2`, … |
+| Verification | One execution of every active check and of the harness's own checks, and its saved result. It is **current** (the code also says fresh) while it passed and its contract, files and inputs have not changed since | `verify_task`; `verifyTask`; `verificationWithSourcesIsCurrent` |
+| Deliverable | A file the task produced or an active check names. The code says artifact | `artifactPaths` |
+| Closing turn | The last request of a run that reached a limit or stopped making progress: no tools, one answer, judged on recorded evidence. Also closing answer, closing summary | `prepareClosing`; `recordedOnly` |
+| Receipt | The stored summary of a finished run | `buildReceipt` in `lib/storage/receipts.ts` |
+
+## 3. The task contract
+
+A contract (`TaskContract` in `lib/harness/contract.ts`) has an `objective`, `requirements` (`r1`, `r2`, …: what the
+user asked for, each an artifact, a behavior or a source), `checks` (`c1`, `c2`, …: the agent's tests, each for one
+requirement) and `reviews` (teammates the user asked to review, and the files they read). Its integrity rules:
+
+1. Requirements are the user's request in the agent's words. Once work has started, their text and kind do not change.
+   Only a new user message changes what is asked: `POST` in `app/api/chat/route.ts` clears the conversation's contract
+   for a message that is not a continuation, and that run starts a new task.
+2. Checks are a ledger: added at any time, replaced with a stated reason, never deleted. Every decision reads active
+   checks only (`activeChecks`), and whether a check passes is computed by running it.
+3. A requirement is **covered** only when at least one active check can prove it (section 4) and every active check
+   and linked project check for it passed (`contractStatus`). Otherwise it is `failed` or `unverified`.
+
+Only the task's owner writes the contract: `recordTaskContract` refuses a child run, and the worker roles are not
+offered the tools. Each change is a new version in `task_contracts`; saving the same content again is not a version,
+so a retry never looks like progress. A coding coordinator gets the two tools without command checks
+(`contractToolDefinitions(false)`, `CheckPolicy.allowCommands`), because it may not author shell commands. A contract
+stored in an older format is converted when read (`readContract`), which never throws.
+
+**`set_task_contract`** (`defineContract`) takes the objective, 1 to 64 requirements with distinct texts, each with
+its kind and optionally `checks` and `projectChecks`, and optional `reviews`. Ids follow the order given and check ids
+are never reused. Before work starts, a call defines or fully redefines the contract.
+
+**When requirements become fixed.** Work has started (`workStarted` in `lib/review/taskContractTools.ts`, passed as
+`ContractContext.frozen`) once `markTaskAction` has run for the task: when a tool whose policy has
+`invalidatesVerification` is admitted (`lib/tools/toolExecutionPolicy.ts`: file writes, commands, MCP calls, image
+generation, window control) or a coding worker is dispatched. From then on `set_task_contract` with the same objective
+and requirements keeps everything and adds the checks that are new (`redefineFrozen`); with different requirements it
+is refused with a pointer to `revise_checks`. A replacement made after that point is marked `revisedAfterFreeze` and
+is always shown with the result (`ContractStatus.revisions`).
+
+**`revise_checks`** (`reviseChecks`) takes four lists that refer to requirements and checks by id:
+
+| List | Effect |
+|---|---|
+| `add` | A new check for a requirement. A check equal in every field to an active one (`sameSpec`) is a no-op. One that asserts the same thing as an active check after different steps (`sameSubject`) is added, and the answer says that both stay active and the older one should be replaced if it is outdated |
+| `replace` | A check id, a reason of at least 10 characters, and the new check. The old check must be active (a superseded one answers with the id of its replacement) and the new one must differ. The old check becomes `superseded` with `supersededBy`; the new one records `replaces` and `reason`. When an identical active check already exists for that requirement, it becomes the replacement, so no scenario runs twice |
+| `projectChecks` | Links project checks the harness discovered (section 9) to a requirement by name. A name the workspace does not have is refused with the list of available ones. Only a project *test* proves a behavior requirement; a build or typecheck proves an artifact only (`projectCheckRunsBehavior`) |
+| `reviews` | Adds review obligations. A reviewer must be a teammate of the owner, the owner must have `delegate_tasks`, and the paths must be exact files inside the workspace (`mergeReviews`, `dropInvalidReviews`) |
+
+**`file_unchanged` baselines.** The baseline is the path's digest when the check is added (`pathDigest` in
+`lib/review/pathDigest.ts`; for a folder, every file under it, up to 5,000). A later check for the same path, however
+spelled, inherits the first baseline, so replacing a check after an edit cannot make the edited file the original.
+
+**Limits.** 64 requirements (`MAX_REQUIREMENTS`) of up to 300 characters; 200 active checks (`MAX_CHECKS`; a
+replacement keeps the number, so a full contract can still be corrected); 2,000 ledger entries including superseded
+ones (`MAX_LEDGER`); 12 reviewers (`MAX_REVIEWS`) with 1 to 32 paths each. One call carries up to 32 checks per
+requirement, 32 `add` and 16 `replace` items (`contractToolDefinitions`).
+
+**What the tools answer.** A call is saved in part: valid items are saved, and each refused item comes back in
+`notSaved` as `{ at, problems }`, where `at` names the item (`requirements[1].checks[0]`, `replace[0]`) and `problems`
+say what to change. The result also has `saved`, the new `version`, `contract` (`contractForModel`: the ids later
+calls use) and a `note` that tells four cases apart: saved and ready for `verify_task`; saved, but the named
+requirements still need a check that can prove them; "Nothing changed: the contract already says this."; and "Nothing
+was saved: every change in this call was refused". An input that saves nothing (`ContractError`: for instance changed
+requirements after work started, or a limit exceeded) fails the call with its message and "Nothing was saved."
+
+## 4. The check vocabulary
+
+A check is a flat object (`CheckSpec` in `lib/harness/checks.ts`). `checkProblems` refuses a check for one of two
+reasons only: it could never produce a meaningful result, or it would let a weaker check stand in for the requirement.
+There are no style rules. A path target must be inside the workspace and must not be a URL.
+
+| Kind | `target` | Passes when (`verifyTask`) |
+|---|---|---|
+| `file_exists` | a file | the path exists and is a file |
+| `file_absent` | a file or folder | nothing exists at the path |
+| `file_contains` | a file | the file's text contains `expected` (exact, case-sensitive) |
+| `file_not_contains` | a file | the file's text does not contain `expected` |
+| `file_unchanged` | a file or folder | its digest equals the baseline taken when the check was added |
+| `command` | a shell command | it exits with `exitCode` (default 0) within 120 s and, when `expected` is given, stdout contains it |
+| `browser` | a workspace `.html` or `.htm` page | after `steps` on a fresh isolated page, the one `assertion` holds |
+| `source_url` | an http(s) URL | a `fetch_page` result of this conversation returned usable text for that URL, or for the same document at another address (`sameSourceDocument`) |
+| `source_read` | a file or folder | every current file under it was returned in full by `read_file` in this task; `expected` is the exact file count (`sourceReadEvidence`) |
+
+**Browser checks** open the page in the verifier (section 9), carry out up to 24 `steps`, then observe one
+`assertion`. The target of `click`, `fill` and `focus` must match exactly one element that is visible, enabled, not
+covered and at rest; otherwise the step, and with it the check, fails with the reason. The steps
+(`normalizeBrowserSteps` in `electron/browser-acceptance-contract.js`):
+
+| Action | Fields | Meaning |
+|---|---|---|
+| `click` | `selector` | A mouse press and release on the one matching element |
+| `fill` | `selector`, `value` | Selects the content of an editable input (text, search, email, url, tel, password, number) or textarea and types `value` (up to 2,000 characters) |
+| `select` | `selector`, `value` | Chooses the option of a native `<select>` by value or label and fires `input` and `change` |
+| `focus` | `selector` | Gives the element keyboard focus |
+| `press` | `key` | One key: `Escape`, `Enter`, `Tab`, `Shift+Tab` or `Space` |
+| `reload` | none | Loads the page again in the same session; its storage is kept |
+| `viewport` | `width`, `height` | Sets the viewport size: 240 to 2560 by 240 to 1600 |
+| `wait` | `ms` | Waits 1 to 10,000 ms (`MAX_STEP_WAIT_MS`) |
+| `wait_for` | `selector`, `ms` | Waits until a match is visible; default 5,000 ms |
+
+| Assertion | Holds when |
+|---|---|
+| `visible` | every match has layout and is not hidden by CSS |
+| `in_view` | every match is fully inside the viewport and not covered |
+| `hidden` | at least one element matches and none is visible |
+| `absent` | no element matches |
+| `count` | exactly `expected` elements match |
+| `text_contains` | every match's readable text contains `expected` |
+| `text_not_contains` | no match's readable text contains `expected` |
+| `text_equals` | every match's rendered text equals `expected` after whitespace is normalized |
+| `focused` | the match has keyboard focus |
+| `no_horizontal_overflow` | neither the match nor the page scrolls horizontally |
+| `value` | a native input, textarea or select has exactly `expected` as its value |
+| `images_loaded` | every match is a decoded `<img>` |
+| `webgl_rendered` | a WebGL canvas drew visible pixels; with `animated: true` its pixels also change between two observations |
+| `no_console_errors` | the page logged no console error, threw no uncaught exception and no load failed |
+| `no_external_requests` | the page requested nothing outside the workspace |
+
+The last two are **page-level assertions** (`PAGE_ASSERTIONS`): they take no selector and are judged from what the
+page session recorded, not from the DOM. Readable text is what a visitor can read: text in scripts, styles, templates
+and in elements CSS hides does not count (`shownText` in `electron/html-verifier-probe.js`).
+
+**Selector rules and the time budget** (`cssSelectorProblem`, `normalizeBrowserAssertion`). A selector is plain CSS of
+up to 300 characters, evaluated with `querySelectorAll`. Playwright and jQuery dialects are refused when the check is
+saved: `text=` and similar prefixes, `>>`, `:has-text()`, `:contains()`, `:visible`, `:first`, `:eq()`. Without a
+selector, `text_contains`, `text_not_contains` and `no_horizontal_overflow` read `<body>`; the other element
+assertions need one. Apart from `absent` and `count`, an assertion fails when its selector matches more than 32
+elements. One page has 5 s without steps, or 15 s plus every explicit wait with steps, at most 90 s
+(`browserCheckTimeoutMs`, `PAGE_BUDGET_MS`); steps whose waits add up to more are refused when the check is saved.
+
+**What can prove a requirement** (`checkProves`). A **source** requirement: `source_url` or `source_read`. An
+**artifact** requirement: any check except `source_url`. A **behavior** requirement: a `command`, a `source_read`, a
+linked project test, or a browser check that exercises the page (`exercisesPage`): one with a `click`, `fill`,
+`select`, `press`, `focus` or `reload` step, a page-level assertion, `no_horizontal_overflow` after a `viewport` step,
+or `webgl_rendered` with `animated: true`. The reason: behavior means that something happens when the thing is used,
+and a file's text, or what a page shows when it opens, cannot show that.
+
+**Already true before the steps.** When a check has a step that uses the page's controls (`click`, `fill`, `select`,
+`focus`, `press`) and its assertion reads the page, the verifier also observes the fresh page before the steps
+(`comparableBeforeSteps`). If the assertion already held there and passes after the steps, the result stays a pass and
+its detail adds `HELD_BEFORE_STEPS` (`lib/review/browserAcceptance.ts`): a page whose controls do nothing would pass
+too, so the owner may want a stronger check. It is a fact for the task owner, not a gate.
+
+## 5. Roles
+
+A run has one of four roles (`ExecutionRole` in `lib/team/workerPolicy.ts`). It is carried by `AsyncLocalStorage`
+(`asWorker`, `asCodingWorker`, `asSpecialist`), so it follows the child run's work and cannot leak into another chat.
+
+| Role | Tools | Must verify files | Delivers | Told when it reaches for another tool (`workerToolRefusal`) |
+|---|---|---|---|---|
+| `owner` | everything its bot is allowed | yes, except a bot with computer access (`requiresArtifactVerification`) | the task's result | not applicable |
+| `implementation` (coding worker) | `list_files`, `read_file`, `view_image`, `search_files`, `obs_recall`, `read_skill`, `history_recall`, `update_plan`, `write_file`, `edit_file`, `run_command`, `browser`, `verify_task` | yes, but does not repair outside its batch | changed paths, actual results, criteria still open | "A coding worker may read, write and edit files, run commands, use the browser and run verify_task. Hand anything else back to the parent; no action was executed." |
+| `consultation` | the read tools (files, search, `fetch_page`, recall, `update_plan`, Google read tools) and `browser` | no | findings with evidence and uncertainty | "Delegated workers may only read and search, pages in the browser included. Return findings to the parent; no action was executed." |
+| `specialist` | the consultant's tools plus `generate_image`, `write_file`, `edit_file` | no | exactly its assigned files and a short answer | "A specialist may read, use the browser, generate images and write its assigned files only. No action was executed." |
+
+The policy is applied twice in `lib/tools/tools.ts`: `availableTools` leaves other tools out of the catalog, and
+`executeTool` refuses a call that arrives anyway. Three more limits apply: the bot's own tool list; a specialist's
+writes are accepted only for its assigned paths (`assertSpecialistWrite`); and in a coding task the owner is a
+coordinator that may not use `write_file`, `edit_file`, `run_command`, `mcp_call`, the install tools or
+`handoff_to_bot` (`codingCoordinatorToolAllowed` in `lib/team/codingCapabilities.ts`). What a role must deliver is its
+standing instruction (`workerInstruction`), a system message after the history on every request of a child run.
+
+**Delegation** (the `delegate_tasks` tool; `delegateTasks` in `lib/team/delegation.ts`). The owner hands one to three
+tasks to itself or to teammates and waits for the whole batch; a child cannot delegate further. Each child gets its
+own conversation and run, bound to the parent's task, so it spends the same shared allowance. A consultant is finished
+when it answers, a specialist when this run has written every assigned file (`missingSpecialistOutputs`). Neither
+verifies: the owner verifies what they delivered.
+
+- A task without `outputs` is a consultation. Consultations run in parallel; at most three delegated workers of one
+  parent run at a time.
+- A task with `outputs` (up to 8 exact files, `MAX_OUTPUTS`) is a specialist assignment. No file has two authors, and
+  in a coding task code is never a specialist output (`isCodeArtifact`): it goes to the coding worker, whose work is
+  reviewed and verified. Specialists take turns, because the writer lease covers the whole workspace; before the first
+  one starts, the parent's processes are settled and its lease is released.
+- The result per worker is its answer, cut to `answerAllowance` (a quarter of the parent's window shared among the
+  batch, between 2,000 and 18,000 characters each), its status, and for a specialist a report per file (`created`, or
+  `existedUnchanged` for an older file it did not touch). Files a specialist wrote become the parent's deliverables
+  and clear the parent's saved verification.
+
+## 6. The run loop
+
+```mermaid
+flowchart TD
+  setup["executeRun, run setup"] --> closing{"closing reason set?<br/>limit, stagnation, worker boundary,<br/>unusable response"}
+  closing -- no --> request["deliver queued user messages,<br/>prepare the messages, streamTurn"]
+  request -- "context rejected" --> retry["prepare again, smaller"] --> request
+  request -- "unusable response" --> stream{"stream recovery left<br/>in this progress episode?"}
+  stream -- yes --> rs["recover_stream pair"] --> closing
+  stream -- no --> setreason["set closing reason"] --> closing
+  request -- "cut off at output limit" --> output{"output recovery allowed?"}
+  output -- yes --> ro["recover_output pair"] --> closing
+  output -- "no: budget_exhausted" --> status
+  request -- "tool calls" --> tools["dispatchToolCall for each call,<br/>then stagnation check"] --> closing
+  request -- "answer" --> judge["evaluateFinalAnswer"]
+  judge -- continue --> closing
+  judge -- "break" --> status["run status, then: settle processes,<br/>freshness fence, finishRun, receipt"]
+  closing -- yes --> last["closing turn: no tools,<br/>judged on recorded evidence"] --> status
+```
+
+**A run from start to receipt.** `beginRun` (`lib/agent/runs.ts`) inserts the run, binds it to its task and starts the
+clock. `executeRun` (`lib/agent/execution.ts`) is the one lifecycle for interactive, scheduled and delegated runs. It
+calls `runChat`, which returns a status and a reason. Then, in this order: the clock stops (`stopClock`: the time
+limit is for the agent's work, not for finishing up); the run's processes are settled (`quiesceRunResources`) and its
+browser session is closed; the **freshness fence** commits a `completed` result that rests on a passing verification
+only if that verification and every requested teammate review are still current, and otherwise ends the run as
+`needs_review`; `finalRunOutcome` (`lib/agent/runLifecycle.ts`) decides the terminal status in one transaction, where
+a Stop requested meanwhile wins; `finishRun` stores the status and `buildReceipt` the receipt.
+
+**Run setup** (`runChatWithAccounts` in `lib/agent/llm.ts`) happens once: the prompt head is built, the model's window
+is discovered, the round limit is set, the start-of-run questions are asked (section 12) and the run context block is
+written. A Continue first runs the saved checks again (section 7). Then **one round** does this:
+
+| Step | What happens |
+|---|---|
+| Closing check | If a closing reason is set, this round is the closing turn (section 8). A reason is set here when the time reserve is reached (`summaryTimeReached`), when the task has one usable request left (`taskRequestAllowance`) or when the round limit is reached; earlier rounds set it for stagnation, a coding worker's boundary or an unusable response |
+| Steering | Messages the user queued are delivered, except in a closing turn |
+| Preparation | `prepareRound` rebuilds the messages from SQLite (`prepareMessages` in `lib/prompt/assembly.ts`), fits them into the budget of `lib/harness/tokenBudget.ts`, compacts old history when `shouldCompact` says so, and tells the model in one note what changed since its previous request |
+| Request | `streamTurn` (`lib/models/provider.ts`). Text and reasoning are streamed into an `active` assistant row |
+| Outcome | A failed or unusable response and an output cut-off are handled as in section 7. Tool calls run in order through `dispatchToolCall` (`lib/agent/runLoopDispatch.ts`): every recorded call gets exactly one result row, also when it is refused or stopped, and every result is measured by `RunProgress`. An answer without tool calls goes to `evaluateFinalAnswer` (section 8), which continues the loop or ends it |
+
+**Why the prompt head is byte-stable.** llama.cpp and cloud prompt caches reuse only the prefix a request shares with
+the previous one, so prompts are append-only (`lib/prompt/runContext.ts`). The head (system prompt, persona, tool
+catalog, a frozen memory snapshot from `lib/prompt/promptHead.ts`) is kept the same for every request of a
+conversation and bot. What is fixed for one run (clock, task state, contract, plan) is a run context block, stored
+once and rendered before the run's first row. What changes during the run (requests left, a progress correction, a
+smaller response limit) is a note appended to the last rendered row, written only when a value changes. Changing
+prompt text or a tool description therefore changes every cached prefix.
+
+**Budgets** (settings in `lib/storage/harnessSettings.ts`). The shared allowance belongs to the task: every attempt
+and every child run draws from it, and Continue does not reset it. A request's input is planned by `contextBudget`:
+the window minus the tool catalog when sent, minus an output reserve per role (`OUTPUT_RESERVE_TOKENS`: coordinator
+4,096, coding worker 6,144, consultant 4,096, closing 3,072; less below a 32,768-token window), minus a 512-token
+margin. Compaction starts above 85 % of that input and packs to 55 % (`COMPACTION`).
+
+| Budget | Setting and default | Enforced by | At the limit |
+|---|---|---|---|
+| Rounds of one attempt | `maxRounds`: 0 (Auto), up to 100 | `attemptToolRounds` (`lib/agent/runBudget.ts`): the setting when positive; in Auto, what the shared allowance leaves minus one, or 20 without a task record; never more than the allowance leaves, nor than the cap a coding worker's dispatch computed | closing turn |
+| Time of one run | `maxRunSeconds`: 900; 10 to 7,200; 0 for none | a timer in `beginRun`, paused while the user decides an approval (`pauseRunForApproval`) | closing turn once the remaining time falls to the reserve (`summaryReserveMs`: a fifth of the time left at start, between 1 s and 60 s); at the limit itself the run is aborted and ends `budget_exhausted` |
+| Shared requests of a task | `maxTaskRequests`: 160; up to 1,000; 0 for none | `reserveTaskRound` (`lib/team/taskCoordinator.ts`), called for every dispatched model request by `taskModelFetch` (`lib/team/taskUsageContext.ts`) | the last request is kept for the closing answer; beyond it `TaskBudgetError` |
+| Output of one response | `maxOutputTokens`: 16,384, capped by the window (`effectiveOutputTokens` in `lib/agent/outputBudget.ts`) | `max_tokens` of each request | output recovery (section 7) |
+
+**Steering** (`lib/agent/steering.ts`). A message typed while the agent works is queued (`queueMessage`; up to 10
+messages of 20,000 characters) and delivered at the start of the next round, after the previous round's tool results,
+which keeps the order the provider requires. Delivery resets the progress guard. "Send now" (`interruptStep`) aborts
+the current step, the model request or the running tool, but not the run: every call of the round still gets a result
+that says it was interrupted. A closing turn cannot be interrupted. If the model answers while a message is waiting,
+the loop continues instead of judging an answer the user has already extended.
+
+## 7. Recovery inside a run
+
+Recoveries are bounded per **progress episode**: the stretch of work since `RunProgress` last measured new evidence
+(`RunRecoveryEpisode`, keyed by `RunProgress.revision()`). New evidence or a user message starts a new episode, so a
+long run is not limited by old recoveries and a stuck run cannot recover for ever. The predicates are in
+`lib/agent/runLoopTurn.ts`; provider-level retries before streaming are `lib/models/providerRetry.ts`.
+
+| Situation | Bound | What happens |
+|---|---|---|
+| The provider rejects the context before any output (`isContextRejection`) | one retry of the round | The round is prepared again and resent. If the error names a smaller window, that window is adopted for the rest of the run (`shrinkToReportedContext`); otherwise the round is prepared against 0.65 of its input budget. No tool of the round has run, so nothing is replayed |
+| An unusable response: no executable tool call (`InterruptedModelStreamError` in `lib/models/interruptedStream.ts`) | one per progress episode (`canRecoverStream`), while a round, time and more than one request remain | The response is kept as `rejected`, and a `recover_stream` call and result are recorded whose instruction tells the model how to go on (`STREAM_RECOVERY`, the table below) |
+| An unusable response with that recovery used (`closesAfterUnusable`) | while a request is left | The run does not fail: it stops asking the model to act and gets a closing turn with `unusableResponseReason`, judged on recorded evidence. A `text_call` is the exception: its text stands as the answer and the completion decision judges it. Only without a request left, or in the closing turn itself, does the error end the run as `failed` |
+| A response cut off at the output limit (`OutputLimitError` strips cut-off calls, so nothing runs in part) | two per progress episode (`OUTPUT_RECOVERY_LIMIT`), not two in a row, except that a second consecutive cut-off tool call gets one stricter strategy (`canRecoverOutput`) | A `recover_output` call and result (`recordOutputRecovery`): reasoning or a tool call asks for smaller complete steps (`OUTPUT_RECOVERY_HINT`: the next file piece of at most 2,000 characters), the stricter one for a single action of at most 500 characters of arguments (`OUTPUT_RECOVERY_STRICT_HINT`), prose for a continuation from where it stopped (`PROSE_CONTINUATION_HINT`; `runAnswer` joins the parts). Reasoning effort is lowered for the rest of the run where the provider allows it; the token limit is not changed. With no recovery left the run ends as `budget_exhausted` with `outputLimitReason` |
+
+The causes of an unusable response, one row of `STREAM_RECOVERY` each:
+
+| Cause | Raised when | The model is told |
+|---|---|---|
+| `dropped` | the stream ended without a completion marker | continue; generate any unfinished tool call again in full |
+| `idle` | the connection stopped producing content, reasoning or tool arguments (`lib/models/modelStreamWatchdog.ts`) | the same |
+| `tool_batch` | the response held more than 32 tool calls | none ran; use at most 16 complete calls in a response |
+| `source_batch` | several `read_file` calls would leave each result under 800 bytes of context (`lib/agent/llm.ts`) | none ran; retry with one `read_file` call |
+| `empty` | the response ended normally with reasoning only: no answer, no tool call | continue with brief reasoning and one small complete action, or the final answer if the work is verified |
+| `text_call` | the answer consists of a tool call written as text (`onlyTextToolCalls`) | call the tool itself instead of writing the call |
+
+**The progress guard** (`RunProgress` in `lib/agent/runProgress.ts`). Every tool result is reduced to keys of the
+evidence it carries: file lines by path and content hash, search matches, browser page text and pixels, check
+outcomes, contract versions. Request spelling, ids, timings and process ids are not evidence, and a refused
+`verify_task` or `run_command` that ran nothing has no outcome. A result that adds no new key counts as stalled.
+Saving the plan or the contract is neutral, for at most two calls in a row (`MAX_NEUTRAL_BOOKKEEPING`), and so is
+re-reading evidence that compaction removed, within a bound per episode. After 4 stalled results in a row the next
+request carries `PROGRESS_CORRECTION`, which tells the model to stop repeating reads and names its options. Once a
+complete response to that request has arrived (`correctionDelivered`), 3 more stalled results make the run
+**stagnate** (`shouldStop`): it logs the `stagnation` guard and gets a closing turn with `INSPECTION_STALL_REASON`.
+Stagnation is a cost limit, not a verdict: finished, verified work still completes.
+
+**Continue.** Continue sends `CONTINUE_PROMPT` (`lib/agent/continuePrompt.ts`), and the new run is the next attempt of
+the same task (`bindRunToTask` with `resume`): same owner, same contract and fixed requirements, same shared
+allowance. Before its first round the saved checks run again when the verification is not current
+(`runResumeVerification`), so the model starts from actual results. The run block carries a recovery packet
+(`recoveryInstruction` in `lib/agent/runRecovery.ts`): pointers to the original request and the earlier attempt, its
+failure, the current verification, and the next action for the role. A Continue after a stall of a multi-step
+implementation in a real software project can re-pin the same bot as coordinator and worker
+(`recoverStalledCodingContinuation`). Messages still queued when a run ends `completed` or `needs_review` continue the
+task without the user (`lib/agent/queuedContinuations.ts`).
+
+## 8. Completion
+
+When the model answers without tool calls, `evaluateFinalAnswer` (`lib/agent/runLoopCompletion.ts`) collects one
+snapshot of recorded evidence (`completionSnapshot`), settling the run's processes first, and `evaluateCompletion`
+(`lib/harness/completion.ts`) returns exactly one decision. A requested teammate review is current when the reviewer,
+in a read-only consultation of this task, answered in a run that started after the last recorded write to the files
+it reads (`finalReviewEvidence`); reviews that are not current join any other reasons.
+
+```mermaid
+flowchart TD
+  snap["CompletionSnapshot"] --> unknown{"an action's outcome unknown,<br/>or a process not stopped?"}
+  unknown -- yes --> stop["stop"]
+  unknown -- no --> files{"specialist with assigned<br/>files not written?"}
+  files -- yes --> blocked["blocked (stop in a closing turn)"]
+  files -- no --> duty{"must this role verify files?"}
+  duty -- no --> reviews
+  duty -- yes --> gap{"coding review gap?"}
+  gap -- yes --> reasons["reason and actions"]
+  gap -- no --> required{"contract or verifiable<br/>deliverable?"}
+  required -- no --> reviews
+  required -- yes --> checker{"checker itself could not run?"}
+  checker -- yes --> stop
+  checker -- no --> fresh{"verification current?"}
+  fresh -- "no: failed, inputs unchanged" --> reasons
+  fresh -- "no: otherwise" --> verify["verify (stop in a closing turn)"]
+  fresh -- "yes, every requirement covered" --> reviews
+  fresh -- "yes, something uncovered" --> reasons
+  reviews{"owner with reviews<br/>that are not current?"} -- yes --> reasons
+  reviews -- "no, and no reasons" --> completed["completed"]
+  reasons --> who{"coding worker,<br/>or a closing turn?"}
+  who -- yes --> stop
+  who -- no --> blocked
+```
+
+| Outcome | Meaning | What the loop does |
+|---|---|---|
+| `completed` | The work is verified, or needs no verification, and every requested review is current | Shows the notes (checks replaced during the task), optionally asks Jev (section 12), ends the run |
+| `verify` | Verification is due | Runs `verify_task` itself, recorded as a tool call, and decides again on the result. If it still cannot reach a result, the decision becomes `blocked` with what `verify_task` reported |
+| `blocked` | Something is missing that the agent can still fix; `actions` is never empty | `handleBlocked` |
+| `stop` | Nothing the agent does can change the outcome now: an unknown action outcome, a process that has not stopped, a checker that could not run, a coding worker's handback, any unfinished state in a closing turn | Ends the run as `needs_review` with the reason |
+
+**A blocked answer** (`handleBlocked`). The reason and the actions are appended to the answer as a note that starts
+"TASK NOT FINISHED." and lists "What you can do", and the loop continues. How often is the loop's policy, not the
+decision's: the same reason may be pointed out twice (`SAME_BLOCK_LIMIT`); the third time, or when no round, time or
+request is left, the run ends as `needs_review` with that reason. A different reason counts anew, so a repair loop has
+no fixed length. The actions come from the decision: a failed verification says to fix the work or, if the check
+itself is wrong, to replace it with `revise_checks`; an unproven requirement says to add a check; a pending review
+says whom to ask; a coding gap names its phase's next step. The plan (`update_plan`) is not read by the decision.
+
+**The closing turn.** A closing reason has a cause (`LoopVerdict.closingCause`) and a default status: `limit` (time
+reserve, last shared request, round limit) defaults to `budget_exhausted`; `stagnation` (the progress guard, or an
+unusable response with no recovery left) and `worker_handback` default to `needs_review`. The request is sent without
+tools and with lowered reasoning (`prepareClosing`), followed by `closingInstruction`, which states why the attempt
+stopped and asks for a summary of recorded results. Its answer is judged with `recordedOnly`. Nothing new runs: where
+the decision would be `verify` or `blocked`, it is `stop`. Without a recorded verification that has results, or for a
+role that does not verify files, the default status stands; with one, a `completed` decision ends the run `completed`,
+and any other ends it `needs_review` with both reasons. Jev is not asked about a closing answer, and one that is
+itself cut off is kept as partial text and not retried.
+
+**Run statuses** (`RunStatus`; notices from `runNotice` in `lib/review/reviewPresentation.ts`):
+
+| Status | Set when | To the user |
+|---|---|---|
+| `completed` | the decision was `completed` and nothing after it objected | The answer. "Finished · output not verified" when files changed but nothing beyond existence or format was checked; a Jev badge when a review ran |
+| `needs_review` | the run ended without a confirmed result: a `stop`, the same blocked state again, a closing turn that could not be promoted, a Jev concern, a failed freshness fence, unconfirmed process cleanup | The reason, stored as the run's error, and Continue |
+| `budget_exhausted` | a limit ended the run: time, rounds, shared requests, or an output cut-off with no recovery left | Which limit; Continue uses what is left of the shared allowance |
+| `failed` | an error ended the run | The error |
+| `stopped` | the user pressed Stop; Stop wins over a result computed at the same moment | "Stopped" |
+| `interrupted` | the app process ended during the run; set at the next start (`recoverInterruptedRuns` in `lib/storage/db.ts`) | "Interrupted" |
+
+## 9. Verification
+
+`verify_task` is the only way a check gets a result. The model calls it, and so does the harness: when a decision is
+`verify`, on Continue, and after a coordinator has read a worker's result (section 10). `prepareVerificationPlan`
+(`lib/review/verification.ts`) fixes the plan before the approval dialog (the contract, the deliverables, the project
+checks and their input files), and `verifyTask` executes exactly that plan.
+
+| Order | What runs |
+|---|---|
+| 1. Preconditions | There must be a contract or a verifiable deliverable, and the plan's inputs and the contract must be unchanged since the plan was prepared. A refusal here means nothing started. Saved commands are parsed first (`acceptanceCommandSyntax`, which executes nothing); one that does not parse is not run, and its check fails |
+| 2. Contract checks | Each active check, in ledger order, with a result keyed by check id. After a command whose termination could not be confirmed, the remaining checks are reported as not run |
+| 3. Project checks | `runProjectChecks`, described below |
+| 4. Independent artifact checks | Every deliverable of a supported type (`independentArtifactChecks`): JSON parses; an HTML page's inline JSON parses, its classic scripts compile without being executed, and the page loads in the verifier without errors; an image decodes |
+| 5. Stability | The file manifest (path, size, SHA-256) is compared with the one taken at the start; a deliverable, the contract or a project input that changed during the checks fails the verification |
+| 6. Coverage | `contractStatus` maps the results to requirements. The verification **passed** only if every result passed and every requirement is covered (`Verification.passed`; `checksPassed` is the first half) |
+
+The parts of a verification in detail:
+
+| Aspect | Rule |
+|---|---|
+| Deliverables (`artifactPaths` in `lib/review/artifactVerification.ts`) | The files the owner, its coding workers and its specialists wrote in this task, files declared as `outputs` of a command or MCP call, and the files that active `file_exists`, `file_contains`, `file_not_contains` and `browser` checks name. Temporary helpers, browser screenshots and the targets of superseded checks are not deliverables, and neither is a file with an active `file_absent` check: that is how a file removed or renamed on purpose leaves the list |
+| Project checks (`planProjectChecks` in `lib/review/projectChecks.ts`) | Discovered, never authored by the model. For deliverables that are code, the nearest `package.json` is read (up to 3 projects) and its `typecheck`, `test` and `build` scripts become checks named `Existing project test: <folder>` and so on. Watchers, servers, installs and network setup are skipped. The scripts run through npm offline with lifecycle scripts disabled, for 45 s each (60 s for a build), at most 8 checks and 120 s in total; JavaScript and Python deliverables also get a syntax-only check. The files the plan read are pinned by hash. For a coding coordinator the plan is the one pinned when the worker's run ended (`pinWorkerProjectChecks`, `coordinatorProjectChecks` in `lib/review/codingVerification.ts`), so the coordinator cannot introduce commands. More is in [CODING-VERIFICATION.md](CODING-VERIFICATION.md) |
+| Browser checks (`verifyHtml` in `electron/html-verifier.js`) | The verifier is installed by the Electron main process; without it a browser check fails rather than passes. Each load uses a hidden, sandboxed, offscreen window of 1024 by 768 in a new session partition with no cache, no permissions and no downloads. Only the target file may be the main frame; navigation, redirects and popups are blocked. Workspace files and public GET subresources load, and external ones are listed in `externalRequests`. Steps are sent as input events to that window only; no model-written script runs in the page. The assertions are then observed, with up to a second of settling for one that does not yet hold; `animated` compares two observations 750 ms apart. Then the window is destroyed and the session's storage is cleared, so every scenario starts empty and never shares state with the `browser` tool |
+| Batching (`browserCheckBatches`) | Checks that open the same page with identical steps share one load, at most 8 assertions per load; a larger group is split into several loads. Console errors and failed loads are reported once per page, not on every assertion |
+| Currency (`verificationSnapshotIsCurrent`, `verificationWithSourcesIsCurrent`) | A verification is current when it passed; no command left its outputs undeclared; the contract digest equals the stored `contractHash`; the pinned project inputs are unchanged; coverage, recomputed from the stored results, is complete; every verified file has the same size and hash; and every `source_read` check still sees the same source version. Independently of that, a saved verification is cleared as soon as a tool with `invalidatesVerification` is admitted, a coding worker is dispatched, or a specialist writes a file. A failed verification is never current; `completionSnapshot` records whether its inputs are unchanged, so the same failure is not run again |
+
+**What the model is told** (`verificationForModel`, and the `verify_task` case in `lib/tools/tools.ts`):
+
+| Field | Content |
+|---|---|
+| `passed`, `checksPassed`, `acceptanceCoverage` | The verdict, and each requirement as covered, failed or unverified with the reason |
+| `results` | For every check its id, the check, `passed`, a one-line `detail` and trimmed `evidence`: command output up to 6,000 characters per stream, what the browser observed |
+| `scope`, `evidenceVersion` | How many checks of each kind ran, with a sentence saying what that does not establish (`verificationScope`); and a hash of the contract, file versions and project inputs that identifies what was verified |
+| `error`, `ifACheckIsWrong` | On failure, the next step for the role: the owner fixes and verifies again, a coordinator dispatches a repair, a worker returns the failures to its parent. When the checks pass but a requirement is uncovered: add a check that can prove it. And the rule for a wrong check: fix the implementation when the check is right, replace the check with `revise_checks` and a reason when the check is wrong |
+
+## 10. Coding orchestration
+
+With coding enabled for a task, the owner is a **coordinator** that plans, records the contract and reviews, and a
+**coding worker** implements (`codingTask` in `lib/team/codingOrchestrationState.ts`). Route selection is in
+[ARCHITECTURE.md](ARCHITECTURE.md), section 5; approvals and the user's view are in
+[CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md).
+
+```mermaid
+sequenceDiagram
+  participant C as Coordinator (owner run)
+  participant H as Harness
+  participant W as Coding worker (child run)
+  C->>H: set_task_contract (no command checks)
+  C->>H: dispatch_coding_worker(title, prompt)
+  H->>W: assignment, original request, the task's contract
+  W->>W: read, write, run, browse (until verify_task, 64 rounds or a limit)
+  W-->>H: closing answer
+  H-->>C: handback: status, answer, artifacts, workerEvidence, sourceToRead, imagesToView
+  C->>H: read_file and view_image for what the handback names
+  C->>H: verify_task (refused as "Coding review incomplete" until that is read)
+  H-->>C: results per check and requirement
+  alt every requirement covered
+    C->>H: final answer: completed
+  else failures or outputs still missing
+    C->>H: dispatch_coding_worker (next batch or repair)
+  end
+```
+
+| Topic | Rule |
+|---|---|
+| Dispatch (`dispatchCodingWorker` in `lib/team/codingOrchestration.ts`) | A worker starts only when the contract exists and has no command checks (`codingContractRequirement`), no other worker is running (one writer at a time), the saved checker is not broken, the repair limit is not exhausted, at least five shared requests remain, and the pinned worker bot and connection are unchanged. The coordinator's processes are settled first, and the requirements become fixed. Part of the remaining requests is reserved for the coordinator's review (`codingParentReviewReserve`: a third, between 3 and 24); the worker's round limit is what is left |
+| Assignment (`codingAssignment` in `lib/team/codingAssignment.ts`) | The child run gets a copy of the contract and one message: the human conversation verbatim (a long one as an excerpt with a recall handle), the coordinator's batch marked as a proposal, and the previous worker's recorded failures |
+| End of a batch | The worker answers, or gets a closing turn in one of three cases: it called `verify_task` and that produced results, passing or failing (`closeVerifiedWorkerBatch`); it has used 64 rounds (`CODING_WORKER_BATCH_TURNS`, `checkpointCodingWorker`), a scheduling slice and not a budget; or a limit of the run is reached. A worker never repairs beyond its batch: for it, any unfinished state is the decision `stop` with "Worker handback" |
+| Repair limit | One batch plus `maxRepairs` repairs (0 to 2, default 1), counted over the whole task including Continue. When the route was chosen automatically the policy is `budget` instead: the coordinator decides on further batches within the shared allowance. A batch that failed only because the worker's model did not answer is not an attempt (`repairAttempts`); before the next one the harness waits 30 s, doubling up to 5 minutes, and after six such batches in a row it reports the blocker instead of waiting again (`workerModelWait`) |
+| Handback | The tool result of `dispatch_coding_worker`: the worker's status and error; its answer, up to 4,000 characters; `artifacts`, the manifest of the current deliverables; `workerEvidence` (`lib/team/codingWorkerEvidence.ts`): the last command and the last failures with excerpts, and browser observations, each marked when it predates a later edit, and the worker's verification results with whether they are still current; the repairs or requests left; and `sourceToRead` and `imagesToView`, which name exactly what the review gate will ask for |
+
+**The review gate** (`codingReviewState`, applied in `executeTool`). Once a worker has returned, the coordinator's
+`verify_task` is refused until it has itself seen the current deliverables (`reviewNeeds`):
+
+- *Source.* Only the coordinator's own `read_file` results count, and only for the file's current hash. `reviewScope`
+  decides which lines: all of a file of up to 300 lines (`SMALL_ARTIFACT_LINES`); none of a file still at a version
+  the coordinator has seen whole; otherwise, when recorded edits link the current file by hash back to a version the
+  coordinator had seen whole, the changed lines with 30 lines around each (`REVIEW_MARGIN`); in any other case the
+  whole file. A failed edit that wrote nothing does not break that chain.
+- *Images.* An image deliverable must have been viewed with `view_image` at its current hash, with the pixels
+  attached. A binary or non-text deliverable is covered by its hash and its checks, not by a read.
+
+The gate has a phase, which the completion decision turns into its action (`CodingPhase`): `worker` (none has run),
+`blocked` (the worker has not finished, an operation is unsettled or a file is unreadable), `read` (lines or images
+are missing), `implementation` (required outputs do not exist yet; verification is allowed, to record partial results)
+and `verification` (no current verification since the worker ended). Once the coordinator has read everything, the
+harness runs `verify_task` itself after that round (`runInspectedCodingVerification`), once per state of the inputs.
+
+**Who may complete.** Only the coordinator. A worker's run ends as a handback whatever its status. The coordinator's
+answer completes when the gate reports no gap, a current verification taken after the last worker ended covers every
+requirement, and requested reviews are current. Jev does not review these runs (section 12).
+
+## 11. The built-in browser tool
+
+`browser` is one tool with an action enum (`lib/integrations/browserSchema.ts`; the runner is
+`lib/integrations/browserTool.ts`). A call is either one action (`open`, `snapshot`, `viewport`, `click`, `type`,
+`press`, `scroll`, `wait`, `screenshot`, `back`, `close`) or `steps`: up to 12 actions (`MAX_BROWSER_STEPS`) with the
+same fields, run in order until one fails, with one result. `click`, `type` and `scroll` address an element by a `ref`
+from the latest snapshot or by `selector`, plain CSS for one element, so a whole interaction fits in one call. The
+session is private to the run and closed when the run ends; it is not the user's Chrome, and verification never reuses
+it. Sessions, the request policy and the live view are in [BROWSER.md](BROWSER.md).
+
+## 12. Jev, the optional external reviewer
+
+Jev is a text-only judgment service (TypeSafe) called from `lib/review/typesafe.ts` (`askTypeSafe`; key
+`TYPESAFE_API_KEY`, model setting `typeSafeModel`). It answers closed questions about supplied data with a probability
+(`noul`) or a distribution over options (`choice`). It runs nothing, sees no images, and its answer authorizes
+nothing. Its final review and assistance calls are charged to the task's shared allowance. `typeSafeEnabled` switches
+Jev on; three parts switch off separately (`jevEnabled` in `lib/storage/harnessSettings.ts`):
+
+| Part | Asked | Effect |
+|---|---|---|
+| `start` | Before work: which teammate fits a new task, is the first message too vague to act on, does the request end in something checkable. Once, after the first `set_task_contract`: does the contract match the request (`judgePlan`) | A suggestion the user confirms; a clarification turn without tools; one sentence in the run block advising `set_task_contract`; a line in the run's activity |
+| `assist` | Which skill or tool group fits (`suggestSkills`), whether fetched content tries to steer its reader (`inspectExternalContent`), ranking of search results | A note beside the result; never a restriction |
+| `review` | The final answer against the recorded evidence (`reviewAnswer`) | Routes the run, as below |
+
+**What the final review is asked.** It receives the request, the candidate answer, up to 8 requirements, the last 4
+earlier messages, the text of attached documents, the run's tool calls and results within `EVIDENCE_BUDGET` (48,000
+bytes) and the verification results, with known secrets masked. The questions are `addresses_request` (delivers the
+outcome, explains a blocker, or neither), `unsupported_completion` (does the answer claim a success that no result
+shows), one `criterion_N` per requirement (met, unmet, not shown) and, for research answers, each cited claim against
+its source passage. `reviewVerdict` turns the answers into `supported`, `uncertain`, `concern` or `unavailable` at the
+thresholds of `REVIEW_THRESHOLDS` (`lib/review/reviewPresentation.ts`), which are stored with every review.
+
+**How a review routes a run** (`reviewRoute`, applied in `reviewAnswerWithJev`):
+
+| Route | When | The run |
+|---|---|---|
+| `supported` | every judgment is favorable | completes |
+| `not_verified` | Jev abstained without leaning toward a problem, or judged favorably on excerpts only | completes, marked "Jev: not verified" |
+| `unavailable` | the review did not run | completes, marked "Jev: unavailable" |
+| `needs_review` | a concern, an explained blocker, or an abstention whose problem side holds at least `PROBLEM_LEAN` (0.70) of the deciding probability | ends as `needs_review` with Jev's reason, unless one of the rules below applies |
+
+- **Advisory on verified work.** When the task's verification passed and is current, an `uncertain` review is a
+  warning shown with the result and the run completes. The same holds for a specialist that delivered all its files
+  and for a consultant whose answer delivers findings. A `concern` still holds the answer back.
+- **One repair per specific finding.** When the review names a defect that evidence backs (a requirement decided unmet
+  with high confidence, a source passage that contradicts a claim, a citation with no recorded source),
+  `decideReviewRecovery` (`lib/review/reviewRecovery.ts`) asks for a complete revised answer; meanwhile only reading,
+  local file edits and `verify_task` are allowed (`RECOVERY_TOOLS`). The same finding on unchanged evidence ends the
+  run as `needs_review`.
+
+**When Jev is not asked at all:** it or its review part is switched off; the run belongs to coding orchestration (the
+coordinator, its workers and a designated code reviewer: `codingReviewApplicability` in
+`lib/review/reviewApplicability.ts`), where code is judged by the coordinator's source review and by checks; the
+conversation has read content from a connected Google account (`hasGoogleSources`), which is never sent out; the run's
+only evidence is screen images (`screenReviewApplicability`); the answer is the closing turn of verified work; or the
+completion decision did not accept the answer, since the review comes after `completed`.
+
+## 13. Finding out what a run did
+
+**The log** is JSON lines in `logs/spark-chat.log` in the profile folder (`lib/platform/log.ts`; the Electron main
+process appends to the same file). Lines carry numbers, ids and names: never prompts, message content or credentials.
+
+| Event | Written by | Tells |
+|---|---|---|
+| `run.started`, `run.finished` | `executeRun` | status, review route, duration, rounds, tool calls, tokens |
+| `run.round` | `recordRound` in `lib/agent/runTelemetry.ts` | one line per model request: `kind` (tool, answer, closing, cutoff) or `outcome` (interrupted, stream-recovery, context-retry, stopped, error), the window and `maxTokens`, the estimated prompt size, compaction, timing, characters of text, reasoning and arguments, the finish reason, and `names`: the tools called, repeats folded (`read_file*3,edit_file`) |
+| `run.guard`, `run.closing` | the loop | each time a guard acts; `guard` is `context-retry`, `stream-recovery`, `output-recovery`, `unusable-response`, `stagnation`, `completion-blocked`, `completion-stopped`, `worker-scheduling-checkpoint`, `worker-verification-boundary`, `handoff-repair` or `stated-limit`. `run.closing` gives the closing turn's status and reason |
+| `tool.failed`, `tool.result` | `dispatchToolCall` | `tool.failed`: a tool call that threw, with the tool, its state and failure class (no detail for commands and the browser). `tool.result`: a call that returned a failure: exit code, timeout, cancellation |
+| `browser.action` | `lib/integrations/browserTool.ts` | one line per browser action: the action, its position in a `steps` call, duration, navigation, counts of errors and of failed and blocked requests, outcome; never a URL or typed text |
+| `app.exit` | `electron/main.js` | the exit code of the app process. Together with `app.previous_session_not_ended` at the next start it tells an orderly exit from a process that vanished |
+
+**The receipt** (`buildReceipt` in `lib/storage/receipts.ts`) is stored when the run ends: status and error, the
+request and objective, files changed and viewed, commands with exit codes, sources read, tool failures and whether a
+later call recovered them, the contract, the last verification, Jev's review or why none applies, usage, the task's
+allowance, workspace operations and coding workers. `app/RunReceiptView.tsx` shows it as Run details.
+
+**The run export** (`buildRunExport` in `lib/storage/runExport.ts`, served by `app/api/runs/[id]/receipt/route.ts`) is
+a diagnostic JSON download: the saved receipt, the run's messages, tool calls and results, its final answer and memory
+activity, and the same for its direct coding workers. It is bounded (`RUN_EXPORT_LIMITS`), lists what it omitted,
+masks credentials before cutting text, and leaves out reasoning and image data: saved evidence, not a replay.
+
+## 14. Tests
+
+Tests are `node:test` files in `tests/`; `tests/helpers.mjs` has the scripted provider and temporary workspaces.
+
+| Topic | Files in `tests/` |
+|---|---|
+| Contract and check ledger | `harness-contract.test.mjs`, `contract-tool-answers.test.mjs`, `acceptance-coverage-verification.test.mjs`, `run-context-contract.test.mjs` |
+| Check vocabulary, browser checks, tool arguments | `browser-acceptance.test.mjs`, `browser-probe-resources.test.mjs`, `acceptance-command-syntax.test.mjs`, `tool-validation.test.mjs` |
+| Completion decision and its loop | `harness-completion.test.mjs`, `run-loop-completion.test.mjs`, `stagnation-completion.test.mjs`, `closing-summary.test.mjs`, `run-finish.test.mjs`, `run-finalization.test.mjs` |
+| Verification | `verification.test.mjs`, `project-checks.test.mjs`, `source-read-verification.test.mjs`, `verification-progress.test.mjs`, `verification-scope.test.mjs`, `verification-failure.test.mjs`, `html-version-verification.test.mjs`, `task-artifacts.test.mjs`, `completion-resource-freshness.test.mjs` |
+| Roles and delegation | `specialist-delegation.test.mjs`, `delegation-budget.test.mjs`, `delegated-conversations.test.mjs`, `consultation-contract-context.test.mjs`, `verification-role-feedback.test.mjs` |
+| Run loop, steering, log and export | `harness.test.mjs`, `run-loop-trace.test.mjs`, `run-loop-dispatch.test.mjs`, `run-loop-state.test.mjs`, `steering.test.mjs`, `run-telemetry.test.mjs`, `log.test.mjs`, `run-export.test.mjs` |
+| Budgets and token accounting | `harness-context.test.mjs`, `unlimited-task-budget.test.mjs`, `coding-budget.test.mjs`, `output-budget.test.mjs` |
+| Recovery and the progress guard | `empty-response-recovery.test.mjs`, `output-recovery.test.mjs`, `run-recovery-progress.test.mjs`, `progress-correction-delivery.test.mjs`, `run-recovery-roles.test.mjs` |
+| Coding orchestration | `coding-orchestration.test.mjs`, `coding-handback-progress.test.mjs`, `coding-worker-evidence.test.mjs`, `coding-continuation.test.mjs` |
+| Teammate reviews and Jev | `final-review-evidence.test.mjs`, `final-review-completion.test.mjs`, `designated-review-completion.test.mjs`, `run-outcome.test.mjs`, `review-recovery.test.mjs`, `consultation-advisory-completion.test.mjs`, `coding-final-review-applicability.test.mjs`, `jev-switches.test.mjs` |
+
+**The mock reliability suite.** `npm run test:harness` runs `scripts/agent-benchmark.mjs --suite reliability --mock`:
+eight authored scenarios (`tests/fixtures/harness-regression.mjs`), each in its own process with a disposable database
+and workspace, through the real `beginRun` and `executeRun` lifecycle with a scripted provider. They cover approval
+persistence, the protected computer commands, Stop during a delegated worker, an action whose result was lost,
+Continue under the original contract, an inspection loop, a missing input and a false completion claim. Each is graded
+by assertions outside the run, so a scenario expected to end `stopped` or `needs_review` passes when it does.
+`tests/harness-regression.test.mjs` checks the suite itself; details are in [AGENT-BENCHMARK.md](AGENT-BENCHMARK.md).
+
+**The native browser scenarios.** `node scripts/native-browser-scenarios.mjs` runs the production verifier in real
+isolated Chromium windows against local fixture pages, with no model, no mocked bridge and no pointer movement on the
+desktop. It starts Electron and is not part of `npm test`; `scripts/check-browser-acceptance.mjs` is a second script
+of the same kind, with WebGL and image fixtures.
+
+## 15. Known limits and open questions
+
+The audit of the harness, with every finding and its status, is
+[reports/HARNESS-AUDIT-2026-11-11.md](reports/HARNESS-AUDIT-2026-11-11.md) (Czech; in English as
+[reports/HARNESS-AUDIT-EN-2026-11-11.md](reports/HARNESS-AUDIT-EN-2026-11-11.md)). The design record with the
+measurements behind the rules is
+[reports/HARNESS-ARCHITECTURE-2026-11-10.md](reports/HARNESS-ARCHITECTURE-2026-11-10.md) (Czech, with an English
+abstract). Where they differ from the code, the code is right. What a reader of the code should know today:
+
+| Limit | Detail |
+|---|---|
+| Check strength is not judged | A check proves what it asserts and nothing more. The "already true before the steps" note exists only for browser checks with steps that use the page's controls, and it is advice; a weak check of another kind passes without comment |
+| `source_read` proves behavior | `checkProves` accepts it for behavior and artifact requirements as well as source ones. Whether it should is an open decision |
+| A failed `verify_task` ends a worker's batch | `closeVerifiedWorkerBatch` returns control to the coordinator on any result, so a wrong check costs a handback and a new batch. Open decision |
+| The blocked-answer counter | It is keyed by the reason text for the whole run (`handleBlocked`). Kept on purpose: counting only repeats without new evidence would loosen the guard against endless repair loops |
+| Review currency reads recorded writes only | A teammate review goes stale when `write_file`, `edit_file` or `generate_image` changed a reviewed file afterwards (`lastChange` in `lib/review/finalReviewEvidence.ts`); a file rewritten by a command does not make it stale |
+| Code detection is an extension list | `isCodeArtifact`; a script type that is not on the list can be assigned to a specialist in a coding task |
+| Nothing new runs inside the time reserve | With a time limit set, an answer given after the reserve is reached cannot be verified by the harness, because tool dispatch refuses new actions then; the run ends as `needs_review` |
+| Jev reads text only | Images are left out of its evidence and it is told so; a claim about what a page looks like cannot be confirmed by it. After a continued cut-off answer it is given only the last part |
+| Role lists are kept by hand | The worker roles are allow-lists and closed by default, but the coordinator's list (`implementationTools`) is a deny-list: a new tool that writes must be added there. Section 13 of [ARCHITECTURE.md](ARCHITECTURE.md) has the planned tool registry |
