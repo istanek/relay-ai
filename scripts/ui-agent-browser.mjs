@@ -173,7 +173,7 @@ function localStep(all) {
   const results = all.slice(1);
   switch (results.length) {
     case 0: return browserCall({ action: "open", url: `${LOCAL}/app/index.html` });
-    case 1: return browserCall({ action: "type", ref: refIn(results[0], "textbox: Name"), text: "Spark check", key: "Enter" });
+    case 1: return browserCall({ action: "fill", ref: refIn(results[0], "textbox: Name"), value: "Spark check", key: "Enter" });
     case 2: return browserCall({ action: "click", ref: refIn(results[0], "button: Add item") });
     case 3: return browserCall({ action: "snapshot", text: "item" });
     case 4: return browserCall({ action: "screenshot" });
@@ -208,7 +208,7 @@ async function liveStep(results) {
 function steerStep(results) {
   switch (results.length) {
     case 0: return browserCall({ action: "open", url: `${LOCAL}/app/index.html` });
-    case 1: return browserCall({ action: "type", ref: refIn(results[0], "textbox: Name"), text: "Kept value" });
+    case 1: return browserCall({ action: "fill", ref: refIn(results[0], "textbox: Name"), value: "Kept value" });
     case 2: waitSent(); return browserCall({ action: "wait", ms: 8000 });
     case 3: return browserCall({ action: "snapshot" });
     default:
@@ -232,7 +232,7 @@ function shopStep(results) {
 // the page is opened again after it; the refs come from the latest open. The script's POSTs and the frame's form leave the
 // page in place and go first: eleven calls, so the answer comes before a run's 12-round limit.
 const AUTO_BYPASS = [["open"], ["click", "button: Like"], ["click", "button: Double"], ["click", "button: Edit in frame"], ["press", "Enter"], ["click", "clickable: Confirm the order"],
-  ["open"], ["click", "button: Edit in widget"], ["press", "\r"], ["open"], ["type", "textbox: Quantity", "2", "Enter"]];
+  ["open"], ["click", "button: Edit in widget"], ["press", "\r"], ["open"], ["fill", "textbox: Quantity", "2", "Enter"]];
 function autoBypassStep(results) {
   const next = AUTO_BYPASS[results.length];
   if (!next) {
@@ -242,7 +242,7 @@ function autoBypassStep(results) {
   const [action, label, text, key] = next, opened = results[AUTO_BYPASS.findLastIndex((item, index) => index < results.length && item[0] === "open")];
   if (action === "open") return browserCall({ action: "open", url: BYPASS });
   if (action === "press") return browserCall({ action: "press", key: label });
-  return browserCall({ action, ref: refIn(opened, label), ...(text ? { text, key } : {}) });
+  return browserCall({ action, ref: refIn(opened, label), ...(text ? { value: text, key } : {}) });
 }
 // verify4's bypasses in Ask mode: each POST asks; four are declined and never arrive, the script's like is allowed once.
 function bypassStep(results) {
@@ -253,7 +253,7 @@ function bypassStep(results) {
     case 3: return browserCall({ action: "press", key: "Enter" });
     case 4: return browserCall({ action: "click", ref: refIn(results[0], "button: Edit in widget") });
     case 5: return browserCall({ action: "press", key: "\r" });
-    case 6: return browserCall({ action: "type", ref: refIn(results[0], "textbox: Quantity"), text: "2", key: "Enter" });
+    case 6: return browserCall({ action: "fill", ref: refIn(results[0], "textbox: Quantity"), value: "2", key: "Enter" });
     case 7: return browserCall({ action: "click", ref: refIn(results[0], "button: Like") });
     case 8: return browserCall({ action: "click", ref: refIn(results[0], "button: Double") });
     default:

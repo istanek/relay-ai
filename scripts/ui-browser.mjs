@@ -433,13 +433,13 @@ try {
   assert.equal(guards[6], "absent", "no share sheet");
   const snap = ok(await act({ session: "s1", action: "snapshot" }), "snapshot");
   proof.timings.snapshotMs = snap.ms;
-  reply = ok(await act({ session: "s1", action: "type", ref: refs.Name, text: "Spark check", key: "Enter" }), "type name");
+  reply = ok(await act({ session: "s1", action: "fill", ref: refs.Name, value: "Spark check", key: "Enter" }), "type name");
   assert.match(reply.page.text, /Saved: Spark check/, "insertText and Enter submitted the form");
   assert.equal(reply.element.name, "Name"); assert.equal(reply.element.form.method, "post"); assert.equal(reply.element.submits, true);
-  reply = ok(await act({ session: "s1", action: "type", ref: refs.Password, text: "hunter2" }), "type password");
+  reply = ok(await act({ session: "s1", action: "fill", ref: refs.Password, value: "hunter2" }), "type password");
   assert.equal(reply.page.elements.find(item => item.ref === refs.Password).value, "(7 characters hidden)");
   assert.ok(!JSON.stringify(reply).includes("hunter2"), "a typed password never comes back");
-  reply = ok(await act({ session: "s1", action: "type", ref: refs.Size, text: "large" }), "choose option");
+  reply = ok(await act({ session: "s1", action: "fill", ref: refs.Size, value: "large" }), "choose option");
   assert.equal(reply.page.elements.find(item => item.ref === refs.Size).value, "Large");
   reply = ok(await act({ session: "s1", action: "click", ref: refs["Notify me"] }), "click checkbox label");
   assert.equal(reply.page.elements.find(item => item.name === "Notify me" && item.role === "checkbox")?.checked, true);
@@ -589,10 +589,10 @@ try {
   reply = ok(await act({ session: "s1", action: "open", url: fileUrl("colour.html"), ...base }), "open colour");
   assert.match(reply.page.text, /colour: dispatch=false picker=NotSupportedError detachedClick=false datePicker=NotAllowedError/);
   const colourRef = reply.page.elements.find(item => item.role === "color input")?.ref;
-  for (const request of [{ action: "click", ref: colourRef }, { action: "press", key: "Enter" }, { action: "press", key: "Space" }, { action: "type", ref: colourRef, text: "#00ff00", key: "Enter" }]) {
-    assert.match((await act({ session: "s1", ...request })).error ?? "", /is a colour picker, which cannot open here; use type with a value such as #3366ff/, JSON.stringify(request));
+  for (const request of [{ action: "click", ref: colourRef }, { action: "press", key: "Enter" }, { action: "press", key: "Space" }, { action: "fill", ref: colourRef, value: "#00ff00", key: "Enter" }]) {
+    assert.match((await act({ session: "s1", ...request })).error ?? "", /is a colour picker, which cannot open here; use fill with a value such as #3366ff/, JSON.stringify(request));
   }
-  reply = ok(await act({ session: "s1", action: "type", ref: colourRef, text: "#ff0000" }), "type a colour");
+  reply = ok(await act({ session: "s1", action: "fill", ref: colourRef, value: "#ff0000" }), "type a colour");
   assert.equal(reply.page.elements.find(item => item.ref === colourRef).value, "#ff0000");
   assert.match(ok(await act({ session: "s1", action: "wait", ms: 200 }), "colour events").page.text, /events:input$/m, "the input changed and nothing clicked it");
 
@@ -634,18 +634,18 @@ try {
   const enterCases = [
     ["press CR in a text field", SHOP_ORDER, { action: "click", name: "Quantity" }, { action: "press", key: "\r" }, /^shop\.spark-test\.example\/shop\/order quantity=1&/],
     ["press Shift+CR in a text field", SHOP_ORDER, { action: "click", name: "Quantity" }, { action: "press", key: "Shift+\r" }, /^shop\.spark-test\.example\/shop\/order quantity=1&/],
-    ["type with key CR", SHOP_ORDER, null, { action: "type", name: "Quantity", text: "3", key: "\r" }, /^shop\.spark-test\.example\/shop\/order quantity=3&/],
-    ["type a line feed", SHOP_ORDER, null, { action: "type", name: "Quantity", text: "\n" }, "refused"],
+    ["type with key CR", SHOP_ORDER, null, { action: "fill", name: "Quantity", value: "3", key: "\r" }, /^shop\.spark-test\.example\/shop\/order quantity=3&/],
+    ["type a line feed", SHOP_ORDER, null, { action: "fill", name: "Quantity", value: "\n" }, "refused"],
     ["Enter on a checkbox", SHOP_ORDER, { action: "click", name: "Gift wrap" }, { action: "press", key: "Enter" }, /^shop\.spark-test\.example\/shop\/order quantity=1&gift=on&/],
     ["Enter on a radio button", SHOP_ORDER, { action: "click", name: "Fast delivery" }, { action: "press", key: "Enter" }, /&speed=fast&/],
-    ["type a date with Enter", SHOP_ORDER, null, { action: "type", name: "Delivery day", text: "2026-10-03", key: "Enter" }, /&day=2026-10-03&/],
-    ["type a range value with Enter", SHOP_ORDER, null, { action: "type", name: "Stars", text: "4", key: "Enter" }, /&stars=4&/],
-    ["choose in a list box with Enter", SHOP_ORDER, null, { action: "type", name: "Extras", text: "Spare bulb", key: "Enter" }, /&extras=Spare\+bulb&/],
+    ["type a date with Enter", SHOP_ORDER, null, { action: "fill", name: "Delivery day", value: "2026-10-03", key: "Enter" }, /&day=2026-10-03&/],
+    ["type a range value with Enter", SHOP_ORDER, null, { action: "fill", name: "Stars", value: "4", key: "Enter" }, /&stars=4&/],
+    ["choose in a list box with Enter", SHOP_ORDER, null, { action: "fill", name: "Extras", value: "Spare bulb", key: "Enter" }, /&extras=Spare\+bulb&/],
     // Blink's LayoutTheme: Enter opens a drop-down select's list on Windows and Linux, and submits on macOS.
-    ["choose in a drop-down with Enter", SHOP_ORDER, null, { action: "type", name: "Colour", text: "Blue", key: "Enter" }, process.platform === "darwin" ? /&colour=Blue$/ : null],
-    ["Enter in a GET search whose button posts", "http://shop.spark-test.example/shop/search.html", null, { action: "type", name: "Search", text: "desk", key: "Enter" }, /^shop\.spark-test\.example\/shop\/order q=desk$/],
+    ["choose in a drop-down with Enter", SHOP_ORDER, null, { action: "fill", name: "Colour", value: "Blue", key: "Enter" }, process.platform === "darwin" ? /&colour=Blue$/ : null],
+    ["Enter in a GET search whose button posts", "http://shop.spark-test.example/shop/search.html", null, { action: "fill", name: "Search", value: "desk", key: "Enter" }, /^shop\.spark-test\.example\/shop\/order q=desk$/],
     ["CR in the user's form posting to a form service", fileUrl("contact.html"), { action: "click", name: "Message" }, { action: "press", key: "\r" }, /^forms\.spark-test\.example\/collect message=hello$/],
-    ["Enter in the user's draft whose button sends elsewhere", fileUrl("draft.html"), null, { action: "type", name: "Message", text: "desk", key: "Enter" }, /^forms\.spark-test\.example\/collect message=desk$/],
+    ["Enter in the user's draft whose button sends elsewhere", fileUrl("draft.html"), null, { action: "fill", name: "Message", value: "desk", key: "Enter" }, /^forms\.spark-test\.example\/collect message=desk$/],
   ];
   proof.checks.heldRequests = {};
   let approveNext = true;
@@ -656,7 +656,7 @@ try {
       page = ok(await act({ session: "s-enter", action: focus.action, ref: ref(focus.name) }), `focus for ${label}`);
       assert.equal(page.held, undefined, `${label}: focusing sends nothing`);
     }
-    const full = { session: "s-enter", action: request.action, ...(request.name ? { ref: ref(request.name) } : {}), ...(request.text !== undefined ? { text: request.text } : {}), ...(request.key ? { key: request.key } : {}) };
+    const full = { session: "s-enter", action: request.action, ...(request.name ? { ref: ref(request.name) } : {}), ...(request.value !== undefined ? { value: request.value } : {}), ...(request.key ? { key: request.key } : {}) };
     const acted = await act(full);
     let outcome;
     if (sends === "refused") { assert.match(acted.error ?? "", /is a single-line field and takes no line breaks/, label); outcome = "refused"; }
@@ -732,7 +732,7 @@ try {
 
   // Passwords never leave for an external site: one typed on the user's own page, one a page holds in a password field.
   const loginPage = ok(await act({ session: "s-login", action: "open", url: fileUrl("login.html"), ...base }), "open the login page");
-  ok(await act({ session: "s-login", action: "type", ref: refOf(loginPage, "Password"), text: "dummy-secret-42" }), "type the dummy password");
+  ok(await act({ session: "s-login", action: "fill", ref: refOf(loginPage, "Password"), value: "dummy-secret-42" }), "type the dummy password");
   const beforeLogin = orders.length;
   reply = ok(await act({ session: "s-login", action: "click", ref: refOf(loginPage, "Log in") }), "log in");
   assert.equal(reply.held, undefined, "nothing to ask about");
@@ -872,7 +872,7 @@ try {
   assert.equal(hops.slice(hopsBeforeAuto).filter(hop => hop.includes("/burst/d")).length, autoMode.lateFollowUp === "sent with the action" ? 1 : 0);
   // Passwords never leave for an external site, also in Auto mode.
   const autoLogin = ok(await act({ session: "s-auto", action: "open", url: fileUrl("login.html"), ...base }), "open the login page in Auto mode");
-  ok(await act({ session: "s-auto", action: "type", ref: refOf(autoLogin, "Password"), text: "dummy-secret-42", allowRequests: true }), "type the dummy password");
+  ok(await act({ session: "s-auto", action: "fill", ref: refOf(autoLogin, "Password"), value: "dummy-secret-42", allowRequests: true }), "type the dummy password");
   beforeAuto = orders.length;
   reply = ok(await act({ session: "s-auto", action: "click", ref: refOf(autoLogin, "Log in"), allowRequests: true }), "Auto mode: log in");
   assert.equal(reply.sent, undefined); assert.deepEqual(reply.refused, [{ method: "POST", url: "http://forms.spark-test.example/collect", reason: "it carries a password to an external site" }]);
@@ -1069,7 +1069,7 @@ try {
   // "Send now": an abort marked keepSession ends the action at once and keeps a page that still answers, with what was typed.
   reply = ok(await act({ session: "s1", action: "open", url: fileUrl("form.html"), ...base }), "open the form again");
   const keptRef = refOf(reply, "Name");
-  ok(await act({ session: "s1", action: "type", ref: keptRef, text: "Kept" }), "type before the interrupt");
+  ok(await act({ session: "s1", action: "fill", ref: keptRef, value: "Kept" }), "type before the interrupt");
   const offscreenKept = (await windows()).filter(item => item.offscreen).length;
   step("s1 wait, interrupted after 300 ms");
   const interrupted = await bounded(app.evaluate(async () => {

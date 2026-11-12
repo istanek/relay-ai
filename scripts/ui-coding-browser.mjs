@@ -80,7 +80,7 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
         case 1: action = { name: "browser", args: { action: "open", url: "tasks.html" } }; break;
         case 2:
           assert.match(result.page, /Tasks: 0/); opened = true; await browserGate;
-          action = { name: "browser", args: { action: "type", ref: refIn(result, "textbox: Task name"), text: "Buy milk" } }; break;
+          action = { name: "browser", args: { action: "fill", ref: refIn(result, "textbox: Task name"), value: "Buy milk" } }; break;
         case 3:
           // A fresh snapshot supplies the refs for the next operation, even if type returned only a delta.
           action = { name: "browser", args: { action: "snapshot" } }; break;

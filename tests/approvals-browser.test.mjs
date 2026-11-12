@@ -98,7 +98,7 @@ test("Auto mode: a request the click causes goes without a prompt, once, and the
   // A script's POST after a plain click goes too; a control, a link and a field that send nothing run as ever.
   assert.deepEqual((await browse({ action: "click", ref: "e6" })).result.sent, [`POST ${SHOP}/api/like`]);
   assert.equal((await browse({ action: "click", ref: "e2" })).result.changed, "Photo 2");
-  assert.equal((await browse({ action: "type", ref: "e3", text: "lamp" })).result.error, undefined);
+  assert.equal((await browse({ action: "fill", ref: "e3", value: "lamp" })).result.error, undefined);
   assert.equal(entry.controller.signal.aborted, false);
   await settle(); assert.equal(pendingApprovals(conv.id).length, 0); assert.deepEqual(sentTo(), [`POST ${SHOP}/order`, `POST ${SHOP}/api/like`]);
 });
@@ -136,7 +136,7 @@ test("Ask mode: a request the click causes is held and asked about with its prev
   assert.equal(express.outcome.result.declined, true);
   // A control, a link and a field that send nothing run without asking.
   assert.equal((await browse({ action: "click", ref: "e2" })).result.changed, "Photo 2");
-  assert.equal((await browse({ action: "type", ref: "e3", text: "lamp" })).result.error, undefined);
+  assert.equal((await browse({ action: "fill", ref: "e3", value: "lamp" })).result.error, undefined);
   assert.equal((await browse({ action: "click", ref: "e5" })).result.navigated, true);
   await settle(); assert.equal(pendingApprovals(conv.id).length, 0); assert.deepEqual(sentTo(), []);
 });
@@ -166,7 +166,7 @@ for (const mode of ["auto", "ask"]) {
     const { conv, browse, sentTo, run } = setup(mode);
     await browse({ action: "open", url: ITEM });
     await browse({ action: "snapshot" }); await browse({ action: "scroll", amount: 400 }); await browse({ action: "wait", ms: 100 });
-    assert.match((await browse({ action: "type", ref: "e3", text: "lamp" })).result.summary, /^Typed 4 characters into e3 \(searchbox: Search\)/);
+    assert.match((await browse({ action: "fill", ref: "e3", value: "lamp" })).result.summary, /^Typed 4 characters into e3 \(searchbox: Search\)/);
     assert.equal((await browse({ action: "press", key: "Tab" })).result.error, undefined);
     assert.equal((await browse({ action: "click", ref: "e2" })).result.changed, "Photo 2");
     await settle(); assert.equal(pendingApprovals(conv.id).length, 0, "nothing so far asked");
@@ -200,18 +200,18 @@ const BYPASSES = [
   ["an editable span inside a submit button", { action: "click", ref: "e1" }, el("e1", "textbox", "Gift card", { tag: "span" }), { editable: true, editingHost: true, inControl: true }],
   ["a carriage return in a text field", { action: "press", key: "\r" }, el("e1", "textbox", "Quantity", { tag: "input", type: "text", value: "1" }), {}, "form", true],
   ["Shift with a carriage return", { action: "press", key: "Shift+\r" }, el("e1", "textbox", "Quantity", { tag: "input", type: "text", value: "1" }), {}, "form", true],
-  ["a carriage return after typing", { action: "type", ref: "e1", text: "3", key: "\r" }, el("e1", "textbox", "Quantity", { tag: "input", type: "text", value: "1" }), {}],
+  ["a carriage return after typing", { action: "fill", ref: "e1", value: "3", key: "\r" }, el("e1", "textbox", "Quantity", { tag: "input", type: "text", value: "1" }), {}],
   ["Enter on a checkbox", { action: "press", key: "Enter" }, el("e1", "checkbox", "Gift wrap", { tag: "input", type: "checkbox", checked: false }), {}, "form", true],
   ["Enter on a radio button", { action: "press", key: "Enter" }, el("e1", "radio", "Fast delivery", { tag: "input", type: "radio" }), {}, "form", true],
-  ["a date typed with Enter", { action: "type", ref: "e1", text: "2026-10-03", key: "Enter" }, el("e1", "date input", "Delivery day", { tag: "input", type: "date", value: "2026-10-02" }), {}],
-  ["a range typed with Enter", { action: "type", ref: "e1", text: "4", key: "Enter" }, el("e1", "slider", "Stars", { tag: "input", type: "range", value: "3" }), {}],
-  ["Enter in a GET search whose default button posts elsewhere", { action: "type", ref: "e1", text: "desk", key: "Enter" }, el("e1", "searchbox", "Search", { tag: "input", type: "search", value: "lamp" }), { submits: true, form: { method: "get", action: `${SHOP}/search`, hasPassword: false } }],
+  ["a date typed with Enter", { action: "fill", ref: "e1", value: "2026-10-03", key: "Enter" }, el("e1", "date input", "Delivery day", { tag: "input", type: "date", value: "2026-10-02" }), {}],
+  ["a range typed with Enter", { action: "fill", ref: "e1", value: "4", key: "Enter" }, el("e1", "slider", "Stars", { tag: "input", type: "range", value: "3" }), {}],
+  ["Enter in a GET search whose default button posts elsewhere", { action: "fill", ref: "e1", value: "desk", key: "Enter" }, el("e1", "searchbox", "Search", { tag: "input", type: "search", value: "lamp" }), { submits: true, form: { method: "get", action: `${SHOP}/search`, hasPassword: false } }],
   ["Enter while focus is in a same-origin iframe", { action: "press", key: "Enter" }, null, {}, "frame", true],
   ["Enter while focus is in a closed shadow root", { action: "press", key: "Enter" }, el("e1", "clickable", "", { tag: "order-widget" }), {}, "form", true],
   ["a label for a POST submit button", { action: "click", ref: "e1" }, el("e1", "clickable", "Confirm the order", { tag: "label" }), {}],
 ];
 function bypassPage([, request, element, facts, via = "form", focused = false]) {
-  const key = request.action === "press" ? `key:${request.key}` : request.action === "type" ? `e1+${request.key}` : "e1";
+  const key = request.action === "press" ? `key:${request.key}` : request.action === "fill" ? `e1+${request.key}` : "e1";
   return { title: "Bypass", text: "Bypass\nNothing sent", elements: element ? [element] : [], facts: element ? { e1: facts } : {}, ...(focused && element ? { focused: "e1" } : {}),
     effects: { [key]: () => ({ sends: [post(`${ORDER}?via=never-shown`, { via, body: "item=lamp", then: session => { session.page.text = "Bypass\nOrder sent"; } })] }) } };
 }
@@ -293,8 +293,8 @@ for (const mode of ["auto", "ask"]) test(`${mode === "auto" ? "Auto" : "Ask"} mo
   const { conv, browse, browser, sentTo } = setup(mode, { pages: { "login.html": login, "http://127.0.0.1:5173/prefilled.html": prefilled } });
   await browse({ action: "open", url: "login.html" });
   // A dummy login on the user's own page may type the password; the server marks it secret, so main keeps it home.
-  assert.equal((await browse({ action: "type", ref: "e1", text: "dummy-secret-42" })).result.error, undefined);
-  assert.equal(browser.actions().find(call => call.action === "type").secret, true);
+  assert.equal((await browse({ action: "fill", ref: "e1", value: "dummy-secret-42" })).result.error, undefined);
+  assert.equal(browser.actions().find(call => call.action === "fill").secret, true);
   const refused = await browse({ action: "click", ref: "e2" });
   assert.equal(refused.result.error, "Refused POST https://accounts.spark-test.example/login after clicking 'Log in': it carries a password to an external site, so it was cancelled. Login and payment on external sites are out of scope; this browser has no accounts.");
   assert.equal(refused.detail.startsWith("Refused: POST https://accounts.spark-test.example/login carried a password to an external site"), true, refused.detail);
@@ -307,9 +307,9 @@ for (const mode of ["auto", "ask"]) test(`${mode === "auto" ? "Auto" : "Ask"} mo
   await settle(); assert.equal(pendingApprovals(conv.id).length, 0, "nobody was asked"); assert.deepEqual(sentTo(), []);
   // On an external site the password is never typed at all.
   await browse({ action: "open", url: ITEM });
-  const typed = (await browse({ action: "type", ref: "e4", text: "hunter2" })).result;
+  const typed = (await browse({ action: "fill", ref: "e4", value: "hunter2" })).result;
   assert.equal(typed.error, "Refused typing into 'Password': login and payment on external sites are out of scope; this browser has no accounts (it types into a password, card, PIN or other secret field). Nothing was typed.");
-  assert.ok(!browser.actions().some(call => call.action === "type" && call.text === "hunter2"), "only inspected");
+  assert.ok(!browser.actions().some(call => call.action === "fill" && call.value === "hunter2"), "only inspected");
 });
 
 for (const mode of ["ask", "auto"]) test(`${mode === "auto" ? "Auto" : "Ask"} mode: requests the page sends by itself are cancelled and counted, never asked; one left undecided is cancelled at the next action`, async () => {

@@ -35,7 +35,7 @@ import { ACTIVE_IN_ROOT, CLIPBOARD_REFUSAL, DEEP_ACTIVE, DESCRIBE_ELEMENT, NO_NA
  * nothing more.
  */
 
-const ACTIONS = new Set(["open", "snapshot", "viewport", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close", "decide"]);
+const ACTIONS = new Set(["open", "snapshot", "viewport", "click", "fill", "press", "scroll", "wait", "screenshot", "back", "close", "decide"]);
 const MAX_SESSIONS = 3, IDLE_CLOSE_MS = 10 * 60 * 1000, IDLE_FRAME_MS = 2000;
 const OPEN_MS = 20_000, ACTION_MS = 10_000, CEILING_MS = 30_000;
 const CONSOLE_RING = 100, REQUEST_RING = 30, WORLD = 1001;
@@ -119,7 +119,7 @@ function validate(request) {
   text("url", 4096, request.action === "open"); text("root", 4096, request.action === "open");
   if (request.action === "open" && !isAbsolute(request.root)) throw new TypeError("browser open needs the absolute workspace root.");
   text("selector", 300);
-  text("ref", 12, (request.action === "click" || request.action === "type") && request.selector === undefined); text("text", 4000, request.action === "type");
+  text("ref", 12, (request.action === "click" || request.action === "fill") && request.selector === undefined); text("value", 4000, request.action === "fill"); text("text", 4000);
   text("key", 40, request.action === "press"); text("filter", 200); text("expect", 64);
   if (request.action === "wait" && request.text === undefined && request.ms === undefined) throw new TypeError("browser wait needs text or ms.");
   integer("amount", -20000, 20000); integer("ms", 100, 10000); integer("timeoutMs", 1000, CEILING_MS);
@@ -910,7 +910,7 @@ class BrowserSession {
       case "snapshot": return this.snapshot(request, { canvases: true });
       case "viewport": return this.resizeViewport(request, stop);
       case "click": return this.click(request, stop);
-      case "type": return this.type(request, stop);
+      case "fill": return this.fill(request, stop);
       case "press": return this.press(request, stop);
       case "scroll": return this.scroll(request, stop);
       case "wait": return this.wait(request, stop);
@@ -1115,7 +1115,7 @@ class BrowserSession {
 
   input(events) { for (const event of events) this.contents.sendInputEvent(event); }
 
-  // click, type and press refuse in the inspect phase as they do when acting (actionRefusal), so the server never
+  // click, fill and press refuse in the inspect phase as they do when acting (actionRefusal), so the server never
   // decides about an action that cannot happen. `stop` is checked after every wait: left-behind work sends no input.
   // From the moment the agent's input starts (beginActing), what the page sends with an external effect is held. Input
   // waits for the document's first presented paint (firstPaint), before the target is placed.
@@ -1135,25 +1135,25 @@ class BrowserSession {
     return this.afterInput(before, watch, element, gesture);
   }
 
-  async type(request, stop) {
+  async fill(request, stop) {
     if (request.phase !== "inspect") await this.firstPaint(stop);
     const target = await this.isolated("resolve", { ref: request.ref, scroll: true, hitTest: false, secrets: request.phase !== "inspect" }, 3000);
     if (!target?.facts) return { error: target?.error ?? `ref ${request.ref} is not on the current page; take a snapshot` };
     const facts = target.facts, element = { element: facts, fingerprint: fingerprint(facts) };
     let key;
     if (request.key) { try { key = parseKey(request.key); } catch (error) { return { ...element, error: error.message }; } }
-    const refusal = actionRefusal("type", facts, { key, text: request.text });
+    const refusal = actionRefusal("fill", facts, { key, value: request.value });
     if (request.phase === "inspect") return refusal ? { ...element, error: refusal } : element;
     if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the field changed after it was checked; nothing was typed" };
     if (refusal) return { ...element, error: refusal };
     stop?.throwIfAborted();
     // A value typed into a password field (or one the server calls secret) never reaches an external site.
     this.addSecrets(target.secrets);
-    if (request.secret || (facts.tag === "input" && facts.type === "password")) this.addSecrets([request.text]);
-    // Choosing an option or setting a date fires the page's change handlers in prepareType: that is the agent's action too.
+    if (request.secret || (facts.tag === "input" && facts.type === "password")) this.addSecrets([request.value]);
+    // Choosing an option or setting a date fires the page's change handlers in prepareFill: that is the agent's action too.
     const before = this.navigations, watch = this.watchNavigation(), gesture = this.beginGesture();
     this.beginActing(before, undefined, request.allowRequests, facts);
-    const prepared = await this.isolated("prepareType", { ref: request.ref, text: request.text }, 3000);
+    const prepared = await this.isolated("prepareFill", { ref: request.ref, value: request.value }, 3000);
     if (prepared?.error || (!prepared?.done && !prepared?.focused)) {
       const error = prepared?.error ?? `${describeTarget(facts)} did not take the focus; nothing was typed`;
       // A change handler that sent something (or is being screened) is waited for and listed like any action's.
@@ -1163,7 +1163,7 @@ class BrowserSession {
     stop?.throwIfAborted();
     if (!prepared.done) {
       // insertText replaces the selected value like a paste, without the clipboard; an empty text clears it.
-      if (request.text) await this.contents.insertText(request.text);
+      if (request.value) await this.contents.insertText(request.value);
       else this.input(keyEvents(parseKey("Delete")));
     }
     // An Enter after an abort would send a form nobody is waiting for.

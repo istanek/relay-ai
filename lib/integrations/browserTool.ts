@@ -135,7 +135,7 @@ function startingLine(args: Args, state: RunState): string {
     case "snapshot": return "Reading the page";
     case "viewport": return `Resizing the private browser to ${args.width} × ${args.height}`;
     case "click": return `Clicking ${named}`;
-    case "type": return `Typing into ${named}${key ? ` and pressing ${key}` : ""}`;
+    case "fill": return `Typing into ${named}${key ? ` and pressing ${key}` : ""}`;
     case "press": return `Pressing ${key}`;
     case "scroll": return target ? `Scrolling to ${named}` : "Scrolling";
     case "wait": return args.text ? `Waiting for '${cut(args.text, 60)}'` : `Waiting ${seconds(args.ms ?? 0)}`;
@@ -213,11 +213,11 @@ function knownModelServers(): string[] {
 
 // ---- Arguments ----------------------------------------------------------------------------------------------
 
-type Args = { action: BrowserToolAction; url?: string; ref?: string; selector?: string; text?: string; key?: string;
+type Args = { action: BrowserToolAction; url?: string; ref?: string; selector?: string; value?: string; text?: string; key?: string;
   amount?: number; ms?: number; width?: number; height?: number };
 const REF = /^e\d{1,9}$/i;
 /** Actions that name an element: by ref from a snapshot, or by a CSS selector that matches exactly one. */
-const ELEMENT_ACTIONS = new Set<BrowserToolAction>(["click", "type", "scroll"]);
+const ELEMENT_ACTIONS = new Set<BrowserToolAction>(["click", "fill", "scroll"]);
 /** Actions whose result is complete in itself (a picture, a closed session): in a sequence only the last step. */
 const LAST_ONLY = new Set<BrowserToolAction>(["screenshot", "close"]);
 
@@ -225,7 +225,7 @@ const LAST_ONLY = new Set<BrowserToolAction>(["screenshot", "close"]);
 function browserArguments(args: Record<string, unknown>): Args {
   const value = args as Args, action = value.action;
   if (value.selector !== undefined) {
-    if (!ELEMENT_ACTIONS.has(action)) throw new Error(`browser ${action} does not take selector; it names the element for click, type and scroll.`);
+    if (!ELEMENT_ACTIONS.has(action)) throw new Error(`browser ${action} does not take selector; it names the element for click, fill and scroll.`);
     if (value.ref !== undefined) throw new Error(`browser ${action} takes ref or selector, not both.`);
     const problem = cssSelectorProblem(value.selector);
     if (problem) throw new Error(`browser ${action} selector: ${problem}.`);
@@ -245,9 +245,9 @@ function browserArguments(args: Record<string, unknown>): Args {
         throw new Error("browser viewport needs integer width (240–2560) and height (240–1600) in CSS pixels.");
       break;
     case "click": ref(); break;
-    case "type":
+    case "fill":
       ref();
-      if (value.text === undefined) throw new Error("browser type needs text, the field's new value; an empty text clears it.");
+      if (value.value === undefined) throw new Error("browser fill needs value, the field's new value; an empty value clears it.");
       if (value.key !== undefined) key();
       break;
     case "press": if (value.key === undefined) throw new Error("browser press needs key, such as Enter, Tab, Escape, ArrowDown or Control+A."); key(); break;
@@ -266,12 +266,13 @@ function browserSteps(args: Record<string, unknown>): Args[] {
   if (args.steps === undefined) {
     if (named) throw new Error("browser action steps needs steps: the actions to run, each with its own action.");
     if (args.action === undefined) throw new Error("browser needs action, or steps: several actions in one call.");
+    validate(args, browserStepSchema, "browser");
     return [browserArguments(args)];
   }
   const steps = args.steps as Record<string, unknown>[], beside = Object.keys(args).filter(name => name !== "steps" && !(named && name === "action"));
   if (beside.length) throw new Error(`browser takes one action or steps, not both; put ${beside.join(", ")} into a step.`);
   if (!steps.length) throw new Error("browser steps needs at least one action.");
-  // The catalog gives a step's fields by type only; here each step meets the bounds of a single action, in the same words.
+  // The catalog gives no bounds (lib/integrations/browserSchema.ts): here every action meets them, a single one above and each step alike.
   for (const step of steps) validate(step, browserStepSchema, "browser.steps[]");
   return steps.map((step, index) => {
     try {
@@ -647,14 +648,14 @@ type Target = { ref?: string; role: string; name: string };
 const described = (target: Target) => `${target.ref ? `${target.ref} ` : ""}(${target.role}${target.name ? `: ${cut(target.name, 60)}` : ""})`;
 /** A key's target worth naming: a listed element, or a field main found in a frame or a closed shadow root (no ref); not the page itself. */
 const keyTarget = (target: Target) => Boolean(target.ref) || (target.role !== "document" && Boolean(target.name));
-function actionPhrase(action: "click" | "type" | "press", target: Target, key?: string): string {
+function actionPhrase(action: "click" | "fill" | "press", target: Target, key?: string): string {
   const name = cut(target.name || target.role, 60);
   if (action === "click") return `clicking '${name}'`;
-  if (action === "type") return `typing into '${name}'${key ? ` and pressing ${key}` : ""}`;
+  if (action === "fill") return `typing into '${name}'${key ? ` and pressing ${key}` : ""}`;
   return `pressing ${key}${keyTarget(target) ? ` on '${name}'` : ""}`;
 }
 
-type Interaction = { action: "click" | "type" | "press"; args: Args };
+type Interaction = { action: "click" | "fill" | "press"; args: Args };
 /** The element an action names, as main takes it: a ref, or a selector main turns into one. */
 const elementOf = (args: Args): Pick<BrowserRequest, "ref" | "selector"> => (args.ref ? { ref: args.ref } : args.selector ? { selector: args.selector } : {});
 /** The target's words when main described no element: what the call named it by. */
@@ -687,7 +688,7 @@ const MAX_DECISION_ROUNDS = 5;
 const MAIN_CHANGED = / after it was checked; (nothing was \w+)$/;
 
 /**
- * click, type and press. Typing and keys are inspected first: a secret is never typed on an external site
+ * click, fill and press. Typing and keys are inspected first: a secret is never typed on an external site
  * (lib/integrations/browserPolicy.ts decide), and on one main types only into the field that was checked (its fingerprint). Then
  * main acts. The approval boundary is the network, not the element: whatever the page sends as a result that can
  * change something on an external site (a method other than GET, HEAD or OPTIONS: a form, a frame, a script's fetch)
@@ -696,7 +697,7 @@ const MAIN_CHANGED = / after it was checked; (nothing was \w+)$/;
  * and settleHeld asks the user about each and answers main. Passwords, beacons and the rest are refused in both.
  */
 async function interact(bridge: BrowserBridge, { action, args }: Interaction, context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void): Promise<Interacted> {
-  const request: BrowserRequest = { session: state.key, action, ...elementOf(args), ...(args.text !== undefined && action === "type" ? { text: args.text } : {}), ...(args.key ? { key: args.key } : {}) };
+  const request: BrowserRequest = { session: state.key, action, ...elementOf(args), ...(args.value !== undefined && action === "fill" ? { value: args.value } : {}), ...(args.key ? { key: args.key } : {}) };
   const keyName = args.key === undefined ? undefined : keyLabel(args.key);
   let checked: Partial<BrowserRequest> = {}, inspectedElement: ElementFacts | undefined, secret = false;
   if (action !== "click") {
@@ -709,16 +710,16 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
     if (decision.verdict === "refuse") {
       const target = targetOf(element, args);
       const why = classification.class === "blocked" ? classification.reason : `${decision.reason} (${classification.reason})`;
-      const error = `Refused ${actionPhrase(action, target, keyName)}: ${why}. ${action === "type" ? "Nothing was typed." : "No key was pressed."}`;
+      const error = `Refused ${actionPhrase(action, target, keyName)}: ${why}. ${action === "fill" ? "Nothing was typed." : "No key was pressed."}`;
       return { failure: { kind: "failure", reply: inspected, error }, outcome: "refused", requests: [], refused: [] };
     }
     // A secret typed on the user's own page (a dummy login) may never reach an external site: main remembers it.
     secret = classification.class === "credential";
-    checked = { ...(scope === "external" ? { expect: inspected.fingerprint } : {}), ...(secret && action === "type" ? { secret: true } : {}) };
+    checked = { ...(scope === "external" ? { expect: inspected.fingerprint } : {}), ...(secret && action === "fill" ? { secret: true } : {}) };
     inspectedElement = element;
   }
   const mode = approvalMode(), requests: RequestOutcome[] = [], refused: RefusedRequest[] = [];
-  const intent = { url: state.url, action, target: inspectedElement ? { role: inspectedElement.role, name: inspectedElement.name } : args.ref ?? args.selector, text: args.text, key: args.key };
+  const intent = { url: state.url, action, target: inspectedElement ? { role: inspectedElement.role, name: inspectedElement.name } : args.ref ?? args.selector, value: args.value, key: args.key };
   assertExternalOperationReplayAllowed(root, "browser", intent);
   let element = inspectedElement, sentMore = 0;
   try {
@@ -770,7 +771,7 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
   context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void, outcomes: RequestOutcome[], refused: RefusedRequest[], addMore: (more: number) => void): Promise<BrowserReply> {
   const mode = action.mode, pageScope = urlScope(action.pageUrl, root);
   const bot = context.bot ? botIdentity(context.bot, false) : { id: "agent", name: "The agent", avatar: "✦", color: "#a78bfa" };
-  const typed = action.action === "type" ? { text: action.secret ? hidden(action.args.text ?? "") : cut(action.args.text ?? "", 200) } : {};
+  const typed = action.action === "fill" ? { text: action.secret ? hidden(action.args.value ?? "") : cut(action.args.value ?? "", 200) } : {};
   let reply = first, settled = false;
   // The final decision: nothing more is asked, and main cancels every held request that was not approved before it.
   const cancelRest = (): BrowserRequest => ({ session: state.key, action: "decide", decisions: [], final: true });
@@ -1033,7 +1034,7 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
         extra: { viewport: reply.page.viewport, responsiveCheck: "Viewport resized in the same private session; use the fresh refs. Check layout and controls at this width. This does not emulate a mobile device or touch input." },
       } };
     }
-    case "click": case "type": case "press": {
+    case "click": case "fill": case "press": {
       const interaction = await interact(bridge, { action: args.action, args }, context, state, root, count);
       if (interaction.outcome) mark(interaction.outcome);
       if (interaction.failure) return interaction.failure;
@@ -1051,7 +1052,7 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
         return { kind: "failure", reply, error: sent ? alreadySent(sent, phrase, reason) : reason, options };
       }
       const head = report.head ?? (args.action === "click" ? `Clicked ${described(target)}`
-        : args.action === "type" ? (element?.tag === "select" ? `Chose '${cut(args.text ?? "", 60)}' in ${described(target)}` : `Typed ${plural([...(args.text ?? "")].length, "character")} into ${described(target)}${keyName ? ` and pressed ${keyName}` : ""}`)
+        : args.action === "fill" ? (element?.tag === "select" ? `Chose '${cut(args.value ?? "", 60)}' in ${described(target)}` : `Typed ${plural([...(args.value ?? "")].length, "character")} into ${described(target)}${keyName ? ` and pressed ${keyName}` : ""}`)
         : `Pressed ${keyName}${keyTarget(target) ? ` on ${described(target)}` : ""}`);
       // A request that went out or was held back is something to look at before the next step.
       const ends = Boolean(error) || Object.keys(report.fields).length > 0;

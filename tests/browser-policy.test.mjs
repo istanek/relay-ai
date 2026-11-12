@@ -148,11 +148,11 @@ test("classifyAction weighs a link's name like a button's: a GET link may delete
   assert.equal(kind({ action: "press", key: "Space", pageUrl: "https://shop.example.com/orders", element: link("Delete order", "https://shop.example.com/orders/7").element }), "read");
   // A colour input's picker is never shown, however it is activated; type sets its value instead.
   const colour = { ref: "e10", tag: "input", role: "color input", name: "Accent", type: "color", value: "#3366ff" };
-  for (const input of [{ action: "click", element: colour }, { action: "press", key: "Enter", element: colour }, { action: "press", key: " ", element: colour }, { action: "type", key: "Enter", element: colour }]) {
+  for (const input of [{ action: "click", element: colour }, { action: "press", key: "Enter", element: colour }, { action: "press", key: " ", element: colour }, { action: "fill", key: "Enter", element: colour }]) {
     assert.equal(kind(input), "blocked", JSON.stringify(input));
   }
-  assert.equal(kind({ action: "type", element: colour }), "input");
-  assert.match(classifyAction({ action: "click", element: colour }).reason, /opens a colour picker, which the built-in browser does not show; use type/);
+  assert.equal(kind({ action: "fill", element: colour }), "input");
+  assert.match(classifyAction({ action: "click", element: colour }).reason, /opens a colour picker, which the built-in browser does not show; use fill/);
 });
 
 test("classifyAction knows consequential verbs in English and Czech, and leaves ordinary controls alone", () => {
@@ -167,26 +167,26 @@ test("classifyAction knows consequential verbs in English and Czech, and leaves 
 
 test("classifyAction treats typed secrets, form keys and clipboard shortcuts by what they reach", () => {
   const cases = [
-    [{ action: "type", element: field() }, "input"],
-    [{ action: "type", element: { ref: "e5", tag: "select", role: "combobox", name: "Size" } }, "input"],
-    [{ action: "type", element: field({ type: "password", name: "Password" }) }, "credential"],
-    [{ action: "type", element: field({ autocomplete: "cc-number", name: "Number" }) }, "credential"],
-    [{ action: "type", element: field({ autocomplete: "one-time-code", name: "Code" }) }, "credential"],
-    [{ action: "type", element: field({ autocomplete: "section-pay current-password", name: "Secret" }) }, "credential"],
-    [{ action: "type", element: field({ fieldName: "cardNumber", name: "Number" }) }, "credential"],
-    [{ action: "type", element: field({ fieldName: "user_pin", name: "Code" }) }, "credential"],
-    [{ action: "type", element: field({ label: "CVV", name: "CVV" }) }, "credential"],
-    [{ action: "type", element: field({ label: "IBAN", name: "IBAN" }) }, "credential"],
-    [{ action: "type", element: field({ label: "Rodné číslo", name: "Rodné číslo" }) }, "credential"],
-    [{ action: "type", element: field({ label: "Číslo karty", name: "Číslo karty" }) }, "credential"],
-    [{ action: "type", element: field({ label: "Heslo", name: "Heslo" }) }, "credential"],
-    [{ action: "type", element: field({ fieldName: "cc", name: "Cc" }) }, "input"],
-    [{ action: "type", element: field({ label: "Spinner speed", name: "Spinner speed" }) }, "input"],
-    [{ action: "type", element: field({ name: "Shipping address" }) }, "input"],
-    [{ action: "type", element: field({ type: "file", editable: false }) }, "blocked"],
-    [{ action: "type", key: "Enter", element: field({ submits: true, form: form("get") }) }, "input"],
-    [{ action: "type", key: "Enter", element: field({ submits: true, form: form("post") }) }, "submit"],
-    [{ action: "type", key: "Enter", element: field({ name: "Email", submits: true, form: form("post", true) }) }, "submit"],
+    [{ action: "fill", element: field() }, "input"],
+    [{ action: "fill", element: { ref: "e5", tag: "select", role: "combobox", name: "Size" } }, "input"],
+    [{ action: "fill", element: field({ type: "password", name: "Password" }) }, "credential"],
+    [{ action: "fill", element: field({ autocomplete: "cc-number", name: "Number" }) }, "credential"],
+    [{ action: "fill", element: field({ autocomplete: "one-time-code", name: "Code" }) }, "credential"],
+    [{ action: "fill", element: field({ autocomplete: "section-pay current-password", name: "Secret" }) }, "credential"],
+    [{ action: "fill", element: field({ fieldName: "cardNumber", name: "Number" }) }, "credential"],
+    [{ action: "fill", element: field({ fieldName: "user_pin", name: "Code" }) }, "credential"],
+    [{ action: "fill", element: field({ label: "CVV", name: "CVV" }) }, "credential"],
+    [{ action: "fill", element: field({ label: "IBAN", name: "IBAN" }) }, "credential"],
+    [{ action: "fill", element: field({ label: "Rodné číslo", name: "Rodné číslo" }) }, "credential"],
+    [{ action: "fill", element: field({ label: "Číslo karty", name: "Číslo karty" }) }, "credential"],
+    [{ action: "fill", element: field({ label: "Heslo", name: "Heslo" }) }, "credential"],
+    [{ action: "fill", element: field({ fieldName: "cc", name: "Cc" }) }, "input"],
+    [{ action: "fill", element: field({ label: "Spinner speed", name: "Spinner speed" }) }, "input"],
+    [{ action: "fill", element: field({ name: "Shipping address" }) }, "input"],
+    [{ action: "fill", element: field({ type: "file", editable: false }) }, "blocked"],
+    [{ action: "fill", key: "Enter", element: field({ submits: true, form: form("get") }) }, "input"],
+    [{ action: "fill", key: "Enter", element: field({ submits: true, form: form("post") }) }, "submit"],
+    [{ action: "fill", key: "Enter", element: field({ name: "Email", submits: true, form: form("post", true) }) }, "submit"],
     [{ action: "press", key: "Tab" }, "read"], [{ action: "press", key: "Escape" }, "read"], [{ action: "press", key: "ArrowDown" }, "read"],
     [{ action: "press", key: "Control+A", element: field() }, "read"], [{ action: "press", key: "Shift+Tab" }, "read"],
     [{ action: "press", key: "Control+C", element: field() }, "blocked"], [{ action: "press", key: "control + v", element: field() }, "blocked"],
@@ -278,7 +278,7 @@ test("a control the page makes editable is still a control: only a text field ta
   const editor = { ref: "e9", tag: "div", role: "textbox", name: "Send the invoice to Bob", ...ce, submits: false, form: form("post") };
   const cases = [
     [{ action: "click", element: order }, "submit"], [{ action: "press", key: "Enter", element: order }, "submit"], [{ action: "press", key: "Space", element: order }, "submit"],
-    [{ action: "type", key: "Enter", element: order }, "submit"], [{ action: "type", element: order }, "input"],
+    [{ action: "fill", key: "Enter", element: order }, "submit"], [{ action: "fill", element: order }, "input"],
     [{ action: "click", element: login }, "submit"], [{ action: "press", key: " ", element: login }, "submit"],
     [{ action: "click", element: submitInput }, "submit"],
     [{ action: "click", element: buy }, "submit"], [{ action: "press", key: "Space", element: buy }, "submit"], [{ action: "press", key: "Enter", element: buy }, "submit"],
@@ -295,7 +295,7 @@ test("a control the page makes editable is still a control: only a text field ta
     // A real editor: a click or a typed key is input whatever it says, on any page; Enter may send a chat message.
     [{ action: "click", element: editor }, "input"], [{ action: "click", element: editor, pageUrl: "https://shop.example.com/checkout" }, "input"],
     [{ action: "press", key: "a", element: editor }, "input"], [{ action: "press", key: "Space", element: editor }, "input"],
-    [{ action: "press", key: "Enter", element: editor }, "interact"], [{ action: "type", element: editor }, "input"],
+    [{ action: "press", key: "Enter", element: editor }, "interact"], [{ action: "fill", element: editor }, "input"],
     [{ action: "click", element: { ...editor, role: "searchbox", name: "Search" } }, "input"],
   ];
   for (const [input, expected] of cases) assert.equal(kind(input), expected, JSON.stringify(input));
@@ -309,7 +309,7 @@ test("keys are classified as main presses them: a carriage return or line feed i
   const post = field({ name: "Quantity", fieldName: "quantity", value: "1", submits: true, form: form("post") });
   for (const key of ["\r", "Shift+\r", "\n", "\r\n", "Return", "NumpadEnter"]) {
     assert.equal(kind({ action: "press", key, element: post }), "submit", JSON.stringify(key));
-    assert.equal(kind({ action: "type", key, element: post }), "submit", `type with ${JSON.stringify(key)}`);
+    assert.equal(kind({ action: "fill", key, element: post }), "submit", `type with ${JSON.stringify(key)}`);
     assert.equal(kind({ action: "press", key, element: field({ submits: true, form: form("get") }) }), "read", `GET ${JSON.stringify(key)}`);
     assert.equal(kind({ action: "press", key, element: button("Place order", { type: "submit", submits: true, form: form("post") }) }), "submit", `button ${JSON.stringify(key)}`);
     assert.equal(kind({ action: "press", key, element: field({ tag: "textarea", type: undefined, submits: false, form: form("post") }) }), "interact", `textarea ${JSON.stringify(key)}`);
@@ -319,7 +319,7 @@ test("keys are classified as main presses them: a carriage return or line feed i
   assert.equal(kind({ action: "press", key: "\t", element: post }), "read");
   for (const key of ["\u001b", "\u00a0", "\u200b", "Hyper+Enter", "Foo"]) {
     assert.equal(kind({ action: "press", key, element: post }), "blocked", JSON.stringify(key));
-    assert.equal(kind({ action: "type", key, element: post }), "blocked", `type with ${JSON.stringify(key)}`);
+    assert.equal(kind({ action: "fill", key, element: post }), "blocked", `type with ${JSON.stringify(key)}`);
     assert.equal(decide("external", kind({ action: "press", key, element: post })).verdict, "refuse", `blocked ${JSON.stringify(key)}`);
   }
   // A no-break space is no key, so it does not type into a password field either.
@@ -346,7 +346,7 @@ test("Enter in any field submits its form implicitly, through the button main na
     assert.equal(kind({ action: "press", key: "Enter", element: { ...element, form: form("get") } }), "read", `${name} GET`);
     assert.equal(kind({ action: "press", key: "Enter", element: { ...element, form: form("post", true) } }), "submit", `${name} login`);
   }
-  for (const name of ["date", "time", "range", "listbox"]) assert.equal(kind({ action: "type", key: "Enter", element: fields[name] }), "submit", `type into ${name} with Enter`);
+  for (const name of ["date", "time", "range", "listbox"]) assert.equal(kind({ action: "fill", key: "Enter", element: fields[name] }), "submit", `type into ${name} with Enter`);
   // A click toggles, sets or focuses: the form is not sent, so it is a control (input for a text field), not a submit.
   for (const name of ["checkbox", "radio", "date", "range"]) {
     assert.equal(kind({ action: "click", element: fields[name] }), "interact", `click ${name}`);
@@ -362,9 +362,9 @@ test("Enter in a text field is worded by what its form's default button sends, n
   // Measured: an external GET search form whose button has formmethod=post formaction=/order posted the order on Enter;
   // main reports that submission for the field, so the card says submit. The request itself is what is held.
   const search = field({ name: "Search", fieldName: "q", submits: true, form: { method: "post", action: "https://shop.example.com/order", hasPassword: false } });
-  assert.equal(kind({ action: "type", key: "Enter", element: search }), "submit");
+  assert.equal(kind({ action: "fill", key: "Enter", element: search }), "submit");
   assert.equal(kind({ action: "press", key: "Enter", element: search }), "submit");
-  assert.equal(kind({ action: "type", key: "Enter", element: { ...search, form: { ...search.form, method: "get" } } }), "input");
+  assert.equal(kind({ action: "fill", key: "Enter", element: { ...search, form: { ...search.form, method: "get" } } }), "input");
 });
 
 test("decide: before typing or a key, only a secret on an external site and a blocked action are refused; everything else runs", () => {

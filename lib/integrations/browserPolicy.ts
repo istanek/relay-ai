@@ -220,9 +220,9 @@ function followsLink(element: ElementFacts, pageUrl?: string): boolean {
 
 function clickClass(element: ElementFacts, pageUrl?: string): Classification {
   if (element.tag === "input" && element.type === "file") return { class: "blocked", reason: "it opens a file chooser; uploads are out of scope" };
-  if (element.tag === "input" && element.type === "color") return { class: "blocked", reason: "it opens a colour picker, which the built-in browser does not show; use type with a value such as #3366ff" };
+  if (element.tag === "input" && element.type === "color") return { class: "blocked", reason: "it opens a colour picker, which the built-in browser does not show; use fill with a value such as #3366ff" };
   if (element.download) return { class: "blocked", reason: "it downloads a file; downloads are out of scope" };
-  // A click into a text field only focuses it, whatever its name or form: typing is classed by type, Enter by the key.
+  // A click into a text field only focuses it, whatever its name or form: typing is classed by fill, Enter by the key.
   if (textField(element)) return { class: "input", reason: "it focuses a text field" };
   // A field's form goes only with Enter (keyClass): a click on a checkbox, a date or a range sends nothing. A login form
   // is a submit like any other here: what it sends is decided at the network, and a password in it is refused there.
@@ -277,7 +277,7 @@ function keyClass(key: string | undefined, element: ElementFacts | undefined, pa
  * read: open, snapshot, scroll, wait, screenshot, back, close; following a link
  * to another document; Enter in a GET form. input: clicking into a text field
  * (textField: a control the page made editable is still a control), typing into
- * an ordinary field (with type, or key by key with press), choosing an option.
+ * an ordinary field (with fill, or key by key with press), choosing an option.
  * interact: clicking a control (including a link to a spot on the same page or
  * one the page calls a button); Enter or Space outside a POST form; a key typed
  * outside a field. submit: a POST form (clicked anywhere inside its submit
@@ -285,7 +285,7 @@ function keyClass(key: string | undefined, element: ElementFacts | undefined, pa
  * date, a list box...), a consequential name on a
  * control or a link (English and Czech verbs), any click on a checkout, cart,
  * payment, billing or account-deletion page, a form with a password field.
- * credential: typing a password, card number, one-time code or similar, by type
+ * credential: typing a password, card number, one-time code or similar, by fill
  * or key by key (in a closed shadow root or a frame too, as main finds the
  * focused field there; a character typed where main could not look counts as
  * one). blocked: file and colour inputs, downloads, clipboard
@@ -298,7 +298,7 @@ export function classifyAction({ action, element, key, pageUrl }: { action: Brow
   switch (action) {
     case "click":
       return element ? clickClass(element, pageUrl) : { class: "interact", reason: "it clicks an element the page describes" };
-    case "type": {
+    case "fill": {
       if (element?.tag === "input" && element.type === "file") return { class: "blocked", reason: "it is a file input; uploads are out of scope" };
       if (element && secretField(element)) return { class: "credential", reason: "it types into a password, card, PIN or other secret field" };
       const typed: Classification = { class: "input", reason: element?.tag === "select" ? "it chooses an option" : "it types into a field" };
@@ -313,7 +313,7 @@ export function classifyAction({ action, element, key, pageUrl }: { action: Brow
 
 /**
  * Before typing or a key press: what must never happen there, the same in Auto and Ask mode. A blocked action is
- * refused everywhere, and writing a password, card number, PIN or other secret (classifyAction's credential: type into
+ * refused everywhere, and writing a password, card number, PIN or other secret (classifyAction's credential: fill
  * such a field, or a key that types into one) is refused on an external site before anything is typed. Everything
  * else runs: whether what the page then sends may leave is decided per request (decideRequest). On the user's own
  * pages (workspace files, loopback servers) secrets may be typed, for dummy logins; main then keeps a typed one from

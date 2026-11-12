@@ -405,7 +405,9 @@ test('browser provenance retains distinct actual control observations with sessi
   const sequence=call('browser',{steps:[{action:'click',ref:'e1'},{action:'click',selector:'#add'},{action:'wait',ms:200}]},{summary:'3 steps, last: Waited 0.2 s · 1 new line',changed:'3'});
   call('browser',{steps:[{action:'type',ref:'e4',text:'PRIVATE TYPED'},{action:'click',ref:'e5'}]},{summary:'2 steps, last: Clicked e5 (button: Save)',changed:'PRIVATE TYPED'});
   const latest=facts().ownBrowserSessions.at(-1);
-  assert.equal(latest.actions.click,before.click+3); assert.equal(latest.actions.wait,1); assert.equal(latest.actions.type,1);
+  assert.equal(latest.actions.click,before.click+3); assert.equal(latest.actions.wait,1);
+  // A call recorded while the action was still named `type` counts as the `fill` it was (lib/integrations/browserTypes.ts).
+  assert.equal(latest.actions.fill,1); assert.equal(latest.actions.type,undefined);
   assert.ok(latest.observations.some(o=>o.messageId===sequence.tool.id && o.action==='steps' && o.changed==='3'));
   assert.doesNotMatch(JSON.stringify(latest),/PRIVATE TYPED/);
 });
@@ -416,6 +418,7 @@ test('compact observations exclude remote page text, typed values, sensitive tex
   call('browser',{action:'click'},{summary:'PRIVATE REMOTE CLICK',changed:'PRIVATE MAIL'});
   call('browser',{action:'open'},{url:'index.html',browserSession:{id:'s'},summary:'Loaded index.html'});
   call('browser',{action:'type',text:'PRIVATE INPUT'},{summary:'Typed PRIVATE INPUT',changed:'PRIVATE INPUT'});
+  call('browser',{action:'fill',ref:'e2',value:'PRIVATE FILLED'},{summary:'Typed PRIVATE FILLED',changed:'PRIVATE FILLED'});
   call('browser',{action:'click'},{summary:'Clicked e1 (button: Submit)',changed:'api_key=PRIVATE SECRET'});
   call('browser',{action:'snapshot'},{summary:'authorization: Bearer SECRET',changed:'person@example.com',page:'PRIVATE PAGE BODY'});
   call('browser',{action:'screenshot'},{summary:'Saved screenshot',changed:'data:image/png;base64,PRIVATE BASE64',data:'PRIVATE RAW IMAGE'});

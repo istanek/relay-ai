@@ -44,7 +44,7 @@ test('production catalog and dispatcher reject the private browser before bridge
   const f = setup();
   assert.equal(f.offered().includes('browser'), false);
   assert.equal(f.offered().includes('view_shared_screen'), true);
-  for (const args of [{ action: 'open', url: 'https://fixture.example/calculator' }, { action: 'type', ref: 'e1', text: '12500' }]) {
+  for (const args of [{ action: 'open', url: 'https://fixture.example/calculator' }, { action: 'fill', ref: 'e1', value: '12500' }]) {
     await assert.rejects(executeTool('browser', args, f.context), { code: 'browser_target_selected' });
   }
   assert.equal(f.browser.calls.length, 0);

@@ -227,20 +227,20 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
         return reply(session, { navigated: true, page: snapshot(session), ...(session.page.canvases ? { canvases: session.page.canvases } : {}) });
       }
       case "snapshot": return reply(session, { page: snapshot(session, request.filter), ...(session.page.canvases ? { canvases: session.page.canvases } : {}) });
-      case "click": case "type": case "press": {
+      case "click": case "fill": case "press": {
         const target = request.action === "press" ? (session.page.focusedFacts ?? (session.page.focused ? facts(session, session.page.focused) : { ref: "", tag: "body", role: "document", name: session.page.title })) : facts(session, request.ref);
         if (!target) return reply(session, { error: `ref ${request.ref} is not on the current page; take a snapshot` });
         const element = { element: target, fingerprint: fingerprint(target) };
-        const refusal = actionRefusal(request.action, target, { covered: session.page.covered?.[target.ref], key: request.key ? parseKey(request.key) : undefined, text: request.text });
+        const refusal = actionRefusal(request.action, target, { covered: session.page.covered?.[target.ref], key: request.key ? parseKey(request.key) : undefined, value: request.value });
         if (request.phase === "inspect") return reply(session, refusal ? { ...element, error: refusal } : element);
-        const thing = request.action === "click" ? "element" : request.action === "type" ? "field" : "focused element", done = request.action === "click" ? "clicked" : request.action === "type" ? "typed" : "pressed";
+        const thing = request.action === "click" ? "element" : request.action === "fill" ? "field" : "focused element", done = request.action === "click" ? "clicked" : request.action === "fill" ? "typed" : "pressed";
         if (request.expect && request.expect !== element.fingerprint) return reply(session, { ...element, error: `the ${thing} changed after it was checked; nothing was ${done}` });
         if (refusal) return reply(session, { ...element, error: refusal });
         acted.push(structuredClone(request));
         // A value typed into a password field, or one the server calls secret, never reaches an external site.
-        if (request.action === "type" && request.text && (request.secret || target.type === "password")) session.secrets.add(request.text);
+        if (request.action === "fill" && request.value && (request.secret || target.type === "password")) session.secrets.add(request.value);
         const acting = { action: request.action, held: [], refused: [], sent: [], allow: request.allowRequests === true }, before = session.url;
-        const effect = session.effects[request.action === "press" ? `key:${request.key}` : request.action === "type" && request.key ? `${request.ref}+${request.key}` : request.ref];
+        const effect = session.effects[request.action === "press" ? `key:${request.key}` : request.action === "fill" && request.key ? `${request.ref}+${request.key}` : request.ref];
         apply(session, effect?.(session, request), acting);
         if (acting.hang) { const done = actedOf(acting); return hung(request, signal, Object.keys(done).length ? { ...done, element: target } : {}); }
         return settled(session, acting, element, session.url !== before);

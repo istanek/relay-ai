@@ -11,9 +11,9 @@
  * its arguments and every reader of a recorded call use it. BROWSER_ACTIONS is what the bridge carries out for the
  * server: requests to main and the policy use it.
  */
-export const BROWSER_TOOL_ACTIONS = ["open", "snapshot", "viewport", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
+export const BROWSER_TOOL_ACTIONS = ["open", "snapshot", "viewport", "click", "fill", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
 export type BrowserToolAction = typeof BROWSER_TOOL_ACTIONS[number];
-export const BROWSER_ACTIONS = ["open", "snapshot", "viewport", "click", "type", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
+export const BROWSER_ACTIONS = ["open", "snapshot", "viewport", "click", "fill", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
 export type BrowserAction = typeof BROWSER_ACTIONS[number];
 
 /**
@@ -26,9 +26,11 @@ export function browserCallSteps(args: Record<string, unknown>): Record<string, 
   if (!Array.isArray(args.steps)) return [args];
   return args.steps.filter((step): step is Record<string, unknown> => Boolean(step) && typeof step === "object" && !Array.isArray(step));
 }
-/** The actions a call names, in order; a step without a known action names none. */
+/** How a call recorded by an earlier version named an action that has another name now: `fill` was `type` until 2.6.0. */
+const RECORDED_AS: Record<string, BrowserToolAction> = { type: "fill" };
+/** The actions a call names, in order and in today's words; a step without a known action names none. */
 export const browserCallActions = (args: Record<string, unknown>): BrowserToolAction[] =>
-  browserCallSteps(args).map(step => step.action).filter((action): action is BrowserToolAction => (BROWSER_TOOL_ACTIONS as readonly unknown[]).includes(action));
+  browserCallSteps(args).map(step => RECORDED_AS[String(step.action)] ?? step.action).filter((action): action is BrowserToolAction => (BROWSER_TOOL_ACTIONS as readonly unknown[]).includes(action));
 /** One word for what a call did: its action, or "steps" for a sequence. */
 export const browserCallLabel = (args: Record<string, unknown>): string | undefined => (Array.isArray(args.steps) ? "steps" : browserCallActions(args)[0]);
 
@@ -46,13 +48,15 @@ export type BrowserRequest = {
   root?: string;
   /** open: the app origin and loopback model servers, refused for the session (main adds the app origin itself). */
   blockedOrigins?: string[];
-  /** click, type, scroll: a ref such as e3 from the latest snapshot. */
+  /** click, fill, scroll: a ref such as e3 from the latest snapshot. */
   ref?: string;
-  /** click, type, scroll: instead of ref, plain CSS that names exactly one element (the rule a check's step follows). */
+  /** click, fill, scroll: instead of ref, plain CSS that names exactly one element (the rule a check's step follows). */
   selector?: string;
-  /** type: the new value (replaces the field's); wait: the text to wait for. */
+  /** fill: the new value (replaces the field's). */
+  value?: string;
+  /** wait: the text to wait for. */
   text?: string;
-  /** press, or after type: Enter, Tab, Escape, ArrowDown, Control+A. */
+  /** press, or after fill: Enter, Tab, Escape, ArrowDown, Control+A. */
   key?: string;
   /** scroll: pixels, negative scrolls up; default one screen down. */
   amount?: number;
@@ -63,11 +67,11 @@ export type BrowserRequest = {
   height?: number;
   /** open, snapshot: keep only elements and text lines containing this, before the caps apply. */
   filter?: string;
-  /** click, type, press: resolve and describe the target without acting (the typing checks); main's refusals come back as error, as when acting. */
+  /** click, fill, press: resolve and describe the target without acting (the typing checks); main's refusals come back as error, as when acting. */
   phase?: "inspect";
-  /** click, type, press: act only when the target's fingerprint still matches the inspected one. */
+  /** click, fill, press: act only when the target's fingerprint still matches the inspected one. */
   expect?: string;
-  /** type: the field is a secret one (password, card, PIN...): main never lets the typed value reach an external site. */
+  /** fill: the field is a secret one (password, card, PIN...): main never lets the typed value reach an external site. */
   secret?: boolean;
   /**
    * decide: for each held request, whether it may go. A held request it leaves out is cancelled if a reply showed it;
@@ -77,7 +81,7 @@ export type BrowserRequest = {
   /** decide: nothing more will be asked; every held request not approved here is cancelled, and so is what the page sends meanwhile. */
   final?: boolean;
   /**
-   * click, type, press, decide: the server allows every request with an external effect this action causes (Auto
+   * click, fill, press, decide: the server allows every request with an external effect this action causes (Auto
    * mode, lib/integrations/browserPolicy.ts decideRequest): main sends each at once, as if approved, and lists it in `sent`. A
    * password, a beacon, a request no action caused and a redirect on to another site are refused or cancelled as ever.
    */
@@ -230,7 +234,7 @@ export type BrowserReply = {
   page?: PageSnapshot;
   /** open and snapshot (two captures), screenshot (one capture). */
   canvases?: CanvasFigure[];
-  /** The target of click, type and press, also in the inspect phase. */
+  /** The target of click, fill and press, also in the inspect phase. */
   element?: ElementFacts;
   fingerprint?: string;
   /** Ring buffers of the session, oldest first, with sequence numbers the server remembers. */
@@ -241,15 +245,15 @@ export type BrowserReply = {
   cancelled?: CancelledEntry[];
   cancelledTotal?: number;
   /**
-   * click, type, press, decide: requests this action caused, or that the page sent while the user decided, waiting for
+   * click, fill, press, decide: requests this action caused, or that the page sent while the user decided, waiting for
    * the server's decide. No page comes with them.
    */
   held?: HeldRequest[];
   /** decide: what became of each held request; also when the decision's action then fails or times out. */
   decided?: DecidedRequest[];
-  /** click, type, press, decide: requests refused outright: a password to an external site, or a redirect on to one. */
+  /** click, fill, press, decide: requests refused outright: a password to an external site, or a redirect on to one. */
   refused?: RefusedRequest[];
-  /** click, type, press, decide with allowRequests: what the action caused and main sent at once (at most 20), and how many more; also when the action then fails or times out, so it is never sent twice. */
+  /** click, fill, press, decide with allowRequests: what the action caused and main sent at once (at most 20), and how many more; also when the action then fails or times out, so it is never sent twice. */
   sent?: SentRequest[];
   sentMore?: number;
   /** Highest sequence number in the session's buffers. */
@@ -347,7 +351,7 @@ export type BrowserApprovalPreview = {
   /** Origin and path of the page the agent acted on; workspace files relative to the workspace. */
   page: string;
   /** The agent's action that led the page to send it. */
-  action: "click" | "type" | "press";
+  action: "click" | "fill" | "press";
   element: { role: string; name: string };
   text?: string;
   key?: string;

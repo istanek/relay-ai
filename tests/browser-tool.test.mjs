@@ -107,10 +107,10 @@ test("coding workers can open and interact through the browser bridge, while bot
     assert.equal(browser.calls.length, 0, "a direct call cannot bypass the bot's permissions");
     const opened = await browse({ action: "open", url: "form.html" }, { bot: permitted });
     assert.match(opened.result.page, /Nothing saved/);
-    await browse({ action: "type", ref: "e1", text: "Ada" }, { bot: permitted });
+    await browse({ action: "fill", ref: "e1", value: "Ada" }, { bot: permitted });
     const saved = await browse({ action: "click", ref: "e2" }, { bot: permitted });
     assert.equal(saved.result.changed, "Saved: Ada");
-    assert.ok(browser.acted.some(call => call.action === "type"));
+    assert.ok(browser.acted.some(call => call.action === "fill"));
     assert.ok(browser.acted.some(call => call.action === "click"));
     assert.ok(browser.calls.every(call => call.session === entry.run.id), "actions stay in the child's own run session");
   });
@@ -211,15 +211,15 @@ test("each action names what it is missing, and the schema's bounds use the shar
   const { browser, browse } = setup();
   const cases = [
     [{ action: "open" }, /browser open needs url/], [{ action: "click" }, /browser click needs ref from the latest snapshot, such as e3/],
-    [{ action: "click", ref: "Save" }, /browser ref must be an element ref such as e3.*received 'Save'/], [{ action: "type", ref: "e1" }, /browser type needs text/],
-    [{ action: "press" }, /browser press needs key/], [{ action: "press", key: "Hyper+Q" }, /browser key: Unknown modifier Hyper/], [{ action: "type", ref: "e1", text: "x", key: "Bogus" }, /browser key: Unknown key Bogus/],
+    [{ action: "click", ref: "Save" }, /browser ref must be an element ref such as e3.*received 'Save'/], [{ action: "fill", ref: "e1" }, /browser fill needs value/],
+    [{ action: "press" }, /browser press needs key/], [{ action: "press", key: "Hyper+Q" }, /browser key: Unknown modifier Hyper/], [{ action: "fill", ref: "e1", value: "x", key: "Bogus" }, /browser key: Unknown key Bogus/],
     [{ action: "wait" }, /browser wait needs text or ms/], [{ action: "wait", text: "" }, /browser wait needs text or ms/], [{ action: "snapshot", text: "x".repeat(201) }, /at most 200 characters/],
     [{ action: "wait", ms: 50 }, /browser\.ms must be an integer from 100 to 10000; received 50\./], [{ action: "scroll", amount: 30000 }, /browser\.amount must be an integer from -20000 to 20000; received 30000\./],
     // The call's action list ends with steps since 2026-11-12: the action that names a sequence.
-    [{ action: "fly" }, /browser\.action must be one of open, snapshot, viewport, click, type, press, scroll, wait, screenshot, back, close, steps; received "fly"\./],
+    [{ action: "fly" }, /browser\.action must be one of open, snapshot, viewport, click, fill, press, scroll, wait, screenshot, back, close, steps; received "fly"\./],
     [{ action: "open", url: "a.html", xpath: "//x" }, /browser\.xpath is unknown/],
-    // A selector names the element of click, type and scroll, in the plain CSS a check's step takes.
-    [{ action: "open", url: "a.html", selector: "#x" }, /browser open does not take selector; it names the element for click, type and scroll/],
+    // A selector names the element of click, fill and scroll, in the plain CSS a check's step takes.
+    [{ action: "open", url: "a.html", selector: "#x" }, /browser open does not take selector; it names the element for click, fill and scroll/],
     [{ action: "click", ref: "e1", selector: "#x" }, /browser click takes ref or selector, not both/],
     [{ action: "click", selector: "text=Save" }, /browser click selector: "text=Save" is Playwright syntax; use plain CSS/],
     // A call is one action or steps, and every step is checked before any runs.
@@ -233,7 +233,7 @@ test("each action names what it is missing, and the schema's bounds use the shar
     // The action steps names the sequence: it needs one, takes nothing else beside it, and is no step itself.
     [{ action: "steps" }, /browser action steps needs steps: the actions to run, each with its own action/],
     [{ action: "steps", url: "a.html", steps: [{ action: "snapshot" }] }, /browser takes one action or steps, not both; put url into a step/],
-    [{ steps: [{ action: "steps" }] }, /browser\.steps\[\]\.action must be one of open, snapshot, viewport, click, type, press, scroll, wait, screenshot, back, close; received "steps"\./],
+    [{ steps: [{ action: "steps" }] }, /browser\.steps\[\]\.action must be one of open, snapshot, viewport, click, fill, press, scroll, wait, screenshot, back, close; received "steps"\./],
   ];
   for (const [args, message] of cases) await assert.rejects(browse(args), message, json(args));
   assert.equal(browser.calls.length, 0);
@@ -655,7 +655,7 @@ test("browser.action log lines carry counts and outcomes, never a URL or typed t
   const directory = tempWorkspace(); cleanups.push(() => directory.cleanup());
   process.env.SPARK_LOG_DIR = join(directory.path, "logs");
   await browse({ action: "open", url: "http://ext.spark-test.example/page.html?token=abc" });
-  await browse({ action: "type", ref: "e1", text: "my-private-typed-words" });
+  await browse({ action: "fill", ref: "e1", value: "my-private-typed-words" });
   await browse({ action: "snapshot" });
   await assert.rejects(browse({ action: "open", url: "http://user:secret@ext.spark-test.example/?q=1" }));
   const lines = readFileSync(join(directory.path, "logs", "spark-chat.log"), "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(line => line.event === "browser.action");
@@ -664,7 +664,7 @@ test("browser.action log lines carry counts and outcomes, never a URL or typed t
     assert.deepEqual(Object.keys(line).filter(key => !["ts", "level", "event", "pid"].includes(key)), ["runId", "action", "scope", "ms", "navigated", "errors", "failed", "blocked", "outcome"]);
     assert.ok(!/https?:|file:|spark-test|token|my-private-typed-words|secret/.test(JSON.stringify(line)), JSON.stringify(line));
   }
-  assert.deepEqual(lines.map(line => [line.action, line.scope, line.outcome, line.errors]), [["open", "external", "ok", 1], ["type", "external", "ok", 0], ["snapshot", "external", "ok", 0], ["open", "external", "failed", 0]]);
+  assert.deepEqual(lines.map(line => [line.action, line.scope, line.outcome, line.errors]), [["open", "external", "ok", 1], ["fill", "external", "ok", 0], ["snapshot", "external", "ok", 0], ["open", "external", "failed", 0]]);
 });
 
 test("a refused target dispatched by the run loop reaches the model's result, never the log's tool.failed line", async () => {

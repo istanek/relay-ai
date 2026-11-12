@@ -94,8 +94,8 @@ test("the line says what the agent does now, never what it types, and that a req
   await browse({ action: "open", url: "form.html" });
   // Hold main's answer to the typing until the line was read.
   const act = browser.bridge.act;
-  globalThis.__sparkChatBrowser = Object.freeze({ ...browser.bridge, act: async (request, signal) => { if (request.action === "type" && !request.phase) await gate; return act(request, signal); } });
-  const typing = browse({ action: "type", ref: "e3", text: "hunter2-very-secret", key: "Enter" });
+  globalThis.__sparkChatBrowser = Object.freeze({ ...browser.bridge, act: async (request, signal) => { if (request.action === "fill" && !request.phase) await gate; return act(request, signal); } });
+  const typing = browse({ action: "fill", ref: "e3", value: "hunter2-very-secret", key: "Enter" });
   await until(async () => (await view()).body.status === "acting", "the typing line");
   const during = (await view()).body;
   assert.equal(during.activity, "Typing into textbox 'Password' and pressing Enter");

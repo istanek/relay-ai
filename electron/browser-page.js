@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 /**
  * Pure helpers of the agent browser (browser-sessions.js): the page script that
  * runs in isolated world 1001, key parsing for sendInputEvent, the refusals of
- * click, type and press, canvas statistics over captured bitmaps, the user agent,
+ * click, fill and press, canvas statistics over captured bitmaps, the user agent,
  * element fingerprints and the live view's frame lease. No electron import, so node tests load it
  * (tests/browser-electron-policy.test.mjs, tests/fakeBrowser.mjs).
  */
@@ -354,10 +354,10 @@ export function pageAgent(command, args) {
       if (args.secrets && tagOf(el) === "input" && (el.type === "password" || SECRET_AUTOCOMPLETE.test(el.getAttribute("autocomplete") ?? "")) && el.value.length >= 4 && el.value.length <= 500) found.push(el.value);
       return { facts: { ...factsOf(el), ref: "" }, ...(found.length ? { secrets: found } : {}) };
     }
-    case "prepareType": {
+    case "prepareFill": {
       const el = lookup(args.ref);
       if (!el) return { error: `ref ${clean(args.ref, 12)} is not on the current page; take a snapshot` };
-      const text = String(args.text ?? ""), tag = tagOf(el);
+      const text = String(args.value ?? ""), tag = tagOf(el);
       el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       const fire = () => { el.dispatchEvent(new Event("input", { bubbles: true, composed: true })); el.dispatchEvent(new Event("change", { bubbles: true })); };
       // Offscreen pages cannot open native popups: a select is set here, by label or value.
@@ -545,7 +545,7 @@ export function clipboardShortcut({ name, modifiers }) {
 export const CLIPBOARD_REFUSAL = "clipboard shortcuts are not available: they would read or overwrite this computer's clipboard";
 /** e3 (button: Save), or the page for a key pressed with nothing focused. */
 export const describeTarget = facts => `${facts.ref || "the page"} (${facts.role}${facts.name ? `: ${facts.name}` : ""})`;
-// Inputs whose value type sets directly, as pageAgent's prepareType does.
+// Inputs whose value type sets directly, as pageAgent's prepareFill does.
 const VALUE_TYPES = new Set(["date", "datetime-local", "month", "week", "time", "color", "range"]);
 // Single-line text inputs (pageAgent's TEXT_INPUTS). A line feed inserted into one submits its form, as Enter would
 // (measured: Chromium submits implicitly on a typed "\n"), and any other line break is dropped from the value.
@@ -553,16 +553,16 @@ const SINGLE_LINE = new Set(["text", "search", "email", "url", "tel", "password"
 
 /**
  * Why main does not act on a target, from its facts, the hit test (error,
- * covered), the parsed key and the text to type. Main gives the same answer when
+ * covered), the parsed key and the value to fill in. Main gives the same answer when
  * the server only inspects the target as when it acts, so nobody is asked to
  * approve a click that cannot happen.
- * @param {"click" | "type" | "press"} action @param {Record<string, any>} facts
- * @param {{ error?: string, covered?: string, key?: { name: string, modifiers: string[] }, text?: string }=} target
+ * @param {"click" | "fill" | "press"} action @param {Record<string, any>} facts
+ * @param {{ error?: string, covered?: string, key?: { name: string, modifiers: string[] }, value?: string }=} target
  * @returns {string | undefined}
  */
-export function actionRefusal(action, facts, { error, covered, key, text } = {}) {
+export function actionRefusal(action, facts, { error, covered, key, value } = {}) {
   const what = describeTarget(facts), colour = facts.tag === "input" && facts.type === "color";
-  const picker = `${what} is a colour picker, which cannot open here; use type with a value such as #3366ff`;
+  const picker = `${what} is a colour picker, which cannot open here; use fill with a value such as #3366ff`;
   // Space or Enter on a colour input would open its picker, as a click would.
   const activates = Boolean(key) && (key.name === "Enter" || key.name === "Space");
   if (action === "click") {
@@ -570,18 +570,18 @@ export function actionRefusal(action, facts, { error, covered, key, text } = {})
     if (facts.tag === "input" && facts.type === "file") return `${what} is a file input; uploads are out of scope`;
     if (facts.download) return `${what} downloads a file; downloads are out of scope`;
     if (facts.disabled) return `${what} is disabled`;
-    if (facts.tag === "select") return `${what} is a select; use type with the option's label or value`;
+    if (facts.tag === "select") return `${what} is a select; use fill with the option's label or value`;
     if (colour) return picker;
     if (covered) return `${what} is covered by ${covered}; scroll it into view or close what covers it`;
     return undefined;
   }
-  if (action === "type") {
+  if (action === "fill") {
     if (facts.disabled) return `${what} is disabled`;
     if (facts.tag === "input" && facts.type === "file") return `${what} is a file input; uploads are out of scope`;
     if (facts.tag === "input" && (facts.type === "checkbox" || facts.type === "radio")) return `${facts.ref} is a ${facts.type}; use click to change it`;
     if (!facts.editable && facts.tag !== "select" && !(facts.tag === "input" && VALUE_TYPES.has(facts.type))) return `${what} does not take text; use click`;
     // Typing never sends a form: only a key does, and the server classifies the key.
-    if (facts.tag === "input" && SINGLE_LINE.has(facts.type ?? "text") && /[\r\n]/.test(text ?? "")) return `${what} is a single-line field and takes no line breaks; type the text without them, and add key Enter to press Enter`;
+    if (facts.tag === "input" && SINGLE_LINE.has(facts.type ?? "text") && /[\r\n]/.test(value ?? "")) return `${what} is a single-line field and takes no line breaks; fill it without them, and add key Enter to press Enter`;
     if (key && clipboardShortcut(key)) return CLIPBOARD_REFUSAL;
     if (colour && activates) return `${picker}, without a key`;
     return undefined;

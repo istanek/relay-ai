@@ -83,7 +83,7 @@ function siteName(origin: string): string {
 function browserDone(browser: BrowserApprovalPreview): string {
   const name = `'${browser.element.name || browser.element.role}'`;
   if (browser.action === "click") return `clicked ${name}`;
-  if (browser.action === "type") return `typed into ${name}${browser.key ? ` and pressed ${browser.key}` : ""}`;
+  if (browser.action === "fill") return `typed into ${name}${browser.key ? ` and pressed ${browser.key}` : ""}`;
   return `pressed ${browser.key ?? "a key"}${browser.element.name ? ` on ${name}` : ""}`;
 }
 

@@ -162,7 +162,7 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
     entry.viewports = entry.viewports.slice(-3);
     // Input actions can echo typed private values in their summary. Their counts
     // remain available, but never their text. Remote pages get no text excerpts.
-    if (localPage && sessionId !== "unrecorded" && !actions.includes("type") && !actions.includes("press")) {
+    if (localPage && sessionId !== "unrecorded" && !actions.includes("fill") && !actions.includes("press")) {
       const summary = observationText(value.summary ?? value.error, 140);
       const changed = observationText(value.changed, 100);
       if (summary || changed) keepObservation(entry, { messageId: row.id, action, state: ok ? "done" : "error",
