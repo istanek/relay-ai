@@ -34,8 +34,12 @@ const TEXT_ASSERTIONS = ["text_contains", "text_not_contains", "text_equals", "v
 const BODY_BY_DEFAULT = ["text_contains", "text_not_contains", "no_horizontal_overflow"];
 
 export const BROWSER_STEP_ACTIONS = ["click", "fill", "select", "focus", "press", "reload", "viewport", "wait", "wait_for"];
-const PRESS_KEYS = ["Escape", "Enter", "Tab", "Shift+Tab", "Space"];
+export const PRESS_KEYS = ["Escape", "Enter", "Tab", "Shift+Tab", "Space"];
 export const MAX_STEP_WAIT_MS = 10000;
+/** How long a wait_for step waits when it names no time. */
+const DEFAULT_WAIT_FOR_MS = 5000;
+/** The verifier observes at most this many assertions on one page load; more are split over several loads. */
+export const MAX_ASSERTIONS_PER_LOAD = 8;
 
 /**
  * Playwright and jQuery selector dialects are the most common reason a model-written check could never
@@ -72,7 +76,7 @@ export function normalizeBrowserAssertion(value) {
   // Every text contains "", so such a check passes on any page and its opposite fails on any page.
   if (["text_contains", "text_not_contains"].includes(value.assertion) && !value.expected.trim())
     throw new Error(`Browser ${value.assertion} check for ${selector} needs the text to look for in "expected"; it is empty.`);
-  if (value.assertion === "count" &&!/^\d{1,2}$/.test(String(value.expected ?? "")))
+  if (value.assertion === "count" && !/^\d{1,2}$/.test(String(value.expected ?? "")))
     throw new Error(`Browser count check for ${selector} needs "expected" as the exact number of matches, e.g. "3".`);
   if (!needsText && value.assertion !== "count" && value.expected !== undefined)
     throw new Error(`Browser ${value.assertion} check for ${selector} does not use "expected"; remove it.`);
@@ -89,6 +93,13 @@ export function normalizeBrowserAssertion(value) {
 }
 
 const STEP_KEYS = ["action", "selector", "value", "width", "height", "key", "ms"];
+
+/** The most one page check may take. */
+export const PAGE_BUDGET_MS = 90000;
+/** What a page gets before its waits: with setup steps, and for a load alone. */
+const STEPS_BASE_MS = 15000, LOAD_ONLY_MS = 5000;
+const pageTimeMs = steps => (steps.length ? STEPS_BASE_MS : LOAD_ONLY_MS)
+  + steps.reduce((sum, step) => sum + (step.action === "wait" || step.action === "wait_for" ? step.ms ?? DEFAULT_WAIT_FOR_MS : 0), 0);
 
 /** Normalizes setup steps or throws. No executable expressions, navigation, scripts or desktop input. */
 export function normalizeBrowserSteps(steps = []) {
@@ -131,7 +142,7 @@ export function normalizeBrowserSteps(steps = []) {
         return { action: "wait", ms: ms(undefined) };
       case "wait_for":
         only("selector", "ms");
-        return { action: "wait_for", selector: selector(), ms: ms(5000) };
+        return { action: "wait_for", selector: selector(), ms: ms(DEFAULT_WAIT_FOR_MS) };
       case "fill":
       case "select":
         only("selector", "value");
@@ -162,10 +173,6 @@ const PAGE_INTERACTIONS = ["click", "fill", "select", "focus", "press"];
  */
 export const comparableBeforeSteps = (assertion, steps = []) => steps.some(step => PAGE_INTERACTIONS.includes(step.action))
   && !PAGE_ASSERTIONS.includes(assertion.assertion) && !assertion.animated;
-
-const PAGE_BUDGET_MS = 90000, STEPS_BASE_MS = 15000;
-const pageTimeMs = steps => (steps.length ? STEPS_BASE_MS : 5000)
-  + steps.reduce((sum, step) => sum + (step.action === "wait" || step.action === "wait_for" ? step.ms ?? 5000 : 0), 0);
 
 /** How long one page may take: a base budget plus every explicit wait. */
 export function browserCheckTimeoutMs(steps = []) {

@@ -19,6 +19,7 @@ import { contextLimit, resolveEndpoint } from "../models/provider";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { attachmentImageEvidence, MAX_DELEGATED_IMAGES, readImageEvidence } from "../tools/imageEvidence";
 import { NOT_VERIFIED, reviewReason, reviewRoute, reviewSummary, runReview } from "../review/reviewPresentation";
+import { BYTES_PER_TOKEN } from "../harness/tokenBudget";
 
 /** outputs: files the teammate is to create in its specialty; without them the teammate only reads and advises. */
 export type DelegatedTask = { title: string; prompt: string; bot_id?: string; image_paths?: string[]; image_attachment_ids?: string[]; outputs?: string[] };
@@ -81,12 +82,12 @@ async function taskImages(task: DelegatedTask, context: ToolContext, workspace: 
 
 /**
  * How much of each worker's answer the parent reads in the tool result. A batch's answers together may take about a
- * quarter of the parent's window (at 3 bytes per token), at most 18,000 characters each and at least 2,000: at 32k one
+ * quarter of the parent's window (at BYTES_PER_TOKEN), at most 18,000 characters each and at least 2,000: at 32k one
  * worker returns up to 18,000, three return 8,192 each. The full answer stays in the worker's conversation.
  */
 const ANSWER_WINDOW_SHARE = 0.25, MAX_ANSWER_CHARS = 18000, MIN_ANSWER_CHARS = 2000;
 export function answerAllowance(windowTokens: number, workers: number): number {
-  const share = Math.floor(windowTokens * 3 * ANSWER_WINDOW_SHARE / Math.max(1, workers));
+  const share = Math.floor(windowTokens * BYTES_PER_TOKEN * ANSWER_WINDOW_SHARE / Math.max(1, workers));
   return Math.max(MIN_ANSWER_CHARS, Math.min(MAX_ANSWER_CHARS, share));
 }
 
@@ -192,8 +193,8 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       const worker = JSON.parse(entry.run.bot_snapshot!) as BotProfile;
       const step = { id: entry.run.id, label: `${worker.avatar} ${worker.name}: ${task.title}`, icon: "list" }, stepDetail = `Delegated by ${sender.name}`;
       context.emit?.({ type: "stage", ...step, detail: stepDetail, state: "active" });
-      // A worker is part of its parent's task: a Reasoning change made while the task runs applies from the next message.
       await myTurn;
+      // A worker is part of its parent's task: a Reasoning change made while the task runs applies from the next message.
       const run = () => executeRun(entry, childWriteProgress(context.emit, step, stepDetail), { modelReasoning: context.modelReasoning });
       const result = await (specialist ? asSpecialist(outputs, run) : asWorker(run));
       if (specialist) {

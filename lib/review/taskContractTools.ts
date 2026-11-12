@@ -6,11 +6,12 @@
  * The rules live in lib/harness/contract.ts and lib/harness/checks.ts. This file only gathers what those pure
  * modules need (the saved contract, whether work has started, the role, the workspace) and saves the result.
  */
-import { BROWSER_ASSERTIONS, BROWSER_STEP_ACTIONS } from "../../electron/browser-acceptance-contract.js";
+import { BROWSER_ASSERTIONS, BROWSER_STEP_ACTIONS, MAX_STEP_WAIT_MS, PRESS_KEYS } from "../../electron/browser-acceptance-contract.js";
 import { getAgentState, getRun, listMessages, saveContract } from "../storage/db";
 import { bots, getBot } from "../team/bots";
-import { CHECK_KINDS, type CheckSpec } from "../harness/checks";
-import { ContractError, contractForModel, contractStatus, defineContract, reviseChecks, type ContractUpdate, type DefineInput, type ReviseInput, type TaskContract } from "../harness/contract";
+import { CHECK_KINDS, REQUIREMENT_KINDS, type CheckSpec } from "../harness/checks";
+import { activeChecks, ContractError, contractForModel, contractStatus, defineContract, reviseChecks, type ContractUpdate, type DefineInput, type Rejection,
+  type ReviseInput, type TaskContract } from "../harness/contract";
 import { pathDigest } from "./pathDigest";
 import { codingChildren, codingTask } from "../team/codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
@@ -47,9 +48,9 @@ function checkProperties(allowCommands: boolean): Record<string, Schema> {
       action: { type: "string", enum: [...BROWSER_STEP_ACTIONS] },
       selector: { type: "string", maxLength: 300 },
       value: { type: "string", maxLength: 2000, description: "fill: text; select: option value or label." },
-      ms: { type: "integer", minimum: 1, maximum: 10000, description: "wait: how long; wait_for: timeout." },
+      ms: { type: "integer", minimum: 1, maximum: MAX_STEP_WAIT_MS, description: "wait: how long; wait_for: timeout." },
       width: { type: "integer", minimum: 240, maximum: 2560 }, height: { type: "integer", minimum: 240, maximum: 1600 },
-      key: { type: "string", enum: ["Escape", "Enter", "Tab", "Shift+Tab", "Space"] },
+      key: { type: "string", enum: [...PRESS_KEYS] },
     }, required: ["action"] } },
   };
 }
@@ -75,7 +76,7 @@ export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[
         objective: text("The goal in one sentence.", 1000),
         requirements: { type: "array", maxItems: 64, items: { type: "object", properties: {
           requirement: text("One thing the user asked for.", 300),
-          kind: { type: "string", enum: ["behavior", "artifact", "source"] },
+          kind: { type: "string", enum: [...REQUIREMENT_KINDS] },
           checks: { type: "array", maxItems: 32, items: check },
           projectChecks: { type: "array", maxItems: 16, description: "Names of discovered project tests/builds that prove it.", items: { type: "string", maxLength: 300 } },
         }, required: ["requirement", "kind"] } },
@@ -163,7 +164,7 @@ export async function runContractTool(name: string, args: Record<string, unknown
       ...(rejected.length ? { notSaved: rejected } : {}),
       note,
     },
-    detail: `${contract.requirements.length} requirements, ${contract.checks.filter(check => check.state === "active").length} checks`
+    detail: `${contract.requirements.length} requirements, ${activeChecks(contract).length} checks`
       + (revisions.length ? `; ${revisions.length} replaced` : "") + (rejected.length ? `; ${rejected.length} not saved` : ""),
   };
 }
@@ -189,7 +190,7 @@ function referencesProjectChecks(args: Record<string, unknown>): boolean {
 }
 
 /** Project checks the harness discovered for this workspace, around the files the saved and the new checks name
- * (a coding coordinator uses those pinned at handoff). */
+ * (a coding coordinator uses those pinned at the worker's handback). */
 function knownProjectChecks(context: ContractToolContext, coding: boolean, checks: CheckSpec[]): string[] {
   const plan = coding && context.runId && codingChildren(context.runId).length
     ? coordinatorProjectChecks(context.runId)
@@ -200,7 +201,7 @@ function knownProjectChecks(context: ContractToolContext, coding: boolean, check
 
 /** A reviewer must be a teammate of the task owner, and its files must stay inside the workspace. */
 function dropInvalidReviews(contract: TaskContract, previous: TaskContract | null, context: ContractToolContext) {
-  const rejected: { at: string; problems: string[] }[] = [];
+  const rejected: Rejection[] = [];
   const added = contract.reviews.filter(review => !previous?.reviews.some(old => old.reviewer === review.reviewer && review.paths.every(path => old.paths.includes(path))));
   if (!added.length) return rejected;
   const run = context.runId ? getRun(context.runId) : null;

@@ -13,12 +13,9 @@
  *  3. Whether a check passes is never the model's claim: it is computed by running the check.
  *  4. A requirement counts as covered only when it has at least one active check able to prove it, and every
  *     active check for it passed.
- *
- * What used to be dozens of save-time rules (index mapping, exact-description joins, a narrow correct_check,
- * append-only freezing) is replaced by ids and the ledger above.
  */
 import { createHash } from "node:crypto";
-import { checkProblems, checkProves, normalizeCheck, type CheckPolicy, type CheckSpec, type RequirementKind } from "./checks";
+import { checkProblems, checkProves, normalizeCheck, REQUIREMENT_KINDS, SPEC_FIELDS, type CheckPolicy, type CheckSpec, type RequirementKind } from "./checks";
 
 export type { CheckSpec, RequirementKind } from "./checks";
 
@@ -107,8 +104,7 @@ const MAX_REQUIREMENTS = 64;
 const MAX_CHECKS = 200;
 /** The whole ledger, replaced checks included: a storage bound, far above what a task reaches. */
 const MAX_LEDGER = 2000;
-const overLimit = (contract: TaskContract) =>
-  contract.checks.filter(check => check.state === "active").length > MAX_CHECKS || contract.checks.length > MAX_LEDGER;
+const overLimit = (contract: TaskContract) => activeChecks(contract).length > MAX_CHECKS || contract.checks.length > MAX_LEDGER;
 const MAX_REVIEWS = 12;
 
 /**
@@ -125,7 +121,7 @@ export function defineContract(input: DefineInput, previous: TaskContract | null
   const duplicate = texts.find((value, index) => texts.indexOf(value) !== index);
   if (duplicate) throw new ContractError(`Requirement ${JSON.stringify(duplicate)} appears twice; give it once with all its checks.`);
   rows.forEach((row, index) => {
-    if (!["artifact", "behavior", "source"].includes(row.kind)) throw new ContractError(`requirements[${index}].kind must be artifact, behavior or source.`);
+    if (!REQUIREMENT_KINDS.includes(row.kind)) throw new ContractError(`requirements[${index}].kind must be artifact, behavior or source.`);
   });
 
   if (previous && ctx.frozen) return redefineFrozen(input, texts, previous, ctx);
@@ -238,19 +234,22 @@ export type RequirementStatus = {
   detail: string;
 };
 
+/** A check that replaced another after work started, and the reason given for it. */
+export type Revision = { check: string; replaces: string; reason: string };
+
 export type ContractStatus = {
   requirements: RequirementStatus[];
   /** Every requirement covered. */
   complete: boolean;
   /** Checks replaced after work started; always shown with the result. */
-  revisions: { check: string; replaces: string; reason: string }[];
+  revisions: Revision[];
 };
 
 /**
  * A project test runs the project's behavior; a build or typecheck only proves that it compiles. The name is the label
  * lib/review/projectChecks.ts generates ("Existing project test: <folder>"): the word "test" in a folder name does not count.
  */
-export const projectCheckRunsBehavior = (name: string) => /^Existing project test: /.test(name);
+const projectCheckRunsBehavior = (name: string) => /^Existing project test: /.test(name);
 
 export function contractStatus(contract: TaskContract, outcomes: Outcomes | null): ContractStatus {
   const requirements = contract.requirements.map(requirement => requirementStatus(contract, requirement, outcomes));
@@ -262,7 +261,7 @@ export function contractStatus(contract: TaskContract, outcomes: Outcomes | null
 
 function requirementStatus(contract: TaskContract, requirement: Requirement, outcomes: Outcomes | null): RequirementStatus {
   const base = { id: requirement.id, text: requirement.text, kind: requirement.kind };
-  const checks = contract.checks.filter(check => check.state === "active" && check.requirement === requirement.id);
+  const checks = checksOf(contract, requirement.id);
   const projects = requirement.projectChecks ?? [];
   const proves = checks.some(check => checkProves(requirement.kind, check))
     || projects.some(name => requirement.kind === "artifact" || (requirement.kind === "behavior" && projectCheckRunsBehavior(name)));
@@ -292,8 +291,10 @@ function requirementStatus(contract: TaskContract, requirement: Requirement, out
 // Helpers shared with the app.
 
 export const activeChecks = (contract: TaskContract) => contract.checks.filter(check => check.state === "active");
+/** The active checks of one requirement, in the order they were added. */
+const checksOf = (contract: TaskContract, requirement: string) => activeChecks(contract).filter(check => check.requirement === requirement);
 
-/** Stable digest of what is being verified: requirements, active checks and reviews. Run ids do not count. */
+/** Stable digest of what is being verified: requirements, the check ledger (replaced checks included) and reviews. Run ids do not count. */
 export function contractDigest(contract: TaskContract): string {
   const essence = { objective: contract.objective, requirements: contract.requirements, checks: contract.checks, reviews: contract.reviews };
   return createHash("sha256").update(canonicalJson(essence)).digest("hex");
@@ -305,7 +306,7 @@ export function contractForModel(contract: TaskContract, status?: ContractStatus
   for (const requirement of contract.requirements) {
     const state = status?.requirements.find(item => item.id === requirement.id);
     lines.push(`${requirement.id} [${requirement.kind}${state ? `, ${state.state}` : ""}] ${requirement.text}${state && state.state !== "covered" ? ` — ${state.detail}` : ""}`);
-    for (const check of contract.checks.filter(item => item.state === "active" && item.requirement === requirement.id)) {
+    for (const check of checksOf(contract, requirement.id)) {
       lines.push(`  ${check.id} ${check.description}${check.replaces ? ` (replaces ${check.replaces})` : ""}`);
     }
     if (requirement.projectChecks?.length) lines.push(`  project: ${requirement.projectChecks.join(", ")}`);
@@ -456,12 +457,11 @@ function text(value: unknown, field: string, max: number): string {
   return value.trim();
 }
 
-const SPEC_FIELDS = ["kind", "target", "expected", "exitCode", "assertion", "selector", "minCount", "animated", "steps"] as const;
 const sameSpec = (a: CheckSpec, b: CheckSpec) => SPEC_FIELDS.every(field => canonicalJson(a[field] ?? null) === canonicalJson(b[field] ?? null));
 /** The same assertion on the same thing; only the setup steps (or wait times) differ. */
 const sameSubject = (a: CheckSpec, b: CheckSpec) => SPEC_FIELDS.filter(field => field !== "steps").every(field => canonicalJson(a[field] ?? null) === canonicalJson(b[field] ?? null));
 
-export function canonicalJson(value: unknown): string {
+function canonicalJson(value: unknown): string {
   const canonical = (item: unknown): unknown => Array.isArray(item) ? item.map(canonical)
     : item && typeof item === "object"
       ? Object.fromEntries(Object.entries(item).filter(([, entry]) => entry !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, canonical(entry)]))

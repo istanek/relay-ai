@@ -3,7 +3,7 @@ import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
 import { harnessSettings } from "../storage/harnessSettings";
 import type { PlanStep, TaskContract } from "../types";
 import { assertRunMayAct } from "../agent/runLifecycle";
-import { contractDigest, readContract } from "../harness/contract";
+import { contractDigest, readContract, type Revision } from "../harness/contract";
 
 type Binding = { run_id: string; task_id: string; work_key: string; attempt_no: number; previous_run_id: string | null; parent_run_id: string | null; resume_bound: number; state: string };
 type TaskRow = { id: string; conversation_id: string; owner_bot_id: string; objective: string; state: string; round_limit: number; request_limit_unlimited: number; rounds_used: number; action_started: number; contract_version: number; event_sequence: number };
@@ -99,9 +99,9 @@ export function taskContext(runId?: string): TaskContext | null {
   return linked ? contextOf(linked) : null;
 }
 
+export const TASK_WORKING_NOTES_CHARS = 3000;
 /** The same task-bound plan feeds context recovery and the completion fence.
  * A later task's conversation projection cannot supply this task's plan. */
-export const TASK_WORKING_NOTES_CHARS = 3000;
 export function recordedTaskPlan(conversationId: string, runId?: string): { messageId: string; steps: PlanStep[]; notes?: string } | null {
   const context = taskContext(runId);
   if (!context || !runId || getRun(runId)?.conversation_id !== conversationId) return null;
@@ -165,8 +165,8 @@ export function taskRecoveryInstruction(runId?: string, options: { atRunStart?: 
     ...remaining, ...(allowance?.parentReserve ? { parentReviewReserve: allowance.parentReserve, [options.atRunStart ? "usableModelRequestsAtRunStart" : "usableModelRequests"]: allowance.usableRequests } : {}), totalModelRequestLimit: context.roundLimit, contractVersion: context.contractVersion, criteriaFrozen: context.actionsStarted && context.contractVersion > 0 })}. A zero request limit and null remaining count mean there is no fixed request cap. Continue and consultation share this task's request allowance. Stop, permissions, repetition guards and verification still apply. A completed attempt is not independent evidence that the user's goal is satisfied. Preserve the original criteria; use actual tools to verify current artifacts.${context.actionsStarted && context.contractVersion === 0 && !context.parentRunId ? " No versioned acceptance criteria were recorded. Before continuing multi-step implementation, recover the original requested outcomes and register them with set_task_contract if no saved contract exists. Do not reduce the goal to checks that already pass." : ""}`;
 }
 
-/** Reserve before dispatch; parallel children cannot spend the same allowance. */
 export type TaskUsage = { purpose: string; endpoint: string; model: string; promptTokens?: number; completionTokens?: number; reported?: boolean; error?: string };
+/** Reserve before dispatch; parallel children cannot spend the same allowance. */
 export function reserveTaskRound(runId?: string, options: { allowCompleted?: boolean; reserveClosing?: boolean; request?: TaskUsage } = {}): string | undefined {
   const context = taskContext(runId);
   if (!context || !runId) return;
@@ -208,11 +208,13 @@ export function updatePendingTaskRequestLimits(limit: number): number {
   });
 }
 
+/** A token count as it is stored: null when none was given or it is not a usable number. */
+const tokenCount = (value?: number) => Number.isSafeInteger(value) && value! >= 0 ? value! : null;
+
 export function recordTaskUsage(runId: string | undefined, usage: TaskUsage) {
   const context = taskContext(runId);
   if (!context || !runId) return;
-  const tokens = (value?: number) => Number.isSafeInteger(value) && value! >= 0 ? value! : null;
-  const input = tokens(usage.promptTokens), output = tokens(usage.completionTokens);
+  const input = tokenCount(usage.promptTokens), output = tokenCount(usage.completionTokens);
   const id = newId();
   db().prepare("INSERT INTO task_usage VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(id, context.taskId, runId, usage.purpose, usage.endpoint, usage.model,
     input, output, input === null && output === null ? "unknown" : usage.reported ? "reported" : "estimated", usage.error ?? "", Date.now());
@@ -221,8 +223,7 @@ export function recordTaskUsage(runId: string | undefined, usage: TaskUsage) {
 
 /** Update only the reservation belonging to this dispatch; absent usage is never zero. */
 export function settleTaskUsage(id: string, usage: Pick<TaskUsage, "promptTokens" | "completionTokens" | "reported" | "error">) {
-  const tokens = (value?: number) => Number.isSafeInteger(value) && value! >= 0 ? value! : null;
-  const input = tokens(usage.promptTokens), output = tokens(usage.completionTokens);
+  const input = tokenCount(usage.promptTokens), output = tokenCount(usage.completionTokens);
   db().prepare("UPDATE task_usage SET prompt_tokens=coalesce(?,prompt_tokens),completion_tokens=coalesce(?,completion_tokens),quality=CASE WHEN ? IS NOT NULL OR ? IS NOT NULL THEN ? ELSE quality END,error=CASE WHEN ? IS NOT NULL THEN ? ELSE error END WHERE id=?")
     .run(input, output, input, output, usage.reported ? "reported" : "estimated", usage.error ?? null, usage.error ?? null, id);
 }
@@ -235,15 +236,13 @@ export function savedTaskContract(runId?: string): TaskContract | null {
   return row ? readContract(JSON.parse(row.payload)) : null;
 }
 
-/** Revisions recorded with a new contract version: checks replaced after work started, shown with the result. */
-export type ContractRevision = { check: string; replaces: string; reason: string };
-
 /**
  * Records a contract version. Only the task's active owner may do it; workers return findings instead.
  * What may change is decided by lib/harness/contract.ts before this is called; a contract that did not change
- * is not a new version, so retries never look like progress.
+ * is not a new version, so retries never look like progress. `revisions` are the checks this version replaced after
+ * work started; they are recorded with it and shown with the result.
  */
-export function recordTaskContract(runId: string | undefined, contract: TaskContract, revisions: ContractRevision[] = []) {
+export function recordTaskContract(runId: string | undefined, contract: TaskContract, revisions: Revision[] = []) {
   const context = taskContext(runId);
   if (!context || !runId) return;
   return taskTransaction(db(), () => {

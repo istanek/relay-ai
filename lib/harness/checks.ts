@@ -32,7 +32,7 @@ export type BrowserStep = {
   selector?: string; value?: string; width?: number; height?: number; ms?: number;
   key?: "Escape" | "Enter" | "Tab" | "Shift+Tab" | "Space";
 };
-export type BrowserAssertionName = typeof BROWSER_ASSERTIONS[number];
+type BrowserAssertionName = typeof BROWSER_ASSERTIONS[number];
 
 /** A check as the model writes it. Flat on purpose: small models fill flat objects far more reliably. */
 export type CheckSpec = {
@@ -49,7 +49,9 @@ export type CheckSpec = {
   steps?: BrowserStep[];
 };
 
-export type RequirementKind = "artifact" | "behavior" | "source";
+/** What a requirement is about, in the order the contract tool offers the kinds. */
+export const REQUIREMENT_KINDS = ["behavior", "artifact", "source"] as const;
+export type RequirementKind = typeof REQUIREMENT_KINDS[number];
 
 /**
  * What the actor writing the check may use (a coding coordinator, for example, may not author commands), and what the
@@ -57,6 +59,8 @@ export type RequirementKind = "artifact" | "behavior" | "source";
  */
 export type CheckPolicy = { allowCommands: boolean; isFolder?: (target: string) => boolean; insideWorkspace?: (target: string) => boolean };
 
+/** The fields a stored check keeps. Its description is derived from them when the model gave none. */
+export const SPEC_FIELDS = ["kind", "target", "expected", "exitCode", "assertion", "selector", "minCount", "animated", "steps"] as const;
 const BROWSER_ONLY_FIELDS = ["assertion", "selector", "minCount", "animated", "steps"] as const;
 /** Kinds whose target must be a single file (file_unchanged and file_absent may name a folder). */
 const ONE_FILE_KINDS = new Set<CheckKind>(["file_exists", "file_contains", "file_not_contains"]);
@@ -74,7 +78,7 @@ export function checkProblems(spec: CheckSpec, policy: CheckPolicy): string[] {
     problems.push(`${spec.kind} reads a file in the workspace; ${spec.target.trim().slice(0, 80)} is a URL`);
   else if (WORKSPACE_KINDS.has(spec.kind) && policy.insideWorkspace?.(spec.target.trim()) === false)
     problems.push(`${spec.target.trim().slice(0, 120)} is outside the workspace; a check reads files inside it`);
-  else if (ONE_FILE_KINDS.has(spec.kind) &&(/[\\/]\s*$/.test(spec.target) || policy.isFolder?.(spec.target.trim())))
+  else if (ONE_FILE_KINDS.has(spec.kind) && (/[\\/]\s*$/.test(spec.target) || policy.isFolder?.(spec.target.trim())))
     problems.push(`${spec.kind} checks one file; name the file, not the folder ${spec.target.trim()}`);
   if (spec.description !== undefined && (typeof spec.description !== "string" || spec.description.length > 160)) problems.push("description must be text up to 160 characters");
   if (spec.expected !== undefined && (typeof spec.expected !== "string" || spec.expected.length > 1000)) problems.push("expected must be text up to 1000 characters");
@@ -132,7 +136,7 @@ const INTERACTIONS = new Set(["click", "fill", "select", "press", "focus", "relo
  * A browser check exercises the page when it uses it (an interaction step), or when its assertion is about the page
  * running: console errors and outside requests on load, layout at a set width, a WebGL scene that keeps drawing.
  */
-export function exercisesPage(spec: CheckSpec): boolean {
+function exercisesPage(spec: CheckSpec): boolean {
   if (spec.steps?.some(step => INTERACTIONS.has(step.action))) return true;
   if (isPageAssertion(spec)) return true;
   if (spec.assertion === "no_horizontal_overflow") return Boolean(spec.steps?.some(step => step.action === "viewport"));
@@ -140,10 +144,10 @@ export function exercisesPage(spec: CheckSpec): boolean {
 }
 
 /** Page-level browser assertions need no selector; the verifier judges them from the page session. */
-export const isPageAssertion = (spec: CheckSpec) => spec.kind === "browser" && (PAGE_ASSERTIONS as readonly string[]).includes(spec.assertion ?? "");
+const isPageAssertion = (spec: CheckSpec) => spec.kind === "browser" && (PAGE_ASSERTIONS as readonly string[]).includes(spec.assertion ?? "");
 
 /** A short human label for a check, used when the model gave no description. */
-export function describeCheck(spec: CheckSpec): string {
+function describeCheck(spec: CheckSpec): string {
   if (spec.description?.trim()) return spec.description.trim();
   const quoted = spec.expected === undefined ? "" : ` ${JSON.stringify(spec.expected.slice(0, 60))}`;
   if (spec.kind === "browser") return `${spec.target}: ${spec.assertion}${spec.selector ? ` ${spec.selector}` : ""}${quoted}`.slice(0, 160);
@@ -152,8 +156,7 @@ export function describeCheck(spec: CheckSpec): string {
 
 /** The check exactly as stored: known fields only, description filled in. */
 export function normalizeCheck(spec: CheckSpec): CheckSpec & { description: string } {
-  const fields: (keyof CheckSpec)[] = ["kind", "target", "expected", "exitCode", "assertion", "selector", "minCount", "animated", "steps"];
-  const clean = Object.fromEntries(fields.filter(field => spec[field] !== undefined).map(field => [field, structuredClone(spec[field])])) as CheckSpec;
+  const clean = Object.fromEntries(SPEC_FIELDS.filter(field => spec[field] !== undefined).map(field => [field, structuredClone(spec[field])])) as CheckSpec;
   if (clean.kind === "browser") clean.steps = normalizeBrowserSteps(clean.steps ?? []) as BrowserStep[];
   if (clean.kind === "browser" && !clean.steps?.length) delete clean.steps;
   // Stored as it runs: a page text check without a selector reads <body>, and the saved check says so.

@@ -9,8 +9,8 @@
  *   blocked    something is missing that the agent can still fix; `actions` lists what (never empty)
  *   stop       nothing the agent does can change the outcome now; the run ends as needs_review with the reason
  *
- * There is no "remind once, then fail" logic here. How often a blocked answer may be retried is the caller's
- * policy (lib/agent/runLoopCompletion.ts allows it while the evidence keeps changing).
+ * How often a blocked answer may be retried is the caller's policy (lib/agent/runLoopCompletion.ts allows it while
+ * the evidence keeps changing).
  */
 import type { ContractStatus } from "./contract";
 
@@ -28,6 +28,9 @@ const CODING_ACTIONS: Record<CodingPhase, string[]> = {
   verification: ["Run verify_task."],
   blocked: ["Do what the reason names. If that is not in your hands, say exactly what remains unfinished and why."],
 };
+
+/** The last action of every blocked answer: the way out when something cannot be done. */
+const SAY_WHAT_REMAINS = "If something truly cannot be done, say exactly what remains unfinished and why.";
 
 export type Role = "owner" | "implementation" | "consultation" | "specialist";
 
@@ -78,7 +81,7 @@ export function evaluateCompletion(s: CompletionSnapshot): Completion {
     const reason = `Not written yet: ${s.missingOutputs.join(", ")}.`;
     return s.recordedOnly ? { outcome: "stop", reason }
       : { outcome: "blocked", reason, actions: ["Create each missing file: generate_image with path for an image, write_file for a text.",
-        "If something truly cannot be done, say exactly what remains unfinished and why."] };
+        SAY_WHAT_REMAINS] };
   }
   const blockers = s.artifactDuty ? workBlockers(s) : [];
   if (blockers === "verify") return s.recordedOnly ? { outcome: "stop", reason: "The work has not been verified on its current version." } : { outcome: "verify" };
@@ -98,7 +101,7 @@ export function evaluateCompletion(s: CompletionSnapshot): Completion {
   // A coding worker does not repair outside its batch: it hands the actual results back to the coordinator.
   if (s.role === "implementation") return { outcome: "stop", reason: `Worker handback: ${reason} The coordinator decides the next batch.` };
   if (s.recordedOnly) return { outcome: "stop", reason };
-  actions.push("If something truly cannot be done, say exactly what remains unfinished and why.");
+  actions.push(SAY_WHAT_REMAINS);
   return { outcome: "blocked", reason, actions: [...new Set(actions)] };
 }
 

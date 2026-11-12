@@ -215,9 +215,9 @@ export const OUTPUT_RESERVE_TOKENS: Readonly<Record<ResponseRole, number>> = {
   closing: 3072,
 };
 /** Below this window the reserve shrinks in proportion: 16k gets half, so the history keeps a usable share. */
-export const FULL_RESERVE_WINDOW = 32768;
+const FULL_RESERVE_WINDOW = 32768;
 /** The smallest reserve worth planning for. */
-export const MIN_OUTPUT_RESERVE = 1024;
+const MIN_OUTPUT_RESERVE = 1024;
 /** Kept free for estimate error and the app's own framing. */
 export const CONTEXT_MARGIN_TOKENS = 512;
 
@@ -253,7 +253,7 @@ export type ContextBudget = {
 };
 
 /** The output reserve for a role and window. Never more than the ceiling, nor than a third of what tools leave. */
-export function outputReserve(request: Omit<BudgetRequest, "margin"> & { margin?: number }): number {
+export function outputReserve(request: BudgetRequest): number {
   const margin = request.margin ?? CONTEXT_MARGIN_TOKENS;
   const tools = request.toolsSent ? request.toolTokens : 0;
   const scale = Math.min(1, request.contextLimit / FULL_RESERVE_WINDOW);

@@ -136,12 +136,12 @@ export function codingContractRequirement(contract: TaskContract | null | undefi
 /** Product mutations; browser captures remain evidence, not automatic source-review obligations. */
 export function codingArtifactPaths(runId?: string): string[] {
   if (!runId) return [];
-  const paths = new Set<string>();
-  for (const child of codingChildren(runId)) for (const artifact of registeredArtifacts(child.id)) {
-    // Explicit contract targets are added by codingReviewState, including requested screenshots.
+  const paths = new Set<string>(), children = codingChildren(runId);
+  for (const child of children) for (const artifact of registeredArtifacts(child.id)) {
+    // Explicit contract targets are added by artifactPaths (lib/review/artifactVerification.ts), including requested screenshots.
     if (artifact.producer !== "browser") paths.add(artifact.path);
   }
-  for (const child of codingChildren(runId)) for (const row of listMessages(child.conversation_id)) {
+  for (const child of children) for (const row of listMessages(child.conversation_id)) {
     if (row.run_id !== child.id || row.role !== "tool" || !["write_file", "edit_file"].includes(row.name)) continue;
     try { const value = JSON.parse(splitHandle(row.content).content); if (typeof value.path === "string") paths.add(value.path); } catch { /* Missing evidence stays missing. */ }
   }

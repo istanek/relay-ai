@@ -4,9 +4,11 @@ import { realpathSync, statSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { displayUrl, inside, subresourceAllowed } from "./browser-policy.js";
 import { assessBrowserAssertions, browserProbeSource } from "./html-verifier-probe.js";
-import { browserCheckTimeoutMs, comparableBeforeSteps, normalizeBrowserAssertion, normalizeBrowserSteps, PAGE_ASSERTIONS } from "./browser-acceptance-contract.js";
+import { browserCheckTimeoutMs, comparableBeforeSteps, MAX_ASSERTIONS_PER_LOAD, normalizeBrowserAssertion, normalizeBrowserSteps, PAGE_ASSERTIONS,
+  PAGE_BUDGET_MS } from "./browser-acceptance-contract.js";
 
 const MAX_LISTED = 10, MAX_EXTERNAL = 20;
+const sleep = ms => new Promise(resolveWait => setTimeout(resolveWait, ms));
 
 /** This checks runtime/load errors and explicit selectors, not task semantics.
  * Never shares the trusted app session, token, storage, permissions or preload.
@@ -23,9 +25,10 @@ export async function verifyHtml(input, signal) {
   if (!/\.html?$/i.test(file) || statSync(file).size > 2 * 1024 * 1024) throw new Error("Verifier requires an HTML file up to 2 MiB.");
   const selectors = input.selectors ?? [];
   if (!Array.isArray(selectors) || selectors.length > 32 || selectors.some(value => typeof value !== "string" || !value || value.length > 300)) throw new Error("Invalid HTML verification selectors.");
-  if (input.assertions !== undefined && (!Array.isArray(input.assertions) || input.assertions.length > 8)) throw new Error("Invalid browser acceptance assertions.");
+  if (input.assertions !== undefined && (!Array.isArray(input.assertions) || input.assertions.length > MAX_ASSERTIONS_PER_LOAD))
+    throw new Error("Invalid browser acceptance assertions.");
   const assertions = (input.assertions ?? []).map(normalizeBrowserAssertion), steps = normalizeBrowserSteps(input.steps);
-  const timeoutMs = Math.max(250, Math.min(90000, Number(input.timeoutMs) || browserCheckTimeoutMs(steps)));
+  const timeoutMs = Math.max(250, Math.min(PAGE_BUDGET_MS, Number(input.timeoutMs) || browserCheckTimeoutMs(steps)));
   const isolated = session.fromPartition(`spark-verify-${randomUUID()}`, { cache: false });
   isolated.setPermissionCheckHandler(() => false);
   isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -33,6 +36,7 @@ export async function verifyHtml(input, signal) {
   const errors = [], failed = [], blocked = [], selectorResults = [], external = new Set(), denied = new Set();
   let assertionResults = [], completedSteps = 0, heldBefore = [];
   const comparable = assertions.map(assertion => comparableBeforeSteps(assertion, steps));
+  const animated = assertions.some(assertion => assertion.animated);
   const blockedOrigins = globalThis.__sparkChatHttpSession?.origin ? [globalThis.__sparkChatHttpSession.origin] : [];
   let blockedRequests = 0, finished = false, initializing = assertions.length > 0 || steps.length > 0;
   const target = pathToFileURL(file).href;
@@ -93,7 +97,7 @@ export async function verifyHtml(input, signal) {
       }
       phase = "page load";
       await view.loadURL(target);
-      await new Promise(resolveWait => setTimeout(resolveWait, 250));
+      await sleep(250);
       const observe = (armAnimation = false) => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}](${JSON.stringify(assertions)},${armAnimation})`);
       // The fresh page, before any step: an assertion that already holds here says nothing about what the steps did.
       if (comparable.some(Boolean)) {
@@ -119,14 +123,14 @@ export async function verifyHtml(input, signal) {
           signal?.throwIfAborted();
           await view.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
         } else if (step.action === "wait") {
-          await new Promise(resolveWait => setTimeout(resolveWait, step.ms));
+          await sleep(step.ms);
         } else if (step.action === "wait_for") {
           // Poll the app-owned probe until the selector has a visible match; content that appears over time.
           const until = Date.now() + step.ms;
           const seen = () => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}].visibleMatch(${JSON.stringify(step.selector)})`);
           while (!(await seen())) {
             if (Date.now() >= until) throw new Error(`${phase}: nothing matching ${step.selector} became visible within ${step.ms} ms`);
-            await new Promise(resolveWait => setTimeout(resolveWait, 100));
+            await sleep(100);
             signal?.throwIfAborted();
           }
         } else if (step.action === "select") {
@@ -137,7 +141,7 @@ export async function verifyHtml(input, signal) {
           const locate = prepare => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}].target(${JSON.stringify(step.selector)},${prepare},${step.action === "fill"},${step.action === "focus"})`);
           let targetPoint = await locate(true);
           for (let attempt = 0; targetPoint.error && attempt < 10; attempt++) {
-            await new Promise(resolveWait => setTimeout(resolveWait, 50));
+            await sleep(50);
             signal?.throwIfAborted(); targetPoint = await locate(false);
           }
           if (targetPoint.error) throw new Error(`${phase}: ${targetPoint.error}`);
@@ -149,7 +153,7 @@ export async function verifyHtml(input, signal) {
             await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: targetPoint.x, y: targetPoint.y, button: "left", clickCount: 1 });
           }
         }
-        await new Promise(resolveWait => setTimeout(resolveWait, 100));
+        await sleep(100);
         completedSteps++;
       }
       // Only application-owned selector evaluation; never run model-supplied JS.
@@ -157,14 +161,14 @@ export async function verifyHtml(input, signal) {
       selectorResults.push(...values);
       if (assertions.length) {
         phase = "browser observations";
-        const first = await observe(assertions.some(assertion => assertion.animated));
-        if (assertions.some(assertion => assertion.animated)) await new Promise(resolveWait => setTimeout(resolveWait, 750));
-        const last = assertions.some(assertion => assertion.animated) ? await observe() : first;
+        const first = await observe(animated);
+        if (animated) await sleep(750);
+        const last = animated ? await observe() : first;
         assertionResults = assessBrowserAssertions(assertions, first, last);
         // Bounded settling for actual UI updates/transitions after input. Never
         // inject state or turn failed actions into a passing assertion.
-        for (let attempt = 0; !assertions.some(assertion => assertion.animated) && assertionResults.some(result => !result.passed) && attempt < 20; attempt++) {
-          await new Promise(resolveWait => setTimeout(resolveWait, 50)); signal?.throwIfAborted();
+        for (let attempt = 0; !animated && assertionResults.some(result => !result.passed) && attempt < 20; attempt++) {
+          await sleep(50); signal?.throwIfAborted();
           assertionResults = assessBrowserAssertions(assertions, first, await observe());
         }
       }
@@ -182,17 +186,17 @@ export async function verifyHtml(input, signal) {
     await isolated.closeAllConnections();
     await isolated.clearStorageData();
   }
+  const pageErrors = [...errors, ...failed, ...blocked];
   // Return cancellation only after the owned renderer and session have really
   // settled. A teardown exception still rejects and carries no settlement claim.
   if (signal?.aborted) {
     if (!view.isDestroyed()) throw new Error("Cancelled HTML verifier teardown was not confirmed.");
     return { passed: false, pagePassed: false, cancelled: true,
       terminationProof: { kind: "isolated-browser", viewDestroyed: true, connectionsClosed: true, storageCleared: true },
-      errors: [...errors, ...failed, ...blocked, "HTML verification stopped before completion."], selectors: selectorResults,
+      errors: [...pageErrors, "HTML verification stopped before completion."], selectors: selectorResults,
       assertions: assertionResults, blockedRequests, externalRequests: [...external], completedSteps };
   }
   const missing = selectorResults.filter(item => !item.found).map(item => `${item.error ? "invalid selector" : "selector not found"}: ${item.selector}`);
-  const pageErrors = [...errors, ...failed, ...blocked];
   // Page-level assertions are judged from what the session recorded, not from the DOM.
   assertionResults = assertionResults.map(result => {
     if (!PAGE_ASSERTIONS.includes(result.assertion.assertion)) return result;

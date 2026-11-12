@@ -6,7 +6,8 @@ import { resolveEndpoint } from "../models/provider";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { operationsForRun, releaseWorkspaceWriter } from "../tools/toolOperations";
 import { quiesceRunResources } from "../agent/runResources";
-import { artifactManifest, artifactPaths, verificationIsCurrent, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
+import { artifactManifest, artifactPaths, verificationIsCurrent, verificationWithSourcesIsCurrent,
+  type ArtifactManifest } from "../review/artifactVerification";
 import { uniqueArtifactPaths } from "../review/artifactPaths";
 import { codingChildren, codingConnectionHash, codingContractRequirement, codingStore, codingTask } from "./codingOrchestrationState";
 import { markTaskAction, taskContext } from "./taskCoordinator";
@@ -17,6 +18,7 @@ import { extname, relative, resolve } from "node:path";
 import { readableAsText, resolveInside } from "../tools/workspace";
 import { childWriteProgress } from "../agent/codeProgress";
 import type { CodingPhase } from "../harness/completion";
+import type { TaskContract } from "../harness/contract";
 import { getFileChange, listFileChanges } from "../tools/fileChanges";
 import { lineDiff } from "../platform/lineDiff";
 import type { ToolContext } from "../tools/tools";
@@ -54,6 +56,9 @@ export function workerModelWait(children: EndedBatch[], now = Date.now()): { str
 export const repairAttempts = <Batch extends { status: string; error?: string | null }>(children: readonly Batch[]) =>
   children.filter(child => !workerModelUnavailable(child));
 
+/** How many batches a task may run: the first and its repairs. No fixed number when the shared budget decides. */
+const batchLimit = (config: { repairPolicy?: "budget"; maxRepairs: number }) => (config.repairPolicy === "budget" ? Infinity : 1 + config.maxRepairs);
+
 async function waitForWorkerModel(children: EndedBatch[], context: ToolContext) {
   const { streak, waitMs, giveUp } = workerModelWait(children);
   if (giveUp) throw new Error(`The coding worker's model has not answered for ${streak} batches in a row. No worker was started. Report this blocker: the worker's model server needs attention.`);
@@ -66,6 +71,12 @@ async function waitForWorkerModel(children: EndedBatch[], context: ToolContext) 
   });
 }
 
+/** Refuses a dispatch while the task's contract lacks something; after it, the contract is known to exist. */
+function assertContractReady(contract: TaskContract | null | undefined): asserts contract is TaskContract {
+  const requirement = codingContractRequirement(contract);
+  if (requirement) throw new Error(`${requirement} No worker was started.`);
+}
+
 /** One synchronous reservation and an awaited child: the parent never executes tools alongside its writer. */
 export async function dispatchCodingWorker(input: { title: string; prompt: string }, context: ToolContext) {
   const parent = context.runId ? getRun(context.runId) : null, config = codingTask(context.runId);
@@ -74,14 +85,13 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   if (context.bot && context.bot.id !== config.orchestratorBotId) throw new Error("Only the selected orchestrator can dispatch this task.");
   if (!input.title.trim() || input.title.length > 100 || !input.prompt.trim() || input.prompt.length > 12000) throw new Error("Supply a bounded coding task title and prompt.");
   const contract = getAgentState(context.conversationId).contract;
-  const requirement = codingContractRequirement(contract);
-  if (requirement || !contract) throw new Error(`${requirement} No worker was started.`);
+  assertContractReady(contract);
   const checkerFailure = invalidCheckerReason(getAgentState(context.conversationId).verification);
   if (checkerFailure) throw new Error(`The saved checker could not run: ${checkerFailure}. No worker was started. Report this verification blocker; do not manufacture a replacement command or wrapper to turn it into a pass.`);
-  const children = codingChildren(parent.id);
+  const children = codingChildren(parent.id), limit = batchLimit(config);
   if (children.some(child => child.status === "running")) throw new Error("A coding worker is already running. Wait for it; parallel writers are not allowed.");
   // Refuse before waiting: a call that cannot start a worker should not first sit out the model's back-off.
-  if (config.repairPolicy !== "budget" && repairAttempts(children).length >= 1 + config.maxRepairs) throw new Error("The task's coding repair limit is exhausted, including earlier attempts. Report the remaining failures; Continue cannot reset this limit.");
+  if (repairAttempts(children).length >= limit) throw new Error("The task's coding repair limit is exhausted, including earlier attempts. Report the remaining failures; Continue cannot reset this limit.");
   await waitForWorkerModel(children, context);
   const parentTask = taskContext(parent.id);
   const remainingRequests = parentTask ? parentTask.roundsRemaining : 0;
@@ -102,7 +112,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   try {
     taskTransaction(db(), () => {
       const current = codingChildren(parent.id);
-      if (current.some(child => child.status === "running") || config.repairPolicy !== "budget" && repairAttempts(current).length >= 1 + config.maxRepairs) throw new Error("The serial coding worker allowance is already reserved.");
+      if (current.some(child => child.status === "running") || repairAttempts(current).length >= limit) throw new Error("The serial coding worker allowance is already reserved.");
       markTaskAction(parent.id); // Freeze original criteria before a child can change any files.
       const conversation = createConversation(`Coding worker: ${input.title}`, worker.id);
       bindGoogleWorkerConversation(conversation.id);
@@ -121,31 +131,32 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   context.signal.addEventListener("abort", cancel, { once: true });
   if (context.signal.aborted) cancel();
   const step = { id: child.run.id, label: `${worker.name}: ${input.title}`, icon: "draft" };
-  const batch = `${repairAttempts(children).length + 1}${config.repairPolicy === "budget" ? "" : `/${1 + config.maxRepairs}`}`;
+  const batch = `${repairAttempts(children).length + 1}${limit === Infinity ? "" : `/${limit}`}`;
   const stepDetail = `Coding worker ${batch}; ${getBot(config.orchestratorBotId).name} remains responsible.`;
   context.emit?.({ type: "stage", ...step, state: "active", detail: stepDetail });
   const writeProgress = childWriteProgress(context.emit, step, stepDetail);
   try {
     // Loaded only after the loop/catalog have initialized; completion also imports the evidence gate below.
     const { executeRun } = await import("../agent/execution");
+    // The normal configured/Auto attempt limit still applies in executeRun. This cap only reserves the parent's source
+    // review and closing requests within the original shared task allowance.
+    const runOptions = { maxRounds: remainingRequests === null ? undefined : remainingRequests - parentReserve - 1, modelReasoning: context.modelReasoning };
     const result = await asCodingWorker(() => executeRun(child, event => {
       if (event.type === "code_preview") { context.emit?.(event); writeProgress(event); }
       if (event.type === "browser_view" && event.runId === child.run.id && event.conversationId === child.run.conversation_id) {
         context.emit?.({ type: "browser_view", conversationId: child.run.conversation_id, runId: child.run.id,
           parent: { conversationId: parent.conversation_id, runId: parent.id } });
       }
-    // The normal configured/Auto attempt limit still applies in executeRun. Do not
-    // impose a hidden 12-round ceiling on interactive UI tests; reserve the parent's
-    // source review and closing requests within the original shared task allowance.
-    }, { maxRounds: remainingRequests === null ? undefined : remainingRequests - parentReserve - 1, modelReasoning: context.modelReasoning }));
+    }, runOptions));
     context.signal.throwIfAborted();
     if (result.run.status === "stopped") { stopRun(parent.id); context.signal.throwIfAborted(); }
-    if (!releaseWorkspaceWriter(child.run.id)) throw new Error("The worker left an unconfirmed local process. Writer ownership is retained until it has stopped.");
     // Each mutating/check operation owns its write lease. Model waits and source
     // review do not reserve the whole workspace; manifest checks reject changes
     // between verification and completion. Remote uncertainty blocks replay only.
+    if (!releaseWorkspaceWriter(child.run.id)) throw new Error("The worker left an unconfirmed local process. Writer ownership is retained until it has stopped.");
+    // What was verified for the parent before this handback does not cover the worker's changes.
     saveVerification(context.conversationId, null);
-    let artifacts: ReturnType<typeof artifactManifest> = [], evidenceError = "";
+    let artifacts: ArtifactManifest = [], evidenceError = "";
     try { artifacts = artifactManifest(artifactPaths(context.conversationId, parent.id), parent.workspace); }
     catch (error) { evidenceError = error instanceof Error ? error.message : String(error); }
     context.emit?.({ type: "stage", id: child.run.id, label: input.title, icon: "draft", state: result.run.status === "completed" ? "done" : "warning", detail: `Worker ${result.run.status}; main bot must read artifacts and verify.` });
@@ -160,7 +171,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
       ...(review?.imagesToView.length ? { imagesToView: review.imagesToView } : {}),
       workerEvidence: codingWorkerEvidence(listMessages(child.run.conversation_id), child.run.id,
         getAgentState(child.run.conversation_id).verification, await verificationWithSourcesIsCurrent(child.run.conversation_id, parent.workspace, context.signal)),
-      ...(config.repairPolicy === "budget" ? { repairPolicy: "orchestrator_decides_within_shared_budget", remainingRequests: taskContext(parent.id)?.roundsRemaining } : { remainingRepairs: 1 + config.maxRepairs - repairAttempts([...children, result.run]).length }),
+      ...(config.repairPolicy === "budget" ? { repairPolicy: "orchestrator_decides_within_shared_budget", remainingRequests: taskContext(parent.id)?.roundsRemaining } : { remainingRepairs: limit - repairAttempts([...children, result.run]).length }),
       requiredNext: workerModelUnavailable(result.run) ? "The worker's model did not answer, so this batch did nothing. Dispatch the same batch again; the harness waits before starting it. If the model stays unavailable, report that as the blocker." : `${reviewFirst(review)} ${HANDBACK_NEXT}` }, detail: `Coding worker returned ${result.run.status}; parent review and verification are required.` };
   } catch (error) {
     if (getRun(child.run.id)?.status === "running") finishRun(child.run.id, context.signal.aborted ? "stopped" : "failed", String(error));
@@ -304,7 +315,7 @@ function reviewNeeds(runId: string, parent: CodingRun, children: CodingChildren,
   // The whole-task contract includes future batches. Missing outputs are work
   // still to assign, not unread source. Review every existing file first and
   // allow partial verification to retain real failures; completion stays gated.
-  const current: ReturnType<typeof artifactManifest> = [], missingOutputs: string[] = [];
+  const current: ArtifactManifest = [], missingOutputs: string[] = [];
   for (const path of paths) {
     try { current.push(...artifactManifest([path], parent.workspace)); }
     catch (error) {
@@ -346,7 +357,7 @@ function reviewNeeds(runId: string, parent: CodingRun, children: CodingChildren,
       viewedImages.add(identity);
     } catch { /* Missing or uninspectable image evidence cannot count as reviewed. */ }
   }
-  const inspected = new Map<string, { first: number; last: number }[]>();
+  const inspected = new Map<string, LineRange[]>();
   const totalLines = new Map<string, number>();
   const sourcePages = new Map<string, Record<string, unknown>[]>();
   for (const row of reads) {

@@ -18,6 +18,7 @@ import { coordinatorProjectChecks } from "./codingVerification";
 import { artifactScopeAcknowledged, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { browserAssertion, HELD_BEFORE_STEPS, htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
+import { MAX_ASSERTIONS_PER_LOAD } from "../../electron/browser-acceptance-contract.js";
 import { assertReviewRecoveryVerification } from "./reviewRecoveryScope";
 import { activeChecks, type ContractCheck } from "../harness/contract";
 import { pathDigest } from "./pathDigest";
@@ -28,7 +29,7 @@ import { verificationScope } from "./verificationScope";
 export function prepareVerificationPlan(conversationId: string, root: string, runId?: string) {
   const contract = structuredClone(getAgentState(conversationId).contract);
   const coordinator = codingTask(runId);
-  // A coding coordinator never runs commands of its own; its behavior evidence is the project checks pinned at handoff.
+  // A coding coordinator never runs commands of its own; its behavior evidence is the project checks pinned at the worker's handback.
   if (coordinator && contract && activeChecks(contract).some(check => check.kind === "command"))
     throw notStarted(new Error("A coding coordinator's contract cannot contain command checks. Replace them with revise_checks (file, browser or project checks)."));
   const versions = htmlVersionEvidence(conversationId, root, runId);
@@ -129,6 +130,8 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
   let initialArtifacts: string;
   try { initialArtifacts = JSON.stringify(artifactManifest(paths, root)); }
   catch { initialArtifacts = "missing-or-unreadable"; }
+  // An HTML deliverable saved under a new version filename: a saved command or project script has no binding to the new file.
+  const redirected = plan.versions.bindings.length > 0 || plan.versions.issues.length > 0;
   const checks = contract ? activeChecks(contract) : [];
   const browserBatches = browserCheckBatches(checks, check => uniqueArtifactPaths([htmlVerificationTarget(check.target, root, plan.versions)], root)[0]);
   for (const [index, check] of checks.entries()) {
@@ -149,7 +152,7 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
         passed = result.passed; detail = result.detail; evidence = result.evidence;
       } else if (check.kind === "command") {
         const issue = commandIssues.find(problem => problem.checkIndex === index);
-        if (plan.versions.bindings.length || plan.versions.issues.length) {
+        if (redirected) {
           evidence = { htmlVersionReviewRequired: true, versions: plan.versions.bindings };
           detail = HTML_VERSION_COMMAND_BLOCKER;
         } else if (issue) {
@@ -229,7 +232,6 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
   if (signal?.aborted) return stopped();
   // Generated syntax checks target the actual paths above. Arbitrary project
   // scripts have no such binding and cannot certify a renamed deliverable.
-  const redirected = plan.versions.bindings.length > 0 || plan.versions.issues.length > 0;
   const projectPlan = redirected ? { ...plan.projectChecks, checks: plan.projectChecks.checks.filter(item => item.kind === "syntax") } : plan.projectChecks;
   // One verify_task owns one process identity. Never replace an unresolved
   // command's identity with a later checker, even if that later checker exits.
@@ -268,7 +270,7 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
         + "record that with a file_absent check (revise_checks)." : String(error) });
   }
   if (signal?.aborted) return stopped();
-  const checksPassed = results.every(result => result.passed), acceptanceCoverage = taskAcceptanceCoverage(conversationId, results, runId, projectCoverageResults(project.results, projectPlan));
+  const checksPassed = results.every(result => result.passed), acceptanceCoverage = taskAcceptanceCoverage(conversationId, results, projectCoverageResults(project.results, projectPlan));
   const verification: Verification = { passed: checksPassed && (!acceptanceCoverage || acceptanceCoverage.complete), checksPassed,
     ...(acceptanceCoverage ? { acceptanceCoverage } : {}), results, checkedAt: Date.now(), contractHash, artifacts,
     ...(plan.projectChecks.inputs.length || project.notes.length ? { projectChecks: { notes: project.notes, configFiles: plan.projectChecks.inputs } } : {}) };
@@ -282,7 +284,7 @@ type BrowserBatch = { key: string; page: string; checks: ContractCheck[] };
 
 /**
  * Browser checks that open the same page with the same setup steps share one page load. The verifier observes at
- * most 8 assertions per load, so larger groups are split into several loads instead of failing as a whole.
+ * most MAX_ASSERTIONS_PER_LOAD assertions per load, so larger groups are split into several loads instead of failing as a whole.
  */
 function browserCheckBatches(checks: ContractCheck[], pageOf: (check: ContractCheck) => string): Map<string, BrowserBatch> {
   const groups = new Map<string, { page: string; checks: ContractCheck[] }>();
@@ -295,9 +297,10 @@ function browserCheckBatches(checks: ContractCheck[], pageOf: (check: ContractCh
   }
   const batches = new Map<string, BrowserBatch>();
   for (const [key, group] of groups) {
-    for (let start = 0; start < group.checks.length; start += 8) {
+    for (let start = 0; start < group.checks.length; start += MAX_ASSERTIONS_PER_LOAD) {
       // The first batch keeps the plain key: the page's independent artifact check reuses that load.
-      const batch = { key: start ? `${key}#${start / 8}` : key, page: group.page, checks: group.checks.slice(start, start + 8) };
+      const batch = { key: start ? `${key}#${start / MAX_ASSERTIONS_PER_LOAD}` : key, page: group.page,
+        checks: group.checks.slice(start, start + MAX_ASSERTIONS_PER_LOAD) };
       for (const check of batch.checks) batches.set(check.id, batch);
     }
   }

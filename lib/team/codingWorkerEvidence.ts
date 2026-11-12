@@ -3,21 +3,36 @@ import type { Verification } from "../types";
 import { splitHandle } from "../prompt/observations";
 import { browserCallLabel } from "../integrations/browserTypes";
 
-/** The same bounded command receipts serve handback and in-run compaction.
- * They quote recorded streams; a successful command is not an acceptance verdict. */
-export function recordedCommandOutcomes(rows: readonly MessageRow[], runId: string) {
-  const own = rows.filter(row => row.run_id === runId);
+/** Where a run last edited a file or ran a command; -1 when it did neither. A failed command or write can still have changed files. */
+function lastEditIndex(own: readonly MessageRow[]): number {
   let lastEdit = -1;
   own.forEach((row, index) => {
     if (row.role === "tool" && ["write_file", "edit_file", "run_command"].includes(row.name)) lastEdit = index;
   });
+  return lastEdit;
+}
+
+/** A tool row's recorded result as an object; empty when it is missing, not JSON or not an object. */
+function recordedResult(row: MessageRow): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(splitHandle(row.content).content);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+  } catch { /* An unreadable result is an unknown one. */ }
+  return {};
+}
+
+/** A recorded command that did not succeed: an error, a non-zero or unknown exit code, a timeout or a stop. */
+export const commandFailed = (item: { state: string; exitCode: number | null; error?: string; timedOut: boolean; cancelled: boolean }) =>
+  Boolean(item.state === "error" || item.exitCode !== 0 || item.error || item.timedOut || item.cancelled);
+
+/** The same bounded command receipts serve handback and in-run compaction.
+ * They quote recorded streams; a successful command is not an acceptance verdict. */
+export function recordedCommandOutcomes(rows: readonly MessageRow[], runId: string) {
+  const own = rows.filter(row => row.run_id === runId), lastEdit = lastEditIndex(own);
   const commands = own.flatMap((row, index) => {
     if (row.role !== "tool" || row.name !== "run_command") return [];
-    let value: Record<string, unknown> = {};
-    try {
-      const parsed = JSON.parse(splitHandle(row.content).content);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) value = parsed;
-    } catch { /* Missing results remain unknown, never a successful exit. */ }
+    // Missing results remain unknown, never a successful exit.
+    const value = recordedResult(row);
     // Stopping an owned resource does not execute its original command. Its
     // management success must never become evidence of a passing build/check.
     if (value.action === "stop") return [];
@@ -33,7 +48,7 @@ export function recordedCommandOutcomes(rows: readonly MessageRow[], runId: stri
       stdoutOmittedChars: Math.max(0, stdout.length - 1000), stderrOmittedChars: Math.max(0, stderr.length - 1500),
       beforeLaterEditOrCommand: index < lastEdit }];
   });
-  const failures = commands.filter(item => item.state === "error" || item.exitCode !== 0 || item.error || item.timedOut || item.cancelled).slice(-2);
+  const failures = commands.filter(commandFailed).slice(-2);
   const selected = commands.filter(item => item === commands.at(-1) || failures.includes(item));
   return { total: commands.length, omitted: commands.length - selected.length, observations: selected,
     note: "Recorded command outcomes only, not an acceptance verdict. Output is excerpted where indicated. Later edits/commands may change inputs; do not automatically rerun every prior command. Use verify_task for current acceptance after the assigned repairs; the parent must still review files and verify the fixed contract." };
@@ -51,18 +66,11 @@ export function codingWorkerEvidence(rows: MessageRow[], runId: string, verifica
       }
     } catch { /* No fabricated arguments for incomplete calls. */ }
   }
-  let lastEdit = -1;
-  own.forEach((row, index) => {
-    // A failed command/write can still have changed files before it failed.
-    if (row.role === "tool" && ["write_file", "edit_file", "run_command"].includes(row.name)) lastEdit = index;
-  });
+  const lastEdit = lastEditIndex(own);
   const browser = own.flatMap((row, index) => {
     if (row.role !== "tool" || row.name !== "browser") return [];
-    let value: Record<string, unknown> = {};
-    try {
-      const parsed = JSON.parse(splitHandle(row.content).content);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) value = parsed;
-    } catch { /* Summary remains available. */ }
+    // Without a readable result the row's own summary remains available.
+    const value = recordedResult(row);
     const observed = [value.page, value.changed, ...(Array.isArray(value.newElements) ? value.newElements : [])]
       .filter(item => typeof item === "string").join("\n");
     return [{ messageId: row.id, ...calls.get(row.tool_call_id),

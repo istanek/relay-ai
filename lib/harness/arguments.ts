@@ -17,8 +17,6 @@ export function validate(value: unknown, schema: Schema, at: string): void {
       validate(item, child, `${at}.${key}`);
     }
   } else if (schema.type === "array") {
-    // Every rejection names the bound and what arrived: a message that only says
-    // "wrong length" costs the model a whole round to guess the limit.
     if (!Array.isArray(value) || value.length > (schema.maxItems ?? Infinity)) throw new Error(`${at} must be an array with at most ${schema.maxItems} items; received ${Array.isArray(value) ? `${value.length} items` : received(value)}.`);
     for (const item of value) validate(item, schema.items!, `${at}[]`);
   } else if (schema.type === "string") {

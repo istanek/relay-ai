@@ -1,6 +1,6 @@
 import { addObservation, getAgentState, getRun, listMessages, newId } from "../storage/db";
 import { taskContext } from "./taskCoordinator";
-import { codingWorkerEvidence } from "./codingWorkerEvidence";
+import { codingWorkerEvidence, commandFailed } from "./codingWorkerEvidence";
 import { humanConversationContext, renderHumanConversation } from "../prompt/humanConversationContext";
 
 /** Copy only the explicitly shared task and last worker's recorded failures.
@@ -32,7 +32,7 @@ export function codingAssignment(parentRunId: string, conversationId: string, pr
     if (previous && previous.status !== "running" && priorTask?.taskId === task?.taskId && priorTask?.parentRunId) {
       const evidence = codingWorkerEvidence(listMessages(previous.conversation_id), previous.id,
         getAgentState(previous.conversation_id).verification);
-      const failed = evidence.commands.observations.filter(item => item.state === "error" || item.exitCode !== 0 || item.error || item.timedOut || item.cancelled).at(-1);
+      const failed = evidence.commands.observations.filter(commandFailed).at(-1);
       const verification = evidence.verification ? { ...evidence.verification,
         results: evidence.verification.results.filter(item => !item.passed) } : null;
       repair = { runId: previous.id, status: previous.status,
