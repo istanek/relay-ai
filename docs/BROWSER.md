@@ -809,32 +809,38 @@ server never acts on a page except through main.
 
 ## Live view
 
-The review panel shows the agent's page while a run browses. It is view only:
-nothing in it clicks or types into the page, and the user cannot take the
-page over.
+The side panel shows the agent's page while a run browses, in its **Browser**
+tab. It is view only: nothing in it clicks or types into the page, and the
+user cannot take the page over. The panel and its three tabs (Team, Browser,
+Code & files) are described in [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md).
 
-- **When it opens.** Every `open` of a run sends the stream event
+- **When it is there.** Every `open` of a run sends the stream event
   `{ type: "browser_view", conversationId, runId }`, nothing else. The chat
-  shows the run's view through `showAutomaticReview`, as it shows file
-  previews:
+  hands the run's view to the panel through `showAutomaticReview`, as it hands
+  over file previews, and the panel stores it for the Browser tab
+  (`previewTaskPanel` in `lib/client/taskPanelState.ts`):
+  - a run opens the panel on Team, and an automatic view does not switch the
+    tab: the Browser tab gets a "Content available" mark and shows the view
+    when the user selects it;
+  - after the user closed the panel (×), views are still stored but do not
+    reopen it during that attempt;
   - never while the user edits a file in the panel;
-  - never again in a run whose panel the user closed (×,
-    `closedPreviewRunId`);
-  - the same view again changes nothing, so the panel does not remount.
+  - the same view again changes nothing, so the view does not remount.
 
-  A file the run writes replaces the view, as a draft does, and the run's next
-  `open` brings it back. The run's own browser screenshots do not replace it:
-  the view already shows that page. Without a run nothing is sent.
-  - Every `open` sends the event, not only the run's first, so the
-    write-then-open loop of an HTML task returns to the page each time.
+  A file the run writes is stored for the Code & files tab in the same way and
+  does not replace the view. The run's own browser screenshots do not replace
+  it either: the view already shows that page. Without a run nothing is sent.
+  - Every `open` sends the event, not only the run's first.
   - The event is not part of the conversation snapshot. A chat opened while
     its run browses (after a reload, or back from another chat) observes the
     run instead of streaming it. Its snapshot poll asks GET `/api/browser`
-    with the run's id until the run's session is live, then shows the view
-    once per opening of the chat, as the event would.
+    with the run's id until the run's session is live, then stores the view
+    for the Browser tab once per opening of the chat, as the event would;
+    the panel opens on Team (`observeTaskPanel`).
   - While the shown run has browsed and its view is not in the panel, the top
-    bar has an "Agent browser" button that opens it again (an explicit open,
-    like a file chip). This is the only way back after × during the run.
+    bar has an "Agent browser" button that opens the panel on the Browser tab
+    (an explicit open, like a file chip). This is the way back after × during
+    the run.
 - **What it shows** (`app/BrowserView.tsx`):
   - "Agent browser · View only" and the page title;
   - a read-only address bar with origin and path (a workspace file relative to
