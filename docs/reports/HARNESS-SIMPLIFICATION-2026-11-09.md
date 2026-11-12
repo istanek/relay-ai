@@ -1,5 +1,48 @@
 # Zjednodušení harnessu — návrh, 9. 11. 2026
 
+## English abstract
+
+A proposal written on 9 November 2026 and put forward for approval; it states that none of it was implemented at the
+time. It follows a reproduction of the ABYSS incident (a web-page task that ended `needs_review`) and three read-only
+inventories of the code: completion guards, the path from contract through verification to review, and the context
+budget. The question it answers: why rebuild the harness instead of adding one more fix, and what should the rebuilt
+harness look like? The section numbers below are the report's own.
+
+- **1. Why a rebuild.** ABYSS was not one bug but a state the harness reliably led the model into. In round 1, before
+  any code, the model wrote 18 tests with guessed selectors; 14 used the `text=` syntax the verifier does not know;
+  the harness accepted them and froze them after the first action. "No CDN" could not be written correctly (no
+  negation, and `command` checks are forbidden in coding mode). None of 14 materially correct corrections passed the
+  rules of `correct_check` (REPRO 6), so after the freeze no action of the model could lead to completion, and the
+  `stagnation` guard ended the run in round 22. With correctly written checks 11 of 18 passed on the same unchanged
+  page; the application had one real bug.
+- The inventory (the table in section 1) shows that ABYSS is only one of at least five such deadlocks. It counts 15
+  gates in `evaluateFinalAnswer` and 8 more in the loop and dispatch; five "one reminder, then needs_review"
+  mechanisms; verification freshness computed in 6 places; about 40 instruction texts given to the model, some
+  contradicting each other; two contract representations and three contract hashes; 15,733 input tokens for the
+  coordinator at a 32k window; 220 commits since 20 October, with many gates a reaction to one particular run.
+- **2. Principles** (seven): integrity by computation and transparency, not by syntactic bans; the user's
+  requirements are frozen, the model's tests are a versioned ledger (add, replace with a reason, never delete); one
+  completion gate with explicit outcomes, where every blocked state offers at least one action; one status block
+  instead of dozens of reminders; stagnation is only a cost limit; context belongs to the work; success is measured
+  on whole tasks with real models.
+- **3. Target architecture**: 3.1 contract and tests (`set_task_contract`, `revise_checks`, results matched by
+  `checkId`); 3.2 check vocabulary (`wait`, `wait_for`, `absent`, `count`, `no_external_requests`,
+  `no_console_errors`, `file_not_contains`, batches of 8); 3.3 one pure `evaluateCompletion` whose `blocked` outcome
+  always lists actions; 3.4 loop and stagnation; 3.5 context and evidence (an output reserve per role, about +5k input
+  tokens at 32k); 3.6 prompt and tools (a catalog per role, installation tools on demand).
+- **4. Phases** 0–5: measurement first, then contract and vocabulary, completion gate and loop, context and evidence,
+  prompt and tools, and the measurement repeated.
+- **5. What does not change**: worker roles and permissions, approval modes, `commandSafety`, the HTTP perimeter, key
+  encryption; Jev stays advisory. **6. Risks**: about 80 tests pin the old contract shape; letting the model revise
+  its tests needs the safeguards listed there; measuring with real models is slow.
+
+What came of it: phase 0 is [BASELINE-2026-11-09.md](BASELINE-2026-11-09.md). The harness was then rewritten on
+10 November as recorded in [HARNESS-ARCHITECTURE-2026-11-10.md](HARNESS-ARCHITECTURE-2026-11-10.md), the record of
+what was actually built (its module and outcome names differ from the proposal's), and as described in the living
+document [../HARNESS.md](../HARNESS.md). The original Czech text follows below the line.
+
+---
+
 Stav: **návrh k odsouhlasení**. Nic z toho není implementované.
 Vychází z reprodukce incidentu ABYSS (`tests/.tmp/abyss-repro-20261109/README.md`) a ze tří
 read-only inventur kódu (dokončovací guardy, tok kontrakt → verifikace → review, rozpočet kontextu).

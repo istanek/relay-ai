@@ -1,5 +1,52 @@
 # Harness po přestavbě, 10. 11. 2026
 
+## English abstract
+
+The design record of the harness rebuild of 10 November 2026: what was rebuilt, why, the rules the harness has
+afterwards and how the result was verified. It carries out phases 1–4 of the proposal
+[HARNESS-SIMPLIFICATION-2026-11-09.md](HARNESS-SIMPLIFICATION-2026-11-09.md) and starts from the measurement in
+[BASELINE-2026-11-09.md](BASELINE-2026-11-09.md). The question it answers: why did finished work fail to close, and
+what replaced the rules that caused it? Sections were added through the day as live runs exposed gaps. Findings are
+not numbered, so the Czech section headings are named below. Module paths are those of the day; the modules now live
+in folders under `lib/`, and `lib/harness/context.ts` is `lib/harness/tokenBudget.ts`.
+
+- *Proč* (why): the baseline showed finished work that the harness does not close. The report counts 56 rules for
+  saving a contract, 17 completion gates, five "one reminder, then needs_review" mechanisms and verification freshness
+  computed in ten places; 75 refused `set_task_contract` calls in 12 runs; correct work refused in 3 of 10 runs.
+- *Nové moduly* (new modules): pure modules in `lib/harness/`, without the database, Electron or the run loop:
+  `checks.ts` (check vocabulary and validation), `contract.ts` (requirements and a check ledger), `completion.ts`
+  (one decision over one evidence snapshot), `context.ts` (token estimates and budgets), behind thin adapters.
+- *Kontrakt*, *Slovník checků* (contract, check vocabulary): requirements are fixed once work starts; checks are a
+  ledger (add, replace with a reason, never delete); the valid part of a contract is saved and an invalid check comes
+  back with the error at its field. Six integrity rules. New kinds, steps and assertions such as `file_not_contains`,
+  `file_unchanged`, `wait_for`, `absent` and `count`.
+- *Dokončení* (completion): `evaluateCompletion` returns `completed`, `verify`, `blocked` (a reason and a list of
+  actions that is never empty; the same state may occur twice, the third time the run ends `needs_review`) or `stop`.
+  The plan gate, the "RECONCILE VERIFIED WORK" checkpoint and four reminder mechanisms are removed. Decision of
+  10 November: on verified, current work an uncertain Jev check of the answer is only a warning.
+- *Review od kolegů*, *Role „specialista“* (teammate review, the specialist role): a review is met when the teammate
+  answers, read-only, after the last change to the reviewed files; a `delegate_tasks` task with `outputs` may create
+  exactly those files, and without `outputs` it is a consultation that changes none.
+- *Kontext a prompty* (context and prompts): calibrated token counting (default ratio 0.84); an output reserve per
+  role of 4,096 / 6,144 / 4,096 / 3,072 tokens (coordinator, coding worker, consultant, closing) where it was 8,192
+  for all; at a 32k window the coordinator's input budget goes from 16,585 to 21,863 tokens.
+- *Dlouhé autonomní běhy* (long autonomous runs): defaults `maxRunSeconds` 900 and `maxTaskRequests` 160, 0 for no
+  limit; a coding worker returns control after 64 turns; a worker model that does not answer is waited for.
+- *Živý ABYSS běh…*, *Druhý živý ABYSS běh…*, *Jeden seznam výstupů* (two live runs, one list of deliverables): a
+  39-minute run ended "Review needed" although all 24 checks had passed; the next completed in 11.5 minutes with
+  22/22. The fixes: every reader of checks reads only active ones; `checkProves` accepts as proof of a behavior only
+  a check that uses the page, a command or a project test (and a few page-runtime assertions); `artifactPaths` is the
+  one definition of a task's deliverables.
+- *Stav ověření* (verification status): `npm test` 3402 tests, 3395 passed, 0 failed, 7 skipped. With real models,
+  after that day's fixes, launch ended `true_complete` in 237 s and sales in 323 s, both with 0 refused contract
+  writes (baseline: 520 s and 730 s). The report notes that two runs per scenario are too few for percentages.
+
+What came of it: the rebuild recorded here is the basis of the present harness. Its current rules are in the living
+document [../HARNESS.md](../HARNESS.md); the audit of the next day, whose fixes changed some details, is translated
+in [HARNESS-AUDIT-EN-2026-11-11.md](HARNESS-AUDIT-EN-2026-11-11.md). The original Czech text follows below the line.
+
+---
+
 Přestavba podle [HARNESS-SIMPLIFICATION-2026-11-09.md](HARNESS-SIMPLIFICATION-2026-11-09.md), fáze 1–4.
 Výchozí měření je v [BASELINE-2026-11-09.md](BASELINE-2026-11-09.md). Práce je ve větvi
 `harness/simplify-20261110` a není commitnutá. Stav ověření je v poslední části dokumentu.

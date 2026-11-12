@@ -1,5 +1,8 @@
 # Audit harnessu, 11. 11. 2026
 
+> English translation: [HARNESS-AUDIT-EN-2026-11-11.md](HARNESS-AUDIT-EN-2026-11-11.md).
+> The Czech text below is the original and the record.
+
 Čtyři souběžné audity (jen čtení) nad větví `night/audit-20261111`: kontrakt a verifikace (A), smyčka kol a ukončení
 běhu (B), delegace a brány nástrojů (C), efektivita podle čtyř živých ABYSS běhů z 10. 11. (D). „Spuštěno“ znamená,
 že auditor nález předvedl skriptem proti skutečným modulům; „čtením“ znamená, že plyne z kódu.
