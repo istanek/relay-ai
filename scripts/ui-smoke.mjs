@@ -41,7 +41,13 @@ smoke: try {
   const env = { ...process.env, HOSTNAME: "127.0.0.1", PORT: String(port), NODE_ENV: "production",
     SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), AGENT_WORKSPACE: temp.path, LLAMA_MODEL_DIRS: join(temp.path, "no-models"),
     LLM_ENDPOINTS: "test", LLM_TEST_URL: model.url, LLM_TEST_LABEL: "Test model", LLM_TEST_TYPE: "openai", LLM_TEST_KEY: "", LLM_TEST_MODEL: "",
-    LLM_MODEL: "test-model", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "1024", TYPESAFE_ENABLED: "false", X_SEARCH_ENDPOINT: "", REDUCER_ENDPOINT: "", REDUCER_MODEL: "", OLLAMA_LAN_DISCOVERY: "false" };
+    LLM_MODEL: "test-model", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "1024", TYPESAFE_ENABLED: "false", X_SEARCH_ENDPOINT: "", REDUCER_ENDPOINT: "", REDUCER_MODEL: "", OLLAMA_LAN_DISCOVERY: "false",
+    // 2026-11-12: a model server on this machine gets one request at a time unless its connection says otherwise
+    // (lib/models/inferenceAdmission.ts, commit a43e354 of 2026-11-04; docs/reports/LOCAL-INFERENCE-BUDGET-2026-11-04.md).
+    // "Slow task" below keeps its response open while another chat completes, so without this the other chat stays at
+    // "Waiting for model slot". The fixture stands for a server provisioned for two requests at once, as
+    // tests/harness.test.mjs provisions its own for two simultaneous streams.
+    LLM_TEST_MAX_CONCURRENT_REQUESTS: "2" };
   for (const name of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD/i.test(name)) delete env[name];
   const url = `http://127.0.0.1:${port}`;
   Object.assign(env, standaloneSession(url).env);
@@ -247,7 +253,9 @@ smoke: try {
   await dialog.locator(".sp-history-hit").first().waitFor();
   await dialog.getByRole("button", { name: "Done", exact: true }).click(); await dialog.waitFor({ state: "hidden" });
   await page.locator("summary").filter({ hasText: "Run details" }).click();
-  await page.getByRole("link", { name: "Download full run record" }).waitFor();
+  // 2026-11-12: the link was "Download full run record" until commit 4564d36 of 2026-11-02 named it for what the file
+  // is for (app/RunReceiptView.tsx); docs/TESTING.md and docs/releases/TESTING-2.6.0.md call it by the same name.
+  await page.getByRole("link", { name: "Download diagnostic run record", exact: true }).waitFor();
   console.log("UI: file action and receipt passed");
   const firstId = (await (await sessionFetch(env, `${url}/api/conversations`)).json()).conversations[0].id;
   const firstRow = page.locator(`[data-conversation-id="${firstId}"]`);
@@ -260,7 +268,7 @@ smoke: try {
   await page.getByLabel("Chat name", { exact: true }).fill("Do not save this"); await page.getByLabel("Chat name", { exact: true }).press("Escape");
   assert.equal((await (await sessionFetch(env, `${url}/api/conversations/${firstId}`)).json()).conversation.title, "Research notes and personal agent setup");
   // Jev outcomes of a stored run (step R), from a response fixture that leaves the database unchanged. Favorable judgments on
-  // excerpts complete the run as "Jev: not verified": a badge with its reason as the tooltip, no banner and no Continue. A run
+  // excerpts complete the run as "Jev: not verified": a badge with its reason in Run details, no review banner and no Continue. A run
   // stored needs_review for that review before step R reads the same and keeps its Continue. An abstention leaning toward a
   // problem (the request fit unclear at 0.35, 65 % against it) needs review, with a banner naming where it leans: a receipt
   // with probabilities only stored no lean margin, so it reads at step R's 0.60 as it ended, not at today's 0.70.
@@ -276,11 +284,27 @@ smoke: try {
     run.receipt = JSON.stringify(receipt);
     await route.fulfill({ json: value });
   });
-  // Counted in the DOM, so the checks do not depend on whether Run details is open. A review's reason is never repeated as an error line.
+  // A review's reason is never repeated as an error line.
+  // 2026-11-12: Run details builds what is inside it (the badge's reason, the steps, an error line) only while it is open
+  // and releases it on collapse, so that a long run's rows are not kept in the page (app/RunReceiptView.tsx, commit
+  // 5aecc14 of 2026-11-05). Closed, the reason and an error line are absent, not hidden, so counting them in the DOM no
+  // longer works whatever the details' state: both are read after the details are opened. The badge, the banner and
+  // Continue are outside the details and are counted as before.
   const badge = page.locator(".sp-receipt > summary .sp-review-note"), outcome = page.locator(".sp-run-outcome");
-  const reviewState = async () => [await badge.getAttribute("data-tone"), await page.locator(".sp-receipt .sp-review-reason").textContent(), await outcome.count(), await page.locator(".sp-run-result .sp-continue").count(), await page.locator(".sp-run-error-detail").count()];
+  const openReceipt = async () => {
+    const details = page.locator("details.sp-receipt").last();
+    if (await details.getAttribute("open") === null) await details.locator(":scope > summary").click();
+    await details.locator(".sp-review-reason").waitFor();
+  };
+  const reviewState = async () => { await openReceipt(); return [await badge.getAttribute("data-tone"), await page.locator(".sp-receipt .sp-review-reason").textContent(), await outcome.count(), await page.locator(".sp-run-result .sp-continue").count(), await page.locator(".sp-run-error-detail").count()]; };
   await firstRow.locator(".sp-rail-item").click(); await badge.filter({ hasText: "Jev: not verified" }).waitFor();
-  assert.deepEqual(await reviewState(), ["unverified", partialTip, 0, 0, 0], "completed: the badge with its reason, no banner, no Continue");
+  // 2026-11-12: this expected no banner at all on the completed run. A completed run that changed files and recorded no
+  // acceptance check results now says so in a neutral notice, "Finished · output not verified" (runNotice in
+  // lib/review/reviewPresentation.ts, since 84d6c2c of 2026-11-05; docs/HARNESS.md), and this run wrote ui-result.txt
+  // without a check, so it carries that notice whatever Jev said. What the line is about is unchanged: Jev's abstention
+  // adds no banner of its own (no "Review needed") and no Continue, so that neutral notice is the only one.
+  assert.deepEqual(await reviewState(), ["unverified", partialTip, 1, 0, 0], "completed: the badge with its reason, no review banner, no Continue");
+  assert.deepEqual([await outcome.getAttribute("data-tone"), await outcome.locator("strong").innerText()], ["neutral", "Finished · output not verified"], "the only banner says the file was not checked; it is not a review banner");
   fixture = "leaning"; await firstRow.locator(".sp-rail-item").click(); await badge.filter({ hasText: "Jev: possible concern" }).waitFor();
   assert.deepEqual(await reviewState(), ["warning", "Leans toward a problem: Addresses your request (leaning Flagged). Some inputs were shortened or omitted. Check the answer before relying on it.", 1, 1, 0]);
   assert.deepEqual([await outcome.getAttribute("data-tone"), await outcome.locator("strong").innerText()], ["warning", "Review needed"]);

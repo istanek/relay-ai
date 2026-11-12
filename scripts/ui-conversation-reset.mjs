@@ -67,14 +67,33 @@ try {
   const page = await app.firstWindow(); page.setDefaultTimeout(15000); page.on("pageerror", error => errors.push(error.message));
   // Keep delivering buffered events even after abort so the observer identity
   // guard, rather than the test transport, must protect the new view.
+  // 2026-11-12: the body was a ReadableStream that ignored the fetch signal. Since be2471a (2026-10-22) the app's
+  // observer cancels its own reader when the view is left (lib/client/conversationClient.ts gives the signal to
+  // sseData; cancelOnAbort in lib/platform/sse.ts), and a cancelled ReadableStream refuses every later chunk: the
+  // late events threw in enqueue and never reached the app. The body is now a reader that counts the cancel and
+  // keeps delivering, so the late events still arrive at the observer and the guard is what must drop them.
   await page.addInitScript(() => {
     const fetchOriginal = window.fetch.bind(window);
     window.__resetStreams = [];
     window.fetch = async (input, init) => {
       if (typeof input === "string" && input === "/api/chat") {
-        return new Response(new ReadableStream({ start(controller) {
-          window.__resetStreams.push({ body: JSON.parse(init.body), controller });
-        } }), { headers: { "content-type": "text/event-stream" } });
+        const stream = { body: JSON.parse(init.body), chunks: [], closed: false, cancelled: 0, ended: false, wake: null };
+        const wake = () => { stream.wake?.(); stream.wake = null; };
+        stream.controller = { enqueue(chunk) { stream.chunks.push(chunk); wake(); }, close() { stream.closed = true; wake(); } };
+        const reader = {
+          async read() {
+            while (!stream.chunks.length && !stream.closed) await new Promise(resolve => { stream.wake = resolve; });
+            if (stream.chunks.length) return { done: false, value: stream.chunks.shift() };
+            stream.ended = true;
+            return { done: true, value: undefined };
+          },
+          async cancel() { stream.cancelled += 1; },
+          releaseLock() {},
+        };
+        const response = new Response(null, { headers: { "content-type": "text/event-stream" } });
+        Object.defineProperty(response, "body", { value: { getReader: () => reader } });
+        window.__resetStreams.push(stream);
+        return response;
       }
       return fetchOriginal(input, init);
     };
@@ -259,7 +278,17 @@ try {
     await page.getByRole("tab", { name: "Code & files" }).click();
     await page.getByRole("complementary", { name: "Code review", exact: true }).waitFor();
     await page.getByText("Task: Live task objective", { exact: true }).waitFor();
-    assert.match(await page.locator(".sp-stream").innerText(), /Reading old task/);
+    // 2026-11-12: the step is read from the run's record. It was first read from the activity strip above the
+    // transcript, which 7b33bb2 (2026-10-30, docs/TEAM-ACTIVITY-PANEL.md) stopped mounting. The transcript's text,
+    // read here since then, does not hold this step: it starts before any round speaks, so it rides with no round
+    // and has no live row (lib/client/chatView.ts; tests/chat-view.test.mjs "belongs to no round"), and the rows of
+    // "Run details" are built only while the details are open (app/RunReceiptView.tsx, 5aecc14, 2026-11-05). The
+    // summary counts the step; its row is read from the opened details. Open only if closed: a second click would
+    // close it and take the rows away again.
+    const receipt = page.locator("details.sp-receipt").last(), receiptSummary = receipt.locator(":scope > summary");
+    await receiptSummary.filter({ hasText: /^Run details · 1 step$/ }).waitFor();
+    if (!await receipt.evaluate(details => details.open)) await receiptSummary.click();
+    await receipt.locator('ol[aria-label="Tool history"] > li[data-state="active"]').filter({ hasText: "Reading old task" }).waitFor();
     await emit(index, [imageEvent]);
     await page.waitForFunction(path => document.querySelector(".sp-image-preview img")?.getAttribute("alt") === path && document.querySelector(".sp-image-preview img").naturalWidth === 160, imagePath);
     assert.deepEqual(artifactReads.at(-1), { file: imagePath, root: temp.path, runId: "stream-run" }, "Saved Windows image paths must reach the existing artifact API intact");
@@ -270,7 +299,11 @@ try {
     if (index === 0) await page.getByRole("button", { name: "New chat", exact: true }).click();
     else await bot("Mia").click();
     await clean();
+    assert.deepEqual(await page.evaluate(index => { const { cancelled, ended } = window.__resetStreams[index]; return { cancelled: cancelled > 0, ended }; }, index),
+      { cancelled: true, ended: false }, "Leaving the chat cancels its observer's reader; the fixture keeps the stream open regardless");
     await emit(index, events.concat(imageEvent, { type: "done" }), true);
+    // Every late event was read by the observer of the chat that was left, so it is the guard that kept them out.
+    await page.waitForFunction(index => window.__resetStreams[index].ended && !window.__resetStreams[index].chunks.length, index);
     await page.waitForTimeout(150); await clean();
     assert.equal(artifactReads.length, reads, "A late image from the previous chat must not open or fetch a preview");
   }
@@ -290,10 +323,18 @@ try {
   const later = { ...run("other", "running"), id: "other-later-run" };
   finished.runs.push(later); finished.codePreview = { ...imageEvent.preview, runId: "other-run" };
   await open("other"); await page.getByRole("button", { name: "Stop agent", exact: true }).waitFor();
+  // 2026-11-12: a chat with a working run opens the task panel on Team, and an automatic preview is kept under
+  // "Code & files" without selecting that tab (7b33bb2, 2026-10-30; docs/TEAM-ACTIVITY-PANEL.md; observeTaskPanel and
+  // previewTaskPanel in lib/client/taskPanelState.ts). Counting the review while Team is shown would pass with the
+  // stale image kept behind the tab, and the current run's image is not in the page until its tab is selected: the
+  // tab is selected in both cases, as the stream steps above already do.
+  const codeTab = page.getByRole("tab", { name: "Code & files" });
+  await codeTab.click(); await page.locator(".sp-task-panel-empty").getByRole("heading", { name: "Code & files", exact: true }).waitFor();
   assert.equal(await page.locator(".sp-code-review").count(), 0, "Stale preview run IDs must be ignored");
   const beforeLatest = artifactReads.length;
   finished.codePreview = { ...imageEvent.preview, runId: later.id };
   await open("other");
+  await codeTab.click();
   await page.waitForFunction(() => document.querySelector(".sp-image-preview img")?.naturalWidth === 160);
   assert.equal(artifactReads.at(-1).runId, later.id);
   assert.ok(artifactReads.slice(beforeLatest).every(read => read.runId === later.id), "Reopening a newer run must fetch only that run's artifact");

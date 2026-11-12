@@ -16,6 +16,9 @@ let app, server, page, url;
 
 let releaseImage; const imageGate = new Promise(resolve => { releaseImage = resolve; });
 let releaseCode; const codeGate = new Promise(resolve => { releaseCode = resolve; });
+// 2026-11-12: holds the run's last answer back, so the generated image can be read in the panel while the run still
+// works; at the run's end the panel shows something else (see where releaseAnswer is called).
+let releaseAnswer; const answerGate = new Promise(resolve => { releaseAnswer = resolve; });
 const markdown = "# Project notes\n\nA **rendered** Markdown artifact.\n\n| Item | Status |\n| --- | --- |\n| Preview | Ready |\n\n<img src=x onerror=\"window.previewExecuted=true\">\n\n```js\nconst n = 42;\n```\n";
 const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: "#e2a75c" } }).png().toBuffer();
 const provider = await fakeProvider(async (body, response, _count, request) => {
@@ -32,6 +35,7 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   }
   if (!result.some(item => item.data.path === "index.html")) return reply(response, { calls: [{ name: "write_file", args: { path: "index.html", content: "<!doctype html><h1>Preview test</h1>" } }] });
   if (!result.some(item => item.name === "generate_image")) return reply(response, { calls: [{ name: "generate_image", args: { prompt: "A sunset" } }] });
+  await answerGate;
   return reply(response, { content: "Created **notes.md**, **index.html** and a generated image in your workspace." });
 }, { metadata: true });
 const env = { ...process.env, NODE_ENV: "production", HOSTNAME: "127.0.0.1",
@@ -185,6 +189,13 @@ try {
   await input.fill("Create notes.md, index.html and an image.");
   await page.getByRole("button", { name: "Send message" }).click();
   const panel = page.getByRole("complementary", { name: "Code review", exact: true });
+  // 2026-11-12: since the tabbed task panel (7b33bb2 of 2026-10-30, docs/TEAM-ACTIVITY-PANEL.md) a task opens the panel on
+  // Team, and an automatic preview is stored for its tab without switching to it. The code being generated is one tab
+  // away: Code & files is marked as having content, and shows it when chosen.
+  const filesTab = page.getByRole("tab", { name: "Code & files" });
+  await filesTab.locator('[aria-label="Content available"]').waitFor();
+  assert.equal(await page.getByRole("tab", { name: "Team", exact: true }).getAttribute("aria-selected"), "true", "a task opens its panel on Team");
+  await filesTab.click();
   await panel.getByText("Generating code · Not saved yet", { exact: true }).waitFor();
   assert.match(await panel.locator(".sp-review-source").textContent(), /# Project notes/);
   assert.equal(existsSync(join(temp.path, "notes.md")), false);
@@ -208,9 +219,17 @@ try {
   assert.ok(await toolHistory.locator("li").count() >= 3);
   await shot("run-details-live.png");
   releaseImage();
-  await page.getByRole("button", { name: "Review notes.md", exact: true }).waitFor();
+  // 2026-11-12: the generated image is still previewed automatically, but not where this used to look for it. The panel
+  // is on Team (the chat was reopened above, and a preview does not switch tabs), and at the run's end a verified HTML
+  // deliverable is what the run shows: "the website wins over its supporting image" (artifactFromRun in
+  // lib/client/chatTurns.ts since be2471a of 2026-10-22, tests/website-delivery.test.mjs). So the image is read in
+  // Code & files while the run still works, its last answer held back; then the run ends and index.html takes its place.
+  await filesTab.click();
   await panel.locator(".sp-image-preview img").waitFor();
   assert.equal(await panel.locator(".sp-image-preview img").evaluate(img => img.complete && img.naturalWidth > 0), true);
+  releaseAnswer();
+  await page.getByRole("button", { name: "Review notes.md", exact: true }).waitFor();
+  await panel.locator("h2", { hasText: "index.html" }).waitFor();
   await input.fill("Unsent artifact draft");
   await page.getByRole("button", { name: "Review notes.md", exact: true }).click();
   await panel.getByRole("button", { name: "Current file", exact: true }).click();
@@ -369,4 +388,4 @@ try {
   assert.deepEqual(errors, []);
   console.log("Artifacts UI passed: live tool details, configured image tool and automatic image preview, Markdown preview/source, safe HTML, default-app action, preserved draft, HF runtime filters, light/dark rendering.");
 } catch (error) { if (app && page) await shot("test-failure.png").catch(() => {}); console.error({ error: String(error), errors }); throw error; }
-finally { releaseCode(); releaseImage(); await stop(); await provider.close(); temp.cleanup(); }
+finally { releaseCode(); releaseImage(); releaseAnswer(); await stop(); await provider.close(); temp.cleanup(); }

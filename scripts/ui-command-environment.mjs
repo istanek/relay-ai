@@ -33,7 +33,11 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   authorizations.add(request.headers.authorization === `Bearer ${key}`);
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Environment fixture" }, finish_reason: "stop" }] }));
   const tool = body.messages.find(message => message.role === "tool");
-  if (!tool) return reply(response, { calls: [{ name: "run_command", args: { command: PROBE } }] });
+  // 2026-11-12: a command declares its file outputs (run_command's `outputs`, "[] = none", lib/tools/tools.ts, since
+  // be2471a of 2026-10-22). Without the declaration the run is not finished: its "Declared output scope" check fails
+  // (lib/review/verification.ts), the answer is asked for again and the run ends as "Checks failed", so "Environment
+  // checked." was in the chat three times, as three responses. The probe only reads the environment and writes no file.
+  if (!tool) return reply(response, { calls: [{ name: "run_command", args: { command: PROBE, outputs: [] } }] });
   toolResult = typeof tool.content === "string" ? tool.content : JSON.stringify(tool.content);
   return reply(response, { content: "Environment checked." });
 }, { metadata: true });

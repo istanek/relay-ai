@@ -43,10 +43,23 @@ const seed = new DatabaseSync(join(profile, "spark-chat.db"));
 seed.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 seed.prepare("INSERT INTO settings(key,value) VALUES('bot_profiles',?)").run(JSON.stringify(team));
 seed.close();
-const contract = { objective: "Create and test a persistent task list", scope: ["tasks.html"], constraints: ["No external dependencies"], decisions: [], risks: [],
-  acceptance: ["Adding a named task changes the page", "Saved tasks survive reopening the page"],
-  checks: [{ kind: "file_exists", target: "tasks.html", description: "The application exists" },
-    { kind: "command", target: "node check.cjs", description: "The actual application's inline script parses" }] };
+// 2026-11-12: the contract as set_task_contract takes it since efe5ef3 of 2026-11-10 (docs/HARNESS.md, section 3):
+// requirements with their kind and their own checks. The old acceptance and checks lists are refused with
+// "set_task_contract.requirements is required", and without a contract no worker starts. A behavior is proven only
+// by a check that uses the page (section 4), so each of the two has a browser check with the steps the worker tries.
+// A coding coordinator may not author a command check (contractToolDefinitions(false) in
+// lib/review/taskContractTools.ts), so the syntax check is the workspace's own project test, which the harness
+// discovers and runs with every verification (section 9); the receipt is asked for its result below.
+writeFileSync(join(workspace, "package.json"), JSON.stringify({ private: true, scripts: { test: "node check.cjs" } }));
+const addTask = [{ action: "fill", selector: "#task", value: "Buy milk" }, { action: "click", selector: "#add" }];
+const contract = { objective: "Create and test a persistent task list", requirements: [
+  { requirement: "Adding a named task changes the page", kind: "behavior", checks: [
+    { kind: "file_exists", target: "tasks.html", description: "The application exists" },
+    { kind: "browser", target: "tasks.html", description: "A named task appears in the list", steps: addTask,
+      assertion: "text_contains", selector: "#items", expected: "Buy milk" }] },
+  { requirement: "Saved tasks survive reopening the page", kind: "behavior", checks: [
+    { kind: "browser", target: "tasks.html", description: "The task is still counted after the page is loaded again", steps: [...addTask, { action: "reload" }],
+      assertion: "text_contains", selector: "#status", expected: "Tasks: 1" }] }] };
 let releaseBrowser;
 const browserGate = new Promise(resolve => { releaseBrowser = resolve; });
 const observations = [], calls = [], errors = [], providerErrors = [], routes = [], browserQueries = [];
@@ -70,7 +83,11 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
     const tools = body.tools?.map(tool => tool.function.name) ?? [];
     let action;
     if (body.model === "worker-model") {
-      assert.ok(tools.includes("browser"), "The delegated coding worker must receive the built-in browser tool.");
+      // 2026-11-12: a worker's verify_task with results ends its batch (closeVerifiedWorkerBatch in
+      // lib/agent/runLoopCompletion.ts, 47c23ac of 2026-11-07), and the closing turn that asks for its summary is sent
+      // without tools (prepareClosing; docs/HARNESS.md, sections 8 and 10). The browser is required wherever the
+      // worker still acts: every request up to its verify_task.
+      assert.ok(workerRound > 6 || tools.includes("browser"), "The delegated coding worker must receive the built-in browser tool.");
       assert.ok(!tools.includes("dispatch_coding_worker"), "The child remains a bounded worker.");
       const results = body.messages.filter(message => message.role === "tool").map(message => JSON.parse(message.content));
       const result = results.at(-1);
@@ -82,7 +99,7 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
           assert.match(result.page, /Tasks: 0/); opened = true; await browserGate;
           action = { name: "browser", args: { action: "fill", ref: refIn(result, "textbox: Task name"), value: "Buy milk" } }; break;
         case 3:
-          // A fresh snapshot supplies the refs for the next operation, even if type returned only a delta.
+          // A fresh snapshot supplies the refs for the next operation, even if fill returned only a delta.
           action = { name: "browser", args: { action: "snapshot" } }; break;
         case 4: action = { name: "browser", args: { action: "click", ref: refIn(result, "button: Add task") } }; break;
         case 5:
@@ -140,9 +157,23 @@ try {
   assert.equal(await app.evaluate(() => globalThis.__sparkChatBrowser?.version), 1);
   assert.equal((await api("/api/capabilities")).capabilities.find(item => item.id === "browser").ready, true);
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("Build a task list application in tasks.html and test actual browser interaction and persistence.");
-  const accepted = page.waitForResponse(response => response.url().endsWith("/api/chat") && response.request().method() === "POST");
-  await page.getByRole("button", { name: "Send message", exact: true }).click();
-  const response = await accepted; assert.equal(response.status(), 200);
+  // 2026-11-12: a route that hands the code to another bot waits for the user's choice before a chat or a run exists
+  // (needsRoutingConfirmation in app/page.tsx since b6a576e of 2026-10-13, Release 1.8.0; the coding dialog's wording
+  // is 6e84537 of 2026-11-10; docs/CODING-ORCHESTRATION.md, "Selection"). Send used to be followed by POST /api/chat
+  // at once, so the wait for it ran out with the dialog open. The button is matched by shape, as the other checks do.
+  const [response] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith("/api/chat") && response.request().method() === "POST"),
+    (async () => {
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Choose who writes the code", exact: true });
+      await dialog.waitFor();
+      assert.deepEqual(calls, [], "No model works on the task while the choice of who writes the code is pending.");
+      const proposal = await dialog.textContent();
+      for (const member of team) assert.ok(proposal.includes(member.name) && proposal.includes(member.model), `The choice names ${member.name} and its model.`);
+      await dialog.getByRole("button", { name: / writes it, .+ reviews$/ }).click();
+    })(),
+  ]);
+  assert.equal(response.status(), 200);
   const submitted = response.request().postDataJSON(); assert.equal(submitted.codingTask, true); assert.equal(submitted.model, "main-model");
   await until(() => opened, "the delegated worker opens its workspace file through the native bridge");
   const windows = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(window => ({ offscreen: window.webContents.isOffscreen(), url: window.webContents.getURL() })));
@@ -173,6 +204,9 @@ try {
   assert.equal(finished.run.status, "completed", finished.run.error);
   const receipt = (await api(`/api/runs/${finished.run.id}/receipt`)).receipt;
   assert.equal(receipt.verification.passed, true); assert.deepEqual(receipt.jevReview, { applicability: "not_applicable", reason: "coding_orchestration" });
+  // 2026-11-12: the syntax check is no longer a contract check whose failure fails the verification above, so say it ran.
+  assert.ok(receipt.verification.results.some(result => result.passed && result.evidence?.script === "node check.cjs" && result.evidence.exitCode === 0),
+    "The parent's verification ran the workspace's own syntax check of the actual page.");
   const workers = (await api(`/api/runs/${finished.run.id}/workers`)).workers;
   assert.equal(workers.length, 1); assert.equal(workers[0].status, "completed");
   const child = await api(`/api/conversations/${workers[0].conversation_id}`);

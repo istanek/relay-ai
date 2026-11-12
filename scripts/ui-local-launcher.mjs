@@ -76,7 +76,7 @@ $callback = [SparkLauncherWindows+EnumProc] {
 // as an internal or external command". It is the same file through the same cmd.exe either way.
 const launcherCmd = process.env.SPARK_UI_LAUNCHER || join(root, 'Start-Local-Fix.cmd');
 const proof = { launcher: launcherCmd, profile, sourceVersion: JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version, routeStubs: false, modelCalls: false, clipboardWritten: false, nativeVisibility: false, hiddenInstanceRecovery: false, passed: false, snapshots: [] };
-let stdout = '', stderr = '', second, secondClosed;
+let stdout = '', stderr = '', second, secondClosed, secondStderr = '';
 const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', launcherCmd, '--wait'], { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
 child.stdout.on('data', data => { stdout += data; });
 child.stderr.on('data', data => { stderr += data; });
@@ -117,7 +117,7 @@ try {
   assert.equal(hidden.windows.find(window => window.handle === ready.handle)?.visible, false, 'The test hides only its own app window.');
   proof.hiddenWindow = hidden.windows.find(window => window.handle === ready.handle);
   second = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', launcherCmd, '--wait'], { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-  second.stdout.on('data', data => { stdout += data; }); second.stderr.on('data', data => { stderr += data; });
+  second.stdout.on('data', data => { stdout += data; }); second.stderr.on('data', data => { stderr += data; secondStderr += data; });
   secondClosed = new Promise(resolve => { second.once('close', (code, signal) => resolve({ code, signal })); second.once('error', error => resolve({ error: error.message })); });
   proof.secondLauncherPid = second.pid;
   const restoreDeadline = Date.now() + 20000;
@@ -130,11 +130,31 @@ try {
   }
   proof.restoredWindow = restored || null;
   assert.ok(restored, 'Launching the same profile again must show the same hidden native window.');
+  // 2026-11-12: the second launcher no longer ends with exit 0 by itself. Since 882ec8a (2026-11-09, "Preview launch
+  // verifies the expected build and a visible application window") a launch that only woke an older instance is a
+  // refused start: electron/main.js reports "blocked" and exits 1, scripts/start-local-fix.mjs prints that message
+  // and exits 1, and Start-Local-Fix.cmd then waits at `if errorlevel 1 pause`, so the message stays readable. The
+  // running instance still shows its window (asserted above). So this asks for the message, for no Electron or
+  // launcher process left under the second launcher, for the console waiting, and for a clean exit after a key.
+  const leftBehind = processes => processes.filter(item => /^(?:electron|node)\.exe$/i.test(item.name));
+  const refused = /Another Relay instance is already using this profile\. The requested preview did not start\./;
+  const refusedDeadline = Date.now() + 20000;
+  let secondTree = [];
+  while (Date.now() < refusedDeadline) {
+    secondTree = (await snapshot('', second.pid)).processes;
+    if (refused.test(secondStderr) && !leftBehind(secondTree).length) break;
+    await delay(750);
+  }
+  proof.secondLauncherMessage = secondStderr.trim(); proof.secondLauncherProcesses = secondTree;
+  assert.match(secondStderr, refused, 'The second launcher must say that its own preview did not start.');
+  assert.deepEqual(leftBehind(secondTree), [], 'The second launcher must not leave a second Electron instance behind.');
+  assert.deepEqual(await bounded(secondClosed, 2000), { timeout: true }, 'The launcher keeps its console open on a refused start until a key is pressed.');
+  second.stdin.write('\r\n');
   proof.secondLauncherExit = await bounded(secondClosed, 10000);
-  assert.deepEqual(proof.secondLauncherExit, { code: 0, signal: null }, 'The second launcher must exit without a second persistent Electron instance.');
+  assert.deepEqual(proof.secondLauncherExit, { code: 0, signal: null }, 'The second launcher must exit after the key, without a second persistent Electron instance.');
   proof.hiddenInstanceRecovery = true;
   proof.passed = true;
-  console.log(`PASS actual CMD launcher: native Electron window visible; repeated launch recovers the same hidden window. Evidence: ${output}`);
+  console.log(`PASS actual CMD launcher: native Electron window visible; repeated launch recovers the same hidden window, says that its own preview did not start and leaves no second Electron. Evidence: ${output}`);
 } catch (error) {
   proof.error = error.message; console.error(`${error.message}\nEvidence: ${output}`); process.exitCode = 1;
 } finally {

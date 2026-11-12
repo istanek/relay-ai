@@ -140,14 +140,27 @@ try {
   assert.equal(missingAsset.passed, false); assert.deepEqual(missingAsset.errors, ["failed to load images/absent.png (file not found)"]);
   proof.checks.cdnVerifier = { cdnPage, cdnMissing, cdnDown, missingAsset, cdnHits: [...cdnHits] };
   const timeout = await verify("timeout.html", { timeoutMs: 500 }); assert.equal(timeout.passed, false); assert.ok(timeout.errors.some(item => /timed out/i.test(item)));
-  const cancelled = await app.evaluate(async (_electron, root) => {
+  // 2026-11-12: an abort during a call no longer rejects with the abort's reason. Since a43e354 (2026-11-04) the verifier
+  // tears down first and then resolves with a result that cannot pass and names what it closed, which lib/review keeps as
+  // evidence (docs/HTTP-PERIMETER.md, Cancellation). A teardown that cannot be confirmed rejects, and fails this check.
+  const cancelled = await app.evaluate(async ({ BrowserWindow }, root) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error("intentional verifier cancellation")), 100);
-    try { await globalThis.__sparkChatVerifyHtml({ file: "timeout.html", root }, controller.signal); return false; }
-    catch (error) { return error.message === "intentional verifier cancellation"; }
+    try { return { ...await globalThis.__sparkChatVerifyHtml({ file: "timeout.html", root }, controller.signal), windowsAtReturn: BrowserWindow.getAllWindows().length }; }
     finally { clearTimeout(timer); }
   }, workspace);
-  assert.equal(cancelled, true);
+  assert.equal(cancelled.cancelled, true, JSON.stringify(cancelled)); assert.equal(cancelled.passed, false); assert.equal(cancelled.pagePassed, false);
+  assert.deepEqual(cancelled.terminationProof, { kind: "isolated-browser", viewDestroyed: true, connectionsClosed: true, storageCleared: true });
+  assert.equal(cancelled.windowsAtReturn, 1, "the verifier window is gone when the cancelled call returns");
+  // The abort ended the call, with its own reason, well before the 5 seconds a page without steps is given.
+  assert.ok(cancelled.errors.includes("intentional verifier cancellation") && cancelled.errors.includes("HTML verification stopped before completion."), JSON.stringify(cancelled.errors));
+  assert.ok(!cancelled.errors.some(item => /timed out/i.test(item)), JSON.stringify(cancelled.errors));
+  // A signal that is already aborted still rejects with its reason, before any window is created.
+  const refused = await app.evaluate(async ({ BrowserWindow }, root) => {
+    try { await globalThis.__sparkChatVerifyHtml({ file: "safe.html", root }, AbortSignal.abort(new Error("aborted before the call"))); return { rejected: false }; }
+    catch (error) { return { rejected: error.message, windows: BrowserWindow.getAllWindows().length }; }
+  }, workspace);
+  assert.deepEqual(refused, { rejected: "aborted before the call", windows: 1 });
   await assert.rejects(verify("../outside.html"), /outside its workspace/);
   assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1, "Every verifier window must be destroyed");
   proof.checks.nativeHtmlVerifier = { safe, bad, network, timeout, cancelled, outsideRootRejected: true, observedNetworkRequests: received, windowsCleaned: true };

@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import sharp from "sharp";
 import { appWindow, buildDirectory, fakeProvider, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
 import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
+import { configureBot } from "./bot-menu-driver.mjs";
 
 // Real Settings UI and Images API, with a local provider and fresh disposable profile. No paid generation.
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -81,11 +82,25 @@ async function start() {
   delete electronEnv.ELECTRON_RUN_AS_NODE;
   app = await _electron.launch({ executablePath: join(root, "node_modules/electron/dist/electron.exe"), args: [join(root, "scripts/ui-shell.cjs")], cwd: launchFolder(electronEnv.SPARK_UI_PROFILE), env: electronEnv });
   page = await appWindow(app); page.on("pageerror", error => errors.push(error.message));
-  await page.waitForFunction(avatar => document.querySelector('[aria-label="Bots"] button[aria-label="Spark"] img')?.getAttribute("src") === avatar, originalAvatar);
-  await page.getByRole("button", { name: "Configure Spark", exact: true }).click();
+  // 2026-11-12: this waited for Spark's avatar in the "Bots" bar and clicked the bar's "Configure Spark". Release 2.0.0
+  // (c88b31e of 2026-10-14) replaced that always-present bar with the header's bot menu (app/BotMenu.tsx): the header
+  // button "Choose bot: <name>" shows the active bot's avatar, and the "Bots" list with each bot's "Configure <name>"
+  // is mounted only while the menu is open. The avatar is awaited in the header, and settings are opened through the
+  // menu, as a user does now (scripts/bot-menu-driver.mjs).
+  await page.waitForFunction(avatar => document.querySelector('button[aria-label="Choose bot: Spark"] img')?.getAttribute("src") === avatar, originalAvatar);
+  await openIconEditor();
 }
 const dialog = () => page.getByRole("dialog", { name: "Bot settings", exact: true });
 const editor = () => dialog().getByRole("group", { name: "Generated icon", exact: true });
+// 2026-11-12: the icon generator was part of Bot settings as soon as they opened. Since release 2.0.0 (c88b31e of
+// 2026-10-14) Bot settings open on their Profile tab with the generator closed, and "Change avatar" opens it
+// (app/BotSettings.tsx; docs/releases/RELEASE-2.0.0.md: "Change avatar explicitly opens generation, and opening
+// settings never replaces an existing avatar"). It is closed again each time the settings are reopened.
+async function openIconEditor() {
+  await configureBot(page, "Spark");
+  await dialog().getByRole("button", { name: "Change avatar", exact: true }).click();
+  await editor().waitFor();
+}
 async function savedIcon() { return (await api("/api/bots")).bots.find(item => item.id === bot.id).avatarImage; }
 async function retained() {
   assert.equal(await savedIcon(), savedAvatar, "The saved avatar stays unchanged.");
@@ -120,7 +135,7 @@ try {
   await dialog().getByRole("button", { name: "Save bot", exact: true }).click();
   await dialog().waitFor({ state: "hidden" }); savedAvatar = proposed;
   assert.equal(await savedIcon(), savedAvatar);
-  await page.getByRole("button", { name: "Configure Spark", exact: true }).click(); await retained();
+  await openIconEditor(); await retained(); // 2026-11-12: through the bot menu and "Change avatar", as in start().
   proof.push({ scenario: "success", oneRequest: requests.length === 1, explicitPreviewAndSave: true, elapsedVisible: true });
   console.log("PASS successful icon preview, elapsed status and explicit save");
 

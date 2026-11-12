@@ -28,6 +28,14 @@ const serverScript = join(workspace, "server.cjs");
 writeFileSync(serverScript, `require("node:fs").writeFileSync("server.pid", String(process.pid)); console.log("listening on port 4321"); setInterval(() => console.log("tick"), 400);`);
 const SERVER = `${windows ? "& " : ""}${quote(process.execPath)} ${quote(serverScript)}`;
 const HOLDER = "HOLDER-MARK: build the landing page for the spring campaign with a hero image";
+// 2026-11-12: the holder used to keep the workspace by writing a.txt and then leaving its run open. The writer lease
+// is held for an action now, not for the run: runToolOperation in lib/tools/toolOperations.ts releases it as soon as
+// the action has settled (commit a43e354 of 2026-11-04; docs/AUTONOMY.md section 8), so a finished write no longer
+// makes another chat wait. A run still keeps the lease between its actions while a background command it started is
+// running, so that is what the holder starts.
+const holderScript = join(workspace, "holder.cjs");
+writeFileSync(holderScript, `console.log("listening on port 4322"); setInterval(() => {}, 1000);`);
+const HOLDER_COMMAND = `${windows ? "& " : ""}${quote(process.execPath)} ${quote(holderScript)}`;
 
 let app, releaseHolder, holderWaiting;
 const holderGate = new Promise(resolve => { releaseHolder = resolve; });
@@ -40,7 +48,7 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: `${/([A-Z]+)-MARK/.exec(JSON.stringify(body.messages))?.[1] ?? "Other"} chat` }, finish_reason: "stop" }] }));
   const tools = body.messages.filter(message => message.role === "tool").length;
   if (marked(body, "HOLDER-MARK")) {
-    if (!tools) return reply(response, { calls: [{ name: "write_file", args: { path: "a.txt", content: "A" } }] });
+    if (!tools) return reply(response, { calls: [{ name: "run_command", args: { command: HOLDER_COMMAND, background: true, outputs: [] } }] });
     holderWaiting(); await holderGate; return reply(response, { content: "Holder done." });
   }
   if (marked(body, "WAITER-MARK")) {
@@ -49,7 +57,11 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   }
   if (marked(body, "SERVER-MARK")) {
     // The start, then the same call again to read the newer output.
-    if (tools < 2) return reply(response, { calls: [{ name: "run_command", args: { command: SERVER, background: true } }] });
+    // 2026-11-12: with outputs, as run_command asks since be2471a of 2026-10-22 ("Declare file outputs", [] for none,
+    // lib/tools/tools.ts). Without it the run's output scope stays unknown (noteArtifactScope in
+    // lib/review/artifactRegistry.ts), completion fails its "Declared output scope" check and the run ends as
+    // needs review, so the receipt read below was that of an unfinished run with a third step, not of this scenario.
+    if (tools < 2) return reply(response, { calls: [{ name: "run_command", args: { command: SERVER, background: true, outputs: [] } }] });
     return reply(response, { content: "Server checked." });
   }
   if (marked(body, "BAD-MARK")) {
@@ -66,7 +78,13 @@ try {
   Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: buildDirectory(root, ".next-check"), SPARK_CHAT_PROFILE: join(temp.path, "profile"), SPARK_DEFAULT_TEAM: "presets",
     SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: workspace,
     LLAMA_MODEL_DIRS: join(temp.path, "external"), LLAMA_PORT: "18094", OLLAMA_LAN_DISCOVERY: "false", TYPESAFE_ENABLED: "false", AGENT_AUTO_LEARN: "false",
-    LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_MODEL: "fixture-model", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "1024" });
+    LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_MODEL: "fixture-model", LLM_CONTEXT_TOKENS: "32768", LLM_MAX_TOKENS: "1024",
+    // 2026-11-12: a model server on this machine gets one request at a time unless its connection says otherwise
+    // (lib/models/inferenceAdmission.ts, commit a43e354 of 2026-11-04; docs/reports/LOCAL-INFERENCE-BUDGET-2026-11-04.md).
+    // The holder's second request stays open while the waiter's chat works, so without this the waiter stays at
+    // "Waiting for model slot" and never reaches its write. The fixture stands for a server provisioned for two
+    // requests at once, as tests/harness.test.mjs provisions its own for two simultaneous streams.
+    LLM_TEST_MAX_CONCURRENT_REQUESTS: "2" });
   delete env.ELECTRON_RUN_AS_NODE;
   const launcher = join(temp.path, "launch.cjs");
   // An error in the main process goes to stderr, not to Electron's modal dialog on the desktop of whoever runs the check.
@@ -86,11 +104,16 @@ try {
   const receiptText = async () => {
     const details = page.locator("details.sp-receipt").last();
     if (await details.getAttribute("open") === null) await details.locator("summary").click();
+    // 2026-11-12: Run details builds its contents only while it is open (app/RunReceiptView.tsx, commit 5aecc14 of
+    // 2026-11-05); closed, the receipt is not in the page at all, and reading 400 ms after the click could read
+    // only the summary. The record link is the last thing the receipt renders, so once it is there the commands
+    // above it were rendered, which is what part 3 is about.
+    await details.getByRole("link", { name: "Download diagnostic run record", exact: true }).waitFor();
     await page.waitForTimeout(400);
     return (await details.textContent()).replace(/\s+/g, " ");
   };
 
-  // 1. The holder writes, then holds its run open at its second request; the waiter's write waits for it.
+  // 1. The holder starts a background command, then holds its run open at its second request; the waiter's write waits for it.
   await send(HOLDER);
   await holderAtSecondRequest;
   await newChat();

@@ -44,7 +44,12 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   const tool = body.messages.slice(lastUser + 1).find(message => message.role === "tool");
   if (tool) { toolResult = typeof tool.content === "string" ? tool.content : JSON.stringify(tool.content); return reply(response, { content: "Keys checked." }); }
   const text = JSON.stringify(user?.content ?? "");
-  if (text.includes("Read the configuration")) return reply(response, { calls: [{ name: "run_command", args: { command: PROBE } }] });
+  // 2026-11-12: a command declares its file outputs (run_command's `outputs`, "[] = none", lib/tools/tools.ts, since
+  // be2471a of 2026-10-22). Without the declaration the run is not finished: its "Declared output scope" check fails
+  // (lib/review/verification.ts) and the completion decision asks for the answer again (handleBlocked in
+  // lib/agent/runLoopCompletion.ts), so "Keys checked." was in the chat twice, as two responses. The probe only
+  // reads two files and writes none.
+  if (text.includes("Read the configuration")) return reply(response, { calls: [{ name: "run_command", args: { command: PROBE, outputs: [] } }] });
   // A distinct answer per step, so a reopened conversation's earlier answer never satisfies a later wait.
   return reply(response, { content: text.includes("after 1.0.6") ? "Answer after 1.0.6." : text.includes("store came back") ? "Answer after the store came back."
     : text.includes("store failed") ? "Answer after the store failed." : "Restart works." });

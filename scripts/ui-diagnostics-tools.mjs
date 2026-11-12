@@ -82,7 +82,11 @@ try {
   await diagnostics.getByRole("heading", { name: "Connections", exact: true }).waitFor();
   const text = await diagnostics.innerText();
   assert.match(text, /Version\s+\d+\.\d+\.\d+/, "the inlined version is shown");
-  assert.match(text, /\.next-check|\.next-preview/); assert.match(text, /test\.db/); assert.match(text, /Fixture/); assert.match(text, /127\.0\.0\.1:9/); assert.match(text, /configured/);
+  // 2026-11-12: the Build row is compared with the folder this run started the app on. The two names that stood here
+  // were this script's defaults before buildDirectory() (2026-10-09) let SPARK_BUILD_DIR name any folder, so a run on
+  // a release stage's .next-release failed although the report was right (lib/agent/diagnostics.ts reads SPARK_BUILD_DIR).
+  assert.match(text, new RegExp(`Build\\s+${env.SPARK_BUILD_DIR.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+Runtime`), "the Build row names the build folder in use");
+  assert.match(text, /test\.db/); assert.match(text, /Fixture/); assert.match(text, /127\.0\.0\.1:9/); assert.match(text, /configured/);
   assert.ok(!text.includes("fixture-key-1234567890"), "the key never reaches the panel");
   assert.match(text, new RegExp(`Bots\\s+${initialBots.length}\\b`), "Diagnostics counts the actual bot catalog");
   assert.match(text, /131,072/, "the connection's context cap is listed");

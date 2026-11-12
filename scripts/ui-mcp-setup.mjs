@@ -10,7 +10,7 @@ import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
-let app, server, page, url, toolCalls = 0;
+let app, server, page, url, toolCalls = 0, discovered = "";
 const errors = [], output = join(root, "tests/.tmp/ui-mcp-setup");
 const provider = await fakeProvider(async (body, response, _count, request) => {
   if (request.method === "GET" && request.url.endsWith("/docs")) { response.writeHead(200, { "content-type": "text/html" }); return response.end(`<html><title>MCP setup</title><body><h1>Local fixture</h1><p>Register command node, args ${JSON.stringify([join(root, "tests/fixtures/mcp-server.mjs")])}. Credential variant requires SERVICE_API_KEY in environment.</p></body></html>`); }
@@ -25,6 +25,8 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   if (!credential && !results.some(item => item.name === "mcp_list_tools")) {
     assert.ok(body.tools.some(tool => tool.function.name === "mcp_list_tools"), "New server tools must be available in the same run"); return call("mcp_list_tools", { server: id });
   }
+  // What mcp_list_tools gave the model in the installing run: the proof of same-run discovery, read after the run.
+  if (!credential) discovered = String(results.find(item => item.name === "mcp_list_tools")?.content);
   return reply(response, { content: credential ? "Server saved. Enter SERVICE_API_KEY in Settings > Accounts and MCP → MCP servers." : "Server connected and echo tool discovered." });
 }, { metadata: true });
 const env = { ...process.env, NODE_ENV: "production", HOSTNAME: "127.0.0.1", SPARK_MCP_HIDDEN: "*", SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), LLAMA_MODEL_DIRS: join(temp.path, "no-models"), AGENT_WORKSPACE: temp.path,
@@ -54,8 +56,17 @@ try {
   assert.ok(!(await (await sessionFetch(env, url + "/api/integrations")).json()).servers.some(server => server.id === "connected-fixture"), "the approval has not registered it yet"); await shot("install-approval.png");
   await approval.getByRole("button", { name: "Approve once" }).click(); await page.getByText("Server connected and echo tool discovered.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Send message" }).waitFor();
+  // 2026-11-12: the card used to read "connected · 1 tools" right after the run, from the session the run had opened.
+  // Since a43e354 (2026-11-04) a stdio server started in a run belongs to that run (lib/integrations/mcpServers.ts
+  // keys its session by run, lib/integrations/containedMcpTransport.ts) and lib/agent/execution.ts stops it when the
+  // run's loop ends, like a background command. So the discovery is read from what the run's own mcp_list_tools
+  // returned, the card says the run's server is gone, and Settings connects the registered server again by itself.
+  const listed = JSON.parse(discovered);
+  assert.deepEqual([listed.server, listed.total, listed.tools.map(tool => tool.name)], ["connected-fixture", 1, ["echo"]], discovered);
   await page.getByRole("button", { name: "Settings", exact: true }).click(); await settings.getByRole("button", { name: "Accounts and MCP", exact: true }).click();
-  const connected = settings.locator(".sp-integration-card").filter({ hasText: "Connected fixture" }); await connected.getByText(/connected.*1 tools/).waitFor();
+  const connected = settings.locator(".sp-integration-card").filter({ hasText: "Connected fixture" }); await connected.getByText("stdio · disconnected · 0 tools", { exact: true }).waitFor();
+  await connected.getByRole("button", { name: "Connect / refresh tools", exact: true }).click(); await settings.getByText("Connected: echo", { exact: true }).waitFor();
+  await connected.getByText("stdio · connected · 1 tools", { exact: true }).waitFor();
   assert.equal(await connected.getByRole("link", { name: "Setup documentation" }).getAttribute("href"), provider.url + "/docs"); await shot("installed-server.png");
   await settings.getByRole("button", { name: "Close settings", exact: true }).click();
   await page.getByRole("button", { name: "Approvals: ask", exact: true }).click(); await page.getByRole("button", { name: "Turn off approvals", exact: true }).click();
@@ -83,7 +94,7 @@ try {
   await skill.getByRole("button", { name: "Delete pdf-examples", exact: true }).click(); await skill.getByRole("button", { name: "Delete skill and files", exact: true }).click(); await settings.getByText("Skill and its managed files deleted.", { exact: true }).waitFor();
   const { existsSync } = await import("node:fs"); assert.equal(existsSync(managed.path), false);
   console.log("PASS: compact skill list, expansion/collapse, Bash-example skill enablement, cancel/delete managed files.");
-  assert.deepEqual(errors, []); assert.equal(toolCalls, 7); console.log("PASS: documentation -> Ask approval -> MCP registration -> same-run discovery -> Settings; Auto credentials setup -> masked field -> save/connect; no secrets returned.");
+  assert.deepEqual(errors, []); assert.equal(toolCalls, 7); console.log("PASS: documentation -> Ask approval -> MCP registration -> same-run discovery -> Settings (the run's server ended with the run; Connect starts it again); Auto credentials setup -> masked field -> save/connect; no secrets returned.");
 } catch (error) { if (app) await shot("failure.png").catch(() => {}); throw error; }
 finally {
   if (url) { const data = await sessionFetch(env, url + "/api/integrations").then(response => response.json()).catch(() => null); for (const item of data?.servers || []) await sessionFetch(env, url + "/api/integrations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "remove-mcp", id: item.id }) }).catch(() => {}); }

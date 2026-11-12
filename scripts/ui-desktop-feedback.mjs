@@ -11,7 +11,11 @@ import { sessionFetch, standaloneSession } from "./ui-standalone-session.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
 const answer = "An email draft:\n\n```text\nDear team,\nPlease review the draft.\n```\n\n```\nThanks for your help.\n```\n\n```typescript\nconst answer = 42;\n```";
-const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+// 2026-11-12: a valid 1x1 PNG. The fixture used until now carried a wrong IDAT checksum, which nobody noticed while
+// an upload only base64-encoded the bytes. Since 2.2.0 (be2471a) an uploaded picture is decoded and re-encoded for the
+// model (lib/prompt/attachmentNormalization.ts, lib/tools/imageEvidence.ts), so a damaged file is refused: the upload
+// answers 200 with "Image could not be decoded safely" in failures and no attachment. The checksum is recomputed here.
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
 let app, server, page, base, log = "", mode = "hold", held;
 const errors = [];
 const provider = await fakeProvider((body, response, _count, request) => {
@@ -68,14 +72,22 @@ try {
     const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
     node.dispatchEvent(event); return event.defaultPrevented;
   }, png);
-  assert.equal(imagePaste, true); assert.equal((await upload).status(), 200);
+  assert.equal(imagePaste, true);
+  const uploaded = await upload; assert.equal(uploaded.status(), 200);
+  // 2026-11-12: 200 alone no longer means attached; a picture the server refuses to decode comes back in failures.
+  assert.deepEqual((await uploaded.json()).failures, [], "The pasted picture must be read, not refused");
   await page.getByRole("button", { name: "Remove pasted-image.png", exact: true }).waitFor();
   assert.equal(await input.inputValue(), "Keep this draft.");
   await page.getByRole("button", { name: "Remove pasted-image.png", exact: true }).click();
 
+  // 2026-11-12: the bot button no longer carries a line of status text under the name (.sp-bot-current small). Since
+  // e95f575 (2026-10-29, "Simplify task activity in the chat header") the current bot's state is the description of
+  // that button, and what is seen is the header's activity button, which shows the state of the open chat's task.
+  const botState = label => page.locator(`.sp-bot-trigger[aria-description="${label}"]`).waitFor();
+  const headerState = kind => page.locator(`.sp-activity-trigger[data-state="${kind}"] .sp-activity-indicator.sp-activity-${kind}`).waitFor();
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.getByRole("button", { name: "Send message", exact: true }).click();
-  await page.locator(".sp-bot-current .sp-activity-working").waitFor();
+  await botState("Working"); await headerState("working");
   await page.getByRole("button", { name: /^Choose bot:/ }).click();
   const working = page.getByRole("img", { name: "Bot is working", exact: true });
   await working.waitFor();
@@ -86,7 +98,7 @@ try {
   await page.locator(".sp-code").nth(2).waitFor();
   assert.equal(typeof held, "function"); held(); held = null;
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
-  await page.locator(".sp-bot-current .sp-activity-completed").waitFor();
+  await botState("Completed"); await headerState("completed");
   await page.getByRole("button", { name: /^Choose bot:/ }).click();
   await page.getByRole("img", { name: "Bot completed its latest task", exact: true }).waitFor();
   assert.equal(await working.count(), 0);
@@ -105,7 +117,8 @@ try {
 
   // Completion survives reopening, but a failed newer task must clear green.
   await page.reload();
-  await page.locator(".sp-bot-current .sp-activity-completed").waitFor();
+  // The bot's state only: after a reload no chat is open, so the header has no task of its own to show.
+  await botState("Completed");
   await page.getByRole("button", { name: /^Choose bot:/ }).click();
   await page.getByRole("img", { name: "Bot completed its latest task", exact: true }).waitFor();
   await page.getByRole("button", { name: "Close team menu", exact: true }).click();
@@ -113,7 +126,7 @@ try {
   await input.fill("Fail this fixture request.");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
-  await page.locator(".sp-bot-current .sp-activity-attention").waitFor();
+  await botState("Needs attention"); await headerState("attention");
   await page.getByRole("button", { name: /^Choose bot:/ }).click();
   await page.waitForFunction(() => !document.querySelector(".sp-bot-working, .sp-bot-completed"));
   await page.getByRole("img", { name: "Task needs attention", exact: true }).waitFor();

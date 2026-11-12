@@ -19,9 +19,12 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
   const worker = body.messages.some(message => message.role === "system" && message.content.includes("You are a delegated research/review worker"));
   if (worker) return reply(response, { content: "Verified fixture evidence from a delegated worker." });
   const writing = body.messages.some(message => message.role === "user" && message.content === "Approval fixture");
+  // 2026-11-12: every delegated task names its recipient. Since d3a68c8 (2026-11-03) delegate_tasks requires
+  // tasks[].bot_id ("spark" is the task's own bot: a deliberate self-consultation); a call without it is refused
+  // with "delegate_tasks.tasks[].bot_id is required.", no worker starts and the run still ends "completed".
   if (!body.messages.some(message => message.role === "tool")) return reply(response, { calls: writing
     ? [{ name: "write_file", args: { path: "approved.txt", content: "Approved fixture content", expected_hash: "" } }]
-    : [{ name: "delegate_tasks", args: { tasks: [{ title: "Review A", prompt: "Read fixture A" }, { title: "Review B", prompt: "Read fixture B" }] } }] });
+    : [{ name: "delegate_tasks", args: { tasks: [{ bot_id: "spark", title: "Review A", prompt: "Read fixture A" }, { bot_id: "spark", title: "Review B", prompt: "Read fixture B" }] } }] });
   return reply(response, { content: writing ? "Saved approved.txt after approval." : "Synthesized the findings from both workers." });
 }, { metadata: true });
 const env = { ...process.env, NODE_ENV: "production", HOSTNAME: "127.0.0.1", SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_AGENT_HOME: join(temp.path, "agent"), LLAMA_MODEL_DIRS: join(temp.path, "no-models"), AGENT_WORKSPACE: temp.path,

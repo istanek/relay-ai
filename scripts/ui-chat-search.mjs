@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { buildDirectory, fakeProvider, tempWorkspace, launchFolder } from "../tests/helpers.mjs";
+import { activeBot } from "./bot-menu-driver.mjs";
 
 // Real search/navigation against disposable history. No user profile or model calls.
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
@@ -81,6 +82,7 @@ try {
   const dialog = page.getByRole("dialog", { name: "Search chats", exact: true });
   const input = dialog.getByRole("searchbox", { name: "Search all chats", exact: true });
   const results = dialog.locator("[data-search-result]");
+  const chatRow = id => page.getByRole("navigation", { name: "Chats", exact: true }).locator(`[data-conversation-id="${id}"]`);
   const capture = async name => {
     // A hidden Electron surface can retain its previous compositor frame until captured.
     await app.evaluate(async ({ BrowserWindow }) => { await BrowserWindow.getAllWindows()[0].webContents.capturePage(); });
@@ -109,9 +111,22 @@ try {
       const box = node.getBoundingClientRect();
       return box.top >= 0 && box.bottom <= innerHeight && box.width > 0;
     }, messageId);
-    assert.equal(await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: fixtures.names.researcher, exact: true }).getAttribute("aria-pressed"), "true");
-    assert.equal(await page.locator(`[data-conversation-id="${fixtures.research}"]`).count(), 1);
+    // 2026-11-12: this read aria-pressed of the bot's button in the "Bots" bar. Release 2.0.0 (c88b31e of 2026-10-14)
+    // replaced that always-present bar with the header's bot menu (app/BotMenu.tsx): the "Bots" list is mounted only
+    // while the menu is open, and the header button "Choose bot: <name>" names the active bot, from the same value the
+    // list's aria-pressed is computed from (scripts/bot-menu-driver.mjs). The active bot is read there, without
+    // opening the menu, so the focus this function has just checked stays on the matched message.
+    assert.equal(await activeBot(page, fixtures.names.researcher).count(), 1, "The matched message's bot is the active bot");
+    // 2026-11-12: counted over the whole page until the header's activity button began to carry the open chat's id as
+    // well (data-conversation-id on .sp-activity-trigger, app/TeamActivity.tsx, e95f575 of 2026-10-29), which made it
+    // two. What is checked is the chat list: the opened chat is listed once in the sidebar of the bot now active.
+    assert.equal(await chatRow(fixtures.research).count(), 1);
   };
+  // 2026-11-12: the page is rendered on the server, so "Search chats" is on screen before its click handler is attached,
+  // and on a loaded machine the click below came first and opened nothing (the group run of 2026-11-12: no dialog in
+  // 20 s; run alone, the check passed this line). The chat list is loaded by the page's own code (loadConversations in
+  // app/page.tsx), so the seeded chat in the sidebar says the page is ready for input.
+  await chatRow(fixtures.title).waitFor();
   await searchButton.click(); await dialog.waitFor();
   assert.equal(await input.evaluate(node => node === document.activeElement), true, "Opening search focuses its input");
   await search("Nebula", 2);
@@ -132,7 +147,7 @@ try {
   await searchButton.click(); await search("Nebula project overview", 1);
   await results.first().click(); await dialog.waitFor({ state: "hidden" });
   assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).inputValue(), draft, "Returning through a title search restores the original unsent draft");
-  assert.equal(await page.getByRole("navigation", { name: "Bots", exact: true }).getByRole("button", { name: fixtures.names.spark, exact: true }).getAttribute("aria-pressed"), "true");
+  assert.equal(await activeBot(page, fixtures.names.spark).count(), 1, "Returning through a title search makes the chat's bot active again"); // 2026-11-12: the header's bot button, as in assertTarget.
 
   await page.keyboard.press("Control+k"); await dialog.waitFor();
   await search("prilis zlutoucky", 1);

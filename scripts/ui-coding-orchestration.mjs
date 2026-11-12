@@ -26,11 +26,22 @@ const source = "module.exports = 42;\n", resultPath = join(workspace, "result.cj
 writeFileSync(join(workspace, "check.cjs"), "require('node:assert/strict').equal(require('./result.cjs'), 42); console.log('FIXTURE_MODULE_CHECK_PASSED');\n");
 writeFileSync(join(workspace, "package.json"), JSON.stringify({ private: true, scripts: { test: "node check.cjs" } }));
 writeFileSync(join(workspace, "todo.html"), "<!doctype html><html><body><h1>Todo preview fixture</h1></body></html>\n");
+// 2026-11-12: the contract as set_task_contract takes it since efe5ef3 of 2026-11-10 (docs/HARNESS.md, section 3):
+// requirements, each with its kind and its own checks. The old lists (scope, constraints, decisions, risks, acceptance
+// and one list of checks) are refused with "set_task_contract.requirements is required", and without a contract no
+// worker starts. A requirement counts only when a check of its own can prove it, so each line of the scroll fixture
+// has one too. The workspace's own test (package.json above) is not written here: a coordinator may not author a
+// command check, and the harness discovers that test and runs it with every verification (section 9).
 const contract = {
-  objective: "Produce a module exporting 42 and independently verify it", scope: ["result.cjs"], constraints: [], decisions: [], risks: [],
-  acceptance: ["The module exports the number 42", ...(shortCheck ? Array.from({ length: 11 }, (_, index) => `Review scroll fixture criterion ${index + 1}: keep the recorded module implementation and its original checks visible. Retain the original acceptance evidence and display the main review separately from the worker's implementation.`) : [])],
-  checks: [{ kind: "file_exists", target: "result.cjs", description: "Result exists" },
-    { kind: "file_contains", target: "result.cjs", expected: "module.exports = 42", description: "Module exports the requested number" }],
+  objective: "Produce a module exporting 42 and independently verify it",
+  requirements: [
+    { requirement: "The module exports the number 42", kind: "artifact", checks: [
+      { kind: "file_exists", target: "result.cjs", description: "Result exists" },
+      { kind: "file_contains", target: "result.cjs", expected: "module.exports = 42", description: "Module exports the requested number" }] },
+    ...(shortCheck ? Array.from({ length: 11 }, (_, index) => ({ kind: "artifact",
+      requirement: `Review scroll fixture criterion ${index + 1}: keep the recorded module implementation and its original checks visible. Retain the original acceptance evidence and display the main review separately from the worker's implementation.`,
+      checks: [{ kind: "file_exists", target: "result.cjs", description: `Scroll fixture criterion ${index + 1}: the recorded module is kept` }] })) : []),
+  ],
 };
 const errors = [], providerErrors = [], calls = [], intentCalls = [], fallbackCalls = [], chatRequests = [], conversationRequests = [], routingRequests = [], proof = {}, held = { started: false, closed: false };
 const heldIntent = { started: false, released: false, release: null };
@@ -38,6 +49,7 @@ const descriptions = { main: "Coordinates specialists and independently reviews 
   colleague: "Explains mathematics and physics.", specialist: "Writes reports and edits prose." };
 const parentDispatchText = "I am handing the implementation to Fixture worker. I will review the result afterward.";
 const parentReviewText = "The worker has returned. I am reading the saved source before accepting the task.";
+const directExplanation = "The coordinator explains the module directly without starting the coding team.";
 let app, server, page, url, main, worker, colleague, specialist, normalRound = 0, cancelRound = 0, workerRound = 0, followRound = 0, followWorkerRound = 0;
 function optionFor(body, role, kind = "job") {
   const row = body.state.bots.find(bot => bot.description === descriptions[role]);
@@ -56,17 +68,11 @@ const provider = await fakeProvider((body, response, _count, request) => {
       if (/aplication|CANCEL_WORKER|NAV_CANCEL/i.test(question)) choice = optionFor(body, "worker", "code");
       if (question.includes("SPECIALIST_REPORT")) choice = optionFor(body, "specialist");
       if (question.includes("ROUTING_UNCERTAIN")) choice = "unclear";
-      if (question.includes("CONTINUE_CODE")) {
-        assert.ok(body.questions.task_route.criteria.continue_code);
-        assert.deepEqual(body.state.current_coding_task, { orchestratorBotId: main.id, workerBotId: worker.id });
-        choice = "continue_code";
-      }
+      // 2026-11-12: there is no continue_code option to answer with. Since a43e354 of 2026-11-04 a chat that has a
+      // coding team is not judged again (docs/CODING-ORCHESTRATION.md, "Applying the route"): the follow-up below
+      // is recognised by a local pattern, and the check asserts below that no judgment was asked for it.
       if (question.includes("DIRECT_CURRENT")) choice = "stay";
       values.task_route = { choice, p: .99 };
-      if (choice === "continue_code") values.task_route = {
-        type: "choice", choice, confidence: .79,
-        probabilities: Object.fromEntries(Object.keys(body.questions.task_route.criteria).map(option => [option, option === choice ? .84 : option === "stay" ? .16 : 0])),
-      };
       if (question.includes("NAV_CANCEL")) {
         heldIntent.started = true;
         heldIntent.release = () => { heldIntent.released = true; if (!response.destroyed) response.end(JSON.stringify(jevAnswers(body, values))); };
@@ -96,14 +102,18 @@ const provider = await fakeProvider((body, response, _count, request) => {
       return reply(response, { content: "The selected colleague answers this request directly." });
     }
     const currentRequest = body.messages.findLast(message => message.role === "user")?.content;
-    if (body.model === "worker-model" && typeof currentRequest === "string" && currentRequest.includes("HOSTED_CURRENT")) {
-      call.action = "direct_worker_answer";
-      return reply(response, { content: "The coding worker answers directly without starting the review team." });
+    // 2026-11-12: in a chat with a coding team, a request to explain is an ordinary request to the coordinator
+    // (a43e354 of 2026-11-04: approvedOwner in app/api/chat/route.ts; docs/CODING-ORCHESTRATION.md, "Applying the
+    // route"). It used to be answered by the bot that hosted the chat. No team is started for it.
+    if (body.model === "main-model" && typeof currentRequest === "string" && currentRequest.includes("HOSTED_CURRENT")) {
+      assert.ok(!body.tools?.some(tool => tool.function.name === "dispatch_coding_worker"), "An explanation is not a coding run: the coordinator gets no worker to dispatch.");
+      call.action = "direct_coordinator_answer";
+      return reply(response, { content: directExplanation });
     }
     if (body.model === "worker-model") {
-      assert.ok(body.tools?.some(tool => tool.function.name === "write_file"));
-      assert.ok(!body.tools?.some(tool => ["dispatch_coding_worker", "delegate_tasks", "set_task_contract"].includes(tool.function.name)));
       if (cancelling) {
+        assert.ok(body.tools?.some(tool => tool.function.name === "write_file"));
+        assert.ok(!body.tools?.some(tool => ["dispatch_coding_worker", "delegate_tasks", "set_task_contract"].includes(tool.function.name)));
         call.action = "held_worker_stream"; held.started = true;
         response.writeHead(200, { "content-type": "text/event-stream" }); response.flushHeaders();
         response.on("close", () => { held.closed = true; });
@@ -117,6 +127,13 @@ const provider = await fakeProvider((body, response, _count, request) => {
         { name: "verify_task", args: {} },
       ];
       const action = actions[following ? followWorkerRound++ : workerRound++];
+      // 2026-11-12: a worker's verify_task with results ends its batch (closeVerifiedWorkerBatch in
+      // lib/agent/runLoopCompletion.ts, 47c23ac of 2026-11-07), and the closing turn that asks for its handback is
+      // sent without tools (prepareClosing; docs/HARNESS.md, sections 8 and 10). The worker's tools are therefore
+      // required wherever it still acts, and the closing turn must carry none.
+      if (action) assert.ok(body.tools?.some(tool => tool.function.name === "write_file"));
+      else assert.ok(!body.tools?.length, "The worker's handback after its verify_task is a closing turn without tools.");
+      assert.ok(!body.tools?.some(tool => ["dispatch_coding_worker", "delegate_tasks", "set_task_contract"].includes(tool.function.name)));
       call.action = action?.name || "worker_answer";
       return reply(response, action ? { calls: [action], ...(action.name === "write_file" ? { content: "I am building result.cjs in the coding workspace now." } : {}) }
         : { content: following ? "Worker checked the existing module for the contextual follow-up." : "Worker created result.cjs and executed the inherited checks. [Worker source](result.cjs)" });
@@ -131,8 +148,12 @@ const provider = await fakeProvider((body, response, _count, request) => {
         prompt: cancelling ? "CANCEL_WORKER: wait for cancellation. Do not change any file." : following ? "CONTINUE_CODE: inspect result.cjs and run the inherited checks. Keep its working implementation." : "Create result.cjs exporting 42. Run the inherited checks. The main bot will review the result." } },
       // Reproduce the reported mistake: attempting tests without first reading the worker's output.
       { name: "verify_task", args: {} },
+      // 2026-11-12: the coordinator's own verify_task after the read is gone from this list. Since 5c72e55 of
+      // 2026-11-05 the harness runs it itself as soon as the reads satisfy the review gate
+      // (runInspectedCodingVerification in lib/agent/runLoopCompletion.ts; docs/CODING-ORCHESTRATION.md, "The review
+      // gate"), so the coordinator's next request starts from real results. The recorded steps asserted below are
+      // the same five; the last verify_task is now the harness's.
       { name: "read_file", args: { path: "result.cjs" } },
-      { name: "verify_task", args: {} },
     ];
     const action = actions[cancelling ? cancelRound++ : following ? followRound++ : normalRound++];
     call.action = action?.name || "parent_answer";
@@ -343,7 +364,7 @@ async function send(text, coding = true, directBot = colleague, options = {}) {
   ]);
   const sent = request.postDataJSON();
   assert.equal(accepted.status(), 200, "The submitted run is accepted before its durable snapshot is inspected.");
-  assert.equal(sent.codingTask === true, coding); assert.equal(sent.model, coding ? "main-model" : directBot.model); assert.equal(sent.endpoint, "test");
+  assert.equal(sent.codingTask === true, coding); assert.equal(sent.model, options.model ?? (coding ? "main-model" : directBot.model)); assert.equal(sent.endpoint, "test");
   if (coding) assert.equal(sent.codingMode, "automatic");
   assert.equal(await transferDialog().isVisible(), false, "The resolved routing choice must leave no dialog behind.");
   if (transfer) {
@@ -387,7 +408,10 @@ async function finishCoding(task, approved = []) {
         const workers = (await api(`/api/runs/${task.runId}/workers`)).workers;
         const child = workers.at(-1); assert.equal(child.status, "completed");
         const activity = page.locator(`[data-worker-run="${child.id}"]`);
-        await activity.getByText("The coding step has ended. Fixture reviewer is still reviewing the result; the task is not finished.", { exact: true }).waitFor();
+        // 2026-11-12: the note names what the main bot is doing from its recorded phase since a43e354 of 2026-11-04
+        // (codingWorkerPhase in lib/team/codingTranscript.ts): "is reviewing the result" while it verifies, as here,
+        // "is continuing the task" otherwise. It used to say "is still reviewing the result" in every case.
+        await activity.getByText("The coding step has ended. Fixture reviewer is reviewing the result; the task is not finished.", { exact: true }).waitFor();
         await assertCodingOrder(child.id, true);
         proof.codingTimeline.reviewPendingUntilMainAccepts = true;
         await activity.scrollIntoViewIfNeeded(); await shot("coding-timeline-review-pending.png");
@@ -424,10 +448,26 @@ try {
   await page.getByRole("button", { name: "Approvals: auto", exact: true }).click();
   await page.getByRole("button", { name: "Approvals: ask", exact: true }).waitFor();
   const codingPrompt = "make a aplication, s'il te plaît: vytvoř result.cjs exporting 42, prüfe das Ergebnis.";
+  // 2026-11-12: the coding request starts in a new chat. Since a43e354 of 2026-11-04 a chat of another bot that
+  // already holds a user message stays as it is ("Intake chooses ownership once", lib/team/taskRouting.ts;
+  // docs/CODING-ORCHESTRATION.md, "Decided without a judgment"): sent after the introduction in the same chat, this
+  // prompt is answered by the colleague and no choice of who writes the code is offered, which is what the wait for
+  // that dialog ran out on. A new chat is the boundary for a different team.
+  await newChat();
   const normal = await send(codingPrompt);
   assert.notEqual(normal.conversationId, introduction.conversationId, "Routing creates an isolated coding chat under the same colleague without losing source history.");
   assert.equal(intentCalls.filter(call => call.question === codingPrompt).length, 1, "The typo and multilingual prompt is routed by one mocked Jev intent judgment.");
-  const first = await until(async () => (await api(`/api/tool-approvals?conversationId=${normal.conversationId}`)).approvals[0], "child write requires approval");
+  const first = await until(async () => {
+    const pending = (await api(`/api/tool-approvals?conversationId=${normal.conversationId}`)).approvals[0];
+    if (pending) return pending;
+    // 2026-11-12: when no worker is coming, say why instead of waiting out the time. Up to the worker's first write
+    // the coordinator has recorded the contract and dispatched; neither step may be refused, and its run goes on.
+    const snapshot = await api(`/api/conversations/${normal.conversationId}`), root = snapshot.runs.find(run => run.id === normal.runId);
+    const refused = snapshot.messages.flatMap(message => message.toolCalls || []).find(call => call.state === "error");
+    assert.ok(!refused, `The coordinator's ${refused?.name} was refused before any worker started: ${refused?.detail}`);
+    assert.equal(root.status, "running", `The coding run ended before its worker asked to write: ${root.error}`);
+    return null;
+  }, "child write requires approval");
   assert.equal(first.tool, "write_file"); assert.equal(first.args.path, "result.cjs");
   assert.equal(first.parentRunId, normal.runId); assert.notEqual(first.runId, normal.runId);
   assert.equal(existsSync(resultPath), false, "The worker must not write before approval.");
@@ -489,22 +529,25 @@ try {
   assert.equal(new URL((await workerFileRequest).url()).searchParams.get("runId"), child.id, "Worker Markdown resolves against the worker's own durable run.");
   await until(async () => (await codePanel.textContent()).includes(source.trim()), "worker source link opens its code");
   const parentReply = page.locator(`.sp-bot-response[data-bot-id="${main.id}"]`).filter({ hasText: "Parent independently reviewed" });
-  const htmlRequest = page.waitForRequest(request => request.url().includes("/api/workspace?") && new URL(request.url()).searchParams.get("file") === "todo.html");
-  await parentReply.getByRole("button", { name: "todo.html", exact: true }).click();
-  assert.equal(new URL((await htmlRequest).url()).searchParams.get("runId"), normal.runId);
-  await until(async () => (await codePanel.textContent()).includes("Todo preview fixture"), "reported todo.html link opens its source");
+  // 2026-11-12: a link to an HTML file in an answer is itself the action that opens the page in the default app,
+  // named "Open <file> in default app" (a43e354 of 2026-11-04, app/ChatMarkdownLink.tsx; release notes 2.5.0-rc.1:
+  // "Output links distinguish browser previews, images, downloadable documents and source files"). It used to open
+  // the page's source in the side panel, which had that button. A source file still opens the panel (the worker's
+  // link above); what is asserted for HTML is the same as before: the file, the parent's own run and its workspace,
+  // and a missing file that reports its error where it was asked for without leaving the chat.
   const openedArtifacts = [];
   await page.route("**/api/artifacts", async route => {
     if (route.request().method() !== "POST") return route.fallback();
     openedArtifacts.push(route.request().postDataJSON()); await route.fulfill({ json: { opened: true } });
   });
-  await codePanel.getByRole("button", { name: "Open todo.html in default app", exact: true }).click();
-  await until(() => openedArtifacts.length === 1, "HTML keeps its explicit default-app action");
+  await parentReply.getByRole("button", { name: "Open todo.html in default app", exact: true }).click();
+  await until(() => openedArtifacts.length === 1, "the reported todo.html link opens the page in the default app");
   assert.deepEqual(openedArtifacts[0], { file: "todo.html", root: workspace, runId: normal.runId });
   await page.unroute("**/api/artifacts");
+  assert.ok((await codePanel.textContent()).includes(source.trim()), "An HTML link does not replace what the side panel shows.");
   await shot("generated-html-link.png");
-  await parentReply.getByRole("button", { name: "Missing file", exact: true }).click();
-  await codePanel.getByRole("alert").waitFor();
+  await parentReply.getByRole("button", { name: "Open missing.html in default app", exact: true }).click();
+  await parentReply.getByRole("alert").waitFor();
   await page.getByRole("button", { name: "Close task panel", exact: true }).click();
   assert.equal(page.url(), shellUrl); assert.equal(await composer.inputValue(), "Unsent draft survives artifact links");
   await parentReply.getByRole("link", { name: "Documentation", exact: true }).click();
@@ -512,7 +555,7 @@ try {
   assert.equal(page.url(), shellUrl); assert.equal(await composer.inputValue(), "Unsent draft survives artifact links");
   assert.equal(await activeBot(colleague).isVisible(), true);
   await composer.fill("");
-  proof.artifactLinks = { todoHtmlPreview: true, workerRunId: child.id, parentRunId: normal.runId, explicitDefaultAppAction: true, missingFileKeptShell: true, draftPreserved: true, externalLinksPreserved: true };
+  proof.artifactLinks = { todoHtmlOpenedFromAnswer: true, workerRunId: child.id, parentRunId: normal.runId, explicitDefaultAppAction: true, missingFileKeptShell: true, draftPreserved: true, externalLinksPreserved: true };
   console.log("PASS: generated file links open a run-bound preview and cannot navigate away from chat.");
   const codingDetails = workerActivity.getByRole("button", { name: "Open coding details", exact: true });
   const originalTheme = await page.evaluate(() => document.documentElement.dataset.theme);
@@ -559,24 +602,39 @@ try {
   if (shortCheck) {
     const reopenedDetails = page.locator(".sp-receipt").last();
     if (!await reopenedDetails.evaluate(element => element.open)) await reopenedDetails.locator("summary").click();
+    // 2026-11-12: Run details mounts its contents only while it is open (5aecc14 of 2026-11-05,
+    // app/RunReceiptView.tsx), a moment after the click. Wait for the long list this fixture scrolls through, or the
+    // scroll below is measured on an empty box.
+    await reopenedDetails.getByText(/Review scroll fixture criterion 11:/).first().waitFor();
     await checkReceiptScroll(reopenedDetails);
     console.log(codingTimelineOnly ? "PASS: handoff, worker and main review stay chronological; polling respects scroll intent and pending review stays explicit." : "PASS: interrupted worker prose stays visible with its warning, repairs append, and Run details scroll normally.");
   } else {
-  const hostedDirect = await send("HOSTED_CURRENT: Explain the module here without delegating.", false, colleague);
+  // 2026-11-12: in a chat that has a coding team, a later message is no longer judged by Jev (a43e354 of
+  // 2026-11-04; docs/CODING-ORCHESTRATION.md, "Applying the route"). A request to explain is an ordinary request to
+  // the coordinator, so its model answers and not the colleague's; a request for a change starts a coding run with
+  // the same team, recognised by a local pattern (codingFollowUpAction in lib/team/codingRequest.ts). The old
+  // follow-up, "otestuj to ještě jednou, bez změny výsledku", asks for no change, and reached the team only through
+  // Jev's continue_code option, which that commit removed: the follow-up now asks for one ("uprav to").
+  const judgmentsBeforeFollowUps = intentCalls.length;
+  const hostedDirect = await send("HOSTED_CURRENT: Explain the module here without delegating.", false, colleague, { model: "main-model" });
   await ordinaryFinished(hostedDirect);
   assert.equal(hostedDirect.conversationId, normal.conversationId, "An explanation keeps the source-owned chat without activating orchestration.");
+  assert.equal(JSON.parse((await api(`/api/conversations/${hostedDirect.conversationId}`)).runs.find(run => run.id === hostedDirect.runId).bot_snapshot).id, main.id,
+    "The explanation is the coordinator's ordinary answer in the colleague's chat.");
+  await page.getByText(directExplanation, { exact: true }).waitFor();
   assert.equal(await page.locator(".sp-coding-mode").count(), 0, "A direct reply must not claim the earlier coding team is reviewing it.");
-  proof.hostedCurrentBot = { ...hostedDirect, answeredBySourceBotDirectly: true, noStaleReviewLabel: true };
+  proof.hostedCurrentBot = { ...hostedDirect, answeredByCoordinatorDirectly: true, noStaleReviewLabel: true };
 
   await selectBot(worker);
   await selectBot(colleague);
-  await page.getByText("The selected colleague answers this request directly.", { exact: true }).waitFor();
+  await page.getByText(directExplanation, { exact: true }).waitFor();
   await page.getByRole("region", { name: "Coding worker activity", exact: true }).locator(`[data-worker-run="${child.id}"]`).waitFor();
   assert.equal(await page.locator(".sp-coding-mode").count(), 0, "Reopening the chat preserves earlier coding work without mislabelling the direct latest reply.");
   proof.hostedCurrentBot.historicalWorkerActivityRestored = true;
-  const continuedPrompt = "CONTINUE_CODE: otestuj to ještě jednou, bez změny výsledku.";
+  const continuedPrompt = "CONTINUE_CODE: uprav to a otestuj ještě jednou, bez změny výsledku.";
   const contextual = await send(continuedPrompt, true, colleague, { transfer: null });
   assert.equal(contextual.conversationId, normal.conversationId, "A contextual implementation follow-up keeps the source-owned chat and its context.");
+  assert.equal(intentCalls.length, judgmentsBeforeFollowUps, "A chat that has its coding team is not routed again: neither the explanation nor the follow-up asked for a judgment.");
   const continued = await finishCoding(contextual);
   const continuedChildren = (await api(`/api/runs/${contextual.runId}/workers`)).workers;
   assert.equal(continuedChildren.length, 1); assert.equal(continuedChildren[0].status, "completed");
@@ -586,7 +644,7 @@ try {
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
   proof.contextualCoding = { ...contextual, childRunId: continuedChildren[0].id, afterOrdinaryExplanation: true, keptOriginalChat: true, independentlyReviewed: true };
   await selectBot(colleague);
-  await page.getByText("The selected colleague answers this request directly.", { exact: true }).waitFor();
+  await page.getByText(directExplanation, { exact: true }).waitFor();
   await newChat();
   const intentBeforeOverride = intentCalls.length;
   const direct = await send("DIRECT_CURRENT: code me app exporting 42, but remain with this bot and do not delegate.", false);

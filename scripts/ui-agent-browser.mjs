@@ -27,15 +27,17 @@ import { configureBot } from "./bot-menu-driver.mjs";
  * controls that send nothing run without a card; the approved order is sent
  * exactly once. No browser window is left after any run.
  *
- * The live view (spec B10): a run's open shows the review panel's "Agent
- * browser" with the page's address, scope badge, activity line and a frame
+ * The live view (spec B10): a run's open gives the task panel's Browser tab
+ * the "Agent browser" view (the panel itself opens on Team) with the page's
+ * address, scope badge, activity line and a frame
  * polled while the panel shows (960 px JPEG, at most 4 a second from main, none
  * while settings cover the panel), the console error badge and its list, End
  * browser session (the window goes, the agent is told, the view follows a new
  * open), and × keeps it closed for the run while main keeps no frame for
- * nobody; the top bar's "Agent browser" brings it back, and so does returning
- * to the chat while its run browses (observed, not streamed); no frame
- * reaches the model or a file. Light and dark captures.
+ * nobody; the top bar's "Agent browser" brings it back, and returning to the
+ * chat while its run browses (observed, not streamed) stores it for the
+ * Browser tab again; no frame reaches the model or a file. Light and dark
+ * captures.
  *
  * The agent guidance, bots and capabilities line (spec B7-B9): a profile stored
  * before the browser tool gives Forge (run_command) the browser once and leaves
@@ -262,10 +264,13 @@ function bypassStep(results) {
   }
 }
 // The guidance: the head as the model reads it, then two browser-like command lines that only print themselves.
+// 2026-11-12: a command declares its file outputs (run_command's `outputs`, "[] = none", lib/tools/tools.ts, since
+// be2471a of 2026-10-22). A run whose command left them undeclared is not finished: its "Declared output scope" check
+// fails (lib/review/verification.ts) and the answer is asked for again. These two print a line and write no file.
 function guidanceStep(results, messages) {
   switch (results.length) {
-    case 0: observed.guidanceHead = String(messages[0]?.content ?? ""); return { calls: [{ name: "run_command", args: { command: "Write-Output 'agent-browser open index.html'" } }] };
-    case 1: return { calls: [{ name: "run_command", args: { command: "Write-Output 'msedge --headless --screenshot=page.png page.html'" } }] };
+    case 0: observed.guidanceHead = String(messages[0]?.content ?? ""); return { calls: [{ name: "run_command", args: { command: "Write-Output 'agent-browser open index.html'", outputs: [] } }] };
+    case 1: return { calls: [{ name: "run_command", args: { command: "Write-Output 'msedge --headless --screenshot=page.png page.html'", outputs: [] } }] };
     default:
       observed.guidance = results;
       return { content: `Guidance checked. First hint: ${results[0].hint ? "yes" : "no"}. Second hint: ${results[1].hint ? "yes" : "no"}.` };
@@ -321,6 +326,15 @@ try {
   };
   const send = async text => { await box.fill(text); await page.getByRole("button", { name: "Send message", exact: true }).click(); };
   const idle = () => page.getByRole("button", { name: "Send message", exact: true }).waitFor({ timeout: 90000 });
+  // 2026-11-12: Run details builds its rows only while it is open (app/RunReceiptView.tsx since 5aecc14 of 2026-11-05,
+  // so a long run's rows are not kept behind a closed disclosure), a render after the click. The last receipt is opened
+  // if it is closed, and its tool history is there before anything reads it.
+  const openReceipt = async () => {
+    const receipt = page.locator("details.sp-receipt").last();
+    if (!await receipt.evaluate(details => details.open)) await receipt.locator(":scope > summary").click();
+    await receipt.locator('ol[aria-label="Tool history"] > li').first().waitFor();
+    return receipt;
+  };
   assert.equal(await app.evaluate(() => globalThis.__sparkChatBrowser?.version), 1, "main installs the bridge");
 
   // (0) The stored team predates the browser: Forge's list had run_command and got the browser, Scout's had not. The
@@ -373,8 +387,7 @@ try {
   for (const result of observed.local) assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 6 * 1024, "every reply is at most 6 KB");
   Object.assign(proof.timings, { openMs: opened.ms, typeMs: typed.ms, clickMs: clicked.ms, snapshotMs: filtered.ms, screenshotMs: shot.ms, newTabMs: video.ms, openBrokenMs: broken.ms });
   // The run's stages, the screenshot as image evidence and in the side panel, and no browser window left.
-  await page.locator(".sp-receipt > summary").last().click();
-  const history = page.getByRole("list", { name: "Tool history" }).last();
+  const history = (await openReceipt()).getByRole("list", { name: "Tool history" });
   const stages = await history.locator("li").evaluateAll(items => items.map(item => ({ label: item.querySelector("strong")?.textContent, detail: item.querySelector("small")?.textContent, state: item.dataset.state })));
   const browserStages = stages.filter(stage => stage.label === "Using the browser");
   assert.equal(browserStages.length, 7, JSON.stringify(stages));
@@ -385,8 +398,15 @@ try {
   assert.ok(browserStages[4].detail.includes(`(${shot.width}x${shot.height})`), "the receipt reports the actual screenshot dimensions");
   assert.match(browserStages[6].detail, /1 console error · 1 failed request/);
   await history.getByText("Image evidence · 1", { exact: true }).waitFor();
-  // At the run's end the review panel opens the run's own document, not the screenshot it took last.
+  // At the run's end the review panel holds the run's own document, not the screenshot it took last.
+  // 2026-11-12: since the tabbed task panel (7b33bb2 of 2026-10-30, docs/TEAM-ACTIVITY-PANEL.md) a run opens the panel on
+  // Team, and an automatic preview is stored for its tab without switching to it: Team is still selected at the run's
+  // end, Code & files is marked as having content, and it shows the notes when it is chosen.
   assert.equal(observed.notes.verified, true, JSON.stringify(observed.notes));
+  assert.equal(await page.getByRole("tab", { name: "Team", exact: true }).getAttribute("aria-selected"), "true", "the run's panel stays on Team");
+  const filesTab = page.getByRole("tab", { name: "Code & files" });
+  await filesTab.locator('[aria-label="Content available"]').waitFor();
+  await filesTab.click();
   const panel = page.getByRole("complementary", { name: "Code review", exact: true });
   await panel.locator("h2", { hasText: "notes.md" }).waitFor();
   assert.equal(await panel.locator(".sp-image-preview img").count(), 0, "not the screenshot");
@@ -530,12 +550,20 @@ try {
   assert.ok(frames.length > framesBeforeReopen, "a frame of the static page after the lease lapsed");
   await lineIs(/^Loaded http:\/\/127\.0\.0\.1:\d+\/app\/broken\.html in /);
   assert.equal(await reopen.count(), 0, "the button goes while the view shows");
-  // Another chat and back while the run browses: the chat observes the run (no stream) and shows its view once by itself.
+  // Another chat and back while the run browses: the chat observes the run (no stream) and gets its view once by itself.
+  // 2026-11-12: with the tabbed task panel (7b33bb2 of 2026-10-30, docs/TEAM-ACTIVITY-PANEL.md) an observed run opens the
+  // panel on Team and its live view is stored for the Browser tab without switching to it: unasked, the tab is marked as
+  // having content, and it shows the page the agent left when it is chosen.
   await page.locator(`[data-conversation-id]:not([data-conversation-id="${liveChat.id}"]) .sp-rail-item`).first().click();
   await view.waitFor({ state: "detached" });
   await page.locator(`[data-conversation-id="${liveChat.id}"] .sp-rail-item`).click();
+  const browserTab = page.getByRole("tab", { name: "Browser" });
+  await browserTab.locator('[aria-label="Content available"]').waitFor({ timeout: 15000 });
+  assert.equal(await page.getByRole("tab", { name: "Team", exact: true }).getAttribute("aria-selected"), "true", "the observed run's panel opens on Team");
+  assert.equal(await view.count(), 0, "the view waits in its tab");
+  await browserTab.click();
   await view.locator("img").waitFor({ timeout: 15000 });
-  assert.equal(await address.inputValue(), `${LOCAL}/app/broken.html`, "the observed run's view, by itself");
+  assert.equal(await address.inputValue(), `${LOCAL}/app/broken.html`, "the observed run's view, stored by itself");
   await chooseTheme("Dark");
   await page.waitForTimeout(800); // A static page: the view keeps its frame, or main paints one anew after a lapsed lease.
   await capture("live-view-observed-dark.png");
@@ -605,8 +633,7 @@ try {
   assert.equal(autoFrameFocus.sent, undefined); assert.equal(autoWidgetFocus.sent, undefined, "focusing sends nothing");
   assert.deepEqual([...posts].sort(), ["/shop/like like=1", "/shop/order-enter via=enter&qty=2", "/shop/order-frame via=frame&q=lamp", "/shop/order-label via=label", "/shop/order-shadow via=shadow&w=1", "/shop/rpc op=add", "/shop/rpc op=remove"],
     "each POST arrived once");
-  await page.locator(".sp-receipt > summary").last().click();
-  const autoStages = await page.getByRole("list", { name: "Tool history" }).last().locator("li").evaluateAll(items => items.map(item => item.querySelector("small")?.textContent ?? ""));
+  const autoStages = await (await openReceipt()).getByRole("list", { name: "Tool history" }).locator("li").evaluateAll(items => items.map(item => item.querySelector("small")?.textContent ?? ""));
   // A stage line is cut at 120 characters: the like's is short enough to show the whole request.
   assert.ok(autoStages.some(detail => detail.includes(`· sent POST ${shopPath("like")} ·`)), JSON.stringify(autoStages));
   assert.ok(!autoStages.some(detail => /approval/i.test(detail)), JSON.stringify(autoStages));
@@ -640,8 +667,7 @@ try {
   assert.equal(hinted.exitCode, 0); assert.match(hinted.stdout, /agent-browser open index\.html/, "the command ran");
   assert.match(hinted.hint ?? "", /^The built-in browser tool does this in one call: browser \{"action":"open","url":"<file>\.html"\} returns console errors/);
   assert.equal(unhinted.exitCode, 0); assert.match(unhinted.stdout, /msedge --headless/); assert.equal(unhinted.hint, undefined, "once per run");
-  await page.locator(".sp-receipt > summary").last().click();
-  const guidanceStages = await page.getByRole("list", { name: "Tool history" }).last().locator("li").evaluateAll(items => items.map(item => ({ label: item.querySelector("strong")?.textContent, state: item.dataset.state })));
+  const guidanceStages = await (await openReceipt()).getByRole("list", { name: "Tool history" }).locator("li").evaluateAll(items => items.map(item => ({ label: item.querySelector("strong")?.textContent, state: item.dataset.state })));
   assert.deepEqual(guidanceStages.filter(stage => stage.label === "Running a command").map(stage => stage.state), ["done", "done"], JSON.stringify(guidanceStages));
   proof.checks.guidance = { note: browserSkill.note, hint: hinted.hint, secondHint: unhinted.hint ?? null };
 
@@ -749,7 +775,7 @@ try {
   assert.deepEqual(await windows(), ["app"], "no browser window after the run");
   const conversations = (await page.evaluate(async () => (await fetch("/api/conversations")).json())).conversations;
   assert.ok(conversations.every(chat => chat.lastRunStatus === "completed"), JSON.stringify(conversations.map(chat => chat.lastRunStatus)));
-  await page.locator(".sp-receipt > summary").last().click();
+  await openReceipt();
   await capture("shop-run-dark.png");
   proof.checks.shopRun = { orders: [...orders], declined: declined.error, windowsAfterRun: await windows() };
 
@@ -775,7 +801,7 @@ try {
   assert.ok(siteHits.every(hit => hit.includes("127.0.0.1") || hit.includes(SHOP_HOST)), "only the loopback fixture was reached");
   proof.siteHits = siteHits.length; proof.modelRequests = requests.length;
   proof.passed = true;
-  console.log(`PASS agent browser tool: Auto mode on a loopback app (open, type + Enter, click, filtered snapshot, screenshot as evidence and in the receipt, the run's own notes in the panel at its end, a new-tab link followed with its query, console error and failed request), the live view (opened by the run, address and scope badge, activity line, 960 px frames at most 4 a second from main and none asked for while hidden, the error badge and list, End browser session told to the agent and followed by a new open, × kept closed for the run with no frame kept for nobody, brought back by the top bar button and by returning to the chat, no frame to the model or on disk), Send now during a wait keeps the page, verify4's bypasses in Auto mode (label, frame, closed shadow root, Enter, CR, a script's POST, two POSTs to one address) each sent once without a card and named in the results and receipt, the same in Ask mode each asked before anything left and two POSTs to one address on one counted card, Ask mode on an external shop (Allow once / Don't allow card, decline continues, controls that send nothing run, order sent once), no window left after any run; a stored team migrated (Forge with run_command got the browser, Scout did not, shown in Bot settings), the capabilities line, the skills note in the head and one run_command hint per run. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
+  console.log(`PASS agent browser tool: Auto mode on a loopback app (open, type + Enter, click, filtered snapshot, screenshot as evidence and in the receipt, the run's own notes in the panel's Code & files tab at its end, a new-tab link followed with its query, console error and failed request), the live view (in the Browser tab from the run's open, address and scope badge, activity line, 960 px frames at most 4 a second from main and none asked for while hidden, the error badge and list, End browser session told to the agent and followed by a new open, × kept closed for the run with no frame kept for nobody, brought back by the top bar button, stored for the Browser tab again on returning to the chat, no frame to the model or on disk), Send now during a wait keeps the page, verify4's bypasses in Auto mode (label, frame, closed shadow root, Enter, CR, a script's POST, two POSTs to one address) each sent once without a card and named in the results and receipt, the same in Ask mode each asked before anything left and two POSTs to one address on one counted card, Ask mode on an external shop (Allow once / Don't allow card, decline continues, controls that send nothing run, order sent once), no window left after any run; a stored team migrated (Forge with run_command got the browser, Scout did not, shown in Bot settings), the capabilities line, the skills note in the head and one run_command hint per run. Timings ${JSON.stringify(proof.timings)}. Evidence: ${output}`);
 } catch (error) { proof.error = String(error?.stack ?? error); proof.failures = failures; throw error; }
 finally {
   if (app) await app.close().catch(error => console.error(String(error)));

@@ -154,7 +154,12 @@ try {
   // The helper must share the settings draft. Switching sections used to unmount it and discard
   // these fields; the footer then saved a different object and silently lost the connection.
   await settings.getByRole("button", { name: "Appearance", exact: true }).click();
-  await settings.getByRole("button", { name: "Connections", exact: true }).click();
+  // 2026-11-12: a section that holds unsaved edits carries a mark in its name since commit 51c3265 of 2026-10-21
+  // ("Settings asks before closing over unsaved edits"), and the pending Tailscale form counts for Connections
+  // (unsavedSections in lib/client/settingsDraft.ts). The button is therefore no longer named just "Connections"
+  // here. The marked name is asserted: it is how the other sections show that this form's fields are still held.
+  await settings.getByRole("navigation", { name: "Settings sections", exact: true })
+    .getByRole("button", { name: "Connections (unsaved changes)", exact: true }).click();
   await toggle.waitFor();
   if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
   assert.equal(await url.inputValue(), remote.url, "pending URL survives navigation between settings sections");

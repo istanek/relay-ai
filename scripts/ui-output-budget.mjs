@@ -96,7 +96,17 @@ try {
   await page.getByRole("button", { name: "Review budget.html", exact: true }).waitFor();
   assert.equal(readFileSync(join(temp.path, "budget.html"), "utf8"), source);
   assert.equal(await input.inputValue(), "Keep my unrelated draft.");
-  assert.equal(await page.locator(".sp-turn").last().locator(".sp-run-outcome").count(), 0);
+  // 2026-11-12: this expected no notice at all under the continued run. A completed run that changed files and
+  // checked nothing beyond existence or format now says so in a neutral notice, "Finished · output not verified"
+  // (runNotice in lib/review/reviewPresentation.ts, since 84d6c2c of 2026-11-05; docs/HARNESS.md section 8), and
+  // the fixture writes budget.html without any acceptance check. What this line is about is unchanged: the
+  // continued run did not stop at the response limit again, so that is its only notice and it offers no Continue.
+  const continued = page.locator(".sp-turn").last(), outcome = continued.locator(".sp-run-outcome");
+  await outcome.getByText("Finished · output not verified", { exact: true }).waitFor();
+  assert.equal(await outcome.count(), 1);
+  assert.equal(await outcome.getAttribute("data-tone"), "neutral");
+  assert.equal(await continued.getByText("Response limit reached", { exact: true }).count(), 0);
+  assert.equal(await continued.getByRole("button", { name: "Continue task", exact: true }).count(), 0);
   await page.getByRole("button", { name: "Review budget.html", exact: true }).click();
   const review = page.getByRole("complementary", { name: "Code review" });
   await review.getByRole("button", { name: "Current file", exact: true }).click();

@@ -83,8 +83,14 @@ try {
   // ended, not at today's 0.70. Each run and its Jev step are stored as the server stores them.
   const leanReason = "Jev could not decide, but leans toward a problem: Addresses your request (leaning Flagged).";
   let fixture = "not-verified";
+  // 2026-11-12: maxRetries. This fetch is the check's own request, from Node, over a connection Playwright keeps open
+  // between calls. Node 22.19 and later close an idle connection 6 s after its last answer (keepAliveTimeout 5 s plus
+  // keepAliveTimeoutBuffer 1 s), and a click in this unshown window lands on the app's 2 s refresh, so the three clicks
+  // between two openings of the chat put the next fetch on that very moment: read ECONNRESET, about every second run.
+  // A browser repeats a GET whose idle connection the server had just closed; one retry, of that error only, does so
+  // here. No connection of the app's is involved: a routed request is sent to the server by this script.
   await page.route("**/api/conversations/" + chat.id, async route => {
-    const response = await route.fetch({ headers: { ...route.request().headers(), [SESSION_HEADER]: env.SPARK_HTTP_TOKEN } }), data = await response.json(), run = data.runs[0], receipt = JSON.parse(run.receipt);
+    const response = await route.fetch({ headers: { ...route.request().headers(), [SESSION_HEADER]: env.SPARK_HTTP_TOKEN }, maxRetries: 1 }), data = await response.json(), run = data.runs[0], receipt = JSON.parse(run.receipt);
     const [status, error, step, reason] = { "not-verified": ["completed", "", "unverified", "Jev could not verify this result."], leaning: ["needs_review", leanReason, "warning", leanReason], failed: ["failed", "Test provider disconnected.", "warning", leanReason] }[fixture];
     run.status = status; run.error = error;
     receipt.semanticReview = { status: "uncertain", coverage: "complete", probabilities: { addresses_request: fixture === "not-verified" ? .5 : .35, unsupported_completion: .15 }, detail: "Jev could not verify this result.", model: "fixture", ms: 1, inputHash: "fixture", usage: null };
@@ -93,19 +99,31 @@ try {
     await route.fulfill({ json: data });
   });
   const row = page.locator('[data-conversation-id="' + chat.id + '"] .sp-rail-item'), badge = page.locator(".sp-receipt > summary .sp-review-note");
+  // 2026-11-12: Run details builds what is inside it (the badge's reason, the steps, the record) only while it is open
+  // and releases it on collapse, so that a long run's thousands of rows are not kept in the page (app/RunReceiptView.tsx,
+  // commit 5aecc14 of 2026-11-05). Closed, the reason is absent, not hidden: it is read in the open details. The
+  // abstention has no banner to open them with, so its details are opened by their summary and closed again, and the
+  // lean is still found closed below.
+  const details = page.locator("details.sp-receipt").last(), reviewReason = details.locator(".sp-review-reason");
+  const setDetails = async open => { if ((await details.getAttribute("open") !== null) !== open) await details.locator(":scope > summary").click(); };
   await row.click(); await badge.filter({ hasText: "Jev: not verified" }).waitFor();
-  // An abstention is no warning: the badge, with Jev's reason as its tooltip, is the only marker, and a completed run has no Continue.
-  assert.deepEqual([await badge.getAttribute("data-tone"), await page.locator(".sp-receipt .sp-review-reason").textContent()], ["unverified", "No clear judgment on: Addresses your request. This is not a confirmed error or a verification pass."]);
+  // An abstention is no warning: the badge, with Jev's reason first in the open details, is the only marker, and a
+  // completed run has no Continue.
+  await setDetails(true);
+  assert.deepEqual([await badge.getAttribute("data-tone"), await reviewReason.textContent()], ["unverified", "No clear judgment on: Addresses your request. This is not a confirmed error or a verification pass."]);
   assert.deepEqual([await page.locator(".sp-run-outcome").count(), await page.locator(".sp-run-result .sp-continue").count()], [0, 0]);
+  await setDetails(false);
   fixture = "leaning"; await row.click(); await page.locator('.sp-run-outcome[data-tone="warning"]').waitFor();
   assert.equal(await page.locator(".sp-run-outcome").count(), 1);
   await page.locator(".sp-run-outcome").getByText(leanReason, { exact: false }).waitFor();
-  assert.deepEqual([await badge.innerText(), await badge.getAttribute("data-tone"), await page.locator(".sp-receipt .sp-review-reason").textContent()], ["Jev: possible concern", "warning", "Leans toward a problem: Addresses your request (leaning Flagged). Check the answer before relying on it."]);
+  assert.deepEqual([await badge.innerText(), await badge.getAttribute("data-tone")], ["Jev: possible concern", "warning"]);
   assert.equal(await page.getByText("Failed", { exact: true }).count(), 0);
   assert.equal(await page.locator(".sp-receipt[open]").count(), 0);
   assert.equal(await page.locator(".sp-page-title").evaluate(node => getComputedStyle(node).fontSize), "12px");
   await shot("design-light.png");
   await page.getByRole("button", { name: "View details" }).click();
+  // The badge's reason, once the banner's button has opened the details (2026-11-12, as above).
+  assert.equal(await reviewReason.textContent(), "Leans toward a problem: Addresses your request (leaning Flagged). Check the answer before relying on it.");
   // The Jev step gives the run's reason; Run details does not repeat it as an error line.
   const reviewStep = page.locator(".sp-run-steps li").filter({ hasText: "Reviewing the answer with Jev" });
   assert.deepEqual([await reviewStep.getAttribute("data-state"), (await reviewStep.locator("small").first().textContent()).trim()], ["warning", leanReason]);
@@ -184,7 +202,7 @@ try {
   assert.ok(await settings.locator(".sp-settings-card").evaluate(node => node.scrollWidth <= node.clientWidth));
   await shot("design-narrow.png");
   assert.deepEqual(errors, []);
-  console.log("Design: light/dark/system appearance, persisted pins per connection, collapsed settings with retained edits, hidden capability strip, outcome hierarchy (a Jev abstention only a badge with its tooltip, a lean one warning banner, a failure one error banner with its run error in Run details), draft preservation and narrow layout passed. App-only screenshots saved.");
+  console.log("Design: light/dark/system appearance, persisted pins per connection, collapsed settings with retained edits, hidden capability strip, outcome hierarchy (a Jev abstention only a badge with its reason in Run details, a lean one warning banner, a failure one error banner with its run error in Run details), draft preservation and narrow layout passed. App-only screenshots saved.");
 } catch (error) {
   console.error({ error: String(error), errors }); throw error;
 } finally {

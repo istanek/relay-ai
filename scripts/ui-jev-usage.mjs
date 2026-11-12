@@ -1,3 +1,8 @@
+// 2026-11-12: the loader, as in ui-diagnostics-tools.mjs. seed() imports lib/*.ts into this process, and Node alone
+// does not resolve the extensionless imports between those sources (scripts/README.md). The check was run by hand
+// with `--import ./tests/register.mjs`; ui-checks.mjs starts it as plain `node`, where it stopped with
+// ERR_MODULE_NOT_FOUND for lib/harness/contract before it opened the app.
+import "../tests/register.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";

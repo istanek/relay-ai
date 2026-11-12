@@ -176,13 +176,19 @@ try {
   await settings.getByLabel("Voice provider", { exact: true }).selectOption("windows");
   await settings.getByRole("button", { name: "Save voice", exact: true }).click();
   await settings.getByText("Saved.", { exact: true }).waitFor();
-  let spokenBytes = 0;
-  // From the header, not the body: the page reads the body as a blob and Playwright cannot have it twice.
-  page.on("response", response => {
-    if (response.url().endsWith("/api/speech/speak") && response.ok()) spokenBytes = Number(response.headers()["content-length"] || 0);
-  });
+  // 2026-11-12: counted as the body arrives, not read from content-length. The route still sets that header
+  // (app/api/speech/speak/route.ts), but Next 16.4 (in since 4724101, 2026-11-04) drops content-length from what a
+  // route handler returns (FORBIDDEN_HEADERS in next/dist/server/send-response.js) and sends the body chunked, so the
+  // header this read was gone and the count was 0 while the audio played. Not the body itself: the page reads it as
+  // a blob and Playwright cannot have it twice (response.body() comes back empty). The figure is what the network
+  // stack received for the body, so it includes the few bytes of chunk framing.
+  const spoken = page.waitForResponse(response => response.url().endsWith("/api/speech/speak") && response.request().method() === "POST");
   await settings.getByRole("button", { name: "Test", exact: true }).click();
   await settings.getByText(/^Played\./).waitFor();
+  const answer = await spoken;
+  assert.equal(answer.status(), 200);
+  assert.equal(answer.headers()["content-type"], "audio/wav", "the Windows synthesiser writes a WAV file");
+  const spokenBytes = (await answer.request().sizes()).responseBodySize;
   assert.ok(spokenBytes > 20_000, `the synthesiser returned audio (${spokenBytes} bytes)`);
   await shot("voice-settings-speaking.png");
   console.log(`A voice reads answers: ${Math.round(spokenBytes / 1024)} kB of audio from the Windows synthesiser.`);

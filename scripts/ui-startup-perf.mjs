@@ -65,12 +65,19 @@ try {
   };
   const settings = () => page.getByRole("button", { name: "Settings", exact: true });
   const close = () => page.getByRole("button", { name: "Close settings", exact: true });
+  // 2026-11-12: closing Settings is answered by the chat panel coming back, not by ".sp-stream". The app starts on a
+  // new chat, and since 2.0.0 (commit c88b31e of 2026-10-14; "The new-chat greeting and composer form one group" in
+  // docs/releases/RELEASE-2.0.0.md) an empty chat has no transcript area: ".sp-chat-empty > .sp-stream" is
+  // display: none (app/focusedChat.css) and the greeting sits with the composer, so the stream never became visible
+  // and the click counted as unanswered after 15 s. ".sp-panel" is the chat itself (app/page.tsx), with or without
+  // turns; it has no box while Settings is open, because its layout carries `hidden` (app/ResizableReviewLayout.tsx).
+  const chat = ".sp-chat-layout > .sp-panel";
   await menuClick("First settings (data ready)", settings(), ".sp-settings-body");
   await menuClick("First appearance", page.getByRole("region", { name: "Settings", exact: true }).getByRole("button", { name: "Appearance", exact: true }), '[role="group"][aria-label="Color theme"]');
-  await menuClick("First close to chat", close(), ".sp-stream");
+  await menuClick("First close to chat", close(), chat);
   await page.waitForTimeout(Math.max(0, 7000 - (Date.now() - httpWindowAt)));
   await menuClick("Warm settings (data ready)", settings(), ".sp-settings-body");
-  await menuClick("Warm close to chat", close(), ".sp-stream");
+  await menuClick("Warm close to chat", close(), chat);
   const shell = await app.evaluate(async ({ app, BrowserWindow }) => {
     const basic = await app.getGPUInfo("basic").catch(() => null);
     return { architecture: process.arch, electron: process.versions.electron, chrome: process.versions.chrome,
