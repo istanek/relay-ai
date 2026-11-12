@@ -358,7 +358,10 @@ When the model answers without tool calls, `evaluateFinalAnswer` (`lib/agent/run
 snapshot of recorded evidence (`completionSnapshot`), settling the run's processes first, and `evaluateCompletion`
 (`lib/harness/completion.ts`) returns exactly one decision. A requested teammate review is current when the reviewer,
 in a read-only consultation of this task, answered in a run that started after the last recorded write to the files
-it reads (`finalReviewEvidence`); reviews that are not current join any other reasons.
+it reads (`finalReviewEvidence`); reviews that are not current join any other reasons. The owner is told the price
+of that rule where it decides: the result of `delegate_tasks` marks such a review as the one the task asks for and
+says that a change to its files afterwards needs one more review (`requestedReviewNote` in
+`lib/team/delegation.ts`). What to repair stays the owner's decision; a finding it leaves belongs in its answer.
 
 ```mermaid
 flowchart TD

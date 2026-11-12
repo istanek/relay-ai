@@ -8,7 +8,7 @@ import { addMessage, closeDb, createConversation, getAgentState, listMessages } 
 import { beginRun } from '../lib/agent/runs.ts';
 import { executeRun } from '../lib/agent/execution.ts';
 import { getBot, saveBot } from '../lib/team/bots.ts';
-import { delegatedRuns } from '../lib/team/delegation.ts';
+import { delegatedRuns, requestedReviewNote } from '../lib/team/delegation.ts';
 import { finalReviewEvidence } from '../lib/review/finalReviewEvidence.ts';
 import { cancelRunLearning, settleRunLearning } from '../lib/memory/runLearning.ts';
 
@@ -100,6 +100,34 @@ test('actual dispatch and completion loop obtain a fresh final review after a la
   assert.equal(finalReviewEvidence(s.run.id).complete, true);
   assert.ok(s.rows.some(row => row.runtime_note.includes("TASK NOT FINISHED. Review by Sage: The files changed after reviewer's last review")));
   assert.equal(getAgentState(s.conversation.id).verification.passed, true);
+  // Each review comes back marked as the one the task asks for, with what a later change to its files costs
+  // (live run 2026-11-12: two cosmetic findings of a clean review were repaired, and two more rounds followed).
+  const handed = s.rows.filter(row => row.role === 'tool' && row.name === 'delegate_tasks' && row.state === 'done').map(row => JSON.parse(row.content).workers[0]);
+  assert.equal(handed.length, 2);
+  for (const worker of handed) assert.equal(worker.requestedReview, requestedReviewNote(['result.txt', 'review-notes.txt']));
+  assert.match(handed[0].requestedReview, /^This is the review the task asks for, and it covers result\.txt, review-notes\.txt as they are now\. Repair what has to be repaired: a change to these files then needs one more review/);
+});
+
+test('advice that is no review the task asks for carries no review note', { timeout: 30000 }, async () => {
+  const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
+  let owner = 0;
+  const provider = await fakeProvider((body, response) => {
+    if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: '{"lessons":[],"retire":[]}' } }] }));
+    if (body.model === 'review-model') return reply(response, { content: 'The plan reads well.' });
+    return reply(response, ++owner === 1 ? { calls: [{ name: 'delegate_tasks', args: { tasks: [{ bot_id: 'reviewer', title: 'Second opinion', prompt: 'Is this plan sound?' }] } }] }
+      : { content: 'Sage finds the plan sound.' });
+  });
+  cleanups.push(() => provider.close());
+  useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, 'agent'), SPARK_CHAT_CONFIG_FILE: join(temp.path, 'config.env'),
+    AGENT_AUTO_LEARN: 'false', TYPESAFE_ENABLED: 'false', SPARK_MCP_SERVERS: '', IMAGE_GENERATOR_ENDPOINT: '' });
+  saveBot({ ...getBot('reviewer'), endpoint: 'test', model: 'review-model' });
+  const conversation = createConversation('Advice', 'spark'), entry = beginRun(conversation.id, temp.path, 'test', 'owner-model');
+  addMessage(conversation.id, 'user', 'Ask Sage whether the plan is sound.', { runId: entry.run.id });
+  const outcome = await executeRun(entry, () => {});
+  assert.equal(outcome.run.status, 'completed', outcome.run.error);
+  const worker = JSON.parse(listMessages(conversation.id).find(row => row.role === 'tool' && row.name === 'delegate_tasks').content).workers[0];
+  assert.equal(worker.answer, 'The plan reads well.');
+  assert.ok(!('requestedReview' in worker));
 });
 
 // Live run 2026-11-12: three repairs, each reviewed when the run said so. The third "files changed after the last

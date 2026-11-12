@@ -20,6 +20,7 @@ import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGo
 import { attachmentImageEvidence, MAX_DELEGATED_IMAGES, readImageEvidence } from "../tools/imageEvidence";
 import { NOT_VERIFIED, reviewReason, reviewRoute, reviewSummary, runReview } from "../review/reviewPresentation";
 import { BYTES_PER_TOKEN } from "../harness/tokenBudget";
+import { finalReviewEvidence } from "../review/finalReviewEvidence";
 
 /** outputs: files the teammate is to create in its specialty; without them the teammate only reads and advises. */
 export type DelegatedTask = { title: string; prompt: string; bot_id?: string; image_paths?: string[]; image_attachment_ids?: string[]; outputs?: string[] };
@@ -221,7 +222,28 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       entry.dispose();
       return { title: task.title, answer: "", truncated: false, status: "failed", error: message, runId: entry.run.id, conversationId: entry.run.conversation_id, usage: null };
     } finally { finishTurn(); context.signal!.removeEventListener("abort", cancel); }
-  }));
+  })).then(results => withRequestedReviews(parent.id, results));
+}
+
+/**
+ * What the owner reads with a review the task asks for, once it covers the current files: that it is that review,
+ * and that changing the files afterwards calls for another one. The owner decides what to repair; it should know what
+ * a repair costs when it does. Without this an owner had two cosmetic findings of an otherwise clean review repaired
+ * and went through two more rounds of review and repair, some twenty minutes (live run, 2026-11-12).
+ */
+export function requestedReviewNote(paths: string[]): string {
+  return `This is the review the task asks for, and it covers ${paths.join(", ")} as ${paths.length === 1 ? "it is" : "they are"} now. `
+    + "Repair what has to be repaired: a change to these files then needs one more review of the changed version before the task can finish. "
+    + "A finding you leave as it is belongs in your final answer.";
+}
+
+/** A batch's results, with the note on each that is the current review of a task's review obligation. */
+function withRequestedReviews<Result extends { runId: string }>(parentRunId: string, results: Result[]): (Result & { requestedReview?: string })[] {
+  const reviews = finalReviewEvidence(parentRunId).reviews.filter(review => review.status === "current");
+  return results.map(result => {
+    const review = reviews.find(item => item.runId === result.runId);
+    return review ? { ...result, requestedReview: requestedReviewNote(review.paths) } : result;
+  });
 }
 
 export function workerResult(runId: string) {
