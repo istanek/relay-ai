@@ -10,7 +10,8 @@
  *   stop       nothing the agent does can change the outcome now; the run ends as needs_review with the reason
  *
  * How often a blocked answer may be retried is the caller's policy (lib/agent/runLoopCompletion.ts allows it while
- * the evidence keeps changing).
+ * the unfinished state keeps changing). `state` names that state: the reason, and for a review that went stale the
+ * review it follows, because that sentence reads the same after every review.
  */
 import { readContractStatus, type ContractStatus } from "./contract";
 
@@ -54,8 +55,8 @@ export type CompletionSnapshot = {
   inputsUnchangedSinceVerification: boolean;
   /** A coding coordinator's work is not yet in a reviewable, verified state; `phase` says which step is next. */
   codingReview: null | { reason: string; phase: CodingPhase };
-  /** Reviews the user asked for that are not current yet. */
-  pendingReviews: { reviewer: string; reason: string }[];
+  /** Reviews the user asked for that are not current yet. `after`: the review the files have changed since, if one was given. */
+  pendingReviews: { reviewer: string; reason: string; after?: string }[];
   /** specialist: assigned output files this run has not written yet. */
   missingOutputs?: string[];
   /** An action whose outcome is unknown (a command still running, a write not confirmed). */
@@ -69,7 +70,7 @@ export type CompletionSnapshot = {
 export type Completion =
   | { outcome: "completed"; notes: string[] }
   | { outcome: "verify" }
-  | { outcome: "blocked"; reason: string; actions: string[] }
+  | { outcome: "blocked"; reason: string; actions: string[]; state: string }
   | { outcome: "stop"; reason: string };
 
 export function evaluateCompletion(s: CompletionSnapshot): Completion {
@@ -80,7 +81,7 @@ export function evaluateCompletion(s: CompletionSnapshot): Completion {
   if (s.role === "specialist" && s.missingOutputs?.length) {
     const reason = `Not written yet: ${s.missingOutputs.join(", ")}.`;
     return s.recordedOnly ? { outcome: "stop", reason }
-      : { outcome: "blocked", reason, actions: ["Create each missing file: generate_image with path for an image, write_file for a text.",
+      : { outcome: "blocked", reason, state: reason, actions: ["Create each missing file: generate_image with path for an image, write_file for a text.",
         SAY_WHAT_REMAINS] };
   }
   const blockers = s.artifactDuty ? workBlockers(s) : [];
@@ -102,7 +103,9 @@ export function evaluateCompletion(s: CompletionSnapshot): Completion {
   if (s.role === "implementation") return { outcome: "stop", reason: `Worker handback: ${reason} The coordinator decides the next batch.` };
   if (s.recordedOnly) return { outcome: "stop", reason };
   actions.push(SAY_WHAT_REMAINS);
-  return { outcome: "blocked", reason, actions: [...new Set(actions)] };
+  // Asked for again after a newer review, a review is a new state: the agent did what it was told in between.
+  const state = [reason, ...reviews.map(review => review.after ?? "")].join("\n");
+  return { outcome: "blocked", reason, state, actions: [...new Set(actions)] };
 }
 
 type Blocker = { reason: string; actions: string[] };

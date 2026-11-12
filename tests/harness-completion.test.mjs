@@ -104,6 +104,20 @@ test('every blocked decision offers at least one action', () => {
   }
 });
 
+// Live run 2026-11-12: the review was asked for and given after each of three repairs, and the third identical
+// sentence ended the run as if nothing had happened in between.
+test('a blocked state is what is unfinished, not its wording', () => {
+  const stale = after => evaluateCompletion(snapshot({ pendingReviews: [{ reviewer: 'Einstein',
+    reason: "The files changed after reviewer's last review; ask for a review of the current version.", ...(after ? { after } : {}) }] }));
+  assert.equal(stale('review-1').reason, stale('review-2').reason, 'the agent reads the same sentence');
+  assert.notEqual(stale('review-1').state, stale('review-2').state, 'stale again after a newer review is a new state');
+  assert.equal(stale('review-1').state, stale('review-1').state, 'no new review: the same state');
+  // A check that fails the same way is one state, however the files changed in between.
+  const failed = () => evaluateCompletion(snapshot({ verification: failedVerification(), inputsUnchangedSinceVerification: true }));
+  assert.equal(failed().state, failed().state);
+  assert.equal(failed().state, failed().reason);
+});
+
 test('the field of a saved status, not its wording, says that a requirement needs a check', () => {
   const decide = requirement => evaluateCompletion(snapshot({ inputsUnchangedSinceVerification: true,
     verification: { fresh: false, passed: false, failures: [], requirements: { complete: false, revisions: [], requirements: [requirement] } } }));

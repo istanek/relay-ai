@@ -21,7 +21,7 @@ afterEach(async () => {
   Object.assign(process.env, initial);
 });
 
-async function scenario({ omitReview = false, changeBeforeFinish = false, internalBookkeeping = false, forgedModelCalls = false } = {}) {
+async function scenario({ omitReview = false, changeBeforeFinish = false, internalBookkeeping = false, forgedModelCalls = false, repairs = 1 } = {}) {
   let runId;
   const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
   let ownerRequests = 0, reviewerRequests = 0;
@@ -58,6 +58,14 @@ async function scenario({ omitReview = false, changeBeforeFinish = false, intern
         'Ordinary model context must explain that the previous review predates the repair');
       return reply(response, delegate);
     }
+    // Further repairs, each answered too early and then reviewed: write, answer, review.
+    const later = ownerRequests - 7, repair = Math.floor(later / 3) + 2;
+    if (!omitReview && later >= 0 && repair <= repairs) {
+      if (later % 3 === 0) return reply(response, { calls: [{ name: 'write_file', args: { path: 'result.txt', content: `v2, repair ${repair}`,
+        expected_hash: createHash('sha256').update(repair === 2 ? 'v2' : `v2, repair ${repair - 1}`).digest('hex') } }] });
+      if (later % 3 === 1) return reply(response, { content: 'The report is repaired and complete.' });
+      return reply(response, delegate);
+    }
     return reply(response, { content: omitReview ? 'The report is saved, but I cannot obtain the required new review.' : 'The report is saved, verified and reviewed on the current files.' });
   });
   cleanups.push(() => provider.close());
@@ -92,6 +100,17 @@ test('actual dispatch and completion loop obtain a fresh final review after a la
   assert.equal(finalReviewEvidence(s.run.id).complete, true);
   assert.ok(s.rows.some(row => row.runtime_note.includes("TASK NOT FINISHED. Review by Sage: The files changed after reviewer's last review")));
   assert.equal(getAgentState(s.conversation.id).verification.passed, true);
+});
+
+// Live run 2026-11-12: three repairs, each reviewed when the run said so. The third "files changed after the last
+// review" was counted as the same state repeated and ended the run; the owner had done what it was told every time.
+test('a review asked for again after each repair is progress, not the same state repeated', { timeout: 60000 }, async () => {
+  const s = await scenario({ repairs: 3 });
+  assert.equal(s.run.status, 'completed', s.run.error);
+  assert.equal(delegatedRuns(s.run.id).length, 4);
+  assert.equal(s.rows.filter(row => row.runtime_note.includes("The files changed after reviewer's last review")).length, 3);
+  assert.equal(finalReviewEvidence(s.run.id).complete, true);
+  assert.equal(s.ownerRequests, 13); assert.equal(s.reviewerRequests, 12);
 });
 
 test('actual delegated review remains valid after automatically recorded Jev, output/stream recovery and learning', { timeout: 30000 }, async () => {

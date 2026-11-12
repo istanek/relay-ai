@@ -136,8 +136,8 @@ read page by page with `obs_recall`.
 **After a failure.** A final answer on a failed verification is not accepted, and the same verification is not run
 again while nothing changed: the comparison is the contract, the deliverables' hashes and the pinned project inputs
 (`verificationInputs` in `lib/agent/runLoopCompletion.ts`). The completion decision is `blocked`, with the failed
-checks and unproven requirements as the reason. `handleBlocked` then lets the run continue while that reason keeps
-changing, and ends it as `needs_review` when the same reason has been given `SAME_BLOCK_LIMIT` (2) times already,
+checks and unproven requirements as the reason. `handleBlocked` then lets the run continue while that state keeps
+changing, and ends it as `needs_review` when the same state has been pointed out `SAME_BLOCK_LIMIT` (2) times already,
 or when no round, time or request is left ([HARNESS.md](HARNESS.md), section 8). A changed file, contract or
 project input is verified again. A coding worker is not sent back: its failed result ends its run as a handback.
 Continue reruns the saved checks first, under the usual approvals (`runResumeVerification`), and the model repairs

@@ -198,7 +198,8 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
     } : null,
     inputsUnchangedSinceVerification: inputs.currentFailure,
     codingReview: codingGap ? { reason: codingGap.reason, phase: codingGap.phase } : null,
-    pendingReviews: reviews.map(review => ({ reviewer: name(review.reviewer), reason: review.reason })),
+    pendingReviews: reviews.map(review => ({ reviewer: name(review.reviewer), reason: review.reason,
+      ...(review.status === "stale" && review.runId ? { after: review.runId } : {}) })),
     missingOutputs: missingSpecialistOutputs(ctx.runId),
     unresolvedOperation: unresolvedOperation(ctx.runId),
     cleanupSettled: cleanup.settled,
@@ -211,14 +212,16 @@ const SAME_BLOCK_LIMIT = 2;
 const blockedAnswers = new WeakMap<RunContext, Map<string, number>>();
 
 /**
- * The answer cannot end the task yet. Tell the agent why and what it can do, and let it continue while that keeps
- * changing something. The same unfinished state repeated SAME_BLOCK_LIMIT times, or no time/requests left, ends the
- * run as needs_review with the same reason the agent saw.
+ * The answer cannot end the task yet. Tell the agent why and what it can do, and let it continue while the unfinished
+ * state keeps changing. The same state (the decision's `state`, not its wording) repeated SAME_BLOCK_LIMIT times, or no
+ * time/requests left, ends the run as needs_review with the same reason the agent saw. A check that keeps failing the
+ * same way is one state however the files changed in between; a review that went stale after a newer review is a new
+ * one (a task that asked for the review after each of three repairs was stopped on the third: live run, 2026-11-12).
  */
-function handleBlocked(deps: CompletionDeps, round: FinalAnswerRound, decision: { reason: string; actions: string[] }): "continue" | "break" {
+function handleBlocked(deps: CompletionDeps, round: FinalAnswerRound, decision: { reason: string; actions: string[]; state: string }): "continue" | "break" {
   const { ctx, verdict } = deps;
   const seen = blockedAnswers.get(ctx) ?? new Map<string, number>();
-  const fingerprint = createHash("sha256").update(decision.reason).digest("hex");
+  const fingerprint = createHash("sha256").update(decision.state).digest("hex");
   const count = seen.get(fingerprint) ?? 0;
   round.markCorrected(decision.reason);
   const room = !verdict.stagnating && round.round + 1 < ctx.maxRounds && !ctx.summaryTimeReached()
@@ -309,7 +312,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
         : ran ? "the checked files changed while verify_task ran" : "verify_task did not produce a result";
       const reason = `Verification did not reach a result: ${error.slice(0, 500)}`;
       decision = snapshot.role === "implementation" ? { outcome: "stop", reason: `Worker handback: ${reason}` }
-        : { outcome: "blocked", reason, actions: ["Resolve what verify_task reported, then run it again."] };
+        : { outcome: "blocked", reason, state: reason, actions: ["Resolve what verify_task reported, then run it again."] };
     }
   }
   if (decision.outcome === "stop") return stopUnfinished(deps, round, decision.reason);

@@ -395,9 +395,12 @@ flowchart TD
 
 **A blocked answer** (`handleBlocked`). The reason and the actions are appended to the answer as a note that starts
 "TASK NOT FINISHED." and lists "What you can do", and the loop continues. How often is the loop's policy, not the
-decision's: the same reason may be pointed out twice (`SAME_BLOCK_LIMIT`); the third time, or when no round, time or
-request is left, the run ends as `needs_review` with that reason. A different reason counts anew, so a repair loop has
-no fixed length. The actions come from the decision: a failed verification says to fix the work or, if the check
+decision's: the same state may be pointed out twice (`SAME_BLOCK_LIMIT`); the third time, or when no round, time or
+request is left, the run ends as `needs_review` with that reason. The state is the decision's `state`: its reason, and
+for a review that went stale also the review it follows, because that sentence reads the same after every review. A
+check that keeps failing the same way is therefore one state however the files changed in between, while a review
+asked for again after a newer review counts anew. A different state counts anew, so a repair loop has no fixed
+length. The actions come from the decision: a failed verification says to fix the work or, if the check
 itself is wrong, to replace it with `revise_checks`; an unproven requirement says to add a check; a pending review
 says whom to ask; a coding gap names its phase's next step. The plan (`update_plan`) is not read by the decision.
 

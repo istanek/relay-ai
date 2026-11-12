@@ -264,9 +264,9 @@ what the gate accepts, and the reads can go in one round.
 
 **Answering too early.** A final answer given while a phase is open is not accepted. `handleBlocked`
 (`lib/agent/runLoopCompletion.ts`) appends the phase's reason and instruction to that answer as a note
-(`TASK NOT FINISHED.`) and the run continues while the reason keeps changing. When the same reason has already been
-given `SAME_BLOCK_LIMIT` (2) times, or no round, time or request is left, the run ends as `needs_review` with that
-reason. The rule is the same for every task; see [HARNESS.md](HARNESS.md), section 8.
+(`TASK NOT FINISHED.`) and the run continues while the unfinished state keeps changing. When the same state has
+already been pointed out `SAME_BLOCK_LIMIT` (2) times, or no round, time or request is left, the run ends as
+`needs_review` with that reason. The rule is the same for every task; see [HARNESS.md](HARNESS.md), section 8.
 
 ## Approvals, Stop and persistence
 
