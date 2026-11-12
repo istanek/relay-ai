@@ -352,6 +352,23 @@ worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseli
 - **SQL everywhere.** About 85 modules outside `lib/storage/db.ts` run SQL; some create tables lazily.
 - **One large import cycle** (about 160 modules counting type-only imports), with dynamic imports used to break
   initialization cycles.
+- **How a run ends is assigned in place.** The loop sets a closing or a needs-review ending by hand at each site
+  (`lib/agent/llm.ts`, `lib/agent/runLoopDispatch.ts`, `lib/agent/runLoopCompletion.ts`), and "may the run go on"
+  (rounds, time, requests left) is written in several variants. The plan: one function per ending and one for the
+  room left, in `lib/agent/runLoopState.ts`, with the sites' differences as arguments.
+- **Decisions that read a sentence.** A few modules recognise a state by text another module wrote: why the
+  previous run ended (`lib/agent/llm.ts`, `lib/team/codingOrchestrationState.ts`, `lib/agent/answerRevision.ts`),
+  a worker model that did not answer (`workerModelUnavailable` in `lib/team/codingOrchestration.ts`), parts of a
+  browser result (`lib/agent/runProgress.ts`, `lib/prompt/runEvidenceContext.ts`) and replies of the Electron
+  main process (`lib/integrations/browserTool.ts`). The plan: a stored cause or a code beside each sentence, as
+  `needsCheck` and `lib/team/codingReviewReasons.ts` already do for theirs.
+- **Limits stated twice.** The JSON schemas of the contract tools (`lib/review/taskContractTools.ts`) repeat the
+  limits that `lib/harness/` and `electron/browser-acceptance-contract.js` enforce; they agree, by hand.
+- **Names from before the contract.** One role is called owner, coordinator, orchestrator, main bot and parent;
+  "handoff" also names a dispatch to the coding worker and its return (the glossary's word for the return is
+  handback); and the older words acceptance and criteria remain in types, stored fields and some text a model reads
+  (`AcceptanceCheck`, `acceptanceCoverage`). [HARNESS.md](HARNESS.md) section 2 maps them. Renaming the text a model
+  reads is a prompt change and gets its own commits.
 
 The order of work: a tool registry, splitting the two largest functions into pure decisions and thin adapters
 (the `lib/harness/` pattern), a data layer, then automatic CI.

@@ -504,7 +504,9 @@ sequenceDiagram
 - *Images.* An image deliverable must have been viewed with `view_image` at its current hash, with the pixels
   attached. A binary or non-text deliverable is covered by its hash and its checks, not by a read.
 
-The gate has a phase, which the completion decision turns into its action (`CodingPhase`): `worker` (none has run),
+Every reason the gate gives opens with a sentence from one table (`GATE_REASONS` in
+`lib/team/codingReviewReasons.ts`), which the notice on a finished run reads too (`codingGateReason`). The gate has a
+phase, which the completion decision turns into its action (`CodingPhase`): `worker` (none has run),
 `blocked` (the worker has not finished, an operation is unsettled or a file is unreadable), `read` (lines or images
 are missing), `implementation` (required outputs do not exist yet; verification is allowed, to record partial results)
 and `verification` (no current verification since the worker ended). Once the coordinator has read everything, the
