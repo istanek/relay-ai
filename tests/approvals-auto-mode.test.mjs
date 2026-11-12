@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { createConversation, closeDb, finishRun } from "../lib/storage/db.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { pendingApprovals, decideApproval, approveCodingAction } from "../lib/tools/toolApprovals.ts";

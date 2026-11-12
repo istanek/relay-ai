@@ -1,8 +1,8 @@
 import type { AgentRun, CoverageGap, ReviewAnswer, ReviewThresholds, ReviewWeek, SemanticReview, RunReceipt } from "../types";
 import { blockingGaps } from "./reviewCoverage";
-import { CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD } from "../continuePrompt";
+import { CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD } from "../agent/continuePrompt";
 import { verificationScope } from "./verificationScope";
-/** Fixer imports it from here; the one definition is lib/continuePrompt.ts. */
+/** Fixer imports it from here; the one definition is lib/agent/continuePrompt.ts. */
 export { CONTINUE_PROMPT };
 
 /**

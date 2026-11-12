@@ -6,7 +6,7 @@ import { contractInput, tempWorkspace, useProvider } from './helpers.mjs';
 import { installFakeBrowser } from './fakeBrowser.mjs';
 import { addMessage, closeDb, createConversation, finishRun } from '../lib/storage/db.ts';
 import { getBot } from '../lib/team/bots.ts';
-import { beginRun } from '../lib/runs.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { availableTools, executeTool } from '../lib/tools/tools.ts';
 import { pendingApprovals } from '../lib/tools/toolApprovals.ts';
 import { prepareMessages } from '../lib/prompt/assembly.ts';

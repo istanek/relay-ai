@@ -8,7 +8,7 @@ import { boundedNumber } from "../platform/limits";
 import { log } from "../platform/log";
 import { ensureWorkspace } from "./workspace";
 import { settledCancelledImageOperations } from "./cancelledImageOperations";
-import { assertRunMayAct } from "../runLifecycle";
+import { assertRunMayAct } from "../agent/runLifecycle";
 import { taskTransaction } from "../storage/taskSchema";
 import { operationEffects, withOperationCommitScope, type OperationResource } from "./operationEffects";
 import { runOwnerAlive } from "../platform/processOwner";

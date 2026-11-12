@@ -2,7 +2,7 @@ import { STAGE_LABELS, STAGE_ICONS } from "./tools/toolMetadata";
 import { DEFAULT_BOT, type BotIdentity, type BotHandoff } from "./team/botTypes";
 import { runHasOnlyPartialReview } from "./review/reviewPresentation";
 import type { ResponsePart, ResponseStep } from "./responsePresentation";
-import { decodeAnswerDetail } from "./answerRevision";
+import { decodeAnswerDetail } from "./agent/answerRevision";
 import { deepEqual } from "./platform/deepEqual";
 import type { AgentRun, Attachment, BrowserViewTarget, ChatMessage, CodeProgress, Conversation, PlanStep, ReviewFile, ReviewTarget, RunReceipt, RunStats, TaskContract } from "./types";
 
@@ -191,7 +191,7 @@ export function toTurns(messages: StoredMessage[], runs: PresentedRun[] = []): T
 
   for (const message of messages) {
     if (message.role === "user") {
-      // A message delivered during a run (lib/steering.ts) belongs to the same run: the receipt, stats and error move to the latest turn.
+      // A message delivered during a run (lib/agent/steering.ts) belongs to the same run: the receipt, stats and error move to the latest turn.
       const previous = turns.at(-1);
       if (previous && message.runId && previous.run?.id === message.runId) { previous.run = undefined; previous.stats = null; previous.error = null; previous.done = true; }
       turns.push({

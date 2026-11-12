@@ -37,8 +37,8 @@ try {
   });
   process.env.LLM_BENCH_URL = provider.url;
   database = await import("../lib/storage/db.ts");
-  const { beginRun, stopRun } = await import("../lib/runs.ts");
-  const { executeRun } = await import("../lib/execution.ts");
+  const { beginRun, stopRun } = await import("../lib/agent/runs.ts");
+  const { executeRun } = await import("../lib/agent/execution.ts");
   const { saveBot, getBot } = await import("../lib/team/bots.ts");
   const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
   const { canStopAskingForApproval } = await import("../lib/tools/toolApprovalPolicy.ts");

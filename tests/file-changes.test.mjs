@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun, getAgentState, saveVerification } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
 import { releaseWorkspaceWriter, runToolOperation } from "../lib/tools/toolOperations.ts";

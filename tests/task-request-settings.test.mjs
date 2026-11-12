@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { closeDb, createConversation, db, finishRun, getRun, getSetting, setSetting } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { harnessSettings } from "../lib/storage/harnessSettings.ts";
 import { reserveTaskRound, taskContext } from "../lib/team/taskCoordinator.ts";
 import { GET, POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";

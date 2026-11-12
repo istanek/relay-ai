@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 import { createConversation, closeDb, finishRun } from '../lib/storage/db.ts';
 import { getBot } from '../lib/team/bots.ts';
-import { beginRun, stopRun } from '../lib/runs.ts';
+import { beginRun, stopRun } from '../lib/agent/runs.ts';
 import { availableTools, executeTool } from '../lib/tools/tools.ts';
 import { pendingApprovals, decideApproval } from '../lib/tools/toolApprovals.ts';
 import { harnessSettings, saveHarnessSettings } from '../lib/storage/harnessSettings.ts';
@@ -15,7 +15,7 @@ import { screenRequest } from '../lib/integrations/screenRoute.ts';
 import { createScreenPicker } from '../electron/screen-sharing.js';
 import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
-import { createHandoffCallback } from "../lib/runLoopHandoff.ts";
+import { createHandoffCallback } from "../lib/agent/runLoopHandoff.ts";
 import { automaticTaskRoute } from '../lib/team/taskRouting.ts';
 import { POST as suggestBot } from '../app/api/bots/suggest/route.ts';
 

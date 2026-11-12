@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync,
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { addAttachment, addMessage, closeDb, createConversation, db, finishRun } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { putAgentMemory } from "../lib/memory/agentMemory.ts";
 import { acquireWorkspaceWriter, settleOperation } from "../lib/tools/toolOperations.ts";
 import { backupDatabase, backupDatabaseIfDue, backupFolder, backupRemovalStatus, listBackups, restoreDatabase, resumeBackupRemoval, settleBackupRemoval } from "../lib/storage/dbBackup.ts";
@@ -222,7 +222,7 @@ test("a chat held for Undo keeps the choice when the app quits first, and the la
   assert.equal((await hold(other.id, "?backups=1")).status, 200);
   assert.equal((await hold(other.id, "")).status, 200);
   await deleteHeldChats();
-  // The app's shutdown then waits for the removal those asked for (lib/runs.ts), as here.
+  // The app's shutdown then waits for the removal those asked for (lib/agent/runs.ts), as here.
   await settleBackupRemoval();
   assert.equal(count(holding[0], "SELECT count(*) FROM conversations WHERE id = ?", doomed.id), 0);
   assert.equal(count(holding[1], "SELECT count(*) FROM conversations WHERE id = ?", doomed.id), 0);
@@ -278,7 +278,7 @@ test("how far it is, and what it found, is there for the page and Diagnostics; c
 });
 
 test("a removal the app quit in the middle of is finished at the next start, and the copy it was editing goes first", async () => {
-  // The likeliest time: a held deletion at quit (lib/runs.ts). Its .removing files - the chat, readable - stayed until
+  // The likeliest time: a held deletion at quit (lib/agent/runs.ts). Its .removing files - the chat, readable - stayed until
   // the next daily copy, and some backups still held the chat without a word (review 2026-10-21).
   setup();
   const { doomed, holding } = backups();
@@ -318,7 +318,7 @@ test("leftovers go at start even with nothing to resume and no daily copy due", 
 });
 
 test("the app's shutdown gives a removal from the backups time to finish, after the held deletions that ask for one", () => {
-  const runs = readFileSync(new URL("../lib/runs.ts", import.meta.url), "utf8");
+  const runs = readFileSync(new URL("../lib/agent/runs.ts", import.meta.url), "utf8");
   assert.match(runs, /await deleteHeldChats\(quitting\);[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*try \{\s*const \{ settleBackupRemoval \} = await import\("\.\/dbBackup"\);\s*await Promise\.race\(\[settleBackupRemoval\(\), /);
 });
 

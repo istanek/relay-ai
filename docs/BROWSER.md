@@ -514,7 +514,7 @@ without main.
   specialists, who try pages without changing workspace files (`lib/team/workerPolicy.ts`). A bot's allow-list applies as for every tool, and a
   list with `run_command` includes it (see [Bots](#bots)).
 - **Sessions.** The key is the run id, so handoffs inside a run share one
-  session; without a run it is `conv:<conversationId>`. `lib/execution.ts`
+  session; without a run it is `conv:<conversationId>`. `lib/agent/execution.ts`
   closes the run's session when the run ends, however it ends (completed,
   failed, stopped), before it releases the workspace.
 - **Arguments.** Each action names what it lacks: `click` needs `ref`, `type`
@@ -602,7 +602,7 @@ without main.
   its `ms` plus 1 s, others 10 s). If main itself does not answer within that
   plus 15 s, the server closes the session and returns a plain error. Stop
   rejects the call at once; main destroys the window. "Send now" (a message
-  typed while the agent works, `lib/steering.ts`) ends the round's step with
+  typed while the agent works, `lib/agent/steering.ts`) ends the round's step with
   `interrupted: true`: the call rejects at once and the row says it was
   interrupted, but the server tells main `keepSession`, so the next round finds
   the same page, with what was typed into it, unless the page stopped
@@ -826,7 +826,7 @@ skill stays registered and enabled, and the command runs. There is no change to
   and a canvas check; use action screenshot for an image." Only when the speaker
   has the tool (`availableTools`), and once per run (keyed by the run's progress
   tracker), however the command ended. The command has already run when the
-  hint is added (`lib/runLoopDispatch.ts`). Each hint writes a `browser.hint`
+  hint is added (`lib/agent/runLoopDispatch.ts`). Each hint writes a `browser.hint`
   log line with the run id only, never the command line (it can carry
   credentials), so the log shows how often a model still reached for one.
 
@@ -1145,7 +1145,7 @@ OS or network sandbox, in the same sense as `lib/security/commandSafety.ts` for 
       the screenshot in the run receipt once per picture;
     - the progress and loop guards;
     - Stop and a bridge that stops answering; "Send now" through
-      `lib/steering.ts` keeps the session, Stop closes it;
+      `lib/agent/steering.ts` keeps the session, Stop closes it;
     - log lines without URLs or typed text, including `tool.failed` for a
       refused target dispatched by the run loop;
     - every model server the app knows refused before the bridge and blocked in

@@ -7,7 +7,7 @@ import electron from 'electron';
 import { _electron } from 'playwright';
 import { launchFolder } from '../tests/helpers.mjs';
 import { closeDb, createConversation, finishRun } from '../lib/storage/db.ts';
-import { beginRun } from '../lib/runs.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { saveHarnessSettings } from '../lib/storage/harnessSettings.ts';
 import { runBrowser } from '../lib/integrations/browserTool.ts';
 import { operationsForRun, runToolOperation, assertExternalOperationReplayAllowed } from '../lib/tools/toolOperations.ts';

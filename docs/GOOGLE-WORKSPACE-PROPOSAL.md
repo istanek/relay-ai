@@ -74,7 +74,7 @@ grant alone must not authorize a bot to send mail or modify documents.
 | Tool definitions/execution | `lib/tools/tools.ts`, `lib/tools/toolMetadata.ts` | Add typed Google tools; check grants both when advertising and executing tools |
 | Model adapters | `lib/models/provider.ts`, `lib/models/anthropicChat.ts`, `lib/models/ollamaChat.ts` | Pass active bot/run context to tool selection |
 | Actions | `lib/tools/toolApprovals.ts` | Extend existing Ask/Auto handling to connector actions and exact action previews |
-| Handoffs/workers | `lib/llm.ts`, `lib/team/delegation.ts`, `lib/team/workerPolicy.ts` | Recheck grants on bot changes; explicitly allow only selected read tools for workers |
+| Handoffs/workers | `lib/agent/llm.ts`, `lib/team/delegation.ts`, `lib/team/workerPolicy.ts` | Recheck grants on bot changes; explicitly allow only selected read tools for workers |
 | Scheduled work | `lib/team/scheduledTasks.ts` | Pin account IDs, recheck current grants and surface reconnect requirements |
 | History/context | `lib/prompt/assembly.ts`, `lib/prompt/observations.ts`, `lib/memory/agentMemory.ts` | Track source accounts and govern reuse of retrieved content |
 | Configuration transfer | `lib/team/botTransfer.ts`, `lib/team/botTransferValidation.ts` | Export capability requirements only; require account mapping after import |

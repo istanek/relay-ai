@@ -4,7 +4,7 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { db, closeDb, createConversation, addMessage, finishRun, deleteConversation, saveRunContextBlock, runContextBlocks } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { putAgentMemory, forgetAgentMemory } from "../lib/memory/agentMemory.ts";
 import { listProjectKnowledge, saveProjectKnowledge, shareProjectKnowledge, deleteProjectKnowledge, projectKnowledgeWorkspace, projectKnowledgeReference } from "../lib/memory/projectKnowledge.ts";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS } from "../lib/prompt/promptHead.ts";

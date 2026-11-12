@@ -7,9 +7,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 import { addMessage, closeDb, createConversation, getAgentState, listMessages } from '../lib/storage/db.ts';
-import { beginRun } from '../lib/runs.ts';
-import { executeRun } from '../lib/execution.ts';
-import { registerRunResource } from '../lib/runResources.ts';
+import { beginRun } from '../lib/agent/runs.ts';
+import { executeRun } from '../lib/agent/execution.ts';
+import { registerRunResource } from '../lib/agent/runResources.ts';
 import { verificationIsCurrent } from '../lib/review/artifactVerification.ts';
 import { asWorker, asCodingWorker, requiresArtifactVerification } from '../lib/team/workerPolicy.ts';
 

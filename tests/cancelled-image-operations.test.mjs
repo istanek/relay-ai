@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, db, finishRun, getConversation, getRun, listMessages } from '../lib/storage/db.ts';
-import { beginRun } from '../lib/runs.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { executeTool } from '../lib/tools/tools.ts';
 import { ImageGenerationError, imageGenerationFailure } from '../lib/tools/imageGenerationError.ts';
 import { operationsForRun, recoverWorkspaceWriters, releaseWorkspaceWriter, runToolOperation } from '../lib/tools/toolOperations.ts';

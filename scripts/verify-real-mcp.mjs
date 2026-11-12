@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createConversation, closeDb, getAgentState, addMessage, finishRun } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { disconnectMcp } from "../lib/integrations/mcpServers.ts";
 

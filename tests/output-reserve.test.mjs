@@ -9,7 +9,7 @@ import { tokenCounter } from "../lib/prompt/contextPolicy.ts";
 import { estimateTokens, requestWindow } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { asCodingWorker, asWorker } from "../lib/team/workerPolicy.ts";
-import { runChat } from "../lib/llm.ts";
+import { runChat } from "../lib/agent/llm.ts";
 
 /**
  * Output reservation by role (lib/harness/context.ts): the history is planned against the role's reserve (coordinator

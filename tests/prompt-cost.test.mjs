@@ -22,7 +22,7 @@ function setup() {
   return createConversation("Prompt cost");
 }
 
-/** A finished run with a measured prompt-reading rate, as lib/runTelemetry.ts records it. */
+/** A finished run with a measured prompt-reading rate, as lib/agent/runTelemetry.ts records it. */
 let seq = 0;
 function measured(conversation, model, endpoint, prefillTps) {
   const id = `run-${++seq}`;

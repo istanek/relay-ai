@@ -240,7 +240,7 @@ verzi, měnu a nákladovou jednotku. Při chybějící hodnotě nepředstírat n
 | Selhal malý model s ~3B aktivních parametrů. | Test identifikuje `Qwen3.8-27B-UD-Q4_K_M`; důkaz o ~3B aktivních parametrech v testu není. Katalogový 35B-A3B je jiná položka. Z tohoto selhání nelze odvodit schopnostní tier ani jedinou příčinu. | [modelCatalog.ts](../../lib/models/modelCatalog.ts), live `live-smoke-report.json`. |
 | Všechna volání jdou přes provider.ts; účtování je vždy exaktní. | Jev, X a image mají vlastní transporty; `completeText` vrací jen text. Usage může chybět nebo se ztratit při přerušení. | [provider.ts](../../lib/models/provider.ts), [typesafe.ts](../../lib/review/typesafe.ts), [xSearch.ts](../../lib/tools/xSearch.ts), [imageGeneration.ts](../../lib/tools/imageGeneration.ts). |
 | Kompakční `agent_state` je per-run. | Klíčem je conversation_id; nový run/Continue s ním pracují odlišně. Migrace musí respektovat skutečný scope. | [db.ts](../../lib/storage/db.ts), [chat route](../../app/api/chat/route.ts). |
-| JSON schema z principu vyloučí neúplný výsledek. | Gramatika nezruší tokenový limit ani přerušený stream. Platný JSON navíc může obsahovat věcně chybný kód nebo stav. | [provider.ts](../../lib/models/provider.ts), [outputBudget.ts](../../lib/outputBudget.ts), výše uvedené llama.cpp docs. |
+| JSON schema z principu vyloučí neúplný výsledek. | Gramatika nezruší tokenový limit ani přerušený stream. Platný JSON navíc může obsahovat věcně chybný kód nebo stav. | [provider.ts](../../lib/models/provider.ts), [outputBudget.ts](../../lib/agent/outputBudget.ts), výše uvedené llama.cpp docs. |
 
 ## 5. Co odložím nebo nepřevezmu
 

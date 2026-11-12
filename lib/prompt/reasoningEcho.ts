@@ -103,7 +103,7 @@ export function echoScope(cfg: TurnConfig): PastReasoning | undefined {
   if (!cfg.pastReasoning || setting === "off" || cfg.ollamaContext) return undefined;
   try { if (!isLocalHost(new URL(cfg.endpoint.baseUrl).hostname)) return undefined; } catch { return undefined; }
   // The run's own choice, without the floor that output recovery and the closing answer put on a request (reasoningEffort
-  // and the llama.cpp enable flag, lib/outputBudget.ts): a template that renders reasoning whether or not the request
+  // and the llama.cpp enable flag, lib/agent/outputBudget.ts): a template that renders reasoning whether or not the request
   // thinks (Qwen3.8) would otherwise re-render every turn of the run.
   const wire = reasoningFor({ ...cfg, reasoningEffort: undefined, enableThinking: readConfig().enableThinking }).wire;
   if (wire.kind !== "template" || !wire.enable) return undefined;
@@ -202,7 +202,7 @@ export function coldLocalServer(conversationId: string, cfg: TurnConfig): boolea
   return cold;
 }
 
-/** At a run's start (lib/llm.ts): on a cold cache the app can see, no earlier run's turn carries its reasoning from now
+/** At a run's start (lib/agent/llm.ts): on a cold cache the app can see, no earlier run's turn carries its reasoning from now
  * on. Returns whether the run starts cold. */
 export function echoAtRunStart(conversationId: string, cfg: TurnConfig): boolean {
   const cold = coldLocalServer(conversationId, cfg);

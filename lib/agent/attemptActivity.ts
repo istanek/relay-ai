@@ -1,5 +1,5 @@
-import { db } from "./storage/db";
-import type { RunStatus, RunTaskPhase } from "./types";
+import { db } from "../storage/db";
+import type { RunStatus, RunTaskPhase } from "../types";
 
 export type AttemptActivity = {
   runId: string; status: RunStatus; running: boolean; stopping: boolean;

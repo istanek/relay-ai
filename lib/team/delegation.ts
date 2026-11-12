@@ -1,14 +1,14 @@
 import { addAttachment, addMessage, createConversation, db, finishRun, getRun, listAttachments, listMessages, saveVerification } from "../storage/db";
-import { beginRun } from "../runs";
-import { executeRun, runAnswer } from "../execution";
+import { beginRun } from "../agent/runs";
+import { executeRun, runAnswer } from "../agent/execution";
 import { asSpecialist, asWorker, isWorker } from "./workerPolicy";
 import { existsSync } from "node:fs";
 import { resolveInside } from "../tools/workspace";
-import { quiesceRunResources } from "../runResources";
+import { quiesceRunResources } from "../agent/runResources";
 import { releaseWorkspaceWriter } from "../tools/toolOperations";
 import { declaredArtifactPaths, recordRunArtifacts, writtenByRun } from "../review/artifactRegistry";
 import { codingTask } from "./codingOrchestrationState";
-import { childWriteProgress } from "../codeProgress";
+import { childWriteProgress } from "../agent/codeProgress";
 import { isCodeArtifact } from "../review/projectChecks";
 import type { ToolContext } from "../tools/tools";
 import type { AgentRun, Attachment } from "../types";

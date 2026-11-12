@@ -617,7 +617,7 @@ GET is not strictly a side-effect-free disk operation.
   identity/skills, prompts or model weights. Quote support is not proof that the
   proposed generalization is correct.
 
-[`lib/execution.ts`](../../lib/execution.ts) finalizes the primary run **before**
+[`lib/execution.ts`](../../lib/agent/execution.ts) finalizes the primary run **before**
 optional learning. Each handoff participant uses its current configured
 endpoint/model, falling back to the run's model if unset; this is not a separately
 persisted per-participant extractor-configuration snapshot. Errors/abort during

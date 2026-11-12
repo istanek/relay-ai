@@ -9,7 +9,7 @@ import { blockedOriginsFor, classifyAction, decide, decideRequest, normalizeTarg
 import { type BrowserAction, type BrowserActed, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CancelledEntry, type CanvasFigure, type ConsoleEntry, type ElementFacts, type HeldRequest, type PageSnapshot, type RefusedRequest, type RequestEntry, type SnapshotElement } from "./browserTypes";
 import { botIdentity } from "../team/botTypes";
 import { browserAvailable, browserBridge } from "./browserGuidance";
-import { publishCodeProgress } from "../codeProgress";
+import { publishCodeProgress } from "../agent/codeProgress";
 import { getSetting } from "../storage/db";
 import { harnessSettings } from "../storage/harnessSettings";
 import { httpSession } from "../security/httpPerimeter";
@@ -39,7 +39,7 @@ import { assertExternalOperationReplayAllowed, recordExternalOperation } from ".
  * takes images.
  *
  * One session per run (the run id is its key; `conv:<id>` without a run),
- * shared across handoffs and closed when the run ends (lib/execution.ts). Each
+ * shared across handoffs and closed when the run ends (lib/agent/execution.ts). Each
  * session's state also carries the live view's line, what the agent does now or
  * did last (lib/integrations/browserView.ts), and each open tells the chat to show the view.
  * Every role can use it under its bot's permissions, delegated consultants and specialists
@@ -181,7 +181,7 @@ function adopt(state: RunState, reply: BrowserReply) {
   forgetPage(state);
 }
 
-/** Closes a run's session and forgets its state; lib/execution.ts calls it when the run ends. */
+/** Closes a run's session and forgets its state; lib/agent/execution.ts calls it when the run ends. */
 export async function closeBrowserSession(runId: string): Promise<void> {
   const had = runStates().delete(runId);
   const bridge = browserBridge();
@@ -305,7 +305,7 @@ function printable<T>(value: T): T {
 }
 
 /**
- * "Send now" (lib/steering.ts) aborts the step, not the run, with `interrupted: true`. Main then gives up the action
+ * "Send now" (lib/agent/steering.ts) aborts the step, not the run, with `interrupted: true`. Main then gives up the action
  * but keeps a session whose page still answers (keepSession); Stop, the run's time limit and quitting close it.
  */
 const interruptedStep = (reason: unknown) => typeof reason === "object" && reason !== null && (reason as { interrupted?: unknown }).interrupted === true;
@@ -733,7 +733,7 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
 }
 
 /**
- * "Send now" (lib/steering.ts) ended the action after main had let something go (an Auto-mode click's order on its
+ * "Send now" (lib/agent/steering.ts) ended the action after main had let something go (an Auto-mode click's order on its
  * way, an approved request): the interrupted result says first what went, from the replies so far and main's answer to
  * the abort, or a model told only to check its effects could order a second time. Anything else passes unchanged.
  */

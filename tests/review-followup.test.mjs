@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { closeDb, createConversation, addMessage, finishRun, saveContract } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { reviewAnswer, reviewVerdict } from "../lib/review/typesafe.ts";
 import { EARLIER_ROWS, FEW_TOOL_ROWS, reviewEvidence } from "../lib/review/reviewEvidence.ts";
 import { REVIEW_LOG_BYTES, reviewLogFields } from "../lib/review/reviewLog.ts";

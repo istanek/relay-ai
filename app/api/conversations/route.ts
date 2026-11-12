@@ -8,7 +8,7 @@ import { registerRoutingUsageTarget } from "@/lib/review/jevRoutingUsage";
 import { isPortableFixer } from "@/lib/integrations/portableFixer";
 import { searchConversations } from "@/lib/storage/conversationSearch";
 import { codingActivities } from "@/lib/team/codingActivity";
-import { attemptActivities } from "@/lib/attemptActivity";
+import { attemptActivities } from "@/lib/agent/attemptActivity";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

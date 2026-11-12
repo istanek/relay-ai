@@ -27,7 +27,7 @@ Object.assign(process.env, { NODE_ENV: "production", SPARK_BUILD_DIR: ".next-che
   LLM_ENDPOINTS: "unconfigured", LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
 
 const { addMessage, closeDb, createConversation, db, finishRun, saveReceipt } = await import("../lib/storage/db.ts");
-const { beginRun } = await import("../lib/runs.ts");
+const { beginRun } = await import("../lib/agent/runs.ts");
 const { acquireWorkspaceWriter, operationsForRun } = await import("../lib/tools/toolOperations.ts");
 const { ImageGenerationError } = await import("../lib/tools/imageGenerationError.ts");
 const { buildReceipt } = await import("../lib/storage/receipts.ts");

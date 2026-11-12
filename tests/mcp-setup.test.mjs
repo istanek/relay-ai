@@ -8,7 +8,7 @@ import { mcpSetupPlan, mcpSetupCatalog, registerMcpFromAgent } from "../lib/inte
 import { disconnectMcp, mcpServers, publicMcpServers, saveMcpServer, listMcpTools } from "../lib/integrations/mcpServers.ts";
 import { availableTools, executeTool } from "../lib/tools/tools.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
 
 const initial = { ...process.env }, cleanups = [];

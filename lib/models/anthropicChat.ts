@@ -4,7 +4,7 @@ import type { ToolDefinition } from "../tools/toolTypes";
 import { wait } from "../platform/limits";
 import { providerRetry, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
 import { sseData } from "../platform/sse";
-import { OutputLimitError } from "../outputBudget";
+import { OutputLimitError } from "../agent/outputBudget";
 import { ModelEndpointError } from "./modelEndpointError";
 import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";
 import { taskModelFetch, reportTaskResponseUsage } from "../team/taskUsageContext";

@@ -6,7 +6,7 @@ import type { AgentRun, ConversationDelegation, PlanStep, RunStats, RunStatus, T
 import { migrateTaskSchema, finishTaskAttempt, taskTransaction } from "./taskSchema";
 import { log } from "../platform/log";
 import { currentProcessOwner, runOwnerAlive } from "../platform/processOwner";
-import { finalRunOutcome } from "../runLifecycle";
+import { finalRunOutcome } from "../agent/runLifecycle";
 import { deletionJournals, enqueueDeletionProjection, migrateDeletionOutbox } from "./deletionOutboxSchema";
 
 /**
@@ -291,7 +291,7 @@ export function db(): DatabaseSync {
   addColumn(handle, "observations", "summary", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "runs", "owner_pid", "INTEGER NOT NULL DEFAULT 0");
   addColumn(handle, "runs", "receipt", "TEXT NOT NULL DEFAULT ''");
-  // Why the run's answer was not sent to Jev, set where its completion decided so (lib/runLoopCompletion.ts).
+  // Why the run's answer was not sent to Jev, set where its completion decided so (lib/agent/runLoopCompletion.ts).
   addColumn(handle, "runs", "jev_skip", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "scheduled_tasks", "run_requested", "INTEGER NOT NULL DEFAULT 0");
   addColumn(handle, "scheduled_tasks", "cron", "TEXT NOT NULL DEFAULT ''");

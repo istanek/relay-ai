@@ -4,7 +4,7 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, saveReceipt } from '../lib/storage/db.ts';
 import { buildReceipt } from '../lib/storage/receipts.ts';
-import { beginRun } from '../lib/runs.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { executeTool } from '../lib/tools/tools.ts';
 import { recordTaskContract, taskContext } from '../lib/team/taskCoordinator.ts';
 import { operationsForRun, releaseWorkspaceWriter } from '../lib/tools/toolOperations.ts';

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync } from "node:fs";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
 import { closeDb, createConversation, addMessage, finishRun, db, getSetting } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { saveObsidianVault, exportObsidian, OBSIDIAN_FOLDERS } from "../lib/integrations/obsidian.ts";
 import { POST } from "../app/api/obsidian/route.ts";
 import { learnFromRun, setLearningEnabled } from "../lib/memory/learning.ts";

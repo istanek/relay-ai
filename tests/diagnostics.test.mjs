@@ -6,7 +6,7 @@ import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { closeDb, createConversation, db, finishRun, insertRun, setSetting } from "../lib/storage/db.ts";
 import { ggufHeader, qwen3next } from "./ggufFixture.mjs";
 import { log } from "../lib/platform/log.ts";
-import { diagnosticsReport, recentLogEntries } from "../lib/diagnostics.ts";
+import { diagnosticsReport, recentLogEntries } from "../lib/agent/diagnostics.ts";
 import { GET } from "../app/api/diagnostics/route.ts";
 
 const original = { ...process.env }, cleanups = [];
@@ -62,7 +62,7 @@ test("diagnosticsReport works without a log directory and with an empty database
   assert.equal(report.counts.conversations, 0); assert.equal(report.connections[0].hasKey, false, "a placeholder key counts as none");
 });
 
-/** A RunStats.speed as lib/runTelemetry.ts stores it; the overrides are what a test varies. */
+/** A RunStats.speed as lib/agent/runTelemetry.ts stores it; the overrides are what a test varies. */
 const speed = (overrides = {}) => ({ source: "llama.cpp", contextSource: "setting", outputCeiling: 16384, maxTokensMin: 16384, measured: 3, promptTokensMax: 50000,
   cachedTokens: 40000, cacheHitPct: 80, prefixPct: 90, frontChanges: 0, prefillTokens: 10000, prefillMs: 5000, prefillTps: 2000, decodeTps: 40, decodeSource: "server",
   reasoningTokens: 100, ttftMs: 800, ttftMaxMs: 1200, firstContentMs: 2000, prepareMs: 30, waitMs: 0, modelMs: 9000, toolsMs: 1000, reviewMs: 0, retries: 0, cutoffs: 0,

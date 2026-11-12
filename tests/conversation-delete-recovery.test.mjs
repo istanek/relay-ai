@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { addMessage, closeDb, createConversation, db, finishRun, getConversation, getRun, listMessages } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { operationsForRun, runToolOperation } from "../lib/tools/toolOperations.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { NO_ACCEPTANCE_CHECKS, ActionNotStarted } from "../lib/tools/failures.ts";

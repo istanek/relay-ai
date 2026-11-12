@@ -3,7 +3,7 @@ import { runMemoryActivity } from "@/lib/memory/memoryRecall";
 import { pendingRunLearning } from "@/lib/memory/runLearning";
 import { maskKnownSecrets } from "@/lib/security/secretValues";
 import { getBot } from "@/lib/team/bots";
-import { runFamilyIds } from "@/lib/runFamily";
+import { runFamilyIds } from "@/lib/agent/runFamily";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {

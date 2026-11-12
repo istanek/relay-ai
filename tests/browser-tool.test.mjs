@@ -9,18 +9,18 @@ import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { el, installFakeBrowser } from "./fakeBrowser.mjs";
 import { canvasStats } from "../electron/browser-page.js";
 import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages, setSetting } from "../lib/storage/db.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
-import { executeRun } from "../lib/execution.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
+import { executeRun } from "../lib/agent/execution.ts";
 import { availableTools, executeTool, tools } from "../lib/tools/tools.ts";
 import { DESKTOP_ONLY, browserTimings, closeBrowserSession } from "../lib/integrations/browserTool.ts";
 import { asCodingWorker, asWorker } from "../lib/team/workerPolicy.ts";
 import { PACK_THRESHOLD_BYTES } from "../lib/prompt/observations.ts";
-import { RunProgress } from "../lib/runProgress.ts";
-import { dispatchToolCall } from "../lib/runLoopDispatch.ts";
+import { RunProgress } from "../lib/agent/runProgress.ts";
+import { dispatchToolCall } from "../lib/agent/runLoopDispatch.ts";
 import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { bots, getBot } from "../lib/team/bots.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
-import { INTERRUPTED_BY_USER, beginStep, endStep, interruptStep, queueMessage, takeQueuedMessages } from "../lib/steering.ts";
+import { INTERRUPTED_BY_USER, beginStep, endStep, interruptStep, queueMessage, takeQueuedMessages } from "../lib/agent/steering.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -34,7 +34,7 @@ const names = list => list.map(tool => tool.function.name);
 const json = value => JSON.stringify(value);
 const until = async (condition, label) => { for (let tries = 0; tries < 400; tries++) { if (condition()) return; await new Promise(resolve => setTimeout(resolve, 5)); } throw new Error(`waited for ${label}`); };
 
-/** The run loop's dispatcher for one run, as lib/llm.ts calls it: tool rows are stored, so receipts and logs see them. */
+/** The run loop's dispatcher for one run, as lib/agent/llm.ts calls it: tool rows are stored, so receipts and logs see them. */
 function runLoop({ conversation, entry, root }, events = []) {
   const ctx = { conversationId: conversation.id, runId: entry.run.id, root, emit: event => events.push(event), settings: readConfig(), roster: bots(), maxRounds: 30, summaryReserveMs: 1000,
     summaryTimeReached: () => false, progress: new RunProgress() };
@@ -593,7 +593,7 @@ test("Send now ends a browser action but keeps a page that answers; Stop closes 
   const { root, browser, browse, conversation, entry, context } = setup({ pages, hang: request => request.action === "wait" && request.ms === 5000 });
   writeFileSync(join(root, "page.html"), "<p>hi</p>");
   await browse({ action: "open", url: "page.html" });
-  // "Send now" (lib/steering.ts) aborts the round's step with interrupted: true; main is told to keep the session.
+  // "Send now" (lib/agent/steering.ts) aborts the round's step with interrupted: true; main is told to keep the session.
   const step = beginStep(entry.run.id, entry.controller.signal, true);
   cleanups.push(() => { endStep(entry.run.id); takeQueuedMessages(entry.run.id); });
   queueMessage(conversation.id, entry.run.id, "Use what is on the page now.");

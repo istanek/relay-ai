@@ -8,9 +8,9 @@ if (!scenario || !['single','generic','specialized'].includes(mode) || !process.
 const profile=process.env.SPARK_CHAT_PROFILE, workspace=process.env.AGENT_WORKSPACE;
 mkdirSync(workspace,{recursive:true}); writeFileSync(process.env.SPARK_CHAT_CONFIG_FILE,'# Disposable ablation profile\n');
 for (const [name,content] of Object.entries(scenario.initial)) writeFileSync(join(workspace,name),content);
-const { beginRun, stopRun }=await import('../lib/runs.ts');
+const { beginRun, stopRun }=await import('../lib/agent/runs.ts');
 const database=await import('../lib/storage/db.ts');
-const { executeRun }=await import('../lib/execution.ts');
+const { executeRun }=await import('../lib/agent/execution.ts');
 const { saveBot,getBot }=await import('../lib/team/bots.ts');
 const { pinCodingConfig,prepareCodingConfig }=await import('../lib/team/codingOrchestrationState.ts');
 const { inferenceAdmissionSnapshot }=await import('../lib/models/inferenceAdmission.ts');

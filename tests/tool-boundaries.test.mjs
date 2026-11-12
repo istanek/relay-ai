@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, saveContract, saveReceipt, setSetting } from '../lib/storage/db.ts';
-import { beginRun } from '../lib/runs.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { executeTool, availableTools } from '../lib/tools/tools.ts';
 import { getBot } from '../lib/team/bots.ts';
 import { pinCodingConfig, prepareCodingConfig, codingStore } from '../lib/team/codingOrchestrationState.ts';

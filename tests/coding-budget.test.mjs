@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { addMessage, closeDb, createConversation, db, finishRun, getRun } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { codingStore } from "../lib/team/codingOrchestrationState.ts";
 import { codingParentReviewReserve } from "../lib/team/codingReviewBudget.ts";
 import { reserveTaskRound, taskContext, taskRequestAllowance } from "../lib/team/taskCoordinator.ts";
 import { withTaskUsageContext, withTaskUsagePhase } from "../lib/team/taskUsageContext.ts";
 import { completeText, resolveEndpoint } from "../lib/models/provider.ts";
 import { asCodingWorker } from "../lib/team/workerPolicy.ts";
-import { executeRun } from "../lib/execution.ts";
+import { executeRun } from "../lib/agent/execution.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanup = [];

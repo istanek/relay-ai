@@ -10,7 +10,7 @@ import { finalReviewEvidence } from '../lib/review/finalReviewEvidence.ts';
 import { requiredRunEvidence } from '../lib/prompt/runEvidenceContext.ts';
 import { prepareMessages, requiredInputReserve } from '../lib/prompt/assembly.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
-import { runChat } from '../lib/llm.ts';
+import { runChat } from '../lib/agent/llm.ts';
 import { asWorker } from '../lib/team/workerPolicy.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 

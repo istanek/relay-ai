@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { RunStatus } from "./types";
-import { appendTaskEvent, taskTransaction } from "./storage/taskSchema";
+import type { RunStatus } from "../types";
+import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
 
 type RunControl = { status: string; cancel_requested: number | null; cancel_reason: string };
 

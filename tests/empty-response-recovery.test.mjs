@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, listMessages } from '../lib/storage/db.ts';
-import { runChat } from '../lib/llm.ts';
+import { runChat } from '../lib/agent/llm.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 
 const original = { ...process.env }, cleanup = [];

@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runStats } from "../lib/runLoopState.ts";
-import { SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, adoptHandoffCapacity, appendRuntimeSystemMessages, closingInstruction } from "../lib/runBudget.ts";
-import { isContextRejection, canRecoverStream, canRecoverOutput } from "../lib/runLoopTurn.ts";
+import { runStats } from "../lib/agent/runLoopState.ts";
+import { SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, adoptHandoffCapacity, appendRuntimeSystemMessages, closingInstruction } from "../lib/agent/runBudget.ts";
+import { isContextRejection, canRecoverStream, canRecoverOutput } from "../lib/agent/runLoopTurn.ts";
 import { InterruptedModelStreamError } from "../lib/models/interruptedStream.ts";
-import { OUTPUT_RECOVERY_HINT } from "../lib/outputBudget.ts";
+import { OUTPUT_RECOVERY_HINT } from "../lib/agent/outputBudget.ts";
 import { WORKER_INSTRUCTION } from "../lib/team/workerPolicy.ts";
 
 const endpoint = (id, extra = {}) => ({ id, label: id, baseUrl: `http://127.0.0.1:1/${id}`, type: "openai", apiKey: "not-needed", ...extra });
@@ -105,7 +105,7 @@ test("canRecoverStream and canRecoverOutput are once-only and respect every gate
   }
 });
 
-import { newSpeedLedger } from "../lib/runTelemetry.ts";
+import { newSpeedLedger } from "../lib/agent/runTelemetry.ts";
 const turn = (fields = {}) => ({ source: "llama.cpp", attempts: 1, waitMs: 0, headersMs: 5, ttftMs: null, firstContentMs: null, streamMs: null, promptTokens: null, cachedTokens: null, cacheWriteTokens: null,
   prefillTokens: null, prefillMs: null, outputTokens: null, reasoningTokens: null, decodeMs: null, loadMs: null, draftTokens: null, draftAccepted: null, build: null, ...fields });
 const sample = (t, extra = {}) => ({ t: turn(t), kind: "tool", wireChars: null, sysChars: null, prefixChars: null, ...extra });

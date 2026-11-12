@@ -6,12 +6,12 @@ import { log, describeError } from "../platform/log";
 import { harnessSettings } from "../storage/harnessSettings";
 import { discoveredEndpoint } from "./ollamaDiscovery";
 import { streamOllama } from "./ollamaChat";
-import { OutputLimitError } from "../outputBudget";
+import { OutputLimitError } from "../agent/outputBudget";
 import { streamAnthropic, completeAnthropic } from "./anthropicChat";
 import { hostedProtocol, isOllamaEndpoint, providerHeaders } from "./providerProtocol";
 import { systemMessagesFirst } from "./messageOrder";
 import { taskModelFetch, reportTaskResponseUsage, taskUsageRunId } from "../team/taskUsageContext";
-import { runActivity } from "../runActivity";
+import { runActivity } from "../agent/runActivity";
 import { isPortableFixer, portableEndpoint } from "../integrations/portableFixer";
 import { isTaskBudgetError } from "../team/taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
@@ -48,7 +48,7 @@ export type TurnConfig = {
   /** Historical evidence shared only by one unsent request's budget passes.
    * Discarded before inference; completion always checks current files afresh. */
   planningEvidence?: { conversationId: string; runId?: string; read: () => { text: string; briefText: string } };
-  /** Tokens the head spends stating the run's ceiling instead of this request's own limit (lib/llm.ts). Like the run
+  /** Tokens the head spends stating the run's ceiling instead of this request's own limit (lib/agent/llm.ts). Like the run
    * block's and notes' labels and limit lines, they may use the context margin (lib/prompt/assembly.ts). */
   limitOverhead?: number;
   /** The run's output ceiling, which the compaction budget reserves (lib/prompt/contextPolicy.ts): unlike maxTokens it stays

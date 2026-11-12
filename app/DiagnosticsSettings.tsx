@@ -1,6 +1,6 @@
 "use client";
 import { Fragment, useCallback, useEffect, useState } from "react";
-import type { DiagnosticsReport } from "@/lib/diagnostics";
+import type { DiagnosticsReport } from "@/lib/agent/diagnostics";
 import type { BackupRemovalStatus } from "@/lib/storage/dbBackup";
 import { reviewWeekLine } from "@/lib/review/reviewPresentation";
 import { LocalWindowLimits } from "./LocalWindowLimits";

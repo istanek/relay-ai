@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, setSetting } from "../lib/storage/db.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";

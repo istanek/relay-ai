@@ -86,7 +86,7 @@ const NO_EVIDENCE_TOOLS = new Set(["update_plan", "set_task_contract", "revise_c
  * omitted and gave 13 abstentions, most of which held the run for review. The badge stopped meaning anything, and each
  * review was a metered request. Such a run is not sent; its receipt says it was not checked. A run with any other
  * result still is, because that result is text: a search, a file it read or wrote, a command, an MCP call. Every
- * interactive turn of a screen-sharing or Chrome chat opens with a frame (lib/llm.ts), so a screen row next to them
+ * interactive turn of a screen-sharing or Chrome chat opens with a frame (lib/agent/llm.ts), so a screen row next to them
  * decides nothing (review 2026-10-21). So is one with a failed or stopped action: Jev can hold a claimed success
  * against an error it can read.
  */

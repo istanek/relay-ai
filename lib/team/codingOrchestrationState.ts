@@ -8,7 +8,7 @@ import { splitHandle } from "../prompt/observations";
 import { deliverableArtifactPaths, registeredArtifacts } from "../review/artifactRegistry";
 import type { BotProfile } from "./botTypes";
 import { activeChecks } from "../harness/contract";
-import { INSPECTION_STALL_REASON } from "../runProgress";
+import { INSPECTION_STALL_REASON } from "../agent/runProgress";
 import { planProjectChecks } from "../review/projectChecks";
 import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
 

@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
 import { contractInput, fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addAttachment, addMessage, closeDb, createConversation, getRun, listMessages } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
-import { executeRun } from "../lib/execution.ts";
+import { beginRun } from "../lib/agent/runs.ts";
+import { executeRun } from "../lib/agent/execution.ts";
 import { judgedSuggestion, suggestBot } from "../lib/team/botRouting.ts";
 import { saveBot } from "../lib/team/bots.ts";
 

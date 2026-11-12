@@ -5,13 +5,13 @@ import { writeFileSync } from "node:fs";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { el, installFakeBrowser } from "./fakeBrowser.mjs";
 import { closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { getBot, saveBot } from "../lib/team/bots.ts";
 import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
 import { GET } from "../app/api/tool-approvals/route.ts";
-import { INTERRUPTED_BY_USER, beginStep, endStep, interruptStep, queueMessage, takeQueuedMessages } from "../lib/steering.ts";
+import { INTERRUPTED_BY_USER, beginStep, endStep, interruptStep, queueMessage, takeQueuedMessages } from "../lib/agent/steering.ts";
 
 /**
  * The approval boundary is the network (docs/BROWSER.md): main screens every request the agent's action causes that

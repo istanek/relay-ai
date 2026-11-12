@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { db, getConversation, getConversationDelegation, listMessages } from "../storage/db";
 import { chromeTabBridge, cancelChromePair, chromeInvitationProof, chromeScope } from "./chromeTab";
-import { activeRunSignal } from "../runs";
+import { activeRunSignal } from "../agent/runs";
 import { hasSelectedSharedScreen, readSharedScreen, screenPicker, sharedScreenFrameGeneration, stopSharedScreen } from "./sharedScreen";
 import { isWorker } from "../team/workerPolicy";
 import { pinBrowserTarget } from "./browserTarget";

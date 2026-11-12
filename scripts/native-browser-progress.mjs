@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright';
-import { RunProgress } from '../lib/runProgress.ts';
+import { RunProgress } from '../lib/agent/runProgress.ts';
 import { launchFolder } from '../tests/helpers.mjs';
 
 // Production Chromium input/snapshots and production progress reducer. No model,

@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, listMessages, listRuns, saveContract, saveReasoningFrom } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { putAgentMemory, recordAgentJournal } from "../lib/memory/agentMemory.ts";
-import { rewindLatestTurn, rewindRefusal } from "../lib/turnRewind.ts";
+import { rewindLatestTurn, rewindRefusal } from "../lib/agent/turnRewind.ts";
 import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { PATCH } from "../app/api/conversations/[id]/route.ts";
@@ -118,7 +118,7 @@ test("a running task, a lesson saved, a continued task and summarised history ar
   assert.match(rewindRefusal(conversation.id, summarised.asked.id), /summarised/);
 });
 
-/** The two rows lib/execution.ts writes after a completed run whose bot had evidence to learn from. */
+/** The two rows lib/agent/execution.ts writes after a completed run whose bot had evidence to learn from. */
 const learnRun = (outcome, botId = "spark") => {
   const id = `learn_fixture_${botId}`, snapshot = JSON.stringify({ id: botId });
   return [

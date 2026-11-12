@@ -4,7 +4,7 @@ import { streamTurn, resolveEndpoint, backendQuirks } from "../lib/models/provid
 import { sseData } from "../lib/platform/sse.ts";
 import { fakeProvider, reply, useProvider } from "./helpers.mjs";
 import { modelContext, reportedContextLimit } from "../lib/models/modelContext.ts";
-import { isContextRejection } from "../lib/runLoopTurn.ts";
+import { isContextRejection } from "../lib/agent/runLoopTurn.ts";
 import { availableTools, executeTool } from "../lib/tools/tools.ts";
 import { llamaToolSchema } from "../lib/models/llamaToolSchema.ts";
 const cleanups = [];

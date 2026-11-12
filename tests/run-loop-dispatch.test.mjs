@@ -5,14 +5,14 @@ import { writeFileSync } from "node:fs";
 import sharp from "sharp";
 import { jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addAttachment, addMessage, addObservation, closeDb, createConversation, finishRun, getAgentState, listAttachments, listMessages } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { bots, getBot } from "../lib/team/bots.ts";
-import { RunProgress } from "../lib/runProgress.ts";
-import { SUMMARY_TIME_REASON } from "../lib/runBudget.ts";
-import { dispatchToolCall, observeProgress, parseArguments } from "../lib/runLoopDispatch.ts";
+import { RunProgress } from "../lib/agent/runProgress.ts";
+import { SUMMARY_TIME_REASON } from "../lib/agent/runBudget.ts";
+import { dispatchToolCall, observeProgress, parseArguments } from "../lib/agent/runLoopDispatch.ts";
 import { teamActivitySnapshot } from "../lib/team/teamActivitySnapshot.ts";
-import { waitDeadline } from "../lib/runLoopState.ts";
+import { waitDeadline } from "../lib/agent/runLoopState.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {

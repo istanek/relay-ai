@@ -9,8 +9,8 @@ import { fetchPage } from "../lib/tools/search.ts";
 import { readRetryDelay, retryAfterMilliseconds, transientReadCode } from "../lib/tools/httpReadRetry.ts";
 import { fakeProvider, reply, useProvider, tempWorkspace } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, listMessages } from "../lib/storage/db.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
-import { executeRun } from "../lib/execution.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
+import { executeRun } from "../lib/agent/execution.ts";
 import { getBot, saveBot } from "../lib/team/bots.ts";
 
 const initial = { ...process.env }, originalRender = globalThis.__sparkChatRenderPage, cleanups = [];

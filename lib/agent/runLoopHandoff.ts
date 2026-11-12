@@ -1,19 +1,19 @@
-import { getBot } from "./team/bots";
-import { approveBotHandoff } from "./tools/toolApprovals";
-import { assertGoogleConversationAccess, setGoogleActiveBot } from "./integrations/googleWorkspacePolicy";
-import { localModelChanging } from "./models/localModels";
-import { assertImageInputSupported, hasImageInput } from "./models/imageInput";
-import { modelContext } from "./models/modelContext";
-import { outputReserveFor } from "./prompt/assembly";
-import { contextLimit, resolveEndpoint, type Message, type TurnConfig } from "./models/provider";
-import { recordTaskHandoff } from "./team/taskCoordinator";
-import { isWorker } from "./team/workerPolicy";
-import { botIdentity, type BotHandoff } from "./team/botTypes";
+import { getBot } from "../team/bots";
+import { approveBotHandoff } from "../tools/toolApprovals";
+import { assertGoogleConversationAccess, setGoogleActiveBot } from "../integrations/googleWorkspacePolicy";
+import { localModelChanging } from "../models/localModels";
+import { assertImageInputSupported, hasImageInput } from "../models/imageInput";
+import { modelContext } from "../models/modelContext";
+import { outputReserveFor } from "../prompt/assembly";
+import { contextLimit, resolveEndpoint, type Message, type TurnConfig } from "../models/provider";
+import { recordTaskHandoff } from "../team/taskCoordinator";
+import { isWorker } from "../team/workerPolicy";
+import { botIdentity, type BotHandoff } from "../team/botTypes";
 import { adoptHandoffCapacity } from "./runBudget";
-import { modelReasoningSnapshot, runReasoning } from "./models/modelReasoning";
+import { modelReasoningSnapshot, runReasoning } from "../models/modelReasoning";
 import { logCapacity } from "./runTelemetry";
-import { hasSelectedSharedScreen } from "./integrations/sharedScreen";
-import { hasSelectedBrowserTarget } from "./integrations/browserTarget";
+import { hasSelectedSharedScreen } from "../integrations/sharedScreen";
+import { hasSelectedBrowserTarget } from "../integrations/browserTarget";
 import type { HandoffGuard, OutputBudget, RunContext, RunLedger, Speaker } from "./runLoopState";
 
 /**
@@ -21,8 +21,8 @@ import type { HandoffGuard, OutputBudget, RunContext, RunLedger, Speaker } from 
  * reassigns the speaker (bot, endpoint, model) and the only code that arms the
  * handoff guard (`approved`, `pendingReply`), so it lives on its own; the
  * recipient's output ceiling is adopted through adoptHandoffCapacity in
- * lib/runBudget.ts, the ledger's served model is also refreshed per round in
- * lib/llm.ts and the guard's repair counter advances in lib/runLoopCompletion.ts.
+ * lib/agent/runBudget.ts, the ledger's served model is also refreshed per round in
+ * lib/agent/llm.ts and the guard's repair counter advances in lib/agent/runLoopCompletion.ts.
  * The callback is created per tool call, at the
  * dispatch site, because it must see the messages as they were actually sent
  * (a context retry rebinds them) and the size of the current tool batch.

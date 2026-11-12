@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, getRun } from "../lib/storage/db.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
-import { executeRun } from "../lib/execution.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
+import { executeRun } from "../lib/agent/execution.ts";
 import { taskContext } from "../lib/team/taskCoordinator.ts";
 
 /**
@@ -159,7 +159,7 @@ test("a follow-up the user stops while the model is being discovered has spent n
 test("a fresh chat whose time limit fires after its brief, while the model is being discovered, has spent no metered request", async () => {
   const { run } = await setup({ tool_group: "research" }, { discoveryMs: 1500 });
   const { timeline: t, runId } = await run("Compare two storage engines and write the comparison to notes.md.", undefined, {
-    // As lib/runs.ts does when the run's deadline passes.
+    // As lib/agent/runs.ts does when the run's deadline passes.
     watch: (entry, kind, edge) => { if (kind === "brief" && edge === "end") setTimeout(() => entry.controller.abort(new DOMException("Run reached its 60s time limit.", "TimeoutError")), 250); },
   });
   console.log(`  timed-out fresh chat: ${show(t)}`);

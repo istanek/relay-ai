@@ -5,7 +5,7 @@ import { capsThinking, fallbackThinking, knownThinking, parseThinking, reasoning
 import { modelContext } from "../lib/models/modelContext.ts";
 import { completeText, resolveEndpoint } from "../lib/models/provider.ts";
 import { addMessage, closeDb, createConversation, listMessages } from "../lib/storage/db.ts";
-import { runChat } from "../lib/llm.ts";
+import { runChat } from "../lib/agent/llm.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanup = [];

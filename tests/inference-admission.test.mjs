@@ -6,7 +6,7 @@ import { taskModelFetch, withTaskUsageContext } from '../lib/team/taskUsageConte
 import { streamTurn } from '../lib/models/provider.ts';
 import { newTurnTelemetry } from '../lib/models/turnTelemetry.ts';
 import { closeDb, createConversation, db } from '../lib/storage/db.ts';
-import { beginRun, stopRun } from '../lib/runs.ts';
+import { beginRun, stopRun } from '../lib/agent/runs.ts';
 import { fakeProvider, reply, tempWorkspace } from './helpers.mjs';
 
 const cleanup = [], env = { ...process.env };

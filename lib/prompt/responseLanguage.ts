@@ -11,7 +11,7 @@
  * Anything else returns null and the prompt falls back to asking the model, which is today's
  * behaviour: never worse, and a new language is a row in MARKERS plus its own test.
  */
-import { isContinuePrompt } from "../continuePrompt";
+import { isContinuePrompt } from "../agent/continuePrompt";
 
 export type ResponseLanguage = { code: "cs" | "en"; name: string };
 
@@ -92,7 +92,7 @@ export function detectLanguage(text: string): ResponseLanguage | null {
  * The language to answer in, given the conversation's user messages oldest first. The newest message
  * that says anything decides; "ok" or a pasted path keeps whatever the user was speaking before it,
  * which is the rule the prompt always stated and never enforced. Continue's own English sentence is
- * the app speaking, not the user, so it decides nothing (lib/continuePrompt.ts).
+ * the app speaking, not the user, so it decides nothing (lib/agent/continuePrompt.ts).
  */
 export function responseLanguage(userMessages: string[]): ResponseLanguage | null {
   for (let index = userMessages.length - 1; index >= 0; index--) {

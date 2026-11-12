@@ -1,7 +1,7 @@
 import type { MessageRow } from "../storage/db";
 import { contractForModel } from "../harness/contract";
 import type { PlanStep, TaskContract } from "../types";
-import { argumentCharGuide } from "../outputBudget";
+import { argumentCharGuide } from "../agent/outputBudget";
 
 /**
  * Append-only prompts (speed plan step 4). llama.cpp and cloud prompt caches

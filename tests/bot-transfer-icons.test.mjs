@@ -13,7 +13,7 @@ import { exportBotBundle, previewBotImport, importBotBundle } from "../lib/team/
 import { parseBotBundle } from "../lib/team/botTransferValidation.ts";
 import { resizeBotIcon, generateBotIcon } from "../lib/team/botIconGeneration.ts";
 import { validBotImage, BOT_ICON_SIZE, BOT_ICON_MAX_CHARS } from "../lib/team/botImage.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { reviewEvidence } from "../lib/review/reviewEvidence.ts";
 import { searchSessions } from "../lib/memory/agentMemory.ts";

@@ -3,7 +3,7 @@ import { getBot } from "./bots";
 import { botIdentity, type BotIdentity } from "./botTypes";
 import type { TeamActivityNode, TeamActivityEdge, TeamActivitySnapshot } from "./teamActivityTypes";
 import type { RunStatus } from "../types";
-import { attemptActivities, recordedTaskPhase, terminalRunLabel } from "../attemptActivity";
+import { attemptActivities, recordedTaskPhase, terminalRunLabel } from "../agent/attemptActivity";
 
 type Row = { id: string; conversation_id: string; bot_snapshot: string; actor: string | null; bot_id: string;
   title: string; task: string | null; parent_id: string | null; coding: number; status: RunStatus; error: string;

@@ -37,7 +37,7 @@ Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", SPARK
 
 const { useProvider } = await import("../tests/helpers.mjs");
 const { addMessage, closeDb, createConversation, finishRun, getAgentState, saveRunContextBlock } = await import("../lib/storage/db.ts");
-const { beginRun } = await import("../lib/runs.ts");
+const { beginRun } = await import("../lib/agent/runs.ts");
 const { prepareMessages } = await import("../lib/prompt/assembly.ts");
 const { resolveEndpoint } = await import("../lib/models/provider.ts");
 const { getBot } = await import("../lib/team/bots.ts");

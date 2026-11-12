@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { addMessage, closeDb, createConversation, db, finishRun } from '../lib/storage/db.ts';
-import { beginRun } from '../lib/runs.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { getBot } from '../lib/team/bots.ts';
 import { availableTools } from '../lib/tools/tools.ts';
 import { asWorker, asCodingWorker } from '../lib/team/workerPolicy.ts';

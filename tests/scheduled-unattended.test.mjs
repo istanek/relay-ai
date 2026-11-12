@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { db, closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { createTask, changeTask, scheduledTasks, tickTasks, settleTasks, stopScheduler, SCHEDULE_FAILURE_LIMIT } from "../lib/team/scheduledTasks.ts";
 import { scheduledRunInstruction } from "../lib/prompt/prompts.ts";
 import { RUN_CONTEXT_LABEL } from "../lib/prompt/runContext.ts";

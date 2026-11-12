@@ -1,5 +1,5 @@
 import type { BotIdentity } from "./botTypes";
-import type { AttemptActivity } from "../attemptActivity";
+import type { AttemptActivity } from "../agent/attemptActivity";
 
 export type TeamActivityRunNode = {
   id: string; runId: string | null; conversationId: string; bot: BotIdentity;

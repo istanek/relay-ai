@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, db, getRun } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
-import { executeRun } from "../lib/execution.ts";
+import { beginRun } from "../lib/agent/runs.ts";
+import { executeRun } from "../lib/agent/execution.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {

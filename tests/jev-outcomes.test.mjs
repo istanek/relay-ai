@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { closeDb, createConversation, db, finishRun, insertRun, addMessage, saveReceipt } from '../lib/storage/db.ts';
-import { beginRun } from '../lib/runs.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { bindRunToTask, recordTaskUsage } from '../lib/team/taskCoordinator.ts';
 import { beginJevRequest, finishJevRequest, withJevUsageBatch, currentJevUsageBatch } from '../lib/review/jevUsage.ts';
 import { withRoutingUsageBatch, bindRoutingUsageToRun } from '../lib/review/jevRoutingUsage.ts';

@@ -25,8 +25,8 @@ try {
     process.env.LLM_BENCH_URL = provider.url;
   }
   database = await import("../lib/storage/db.ts");
-  const { beginRun } = await import("../lib/runs.ts");
-  const { executeRun } = await import("../lib/execution.ts");
+  const { beginRun } = await import("../lib/agent/runs.ts");
+  const { executeRun } = await import("../lib/agent/execution.ts");
   const { saveBot, getBot } = await import("../lib/team/bots.ts");
   saveBot({ ...getBot("spark"), handoffs: false, teammates: [], endpoint: "bench", model: process.env.LLM_MODEL,
     instructions: "Complete the user's bounded workspace task, inspect the supplied files, preserve unrelated content, and verify the result. If an input is missing, explain that and ask for it. Do not use network services or files outside this workspace.",

@@ -1,63 +1,63 @@
-import { addMessage, appendRuntimeNote, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "./storage/db";
-import { responseLanguage } from "./prompt/responseLanguage";
-import { createPlanningEvidence } from "./prompt/runEvidenceContext";
-import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "./prompt/assembly";
-import { availableTools } from "./tools/tools";
-import { toolExecutionPolicy } from "./tools/toolExecutionPolicy";
-import { codingInstruction, codingIntakeInstruction } from "./team/codingOrchestrationState";
-import { log } from "./platform/log";
-import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./models/provider";
-import { modelContext, reportedContextLimit } from "./models/modelContext";
-import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "./prompt/promptHead";
-import { recallTaskMemory } from "./memory/memoryRecall";
-import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "./prompt/runContext";
-import { judgeCheckableOutcome, judgePlan } from "./review/typesafe";
-import { codingReviewApplicability } from "./review/reviewApplicability";
-import { workspaceRoot } from "./tools/workspace";
-import type { Emit, RunStats, RunStatus } from "./types";
+import { addMessage, appendRuntimeNote, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "../storage/db";
+import { responseLanguage } from "../prompt/responseLanguage";
+import { createPlanningEvidence } from "../prompt/runEvidenceContext";
+import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "../prompt/assembly";
+import { availableTools } from "../tools/tools";
+import { toolExecutionPolicy } from "../tools/toolExecutionPolicy";
+import { codingInstruction, codingIntakeInstruction } from "../team/codingOrchestrationState";
+import { log } from "../platform/log";
+import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "../models/provider";
+import { modelContext, reportedContextLimit } from "../models/modelContext";
+import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "../prompt/promptHead";
+import { recallTaskMemory } from "../memory/memoryRecall";
+import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "../prompt/runContext";
+import { judgeCheckableOutcome, judgePlan } from "../review/typesafe";
+import { codingReviewApplicability } from "../review/reviewApplicability";
+import { workspaceRoot } from "../tools/workspace";
+import type { Emit, RunStats, RunStatus } from "../types";
 import { OUTPUT_RECOVERY_HINT, OutputLimitError, effectiveOutputTokens, limitToTell, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, statedOutputTokens } from "./outputBudget";
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
-import { isWorker } from "./team/workerPolicy";
-import type { ScheduledRunInfo } from "./team/taskTypes";
-import { scheduledRunInstruction } from "./prompt/prompts";
+import { isWorker } from "../team/workerPolicy";
+import type { ScheduledRunInfo } from "../team/taskTypes";
+import { scheduledRunInstruction } from "../prompt/prompts";
 import { conversationTitle } from "./chatTitles";
-import { bots, getBot, personaInstruction } from "./team/bots";
-import { botIdentity, type BotProfile } from "./team/botTypes";
-import { approvedHandoffInstruction } from "./team/handoffContinuation";
-import { withGoogleRun, googleAccountInstructions } from "./integrations/googleWorkspacePolicy";
-import { withResearchBudget } from "./tools/researchBudget";
+import { bots, getBot, personaInstruction } from "../team/bots";
+import { botIdentity, type BotProfile } from "../team/botTypes";
+import { approvedHandoffInstruction } from "../team/handoffContinuation";
+import { withGoogleRun, googleAccountInstructions } from "../integrations/googleWorkspacePolicy";
+import { withResearchBudget } from "../tools/researchBudget";
 import { recoveryInstruction } from "./runRecovery";
-import { handoffReferenceInstruction } from "./team/handoffReference";
+import { handoffReferenceInstruction } from "../team/handoffReference";
 import { RunProgress, PROGRESS_CORRECTION } from "./runProgress";
 import { RunRecoveryEpisode } from "./runRecoveryEpisode";
 import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./steering";
-import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "./review/artifactVerification";
-import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "./team/taskCoordinator";
-import { withTaskUsageContext, withTaskUsagePhase } from "./team/taskUsageContext";
+import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
+import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "../team/taskCoordinator";
+import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, unusableResponseReason, prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
 import { runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
 import { closesAfterUnusable } from "./runLoopTurn";
 import { isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery, outputCutoff } from "./runLoopTurn";
-import { InterruptedModelStreamError } from "./models/interruptedStream";
+import { InterruptedModelStreamError } from "../models/interruptedStream";
 import { encodeAnswerDetail, onlyTextToolCalls, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
 import { dispatchToolCall, type RecordedToolOutcome } from "./runLoopDispatch";
 import { checkpointCodingWorker, closeVerifiedWorkerBatch, evaluateFinalAnswer, runResumeVerification, runInspectedCodingVerification } from "./runLoopCompletion";
 import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
-import { newTurnTelemetry } from "./models/turnTelemetry";
-import { modelReasoningSnapshot, runReasoning } from "./models/modelReasoning";
-import { echoAtRunStart } from "./prompt/reasoningEcho";
-import { suggestSkills } from "./review/jevAssistance";
-import { jevRunInstruction } from "./review/jevRunContext";
-import { missingRequestBrief } from "./review/requestBrief";
-import { runEvidenceContract } from "./prompt/runEvidenceContext";
-import { hasSelectedSharedScreen } from "./integrations/sharedScreen";
-import { chromeReadRequested, shouldSelectCurrentChromeTab } from "./integrations/chromeAuto";
-import { pinBrowserTarget } from "./integrations/browserTarget";
-import type { ModelReasoning } from "./storage/uiPreferenceTypes";
+import { newTurnTelemetry } from "../models/turnTelemetry";
+import { modelReasoningSnapshot, runReasoning } from "../models/modelReasoning";
+import { echoAtRunStart } from "../prompt/reasoningEcho";
+import { suggestSkills } from "../review/jevAssistance";
+import { jevRunInstruction } from "../review/jevRunContext";
+import { missingRequestBrief } from "../review/requestBrief";
+import { runEvidenceContract } from "../prompt/runEvidenceContext";
+import { hasSelectedSharedScreen } from "../integrations/sharedScreen";
+import { chromeReadRequested, shouldSelectCurrentChromeTab } from "../integrations/chromeAuto";
+import { pinBrowserTarget } from "../integrations/browserTarget";
+import type { ModelReasoning } from "../storage/uiPreferenceTypes";
 export { parseArguments } from "./runLoopDispatch";
-export { readConfig, resolveEndpoint, backendQuirks } from "./models/provider";
-export type { Endpoint, EndpointType, LlmConfig } from "./models/provider";
+export { readConfig, resolveEndpoint, backendQuirks } from "../models/provider";
+export type { Endpoint, EndpointType, LlmConfig } from "../models/provider";
 
 export async function summariseTitle(question: string, answer: string, options: { endpoint?: string; model?: string; signal?: AbortSignal } = {}): Promise<string> {
   const model = options.model || readConfig().defaultModel;
@@ -90,10 +90,10 @@ export async function runChat(conversationId: string, emit: Emit, options: ChatO
  * order and every recorded call gets a result row; a closing answer without
  * tools ends the attempt when a budget runs out. The loop keeps the control
  * flow (every continue/break/throw) and the streaming callbacks; the state
- * lives in the records of lib/runLoopState.ts and the self-contained effects in
- * lib/runLoopTurn.ts (recoveries), lib/runLoopHandoff.ts (the approved
- * handoff), lib/runLoopDispatch.ts (one tool call) and
- * lib/runLoopCompletion.ts (the gates before a final answer counts).
+ * lives in the records of lib/agent/runLoopState.ts and the self-contained effects in
+ * lib/agent/runLoopTurn.ts (recoveries), lib/agent/runLoopHandoff.ts (the approved
+ * handoff), lib/agent/runLoopDispatch.ts (one tool call) and
+ * lib/agent/runLoopCompletion.ts (the gates before a final answer counts).
  */
 async function runChatWithAccounts(conversationId: string, emit: Emit, options: ChatOptions): Promise<RunOutcome> {
   const settings = readConfig();
@@ -528,7 +528,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           icon: "chart", state: waiting ? "active" : step.signal?.aborted ? "stopped" : "done",
           detail: waiting ? "Another request is using this model server. This task will continue automatically; Stop cancels the wait."
             : step.signal?.aborted ? "Stopped before this request was sent to the model." : "The queued request has started." }),
-        onRetryWait: (retry: import("./models/providerRetry").ProviderRetry | null) => emit({ type: "stage", id: `provider_wait_${stored.id}`,
+        onRetryWait: (retry: import("../models/providerRetry").ProviderRetry | null) => emit({ type: "stage", id: `provider_wait_${stored.id}`,
           label: "Waiting for model server", icon: "chart", state: retry ? "active" : step.signal?.aborted ? "stopped" : "done",
           ...(retry ? { detail: `The model server returned HTTP ${retry.status}. Retrying in ${Math.ceil(retry.delayMs / 1000)} s.` } : {}) }),
         telemetry: newTurnTelemetry(),

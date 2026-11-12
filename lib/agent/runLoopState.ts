@@ -1,13 +1,13 @@
-import type { Emit, RunStats, RunStatus } from "./types";
-import type { BotHandoff, BotProfile } from "./team/botTypes";
-import type { Endpoint, LlmConfig } from "./models/provider";
+import type { Emit, RunStats, RunStatus } from "../types";
+import type { BotHandoff, BotProfile } from "../team/botTypes";
+import type { Endpoint, LlmConfig } from "../models/provider";
 import type { RunProgress } from "./runProgress";
-import type { ModelReasoning } from "./storage/uiPreferenceTypes";
+import type { ModelReasoning } from "../storage/uiPreferenceTypes";
 import { speedStats, type SpeedLedger } from "./runTelemetry";
 
 /**
  * The state of one agent run, split into small records that the loop in
- * lib/llm.ts and the modules it delegates to share by reference. Each record
+ * lib/agent/llm.ts and the modules it delegates to share by reference. Each record
  * has one owner: nothing here is copied, and a handoff or a recovery mutates
  * the same object every closure reads. Types only, plus small helpers.
  */
@@ -24,7 +24,7 @@ export type Speaker = { bot: BotProfile; endpoint: Endpoint; model: string; hand
 export type HandoffGuard = { approved?: BotHandoff; pendingReply: boolean; repair: boolean; repairs: number };
 /** Recovery counts for telemetry; semantic recovery is guarded by finding/evidence fingerprints, not this count. */
 export type RecoveryCounters = { semanticRepairs: number; outputRecoveries: number; streamRecoveries: number; lastOutputRecoveryRound?: number };
-/** The output ceiling a reported context or handoff may change; lib/runBudget.ts owns its mutations.
+/** The output ceiling a reported context or handoff may change; lib/agent/runBudget.ts owns its mutations.
  * recoveringOutput lowers reasoning (also for a handoff recipient); resumedFromCutoff alone puts the recovery hint in
  * the run block, because within a run the recover_output tool result already carries it. */
 export type OutputBudget = { outputCeiling: number; recoveringOutput: boolean; resumedFromCutoff?: boolean };

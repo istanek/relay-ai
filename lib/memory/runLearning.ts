@@ -4,7 +4,7 @@ import { backupAgentRun } from "../integrations/obsidian";
 import { learnFromSnapshot, type LearningSnapshot } from "./learning";
 import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
 import { describeError, log } from "../platform/log";
-import { runFamilyIds } from "../runFamily";
+import { runFamilyIds } from "../agent/runFamily";
 
 type Job = { conversationId: string; controller: AbortController; done: Promise<void> };
 // One owner across Next server chunks. These jobs never count as active chat runs.

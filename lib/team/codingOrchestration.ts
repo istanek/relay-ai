@@ -1,11 +1,11 @@
 import { addMessage, createConversation, db, finishRun, getAgentState, getRun, listMessages, saveContract, saveVerification } from "../storage/db";
-import { beginRun, stopRun } from "../runs";
+import { beginRun, stopRun } from "../agent/runs";
 import { asCodingWorker, isWorker } from "./workerPolicy";
 import { getBot } from "./bots";
 import { resolveEndpoint } from "../models/provider";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { operationsForRun, releaseWorkspaceWriter } from "../tools/toolOperations";
-import { quiesceRunResources } from "../runResources";
+import { quiesceRunResources } from "../agent/runResources";
 import { artifactManifest, artifactPaths, verificationIsCurrent, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
 import { uniqueArtifactPaths } from "../review/artifactPaths";
 import { codingChildren, codingConnectionHash, codingContractRequirement, codingStore, codingTask } from "./codingOrchestrationState";
@@ -15,7 +15,7 @@ import { splitHandle } from "../prompt/observations";
 import { readFileSync, realpathSync } from "node:fs";
 import { extname, relative, resolve } from "node:path";
 import { readableAsText, resolveInside } from "../tools/workspace";
-import { childWriteProgress } from "../codeProgress";
+import { childWriteProgress } from "../agent/codeProgress";
 import type { CodingPhase } from "../harness/completion";
 import { getFileChange, listFileChanges } from "../tools/fileChanges";
 import { lineDiff } from "../platform/lineDiff";
@@ -127,7 +127,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   const writeProgress = childWriteProgress(context.emit, step, stepDetail);
   try {
     // Loaded only after the loop/catalog have initialized; completion also imports the evidence gate below.
-    const { executeRun } = await import("../execution");
+    const { executeRun } = await import("../agent/execution");
     const result = await asCodingWorker(() => executeRun(child, event => {
       if (event.type === "code_preview") { context.emit?.(event); writeProgress(event); }
       if (event.type === "browser_view" && event.runId === child.run.id && event.conversationId === child.run.conversation_id) {

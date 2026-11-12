@@ -17,7 +17,7 @@ import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
  */
 const clock = installReplayClock(); // before any app module reads the time
 const { addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages, listRuns, saveRunContextBlock } = await import("../lib/storage/db.ts");
-const { beginRun } = await import("../lib/runs.ts");
+const { beginRun } = await import("../lib/agent/runs.ts");
 const { sseData } = await import("../lib/platform/sse.ts");
 const { prepareMessages, requestWindow } = await import("../lib/prompt/assembly.ts");
 const { resolveEndpoint } = await import("../lib/models/provider.ts");

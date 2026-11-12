@@ -1,5 +1,5 @@
 "use client";
-import { RECOMMENDED_OUTPUT_TOKENS } from "@/lib/outputBudget";
+import { RECOMMENDED_OUTPUT_TOKENS } from "@/lib/agent/outputBudget";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ConnectionSettings, EndpointModels, HarnessSettings } from "@/lib/types";
 import ContextSelect from "./ContextSelect";

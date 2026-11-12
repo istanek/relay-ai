@@ -84,7 +84,7 @@ when the process exits, half a second after a line that looks like readiness
 stops, and after ten seconds at the latest. A blank line starts no timer, and
 neither does PowerShell's CLIXML header any more: it used to, so a server that
 needed more than about two seconds came back with no output. The process then
-belongs to its run: `lib/execution.ts` stops it when the run's loop ends, before
+belongs to its run: `lib/agent/execution.ts` stops it when the run's loop ends, before
 the receipt is written and the writer is released; the run waits at most 20 s
 for that, and a process whose end is not confirmed by then keeps the workspace
 reserved. At most four run at once per run; a fifth is refused before its

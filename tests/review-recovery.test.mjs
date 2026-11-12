@@ -4,15 +4,15 @@ import { join } from "node:path";
 import { existsSync, writeFileSync } from "node:fs";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getJudgment, listMessages, saveContract } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { bots, getBot } from "../lib/team/bots.ts";
 import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
-import { RunProgress } from "../lib/runProgress.ts";
-import { evaluateFinalAnswer } from "../lib/runLoopCompletion.ts";
-import { dispatchToolCall } from "../lib/runLoopDispatch.ts";
+import { RunProgress } from "../lib/agent/runProgress.ts";
+import { evaluateFinalAnswer } from "../lib/agent/runLoopCompletion.ts";
+import { dispatchToolCall } from "../lib/agent/runLoopDispatch.ts";
 import { currentReviewRecovery, reviewRecoveryIssues, assertReviewRecoveryTool } from "../lib/review/reviewRecovery.ts";
 import { REVIEW_THRESHOLDS } from "../lib/review/reviewPresentation.ts";
-import { CONTINUE_PROMPT } from "../lib/continuePrompt.ts";
+import { CONTINUE_PROMPT } from "../lib/agent/continuePrompt.ts";
 
 const initial = { ...process.env }, cleanup = [];
 afterEach(async () => {

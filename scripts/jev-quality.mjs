@@ -71,7 +71,7 @@ const observer = qualityTransport({ fetchImpl: live ? originalFetch : mock, endp
 globalThis.fetch = observer.fetch;
 try {
   db = await import("../lib/storage/db.ts");
-  const { beginRun } = await import("../lib/runs.ts"), { automaticTaskRoute } = await import("../lib/team/taskRouting.ts"), { reviewAnswer } = await import("../lib/review/typesafe.ts");
+  const { beginRun } = await import("../lib/agent/runs.ts"), { automaticTaskRoute } = await import("../lib/team/taskRouting.ts"), { reviewAnswer } = await import("../lib/review/typesafe.ts");
   const { suggestSkills, inspectExternalContent } = await import("../lib/review/jevAssistance.ts"), { addSkill } = await import("../lib/tools/skills.ts");
   const { pinCodingConfig, prepareCodingConfig } = await import("../lib/team/codingOrchestrationState.ts"), { automaticCodingConfig } = await import("../lib/team/codingRouting.ts");
   const prepareHistory = async (conv, scenario, workspace) => {

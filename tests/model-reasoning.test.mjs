@@ -12,9 +12,9 @@ import { reasoningFor, reasoningLabel, THINKING_BUDGET, THINKING_BUDGET_MESSAGE 
 import { ANTHROPIC_REASONING_NOTE, budgetNote, connectionReasoningOptions, reasoningMenu, reasoningOutcome } from "../lib/models/reasoningMenu.ts";
 import { templateReasoning } from "../lib/models/templateReasoning.ts";
 import { CODER_NEXT_TEMPLATE, LAGUNA_TEMPLATE, QWEN38_TEMPLATE, qwen38EffortError } from "./fixtures/chat-templates.mjs";
-import { adoptHandoffCapacity } from "../lib/runBudget.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
-import { executeRun } from "../lib/execution.ts";
+import { adoptHandoffCapacity } from "../lib/agent/runBudget.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
+import { executeRun } from "../lib/agent/execution.ts";
 import { getBot, saveBot } from "../lib/team/bots.ts";
 import { createTask, settleTasks, stopScheduler, tickTasks } from "../lib/team/scheduledTasks.ts";
 import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";

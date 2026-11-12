@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { addAttachment, addMessage, closeDb, createConversation, listMessages, finishRun } from '../lib/storage/db.ts';
-import { runChat } from '../lib/llm.ts';
+import { runChat } from '../lib/agent/llm.ts';
 import { startSharedScreen, stopSharedScreen, pauseSharedScreen, updateSharedScreen, setScreenControl, hasScreenControl } from '../lib/integrations/sharedScreen.ts';
 import { asWorker } from '../lib/team/workerPolicy.ts';
 import { completeChromeRead } from '../lib/integrations/chromeAuto.ts';
-import { beginRun } from '../lib/runs.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { jevAnswers, tempWorkspace, useProvider } from './helpers.mjs';
 
 const env = { ...process.env }, originalFetch = globalThis.fetch, cleanups = [];

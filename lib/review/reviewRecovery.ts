@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { getAgentState, listMessages } from "../storage/db";
-import { isContinuePrompt } from "../continuePrompt";
+import { isContinuePrompt } from "../agent/continuePrompt";
 import { splitHandle } from "../prompt/observations";
 import { blockingGaps } from "./reviewCoverage";
 import { storedThresholds } from "./reviewPresentation";
-import type { RunContext } from "../runLoopState";
+import type { RunContext } from "../agent/runLoopState";
 import type { SemanticReview } from "../types";
 
 export type ReviewRecoveryIssue = { id: string; kind: "unmet_criterion" | "contradicted_source" | "missing_source";

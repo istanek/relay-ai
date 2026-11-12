@@ -9,7 +9,7 @@ import { addSkill, readSkill, listSkills, updateSkill, removeSkill, skillInstruc
 import { inspectSkill } from "../lib/tools/skillCompatibility.ts";
 import { availableTools, executeTool } from "../lib/tools/tools.ts";
 import { POST } from "../app/api/integrations/route.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 const initial = { ...process.env }, cleanups = [];

@@ -16,7 +16,7 @@ import { log } from "../lib/platform/log.ts";
 import { closeDb, createConversation, finishRun, getConversation, addMessage, saveReceipt } from "../lib/storage/db.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
 import { GET as exportReceipt } from "../app/api/runs/[id]/receipt/route.ts";
-import { diagnosticsReport } from "../lib/diagnostics.ts";
+import { diagnosticsReport } from "../lib/agent/diagnostics.ts";
 import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { listModels } from "../lib/models/modelDiscovery.ts";
 import { connectionSettings, connectionConfigValues } from "../lib/models/connections.ts";
@@ -24,7 +24,7 @@ import { listMcpTools, mcpRequirements, mcpServers, publicMcpServers, saveMcpSer
 import { getBot, saveBot } from "../lib/team/bots.ts";
 import { exportBotBundle, previewBotImport } from "../lib/team/botTransfer.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { approveCodingAction, decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { GET as settingsGet, POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";

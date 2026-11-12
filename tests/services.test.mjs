@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { closeDb, createConversation, addMessage, addAttachment, listMessages, finishRun, getJudgment, saveContract } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { harnessSettings } from "../lib/storage/harnessSettings.ts";
 import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { connectionSettings, connectionConfigValues } from "../lib/models/connections.ts";

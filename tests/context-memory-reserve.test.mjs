@@ -145,7 +145,7 @@ test("run block and note framing takes no response room below 1 KiB, comes from 
   assert.ok(prepared.estimatedTokens + small.maxTokens + MARGIN > tight, "the framing uses the margin");
   assert.ok(prepared.estimatedTokens + small.maxTokens + MARGIN <= tight + 100, "only the framing uses it");
   // The head states the run's ceiling where it used to state this request's limit, a few tokens more; limitOverhead
-  // (lib/llm.ts) lets those use the margin too. Past the largest response that fits without it, one fits with it.
+  // (lib/agent/llm.ts) lets those use the margin too. Past the largest response that fits without it, one fits with it.
   const fits = (maxTokens, limitOverhead) => prepareMessages(conversation.id, 1, { ...small, maxTokens, limitOverhead }, temp.path).then(() => true, () => false);
   let most = small.maxTokens, over = tight;
   while (most + 1 < over) { const middle = Math.floor((most + over) / 2); if (await fits(middle, 0)) most = middle; else over = middle; }

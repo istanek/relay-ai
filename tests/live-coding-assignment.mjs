@@ -36,7 +36,7 @@ Object.assign(process.env,{SPARK_CHAT_DB:join(temp.path,'history.db'),SPARK_DEFA
   AGENT_MAX_RUN_SECONDS:'900',SPARK_TASK_MAX_ROUNDS:'1000'});
 const {addMessage,closeDb,createConversation,db,finishRun,getRun,setSetting}=await import('../lib/storage/db.ts');
 const {getBot}=await import('../lib/team/bots.ts');
-const {beginRun}=await import('../lib/runs.ts');
+const {beginRun}=await import('../lib/agent/runs.ts');
 const {recordTaskContract}=await import('../lib/team/taskCoordinator.ts');
 const {pinCodingConfig,prepareCodingConfig,saveCodingOrchestrationConfig}=await import('../lib/team/codingOrchestrationState.ts');
 const {dispatchCodingWorker}=await import('../lib/team/codingOrchestration.ts');

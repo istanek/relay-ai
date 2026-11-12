@@ -1,7 +1,7 @@
 import { getSetting, setSetting } from "./db";
 import { boundedNumber } from "../platform/limits";
 import type { HarnessSettings } from "../types";
-import { RECOMMENDED_OUTPUT_TOKENS } from "../outputBudget";
+import { RECOMMENDED_OUTPUT_TOKENS } from "../agent/outputBudget";
 
 export function harnessSettings(): HarnessSettings {
   let saved: Partial<HarnessSettings> = {};

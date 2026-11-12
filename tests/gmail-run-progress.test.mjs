@@ -1,12 +1,12 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { RunProgress } from '../lib/runProgress.ts';
-import { attemptToolRounds } from '../lib/runBudget.ts';
+import { RunProgress } from '../lib/agent/runProgress.ts';
+import { attemptToolRounds } from '../lib/agent/runBudget.ts';
 import { harnessSettings } from '../lib/storage/harnessSettings.ts';
 import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages, setSetting } from '../lib/storage/db.ts';
-import { beginRun } from '../lib/runs.ts';
-import { runChat } from '../lib/llm.ts';
+import { beginRun } from '../lib/agent/runs.ts';
+import { runChat } from '../lib/agent/llm.ts';
 import { taskContext } from '../lib/team/taskCoordinator.ts';
 import { withTaskUsageContext, withTaskUsagePhase } from '../lib/team/taskUsageContext.ts';
 import { resolveEndpoint, streamTurn } from '../lib/models/provider.ts';

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages } from "../lib/storage/db.ts";
-import { runChat } from "../lib/llm.ts";
-import { beginRun } from "../lib/runs.ts";
+import { runChat } from "../lib/agent/llm.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 /**
@@ -96,7 +96,7 @@ test("S3: repeated unchanged actions are measured after execution and end after 
   }, { ledgerCap: 40 });
   assert.equal(trace.outcome.status, "needs_review");
   assert.match(trace.outcome.reason, /no new evidence or changed result/);
-  // A plan update without new evidence is neutral bookkeeping for at most two in a row (lib/runProgress.ts).
+  // A plan update without new evidence is neutral bookkeeping for at most two in a row (lib/agent/runProgress.ts).
   assert.equal(trace.outcome.stats.toolCalls, 10, "Initial plan, two neutral repeats, then seven measured no-ops; the third valid call is never preempted.");
   assert.equal(trace.toolRows.length, 10);assert.ok(trace.toolRows.every(row=>row.state==='done'));
   assert.equal(trace.events.filter(event=>event.startsWith('stage:progress_')&&event.endsWith(':warning')).length,1);

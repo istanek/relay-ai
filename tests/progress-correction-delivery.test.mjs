@@ -4,9 +4,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages, saveContract } from '../lib/storage/db.ts';
-import { beginRun, stopRun } from '../lib/runs.ts';
-import { runChat } from '../lib/llm.ts';
-import { RunProgress, PROGRESS_CORRECTION } from '../lib/runProgress.ts';
+import { beginRun, stopRun } from '../lib/agent/runs.ts';
+import { runChat } from '../lib/agent/llm.ts';
+import { RunProgress, PROGRESS_CORRECTION } from '../lib/agent/runProgress.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 
 const cleanup = [], original = { ...process.env };

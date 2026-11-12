@@ -4,7 +4,7 @@ import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/s
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { startWorkspaceCommand, type CommandResult } from "../tools/workspace";
-import { registerRunResource } from "../runResources";
+import { registerRunResource } from "../agent/runResources";
 import type { OperationResource } from "../tools/toolOperations";
 
 /** The same process lifetime boundary as run_command, with a protocol stdin.

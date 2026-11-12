@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { addAttachment, addMessage, closeDb, createConversation, finishRun, getJudgment, imageAttachmentCounts } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { reviewAnswer } from "../lib/review/typesafe.ts";
 import { reviewReason, reviewRoute } from "../lib/review/reviewPresentation.ts";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";

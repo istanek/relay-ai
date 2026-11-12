@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun } from "../lib/storage/db.ts";
 import { searchConversations } from "../lib/storage/conversationSearch.ts";
 import { GET } from "../app/api/conversations/route.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { codingStore, pinCodingConfig, prepareCodingConfig } from "../lib/team/codingOrchestrationState.ts";
 import { taskContext } from "../lib/team/taskCoordinator.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";

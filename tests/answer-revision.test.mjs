@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { encodeAnswerDetail, decodeAnswerDetail } from "../lib/answerRevision.ts";
+import { encodeAnswerDetail, decodeAnswerDetail } from "../lib/agent/answerRevision.ts";
 import { toTurns, newTurn } from "../lib/chatTurns.ts";
 import { presentResponses } from "../lib/responsePresentation.ts";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/chatView.ts";

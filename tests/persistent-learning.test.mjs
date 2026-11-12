@@ -4,7 +4,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
 import { db, closeDb, createConversation, addMessage, finishRun, setSetting, saveReceipt, deleteConversation } from "../lib/storage/db.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { putAgentMemory, listAgentMemories, forgetAgentMemory, conversationMemories, recordAgentJournal } from "../lib/memory/agentMemory.ts";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS } from "../lib/prompt/promptHead.ts";
 import { currentMemoryRequest, recallTaskMemory, runMemoryActivity } from "../lib/memory/memoryRecall.ts";

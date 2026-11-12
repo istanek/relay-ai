@@ -3,8 +3,8 @@ import { taskContext, taskEvents } from "@/lib/team/taskCoordinator";
 import { operationsForRun } from "@/lib/tools/toolOperations";
 import { getBot } from "@/lib/team/bots";
 import { jevUsageForRun, jevUsageForTask } from "@/lib/review/jevUsage";
-import { runHealth } from "@/lib/runHealth";
-import { independentObservation } from "@/lib/spectreObservation";
+import { runHealth } from "@/lib/agent/runHealth";
+import { independentObservation } from "@/lib/agent/spectreObservation";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

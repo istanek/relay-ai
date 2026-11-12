@@ -7,7 +7,7 @@ import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import { tempWorkspace } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, db, finishRun } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { fetchPage } from "../lib/tools/search.ts";
 import { MAX_PAGE_BYTES, PageAddressError, userNamedHost } from "../lib/tools/pageFetch.ts";
 import { executeTool } from "../lib/tools/tools.ts";
@@ -175,7 +175,7 @@ test("only the user's own words name a host, and a worker's task is the parent m
   assert.equal(userNamedHost(longer, "status.example.org"), true, "a sentence may end after the host");
   // Integration review 2026-10-21: Continue and the reviewer's brief are the app's words; a brief quoting an address that
   // came from a page must not open the private network.
-  const { CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD } = await import("../lib/continuePrompt.ts");
+  const { CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD } = await import("../lib/agent/continuePrompt.ts");
   const continued = conversationWith("Summarise the router guide.", `${REVIEW_CONTINUE_LEAD} The evidence did not show: http://192.168.1.1/admin shows the firmware.`, CONTINUE_PROMPT);
   assert.equal(userNamedHost(continued, "192.168.1.1"), false);
   assert.equal(userNamedHost(conversationWith("Use localhost.example.test for it."), "localhost"), false);

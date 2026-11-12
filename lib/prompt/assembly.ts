@@ -916,7 +916,7 @@ export function sourceReadBudget(conversationId: string, cfg: TurnConfig, worksp
 
 /**
  * The summaries of the observations the request's compaction step will pack and keep, planned with its draft runtime
- * note (lib/llm.ts), before refitting its response limit: the plan measures the packed views with them, so the step never finds a view
+ * note (lib/agent/llm.ts), before refitting its response limit: the plan measures the packed views with them, so the step never finds a view
  * larger than planned, and a view is complete before it is first sent. Without a step, or for a closing answer, nothing
  * is summarized. Returns how many summaries were written.
  */
@@ -1156,6 +1156,6 @@ export async function prepareMessages(conversationId: string, requestIndex: numb
   const record = getAgentState(conversationId).compaction, stepped = record?.atRequest === requestIndex;
   const shape: PrepareShape = { units: units.length, omittedUnits: omitted.length, omittedMessages, packed: selected.reduce((n, unit) => n + unit.packed, 0),
     forced: stepped && Boolean(record.forced), compacted: stepped, memory: stepped ? record.memory ?? "none" : memory ? "reused" : "none" };
-  // omittedIds: the rows this request does not send; a note on one of them is not read, so lib/llm.ts tells it again.
+  // omittedIds: the rows this request does not send; a note on one of them is not read, so lib/agent/llm.ts tells it again.
   return { messages, estimatedTokens, limit, shape, omittedIds: omitted.flatMap(unit => unit.ids) };
 }

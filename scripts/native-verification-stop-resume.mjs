@@ -7,7 +7,7 @@ import { _electron } from 'playwright';
 import '../tests/register.mjs';
 import { launchFolder } from '../tests/helpers.mjs';
 import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun } from '../lib/storage/db.ts';
-import { beginRun, stopRun } from '../lib/runs.ts';
+import { beginRun, stopRun } from '../lib/agent/runs.ts';
 import { executeTool } from '../lib/tools/tools.ts';
 import { saveHarnessSettings } from '../lib/storage/harnessSettings.ts';
 

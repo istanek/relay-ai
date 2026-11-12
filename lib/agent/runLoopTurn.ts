@@ -1,11 +1,11 @@
-import { addMessage, updateMessage } from "./storage/db";
+import { addMessage, updateMessage } from "../storage/db";
 import { endCodeProgress } from "./codeProgress";
 import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, OUTPUT_RECOVERY_STRICT_HINT, PROSE_CONTINUATION_HINT } from "./outputBudget";
-import { InterruptedModelStreamError } from "./models/interruptedStream";
-import { providerWords } from "./models/modelEndpointError";
-import { botIdentity } from "./team/botTypes";
-import { log } from "./platform/log";
-import type { TurnConfig } from "./models/provider";
+import { InterruptedModelStreamError } from "../models/interruptedStream";
+import { providerWords } from "../models/modelEndpointError";
+import { botIdentity } from "../team/botTypes";
+import { log } from "../platform/log";
+import type { TurnConfig } from "../models/provider";
 import type { OutputBudget, RecoveryCounters, RunContext, RunLedger, Speaker } from "./runLoopState";
 
 /**
@@ -28,7 +28,7 @@ export function canRecoverStream(error: unknown, gate: { aborted: boolean; final
  * An unusable response when this episode's one recovery is already used. Nothing in it ran, and asking a third time in
  * the same words gets the same answer: a live run returned the same six tokens twice on a fully cached prompt and
  * ended `failed` with its evidence already collected (2026-11-11). While a request is left, the run closes instead
- * the way a run that stopped making progress closes (lib/llm.ts): one closing turn without tools, judged on the
+ * the way a run that stopped making progress closes (lib/agent/llm.ts): one closing turn without tools, judged on the
  * recorded evidence. A tool call written as text is not here; its text stands as the answer. Without a request left,
  * or in the closing turn itself, the error ends the run as before.
  */

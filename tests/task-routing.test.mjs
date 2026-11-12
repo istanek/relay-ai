@@ -9,7 +9,7 @@ import { automaticTaskRoute } from "../lib/team/taskRouting.ts";
 import { bindCodingRoute } from "../lib/team/codingRouting.ts";
 import { automaticCodingConfig } from "../lib/team/codingRouting.ts";
 import { pinCodingConfig, prepareCodingConfig } from "../lib/team/codingOrchestrationState.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { recordTaskContract } from "../lib/team/taskCoordinator.ts";
 
 import { startSharedScreen, updateSharedScreen, stopSharedScreen } from "../lib/integrations/sharedScreen.ts";

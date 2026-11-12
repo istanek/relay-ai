@@ -12,7 +12,7 @@ import { createRunStopIntents, requestRunStop } from "@/lib/runStop";
 import { detectLanguage } from "@/lib/prompt/responseLanguage";
 import { presentResponses, type PresentedResponse } from "@/lib/responsePresentation";
 import { CONTINUE_PROMPT, continuePrompt, runNotice } from "@/lib/review/reviewPresentation";
-import { isContinuePrompt } from "@/lib/continuePrompt";
+import { isContinuePrompt } from "@/lib/agent/continuePrompt";
 import { deferredDeletes, serverHolds } from "@/lib/storage/undoableDelete";
 import { createDeletionCleanupWatcher } from "@/lib/deletionCleanupClient";
 import type { Attachment, Conversation } from "@/lib/types";

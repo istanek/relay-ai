@@ -26,7 +26,7 @@ function median(values: number[]): number | null {
 
 /**
  * The median prompt-reading rate for this model on this connection, in tokens per second.
- * Keyed on model and endpoint label, which is how the stats are written (lib/runLoopState.ts).
+ * Keyed on model and endpoint label, which is how the stats are written (lib/agent/runLoopState.ts).
  */
 export function typicalPrefillTps(model: string, endpointLabel: string): number | null {
   let rows: { stats: string }[];

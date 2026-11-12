@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun, getConversation, getSetting, listMessages } from '../lib/storage/db.ts';
-import { beginRun } from '../lib/runs.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { recordAgentJournal } from '../lib/memory/agentMemory.ts';
 import { BACKUP_REMOVAL_BUSY, backupDatabase, backupFolder, backupRemovalStatus, restoreDatabase, settleBackupRemoval, startCommittedBackupRemoval } from '../lib/storage/dbBackup.ts';
 import { deletionCleanupStatus, resumeDeletionCleanup } from '../lib/storage/deletionOutbox.ts';
@@ -57,7 +57,7 @@ test('an OS-killed process after delete commit retains journal cleanup and backu
   setup();
   const source = `
     import {createConversation,addMessage,finishRun,deleteConversation} from './lib/storage/db.ts';
-    import {beginRun} from './lib/runs.ts';
+    import {beginRun} from './lib/agent/runs.ts';
     import {recordAgentJournal} from './lib/memory/agentMemory.ts';
     import {backupDatabase} from './lib/storage/dbBackup.ts';
     const conv=createConversation('Crash deletion','spark');

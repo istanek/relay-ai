@@ -1,6 +1,6 @@
-import { db } from "./storage/db";
+import { db } from "../storage/db";
 import type { RunActivitySnapshot } from "./runActivity";
-import type { RunStatus } from "./types";
+import type { RunStatus } from "../types";
 
 export const QUIET_RUN_MS = 5 * 60 * 1000;
 type RunRow = { id: string; conversation_id: string; status: RunStatus; started: number; ended: number | null; cancel_requested: number | null };

@@ -2,7 +2,7 @@ import { db, getAgentState, getConversation, getRun, listMessages, listRuns, new
 import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
 import { harnessSettings } from "../storage/harnessSettings";
 import type { PlanStep, TaskContract } from "../types";
-import { assertRunMayAct } from "../runLifecycle";
+import { assertRunMayAct } from "../agent/runLifecycle";
 import { contractDigest, readContract } from "../harness/contract";
 
 type Binding = { run_id: string; task_id: string; work_key: string; attempt_no: number; previous_run_id: string | null; parent_run_id: string | null; resume_bound: number; state: string };

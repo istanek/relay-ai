@@ -2,7 +2,7 @@ import { codingStore } from "./codingOrchestrationState";
 import { getBot } from "./bots";
 import { botIdentity, type BotIdentity } from "./botTypes";
 import type { CodingActivity, CodingActivityParticipant, RunStatus } from "../types";
-import { attemptActivities, type AttemptActivity } from "../attemptActivity";
+import { attemptActivities, type AttemptActivity } from "../agent/attemptActivity";
 
 type ActivityRun = { id: string; status: RunStatus; cancel_requested: number | null; bot_snapshot: string; approval: number };
 type ActivityRow = ActivityRun & { config: string; child_id: string | null; child_status: RunStatus | null; child_cancel: number | null; child_bot: string | null; child_approval: number };

@@ -454,7 +454,7 @@ worker answers have an excerpt in the details panel and a full-chat download.
 Saved worker chats cannot be restarted as unrestricted interactive agents;
 continue the parent task to use their findings in subsequent work.
 
-Implementation: `lib/execution.ts` shares the run lifecycle with chat;
+Implementation: `lib/agent/execution.ts` shares the run lifecycle with chat;
 `lib/team/scheduledTasks.ts` claims occurrences in SQLite write transactions;
 `instrumentation.ts` starts the server timer; `lib/team/delegation.ts` stores parent
 links and waits for all workers; `lib/team/workerPolicy.ts` confines worker tools in

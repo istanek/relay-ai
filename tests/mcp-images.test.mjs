@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import sharp from "sharp";
 import { tempWorkspace } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
 import { callMcpTool, disconnectMcp, saveMcpServer } from "../lib/integrations/mcpServers.ts";
 import { loopbackImageUrl } from "../lib/integrations/mcpImages.ts";

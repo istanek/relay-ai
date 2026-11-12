@@ -1,9 +1,9 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeDb, createConversation, db, finishRun, getRun } from '../lib/storage/db.ts';
-import { beginRun, stopRun } from '../lib/runs.ts';
-import { startRunActivity } from '../lib/runActivity.ts';
-import { attemptActivities } from '../lib/attemptActivity.ts';
+import { beginRun, stopRun } from '../lib/agent/runs.ts';
+import { startRunActivity } from '../lib/agent/runActivity.ts';
+import { attemptActivities } from '../lib/agent/attemptActivity.ts';
 import { teamActivitySnapshot } from '../lib/team/teamActivitySnapshot.ts';
 import { GET } from '../app/api/conversations/route.ts';
 import { taskContext } from '../lib/team/taskCoordinator.ts';

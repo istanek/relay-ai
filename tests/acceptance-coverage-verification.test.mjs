@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages, saveContract, saveVerification, setSetting } from '../lib/storage/db.ts';
-import { beginRun } from '../lib/runs.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { verifyTask, verificationForModel } from '../lib/review/verification.ts';
 import { artifactManifest, contractDigest, verificationIsCurrent } from '../lib/review/artifactVerification.ts';
 import { codingStore, pinCodingConfig, prepareCodingConfig } from '../lib/team/codingOrchestrationState.ts';
 import { coordinatorProjectChecks, pinWorkerProjectChecks } from '../lib/review/codingVerification.ts';
 import { recordTaskContract, markTaskAction, taskContext } from '../lib/team/taskCoordinator.ts';
 import { executeTool } from '../lib/tools/tools.ts';
-import { runChat } from '../lib/llm.ts';
+import { runChat } from '../lib/agent/llm.ts';
 import { defineContract } from '../lib/harness/contract.ts';
 import { tempWorkspace, useProvider, fakeProvider, reply } from './helpers.mjs';
 

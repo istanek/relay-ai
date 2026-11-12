@@ -1,4 +1,4 @@
-import { diagnosticsReport } from "@/lib/diagnostics";
+import { diagnosticsReport } from "@/lib/agent/diagnostics";
 import { localWindowFacts } from "@/lib/models/localWindowFacts";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

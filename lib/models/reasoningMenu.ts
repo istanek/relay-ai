@@ -103,7 +103,7 @@ const RECORDED: Record<string, string> = { default: "the model's default reasoni
   medium: "Medium reasoning", high: "High reasoning", max: "Max reasoning" };
 const atLevel = (level: string) => level === "on" || level === "off" ? `with ${RECORDED[level]}` : `at ${RECORDED[level] ?? `${level} reasoning`}`;
 /**
- * What the Local models card's speed medians are (lib/diagnostics.ts modelSpeed): "median of 3 runs at Low reasoning";
+ * What the Local models card's speed medians are (lib/agent/diagnostics.ts modelSpeed): "median of 3 runs at Low reasoning";
  * while none ran at the level the next run starts at, the level of the runs it has, or that they mix levels, and that
  * level. A thinking budget changes every figure, so the card never shows one level's speed as another's.
  */

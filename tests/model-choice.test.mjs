@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { closeDb, createConversation, finishRun, setSetting } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { savedModelChoice, saveModelChoice } from "../lib/models/modelChoice.ts";
 import { POST } from "../app/api/model-choice/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";

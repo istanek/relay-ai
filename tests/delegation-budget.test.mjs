@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages } from "../lib/storage/db.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { answerAllowance, delegateTasks, delegatedRuns } from "../lib/team/delegation.ts";
 import { taskContext } from "../lib/team/taskCoordinator.ts";
 import { availableTools, executeTool } from "../lib/tools/tools.ts";
@@ -111,7 +111,7 @@ test("unlimited consultations still stop unchanged evidence loops rather than us
 });
 
 // After the delivered correction, a plan update without new evidence is neutral bookkeeping for at most two in a row
-// (lib/runProgress.ts); a third counts as a stall. So repeating the closing plan cannot renew the closing forever,
+// (lib/agent/runProgress.ts); a third counts as a stall. So repeating the closing plan cannot renew the closing forever,
 // while erasing or renaming the plan once is ordinary bookkeeping (the plan is informational) before the answer.
 const finalPlanEndings = {
   answer: { status: 'completed', requests: 3, reads: 10 },

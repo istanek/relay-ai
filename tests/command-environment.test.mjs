@@ -10,7 +10,7 @@ import { saveConfigValues } from "../lib/security/credentials.ts";
 import { closeDb, createConversation, finishRun, getRun } from "../lib/storage/db.ts";
 import { runDevelopmentHelper } from "../lib/tools/developmentRuntime.ts";
 import { callMcpTool, disconnectMcp, saveMcpServer } from "../lib/integrations/mcpServers.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { releaseWorkspaceWriter } from "../lib/tools/toolOperations.ts";
 import { stopBackgroundCommands } from "../lib/tools/backgroundCommands.ts";

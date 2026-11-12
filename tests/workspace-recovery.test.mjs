@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, db, finishRun, getRun, saveMemory } from '../lib/storage/db.ts';
 import { archiveIfLarge, withHandle } from '../lib/prompt/observations.ts';
-import { beginRun } from '../lib/runs.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { executeTool } from '../lib/tools/tools.ts';
 import { readWorkspaceFile } from '../lib/tools/workspace.ts';
 import { ActionNotStarted, NO_ACCEPTANCE_CHECKS } from '../lib/tools/failures.ts';

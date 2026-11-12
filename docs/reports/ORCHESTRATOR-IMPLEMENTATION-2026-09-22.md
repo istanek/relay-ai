@@ -39,11 +39,11 @@ služeb; úplná spotřeba před zavedením ledgeru se zpětně nedopočítává
 ### Odpovědný bot, handoff a Continue
 
 `recordTaskHandoff` mění odpovědného bota a zapíše audit do jedné transakce.
-[runLoopHandoff.ts](../../lib/runLoopHandoff.ts) ho volá až po souhlasu, kontrole přístupu a přípravě
+[runLoopHandoff.ts](../../lib/agent/runLoopHandoff.ts) ho volá až po souhlasu, kontrole přístupu a přípravě
 cílového modelu. Handoff zachovává run, kořen úlohy i již spotřebovaný budget.
 Nepřidává oprávnění k dalším akcím.
 
-[chat route](../../app/api/chat/route.ts) a [runs.ts](../../lib/runs.ts) při explicitním
+[chat route](../../app/api/chat/route.ts) a [runs.ts](../../lib/agent/runs.ts) při explicitním
 Continue použijí uloženého schváleného vlastníka a jeho aktuální konfiguraci.
 Opakované Continue se tedy nevrací potichu k původnímu botovi konverzace.
 Chybějící vlastník vyvolá vysvětlující chybu; není nahrazen Sparkem ani cloudem.
@@ -126,7 +126,7 @@ operace znamená, že runner vrátil výsledek, nikoli automaticky jeho úspěch
 Při novém pokusu získat zámek se může odstranit opuštěný vlastník pouze tehdy,
 když původní run existuje, je terminální a nemá žádnou nejistou operaci. Samotné
 stáří, mrtvé PID nebo chybějící run nejsou důkazem bezpečného uvolnění.
-[execution.ts](../../lib/execution.ts) uvolňuje prokazatelně ukončené vlastnictví
+[execution.ts](../../lib/agent/execution.ts) uvolňuje prokazatelně ukončené vlastnictví
 ve `finally`. Obnova běhů v [db.ts](../../lib/storage/db.ts) nerozbije živého vlastníka jiného
 procesu a neprovádí replay.
 
@@ -144,8 +144,8 @@ odvodit pouze z tabulky operations.
 
 ### Recovery, kompakce a kontrola výsledku
 
-[runRecovery.ts](../../lib/runRecovery.ts) připravuje návrat k původnímu zadání,
-kritériím, chybám a pozorovaným změnám. [runProgress.ts](../../lib/runProgress.ts)
+[runRecovery.ts](../../lib/agent/runRecovery.ts) připravuje návrat k původnímu zadání,
+kritériím, chybám a pozorovaným změnám. [runProgress.ts](../../lib/agent/runProgress.ts)
 vyhodnocuje opakovaná čtení/výsledky a umožňuje omezenou korekci postupu; nepovažuje
 libovolnou změnu plánu za nový důkaz. Instrukce pro recovery se započítávají do
 kontextového budgetu. Continue má vlastní pokus a omezené přezkoušení, ne

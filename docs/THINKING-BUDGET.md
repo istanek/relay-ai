@@ -67,7 +67,7 @@ measurements the budgets and the closing message were chosen from.
   run's own before any floor (`recordedLevel` in `lib/models/reasoning.ts`): `default` under
   Auto and `on` under On, which differ on a template that thinks only when asked.
   The running model's card in Settings > Local models (`GET /api/local-models/speed`,
-  `modelSpeed` in `lib/diagnostics.ts`) reads the same medians at the level the
+  `modelSpeed` in `lib/agent/diagnostics.ts`) reads the same medians at the level the
   model's next run starts at (its model-menu choice, else the connection's, under
   LLM_ENABLE_THINKING); while none ran at it, all its recent runs, and the card says
   which ("median of 5 runs across Reasoning levels · none yet at Low reasoning").

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { compareQualityReports, selectQualitySplit, evaluateQuality, measuredUsage, qualityLatency, qualitySummary, qualityTransport, routingOutcome, sourceOutcome, validateQualityFixture } from "../scripts/jev-quality-core.mjs";
 import { buildReviewScenario, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
 import * as db from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { automaticTaskRoute } from "../lib/team/taskRouting.ts";
 import { reviewAnswer } from "../lib/review/typesafe.ts";
 

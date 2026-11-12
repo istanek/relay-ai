@@ -7,9 +7,9 @@ import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import sharp from 'sharp';
 import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages, listRuns } from '../lib/storage/db.ts';
-import { activeRun, beginRun, stopRun } from '../lib/runs.ts';
-import { claimLeftovers, queueMessage, queuedMessages, takeQueuedMessages } from '../lib/steering.ts';
-import { getUserCommand } from '../lib/userCommands.ts';
+import { activeRun, beginRun, stopRun } from '../lib/agent/runs.ts';
+import { claimLeftovers, queueMessage, queuedMessages, takeQueuedMessages } from '../lib/agent/steering.ts';
+import { getUserCommand } from '../lib/agent/userCommands.ts';
 import { POST as postChat, GET as lookupChat } from '../app/api/chat/route.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 
@@ -38,8 +38,8 @@ test('accepted steering survives abrupt death of a real native process and SQLit
   const module = path => pathToFileURL(resolve(path)).href;
   writeFileSync(fixture, `
     import {createConversation} from ${JSON.stringify(module('lib/storage/db.ts'))};
-    import {beginRun} from ${JSON.stringify(module('lib/runs.ts'))};
-    import {queueMessage} from ${JSON.stringify(module('lib/steering.ts'))};
+    import {beginRun} from ${JSON.stringify(module('lib/agent/runs.ts'))};
+    import {queueMessage} from ${JSON.stringify(module('lib/agent/steering.ts'))};
     import {warmProcessOwner} from ${JSON.stringify(module('lib/platform/processOwner.ts'))};
     await warmProcessOwner();
     const conversation=createConversation('Crash recovery fixture');

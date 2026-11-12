@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { addMessage, closeDb, createConversation, db, finishRun, listRuns, setSetting } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { getBot } from "../lib/team/bots.ts";
 import { beginJevRequest, finishJevRequest, jevUsageForRun } from "../lib/review/jevUsage.ts";
 import { bindRoutingUsageToRun, registerRoutingUsageTarget, routingUsageStore, withRoutingUsageBatch } from "../lib/review/jevRoutingUsage.ts";

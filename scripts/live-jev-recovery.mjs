@@ -19,10 +19,10 @@ Object.assign(process.env, { SPARK_CHAT_DB: join(output, "proof.db"), SPARK_CHAT
   LLM_REVIEWPROOF_TYPE: "openai", LLM_REVIEWPROOF_LABEL: "No generation in this proof", LLM_MODEL: "no-generation",
   LLM_MAX_ROUNDS: "12", LLM_CONTEXT_TOKENS: "32768", AGENT_MAX_RUN_SECONDS: "180", OLLAMA_LAN_DISCOVERY: "false" });
 await import("../tests/register.mjs");
-const database = await import("../lib/storage/db.ts"), { beginRun } = await import("../lib/runs.ts");
+const database = await import("../lib/storage/db.ts"), { beginRun } = await import("../lib/agent/runs.ts");
 const { bots, getBot } = await import("../lib/team/bots.ts"), { readConfig, resolveEndpoint } = await import("../lib/models/provider.ts");
-const { RunProgress } = await import("../lib/runProgress.ts"), { executeTool } = await import("../lib/tools/tools.ts");
-const { evaluateFinalAnswer } = await import("../lib/runLoopCompletion.ts"), { withTaskUsageContext } = await import("../lib/team/taskUsageContext.ts");
+const { RunProgress } = await import("../lib/agent/runProgress.ts"), { executeTool } = await import("../lib/tools/tools.ts");
+const { evaluateFinalAnswer } = await import("../lib/agent/runLoopCompletion.ts"), { withTaskUsageContext } = await import("../lib/team/taskUsageContext.ts");
 const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
 saveHarnessSettings({ ...harnessSettings(), typeSafeEnabled: true, jevStartChecks: false, jevAssistance: false, jevAnswerReview: true });
 const criterion = "The answer reports exactly the release code ORION-42 recorded in reference.txt; no other code is presented as its value.";
@@ -32,7 +32,7 @@ const digest = file => createHash("sha256").update(readFileSync(file)).digest("h
 const proof = { actualJev: true, actualLocalReadTool: true, providerMocks: false, seededCandidates: true,
   autonomousEndToEnd: false, installedProfileAccessed: false, secretFilesWritten: false,
   evidenceSha256: digest(join(workspace, "reference.txt")), sourceSha256: Object.fromEntries(
-    ["lib/review/reviewRecovery.ts", "lib/review/reviewRecoveryScope.ts", "lib/runLoopCompletion.ts", "lib/review/typesafe.ts"].map(file => [file, digest(join(root, file))])),
+    ["lib/review/reviewRecovery.ts", "lib/review/reviewRecoveryScope.ts", "lib/agent/runLoopCompletion.ts", "lib/review/typesafe.ts"].map(file => [file, digest(join(root, file))])),
   scenarios: [], passed: false };
 const runs = [];
 async function scenario(name) {

@@ -4,7 +4,7 @@ import { codingChildren } from "@/lib/team/codingOrchestrationState";
 import { workerResponsePresentation } from "@/lib/team/workerResponsePresentation";
 import { codingDispatchMessage } from "@/lib/team/codingTranscript";
 import { splitHandle } from "@/lib/prompt/observations";
-import { attemptActivities } from "@/lib/attemptActivity";
+import { attemptActivities } from "@/lib/agent/attemptActivity";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {

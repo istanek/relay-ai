@@ -100,8 +100,8 @@ Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", SPARK
 
 const { useProvider } = await import("../tests/helpers.mjs");
 const { closeDb, createConversation, getAgentState, listMessages, listRuns, saveReasoningFrom } = await import("../lib/storage/db.ts");
-const { activeRun } = await import("../lib/runs.ts");
-const { queueMessage } = await import("../lib/steering.ts");
+const { activeRun } = await import("../lib/agent/runs.ts");
+const { queueMessage } = await import("../lib/agent/steering.ts");
 const { systemMessagesFirst } = await import("../lib/models/messageOrder.ts");
 const { sseData } = await import("../lib/platform/sse.ts");
 const { saveUiPreferences } = await import("../lib/storage/uiPreferences.ts");
@@ -184,7 +184,7 @@ const snippet = (buffer, position) => JSON.stringify(buffer.subarray(Math.max(0,
 // the memory snapshot frozen per conversation, puts compacted memory as the
 // first history message, keeps the tool catalog on every request, and at a
 // large window keeps observations in full (no ObservationPack rewrite).
-// The texts as lib/prompt/prompts.ts, lib/outputBudget.ts, lib/team/taskCoordinator.ts and
+// The texts as lib/prompt/prompts.ts, lib/agent/outputBudget.ts, lib/team/taskCoordinator.ts and
 // lib/prompt/assembly.ts write them since the run-start snapshot (Tier 1); the X
 // allowance is static text now and its count travels in x_search results.
 const CLOCK = /Today is (\d{4}-\d{2}-\d{2}); this run started at (\d{2}:\d{2}) local time\./;

@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { RunProgress, PROGRESS_CORRECTION } from '../lib/runProgress.ts';
+import { RunProgress, PROGRESS_CORRECTION } from '../lib/agent/runProgress.ts';
 import { verificationForModel } from '../lib/review/verification.ts';
-import { observeProgress } from '../lib/runLoopDispatch.ts';
+import { observeProgress } from '../lib/agent/runLoopDispatch.ts';
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages, saveContract } from '../lib/storage/db.ts';
-import { beginRun } from '../lib/runs.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { executeTool } from '../lib/tools/tools.ts';
-import { runChat } from '../lib/llm.ts';
+import { runChat } from '../lib/agent/llm.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 
 const cleanup = [], original = { ...process.env }, sha = text => createHash('sha256').update(text).digest('hex');

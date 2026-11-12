@@ -1,5 +1,5 @@
 import type { ResponsePart } from "../responsePresentation";
-import { decodeAnswerDetail } from "../answerRevision";
+import { decodeAnswerDetail } from "../agent/answerRevision";
 
 /** Public prose only. Reasoning, tool results and tool arguments never enter the worker preview. */
 export type WorkerResponse = Pick<ResponsePart, "id" | "content" | "withdrawn" | "corrected" | "reviewCorrection" | "reviewRevision">;

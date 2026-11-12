@@ -3,13 +3,13 @@ import { ActionNotStarted, notStarted } from "./failures";
 import { log } from "../platform/log";
 import { attachOperationResource, settleOperation, type OperationResource } from "./toolOperations";
 import { startWorkspaceCommand, type CommandResult } from "./workspace";
-import { registerRunResource } from "../runResources";
+import { registerRunResource } from "../agent/runResources";
 
 /**
  * run_command with `background`: a dev server or a watcher keeps running while the agent tests against it.
  * Same path as a foreground command (approvals and lib/security/commandSafety.ts before it, the && rewrite, the Windows job
  * or the process group), but the call returns with the pid and the first output, and the process belongs to its
- * run: lib/execution.ts stops it when the run ends. It does not outlive the app either: the app's shutdown stops it,
+ * run: lib/agent/execution.ts stops it when the run ends. It does not outlive the app either: the app's shutdown stops it,
  * an exit hook kills it, and on Windows even a killed app ends the job (lib/platform/windowsJob.ts); lib/storage/db.ts then settles
  * its operation. Only an app killed hard on macOS or Linux leaves its process group running, as it would a
  * foreground command. Repeating the exact call reads the output since the last report instead of starting a copy.
@@ -101,7 +101,7 @@ function reportable(runId: string, command: string) {
   return ofRun(runId).filter(entry => entry.command === command && (!entry.result || !entry.endReported)).at(-1);
 }
 
-/** Whether repeating this background call only reads output (lib/runLoopDispatch.ts treats it as an inspection). */
+/** Whether repeating this background call only reads output (lib/agent/runLoopDispatch.ts treats it as an inspection). */
 export const isBackgroundPoll = (runId: string, command: string) => Boolean(reportable(runId, command));
 
 /** Over the run's limit a background command is refused before its approval, and before an operation is recorded. */

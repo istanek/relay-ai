@@ -1,6 +1,6 @@
 import type { BotHandoff, BotIdentity } from "./team/botTypes";
 import type { Attachment, ToolStageState } from "./types";
-import { reviewRevisionLabel, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
+import { reviewRevisionLabel, type ReviewCorrection, type ReviewRevision } from "./agent/answerRevision";
 
 /** One tool call as the transcript shows it. lib/chatTurns.ts builds Stage from this; defined here so the round
  *  that made the call can carry it without the two modules importing each other. */

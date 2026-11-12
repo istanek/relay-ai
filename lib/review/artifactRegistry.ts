@@ -4,7 +4,7 @@ import { join, relative, resolve } from "node:path";
 import { db, getAgentState, getRun, saveVerification } from "../storage/db";
 import { taskContext } from "../team/taskCoordinator";
 import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
-import { assertRunMayAct } from "../runLifecycle";
+import { assertRunMayAct } from "../agent/runLifecycle";
 import { resolveInside } from "../tools/workspace";
 import { splitHandle } from "../prompt/observations";
 

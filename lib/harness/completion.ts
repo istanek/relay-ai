@@ -1,7 +1,7 @@
 /**
  * Completion: may this answer end the task, and if not, what can the agent still do?
  *
- * Pure module. The caller collects one snapshot of the recorded evidence (lib/runLoopCompletion.ts does it for
+ * Pure module. The caller collects one snapshot of the recorded evidence (lib/agent/runLoopCompletion.ts does it for
  * this app) and gets exactly one decision back:
  *
  *   completed  the work is verified (or needs no verification) and every requested review is current
@@ -10,7 +10,7 @@
  *   stop       nothing the agent does can change the outcome now; the run ends as needs_review with the reason
  *
  * There is no "remind once, then fail" logic here. How often a blocked answer may be retried is the caller's
- * policy (lib/runLoopCompletion.ts allows it while the evidence keeps changing).
+ * policy (lib/agent/runLoopCompletion.ts allows it while the evidence keeps changing).
  */
 import type { ContractStatus } from "./contract";
 

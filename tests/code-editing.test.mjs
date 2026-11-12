@@ -4,8 +4,8 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { createConversation, closeDb, finishRun } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
-import { partialStrings, codeProgressReporter, codeProgress, endCodeProgress } from "../lib/codeProgress.ts";
+import { beginRun } from "../lib/agent/runs.ts";
+import { partialStrings, codeProgressReporter, codeProgress, endCodeProgress } from "../lib/agent/codeProgress.ts";
 import { GET, PATCH } from "../app/api/workspace/route.ts";
 const cleanups = [], initial = { ...process.env };
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); closeDb(); delete globalThis.sparkCodeProgress;
@@ -78,7 +78,7 @@ test("Editing uses the run's pinned workspace and refuses to race a live coding 
 
 // Live ABYSS run, 2026-11-10: the coding worker wrote a 25 kB page in one call for 113 s and its step in the chat said nothing.
 test("a child's file draft shows on its step in the parent's chat, at most once a second, and clears when the draft ends", async () => {
-  const { childWriteProgress } = await import("../lib/codeProgress.ts");
+  const { childWriteProgress } = await import("../lib/agent/codeProgress.ts");
   const events = [], step = { id: "child-run", label: "Mia: Build the page", icon: "draft" };
   const report = childWriteProgress(event => events.push(event), step, "Coding worker 1");
   const preview = (content, phase = "generating") => ({ type: "code_preview", preview: { id: "t_0", runId: "child-run", root: "/w", path: "abyss-demo/index.html", content, phase, operation: "write" } });

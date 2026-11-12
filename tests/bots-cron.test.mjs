@@ -8,8 +8,8 @@ import { db, closeDb, createConversation, addMessage, listMessages, getRun, list
 import { getBot, bots, saveBot } from "../lib/team/bots.ts";
 import { cronDates, nextCron } from "../lib/team/cronSchedule.ts";
 import { createTask, updateTask, changeTask, scheduledTasks, taskHistory, tickTasks, settleTasks, stopScheduler } from "../lib/team/scheduledTasks.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
-import { executeRun } from "../lib/execution.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
+import { executeRun } from "../lib/agent/execution.ts";
 import { delegateTasks } from "../lib/team/delegation.ts";
 import { asWorker } from "../lib/team/workerPolicy.ts";
 import { executeTool } from "../lib/tools/tools.ts";

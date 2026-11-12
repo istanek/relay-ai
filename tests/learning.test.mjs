@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
 import { closeDb, createConversation, addMessage, finishRun } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { learnFromRun, prepareRunLearning, setLearningEnabled } from "../lib/memory/learning.ts";
 import { agentSnapshot, listAgentMemories, putAgentMemory } from "../lib/memory/agentMemory.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";

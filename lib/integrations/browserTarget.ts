@@ -17,7 +17,7 @@ const entries = () => host.__sparkBrowserTargets ??= new Map<string, Entry>();
  * The pin used to exist only while a tab was selected, so a read that failed before a frame arrived pinned nothing
  * and the private browser stayed on offer. On 20 October that is exactly what happened: the preflight read failed
  * 3 s after the tab connected, and the run spent ten rounds driving the private browser on an old workspace page.
- * dispatchToolCall writes one row per call (lib/runLoopDispatch.ts), the automatic preflight included, so this
+ * dispatchToolCall writes one row per call (lib/agent/runLoopDispatch.ts), the automatic preflight included, so this
  * survives a failed, cancelled or stopped read, a Continue (see turnUserMessage) and a restart. The next user message
  * releases it. Never cached: the map holds live selections only.
  */

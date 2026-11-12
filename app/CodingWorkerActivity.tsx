@@ -8,7 +8,7 @@ import type { WorkerResponse } from "@/lib/team/workerResponsePresentation";
 import type { ResponsePart } from "@/lib/responsePresentation";
 import { codingWorkerAnchor, codingWorkerPhase } from "@/lib/team/codingTranscript";
 import TurnResponses from "./TurnResponses";
-import type { AttemptActivity } from "@/lib/attemptActivity";
+import type { AttemptActivity } from "@/lib/agent/attemptActivity";
 
 type Worker = AgentRun & { answer: string; liveAnswer?: string; coding?: boolean; parentMessageId?: string; responses?: WorkerResponse[]; responsesTruncated?: boolean };
 function identity(worker: Worker): BotIdentity {

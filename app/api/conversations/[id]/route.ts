@@ -12,8 +12,8 @@ import {
   ConversationDeletionBlocked,
 } from "@/lib/storage/db";
 import type { Attachment, ChatMessage } from "@/lib/types";
-import { activeRun } from "@/lib/runs";
-import { codeProgress } from "@/lib/codeProgress";
+import { activeRun } from "@/lib/agent/runs";
+import { codeProgress } from "@/lib/agent/codeProgress";
 import { operationsForRun, recoverWorkspaceWriters } from "@/lib/tools/toolOperations";
 import { runWithCurrentOperations } from "@/lib/storage/runOperationView";
 import { codingChildren, codingTask } from "@/lib/team/codingOrchestrationState";
@@ -145,9 +145,9 @@ export async function PATCH(request: Request, context: Context) {
   if (getConversationDelegation(id)) return Response.json({ error: "Delegated worker chats are read-only. Manage this chat from its parent." }, { status: 409 });
 
   const body = await request.json().catch(() => ({}));
-  // Edit and resend, or Regenerate: take back the latest exchange (lib/turnRewind.ts); the page sends the text again.
+  // Edit and resend, or Regenerate: take back the latest exchange (lib/agent/turnRewind.ts); the page sends the text again.
   if (body?.rewind !== undefined) {
-    const { rewindLatestTurn, rewindRefusal, RewindRefused } = await import("@/lib/turnRewind");
+    const { rewindLatestTurn, rewindRefusal, RewindRefused } = await import("@/lib/agent/turnRewind");
     // check: whether it could be taken back, asked before the user spends time editing it.
     if (body.check === true) return Response.json({ refusal: rewindRefusal(id, String(body.rewind)) }, { headers: { "cache-control": "no-store" } });
     try { return Response.json({ rewound: rewindLatestTurn(id, String(body.rewind)) }, { headers: { "cache-control": "no-store" } }); }

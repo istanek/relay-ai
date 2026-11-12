@@ -2,11 +2,11 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { closeDb, createConversation, finishRun, getRun, listRuns, listMessages } from '../lib/storage/db.ts';
-import { beginRun, stopRun } from '../lib/runs.ts';
-import { queueMessage, claimLeftovers } from '../lib/steering.ts';
-import { getUserCommand } from '../lib/userCommands.ts';
+import { beginRun, stopRun } from '../lib/agent/runs.ts';
+import { queueMessage, claimLeftovers } from '../lib/agent/steering.ts';
+import { getUserCommand } from '../lib/agent/userCommands.ts';
 import { taskContext } from '../lib/team/taskCoordinator.ts';
-import { drainQueuedContinuations, assertQueuedContinuation } from '../lib/queuedContinuations.ts';
+import { drainQueuedContinuations, assertQueuedContinuation } from '../lib/agent/queuedContinuations.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 const original = { ...process.env }, cleanups = [], entries = [];
 afterEach(async () => {

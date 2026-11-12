@@ -9,7 +9,7 @@ import { encryptPortableConnection } from "../lib/integrations/portableConnectio
 import { portableStatus, portableEndpoint, portableBot, savePortableSettings, updatePortableVault, lockPortableSession, clearPortableSession } from "../lib/integrations/portableFixer.ts";
 import { GET, POST } from "../app/api/portable/route.ts";
 import { closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { maskKnownSecrets } from "../lib/security/secretValues.ts";
 
 const original = { ...process.env }, cleanups = [];

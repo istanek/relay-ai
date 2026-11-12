@@ -59,8 +59,8 @@ export function observePromptTokens(cfg: ModelRef, messages: readonly Message[],
 }
 
 /**
- * A request planned without a tool catalog: the closing answer, which lib/llm.ts sends without tools. prepareClosing
- * (lib/runBudget.ts) marks it with `withoutTools`, so its budget gets the catalog's room back.
+ * A request planned without a tool catalog: the closing answer, which lib/agent/llm.ts sends without tools. prepareClosing
+ * (lib/agent/runBudget.ts) marks it with `withoutTools`, so its budget gets the catalog's room back.
  */
 export const sendsTools = (cfg: Pick<TurnConfig, "withoutTools">): boolean => !cfg.withoutTools;
 

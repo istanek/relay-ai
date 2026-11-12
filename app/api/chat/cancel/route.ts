@@ -1,5 +1,5 @@
-import { cancelChatCommand, commandId, CommandConflict } from "@/lib/userCommands";
-import { stopRun } from "@/lib/runs";
+import { cancelChatCommand, commandId, CommandConflict } from "@/lib/agent/userCommands";
+import { stopRun } from "@/lib/agent/runs";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 

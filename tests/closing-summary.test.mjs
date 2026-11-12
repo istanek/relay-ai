@@ -4,8 +4,8 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages } from '../lib/storage/db.ts';
 import { estimateTokens } from '../lib/prompt/assembly.ts';
-import { runChat } from '../lib/llm.ts';
-import { beginRun } from '../lib/runs.ts';
+import { runChat } from '../lib/agent/llm.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { taskRequestAllowance } from '../lib/team/taskCoordinator.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 

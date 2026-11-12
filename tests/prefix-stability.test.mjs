@@ -17,13 +17,13 @@ import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
  */
 const clock = installReplayClock(); // before any app module reads the time
 const { closeDb, createConversation, addMessage, appendRuntimeNote, getRun, listMessages, listRuns, finishRun, runContextBlocks, savePlan } = await import("../lib/storage/db.ts");
-const { activeRun, beginRun, stopRun } = await import("../lib/runs.ts");
-const { interruptStep, queueMessage } = await import("../lib/steering.ts");
+const { activeRun, beginRun, stopRun } = await import("../lib/agent/runs.ts");
+const { interruptStep, queueMessage } = await import("../lib/agent/steering.ts");
 const { sseData } = await import("../lib/platform/sse.ts");
 const { prepareMessages, estimateTokens } = await import("../lib/prompt/assembly.ts");
 const { tokenCounter } = await import("../lib/prompt/contextPolicy.ts");
 const { resolveEndpoint } = await import("../lib/models/provider.ts");
-const { OUTPUT_RECOVERY_HINT, limitToTell, statedOutputTokens } = await import("../lib/outputBudget.ts");
+const { OUTPUT_RECOVERY_HINT, limitToTell, statedOutputTokens } = await import("../lib/agent/outputBudget.ts");
 const { NOTE_LABEL, RUN_CONTEXT_LABEL, limitNote, noteTarget, runContextBlock } = await import("../lib/prompt/runContext.ts");
 const { forgetAgentMemory, listAgentMemories, putAgentMemory } = await import("../lib/memory/agentMemory.ts");
 const { getBot, saveBot } = await import("../lib/team/bots.ts");

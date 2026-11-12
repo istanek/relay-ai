@@ -8,7 +8,7 @@ import { codingStore, codingTask } from "../team/codingOrchestrationState";
 import { codingReviewApplicability } from "../review/reviewApplicability";
 import { sourcePageIssue } from "../review/sourcePageQuality";
 import { jevUsageForRun } from "../review/jevUsage";
-import { actionFingerprint, successfulToolResult } from "../failureCorrelation";
+import { actionFingerprint, successfulToolResult } from "../agent/failureCorrelation";
 import { registeredArtifacts } from "../review/artifactRegistry";
 import { pinWorkerProjectChecks } from "../review/codingVerification";
 import { artifactPaths } from "../review/artifactVerification";

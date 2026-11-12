@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun } from '../lib/storage/db.ts';
-import { beginRun } from '../lib/runs.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { conversationMemories, putAgentMemory, recordAgentJournal } from '../lib/memory/agentMemory.ts';
 import { saveProjectKnowledge, shareProjectKnowledge, listProjectKnowledge } from '../lib/memory/projectKnowledge.ts';
 import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from '../lib/integrations/obsidian.ts';

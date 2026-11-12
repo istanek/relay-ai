@@ -8,7 +8,7 @@ import { estimateTokens, prepareMessages, requestWindow, requiredInputReserve } 
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { executeTool } from "../lib/tools/tools.ts";
-import { runChat } from "../lib/llm.ts";
+import { runChat } from "../lib/agent/llm.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];

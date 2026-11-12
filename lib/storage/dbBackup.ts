@@ -189,7 +189,7 @@ export function startCommittedBackupRemoval(): number | null {
   return job;
 }
 
-/** Resolves once no removal is at work: the app's shutdown gives it a while (lib/runs.ts), and the tests wait for it. */
+/** Resolves once no removal is at work: the app's shutdown gives it a while (lib/agent/runs.ts), and the tests wait for it. */
 export async function settleBackupRemoval(): Promise<void> {
   for (let work = removal().work; work; work = removal().work) await work;
 }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, openSync, closeSync, ftruncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { MAX_PDF_BYTES, openableArtifactPath, readPdfArtifact } from "../lib/tools/artifacts.ts";
 import { GET, POST } from "../app/api/artifacts/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";

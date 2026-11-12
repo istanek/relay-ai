@@ -5,8 +5,8 @@ import { taskBudgetLabels } from "@/lib/review/reviewPresentation";
 import type { JevUsageSummary } from "@/lib/review/jevUsageTypes";
 import JevUsageView from "./JevUsageView";
 import RunHealthView from "./RunHealthView";
-import type { RunHealthReport } from "@/lib/runHealth";
-import type { IndependentObservation } from "@/lib/spectreObservation";
+import type { RunHealthReport } from "@/lib/agent/runHealth";
+import type { IndependentObservation } from "@/lib/agent/spectreObservation";
 
 type State = { task: { taskId: string; attempt: number; attemptState: string; ownerBotName: string; state: string; roundsUsed: number; roundLimit: number; roundsRemaining: number | null; contractVersion: number } | null;
   attempts: { run_id: string; state: string; parent_run_id: string | null }[]; jevUsage?: JevUsageSummary; health?: RunHealthReport | null; independent?: IndependentObservation | null };

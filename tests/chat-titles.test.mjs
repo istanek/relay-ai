@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { summariseTitle } from "../lib/llm.ts";
+import { summariseTitle } from "../lib/agent/llm.ts";
 import { closeDb, createConversation, getConversation, renameConversation } from "../lib/storage/db.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";

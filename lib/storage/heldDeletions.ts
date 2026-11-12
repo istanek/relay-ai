@@ -7,7 +7,7 @@ import { UNDO_DELETE_MS } from "./undoableDelete";
  * closing page, and in the desktop app that request comes from a window being torn down: electron/http-session.js no
  * longer knows it, adds no session header, and the server refuses it - the chat was back at the next start although it
  * had left the list and the docs said it was deleted (review 2026-10-21). The page now tells the server what it holds
- * back, and the app's shutdown (lib/runs.ts) deletes what is still held once the runs have stopped.
+ * back, and the app's shutdown (lib/agent/runs.ts) deletes what is still held once the runs have stopped.
  *
  * In memory only, and only for its Undo time and a little more: a hold still here long after that belongs to a page that
  * went away without deleting it (a crashed window, whose reload lists the chat again), and the chat is kept.

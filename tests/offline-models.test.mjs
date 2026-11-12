@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync, existsSync, unlinkSync, symlinkSync } from "n
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { listOfflineModels, deleteOfflineModel } from "../lib/models/offlineModels.ts";
 import { listLocalModels } from "../lib/models/localModels.ts";
 import { isExternalModel } from "../lib/models/localModelVisibility.ts";

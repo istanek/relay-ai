@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages, saveVerification, setSetting } from "../lib/storage/db.ts";
 import { getBot } from "../lib/team/bots.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { delegateTasks } from "../lib/team/delegation.ts";
 import { registeredArtifacts } from "../lib/review/artifactRegistry.ts";
 import { executeTool } from "../lib/tools/tools.ts";

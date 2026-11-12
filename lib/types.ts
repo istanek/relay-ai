@@ -3,7 +3,7 @@ import type { BotIdentity, BotHandoff } from "./team/botTypes";
 import type { BrowserApprovalPreview } from "./integrations/browserTypes";
 import type { ReasoningChoice } from "./models/reasoning";
 import type { ModelThinking } from "./models/reasoningMenu";
-import type { ReviewCorrection, ReviewRevision } from "./answerRevision";
+import type { ReviewCorrection, ReviewRevision } from "./agent/answerRevision";
 export type ChatRole = "system" | "user" | "assistant" | "tool";
 
 /**
@@ -47,14 +47,14 @@ export type RunTaskPhase = "intake" | "assign" | "work" | "review";
 
 export type CodingActivityPhase = "planning" | "working" | "coding" | "waiting" | "reviewing" | "returned" | "completed" | "attention" | "stopping" | "stopped";
 export type CodingActivityParticipant = { bot: BotIdentity; runId?: string; phase: CodingActivityPhase; label: string };
-export type CodingActivity = { runId: string; reviewer: CodingActivityParticipant; worker: CodingActivityParticipant; activity?: import("./attemptActivity").AttemptActivity };
+export type CodingActivity = { runId: string; reviewer: CodingActivityParticipant; worker: CodingActivityParticipant; activity?: import("./agent/attemptActivity").AttemptActivity };
 
 export type Conversation = {
   bot_id: string;
   coding?: { orchestratorBotId: string; workerBotId: string };
   /** Roles of this chat's current/latest run, never inferred from an old routing preference. */
   codingActivity?: CodingActivity;
-  activity?: import("./attemptActivity").AttemptActivity;
+  activity?: import("./agent/attemptActivity").AttemptActivity;
   handoffBotIds?: string[];
   delegation?: ConversationDelegation;
   running?: boolean;
@@ -84,7 +84,7 @@ export type RunStats = {
   toolCalls?: number;
   contextTokens?: number;
   contextLimit?: number;
-  /** Measured per model request (lib/runTelemetry.ts); absent on runs recorded before it. */
+  /** Measured per model request (lib/agent/runTelemetry.ts); absent on runs recorded before it. */
   speed?: RunSpeed;
 };
 
@@ -379,7 +379,7 @@ export type StreamEvent =
    *  Absent for an ordinary request, and its `seconds` is null where the provider reports no prompt/eval split. */
   | { type: "context"; estimatedTokens: number; limit: number; omittedMessages: number; promptCost?: { tokens: number; seconds: number | null } }
   | { type: "error"; message: string }
-  // A message the user typed while the agent worked, delivered at the start of a round (lib/steering.ts).
+  // A message the user typed while the agent worked, delivered at the start of a round (lib/agent/steering.ts).
   | { type: "user_message"; messageId: string; queueId: string; content: string }
   // Where the sent attachments' originals were saved in the workspace, by the ids the composer sent them with.
   | { type: "attachment_files"; files: { id: string; path?: string; error?: string }[] }

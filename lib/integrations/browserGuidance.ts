@@ -4,7 +4,7 @@ import type { BrowserBridge } from "./browserTypes";
  * What points agents from browser CLIs and browser skills to the built-in browser tool (docs/BROWSER.md, "Agent
  * guidance"). Agents drove Chrome through the agent-browser CLI skill, which starts PowerShell and an x64-emulated CLI
  * for every step; one page open hung until the 120 s command timeout. Two nudges, both fixed text, neither blocking:
- * lib/tools/skills.ts notes every enabled browser-like skill in the prompt's head, and lib/runLoopDispatch.ts adds a hint to
+ * lib/tools/skills.ts notes every enabled browser-like skill in the prompt's head, and lib/agent/runLoopDispatch.ts adds a hint to
  * the first browser-like run_command result of a run whose speaker has the tool. The skill stays enabled and the
  * command runs.
  *

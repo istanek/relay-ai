@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { addMessage, closeDb, createConversation, finishRun, getAgentState, getHeadSnapshot, listMessages } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { bundledBots, personaInstruction } from "../lib/team/bots.ts";
 import bundled from "../lib/team/defaultBots.ts";
 import { recordAgentJournal, putAgentMemory, forgetAgentMemory } from "../lib/memory/agentMemory.ts";
@@ -13,12 +13,12 @@ import { estimateTokens, prepareMessages, requiredInputReserve } from "../lib/pr
 import { tokenCounter } from "../lib/prompt/contextPolicy.ts";
 import { availableTools, executeTool } from "../lib/tools/tools.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
-import { outputBudgetInstruction } from "../lib/outputBudget.ts";
+import { outputBudgetInstruction } from "../lib/agent/outputBudget.ts";
 import { taskRecoveryInstruction } from "../lib/team/taskCoordinator.ts";
 import { systemPrompt } from "../lib/prompt/prompts.ts";
 import { googleAccountInstructions } from "../lib/integrations/googleWorkspacePolicy.ts";
 import { researchBudgetInstruction, withResearchBudget } from "../lib/tools/researchBudget.ts";
-import { runChat } from "../lib/llm.ts";
+import { runChat } from "../lib/agent/llm.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const originalEnv = { ...process.env }, cleanups = [];

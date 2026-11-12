@@ -1,6 +1,6 @@
 import { commandDigest, commandStore, CommandConflict, type UserCommand } from "./userCommands";
-import { taskTransaction } from "./storage/taskSchema";
-import { log } from "./platform/log";
+import { taskTransaction } from "../storage/taskSchema";
+import { log } from "../platform/log";
 
 const shared = globalThis as typeof globalThis & { relayQueueDraining?: Set<string>; relayQueueStopped?: boolean };
 type Source = { id: string; conversation_id: string; status: string; cancel_requested: number | null };
@@ -51,7 +51,7 @@ export async function drainQueuedContinuations(conversationId?: string): Promise
     try {
       const items = handle.prepare("SELECT * FROM user_commands WHERE run_id=? AND kind='steering' AND state='queued' ORDER BY rowid").all(source.id) as UserCommand[];
       if (!items.length) continue;
-      const ids = items.map(item => item.id), { POST } = await import("../app/api/chat/route");
+      const ids = items.map(item => item.id), { POST } = await import("../../app/api/chat/route");
       if (shared.relayQueueStopped) return;
       const response = await POST(new Request("http://127.0.0.1/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
         conversationId: source.conversation_id, commandId: `queued_${commandDigest({ source: source.id, ids })}`,

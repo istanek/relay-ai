@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { closeDb, createConversation, finishRun, getConversation } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { conversationMemories, putAgentMemory } from "../lib/memory/agentMemory.ts";
 import { deleteHeldChats, holdDeletion } from "../lib/storage/heldDeletions.ts";
 import { UNDO_DELETE_MS } from "../lib/storage/undoableDelete.ts";
@@ -79,7 +79,7 @@ test("a hold the page outlived, or a chat whose task still runs, is kept", async
 test("quitting the app deletes what is held, once the runs have stopped", async () => {
   setup();
   const held = createConversation("Closed within ten seconds", "spark"), busy = createConversation("Was running when the app quit", "spark");
-  // As lib/execution.ts does when its run is stopped: the run ends, then leaves the active set.
+  // As lib/agent/execution.ts does when its run is stopped: the run ends, then leaves the active set.
   const entry = beginRun(busy.id, workspace.path, "test", "test-model");
   entry.controller.signal.addEventListener("abort", () => { finishRun(entry.run.id, "stopped"); entry.dispose(); });
   await hold(held.id); await hold(busy.id);

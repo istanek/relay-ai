@@ -6,7 +6,7 @@ import { addAttachment, addMessage, closeDb, createConversation, getAgentState, 
 import { prepareMessages } from '../lib/prompt/assembly.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
 import { executeTool } from '../lib/tools/tools.ts';
-import { RunProgress } from '../lib/runProgress.ts';
+import { RunProgress } from '../lib/agent/runProgress.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 
 const original = { ...process.env }, cleanups = [];

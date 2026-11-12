@@ -11,8 +11,8 @@ import { tokenCounter } from "../lib/prompt/contextPolicy.ts";
 import { COMPACTION } from "../lib/harness/context.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { executeTool } from "../lib/tools/tools.ts";
-import { activeRun } from "../lib/runs.ts";
-import { queueMessage } from "../lib/steering.ts";
+import { activeRun } from "../lib/agent/runs.ts";
+import { queueMessage } from "../lib/agent/steering.ts";
 import { getBot, saveBot } from "../lib/team/bots.ts";
 import { sseData } from "../lib/platform/sse.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
@@ -181,7 +181,7 @@ function smallRound(conversationId, index, bytes) {
   addMessage(conversationId, "assistant", "", { toolCalls: JSON.stringify([call(`s${index}`, "read_file")]) });
   addMessage(conversationId, "tool", JSON.stringify({ path: `s${index}.log`, text: `Log ${index}: ` + "status ok; ".repeat(Math.ceil(bytes / 11)) }), { toolCallId: `s${index}`, name: "read_file" });
 }
-/** A request as lib/llm.ts prepares it: max_tokens is what the planned input leaves, at most the run's output ceiling. */
+/** A request as lib/agent/llm.ts prepares it: max_tokens is what the planned input leaves, at most the run's output ceiling. */
 async function prepareAsRun(conversationId, index, cfg, root) {
   const reserve = requiredInputReserve(conversationId, index, { ...cfg, maxTokens: cfg.outputReserve }, root);
   const maxTokens = Math.max(128, Math.min(cfg.outputReserve, cfg.contextTokens - reserve));
@@ -348,7 +348,7 @@ test("a handoff to a smaller window takes one compaction step at the recipient's
   const wide = { endpoint: resolveEndpoint("test"), model: "fixture", contextTokens: 262144, maxTokens: 16384, outputReserve: 16384, temperature: 0, enableThinking: false, skipAuxiliaryReduction: true };
   const before = await prepareMessages(conversation.id, 1, wide, root);
   assert.equal(before.shape.compacted, false); assert.equal(before.shape.packed, 0);
-  // adoptHandoffCapacity (lib/runBudget.ts) gives the recipient its own window and ceiling; the run continues.
+  // adoptHandoffCapacity (lib/agent/runBudget.ts) gives the recipient its own window and ceiling; the run continues.
   const small = { ...wide, contextTokens: 32768, maxTokens: 8192, outputReserve: 16384 };
   const budget = requestWindow(small).budget.input;
   const after = await prepareMessages(conversation.id, 2, small, root);

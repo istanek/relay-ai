@@ -7,7 +7,7 @@ import { archiveIfLarge } from "../lib/prompt/observations.ts";
 import { estimateTokens } from "../lib/prompt/assembly.ts";
 import { tokenCounter } from "../lib/prompt/contextPolicy.ts";
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
-import { runChat } from "../lib/llm.ts";
+import { runChat } from "../lib/agent/llm.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 
 const initial = { ...process.env }, cleanup = [];

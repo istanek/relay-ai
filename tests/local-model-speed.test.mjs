@@ -23,7 +23,7 @@ function setup() {
   Object.assign(process.env, { SPARK_CHAT_DB: join(temp.path, "test.db"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"),
     SPARK_AGENT_HOME: join(temp.path, "agent"), LLAMA_MODEL_DIRS: join(temp.path, "external"), LLAMA_PORT: "18080" });
 }
-/** A finished run whose stats name the model and the connection label it ran through, as lib/runLoopState.ts records them. */
+/** A finished run whose stats name the model and the connection label it ran through, as lib/agent/runLoopState.ts records them. */
 function seed(conversation, started, model, endpoint, speed) {
   const id = `run-${started}`;
   insertRun({ id, conversation_id: conversation, workspace: "/w", endpoint: "test", model, status: "running", started, ended: null, error: "", stats: "" });
@@ -49,7 +49,7 @@ test("the running local model's speed is the median of its measured runs through
   assert.equal(await read("never-ran"), null); assert.equal(await read(""), null);
 });
 
-// Diagnostics groups runs by the Reasoning level they started at (lib/runTelemetry.ts); the card reads the level the model's
+// Diagnostics groups runs by the Reasoning level they started at (lib/agent/runTelemetry.ts); the card reads the level the model's
 // next run starts at, else all its runs, and says which.
 test("the card's speed is at the Reasoning level the model's next run starts at, else across levels, saying which", async () => {
   setup();

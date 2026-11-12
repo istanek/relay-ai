@@ -70,7 +70,7 @@ user does not become a warning immediately after they approve the action.
 
 ## Implementation and limits
 
-`lib/runActivity.ts` owns per-run observers, disposed by `lib/execution.ts`.
+`lib/agent/runActivity.ts` owns per-run observers, disposed by `lib/agent/execution.ts`.
 The `run_activity` table stores one bounded snapshot per run and cascades with
 run deletion. It holds timestamps, a phase, a bounded stage label and a count;
 it does not copy prompts, arguments, outputs, reasoning or stage detail. Stream
@@ -78,7 +78,7 @@ and repeated stage updates are written at most once per five seconds, plus phase
 transitions and measured tool results. There are no heartbeat timers. Recording
 failure does not interrupt execution, and terminal rows reject late writes.
 
-`lib/runHealth.ts` reads durable state without modifying runs or recovering
+`lib/agent/runHealth.ts` reads durable state without modifying runs or recovering
 workspace locks. Findings have stable run/code IDs and disappear when their
 condition clears; polling does not append duplicate alerts to task history.
 The view covers the root and up to 99 of its newest descendants, explicitly

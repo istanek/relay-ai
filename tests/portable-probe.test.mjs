@@ -8,7 +8,7 @@ import { testPortableConnection } from "../lib/integrations/portableProbe.ts";
 import { encryptPortableConnection } from "../lib/integrations/portableConnection.ts";
 import { POST } from "../app/api/portable/route.ts";
 import { db, closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
 
 const original = { ...process.env }, cleanups = [];
 const origin = "http://127.0.0.1:3219", key = "portable-probe-fixture-key-only";

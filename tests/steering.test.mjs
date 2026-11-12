@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, finishRun, listMessages } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
-import { runChat } from "../lib/llm.ts";
-import { claimLeftovers, queueMessage, queuedMessages, removeQueuedMessage, takeQueuedMessages, QUEUE_LIMIT } from "../lib/steering.ts";
+import { beginRun } from "../lib/agent/runs.ts";
+import { runChat } from "../lib/agent/llm.ts";
+import { claimLeftovers, queueMessage, queuedMessages, removeQueuedMessage, takeQueuedMessages, QUEUE_LIMIT } from "../lib/agent/steering.ts";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/chatView.ts";
 import { toTurns } from "../lib/chatTurns.ts";
 import { GET, POST } from "../app/api/chat/queue/route.ts";
@@ -128,7 +128,7 @@ test("the chat view starts a new turn for a delivered message and later events o
 });
 
 // "Send now": interrupt the current step, not the run.
-import { interruptStep, INTERRUPTED_BY_USER } from "../lib/steering.ts";
+import { interruptStep, INTERRUPTED_BY_USER } from "../lib/agent/steering.ts";
 /** An SSE stream that keeps sending text until the client goes away. */
 function endlessStream(response, onStarted) {
   response.writeHead(200, { "content-type": "text/event-stream" });

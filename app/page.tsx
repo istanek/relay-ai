@@ -8,14 +8,14 @@ import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns
 import { keepIfEqual } from "@/lib/platform/deepEqual";
 import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/chatView";
 import { needsRoutingConfirmation, routingDecisionGate, type RoutingDecision } from "@/lib/routingConfirmation";
-import { isTaskContinuationRequest } from "@/lib/taskContinuationRequest";
+import { isTaskContinuationRequest } from "@/lib/agent/taskContinuationRequest";
 import RoutingConfirmation, { type RoutingProposal } from "./RoutingConfirmation";
 import RoutingProgress from "./RoutingProgress";
 import { createRunStopIntents, requestRunStop } from "@/lib/runStop";
 import { consumeSentDraft, retainQueuedMessages } from "@/lib/composerDraft";
 import { useComposerDrafts } from "./useComposerDrafts";
 import { stepSummary } from "@/lib/responsePresentation";
-import { CONTINUE_PROMPT, isContinuePrompt } from "@/lib/continuePrompt";
+import { CONTINUE_PROMPT, isContinuePrompt } from "@/lib/agent/continuePrompt";
 import { stopSpeaking } from "./speakPlayer";
 import { useStreamingReadAloud } from "./useStreamingReadAloud";
 import TasksPanel from "./TasksPanel";
@@ -176,7 +176,7 @@ type ChatTurnProps = {
   turn: Turn; bot: BotProfile; historical: boolean; canContinue: boolean;
   coding?: CodingPair;
   onOpenBot: (botId: string) => void; onReviewFile: (target: ReviewTarget) => void; onOpenConversation: (id: string) => void; onContinue: (brief?: string) => void;
-  /** The latest finished exchange only: take it back and send it again, edited or as it was (lib/turnRewind.ts). */
+  /** The latest finished exchange only: take it back and send it again, edited or as it was (lib/agent/turnRewind.ts). */
   onEdit?: (turn: Turn) => void; onRegenerate?: (turn: Turn) => void;
 };
 
@@ -290,7 +290,7 @@ export default function Home() {
   const [backupNote, setBackupNote] = useState<string | null>(null);
   const cleanupWatcher = useRef(createDeletionCleanupWatcher()).current;
   useEffect(() => () => cleanupWatcher.cancel(), [cleanupWatcher]);
-  /** Messages typed while the agent works (lib/steering.ts): shown above the composer until the agent takes them. */
+  /** Messages typed while the agent works (lib/agent/steering.ts): shown above the composer until the agent takes them. */
   const [queues, setQueues] = useState<Record<string, { id: string; content: string }[]>>({});
   const queued = (activeId && queues[activeId]) || [];
   const setQueued = useCallback((value: React.SetStateAction<{ id: string; content: string }[]>) => {
@@ -1160,7 +1160,7 @@ export default function Home() {
   const continueTask = useCallback((brief?: string) => void sendRef.current(brief || CONTINUE_PROMPT), []);
 
   /**
-   * Edit and resend, Regenerate. The latest exchange is taken back on the server first (lib/turnRewind.ts), so neither
+   * Edit and resend, Regenerate. The latest exchange is taken back on the server first (lib/agent/turnRewind.ts), so neither
    * the typo nor the poor answer stays in the context of every later request, and the text then goes out as an
    * ordinary new message - routing, budget and approvals as for any other. An exchange that acted outside the chat
    * is refused there with its reason, before anybody spends time editing it.

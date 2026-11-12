@@ -6,7 +6,7 @@ import ModelLibrary, { type LibrarySummary } from "./ModelLibrary";
 import RunningModelCard from "./RunningModelCard";
 import InstalledModels from "./InstalledModels";
 import type { WindowSaved } from "./ServerContextWindow";
-import type { ModelSpeed } from "@/lib/diagnostics";
+import type { ModelSpeed } from "@/lib/agent/diagnostics";
 import VllmLocalModels from "./VllmLocalModels";
 
 export type LocalView = "installed" | "get" | "advanced";
@@ -19,7 +19,7 @@ export type LocalServerView = {
   loading: string | null; error: string | null; restoring?: boolean; supportsImages?: boolean; contextTokens?: number; slots?: number; launchedContext?: number;
 };
 /** The running model's measured speed at the Reasoning level its next run starts at, or across its runs while none ran at
- * it (app/api/local-models/speed, lib/diagnostics.ts modelSpeed); null before its first measured run. */
+ * it (app/api/local-models/speed, lib/agent/diagnostics.ts modelSpeed); null before its first measured run. */
 export type LocalSpeed = ModelSpeed;
 const VIEWS: [LocalView, string][] = [["installed", "Installed"], ["get", "Get models"], ["advanced", "Advanced"]];
 

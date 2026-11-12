@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addMessage, closeDb, createConversation, finishRun, getRun, saveReceipt } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { releaseWorkspaceWriter } from "../lib/tools/toolOperations.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";

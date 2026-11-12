@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { addAttachment, addMessage, closeDb, createConversation, db, deleteConversation, finishRun, getConversation, listConversations, listMessages, listRuns, renameConversation, updateMessage } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { GET as list } from "../app/api/conversations/route.ts";
 import { GET as detail, PATCH, DELETE } from "../app/api/conversations/[id]/route.ts";
 import { POST as chat } from "../app/api/chat/route.ts";

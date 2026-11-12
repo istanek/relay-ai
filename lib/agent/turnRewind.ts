@@ -1,7 +1,7 @@
-import { conversationFamily, db, getAgentState, getConversation, getConversationDelegation, listMessages, saveContract, savePlan, saveReasoningFrom, saveVerification } from "./storage/db";
+import { conversationFamily, db, getAgentState, getConversation, getConversationDelegation, listMessages, saveContract, savePlan, saveReasoningFrom, saveVerification } from "../storage/db";
 import { activeRun } from "./runs";
-import { removeRunJournalFiles } from "./memory/agentMemory";
-import { taskTransaction } from "./storage/taskSchema";
+import { removeRunJournalFiles } from "../memory/agentMemory";
+import { taskTransaction } from "../storage/taskSchema";
 
 /**
  * Taking back the latest exchange, so it can be edited and sent again or simply asked again (Regenerate).
@@ -45,10 +45,10 @@ export function rewindRefusal(conversationId: string, messageId: string): string
   const tail = rows.slice(at);
   if (tail.slice(1).some(row => row.role === "user")) return "Only the latest message can be edited or answered again.";
   if (!message.run_id) return "This message has no answer to replace.";
-  // A message delivered while the run was working (lib/steering.ts) is part of that run, not its start.
+  // A message delivered while the run was working (lib/agent/steering.ts) is part of that run, not its start.
   if (rows.find(row => row.role === "user" && row.run_id === message.run_id) !== message) return "This message was added while the task was running; send a new message instead.";
   if (tail.some(row => row.run_id && row.run_id !== message.run_id)) return "Another task wrote after this message; send a new message instead.";
-  // learn_run is the harness's own step after a completed run (lib/execution.ts). It is written after nearly every
+  // learn_run is the harness's own step after a completed run (lib/agent/execution.ts). It is written after nearly every
   // answer that read anything - "no-new-lessons", or "unavailable" when a small model cannot answer in JSON - and only a
   // lesson saved or a note retired outlives the exchange. Refusing every learn_run refused Edit and Regenerate for
   // almost any answer that used a tool, saying lessons were saved when none were (review 2026-10-21).

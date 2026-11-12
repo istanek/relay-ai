@@ -10,7 +10,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, symlinkSync, readdirSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { isImageProjector, isModelWeightFile } from "../lib/models/modelFiles.ts";
 import { selectImageProjector, modelImageSupport, preparedProjector } from "../lib/models/modelVision.ts";
 import { modelHome, startModelDownload, prepareModelImageSupport, checkModelImageSupport, checkModelDownload, listDownloads, cancelDownload, stopModelDownloads, hubManifest } from "../lib/models/modelLibrary.ts";

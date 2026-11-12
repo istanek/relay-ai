@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { tempWorkspace, useProvider, jevAnswers } from './helpers.mjs';
 import * as db from '../lib/storage/db.ts';
-import { beginRun } from '../lib/runs.ts';
+import { beginRun } from '../lib/agent/runs.ts';
 import { addSkill, updateSkill, skillInstructions } from '../lib/tools/skills.ts';
 import { suggestSkills, inspectExternalContent } from '../lib/review/jevAssistance.ts';
 import { clearChoice, choiceSignals, validChoiceDistribution } from '../lib/review/jevDecisionPolicy.ts';

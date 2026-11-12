@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RunProgress } from '../lib/runProgress.ts';
+import { RunProgress } from '../lib/agent/runProgress.ts';
 
 const command = 'npm test';
 const failures = [{ name: 'discount removal', error: 'Required control is absent' }, { name: 'print receipt', error: 'Receipt is not visible in print media' }];
@@ -153,7 +153,7 @@ test('a refused check is not an outcome, and a duration is not a difference', ()
 });
 
 test('a call the user cut short is neither new evidence nor a repeat without any', async () => {
-  const { observeProgress } = await import('../lib/runLoopDispatch.ts');
+  const { observeProgress } = await import('../lib/agent/runLoopDispatch.ts');
   const observed = [];
   const ctx = { conversationId: 'none', emit: () => {}, progress: { observe: (...call) => { observed.push(call); return { fresh: false, stalled: 1 }; } } };
   observeProgress(ctx, 'read_file', { path: 'a.txt' }, { error: 'Interrupted by the user', cancelled: true }, 'stopped', 'call-1');

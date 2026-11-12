@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDb, createConversation, addMessage, finishRun } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { generateImage } from "../lib/tools/imageGeneration.ts";
 import { imageType } from "../lib/tools/artifacts.ts";
 import { publicAddress, downloadPublicImage } from "../lib/tools/publicDownload.ts";

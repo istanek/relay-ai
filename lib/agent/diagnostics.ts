@@ -1,22 +1,22 @@
 import { existsSync, openSync, readSync, closeSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { db, dbPath } from "./storage/db";
-import { logDirectory, scrub } from "./platform/log";
-import { envKey, readConfig } from "./models/provider";
-import { harnessSettings } from "./storage/harnessSettings";
-import { workspaceRoot } from "./tools/workspace";
-import { schedulerRunning } from "./team/scheduledTasks";
-import { lastEngineCheck } from "./models/nativeRuntime";
-import { bots } from "./team/bots";
-import type { ReviewWeek, RunSpeed, RunStats } from "./types";
-import { describeLocalWindow, type LocalWindowFacts, type WindowLimit } from "./models/localWindow";
-import { reviewSummary } from "./review/reviewPresentation";
-import { reviewWeek } from "./review/reviewWeek";
-import { configPath, protectionNote, secretProtection } from "./security/secretStore";
-import { knownSecretValues } from "./security/secretValues";
-import { catalogBreakdown } from "./models/localWindowMinimum";
-import { jevUsageWeek } from "./review/jevUsage";
-import { runtimeHealthSnapshot, type RuntimeHealth } from "./platform/runtimeHealth";
+import { db, dbPath } from "../storage/db";
+import { logDirectory, scrub } from "../platform/log";
+import { envKey, readConfig } from "../models/provider";
+import { harnessSettings } from "../storage/harnessSettings";
+import { workspaceRoot } from "../tools/workspace";
+import { schedulerRunning } from "../team/scheduledTasks";
+import { lastEngineCheck } from "../models/nativeRuntime";
+import { bots } from "../team/bots";
+import type { ReviewWeek, RunSpeed, RunStats } from "../types";
+import { describeLocalWindow, type LocalWindowFacts, type WindowLimit } from "../models/localWindow";
+import { reviewSummary } from "../review/reviewPresentation";
+import { reviewWeek } from "../review/reviewWeek";
+import { configPath, protectionNote, secretProtection } from "../security/secretStore";
+import { knownSecretValues } from "../security/secretValues";
+import { catalogBreakdown } from "../models/localWindowMinimum";
+import { jevUsageWeek } from "../review/jevUsage";
+import { runtimeHealthSnapshot, type RuntimeHealth } from "../platform/runtimeHealth";
 
 /**
  * What a support conversation needs first: where this app keeps its data,
@@ -133,7 +133,7 @@ function measuredRuns(): MeasuredRun[] | null {
   }
   return runs;
 }
-/** The Reasoning level a run started with (lib/runTelemetry.ts); null for runs recorded before it was. */
+/** The Reasoning level a run started with (lib/agent/runTelemetry.ts); null for runs recorded before it was. */
 const runLevel = (run: MeasuredRun) => typeof run.speed.reasoningLevel === "string" ? run.speed.reasoningLevel.slice(0, 16) : null;
 /** Medians over a group of runs, newest first; the window facts and the level are the latest run's. */
 function summarize(group: MeasuredRun[]): SpeedModel {
@@ -172,7 +172,7 @@ export function modelSpeed(model: string, endpoint: string, next: string): Model
 }
 
 /**
- * Where recent runs spent their time, from RunStats.speed (lib/runTelemetry.ts).
+ * Where recent runs spent their time, from RunStats.speed (lib/agent/runTelemetry.ts).
  * Runs recorded before speed telemetry are skipped. The kind comes from the
  * worker and schedule link tables, so a worker's run never counts as chat.
  */

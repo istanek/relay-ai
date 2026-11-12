@@ -1,6 +1,6 @@
 "use client";
-import type { RunHealthReport } from "@/lib/runHealth";
-import type { IndependentObservation } from "@/lib/spectreObservation";
+import type { RunHealthReport } from "@/lib/agent/runHealth";
+import type { IndependentObservation } from "@/lib/agent/spectreObservation";
 
 const ago = (at: number, now: number) => {
   const seconds = Math.max(0, Math.floor((now - at) / 1000));

@@ -7,8 +7,8 @@ import { addMessage, closeDb, createConversation, db, finishRun, getConversation
 import { searchSessions } from "../lib/memory/agentMemory.ts";
 import { botConversationTurns, handoffTakeoverIndex } from "../lib/team/botConversationView.ts";
 import { getBot, saveBot } from "../lib/team/bots.ts";
-import { beginRun, stopRun } from "../lib/runs.ts";
-import { executeRun } from "../lib/execution.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
+import { executeRun } from "../lib/agent/execution.ts";
 import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";

@@ -4,7 +4,7 @@ import { AsyncResource } from "node:async_hooks";
 import { db, delegatedParentRun, getAgentState, getRun } from "../storage/db";
 import { harnessSettings, saveHarnessSettings } from "../storage/harnessSettings";
 import { canStopAskingForApproval } from "./toolApprovalPolicy";
-import { pauseRunForApproval, stopRun } from "../runs";
+import { pauseRunForApproval, stopRun } from "../agent/runs";
 import type { ToolContext } from "./tools";
 import type { ScheduledTaskPreview, ToolApprovalRequest } from "../types";
 import type { BotHandoff } from "../team/botTypes";
@@ -23,7 +23,7 @@ import { assertComputerToolAccess } from "../security/computerAccess";
 import { assertProjectCheckInputs, type ProjectCheckPlan } from "../review/projectChecks";
 import { unattendedRun, untrustedContentRisk } from "./untrustedContent";
 import { isCodingWorker, isWorker } from "../team/workerPolicy";
-import { assertRunMayAct } from "../runLifecycle";
+import { assertRunMayAct } from "../agent/runLifecycle";
 
 type Pending = { request: ToolApprovalRequest; decide: (approved: boolean) => void; verify: () => string };
 const shared = globalThis as typeof globalThis & { sparkToolApprovals?: Map<string, Pending> };

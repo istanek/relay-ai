@@ -1,5 +1,5 @@
-import { db } from "./storage/db";
-import type { RunTaskPhase, StreamEvent } from "./types";
+import { db } from "../storage/db";
+import type { RunTaskPhase, StreamEvent } from "../types";
 
 export type ActivityPhase = "preparing" | "model_wait" | "model_output" | "step" | "between_steps" | "finishing";
 export type RunActivitySnapshot = { phase: ActivityPhase; task_phase: RunTaskPhase | null; phase_since: number; last_signal: number; last_evidence: number | null; stalled_steps: number; step_label: string };

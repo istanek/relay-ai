@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { addAttachment, addMessage, closeDb, createConversation, finishRun, listAttachments, saveContract, savePlan } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { handoffContext } from "../lib/team/handoffContext.ts";
 
 test("handoff keeps the original objective, durable artifact references and unfinished work without inventing verification", () => {

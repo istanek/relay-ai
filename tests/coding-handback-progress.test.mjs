@@ -5,15 +5,15 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, listMessages, setSetting } from '../lib/storage/db.ts';
 import { getBot } from '../lib/team/bots.ts';
-import { beginRun } from '../lib/runs.ts';
-import { executeRun } from '../lib/execution.ts';
+import { beginRun } from '../lib/agent/runs.ts';
+import { executeRun } from '../lib/agent/execution.ts';
 import { codingChildren, pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from '../lib/team/codingOrchestrationState.ts';
 import { recordTaskContract } from '../lib/team/taskCoordinator.ts';
 import { defineContract } from '../lib/harness/contract.ts';
 import { releaseWorkspaceWriter } from '../lib/tools/toolOperations.ts';
 import { listFileChanges } from '../lib/tools/fileChanges.ts';
 import { splitHandle } from '../lib/prompt/observations.ts';
-import { RunProgress, PROGRESS_CORRECTION } from '../lib/runProgress.ts';
+import { RunProgress, PROGRESS_CORRECTION } from '../lib/agent/runProgress.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 
 const cleanup = [], original = { ...process.env };

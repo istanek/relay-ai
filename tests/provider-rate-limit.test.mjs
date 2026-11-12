@@ -7,11 +7,11 @@ import { retryAfterMilliseconds, providerRetry } from '../lib/models/providerRet
 import { resolveEndpoint, streamTurn } from '../lib/models/provider.ts';
 import { InterruptedModelStreamError } from '../lib/models/interruptedStream.ts';
 import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages } from '../lib/storage/db.ts';
-import { beginRun, stopRun } from '../lib/runs.ts';
+import { beginRun, stopRun } from '../lib/agent/runs.ts';
 import { taskContext } from '../lib/team/taskCoordinator.ts';
 import { withTaskUsageContext } from '../lib/team/taskUsageContext.ts';
-import { runChat } from '../lib/llm.ts';
-import { executeRun } from '../lib/execution.ts';
+import { runChat } from '../lib/agent/llm.ts';
+import { executeRun } from '../lib/agent/execution.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 
 // These are real loopback HTTP/SQLite/agent-loop checks, not a claim about a

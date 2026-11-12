@@ -1,5 +1,5 @@
 import {createConversation,closeDb} from '../../lib/storage/db.ts';
-import {beginRun} from '../../lib/runs.ts';
+import {beginRun} from '../../lib/agent/runs.ts';
 import {approveCodingAction,pendingApprovals} from '../../lib/tools/toolApprovals.ts';
 import {harnessSettings,saveHarnessSettings} from '../../lib/storage/harnessSettings.ts';
 saveHarnessSettings({...harnessSettings(),approvalMode:'ask'});

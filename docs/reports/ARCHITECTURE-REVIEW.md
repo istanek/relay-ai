@@ -86,8 +86,8 @@ Důležité entity už existují:
 | Receipt / artifact | Záznam výsledku a výstupy pro uživatele. Doručení artefaktu není jednotnou podmínkou dokončení každého typu úkolu. |
 
 Zdroje: [taskSchema.ts](../../lib/storage/taskSchema.ts),
-[taskCoordinator.ts](../../lib/team/taskCoordinator.ts), [runs.ts](../../lib/runs.ts),
-[execution.ts](../../lib/execution.ts), [toolOperations.ts](../../lib/tools/toolOperations.ts).
+[taskCoordinator.ts](../../lib/team/taskCoordinator.ts), [runs.ts](../../lib/agent/runs.ts),
+[execution.ts](../../lib/agent/execution.ts), [toolOperations.ts](../../lib/tools/toolOperations.ts).
 
 Handoff mění odpovědného bota uvnitř práce. Research delegation vytváří
 omezené konzultanty. Coding orchestration vytváří implementačního pracovníka
@@ -160,7 +160,7 @@ nesmí stát na textu hlášky nebo speciální výjimce pro jeden provider.
 
 **P1 · kód.**
 
-[steering.ts](../../lib/steering.ts), ř. 12–18, ukládá queue do procesové Map.
+[steering.ts](../../lib/agent/steering.ts), ř. 12–18, ukládá queue do procesové Map.
 [Queue API](../../app/api/chat/queue/route.ts), ř. 21, přijetí potvrdí; UI může
 vyprázdnit composer. Trvalá user message vznikne až později v run loopu.
 Navíc claimLeftovers na ř. 67–72 položky odstraní před potvrzením klienta.
@@ -183,8 +183,8 @@ položky jako retained, bez automatického spuštění.
 
 **P2 · kód; poslední živý image Stop test tuto jinou časovou mezeru nevyvolal.**
 
-[runs.ts](../../lib/runs.ts), ř. 80–85, pouze abortuje controller.
-[execution.ts](../../lib/execution.ts), ř. 53–68, zkontroluje abort, vybere
+[runs.ts](../../lib/agent/runs.ts), ř. 80–85, pouze abortuje controller.
+[execution.ts](../../lib/agent/execution.ts), ř. 53–68, zkontroluje abort, vybere
 terminal outcome, pak čeká na closeBrowserSession a bez nové kontroly
 zavolá finishRun. Browser close může čekat až pět sekund
 ([browserTool.ts](../../lib/integrations/browserTool.ts), ř. 179–184).
@@ -295,7 +295,7 @@ ne heuristikou, která uhladí průběh běhu.
 **P2 · kód.**
 
 [scheduledTasks.ts](../../lib/team/scheduledTasks.ts), ř. 95, serializuje scheduled
-runs. [runs.ts](../../lib/runs.ts), ř. 70, pozastaví timeout během approval.
+runs. [runs.ts](../../lib/agent/runs.ts), ř. 70, pozastaví timeout během approval.
 Patnáctiminutový guard v [toolApprovals.ts](../../lib/tools/toolApprovals.ts),
 ř. 235, se vztahuje na konkrétní unattended untrusted-content větev,
 nikoli na běžný Ask zápis/příkaz. Expires v DB samo čekající promise neukončí.

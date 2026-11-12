@@ -7,7 +7,7 @@ import { agentDocument, saveAgentDocument, agentSnapshot, putAgentMemory, listAg
 import { executeTool } from "../lib/tools/tools.ts";
 import { EVIDENCE_BUDGET } from "../lib/review/typesafe.ts";
 import { splitHandle } from "../lib/prompt/observations.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { POST as saveProfile } from "../app/api/agent-memory/route.ts";
 import { GET as getSettings, POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";

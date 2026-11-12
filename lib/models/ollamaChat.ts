@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Message, TurnConfig, TurnResult, ToolCall, StreamCallbacks } from "./provider";
 import { reasoningFor } from "./reasoning";
 import { wait } from "../platform/limits";
-import { OutputLimitError } from "../outputBudget";
+import { OutputLimitError } from "../agent/outputBudget";
 import { taskModelFetch, reportTaskResponseUsage } from "../team/taskUsageContext";
 import { isTaskBudgetError } from "../team/taskCoordinator";
 import { InterruptedModelStreamError } from "./interruptedStream";

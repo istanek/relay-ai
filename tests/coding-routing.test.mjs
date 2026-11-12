@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tempWorkspace, fakeProvider, reply, useProvider } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, db, finishRun, getRun, listConversations, listMessages, setSetting } from "../lib/storage/db.ts";
 import { getBot } from "../lib/team/bots.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { codingStore, codingTask, codingOrchestrationConfig, pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from "../lib/team/codingOrchestrationState.ts";
 import { codingRoute } from "../lib/team/codingRouteContext.ts";
 import { assertCodingConversation } from "../lib/team/codingRouting.ts";

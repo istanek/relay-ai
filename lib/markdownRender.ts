@@ -2,7 +2,7 @@ import Markdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import type { ReactElement } from "react";
-import { textToolCalls } from "./answerRevision";
+import { textToolCalls } from "./agent/answerRevision";
 
 /**
  * Chat replies as React trees, built as rarely as possible.

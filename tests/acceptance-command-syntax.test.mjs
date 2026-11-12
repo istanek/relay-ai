@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { acceptanceCommandSyntax, assertAcceptanceCommandSyntax } from "../lib/review/acceptanceCommandSyntax.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { closeDb, createConversation, getAgentState, getRun, finishRun, saveContract, setSetting } from "../lib/storage/db.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { taskContext, markTaskAction } from "../lib/team/taskCoordinator.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { verifyTask } from "../lib/review/verification.ts";

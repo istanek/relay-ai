@@ -1,10 +1,10 @@
 import { addAttachment, addMessage, db, finishRun, getConversation, listMessages, listRuns, renameConversation, saveContract, savePlan, saveVerification, updateAttachmentFile } from "@/lib/storage/db";
-import { readConfig, resolveEndpoint, summariseTitle, type Endpoint } from "@/lib/llm";
-import { activeRun, beginRun } from "@/lib/runs";
+import { readConfig, resolveEndpoint, summariseTitle, type Endpoint } from "@/lib/agent/llm";
+import { activeRun, beginRun } from "@/lib/agent/runs";
 import { ensureWorkspace, workspaceRoot } from "@/lib/tools/workspace";
 import type { Attachment, StreamEvent } from "@/lib/types";
 import { localModelChanging } from "@/lib/models/localModels";
-import { executeRun } from "@/lib/execution";
+import { executeRun } from "@/lib/agent/execution";
 import { getBot } from "@/lib/team/bots";
 import { assertBotRoutingConversation, keepRunWithCurrentBot } from "@/lib/team/botRouting";
 import { resumeTaskOwner } from "@/lib/team/taskCoordinator";
@@ -17,12 +17,12 @@ import { assertCodingConversation, automaticCodingConfig, bindCodingRoute } from
 import { codingRoute } from "@/lib/team/codingRouteContext";
 import { bindRoutingUsageToRun } from "@/lib/review/jevRoutingUsage";
 import { isPortableFixer, portableBot } from "@/lib/integrations/portableFixer";
-import { commandDigest, commandId, commandProjection, commandStore, CommandConflict, consumeRetainedCommands, existingCommand, getUserCommand, queuedCommandIds, recordChatCommand } from "@/lib/userCommands";
+import { commandDigest, commandId, commandProjection, commandStore, CommandConflict, consumeRetainedCommands, existingCommand, getUserCommand, queuedCommandIds, recordChatCommand } from "@/lib/agent/userCommands";
 import { taskTransaction } from "@/lib/storage/taskSchema";
 import { normalizeImageAttachments } from "@/lib/prompt/attachmentNormalization";
-import { assertQueuedContinuation } from "@/lib/queuedContinuations";
+import { assertQueuedContinuation } from "@/lib/agent/queuedContinuations";
 import { codingFollowUpAction } from "@/lib/team/codingRequest";
-import { isTaskContinuationRequest } from "@/lib/taskContinuationRequest";
+import { isTaskContinuationRequest } from "@/lib/agent/taskContinuationRequest";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

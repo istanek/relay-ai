@@ -1,7 +1,7 @@
-import { claimLeftovers, interruptStep, queueMessage, queuedMessages, removeQueuedMessage } from "@/lib/steering";
+import { claimLeftovers, interruptStep, queueMessage, queuedMessages, removeQueuedMessage } from "@/lib/agent/steering";
 import { sameOriginJson } from "@/lib/security/http";
-import { getUserCommand } from "@/lib/userCommands";
-import { drainQueuedContinuations } from "@/lib/queuedContinuations";
+import { getUserCommand } from "@/lib/agent/userCommands";
+import { drainQueuedContinuations } from "@/lib/agent/queuedContinuations";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 

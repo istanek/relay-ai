@@ -8,12 +8,12 @@ import { prepareMessages, requestWindow, requiredInputReserve, sourceReadBudget,
 import { tokenCounter } from '../lib/prompt/contextPolicy.ts';
 import { executeTool } from '../lib/tools/tools.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
-import { RunProgress } from '../lib/runProgress.ts';
+import { RunProgress } from '../lib/agent/runProgress.ts';
 import { pageSource, sourcePageWireBytes } from '../lib/tools/sourcePaging.ts';
 import { sourceReadCoverage } from '../lib/review/sourceReadCoverage.ts';
 import { asCodingWorker, workerInstruction } from '../lib/team/workerPolicy.ts';
-import { beginRun } from '../lib/runs.ts';
-import { runChat } from '../lib/llm.ts';
+import { beginRun } from '../lib/agent/runs.ts';
+import { runChat } from '../lib/agent/llm.ts';
 import { getBot } from '../lib/team/bots.ts';
 import { splitHandle } from '../lib/prompt/observations.ts';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';

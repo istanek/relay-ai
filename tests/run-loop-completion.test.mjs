@@ -6,11 +6,11 @@ import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.
 import { addAttachment, addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages, saveContract, saveVerification } from "../lib/storage/db.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
 import { receiptReviewSummary } from "../lib/review/reviewPresentation.ts";
-import { beginRun } from "../lib/runs.ts";
+import { beginRun } from "../lib/agent/runs.ts";
 import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { bots, getBot } from "../lib/team/bots.ts";
-import { RunProgress } from "../lib/runProgress.ts";
-import { evaluateFinalAnswer, runResumeVerification } from "../lib/runLoopCompletion.ts";
+import { RunProgress } from "../lib/agent/runProgress.ts";
+import { evaluateFinalAnswer, runResumeVerification } from "../lib/agent/runLoopCompletion.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { asCodingWorker, asWorker } from "../lib/team/workerPolicy.ts";
 import { recordRunArtifacts } from "../lib/review/artifactRegistry.ts";
@@ -429,7 +429,7 @@ test("a receipt marks a failure only when the later successful call retries the 
 
 const frame = s => addAttachment(addMessage(s.conversation.id, "tool", JSON.stringify({ frame_id: "frame-one" }), { runId: s.ctx.runId, name: "view_shared_screen", state: "done" }).id,
   { name: "synthetic-screen.jpg", mime: "image/jpeg", kind: "image", text: "", data: "data:image/jpeg;base64,FAKE_PIXELS" });
-// Review 2026-10-21: every turn of a screen-sharing or Chrome chat opens with a frame (lib/llm.ts), so a frame next to
+// Review 2026-10-21: every turn of a screen-sharing or Chrome chat opens with a frame (lib/agent/llm.ts), so a frame next to
 // text evidence took almost every answer in those chats away from Jev.
 test("a frame beside a file read, a command or an MCP call does not keep the answer from Jev; the run's bookkeeping does not count", async () => {
   const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, {}, "jev-test")))); cleanups.push(() => jev.close());
