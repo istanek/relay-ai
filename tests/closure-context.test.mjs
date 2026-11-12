@@ -340,7 +340,11 @@ test('a fresh task and a foreign mutable contract cannot borrow previous closure
   assert.equal(requiredRunEvidence('foreign-chat', 'root', true), '');
 });
 
-test('Continue can recall prior current findings while its own source-inspection duty remains independently incomplete', async () => {
+// Until 2026-11-12 a continued run had to inspect the source again on its own, whatever its earlier run had read
+// ("its own source-inspection duty remains independently incomplete"). In the live run of that day each Continue
+// meant rereading a 570-line page and viewing three unchanged images; the owner decided that what the main bot has
+// read or written counts across its runs while the file has the same hash (docs/reports/LIVE-RUN-2026-11-12.md).
+test('Continue can recall prior current findings, and the source the main bot inspected stands while the file is unchanged', async () => {
   const s = await fixture(); const review = await s.review({ id: 'prior-current-review' });
   await s.call(s.root, 'verify_task', { outputs: ['report.txt'] });
   const implementation = createConversation('Implementation', 'coder'), taskId = taskContext('root').taskId;
@@ -354,10 +358,13 @@ test('Continue can recall prior current findings while its own source-inspection
   const data = closure(requiredRunEvidence(s.chat.id, 'continued', true));
   assert.equal(data.reviews[0].runId, review.run.id); assert.equal(data.reviews[0].status, 'current');
   assert.equal(data.reviews[0].messageId, review.handback.id);
-  assert.equal(data.ownerSourceReview.phase, 'read');
-  assert.equal(data.verification.current, true, 'Current checks are distinct from the new attempt\'s own source inspection');
+  assert.equal(data.ownerSourceReview.phase, 'current', 'the main bot wrote and read this very version in its earlier run');
+  assert.equal(data.verification.current, true);
   const recalled = await executeTool('history_recall', { query: data.reviews[0].messageId }, { conversationId: s.chat.id, runId: 'continued', workspace: s.temp.path });
   assert.match(recalled.result.text, /Important caveat/);
+  // A change after that is nothing the main bot has seen: the inspection is due again, in the continued run too.
+  writeFileSync(join(s.temp.path, 'report.txt'), 'A measured result, changed after the main bot last read it.');
+  assert.equal(closure(requiredRunEvidence(s.chat.id, 'continued', true)).ownerSourceReview.phase, 'read');
 });
 
 test('all twelve declared review statuses fit the brief projection without silently dropping an obligation', async () => {

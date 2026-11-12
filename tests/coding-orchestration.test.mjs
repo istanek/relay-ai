@@ -882,6 +882,33 @@ test("image artifact review requires parent pixels of the current version while 
   assert.match(codingReviewState(p.entry.run.id).reason, /view_image: assets\/hero\.png/);
 });
 
+test("after Continue the main bot's earlier reads and views count while the files are as it saw them", async () => {
+  // Live run 2026-11-12: each Continue asked for the page's 570 lines, the narration and three unchanged images again.
+  const s = await setup(goodWorker()), p = parent(s);
+  const imagePath = "assets/hero.png"; mkdirSync(join(s.root, "assets"));
+  await sharp({ create: { width: 8, height: 8, channels: 3, background: "#345678" } }).png().toFile(join(s.root, imagePath));
+  recordTaskContract(p.entry.run.id, contract(p.entry.run.id, [sortCheck, { kind: "file_exists", target: imagePath, description: "Brand image is available to the site" }]));
+  await dispatchCodingWorker(task, p.context);
+  assert.match(codingReviewState(p.entry.run.id).reason, /read_file: sort\.cjs.*view_image: assets\/hero\.png/s);
+  addMessage(p.conv.id, "tool", JSON.stringify(readWorkspaceFile("sort.cjs", s.root)), { name: "read_file", runId: p.entry.run.id, state: "done" });
+  const view = await executeTool("view_image", { path: imagePath }, p.context);
+  const row = addMessage(p.conv.id, "tool", JSON.stringify(view.result), { runId: p.entry.run.id, name: "view_image", state: "done" });
+  for (const image of view.images) addAttachment(row.id, image);
+  assert.equal(codingReviewState(p.entry.run.id), null);
+  // The run ends, on a model server's error say, and the task is continued in a new run of the same chat.
+  finishRun(p.entry.run.id, "failed"); p.entry.dispose(); releaseWorkspaceWriter(p.entry.run.id);
+  const resumed = parent(s, { conversation: p.conv, pin: false, checks: false, resume: true });
+  assert.equal(codingReviewState(resumed.entry.run.id), null, "nothing changed since the main bot read the source and viewed the image");
+  // What changed since is asked for again, and only that.
+  writeFileSync(join(s.root, "sort.cjs"), `${source}// changed outside the task\n`);
+  const gap = codingReviewState(resumed.entry.run.id);
+  assert.match(gap.reason, /read_file: sort\.cjs/); assert.ok(!gap.reason.includes("view_image"));
+  // Another chat's reads never count: a worker's own look at the file is not the main bot's.
+  const child = codingChildren(resumed.entry.run.id)[0];
+  addMessage(child.conversation_id, "tool", JSON.stringify(readWorkspaceFile("sort.cjs", s.root)), { name: "read_file", runId: child.id, state: "done" });
+  assert.match(codingReviewState(resumed.entry.run.id).reason, /read_file: sort\.cjs/);
+});
+
 test("browser evidence does not require redundant source review, while generated art and requested screenshots still require fresh parent pixels", async () => {
   const s = await setup(goodWorker()), p = parent(s);
   const incidental = "assets/capture.png", requested = "assets/requested.png", generated = "screenshots/browser-generated.png";

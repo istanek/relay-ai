@@ -1,4 +1,4 @@
-import { addMessage, createConversation, db, finishRun, getAgentState, getRun, listMessages, saveContract, saveVerification } from "../storage/db";
+import { addMessage, createConversation, db, finishRun, getAgentState, getRun, listMessages, listRuns, saveContract, saveVerification } from "../storage/db";
 import { beginRun, stopRun } from "../agent/runs";
 import { asCodingWorker, isWorker } from "./workerPolicy";
 import { getBot } from "./bots";
@@ -358,8 +358,11 @@ function reviewNeeds(runId: string, parent: CodingRun, children: CodingChildren,
   // A later worker changing one source file must not invalidate already-reviewed
   // images/other source at the same hash. That includes unchanged inputs read
   // before the first worker: handback does not alter bytes or erase exposure.
-  // Only this owner's recorded tool results count, matched to current content.
-  const inspectedRows = listMessages(parent.conversation_id).filter(row => row.run_id === runId && row.role === "tool" && row.state === "done");
+  // Only the main bot's own recorded tool results count, matched to current content: those of this run and of its
+  // earlier runs in this chat. Counted for the current run alone, a task that was continued had to read every file
+  // and view every image again, although nothing had changed since it last did (live run, 2026-11-12: twice).
+  const ownerRows = listMessages(parent.conversation_id), ownerRuns = listRuns(parent.conversation_id).map(run => run.id);
+  const inspectedRows = ownerRows.filter(row => row.role === "tool" && row.state === "done");
   const reads = inspectedRows.filter(row => row.name === "read_file");
   // Resolve each spelling once in this synchronous inspection. Comparing every
   // journal page with every artifact used to repeat thousands of path checks
@@ -406,7 +409,7 @@ function reviewNeeds(runId: string, parent: CodingRun, children: CodingChildren,
   }
   // What the main bot read of each version before the worker started. A few lines read to diagnose do not review the rest.
   const seen = new Map<string, { path: string; total: number; ranges: LineRange[] }>();
-  for (const row of listMessages(parent.conversation_id)) {
+  for (const row of ownerRows) {
     if (row.name !== "read_file" || row.state !== "done" || row.created >= child.started) continue;
     try {
       const value = JSON.parse(splitHandle(row.content).content);
@@ -417,7 +420,8 @@ function reviewNeeds(runId: string, parent: CodingRun, children: CodingChildren,
     } catch { /* Not a version it saw. */ }
   }
   for (const entry of seen.values()) entry.ranges.sort((a, b) => a.first - b.first);
-  const runIds = [runId, ...children.map(run => run.id)], ownChanges = [...listFileChanges(runId).changes].reverse();
+  const runIds = [...new Set([...ownerRuns, runId]), ...children.map(run => run.id)];
+  const ownChanges = [...new Set([...ownerRuns, runId])].flatMap(id => listFileChanges(id).changes).sort((a, b) => a.createdAt - b.createdAt);
   // The versions the main bot knows: one it read whole, one it wrote whole, its own edit of a version it knows, and one
   // it reviewed the way this gate asks, by reading every line in which that version differed from one it knew. Each
   // rule can build on the others, so they are applied until nothing is added. Without the last rule every worker pass

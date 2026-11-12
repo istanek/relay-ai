@@ -499,7 +499,8 @@ sequenceDiagram
 **The review gate** (`codingReviewState`, applied in `executeTool`). Once a worker has returned, the coordinator's
 `verify_task` is refused until it has itself seen the current deliverables (`reviewNeeds`):
 
-- *Source.* Only the coordinator's own `read_file` results count, and only for the file's current hash. `reviewScope`
+- *Source.* Only the coordinator's own `read_file` results count, from this run or an earlier run of the same chat,
+  and only for the file's current hash: after Continue, what has not changed is not read again. `reviewScope`
   decides which lines: all of a file of up to 300 lines (`SMALL_ARTIFACT_LINES`); none of a file still at a version
   the coordinator knows; otherwise, when recorded edits link the current file by hash back to a version the
   coordinator knows, the changed lines with 30 lines around each (`REVIEW_MARGIN`); in any other case the

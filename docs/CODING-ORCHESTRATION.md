@@ -257,9 +257,12 @@ The gate is applied in three places:
   other, so a task with several repairs is read one repair at a time. Before the last rule existed, every pass was
   measured from the last version read whole: in the live run of 2026-11-12, five repairs of a few lines each made
   the coordinator read some 500 of a page's 570 lines five times. A version read only in part is not known.
-- A read counts when it is a completed `read_file` result of the coordinator's own run, its hash equals the file's
+- A read counts when it is a completed `read_file` result in the coordinator's own chat, its hash equals the file's
   current hash and its path resolves to the deliverable. Partial reads add up by line range, and a read from before
-  the worker still counts while the file has that content.
+  the worker still counts while the file has that content. So does a read or an image view from an earlier run of
+  the task: after Continue nothing is read or viewed again that has not changed since (it was, twice, in the live
+  run of 2026-11-12: the page, the narration and three unchanged images). A worker's or a reviewer's reads are in
+  their own chats and never count.
 
 **The handback names it.** `handbackReview` asks `reviewNeeds` when the worker returns and puts the answer into the
 handback: each entry of `sourceToRead` is the arguments of one `read_file` call (`path`, and for a part of a file
