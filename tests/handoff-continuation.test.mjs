@@ -4,7 +4,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { approvedHandoffInstruction, isPendingHandoffReply } from "../lib/handoffContinuation.ts";
 import { addMessage, closeDb, createConversation, db, finishRun, getConversation, getRun, listConversations, listMessages } from "../lib/storage/db.ts";
-import { searchSessions } from "../lib/agentMemory.ts";
+import { searchSessions } from "../lib/memory/agentMemory.ts";
 import { botConversationTurns, handoffTakeoverIndex } from "../lib/botConversationView.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";

@@ -16,7 +16,7 @@ import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { closeDb, createConversation, finishRun, addMessage, listMessages, setSetting, getRun } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
-import { memorySafeText } from "../lib/agentMemory.ts";
+import { memorySafeText } from "../lib/memory/agentMemory.ts";
 import { workspaceRoot, setWorkspaceRoot, WORKSPACE_SETTING } from "../lib/workspace.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";

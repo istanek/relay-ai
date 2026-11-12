@@ -16,7 +16,7 @@ import { validBotImage, BOT_ICON_SIZE, BOT_ICON_MAX_CHARS } from "../lib/botImag
 import { beginRun } from "../lib/runs.ts";
 import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { reviewEvidence } from "../lib/reviewEvidence.ts";
-import { searchSessions } from "../lib/agentMemory.ts";
+import { searchSessions } from "../lib/memory/agentMemory.ts";
 import { executeTool } from "../lib/tools.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { POST as transfer } from "../app/api/bots/transfer/route.ts";

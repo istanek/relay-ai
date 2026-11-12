@@ -9,7 +9,7 @@ import { executeTool } from '../lib/tools.ts';
 import { ImageGenerationError, imageGenerationFailure } from '../lib/imageGenerationError.ts';
 import { operationsForRun, recoverWorkspaceWriters, releaseWorkspaceWriter, runToolOperation } from '../lib/toolOperations.ts';
 import { withOperationEffects } from '../lib/operationEffects.ts';
-import { recordAgentJournal, putAgentMemory } from '../lib/agentMemory.ts';
+import { recordAgentJournal, putAgentMemory } from '../lib/memory/agentMemory.ts';
 import { deletionCleanupStatus, resumeDeletionCleanup } from '../lib/storage/deletionOutbox.ts';
 import { DELETE } from '../app/api/conversations/[id]/route.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';

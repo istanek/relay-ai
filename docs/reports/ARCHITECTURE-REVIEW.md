@@ -111,7 +111,7 @@ existující mechanismy by přidalo další vrstvu rozporů.
   by dnes bylo nepravdivé: [httpPerimeter.ts](../../lib/security/httpPerimeter.ts), [proxy.ts](../../proxy.ts).
 - Google má per-bot i parent omezení, provenance odvozených dat a aktuální
   kontrolu přístupu. Obecná paměť neukládá obsah chráněné Google historie:
-  [googleWorkspacePolicy.ts](../../lib/googleWorkspacePolicy.ts), [agentMemory.ts](../../lib/agentMemory.ts).
+  [googleWorkspacePolicy.ts](../../lib/googleWorkspacePolicy.ts), [agentMemory.ts](../../lib/memory/agentMemory.ts).
 - Desktop používá OS úložiště klíčů a renderer nedostává dešifrovací bridge.
   Diagnostika rozlišuje nedostupné šifrování; shell nadále pracuje s
   oprávněními uživatele, nikoli v univerzálním sandboxu: [secretStore.ts](../../lib/security/secretStore.ts).
@@ -407,8 +407,8 @@ srozumitelné překážce, nikoli k neomezenému retry.
 **Paměť a Obsidian:** per-bot notes i task journals už existují. Další
 „learning engine“ proto není první chybějící část. Historie eviduje i
 selhání; learned note je hypotéza se zdrojem a časem, ne potvrzený fakt.
-[agentMemory.ts](../../lib/agentMemory.ts), ř. 202–229, ukládá DB journal a
-souborové kopie; optional learning je oddělené v [learning.ts](../../lib/learning.ts).
+[agentMemory.ts](../../lib/memory/agentMemory.ts), ř. 202–229, ukládá DB journal a
+souborové kopie; optional learning je oddělené v [learning.ts](../../lib/memory/learning.ts).
 Tyto projekce mají být obnovitelné z autoritativních dat, ideálně přes
 outbox, aby selhání zápisu do souboru nezměnilo výsledek uživatelského úkolu.
 Vlastní nastavení vaultu ani skutečný Obsidian export nebyly v tomto auditu

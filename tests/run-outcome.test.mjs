@@ -9,7 +9,7 @@ import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { requestRunCancellation } from "../lib/runLifecycle.ts";
 import { splitHandle } from "../lib/prompt/observations.ts";
-import { cancelRunLearning, settleRunLearning } from "../lib/runLearning.ts";
+import { cancelRunLearning, settleRunLearning } from "../lib/memory/runLearning.ts";
 import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
 import { RunProgress } from "../lib/runProgress.ts";

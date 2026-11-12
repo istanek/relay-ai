@@ -4,7 +4,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { open, unlink } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
-import { agentHome } from "../agentMemory";
+import { agentHome } from "../memory/agentMemory";
 import { commandEnvironment } from "../security/commandEnvironment";
 import { getSetting, setSetting } from "../storage/db";
 import { log } from "../platform/log";

@@ -9,7 +9,7 @@ import { log } from "./platform/log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "./models/provider";
 import { modelContext, reportedContextLimit } from "./models/modelContext";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "./prompt/promptHead";
-import { recallTaskMemory } from "./memoryRecall";
+import { recallTaskMemory } from "./memory/memoryRecall";
 import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "./prompt/runContext";
 import { judgeCheckableOutcome, judgePlan } from "./typesafe";
 import { codingReviewApplicability } from "./reviewApplicability";

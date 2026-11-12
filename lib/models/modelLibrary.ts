@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { open, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
-import { agentHome } from "../agentMemory";
+import { agentHome } from "../memory/agentMemory";
 import { setSetting } from "../storage/db";
 import { resolveInside } from "../workspace";
 import { saveConfigValues, validateApiKey } from "../security/credentials";

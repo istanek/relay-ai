@@ -46,12 +46,12 @@ import { activeRunSignal } from "./runs";
 import { publishCodeProgress } from "./codeProgress";
 import { mcpServers, listMcpTools, callMcpTool } from "./mcpServers";
 import { skillRegistry, readSkill } from "./skills";
-import { readLearnedProcedure } from "./learnedProcedures";
+import { readLearnedProcedure } from "./memory/learnedProcedures";
 import { developmentPlan, ensureDevelopmentRuntime } from "./developmentRuntime";
 import { installSkill, skillInstallPlan } from "./skillInstall";
 import { mcpSetupCatalog, mcpSetupPlan, registerMcpFromAgent } from "./mcpSetup";
-import { agentDocument, saveAgentDocument, forgetAgentMemory, listAgentMemories, putAgentMemory, searchSessions } from "./agentMemory";
-import { listProjectKnowledge } from "./projectKnowledge";
+import { agentDocument, saveAgentDocument, forgetAgentMemory, listAgentMemories, putAgentMemory, searchSessions } from "./memory/agentMemory";
+import { listProjectKnowledge } from "./memory/projectKnowledge";
 import { googleToolDefinitions, googleToolService, executeGoogleTool } from "./googleWorkspaceTools";
 import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, assertGoogleConversationAccess, hasGoogleSources, canRecallGoogleConversation, inheritGoogleSources, googleHistoryExclusions } from "./googleWorkspacePolicy";
 // The runner (lib/browserTool.ts) is loaded on its first call: it reaches the local model modules, which reach this

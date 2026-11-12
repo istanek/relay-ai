@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { closeDb, createConversation, finishRun, getConversation } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { conversationMemories, putAgentMemory } from "../lib/agentMemory.ts";
+import { conversationMemories, putAgentMemory } from "../lib/memory/agentMemory.ts";
 import { deleteHeldChats, holdDeletion } from "../lib/storage/heldDeletions.ts";
 import { UNDO_DELETE_MS } from "../lib/storage/undoableDelete.ts";
 import { checkHttpRequest, SESSION_HEADER } from "../lib/security/httpPerimeter.ts";

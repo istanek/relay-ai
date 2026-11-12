@@ -1,6 +1,6 @@
 import { conversationFamily, db, getAgentState, getConversation, getConversationDelegation, listMessages, saveContract, savePlan, saveReasoningFrom, saveVerification } from "./storage/db";
 import { activeRun } from "./runs";
-import { removeRunJournalFiles } from "./agentMemory";
+import { removeRunJournalFiles } from "./memory/agentMemory";
 import { taskTransaction } from "./storage/taskSchema";
 
 /**
@@ -29,7 +29,7 @@ export class RewindRefused extends Error {
 }
 
 const exists = (table: string) => Boolean(db().prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table));
-/** A learn_run result that saved and retired nothing (lib/learning.ts LearningOutcome); anything unreadable counts as a change. */
+/** A learn_run result that saved and retired nothing (lib/memory/learning.ts LearningOutcome); anything unreadable counts as a change. */
 function changedNoMemory(content: string) {
   try { const outcome = JSON.parse(content) as { saved?: unknown; retired?: unknown }; return outcome.saved === 0 && outcome.retired === 0; } catch { return false; }
 }
@@ -84,7 +84,7 @@ export function rewindLatestTurn(conversationId: string, messageId: string): { c
   const rows = listMessages(conversationId), at = rows.findIndex(row => row.id === messageId), message = rows[at];
   const removed = new Set(rows.slice(at).map(row => row.id)), kept = rows.slice(0, at);
   const task = (handle.prepare("SELECT task_id FROM task_attempts WHERE run_id=?").get(message.run_id) as { task_id: string } | undefined)?.task_id;
-  // The run's journal was also written to <agent home>/history and each bot's history (lib/agentMemory.ts), with the
+  // The run's journal was also written to <agent home>/history and each bot's history (lib/memory/agentMemory.ts), with the
   // request and the answer. Deleting the run's row only took its database copy; the files kept the removed text, and a
   // later deletion of the chat no longer finds the run to remove them by (review 2026-10-21). As the chat DELETE does.
   removeRunJournalFiles(message.run_id);

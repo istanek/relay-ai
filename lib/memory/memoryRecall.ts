@@ -1,11 +1,11 @@
 import { listAgentMemories, memorySafeText } from "./agentMemory";
 import { applicableProcedure, listLearnedProcedures } from "./learnedProcedures";
 import { rankMemory } from "./memoryRanking";
-import { db, getRun, getSetting, listMessages } from "./storage/db";
-import { completeText, type Endpoint } from "./models/provider";
-import { combinedSignal } from "./platform/limits";
-import { withTaskUsagePhase } from "./taskUsageContext";
-import { hasGoogleSources } from "./googleWorkspacePolicy";
+import { db, getRun, getSetting, listMessages } from "../storage/db";
+import { completeText, type Endpoint } from "../models/provider";
+import { combinedSignal } from "../platform/limits";
+import { withTaskUsagePhase } from "../taskUsageContext";
+import { hasGoogleSources } from "../googleWorkspacePolicy";
 import { listProjectKnowledge, projectKnowledgeReference } from "./projectKnowledge";
 
 export type MemorySelection = { ids: string[]; method: "local" | "semantic"; semantic: "not-needed" | "disabled" | "selected" | "unavailable"; ms: number };

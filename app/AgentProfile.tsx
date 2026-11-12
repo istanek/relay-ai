@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { AgentMemoryEntry } from "@/lib/types";
-import type { LearnedProcedure } from "@/lib/learnedProcedures";
+import type { LearnedProcedure } from "@/lib/memory/learnedProcedures";
 import ProjectKnowledge, { ShareProjectNoteButton } from "./ProjectKnowledge";
 type Doc = { name: string; content: string; sha256: string; path: string | null };
 type Journal = { run_id: string; content: string; created: number; conversation_id: string; status: string; workspace: string };

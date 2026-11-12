@@ -7,7 +7,7 @@ import { addMessage, closeDb, createConversation, finishRun, getAgentState, getH
 import { beginRun } from "../lib/runs.ts";
 import { bundledBots, personaInstruction } from "../lib/bots.ts";
 import bundled from "../lib/defaultBots.ts";
-import { recordAgentJournal, putAgentMemory, forgetAgentMemory } from "../lib/agentMemory.ts";
+import { recordAgentJournal, putAgentMemory, forgetAgentMemory } from "../lib/memory/agentMemory.ts";
 import { conversationHead, DEFERRED_HEAD_MEMORY, projectedMemoryLimit } from "../lib/prompt/promptHead.ts";
 import { estimateTokens, prepareMessages, requiredInputReserve } from "../lib/prompt/assembly.ts";
 import { tokenCounter } from "../lib/prompt/contextPolicy.ts";

@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { db, getHeadSnapshot, runContextBlocks, saveHeadSnapshot, saveRunContextBlock } from "../storage/db";
-import { agentDocument, agentSnapshot, listAgentMemories, memorySafeText } from "../agentMemory";
+import { agentDocument, agentSnapshot, listAgentMemories, memorySafeText } from "../memory/agentMemory";
 import { withoutMemoryChanges } from "./runContext";
-import { currentMemoryRequest, localMemorySelection, procedureReference, recordMemoryRecall, type MemorySelection } from "../memoryRecall";
-import { applicableProcedure, listLearnedProcedures } from "../learnedProcedures";
-import { listProjectKnowledge, projectKnowledgeReference } from "../projectKnowledge";
+import { currentMemoryRequest, localMemorySelection, procedureReference, recordMemoryRecall, type MemorySelection } from "../memory/memoryRecall";
+import { applicableProcedure, listLearnedProcedures } from "../memory/learnedProcedures";
+import { listProjectKnowledge, projectKnowledgeReference } from "../memory/projectKnowledge";
 
 /**
  * The identity and memory part of the prompt head, frozen per conversation and

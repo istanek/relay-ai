@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, renameSync, statfsSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { agentHome } from "./agentMemory";
+import { agentHome } from "./memory/agentMemory";
 import { commandEnvironment } from "./security/commandEnvironment";
 import { setSetting } from "./storage/db";
 import { assertNativePE, extractRuntimeZip, nativeArchitecture, saveVerifiedRuntime } from "./models/nativeRuntime";

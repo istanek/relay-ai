@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { agentHome } from "./agentMemory";
+import { agentHome } from "./memory/agentMemory";
 import { commandEnvironment } from "./security/commandEnvironment";
 import { ensureDevelopmentRuntime, runDevelopmentHelper } from "./developmentRuntime";
 import type { McpServerConfig } from "./mcpServers";

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parseDocument } from "yaml";
-import { agentHome } from "./agentMemory";
+import { agentHome } from "./memory/agentMemory";
 import { BROWSER_SKILL_NOTE, browserAvailable, isBrowserSkill } from "./browserGuidance";
 import { getSetting, setSetting } from "./storage/db";
 import { resolveInside } from "./workspace";

@@ -5,7 +5,7 @@ import type { AgentRun } from "./types";
 import { bindRunToTask, resumeTaskOwner } from "./taskCoordinator";
 import { taskTransaction } from "./storage/taskSchema";
 import { log } from "./platform/log";
-import { cancelRunLearning, pendingRunLearning } from "./runLearning";
+import { cancelRunLearning, pendingRunLearning } from "./memory/runLearning";
 import { assertRunMayAct, requestRunCancellation } from "./runLifecycle";
 
 type ActiveRun = { run: AgentRun; controller: AbortController; dispose: () => void; pauseTimeout: () => () => void; remainingMs: () => number;

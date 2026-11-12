@@ -1,5 +1,5 @@
 import { isAbsolute, join } from "node:path";
-import { agentHome } from "./agentMemory";
+import { agentHome } from "./memory/agentMemory";
 import { mcpServers, publicMcpServers, saveMcpServer, listMcpTools, mcpRequirements, type McpServerConfig } from "./mcpServers";
 import { mcpRuntimeKind } from "./mcpRuntime";
 import { developmentPlan } from "./developmentRuntime";

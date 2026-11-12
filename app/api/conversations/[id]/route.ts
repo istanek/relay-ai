@@ -35,7 +35,7 @@ export async function GET(request: Request, context: Context) {
   // What this chat taught, asked for on its own: the delete control has to know before it deletes, and the whole
   // snapshot is far more than that question needs.
   if (new URL(request.url).searchParams.get("memories") === "1") {
-    const { conversationMemories } = await import("@/lib/agentMemory");
+    const { conversationMemories } = await import("@/lib/memory/agentMemory");
     const learned = conversationMemories(conversationFamily(id));
     return Response.json({ memories: learned.length, keys: learned.slice(0, 5).map(row => row.key) }, { headers: { "cache-control": "no-store" } });
   }

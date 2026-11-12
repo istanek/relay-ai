@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { agentHome } from "./agentMemory";
+import { agentHome } from "./memory/agentMemory";
 import type { McpServerConfig } from "./mcpServers";
 
 /**

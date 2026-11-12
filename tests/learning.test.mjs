@@ -5,10 +5,10 @@ import { mkdirSync } from "node:fs";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
 import { closeDb, createConversation, addMessage, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { learnFromRun, prepareRunLearning, setLearningEnabled } from "../lib/learning.ts";
-import { agentSnapshot, listAgentMemories, putAgentMemory } from "../lib/agentMemory.ts";
+import { learnFromRun, prepareRunLearning, setLearningEnabled } from "../lib/memory/learning.ts";
+import { agentSnapshot, listAgentMemories, putAgentMemory } from "../lib/memory/agentMemory.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
-import { shareProjectKnowledge, saveProjectKnowledge, listProjectKnowledge } from "../lib/projectKnowledge.ts";
+import { shareProjectKnowledge, saveProjectKnowledge, listProjectKnowledge } from "../lib/memory/projectKnowledge.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); closeDb(); for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial); });

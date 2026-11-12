@@ -7,8 +7,8 @@ import { closeDb, createConversation, addMessage, finishRun, db, getSetting } fr
 import { beginRun } from "../lib/runs.ts";
 import { saveObsidianVault, exportObsidian, OBSIDIAN_FOLDERS } from "../lib/obsidian.ts";
 import { POST } from "../app/api/obsidian/route.ts";
-import { learnFromRun, setLearningEnabled } from "../lib/learning.ts";
-import { agentSnapshot, listAgentMemories, putAgentMemory, forgetAgentMemory } from "../lib/agentMemory.ts";
+import { learnFromRun, setLearningEnabled } from "../lib/memory/learning.ts";
+import { agentSnapshot, listAgentMemories, putAgentMemory, forgetAgentMemory } from "../lib/memory/agentMemory.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); closeDb(); for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial); });

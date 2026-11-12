@@ -1,6 +1,6 @@
 import { getRun } from "@/lib/storage/db";
-import { runMemoryActivity } from "@/lib/memoryRecall";
-import { pendingRunLearning } from "@/lib/runLearning";
+import { runMemoryActivity } from "@/lib/memory/memoryRecall";
+import { pendingRunLearning } from "@/lib/memory/runLearning";
 import { maskKnownSecrets } from "@/lib/security/secretValues";
 import { getBot } from "@/lib/bots";
 import { runFamilyIds } from "@/lib/runFamily";

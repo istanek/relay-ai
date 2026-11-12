@@ -560,7 +560,7 @@ from saved grants and from consent requiring reconnect.
 
 ## 5. Per-bot memory and learning
 
-[`lib/agentMemory.ts`](../../lib/agentMemory.ts) separates four concepts:
+[`lib/agentMemory.ts`](../../lib/memory/agentMemory.ts) separates four concepts:
 
 1. **Shared personal documents:** `SOUL.md` and `USER.md` are editable user
    preferences. Their prompt representation explicitly preserves the current
@@ -597,7 +597,7 @@ for every bot's Memory and History. Reading the
 memory API can regenerate mirrors and lazily backfill missing journals, so that
 GET is not strictly a side-effect-free disk operation.
 
-[`lib/learning.ts`](../../lib/learning.ts) performs optional post-run extraction:
+[`lib/learning.ts`](../../lib/memory/learning.ts) performs optional post-run extraction:
 
 - `learningEnabled(botId)` uses a bot-specific setting, then legacy setting/env,
   defaulting to enabled. This setting controls model-assisted lesson extraction,

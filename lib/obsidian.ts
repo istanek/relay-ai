@@ -4,14 +4,14 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { isAbsolute, basename, extname, dirname, relative } from "node:path";
 import { db, getConversation, getRun, getSetting, setSetting, listMessages, listAttachments } from "./storage/db";
 import { getBot } from "./bots";
-import { agentJournalMetadata, listAgentMemories, memoryBotId, memorySafeText } from "./agentMemory";
+import { agentJournalMetadata, listAgentMemories, memoryBotId, memorySafeText } from "./memory/agentMemory";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { resolveInside, workspaceRoot } from "./workspace";
 import { receiptReviewSummary } from "./reviewPresentation";
 import { maskKnownSecrets } from "./security/secretValues";
 import type { RunReceipt } from "./types";
-import { listLearnedProcedures } from "./learnedProcedures";
-import { listProjectKnowledge } from "./projectKnowledge";
+import { listLearnedProcedures } from "./memory/learnedProcedures";
+import { listProjectKnowledge } from "./memory/projectKnowledge";
 
 export const OBSIDIAN_FOLDERS = ["Reports", "Markdowns", "Code reviews", "Chats", "Assets", "Agents"];
 const setting = "obsidian.vault";

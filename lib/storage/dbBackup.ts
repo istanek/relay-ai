@@ -306,7 +306,7 @@ function removalPlan(file: string, requests: readonly RemovalRequest[]) {
     // deleted words in the segments VACUUM INTO carries over.
     if (hasTable(handle, "session_fts")) setup.push("INSERT INTO session_fts(session_fts, rank) VALUES ('secure-delete', 1)");
     const statements: SqlStatement[] = [];
-    // As the DELETE route does before deleting (lib/agentMemory.ts forgetConversationMemories): with the chat gone,
+    // As the DELETE route does before deleting (lib/memory/agentMemory.ts forgetConversationMemories): with the chat gone,
     // nothing else would find them.
     if (forgotten.length && hasTable(handle, "project_knowledge")) {
       statements.push({ sql: `DELETE FROM project_knowledge WHERE source_conversation_id IN (${marks(forgotten)})`, params: forgotten });

@@ -1,10 +1,10 @@
-import { agentDocument, agentHome, exportAgentMemories, forgetAgentMemory, listAgentJournal, listAgentMemories, memoryBotId, putAgentMemory, saveAgentDocument, searchSessions, type AgentDocument } from "@/lib/agentMemory";
-import { learningEnabled, setLearningEnabled } from "@/lib/learning";
+import { agentDocument, agentHome, exportAgentMemories, forgetAgentMemory, listAgentJournal, listAgentMemories, memoryBotId, putAgentMemory, saveAgentDocument, searchSessions, type AgentDocument } from "@/lib/memory/agentMemory";
+import { learningEnabled, setLearningEnabled } from "@/lib/memory/learning";
 import { sameOriginJson } from "@/lib/security/http";
 import { workspaceRoot } from "@/lib/workspace";
 import { isAbsolute, resolve } from "node:path";
-import { listLearnedProcedures, reviseLearnedProcedure } from "@/lib/learnedProcedures";
-import { semanticRecallEnabled } from "@/lib/memoryRecall";
+import { listLearnedProcedures, reviseLearnedProcedure } from "@/lib/memory/learnedProcedures";
+import { semanticRecallEnabled } from "@/lib/memory/memoryRecall";
 import { setSetting } from "@/lib/storage/db";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { closeDb, createConversation, getConversation, renameConversation, addMessage, updateMessage, listRuns, finishRun, deleteConversation } from "../lib/storage/db.ts";
-import { agentDocument, saveAgentDocument, agentSnapshot, putAgentMemory, listAgentMemories, forgetAgentMemory, searchSessions, recordAgentJournal, removeJournalFiles } from "../lib/agentMemory.ts";
+import { agentDocument, saveAgentDocument, agentSnapshot, putAgentMemory, listAgentMemories, forgetAgentMemory, searchSessions, recordAgentJournal, removeJournalFiles } from "../lib/memory/agentMemory.ts";
 import { executeTool } from "../lib/tools.ts";
 import { EVIDENCE_BUDGET } from "../lib/typesafe.ts";
 import { splitHandle } from "../lib/prompt/observations.ts";
@@ -256,7 +256,7 @@ test("direct Google settings require an engine ID and keep their key private", a
 });
 
 test("a chat's notes can be found by the chat, and forgotten with it", async () => {
-  const { conversationMemories, forgetConversationMemories, listAgentMemories, putAgentMemory } = await import("../lib/agentMemory.ts");
+  const { conversationMemories, forgetConversationMemories, listAgentMemories, putAgentMemory } = await import("../lib/memory/agentMemory.ts");
   const { createConversation, deleteConversation, closeDb } = await import("../lib/storage/db.ts");
   const { tempWorkspace } = await import("./helpers.mjs");
   const temp = tempWorkspace();

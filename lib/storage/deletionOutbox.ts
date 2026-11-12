@@ -1,5 +1,5 @@
 import { db, dbPath } from "./db";
-import { exportAgentMemories, removeRunJournalFiles } from "../agentMemory";
+import { exportAgentMemories, removeRunJournalFiles } from "../memory/agentMemory";
 import { resumeBackupRemoval } from "./dbBackup";
 import { log } from "../platform/log";
 import type { DeletionProjection } from "./deletionOutboxSchema";

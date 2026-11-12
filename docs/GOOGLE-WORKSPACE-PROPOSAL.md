@@ -76,7 +76,7 @@ grant alone must not authorize a bot to send mail or modify documents.
 | Actions | `lib/toolApprovals.ts` | Extend existing Ask/Auto handling to connector actions and exact action previews |
 | Handoffs/workers | `lib/llm.ts`, `lib/delegation.ts`, `lib/workerPolicy.ts` | Recheck grants on bot changes; explicitly allow only selected read tools for workers |
 | Scheduled work | `lib/scheduledTasks.ts` | Pin account IDs, recheck current grants and surface reconnect requirements |
-| History/context | `lib/prompt/assembly.ts`, `lib/prompt/observations.ts`, `lib/agentMemory.ts` | Track source accounts and govern reuse of retrieved content |
+| History/context | `lib/prompt/assembly.ts`, `lib/prompt/observations.ts`, `lib/memory/agentMemory.ts` | Track source accounts and govern reuse of retrieved content |
 | Configuration transfer | `lib/botTransfer.ts`, `lib/botTransferValidation.ts` | Export capability requirements only; require account mapping after import |
 
 Proposed new modules: `lib/connectors/types.ts`, `lib/connectors/accounts.ts`,

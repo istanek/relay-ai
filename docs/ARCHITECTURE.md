@@ -69,7 +69,7 @@ sequenceDiagram
    (SSE) while `executeRun` works.
 4. `executeRun` (`lib/execution.ts`) is the one lifecycle for interactive, scheduled and delegated runs. Around
    `runChat` it settles processes the run started (`quiesceRunResources`), applies the final verification freshness
-   check, writes the receipt (`lib/storage/receipts.ts`) and starts background learning (`lib/runLearning.ts`).
+   check, writes the receipt (`lib/storage/receipts.ts`) and starts background learning (`lib/memory/runLearning.ts`).
 
 ## 3. The agent loop
 
@@ -150,8 +150,8 @@ Known debt: the same tool names are listed by hand in many modules (see section 
   | Shared request budget | `lib/taskCoordinator.ts` |
 
 - **Scheduled tasks** (`lib/scheduledTasks.ts`, `lib/cronSchedule.ts`) start runs through the same `executeRun`.
-- **Memory** (`lib/agentMemory.ts`, `lib/memoryRecall.ts`) and lessons learned after runs (`lib/learning.ts`,
-  `lib/learnedProcedures.ts`) feed later prompts; shared project knowledge is user-managed (`lib/projectKnowledge.ts`).
+- **Memory** (`lib/memory/agentMemory.ts`, `lib/memory/memoryRecall.ts`) and lessons learned after runs (`lib/memory/learning.ts`,
+  `lib/memory/learnedProcedures.ts`) feed later prompts; shared project knowledge is user-managed (`lib/memory/projectKnowledge.ts`).
 
 ## 6. The harness core
 
@@ -246,7 +246,7 @@ The modules to open first in each area; the rest of an area shares their name pr
 | Team | `lib/bots.ts`, `defaultBots.ts` (generated), `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
 | Harness and verification | the pure `lib/harness/`; `lib/taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts` |
 | Review (Jev) | `lib/typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts` |
-| Memory and learning | `lib/agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |
+| Memory and learning | `lib/memory/agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |
 | Models | `lib/models/provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
 | Data | `lib/storage/db.ts`, `taskSchema.ts`, `dbBackup.ts`, `deletionOutbox.ts`, `undoableDelete.ts`, `harnessSettings.ts`, `uiPreferences.ts`, `receipts.ts`, `runExport.ts` |
 | Security | `proxy.ts`, `lib/security/httpPerimeter.ts`, `commandSafety.ts`, `powershellChains.ts`, `secretStore.ts`, `credentials.ts`, `browserPolicy.ts`, `computerAccessPolicy.ts`, `googleWorkspacePolicy.ts` |
