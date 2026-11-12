@@ -2,6 +2,8 @@ import type { AgentRun, CoverageGap, ReviewAnswer, ReviewThresholds, ReviewWeek,
 import { blockingGaps } from "./reviewCoverage";
 import { CONTINUE_PROMPT, REVIEW_CONTINUE_LEAD } from "../agent/continuePrompt";
 import { verificationScope } from "./verificationScope";
+import { codingGateReason } from "../team/codingReviewReasons";
+import type { CodingPhase } from "../harness/completion";
 /** Fixer imports it from here; the one definition is lib/agent/continuePrompt.ts. */
 export { CONTINUE_PROMPT };
 
@@ -467,6 +469,13 @@ function userSideBlocker(receipt: RunReceipt | null): RunReceipt["failures"][num
   return [...(receipt?.failures ?? [])].reverse().find(failure => !failure.recovered && (failure.class === "configuration" || failure.class === "policy"));
 }
 
+/** What the owner reads for the steps of the coding review that have a plain sentence; for the others, the gate's own reason. */
+const GATE_NOTICE: Partial<Record<CodingPhase, string>> = {
+  read: "The main bot still needs to read the resulting files after the worker. See the missing files below.",
+  verification: "The main bot still needs to pass its own checks on the current files.",
+  worker: "The main bot has not delegated the coding task to its worker yet.",
+};
+
 /** Presentation only: keep inconclusive review distinct from an execution failure. canContinue false: Continue would meet the same failure. */
 /** `connections`: where this app keeps its model connections - Fixer has its own dialog (app/portable/page.tsx). */
 export function runNotice(run?: AgentRun, error?: string | null, connections?: string): { tone: "error" | "warning" | "neutral"; title: string; message: string; canContinue?: boolean } | null {
@@ -474,18 +483,10 @@ export function runNotice(run?: AgentRun, error?: string | null, connections?: s
   let receipt: RunReceipt | null = null;
   try { receipt = JSON.parse(run?.receipt || "null"); } catch { /* Older records may lack a receipt. */ }
   const reason = run?.error || error || "";
-  // This is a deterministic orchestration gate, not a judgment from Jev. Also recognize
-  // the original development build's reason so existing runs explain the actual blocker.
-  if (run?.status === "needs_review" && /^(?:Coding review incomplete:|The main bot must read the current resulting files after the worker:|The main bot has not passed fresh command checks|No coding worker has run\.)/.test(reason)) {
-    const detail = reason.replace(/^Coding review incomplete:\s*/, "");
-    return { tone: "warning", title: "Code review incomplete", message: /^The main bot must read/.test(detail)
-      ? "The main bot still needs to read the resulting files after the worker. See the missing files below."
-      : /^The main bot has not passed fresh command checks/.test(detail)
-        ? "The main bot still needs to pass its own checks on the current files."
-        : /^No coding worker has run\./.test(detail)
-          ? "The main bot has not delegated the coding task to its worker yet."
-          : detail };
-  }
+  // This is a deterministic orchestration gate, not a judgment from Jev. Its reasons are recognised by the openings the
+  // gate writes them with, and those of runs saved by earlier builds too, so every such run explains the actual blocker.
+  const gate = run?.status === "needs_review" ? codingGateReason(reason) : null;
+  if (gate) return { tone: "warning", title: "Code review incomplete", message: (gate.phase && GATE_NOTICE[gate.phase]) || gate.detail };
   if (run?.status === "needs_review" && receipt?.verification?.checksPassed === true && receipt.verification.acceptanceCoverage?.complete === false)
     return { tone: "warning", title: "Requirements not verified", message: "The executed checks passed, but some task requirements still lack verified evidence. The agent needs to add the missing checks and verify again." };
   if (error && !isReviewReason(error, receipt?.semanticReview)) return { tone: "error", ...failureNotice(error, connections) };

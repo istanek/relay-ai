@@ -27,6 +27,7 @@ import { codingParentReviewReserve } from "./codingReviewBudget";
 import { codingWorkerEvidence } from "./codingWorkerEvidence";
 import { sourceReadCoverage } from "../review/sourceReadCoverage";
 import { codingAssignment } from "./codingAssignment";
+import { GATE_REASONS, type GateReason } from "./codingReviewReasons";
 
 /** A worker batch that ended because its model did not answer (HTTP 5xx/429, a connection that failed or dropped, no output). */
 export function workerModelUnavailable(run: { status: string; error?: string | null }): boolean {
@@ -298,6 +299,8 @@ const lineRanges = (ranges: LineRange[]) => ranges.map(range => `${range.first}-
 const unreadText = (item: UnreadSource) => (item.lines === "all" ? item.path : `${item.path} (missing lines ${lineRanges(item.lines)})`);
 /** What the review of the current deliverables still needs: source to read, images to view, and required outputs that do not exist yet. */
 type ReviewNeeds = { unread: UnreadSource[]; unviewed: string[]; missingOutputs: string[] };
+/** Why the review cannot be told what it needs: one of the gate's reasons, and what follows its opening. */
+type ReviewRefusal = { blocked: GateReason; rest: string };
 type CodingRun = NonNullable<ReturnType<typeof getRun>>;
 type CodingChildren = ReturnType<typeof codingChildren>;
 
@@ -305,13 +308,13 @@ type CodingChildren = ReturnType<typeof codingChildren>;
  * What the main bot has not been shown of the deliverables as they are now, or why that cannot be told (`blocked`).
  * The review gate asks this before verify_task; it is one question with one answer, whoever asks.
  */
-function reviewNeeds(runId: string, parent: CodingRun, children: CodingChildren, child: CodingChildren[number]): ReviewNeeds | { blocked: string } {
+function reviewNeeds(runId: string, parent: CodingRun, children: CodingChildren, child: CodingChildren[number]): ReviewNeeds | ReviewRefusal {
   // The same deliverables verification checks (lib/review/artifactVerification.ts artifactPaths): one list, so the review can
   // never ask about a file verification no longer counts, such as the target of a replaced check (live ABYSS run, 2026-11-10).
   let paths: string[];
   try { paths = uniqueArtifactPaths(artifactPaths(parent.conversation_id, runId), parent.workspace); }
-  catch { return { blocked: "A resulting artifact path is outside the workspace or unavailable. Inspect the actual files before review." }; }
-  if (!paths.length) return { blocked: "No resulting artifact paths are recorded. Inspect and record the actual resulting files; worker prose alone is insufficient." };
+  catch { return { blocked: "pathUnavailable", rest: " Inspect the actual files before review." }; }
+  if (!paths.length) return { blocked: "noPaths", rest: " Inspect and record the actual resulting files; worker prose alone is insufficient." };
   // The whole-task contract includes future batches. Missing outputs are work
   // still to assign, not unread source. Review every existing file first and
   // allow partial verification to retain real failures; completion stays gated.
@@ -320,7 +323,7 @@ function reviewNeeds(runId: string, parent: CodingRun, children: CodingChildren,
     try { current.push(...artifactManifest([path], parent.workspace)); }
     catch (error) {
       if ((error as NodeJS.ErrnoException)?.code === "ENOENT") missingOutputs.push(path);
-      else return { blocked: `A resulting artifact is unreadable: ${error instanceof Error ? error.message : String(error)}. Inspect the actual files and report or repair the failure.` };
+      else return { blocked: "unreadable", rest: ` ${error instanceof Error ? error.message : String(error)}. Inspect the actual files and report or repair the failure.` };
     }
   }
   paths = current.map(file => file.path);
@@ -409,22 +412,24 @@ function reviewNeeds(runId: string, parent: CodingRun, children: CodingChildren,
 export function codingReviewState(runId: string, requireVerification = false, verificationCurrent?: boolean): CodingReviewState | null {
   const config = codingTask(runId), parent = getRun(runId); if (!config || !parent) return null;
   const children = codingChildren(runId), child = children.at(-1);
-  const gap = (phase: CodingReviewState["phase"], reason: string): CodingReviewState => ({ phase, ...(child ? { childRunId: child.id } : {}), reason });
-  if (!child) return gap("worker", "No coding worker has run. Define structured output criteria and dispatch the configured coding worker before claiming completion.");
-  if (!child.ended || child.status === "running") return gap("blocked", "The coding worker has not finished.");
-  if (children.some(run => operationsForRun(run.id).some(op => !op.local_settled && ["executing", "outcome_unknown"].includes(op.state)))) return gap("blocked", "A coding worker's local operation has not settled. Inspect its recorded result before continuing writes.");
+  // Every reason leads with one of the gate's openings: the notice on the finished run recognises it by that (lib/team/codingReviewReasons.ts).
+  const gap = (kind: GateReason, rest = ""): CodingReviewState =>
+    ({ phase: GATE_REASONS[kind].phase, ...(child ? { childRunId: child.id } : {}), reason: `${GATE_REASONS[kind].opening}${rest}` });
+  if (!child) return gap("noWorker", " Define structured output criteria and dispatch the configured coding worker before claiming completion.");
+  if (!child.ended || child.status === "running") return gap("workerRunning");
+  if (children.some(run => operationsForRun(run.id).some(op => !op.local_settled && ["executing", "outcome_unknown"].includes(op.state)))) return gap("operationUnsettled", " Inspect its recorded result before continuing writes.");
   const needs = reviewNeeds(runId, parent, children, child);
-  if ("blocked" in needs) return gap("blocked", needs.blocked);
+  if ("blocked" in needs) return gap(needs.blocked, needs.rest);
   const { unread, unviewed, missingOutputs } = needs;
-  if (unread.length || unviewed.length) return gap("read", [
-    ...(unread.length ? [`The main bot must read the current resulting files after the worker with read_file: ${unread.slice(0, 8).map(unreadText).join(", ")}${unread.length > 8 ? " (and remaining artifacts)" : ""}. Read all missing lines before verify_task; a hash command or worker report does not show the source.`] : []),
-    ...(unviewed.length ? [`The main bot must inspect the current resulting images after the worker with view_image: ${unviewed.slice(0, 8).join(", ")}${unviewed.length > 8 ? " (and remaining images)" : ""}. Actual attached pixels of the current file version are required before verify_task; binary images cannot be reviewed with read_file.`] : []),
+  if (unread.length || unviewed.length) return gap(unread.length ? "unreadSource" : "unviewedImages", ` ${[
+    ...(unread.length ? [`with read_file: ${unread.slice(0, 8).map(unreadText).join(", ")}${unread.length > 8 ? " (and remaining artifacts)" : ""}. Read all missing lines before verify_task; a hash command or worker report does not show the source.`] : []),
+    ...(unviewed.length ? [`${unread.length ? `${GATE_REASONS.unviewedImages.opening} ` : ""}with view_image: ${unviewed.slice(0, 8).join(", ")}${unviewed.length > 8 ? " (and remaining images)" : ""}. Actual attached pixels of the current file version are required before verify_task; binary images cannot be reviewed with read_file.`] : []),
     ...(missingOutputs.length ? [`Other required outputs do not exist yet: ${missingOutputs.slice(0, 8).join(", ")}. Do not try to read them. After reviewing existing source, verify the partial work and dispatch the next unfinished batch.`] : []),
-  ].join(" "));
-  if (missingOutputs.length) return gap("implementation", `Required outputs are still missing: ${missingOutputs.slice(0, 8).join(", ")}${missingOutputs.length > 8 ? " (and remaining contract outputs)" : ""}. Existing output source is inspected. Use verify_task to record partial results, then dispatch_coding_worker for the next unfinished batch within the shared budget. Do not reread unchanged files or claim completion; retain all original acceptance criteria.`);
+  ].join(" ")}`);
+  if (missingOutputs.length) return gap("missingOutputs", ` ${missingOutputs.slice(0, 8).join(", ")}${missingOutputs.length > 8 ? " (and remaining contract outputs)" : ""}. Existing output source is inspected. Use verify_task to record partial results, then dispatch_coding_worker for the next unfinished batch within the shared budget. Do not reread unchanged files or claim completion; retain all original acceptance criteria.`);
   if (requireVerification) {
     const verification = getAgentState(parent.conversation_id).verification;
-    if (!verification?.results.length || verification.checkedAt < child.ended || !(verificationCurrent ?? verificationIsCurrent(parent.conversation_id, parent.workspace))) return gap("verification", "The main bot has not passed fresh structured and harness-owned checks against the current artifacts after the worker finished.");
+    if (!verification?.results.length || verification.checkedAt < child.ended || !(verificationCurrent ?? verificationIsCurrent(parent.conversation_id, parent.workspace))) return gap("unverified", " structured and harness-owned checks against the current artifacts after the worker finished.");
   }
   return null;
 }
