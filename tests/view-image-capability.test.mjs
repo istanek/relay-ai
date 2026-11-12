@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
-import { closeDb, createConversation } from "../lib/db.ts";
+import { closeDb, createConversation } from "../lib/storage/db.ts";
 import { executeTool } from "../lib/tools.ts";
 import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 

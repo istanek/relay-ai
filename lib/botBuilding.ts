@@ -1,4 +1,4 @@
-import { db } from "./db";
+import { db } from "./storage/db";
 
 /**
  * Whether this conversation has asked for a new bot, which decides if create_bot travels with it.

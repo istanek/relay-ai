@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { closeDb, createConversation, db, finishRun, insertRun } from "../lib/db.ts";
+import { closeDb, createConversation, db, finishRun, insertRun } from "../lib/storage/db.ts";
 import { WORTH_SAYING_TOKENS, promptCost, typicalPrefillTps } from "../lib/promptCost.ts";
 import { promptCostLine } from "../lib/chatView.ts";
 import { attachmentCostNote } from "../lib/extract.ts";

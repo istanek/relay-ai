@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acceptanceCommandSyntax, assertAcceptanceCommandSyntax } from "../lib/acceptanceCommandSyntax.ts";
 import { executeTool } from "../lib/tools.ts";
-import { closeDb, createConversation, getAgentState, getRun, finishRun, saveContract, setSetting } from "../lib/db.ts";
+import { closeDb, createConversation, getAgentState, getRun, finishRun, saveContract, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { taskContext, markTaskAction } from "../lib/taskCoordinator.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";

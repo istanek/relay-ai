@@ -1,13 +1,13 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { closeDb, createConversation, addMessage, db, finishRun, insertRun, saveReceipt } from '../lib/db.ts';
+import { closeDb, createConversation, addMessage, db, finishRun, insertRun, saveReceipt } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { bindRunToTask, taskContext } from '../lib/taskCoordinator.ts';
 import { withTaskUsageContext } from '../lib/taskUsageContext.ts';
 import { judgeStart, reviewAnswer } from '../lib/typesafe.ts';
 import { beginJevRequest, finishJevRequest, jevUsageForRun, jevUsageForTask, jevUsageWeek, withJevUsageBatch, bindJevUsageBatch } from '../lib/jevUsage.ts';
-import { buildReceipt } from '../lib/receipts.ts';
+import { buildReceipt } from '../lib/storage/receipts.ts';
 import { GET as getTask } from '../app/api/runs/[id]/task/route.ts';
 import { GET as getReceipt } from '../app/api/runs/[id]/receipt/route.ts';
 import { jevAnswers, tempWorkspace, useProvider } from './helpers.mjs';

@@ -34,7 +34,7 @@ Object.assign(process.env,{SPARK_CHAT_DB:join(temp.path,'history.db'),SPARK_DEFA
   SPARK_MCP_HIDDEN:'*',OLLAMA_LAN_DISCOVERY:'false',AGENT_AUTO_LEARN:'false',TYPESAFE_ENABLED:'false',
   LLM_ENDPOINTS:'localtest',LLM_LOCALTEST_URL:capture.url,LLM_LOCALTEST_TYPE:'openai',LLM_MODEL:model,LLM_ENABLE_THINKING:'false',
   AGENT_MAX_RUN_SECONDS:'900',SPARK_TASK_MAX_ROUNDS:'1000'});
-const {addMessage,closeDb,createConversation,db,finishRun,getRun,setSetting}=await import('../lib/db.ts');
+const {addMessage,closeDb,createConversation,db,finishRun,getRun,setSetting}=await import('../lib/storage/db.ts');
 const {getBot}=await import('../lib/bots.ts');
 const {beginRun}=await import('../lib/runs.ts');
 const {recordTaskContract}=await import('../lib/taskCoordinator.ts');

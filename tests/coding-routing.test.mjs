@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tempWorkspace, fakeProvider, reply, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, db, finishRun, getRun, listConversations, listMessages, setSetting } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getRun, listConversations, listMessages, setSetting } from "../lib/storage/db.ts";
 import { getBot } from "../lib/bots.ts";
 import { beginRun } from "../lib/runs.ts";
 import { codingStore, codingTask, codingOrchestrationConfig, pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from "../lib/codingOrchestrationState.ts";

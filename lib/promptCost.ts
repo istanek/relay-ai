@@ -1,4 +1,4 @@
-import { db } from "./db";
+import { db } from "./storage/db";
 import type { RunStats } from "./types";
 
 /**

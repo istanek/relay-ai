@@ -6,7 +6,7 @@ import childProcess from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 import { ensureLocalModelConnection } from "../lib/localModelConnection.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { POST as loadModel } from "../app/api/local-models/route.ts";

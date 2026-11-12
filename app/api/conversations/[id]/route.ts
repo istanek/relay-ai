@@ -1,4 +1,4 @@
-import { conversationFamily } from "@/lib/db";
+import { conversationFamily } from "@/lib/storage/db";
 import {
   deleteConversation,
   getConversation,
@@ -10,12 +10,12 @@ import {
   getAgentState,
   repairInterruptedCalls,
   ConversationDeletionBlocked,
-} from "@/lib/db";
+} from "@/lib/storage/db";
 import type { Attachment, ChatMessage } from "@/lib/types";
 import { activeRun } from "@/lib/runs";
 import { codeProgress } from "@/lib/codeProgress";
 import { operationsForRun, recoverWorkspaceWriters } from "@/lib/toolOperations";
-import { runWithCurrentOperations } from "@/lib/runOperationView";
+import { runWithCurrentOperations } from "@/lib/storage/runOperationView";
 import { codingChildren, codingTask } from "@/lib/codingOrchestrationState";
 import { codingRoute } from "@/lib/codingRouteContext";
 import { browserViewStatus } from "@/lib/browserView";
@@ -165,7 +165,7 @@ export async function PATCH(request: Request, context: Context) {
 export async function DELETE(request: Request, context: Context) {
   const { id } = await context.params;
   // The page's own DELETE ends a hold on it (./hold/route.ts), whatever the answer: a refusal is the page's to show.
-  (await import("@/lib/heldDeletions")).releaseDeletion(id);
+  (await import("@/lib/storage/heldDeletions")).releaseDeletion(id);
   if (getConversationDelegation(id)) return Response.json({ error: "Delegated worker chats are read-only. Manage this chat from its parent." }, { status: 409 });
   const family = conversationFamily(id);
   if (family.some(member => activeRun(member))) return Response.json({ error: "Stop the running agent and its workers before deleting this conversation." }, { status: 409 });
@@ -185,8 +185,8 @@ export async function DELETE(request: Request, context: Context) {
   catch (error) { if (error instanceof ConversationDeletionBlocked) return refusal(); throw error; }
   // DB deletion, projection intent and the optional backup-removal request committed
   // together. Failure below cannot lose either choice or require repeating deletion.
-  const { deletionCleanupStatus, resumeDeletionCleanup } = await import("@/lib/deletionOutbox");
-  const { startCommittedBackupRemoval } = await import("@/lib/dbBackup");
+  const { deletionCleanupStatus, resumeDeletionCleanup } = await import("@/lib/storage/deletionOutbox");
+  const { startCommittedBackupRemoval } = await import("@/lib/storage/dbBackup");
   const job = choice.get("backups") === "1" ? startCommittedBackupRemoval() : null;
   void resumeDeletionCleanup();
   return Response.json({ ok: true, forgotten: deleted.forgotten, deletedConversationIds: deleted.deletedConversationIds,

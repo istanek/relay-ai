@@ -1,4 +1,4 @@
-import { db, getRun } from "./db";
+import { db, getRun } from "./storage/db";
 import { assertGoogleConversationAccess } from "./googleWorkspacePolicy";
 import { memorySafeText } from "./agentMemory";
 import { taskContext } from "./taskCoordinator";

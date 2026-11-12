@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { closeDb, getSetting, setSetting } from "../lib/db.ts";
+import { closeDb, getSetting, setSetting } from "../lib/storage/db.ts";
 import * as local from "../lib/localModels.ts";
 import { readConfig } from "../lib/provider.ts";
 import { GET as readModels, POST as loadModel, DELETE as stopModel } from "../app/api/local-models/route.ts";

@@ -1,4 +1,4 @@
-import { getRun } from "@/lib/db";
+import { getRun } from "@/lib/storage/db";
 import { workspaceRoot } from "@/lib/workspace";
 import { openableArtifactPath, readImageArtifact, readPdfArtifact } from "@/lib/artifacts";
 import { sameOriginJson } from "@/lib/security/http";

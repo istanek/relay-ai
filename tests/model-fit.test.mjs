@@ -7,7 +7,7 @@ import { ggufHeader, laguna, llama, qwen35, qwen3next } from "./ggufFixture.mjs"
 import { ggufMemoryMetadata } from "../lib/modelMemoryMetadata.ts";
 import { checkModelDownload, startModelDownload, listDownloads, stopModelDownloads } from "../lib/modelLibrary.ts";
 import { POST } from "../app/api/model-library/route.ts";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 import { tempWorkspace, fakeProvider } from "./helpers.mjs";
 const GiB = 1024 ** 3, initial = { ...process.env }, cleanups = [];
 const hardware = (extra = {}) => ({ checkedAt: Date.now(), platform: "win32", arch: "x64", cpu: "Fixture CPU", ramTotal: 64 * GiB, ramAvailable: 48 * GiB, diskFree: 200 * GiB,

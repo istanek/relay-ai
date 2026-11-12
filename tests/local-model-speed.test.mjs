@@ -1,8 +1,8 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { closeDb, createConversation, finishRun, insertRun } from "../lib/db.ts";
-import { saveUiPreferences } from "../lib/uiPreferences.ts";
+import { closeDb, createConversation, finishRun, insertRun } from "../lib/storage/db.ts";
+import { saveUiPreferences } from "../lib/storage/uiPreferences.ts";
 import { speedBasis } from "../lib/reasoningMenu.ts";
 import { ensureLocalModelConnection } from "../lib/localModelConnection.ts";
 import { GET } from "../app/api/local-models/speed/route.ts";

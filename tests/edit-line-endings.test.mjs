@@ -44,7 +44,7 @@ test("sending both ways of finding the edit says how to repair the call", async 
   // The old message named the mistake and left the repair to be guessed; a run spent its remaining rounds
   // re-sending the same pair until the loop guard stopped it with the file half-edited.
   const { executeTool } = await import("../lib/tools.ts");
-  const { createConversation, closeDb } = await import("../lib/db.ts");
+  const { createConversation, closeDb } = await import("../lib/storage/db.ts");
   const root = workspace("a\r\nb\r\nc\r\n");
   const conversation = createConversation("Edit");
   await assert.rejects(() => executeTool("edit_file", { path: "page.html", old_text: "a", start_line: 1, end_line: 1, new_text: "z" },

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFil
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import { createHash } from "node:crypto";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 import { cancelDownload, importModelFiles, listDownloads, modelHome, startModelDownload, stopModelDownloads } from "../lib/modelLibrary.ts";
 import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 

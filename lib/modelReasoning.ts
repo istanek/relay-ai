@@ -1,5 +1,5 @@
-import { uiPreferences } from "./uiPreferences";
-import { modelReasoningFor, type ModelReasoning } from "./uiPreferenceTypes";
+import { uiPreferences } from "./storage/uiPreferences";
+import { modelReasoningFor, type ModelReasoning } from "./storage/uiPreferenceTypes";
 import type { Endpoint } from "./provider";
 import type { ModelReasoningChoice, ReasoningSource } from "./reasoning";
 

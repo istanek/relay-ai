@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { addMessage, closeDb, createConversation } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation } from "../lib/storage/db.ts";
 import { prepareMessages } from "../lib/context.ts";
 import { responseLanguageReminder, systemPrompt } from "../lib/prompts.ts";
 import { bundledBots, personaInstruction } from "../lib/bots.ts";

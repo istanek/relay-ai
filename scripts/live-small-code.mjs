@@ -45,10 +45,10 @@ writeFileSync(join(workspace, "orders.json"), JSON.stringify(input, null, 2));
 writeFileSync(join(workspace, "verify.mjs"), checker);
 const hash = value => createHash("sha256").update(value).digest("hex");
 const before = Object.fromEntries(["orders.json", "verify.mjs"].map(name => [name, hash(readFileSync(join(workspace, name)))]));
-const { addMessage, closeDb, createConversation, getAgentState, getRun, listMessages, saveContract, savePlan, saveVerification } = await import("../lib/db.ts");
+const { addMessage, closeDb, createConversation, getAgentState, getRun, listMessages, saveContract, savePlan, saveVerification } = await import("../lib/storage/db.ts");
 const { beginRun, stopRun } = await import("../lib/runs.ts");
 const { executeRun } = await import("../lib/execution.ts");
-const { harnessSettings, saveHarnessSettings } = await import("../lib/harnessSettings.ts");
+const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
 const { verificationIsCurrent } = await import("../lib/artifactVerification.ts");
 saveHarnessSettings({ ...harnessSettings(), contextTokens: CTX, maxOutputTokens: MAX_TOKENS, maxRounds: 12, maxRunSeconds: 360,
   typeSafeEnabled: false, reducerEndpoint: "", reducerModel: "", approvalMode: "auto" });

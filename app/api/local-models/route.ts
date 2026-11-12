@@ -1,6 +1,6 @@
 import { changeLocalModel, loadLocalModel, localModelAutoRestore, localServerState, saveLocalModelAutoRestore, stopLocalServer } from "@/lib/localModels";
 import { listOfflineModels } from "@/lib/offlineModels";
-import { db } from "@/lib/db";
+import { db } from "@/lib/storage/db";
 import { sameOriginJson } from "@/lib/security/http";
 import { ensureLocalModelConnection } from "@/lib/localModelConnection";
 import { connectionSettings } from "@/lib/connections";

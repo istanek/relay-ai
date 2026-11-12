@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { tempWorkspace, useProvider } from './helpers.mjs';
-import { addMessage, closeDb, createConversation, db, finishRun, getRun, listRuns } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, finishRun, getRun, listRuns } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { commandDigest, commandStore, getUserCommand, recordChatCommand } from '../lib/userCommands.ts';
-import { taskTransaction } from '../lib/taskSchema.ts';
+import { taskTransaction } from '../lib/storage/taskSchema.ts';
 import { POST as cancel } from '../app/api/chat/cancel/route.ts';
 import { GET as lookup, POST as send } from '../app/api/chat/route.ts';
 

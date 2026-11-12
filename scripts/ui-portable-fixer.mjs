@@ -377,7 +377,7 @@ try {
   const failedPath = `**/api/conversations/${beforeDelete[1].id}`;
   await page.route(failedPath, route => route.request().method() === "DELETE"
     ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Fixture delete failed. Try again." }) }) : route.continue());
-  // A deleted chat waits ten seconds for Undo (lib/undoableDelete.ts); Delete now in its toast sends it at once.
+  // A deleted chat waits ten seconds for Undo (lib/storage/undoableDelete.ts); Delete now in its toast sends it at once.
   const deleteNow = () => page.getByRole("button", { name: "Delete now", exact: true }).click();
   await rows().nth(1).locator(".pf-history-delete").click(); await deleteNow();
   await page.getByText(/Fixture delete failed\. Try again\./).waitFor();

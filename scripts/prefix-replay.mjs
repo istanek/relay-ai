@@ -99,12 +99,12 @@ for (const key of Object.keys(process.env)) if (/^LLM_|^REDUCER_|^TYPESAFE_|^X_S
 Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", SPARK_DEFAULT_TEAM: "presets", AGENT_AUTO_LEARN: "false", TYPESAFE_ENABLED: "false", OLLAMA_LAN_DISCOVERY: "false" });
 
 const { useProvider } = await import("../tests/helpers.mjs");
-const { closeDb, createConversation, getAgentState, listMessages, listRuns, saveReasoningFrom } = await import("../lib/db.ts");
+const { closeDb, createConversation, getAgentState, listMessages, listRuns, saveReasoningFrom } = await import("../lib/storage/db.ts");
 const { activeRun } = await import("../lib/runs.ts");
 const { queueMessage } = await import("../lib/steering.ts");
 const { systemMessagesFirst } = await import("../lib/messageOrder.ts");
 const { sseData } = await import("../lib/platform/sse.ts");
-const { saveUiPreferences } = await import("../lib/uiPreferences.ts");
+const { saveUiPreferences } = await import("../lib/storage/uiPreferences.ts");
 const { POST: chat } = await import("../app/api/chat/route.ts");
 
 // ---------------------------------------------------------------- divergence analysis

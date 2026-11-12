@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { closeDb, createConversation, addMessage } from "../lib/db.ts";
+import { closeDb, createConversation, addMessage } from "../lib/storage/db.ts";
 import { getBot, saveBot, bundledBots } from "../lib/bots.ts";
 import { availableTools, executeTool, tools } from "../lib/tools.ts";
 import { ALL_TOOL_NAMES, TOOL_GROUPS, toolsInGroups } from "../lib/toolMetadata.ts";

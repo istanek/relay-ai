@@ -25,7 +25,7 @@ import { notStarted } from "./failures";
 import { imageTargetProblem } from "./artifacts";
 import type { BotProfile, BotHandoff } from "./botTypes";
 import { RECALL_PAGE_BYTES, imageFrameHandle, messageObservationHandle, recall, recallImage, splitHandle } from "./observations";
-import { db, getAgentState, getObservation, getRun, listAttachments, listMessages, listObservations, savePlan, saveVerification } from "./db";
+import { db, getAgentState, getObservation, getRun, listAttachments, listMessages, listObservations, savePlan, saveVerification } from "./storage/db";
 import { agentSearch, fetchPage } from "./search";
 import { userNamedHost } from "./pageFetch";
 import { editWorkspaceFile, editWorkspaceLines, readWorkspaceFile, resolveInside, runWorkspaceCommand, searchWorkspace, validateExpectedHash, workspaceRoot, writeWorkspaceFile } from "./workspace";
@@ -70,7 +70,7 @@ import { structured, validate } from "./harness/arguments";
 export { STAGE_ICONS, STAGE_LABELS } from "./toolMetadata";
 
 import type { Schema, ToolDefinition } from "./toolTypes";
-import type { ModelReasoning } from "./uiPreferenceTypes";
+import type { ModelReasoning } from "./storage/uiPreferenceTypes";
 export type { Schema, ToolDefinition } from "./toolTypes";
 /** holdOperation: the action outlives the call (a background process); see runToolOperation. */
 export type ToolOutcome = { result: unknown; detail: string; images?: Attachment[]; holdOperation?: (id: string) => void };

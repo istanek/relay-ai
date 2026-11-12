@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { closeDb, setSetting } from "../lib/db.ts";
+import { closeDb, setSetting } from "../lib/storage/db.ts";
 import { checkEngineUpdate, chooseWindowsAssets, installedRuntime, lastEngineCheck, runtimeUpdateStatus } from "../lib/nativeRuntime.ts";
 import { tempWorkspace } from "./helpers.mjs";
 

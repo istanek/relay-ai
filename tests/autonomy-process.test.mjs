@@ -4,7 +4,7 @@ import { fork } from "node:child_process";
 import { join } from "node:path";
 import { once } from "node:events";
 import { tempWorkspace, fakeProvider, reply, useProvider } from "./helpers.mjs";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 import { createTask, scheduledTasks, taskHistory } from "../lib/scheduledTasks.ts";
 
 function message(child, type) {

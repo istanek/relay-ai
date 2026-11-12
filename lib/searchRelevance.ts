@@ -1,9 +1,9 @@
 import type { SearchResult } from "./search";
 import { judgeStart } from "./typesafe";
-import { harnessSettings, jevEnabled } from "./harnessSettings";
+import { harnessSettings, jevEnabled } from "./storage/harnessSettings";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { codingReviewApplicability } from "./reviewApplicability";
-import { getRun } from "./db";
+import { getRun } from "./storage/db";
 import { taskContext } from "./taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "./taskUsageContext";
 import { combinedSignal, excerpt } from "./platform/limits";

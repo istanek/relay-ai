@@ -1,5 +1,5 @@
-import { db } from "./db";
-import { taskTransaction } from "./taskSchema";
+import { db } from "./storage/db";
+import { taskTransaction } from "./storage/taskSchema";
 
 /** Record identifiers of delivered evidence, never its text or model-supplied claims of collaboration.
  * Called after the permission-filtered tool result is persisted. Retrieval does not claim the agent used it. */

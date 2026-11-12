@@ -121,7 +121,7 @@ as failed, not as an outcome to review. It does not outlive the app: the app's
 shutdown stops it, an exit hook kills the launcher (Windows) or the process group
 (Unix), and on Windows a killed app closes the launcher's stdin pipe, which ends
 the job. On Unix a hard-killed app leaves the process group running, as it would
-a foreground command. After a crash, `recoverInterruptedRuns` in `lib/db.ts`
+a foreground command. After a crash, `recoverInterruptedRuns` in `lib/storage/db.ts`
 (at the next start, and every scheduler tick) settles a background operation
 whose app died: on Windows at once, because the job ended the tree with the app;
 on Unix once its process group is gone. Before that, a crash during a dev-server

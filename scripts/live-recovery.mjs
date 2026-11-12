@@ -30,10 +30,10 @@ globalThis.fetch = (input, init) => {
 };
 const models = await (await fetch(`${endpoint}/models`, { signal: AbortSignal.timeout(5000) })).json();
 const model = models.data?.[0]?.id; assert.ok(model); process.env.LLM_MODEL = model;
-const { addMessage, closeDb, getRun, listMessages, listObservations, getAgentState, saveVerification } = await import("../lib/db.ts");
+const { addMessage, closeDb, getRun, listMessages, listObservations, getAgentState, saveVerification } = await import("../lib/storage/db.ts");
 const { beginRun, stopRun } = await import("../lib/runs.ts");
 const { executeRun } = await import("../lib/execution.ts");
-const { harnessSettings, saveHarnessSettings } = await import("../lib/harnessSettings.ts");
+const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
 const { taskContext } = await import("../lib/taskCoordinator.ts");
 saveHarnessSettings({ ...harnessSettings(), contextTokens: 32768, maxOutputTokens: 8192, maxRounds: 24, maxRunSeconds: 600, typeSafeEnabled: false, reducerEndpoint: "", reducerModel: "", approvalMode: "auto" });
 const beforeMessages = listMessages(conversationId), originalContract = JSON.stringify(getAgentState(conversationId).contract);

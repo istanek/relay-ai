@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { addMessage, addObservation, closeDb, createConversation, db, getRun, insertRun } from "../lib/db.ts";
-import { buildRunExport, RUN_EXPORT_LIMITS } from "../lib/runExport.ts";
+import { addMessage, addObservation, closeDb, createConversation, db, getRun, insertRun } from "../lib/storage/db.ts";
+import { buildRunExport, RUN_EXPORT_LIMITS } from "../lib/storage/runExport.ts";
 import { GET } from "../app/api/runs/[id]/receipt/route.ts";
 
 const originalKey = process.env.EXPORT_TEST_SECRET;

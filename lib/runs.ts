@@ -1,9 +1,9 @@
-import { db, delegatedParentRun, getRun, getConversation, insertRun, listRuns, newId, repairInterruptedCalls } from "./db";
+import { db, delegatedParentRun, getRun, getConversation, insertRun, listRuns, newId, repairInterruptedCalls } from "./storage/db";
 import { getBot } from "./bots";
-import { harnessSettings } from "./harnessSettings";
+import { harnessSettings } from "./storage/harnessSettings";
 import type { AgentRun } from "./types";
 import { bindRunToTask, resumeTaskOwner } from "./taskCoordinator";
-import { taskTransaction } from "./taskSchema";
+import { taskTransaction } from "./storage/taskSchema";
 import { log } from "./platform/log";
 import { cancelRunLearning, pendingRunLearning } from "./runLearning";
 import { assertRunMayAct, requestRunCancellation } from "./runLifecycle";
@@ -126,13 +126,13 @@ async function shutdown() {
   await stopModelDownloads();
   const deadline = Date.now() + 10000;
   while ((active().size || pendingRunLearning()) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
-  // A chat deleted within its Undo time, from a window that has just closed (lib/heldDeletions.ts). After the runs:
+  // A chat deleted within its Undo time, from a window that has just closed (lib/storage/heldDeletions.ts). After the runs:
   // the deletion refuses a chat whose task is still running.
-  try { const { deleteHeldChats } = await import("./heldDeletions"); await deleteHeldChats(quitting); } catch { /* The chat stays, as before. */ }
-  // A removal from the backups, asked for by one of those or still at work, runs on a worker thread (lib/dbBackup.ts).
+  try { const { deleteHeldChats } = await import("./storage/heldDeletions"); await deleteHeldChats(quitting); } catch { /* The chat stays, as before. */ }
+  // A removal from the backups, asked for by one of those or still at work, runs on a worker thread (lib/storage/dbBackup.ts).
   // It gets a while to finish; what it has not finished by then, the next start does.
   try {
-    const { settleBackupRemoval } = await import("./dbBackup");
+    const { settleBackupRemoval } = await import("./storage/dbBackup");
     await Promise.race([settleBackupRemoval(), new Promise(resolve => setTimeout(resolve, BACKUP_REMOVAL_GRACE_MS).unref())]);
   } catch { /* The next start finishes it. */ }
   // A run that did not end in time still loses its background processes before the app goes.

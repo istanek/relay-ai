@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
-import { closeDb, createConversation, addMessage, finishRun, saveContract } from "../lib/db.ts";
+import { closeDb, createConversation, addMessage, finishRun, saveContract } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { reviewAnswer, reviewVerdict } from "../lib/typesafe.ts";
 import { EARLIER_ROWS, FEW_TOOL_ROWS, reviewEvidence } from "../lib/reviewEvidence.ts";

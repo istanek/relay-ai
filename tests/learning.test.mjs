@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
-import { closeDb, createConversation, addMessage, finishRun } from "../lib/db.ts";
+import { closeDb, createConversation, addMessage, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { learnFromRun, prepareRunLearning, setLearningEnabled } from "../lib/learning.ts";
 import { agentSnapshot, listAgentMemories, putAgentMemory } from "../lib/agentMemory.ts";

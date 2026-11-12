@@ -174,7 +174,7 @@ try {
         return nextResolve(specifier + ".ts", context);
       }
     } });
-    const { createConversation } = require(join(projectRoot, "lib/db.ts"));
+    const { createConversation } = require(join(projectRoot, "lib/storage/db.ts"));
     const { getBot } = require(join(projectRoot, "lib/bots.ts"));
     const { withGoogleRun, googleAccountsForBot } = require(join(projectRoot, "lib/googleWorkspacePolicy.ts"));
     const { googleApiRequest } = require(join(projectRoot, "lib/googleWorkspace.ts"));

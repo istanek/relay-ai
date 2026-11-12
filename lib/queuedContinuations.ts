@@ -1,5 +1,5 @@
 import { commandDigest, commandStore, CommandConflict, type UserCommand } from "./userCommands";
-import { taskTransaction } from "./taskSchema";
+import { taskTransaction } from "./storage/taskSchema";
 import { log } from "./platform/log";
 
 const shared = globalThis as typeof globalThis & { relayQueueDraining?: Set<string>; relayQueueStopped?: boolean };

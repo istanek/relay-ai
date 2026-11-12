@@ -4,12 +4,12 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { tempWorkspace, useProvider } from './helpers.mjs';
-import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { conversationMemories, putAgentMemory, recordAgentJournal } from '../lib/agentMemory.ts';
 import { saveProjectKnowledge, shareProjectKnowledge, listProjectKnowledge } from '../lib/projectKnowledge.ts';
 import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from '../lib/obsidian.ts';
-import { backupDatabase, backupFolder, requestBackupRemoval, settleBackupRemoval, backupRemovalStatus } from '../lib/dbBackup.ts';
+import { backupDatabase, backupFolder, requestBackupRemoval, settleBackupRemoval, backupRemovalStatus } from '../lib/storage/dbBackup.ts';
 import { recordGoogleSource } from '../lib/googleWorkspacePolicy.ts';
 
 const initial = { ...process.env }, cleanups = [];

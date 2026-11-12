@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { bots, bundledBots, getBot, saveBot } from "../lib/bots.ts";
 import { BOT_PRESETS } from "../lib/botTypes.ts";
 import { validBotImage } from "../lib/botImage.ts";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 
 const original = { ...process.env };
 afterEach(() => { closeDb(); for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key]; Object.assign(process.env, original); });

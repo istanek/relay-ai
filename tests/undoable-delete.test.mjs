@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { backupRemovalNotice, chatDeleteQuery, deferredDeletes, followBackupRemoval, serverHolds, UNDO_DELETE_MS, UNDO_HOLD_RENEW_MS } from "../lib/undoableDelete.ts";
-import { HOLD_GRACE_MS } from "../lib/heldDeletions.ts";
+import { backupRemovalNotice, chatDeleteQuery, deferredDeletes, followBackupRemoval, serverHolds, UNDO_DELETE_MS, UNDO_HOLD_RENEW_MS } from "../lib/storage/undoableDelete.ts";
+import { HOLD_GRACE_MS } from "../lib/storage/heldDeletions.ts";
 
 /**
  * One click on × deleted a chat for good, with its runs and the snapshots that undo its file edits; the × sits beside
@@ -89,7 +89,7 @@ test("a deletion still on its way holds the next one back until it has finished,
 
 test("the server hears of a hold and its Undo in that order, however the requests would race", async () => {
   // A closing desktop window's keepalive DELETE is refused for want of its session; the server deletes what is still
-  // held when the app quits (lib/heldDeletions.ts). An Undo that overtook its hold would leave the hold standing.
+  // held when the app quits (lib/storage/heldDeletions.ts). An Undo that overtook its hold would leave the hold standing.
   const requests = [], answers = [];
   const settle = async () => { for (let turn = 0; turn < 5; turn++) await Promise.resolve(); };
   const tell = serverHolds((url, init) => { requests.push(`${init.method} ${url}`); return new Promise(resolve => answers.push(resolve)); });
@@ -122,7 +122,7 @@ test("a held deletion is sent whatever the open chat is doing, and says why when
   assert.match(fixer, /const item = deletes\.undo\(\); if \(item\) holdOnServer\(item\.chat\.id, null\);/);
 });
 
-// Audit item 41 (2026-10-21): "Also remove it from backups" (lib/dbBackup.ts removeFromBackups), off unless ticked.
+// Audit item 41 (2026-10-21): "Also remove it from backups" (lib/storage/dbBackup.ts removeFromBackups), off unless ticked.
 test("a choice made in the Undo toast changes what is deleted, not when", t => {
   const { deletes, committed, shown } = fixture(t);
   deletes.schedule({ id: "chat-a", backups: false });
@@ -220,7 +220,7 @@ test("Relay stops the Undo time from the toast and keeps telling the server it h
   const relay = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
   assert.match(relay, /className="sp-undo-toast" role="status" onPointerEnter=\{\(\) => holdToast\("pointer", true\)\} onPointerLeave=\{\(\) => holdToast\("pointer", false\)\}\s*onFocus=\{\(\) => holdToast\("focus", true\)\} onBlur=\{event => \{ if \(!event\.currentTarget\.contains\(event\.relatedTarget\)\) holdToast\("focus", false\); \}\}>/);
   assert.match(relay, /const holdToast = \(reason: "pointer" \| "focus", on: boolean\) => setToastHeld\(on \? deletes\.pause\(reason\) : deletes\.resume\(reason\)\);/);
-  // The server forgets a hold after the Undo time and a little more (lib/heldDeletions.ts); quitting while the clock is
+  // The server forgets a hold after the Undo time and a little more (lib/storage/heldDeletions.ts); quitting while the clock is
   // stopped must still delete the chat.
   assert.match(relay, /if \(!pendingDelete \|\| !toastHeld\) return;[\s\S]*?const renew = \(\) => holdOnServer\(pendingDelete\.id, \{ forget: pendingDelete\.forget, backups: pendingDelete\.backups \}\);\s*renew\(\);\s*const timer = setInterval\(renew, UNDO_HOLD_RENEW_MS\);/);
   assert.ok(UNDO_HOLD_RENEW_MS <= HOLD_GRACE_MS, "renewed before the time left could outlast the hold");
@@ -228,7 +228,7 @@ test("Relay stops the Undo time from the toast and keeps telling the server it h
 });
 
 test("the page follows a removal from the backups until its request is done, and says what it found", async () => {
-  // The server rewrites the backups after the DELETE has answered (lib/dbBackup.ts); GET /api/backups says how far.
+  // The server rewrites the backups after the DELETE has answered (lib/storage/dbBackup.ts); GET /api/backups says how far.
   const status = (done, running, passes = []) => ({ requested: 4, done, running, passes });
   const passes = [{ upTo: 3, checked: 7, removed: ["a", "b"], failed: [{ name: "c", reason: "disk full" }] }, { upTo: 4, checked: 7, removed: ["a"], failed: [] }];
   const answers = [status(2, { checked: 0, total: 7 }), null, status(2, { checked: 3, total: 7 }), status(4, null, passes)];

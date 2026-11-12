@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { closeDb, createConversation, getObservation } from '../lib/db.ts';
+import { closeDb, createConversation, getObservation } from '../lib/storage/db.ts';
 import { archiveIfLarge, project, recall } from '../lib/observations.ts';
 import { projectVerificationObservation } from '../lib/verificationObservation.ts';
 import { join } from 'node:path';

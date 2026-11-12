@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { addAttachment, addMessage, addObservation, closeDb, createConversation, listAttachments } from '../lib/db.ts';
+import { addAttachment, addMessage, addObservation, closeDb, createConversation, listAttachments } from '../lib/storage/db.ts';
 import { recallImage } from '../lib/observations.ts';
 import { executeTool } from '../lib/tools.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';

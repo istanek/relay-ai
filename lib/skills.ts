@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parseDocument } from "yaml";
 import { agentHome } from "./agentMemory";
 import { BROWSER_SKILL_NOTE, browserAvailable, isBrowserSkill } from "./browserGuidance";
-import { getSetting, setSetting } from "./db";
+import { getSetting, setSetting } from "./storage/db";
 import { resolveInside } from "./workspace";
 import { inspectSkill } from "./skillCompatibility";
 import { removeTreeSync } from "./platform/removeTree";

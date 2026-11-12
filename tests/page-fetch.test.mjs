@@ -6,7 +6,7 @@ import http, { createServer } from "node:http";
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import { tempWorkspace } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, db, finishRun } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { fetchPage } from "../lib/search.ts";
 import { MAX_PAGE_BYTES, PageAddressError, userNamedHost } from "../lib/pageFetch.ts";

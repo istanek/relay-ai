@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
 import { bots } from "./bots";
-import { db, dbPath, getSetting, setSetting } from "./db";
+import { db, dbPath, getSetting, setSetting } from "./storage/db";
 import { scheduledTasks } from "./scheduledTasks";
 import { readConfig, resolveEndpoint } from "./provider";
 import { listModels } from "./modelDiscovery";
@@ -13,7 +13,7 @@ import { nextCron } from "./cronSchedule";
 import { listSkills } from "./skills";
 import { mcpServers, mcpRequirements } from "./mcpServers";
 import { connectionSettings } from "./connections";
-import { harnessSettings } from "./harnessSettings";
+import { harnessSettings } from "./storage/harnessSettings";
 import { parseBotBundle, parseTransferOptions } from "./botTransferValidation";
 import { modelReferences, type BotBundle, type TransferOptions, type TransferReport } from "./botTransferTypes";
 

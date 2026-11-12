@@ -4,7 +4,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { listWorkspacePage } from '../lib/workspaceListing.ts';
 import { executeTool } from '../lib/tools.ts';
-import { closeDb, createConversation } from '../lib/db.ts';
+import { closeDb, createConversation } from '../lib/storage/db.ts';
 import { tempWorkspace } from './helpers.mjs';
 
 const cleanups = [];

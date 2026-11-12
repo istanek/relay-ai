@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, finishRun, listMessages } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, finishRun, listMessages } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { runChat } from "../lib/llm.ts";
 import { claimLeftovers, queueMessage, queuedMessages, removeQueuedMessage, takeQueuedMessages, QUEUE_LIMIT } from "../lib/steering.ts";

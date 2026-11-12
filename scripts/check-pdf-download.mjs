@@ -68,7 +68,7 @@ try {
     TYPESAFE_ENABLED: 'false', REDUCER_ENDPOINT: '', REDUCER_MODEL: '', X_SEARCH_ENDPOINT: '', IMAGE_GENERATOR_ENDPOINT: '',
     LLAMA_MODEL_DIRS: join(output, 'no-models'), LLM_ENDPOINTS: 'unconfigured', LLM_UNCONFIGURED_URL: 'http://127.0.0.1:9/v1', LLM_UNCONFIGURED_TYPE: 'openai', LLM_MODEL: '' });
   for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key]; Object.assign(process.env, env);
-  const { db, closeDb } = await import('../lib/db.ts');
+  const { db, closeDb } = await import('../lib/storage/db.ts');
   const { bots } = await import('../lib/bots.ts');
   const allBots = bots(), matching = allBots.find(item => item.id === bot.id);
   if (!matching) {

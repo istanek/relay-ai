@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { tempWorkspace } from "../tests/helpers.mjs";
 import { registerMcpFromAgent } from "../lib/mcpSetup.ts";
 import { disconnectMcp, callMcpTool } from "../lib/mcpServers.ts";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 
 const temp = tempWorkspace();
 Object.assign(process.env, { SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_CHAT_DB: ":memory:", SPARK_MCP_SERVERS: "" });

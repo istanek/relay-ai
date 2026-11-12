@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clearSearchKeyRejections, search, searchKeyRejection, searchReady } from "../lib/search.ts";
 import { connectionSettings } from "../lib/connections.ts";
-import { closeDb, createConversation } from "../lib/db.ts";
+import { closeDb, createConversation } from "../lib/storage/db.ts";
 import { classifyFailure } from "../lib/failures.ts";
 import { executeTool } from "../lib/tools.ts";
 import { GET as getSettings, POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";

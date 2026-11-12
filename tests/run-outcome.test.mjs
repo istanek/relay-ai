@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { defineContract } from "../lib/harness/contract.ts";
-import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages, saveContract, saveReceipt } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages, saveContract, saveReceipt } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { requestRunCancellation } from "../lib/runLifecycle.ts";

@@ -2,7 +2,7 @@ import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { db, getRun } from "./db";
+import { db, getRun } from "./storage/db";
 import { splitHandle } from "./observations";
 import { taskContext } from "./taskCoordinator";
 import { sourceReadPosition } from "./sourceReadCoverage";

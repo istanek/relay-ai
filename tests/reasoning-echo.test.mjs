@@ -16,7 +16,7 @@ import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
  * the server cached, and a follow-up leaves it no earlier than the first earlier turn the bound leaves out.
  */
 const clock = installReplayClock(); // before any app module reads the time
-const { addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages, listRuns, saveRunContextBlock } = await import("../lib/db.ts");
+const { addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages, listRuns, saveRunContextBlock } = await import("../lib/storage/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
 const { sseData } = await import("../lib/platform/sse.ts");
 const { prepareMessages, requestWindow } = await import("../lib/context.ts");

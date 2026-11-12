@@ -1,6 +1,6 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { closeDb } from '../lib/db.ts';
+import { closeDb } from '../lib/storage/db.ts';
 import { vllmSettings, validateVllmSettings, saveVllmSettings, usesVllm } from '../lib/vllmSettings.ts';
 import { vllmArgs, vllmEnvironment } from '../lib/vllmRuntime.ts';
 import { ensureLocalModelConnection } from '../lib/localModelConnection.ts';

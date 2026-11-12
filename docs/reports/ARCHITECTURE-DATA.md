@@ -48,7 +48,7 @@ connection credentials, approval preference and native bridges.
 
 ## 2. SQLite model and consistency
 
-[`lib/db.ts`](../../lib/db.ts) uses built-in `node:sqlite` `DatabaseSync`, with a
+[`lib/db.ts`](../../lib/storage/db.ts) uses built-in `node:sqlite` `DatabaseSync`, with a
 single `globalThis.sparkChatDb` handle, WAL and foreign keys enabled. There is no
 ORM or independent database service. The schema is assembled by `db()` using
 `CREATE TABLE IF NOT EXISTS`, column introspection and idempotent migrations.

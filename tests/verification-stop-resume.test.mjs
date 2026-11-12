@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
-import { addMessage, closeDb, createConversation, db, getAgentState, getRun, listMessages, setSetting } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, getAgentState, getRun, listMessages, setSetting } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
 import { executeTool } from '../lib/tools.ts';

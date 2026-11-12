@@ -23,7 +23,7 @@ const errors = [], output = join(root, "tests/.tmp/ui-diagnostics-tools");
 /** Two finished runs with stored speed stats, written before launch so the app opens a database that has them. */
 async function seedSpeedRuns(database) {
   process.env.SPARK_CHAT_DB = database;
-  const store = await import(pathToFileURL(join(root, "lib/db.ts")).href);
+  const store = await import(pathToFileURL(join(root, "lib/storage/db.ts")).href);
   const speed = overrides => ({ source: "llama.cpp", contextSource: "setting", outputCeiling: 16384, maxTokensMin: 16384, measured: 4, promptTokensMax: 48000, cachedTokens: 150000,
     cacheHitPct: 80, prefixPct: 92, frontChanges: 0, prefillTokens: 30000, prefillMs: 15000, prefillTps: 2000, decodeTps: 42.5, decodeSource: "server", reasoningTokens: 900,
     ttftMs: 850, ttftMaxMs: 1400, firstContentMs: 2300, prepareMs: 40, waitMs: 0, modelMs: 21000, toolsMs: 6000, reviewMs: 0, retries: 0, cutoffs: 0,

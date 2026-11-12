@@ -1,4 +1,4 @@
-import { db, getRun } from "@/lib/db";
+import { db, getRun } from "@/lib/storage/db";
 import { taskContext, taskEvents } from "@/lib/taskCoordinator";
 import { operationsForRun } from "@/lib/toolOperations";
 import { getBot } from "@/lib/bots";

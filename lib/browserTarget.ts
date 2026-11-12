@@ -1,4 +1,4 @@
-import { db, getConversation, getConversationDelegation } from "./db";
+import { db, getConversation, getConversationDelegation } from "./storage/db";
 import { hasSelectedSharedScreen, screenPicker } from "./sharedScreen";
 import { isWorker } from "./workerPolicy";
 

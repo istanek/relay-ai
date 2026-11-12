@@ -1,4 +1,4 @@
-import { db } from "./db";
+import { db } from "./storage/db";
 import { getBot } from "./bots";
 import { botIdentity, type BotIdentity } from "./botTypes";
 import type { TeamActivityNode, TeamActivityEdge, TeamActivitySnapshot } from "./teamActivityTypes";

@@ -1,7 +1,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { closeDb, createConversation, finishRun, getRun, listRuns, listMessages } from '../lib/db.ts';
+import { closeDb, createConversation, finishRun, getRun, listRuns, listMessages } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { queueMessage, claimLeftovers } from '../lib/steering.ts';
 import { getUserCommand } from '../lib/userCommands.ts';

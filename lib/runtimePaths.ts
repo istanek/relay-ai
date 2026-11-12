@@ -1,7 +1,7 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { commandEnvironment } from "./security/commandEnvironment";
-import { getSetting } from "./db";
+import { getSetting } from "./storage/db";
 
 export type DevelopmentRuntime = "python" | "node";
 export function managedExecutable(runtime: DevelopmentRuntime): string | null {

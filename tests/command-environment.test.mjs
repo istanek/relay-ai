@@ -7,7 +7,7 @@ import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { environmentReport } from "./fixtures/env-report.mjs";
 import { commandEnvironment } from "../lib/security/commandEnvironment.ts";
 import { saveConfigValues } from "../lib/security/credentials.ts";
-import { closeDb, createConversation, finishRun, getRun } from "../lib/db.ts";
+import { closeDb, createConversation, finishRun, getRun } from "../lib/storage/db.ts";
 import { runDevelopmentHelper } from "../lib/developmentRuntime.ts";
 import { callMcpTool, disconnectMcp, saveMcpServer } from "../lib/mcpServers.ts";
 import { beginRun } from "../lib/runs.ts";

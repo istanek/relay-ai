@@ -2,8 +2,8 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { closeDb, createConversation, db, listConversations } from "../lib/db.ts";
-import { backupDatabase, backupFolder, listBackups, restoreDatabase } from "../lib/dbBackup.ts";
+import { closeDb, createConversation, db, listConversations } from "../lib/storage/db.ts";
+import { backupDatabase, backupFolder, listBackups, restoreDatabase } from "../lib/storage/dbBackup.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];

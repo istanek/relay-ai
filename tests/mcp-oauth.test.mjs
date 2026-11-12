@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
-import { closeDb, createConversation, finishRun, getSetting } from "../lib/db.ts";
+import { closeDb, createConversation, finishRun, getSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { mcpOAuthFetch } from "../lib/mcpOAuth.ts";
 import { cancelMcpSignIn, disconnectMcp, listMcpTools, mcpRequirements, mcpServers, publicMcpServers, removeMcpServer, saveMcpServer, signOutMcpServer, startMcpSignIn } from "../lib/mcpServers.ts";

@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, renameSync, statfsSync, writeFileSync
 import { join, resolve, sep } from "node:path";
 import { agentHome } from "./agentMemory";
 import { commandEnvironment } from "./security/commandEnvironment";
-import { setSetting } from "./db";
+import { setSetting } from "./storage/db";
 import { assertNativePE, extractRuntimeZip, nativeArchitecture, saveVerifiedRuntime } from "./nativeRuntime";
 import { removeTreeSync } from "./platform/removeTree";
 import { developmentEnvironment, findDevelopmentExecutable, findNpmCli, managedExecutable, type DevelopmentRuntime } from "./runtimePaths";

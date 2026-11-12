@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { contractInput, fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
 import { contractForModel } from '../lib/harness/contract.ts';
-import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, listMessages, runContextBlocks } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, listMessages, runContextBlocks } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { delegateTasks } from '../lib/delegation.ts';
 import { getBot, saveBot } from '../lib/bots.ts';

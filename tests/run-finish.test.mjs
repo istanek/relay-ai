@@ -3,7 +3,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, db, getRun } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, getRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 

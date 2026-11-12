@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { receiptWithCurrentOperations } from "../lib/runOperationView.ts";
+import { receiptWithCurrentOperations } from "../lib/storage/runOperationView.ts";
 
 const operation = { id: "old-image", tool: "generate_image", state: "outcome_unknown", started: 10, ended: 20, detail: "Old uncertainty" };
 test("settled operation projection keeps the historical verification and all other receipt evidence", () => {

@@ -6,10 +6,10 @@ import electron from 'electron';
 import { _electron } from 'playwright';
 import '../tests/register.mjs';
 import { launchFolder } from '../tests/helpers.mjs';
-import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { executeTool } from '../lib/tools.ts';
-import { saveHarnessSettings } from '../lib/harnessSettings.ts';
+import { saveHarnessSettings } from '../lib/storage/harnessSettings.ts';
 
 // Real Chromium verifier, production executeTool/operation journal and normal
 // Stop/new-attempt entry points. No model, recorded result or account is used.

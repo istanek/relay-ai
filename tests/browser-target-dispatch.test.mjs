@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { contractInput, tempWorkspace, useProvider } from './helpers.mjs';
 import { installFakeBrowser } from './fakeBrowser.mjs';
-import { addMessage, closeDb, createConversation, finishRun } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, finishRun } from '../lib/storage/db.ts';
 import { getBot } from '../lib/bots.ts';
 import { beginRun } from '../lib/runs.ts';
 import { availableTools, executeTool } from '../lib/tools.ts';
@@ -224,7 +224,7 @@ test('browser launches are recognised in blocks, assignments, cmd /c and -Comman
 
 test('in a pinned turn an acceptance check that opens a browser is refused when saved and when verify_task would run it', async () => {
   // Review 2026-10-21: verify_task runs command checks through the same shell, without the run_command refusal.
-  const { saveContract } = await import('../lib/db.ts');
+  const { saveContract } = await import('../lib/storage/db.ts');
   const f = setup();
   const contract = check => ({ objective: 'Check the form', scope: ['form'], constraints: [], acceptance: ['The form test command succeeds', 'The requested page is opened'], decisions: [], risks: [],
     coverageVersion: 1, coverage: [{ acceptanceIndex: 0, kind: 'behavior', checkIndexes: [0] }, { acceptanceIndex: 1, kind: 'behavior', checkIndexes: [1] }],
@@ -239,7 +239,7 @@ test('in a pinned turn an acceptance check that opens a browser is refused when 
 });
 
 test('a coding worker inherits its parent turn\'s pin: no private browser, no browser launch through its shell', async () => {
-  const { db } = await import('../lib/db.ts');
+  const { db } = await import('../lib/storage/db.ts');
   const { asCodingWorker } = await import('../lib/workerPolicy.ts');
   const f = setup();
   const worker = createConversation('Coding worker: fixture', f.bot.id);

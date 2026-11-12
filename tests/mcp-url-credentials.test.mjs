@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 import { disconnectMcp, listMcpTools, mcpServers, publicMcpServers, saveMcpServer } from "../lib/mcpServers.ts";
 import { mcpSetupPlan } from "../lib/mcpSetup.ts";
 import { credentialFragments, knownSecretValues, maskKnownSecrets, openSealed, sealCredentials, sealedValues } from "../lib/security/secretValues.ts";

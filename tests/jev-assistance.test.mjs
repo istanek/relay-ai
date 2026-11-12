@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { tempWorkspace, useProvider, jevAnswers } from './helpers.mjs';
-import * as db from '../lib/db.ts';
+import * as db from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { addSkill, updateSkill, skillInstructions } from '../lib/skills.ts';
 import { suggestSkills, inspectExternalContent } from '../lib/jevAssistance.ts';

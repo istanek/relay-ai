@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { db, closeDb, createConversation, addMessage, listMessages, getRun, listRuns, listConversations, finishRun } from "../lib/db.ts";
+import { db, closeDb, createConversation, addMessage, listMessages, getRun, listRuns, listConversations, finishRun } from "../lib/storage/db.ts";
 import { getBot, bots, saveBot } from "../lib/bots.ts";
 import { cronDates, nextCron } from "../lib/cronSchedule.ts";
 import { createTask, updateTask, changeTask, scheduledTasks, taskHistory, tickTasks, settleTasks, stopScheduler } from "../lib/scheduledTasks.ts";
@@ -17,7 +17,7 @@ import { POST as chat } from "../app/api/chat/route.ts";
 import { GET as conversation } from "../app/api/conversations/[id]/route.ts";
 import { POST as botApi } from "../app/api/bots/route.ts";
 import { POST as taskApi } from "../app/api/tasks/route.ts";
-import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
 
 const original = { ...process.env }, cleanups = [];

@@ -142,7 +142,7 @@ try {
   await capture("actual-reopened-artifact.png");
   const title = snapshot.conversation.title;
   await page.getByRole("button", { name: `Delete ${title}`, exact: true }).click();
-  // Deleted after ten seconds of Undo (lib/undoableDelete.ts); Delete now sends it at once.
+  // Deleted after ten seconds of Undo (lib/storage/undoableDelete.ts); Delete now sends it at once.
   await page.getByRole("button", { name: "Delete now", exact: true }).click();
   for (let tries = 0; tries < 50 && (await fetch(`${base}/api/conversations/${conversationId}`)).status !== 404; tries++) await page.waitForTimeout(100);
   await page.getByRole("heading", { name: "What shall we work on?", exact: true }).waitFor();

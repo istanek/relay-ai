@@ -4,7 +4,7 @@ import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, listAttachments, listMessages, setSetting } from "../lib/db.ts";
+import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, listAttachments, listMessages, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { delegateTasks, delegatedRuns } from "../lib/delegation.ts";

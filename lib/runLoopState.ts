@@ -2,7 +2,7 @@ import type { Emit, RunStats, RunStatus } from "./types";
 import type { BotHandoff, BotProfile } from "./botTypes";
 import type { Endpoint, LlmConfig } from "./provider";
 import type { RunProgress } from "./runProgress";
-import type { ModelReasoning } from "./uiPreferenceTypes";
+import type { ModelReasoning } from "./storage/uiPreferenceTypes";
 import { speedStats, type SpeedLedger } from "./runTelemetry";
 
 /**

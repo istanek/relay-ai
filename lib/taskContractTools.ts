@@ -7,7 +7,7 @@
  * modules need (the saved contract, whether work has started, the role, the workspace) and saves the result.
  */
 import { BROWSER_ASSERTIONS, BROWSER_STEP_ACTIONS } from "../electron/browser-acceptance-contract.js";
-import { getAgentState, getRun, listMessages, saveContract } from "./db";
+import { getAgentState, getRun, listMessages, saveContract } from "./storage/db";
 import { bots, getBot } from "./bots";
 import { CHECK_KINDS, type CheckSpec } from "./harness/checks";
 import { ContractError, contractForModel, contractStatus, defineContract, reviseChecks, type ContractUpdate, type DefineInput, type ReviseInput, type TaskContract } from "./harness/contract";

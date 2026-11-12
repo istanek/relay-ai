@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
-import { db } from "./db";
+import { db } from "./storage/db";
 import { memoryBotId, memorySafeText } from "./agentMemory";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import type { AgentMemoryEntry } from "./types";

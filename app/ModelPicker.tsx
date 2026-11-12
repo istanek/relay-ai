@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { EndpointModels } from "@/lib/types";
 import type { ModelReasoningChoice } from "@/lib/reasoning";
 import { reasoningMenu } from "@/lib/reasoningMenu";
-import { MODEL_REASONING_LIMIT, modelDisplayName, modelReasoningFor, sameModel, type ModelReference } from "@/lib/uiPreferenceTypes";
+import { MODEL_REASONING_LIMIT, modelDisplayName, modelReasoningFor, sameModel, type ModelReference } from "@/lib/storage/uiPreferenceTypes";
 import { useUiPreferences } from "./UiPreferences";
 
 type LocalStatus = { baseUrl: string; running: boolean; loading: string | null; error: string | null };

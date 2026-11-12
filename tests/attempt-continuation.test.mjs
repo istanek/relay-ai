@@ -2,13 +2,13 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { existsSync, writeFileSync } from "node:fs";
-import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { taskContext } from "../lib/taskCoordinator.ts";
 import { pendingApprovals } from "../lib/toolApprovals.ts";
-import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const initial = { ...process.env }, cleanups = [];

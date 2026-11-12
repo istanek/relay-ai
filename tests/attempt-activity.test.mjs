@@ -1,6 +1,6 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { closeDb, createConversation, db, finishRun, getRun } from '../lib/db.ts';
+import { closeDb, createConversation, db, finishRun, getRun } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { startRunActivity } from '../lib/runActivity.ts';
 import { attemptActivities } from '../lib/attemptActivity.ts';

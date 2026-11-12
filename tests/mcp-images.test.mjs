@@ -5,9 +5,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import sharp from "sharp";
 import { tempWorkspace } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, finishRun } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
-import { buildReceipt } from "../lib/receipts.ts";
+import { buildReceipt } from "../lib/storage/receipts.ts";
 import { callMcpTool, disconnectMcp, saveMcpServer } from "../lib/mcpServers.ts";
 import { loopbackImageUrl } from "../lib/mcpImages.ts";
 

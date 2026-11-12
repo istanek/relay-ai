@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addMessage, closeDb, createConversation, insertRun, finishRun, listMessages, saveMemory } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, insertRun, finishRun, listMessages, saveMemory } from '../lib/storage/db.ts';
 import { prepareMessages, requestWindow, requiredInputReserve, sourceReadBudget, estimateTokens } from '../lib/context.ts';
 import { tokenCounter } from '../lib/contextPolicy.ts';
 import { executeTool } from '../lib/tools.ts';

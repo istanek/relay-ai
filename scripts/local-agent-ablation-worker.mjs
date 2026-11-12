@@ -9,7 +9,7 @@ const profile=process.env.SPARK_CHAT_PROFILE, workspace=process.env.AGENT_WORKSP
 mkdirSync(workspace,{recursive:true}); writeFileSync(process.env.SPARK_CHAT_CONFIG_FILE,'# Disposable ablation profile\n');
 for (const [name,content] of Object.entries(scenario.initial)) writeFileSync(join(workspace,name),content);
 const { beginRun, stopRun }=await import('../lib/runs.ts');
-const database=await import('../lib/db.ts');
+const database=await import('../lib/storage/db.ts');
 const { executeRun }=await import('../lib/execution.ts');
 const { saveBot,getBot }=await import('../lib/bots.ts');
 const { pinCodingConfig,prepareCodingConfig }=await import('../lib/codingOrchestrationState.ts');

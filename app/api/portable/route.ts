@@ -1,6 +1,6 @@
 import { isPortableFixer, portableStatus, updatePortableVault } from "@/lib/portableFixer";
 import { sameOriginJson } from "@/lib/security/http";
-import { db } from "@/lib/db";
+import { db } from "@/lib/storage/db";
 import { testPortableConnection } from "@/lib/portableProbe";
 import { stopSharedScreen } from "@/lib/sharedScreen";
 

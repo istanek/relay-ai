@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 import { listLocalModels, loadLocalModel } from "../lib/localModels.ts";
 import { listOfflineModels } from "../lib/offlineModels.ts";
 import { modelHome } from "../lib/modelLibrary.ts";

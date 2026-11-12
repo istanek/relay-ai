@@ -1,5 +1,5 @@
 import { networkInterfaces } from "node:os";
-import { getSetting, setSetting } from "./db";
+import { getSetting, setSetting } from "./storage/db";
 import type { Endpoint } from "./provider";
 import type { EndpointModels } from "./types";
 

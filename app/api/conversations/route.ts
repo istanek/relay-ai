@@ -1,4 +1,4 @@
-import { createConversation, listConversations, db } from "@/lib/db";
+import { createConversation, listConversations, db } from "@/lib/storage/db";
 import { getBot } from "@/lib/bots";
 import type { RunStatus } from "@/lib/types";
 import { assertBotRoutingTransfer, bindBotRoutingTransfer } from "@/lib/botRouting";
@@ -6,7 +6,7 @@ import { assertCodingRoute, automaticCodingConfig, bindCodingRoute } from "@/lib
 import { codingStore } from "@/lib/codingOrchestrationState";
 import { registerRoutingUsageTarget } from "@/lib/jevRoutingUsage";
 import { isPortableFixer } from "@/lib/portableFixer";
-import { searchConversations } from "@/lib/conversationSearch";
+import { searchConversations } from "@/lib/storage/conversationSearch";
 import { codingActivities } from "@/lib/codingActivity";
 import { attemptActivities } from "@/lib/attemptActivity";
 

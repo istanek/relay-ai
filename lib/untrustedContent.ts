@@ -1,5 +1,5 @@
 import { browserCallSteps } from "./browserTypes";
-import { db } from "./db";
+import { db } from "./storage/db";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
 import { userNamedHost } from "./pageFetch";
 import type { CommandRisk } from "./types";

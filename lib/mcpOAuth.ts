@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { isIP } from "node:net";
 import { auth, extractWWWAuthenticateParams, type OAuthClientProvider, type OAuthDiscoveryState } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { getSetting, setSetting } from "./db";
+import { getSetting, setSetting } from "./storage/db";
 import type { SecureStorage } from "./security/secretStore";
 
 /**

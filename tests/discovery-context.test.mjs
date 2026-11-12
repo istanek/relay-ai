@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { discoveryTargets, discoverOllama, discoveredEndpoint } from "../lib/ollamaDiscovery.ts";
 import { modelContext, reportedContextLimit } from "../lib/modelContext.ts";
 import { contextLimit, streamTurn, resolveEndpoint } from "../lib/provider.ts";
-import { closeDb, getSetting } from "../lib/db.ts";
+import { closeDb, getSetting } from "../lib/storage/db.ts";
 import { fakeProvider, useProvider } from "./helpers.mjs";
 const cleanup = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); closeDb(); process.env.OLLAMA_LAN_DISCOVERY = "false"; });

@@ -12,7 +12,7 @@ import { appWindow, tempWorkspace, launchFolder } from "./helpers.mjs";
 // SPARK_BUILD_DIR=<build> node --experimental-strip-types --import ./tests/register.mjs tests/ui-run-details-collapse.mjs
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 if (process.argv.includes("--seed")) {
-  const db = await import("../lib/db.ts"), { beginRun } = await import("../lib/runs.ts"), { buildReceipt } = await import("../lib/receipts.ts");
+  const db = await import("../lib/storage/db.ts"), { beginRun } = await import("../lib/runs.ts"), { buildReceipt } = await import("../lib/storage/receipts.ts");
   const conversation = db.createConversation("Run details collapse fixture");
   for (let index = 0; index < 2; index++) {
     const entry = beginRun(conversation.id, process.env.AGENT_WORKSPACE, "fixture", "fixture-model"), runId = entry.run.id;

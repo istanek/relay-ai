@@ -162,7 +162,7 @@ try {
   await bot("Elon").click(); await page.getByText("partial reply", { exact: true }).waitFor();
   holdList = true;
   await waitFor(() => pendingList, "A pre-delete sidebar response must be held");
-  // A deleted chat waits ten seconds for Undo (lib/undoableDelete.ts); Delete now in its toast sends it at once.
+  // A deleted chat waits ten seconds for Undo (lib/storage/undoableDelete.ts); Delete now in its toast sends it at once.
   const deleteNow = () => page.getByRole("button", { name: "Delete now", exact: true }).click();
   await page.getByRole("button", { name: "Delete partial task", exact: true }).click(); await deleteNow(); await clean();
   await waitFor(() => deleted.includes("partial"), "Delete now must send the DELETE"); assert.equal(await input.inputValue(), "");

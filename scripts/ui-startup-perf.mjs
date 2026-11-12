@@ -20,7 +20,7 @@ Object.assign(env, { NODE_ENV: "production", SPARK_BUILD_DIR: build, SPARK_CHAT_
   LLM_ENDPOINTS: "test", LLM_TEST_URL: provider.url, LLM_TEST_LABEL: "Fixture", LLM_TEST_TYPE: "openai", LLM_MODEL: "fixture-model" });
 delete env.ELECTRON_RUN_AS_NODE;
 const seeded = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "--import", "./tests/register.mjs", "--input-type=module", "-e",
-  "import {createConversation,addMessage,closeDb} from './lib/db.ts'; for(let i=0;i<11;i++){const c=createConversation('Startup fixture '+i);addMessage(c.id,'user','Show the fixture.');addMessage(c.id,'assistant','Small public fixture. '.repeat(i===10?80:20));}closeDb();"],
+  "import {createConversation,addMessage,closeDb} from './lib/storage/db.ts'; for(let i=0;i<11;i++){const c=createConversation('Startup fixture '+i);addMessage(c.id,'user','Show the fixture.');addMessage(c.id,'assistant','Small public fixture. '.repeat(i===10?80:20));}closeDb();"],
   { cwd: root, env, encoding: "utf8", timeout: 60000 });
 assert.equal(seeded.status, 0, seeded.stderr);
 const launcher = join(temp.path, "startup-launcher.cjs");

@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { tempWorkspace, fakeProvider, reply, useProvider, jevAnswers } from './helpers.mjs';
-import { addMessage, closeDb, createConversation, finishRun, getAgentState, getConversation, listMessages, listRuns, setSetting } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, finishRun, getAgentState, getConversation, listMessages, listRuns, setSetting } from '../lib/storage/db.ts';
 import { getBot } from '../lib/bots.ts';
 import { beginRun } from '../lib/runs.ts';
 import { codingTask } from '../lib/codingOrchestrationState.ts';

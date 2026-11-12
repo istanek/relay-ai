@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { addMessage, addObservation, closeDb, createConversation, getObservation, insertRun, markObservationsPacked, saveMemory } from "../lib/db.ts";
+import { addMessage, addObservation, closeDb, createConversation, getObservation, insertRun, markObservationsPacked, saveMemory } from "../lib/storage/db.ts";
 import { archiveIfLarge, messageObservationHandle, withHandle } from "../lib/observations.ts";
 import { executeTool } from "../lib/tools.ts";
 import { writeWorkspaceFile } from "../lib/workspace.ts";

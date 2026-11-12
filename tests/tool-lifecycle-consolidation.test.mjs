@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tempWorkspace } from './helpers.mjs';
-import { closeDb, createConversation, db, finishRun, recoverInterruptedRuns, getRun } from '../lib/db.ts';
+import { closeDb, createConversation, db, finishRun, recoverInterruptedRuns, getRun } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { requestRunCancellation, finalRunOutcome } from '../lib/runLifecycle.ts';
 import { callMcpTool, disconnectMcp, saveMcpServer } from '../lib/mcpServers.ts';
@@ -117,7 +117,7 @@ test('crashed MCP owner recovers from structured process identity without replay
   const root = setup(), fixture = join(root, 'crash-owner.mjs'), repo = pathToFileURL(resolve('.')).href + '/';
   const module = path => JSON.stringify(repo + path);
   writeFileSync(fixture, `import {writeFileSync} from 'node:fs';
-const {createConversation}=await import(${module('lib/db.ts')});
+const {createConversation}=await import(${module('lib/storage/db.ts')});
 const {beginRun}=await import(${module('lib/runs.ts')});
 const {saveMcpServer,callMcpTool}=await import(${module('lib/mcpServers.ts')});
 const {runToolOperation}=await import(${module('lib/toolOperations.ts')});
@@ -155,7 +155,7 @@ test('foreground command identity protects manual release and survives a real ha
   const command = `${process.platform === 'win32' ? '& ' : ''}${quote(node)} ${quote(program)}`;
   const args = { command };
   writeFileSync(fixture, `import {writeFileSync} from 'node:fs';
-const {createConversation}=await import(${JSON.stringify(repo + 'lib/db.ts')});
+const {createConversation}=await import(${JSON.stringify(repo + 'lib/storage/db.ts')});
 const {beginRun}=await import(${JSON.stringify(repo + 'lib/runs.ts')});
 const {runToolOperation}=await import(${JSON.stringify(repo + 'lib/toolOperations.ts')});
 const {runWorkspaceCommand}=await import(${JSON.stringify(repo + 'lib/workspace.ts')});

@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 const SOURCE_SCOPE = ["lib", "app", "electron", "proxy.ts", "instrumentation.ts", "next.config.ts"];
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".js", ".mjs", ".cjs"];
 /** The data layer: the only module expected to hold SQL once Phase 5 is done. */
-const DATA_LAYER = new Set(["lib/db.ts"]);
+const DATA_LAYER = new Set(["lib/storage/db.ts"]);
 const LONG_FUNCTION = 100, VERY_LONG_FUNCTION = 200, LONG_LINE = 160;
 const SQL = /^\s*(SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|PRAGMA|WITH|REPLACE)\s/;
 
@@ -35,8 +35,8 @@ export const METRICS = {
   functionsOver200Lines: `functions longer than ${VERY_LONG_FUNCTION} lines`,
   longestFunctionLines: "lines in the longest function",
   linesOver160Chars: `source lines longer than ${LONG_LINE} characters`,
-  dbFanIn: "modules that import lib/db.ts",
-  sqlModulesOutsideDataLayer: "modules with SQL outside lib/db.ts",
+  dbFanIn: "modules that import lib/storage/db.ts",
+  sqlModulesOutsideDataLayer: "modules with SQL outside lib/storage/db.ts",
   largestImportCycle: "modules in the largest import cycle (type-only imports count)",
   dynamicRelativeImports: "import() calls of the project's own modules",
   toolNameLists: "hand-written lists of three or more tool names",
@@ -152,7 +152,7 @@ export function measure(base = root) {
       const target = resolveSpecifier(file, specifier, known);
       if (!target || target === file) return;
       graph.get(file).add(target);
-      if (target === "lib/db.ts") dbImporters.add(file);
+      if (target === "lib/storage/db.ts") dbImporters.add(file);
     };
     const visit = node => {
       if (!generated && isFunction(node)) {

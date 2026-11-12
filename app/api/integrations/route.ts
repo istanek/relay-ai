@@ -1,4 +1,4 @@
-import { db } from "@/lib/db";
+import { db } from "@/lib/storage/db";
 import { sameOriginJson } from "@/lib/security/http";
 import { publicMcpServers, saveMcpServer, removeMcpServer, listMcpTools, startMcpSignIn, cancelMcpSignIn, signOutMcpServer } from "@/lib/mcpServers";
 import { addSkill, listSkills, skillsHome, updateSkill, removeSkill, previewSkill } from "@/lib/skills";

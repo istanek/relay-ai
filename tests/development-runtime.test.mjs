@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync, readdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, delimiter } from "node:path";
-import { closeDb, setSetting } from "../lib/db.ts";
+import { closeDb, setSetting } from "../lib/storage/db.ts";
 import { developmentEnvironment, findNpmCli } from "../lib/runtimePaths.ts";
 import { developmentRelease, developmentHome, ensureDevelopmentRuntime } from "../lib/developmentRuntime.ts";
 import { tempWorkspace } from "./helpers.mjs";

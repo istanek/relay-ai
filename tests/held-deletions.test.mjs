@@ -1,11 +1,11 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { closeDb, createConversation, finishRun, getConversation } from "../lib/db.ts";
+import { closeDb, createConversation, finishRun, getConversation } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { conversationMemories, putAgentMemory } from "../lib/agentMemory.ts";
-import { deleteHeldChats, holdDeletion } from "../lib/heldDeletions.ts";
-import { UNDO_DELETE_MS } from "../lib/undoableDelete.ts";
+import { deleteHeldChats, holdDeletion } from "../lib/storage/heldDeletions.ts";
+import { UNDO_DELETE_MS } from "../lib/storage/undoableDelete.ts";
 import { checkHttpRequest, SESSION_HEADER } from "../lib/security/httpPerimeter.ts";
 import { DELETE } from "../app/api/conversations/[id]/route.ts";
 import { DELETE as UNDO, POST as HOLD } from "../app/api/conversations/[id]/hold/route.ts";

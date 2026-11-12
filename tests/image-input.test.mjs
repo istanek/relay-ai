@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 import { modelContext } from "../lib/modelContext.ts";
 import { resolveEndpoint, streamTurn } from "../lib/provider.ts";
 import { ImageInputUnsupportedError } from "../lib/imageInput.ts";

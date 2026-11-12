@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 import { disconnectMcp, listMcpTools, saveMcpServer } from "../lib/mcpServers.ts";
 import { ContainedMcpTransport } from "../lib/containedMcpTransport.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";

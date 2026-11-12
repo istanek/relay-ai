@@ -1,4 +1,4 @@
-import { addAttachment, addMessage, db, getObservation } from "./db";
+import { addAttachment, addMessage, db, getObservation } from "./storage/db";
 import { archiveIfLarge, splitHandle, withHandle } from "./observations";
 import { STAGE_ICONS, STAGE_LABELS, availableTools, executeTool } from "./tools";
 import { classifyFailure } from "./failures";

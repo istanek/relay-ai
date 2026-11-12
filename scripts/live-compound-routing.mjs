@@ -27,7 +27,7 @@ Object.assign(process.env, { SPARK_CHAT_DB: join(folder, 'test.db'), SPARK_AGENT
   TYPESAFE_ENABLED: 'false', AGENT_AUTO_LEARN: 'false', OLLAMA_LAN_DISCOVERY: 'false', SPARK_MCP_HIDDEN: '*',
   LLM_ENDPOINTS: 'actual', LLM_ACTUAL_URL: process.env.SPARK_LIVE_MODEL_URL || 'http://100.89.157.29:8001/v1',
   LLM_ACTUAL_TYPE: process.env.SPARK_LIVE_MODEL_TYPE || 'ollama', LLM_ACTUAL_MODEL: process.env.SPARK_LIVE_MODEL || 'glm-5.3-flash' });
-const { closeDb, setSetting } = await import('../lib/db.ts');
+const { closeDb, setSetting } = await import('../lib/storage/db.ts');
 const { automaticTaskRoute } = await import('../lib/taskRouting.ts');
 const { withRoutingUsageBatch } = await import('../lib/jevRoutingUsage.ts');
 const { bots } = await import('../lib/bots.ts');

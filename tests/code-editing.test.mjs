@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { createConversation, closeDb, finishRun } from "../lib/db.ts";
+import { createConversation, closeDb, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { partialStrings, codeProgressReporter, codeProgress, endCodeProgress } from "../lib/codeProgress.ts";
 import { GET, PATCH } from "../app/api/workspace/route.ts";

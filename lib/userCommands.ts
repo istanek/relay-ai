@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { db, getConversation, getRun } from "./db";
-import { taskTransaction } from "./taskSchema";
+import { db, getConversation, getRun } from "./storage/db";
+import { taskTransaction } from "./storage/taskSchema";
 import { requestRunCancellation } from "./runLifecycle";
 import type { DatabaseSync } from "node:sqlite";
 

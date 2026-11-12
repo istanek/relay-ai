@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { SIDEBAR_WIDTH } from "@/lib/uiPreferenceTypes";
+import { SIDEBAR_WIDTH } from "@/lib/storage/uiPreferenceTypes";
 import { useUiPreferences } from "./UiPreferences";
 
 export default function ResizableChatLayout({ children }: { children: ReactNode }) {

@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { dirname, extname } from "node:path";
-import { db, listRuns } from "./db";
+import { db, listRuns } from "./storage/db";
 import { splitHandle } from "./observations";
 import { displayPath, resolveInside } from "./workspace";
 

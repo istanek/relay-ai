@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { addMessage, closeDb, createConversation, db, finishRun } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, finishRun } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { getBot } from '../lib/bots.ts';
 import { availableTools } from '../lib/tools.ts';

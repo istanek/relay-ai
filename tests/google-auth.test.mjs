@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
-import { closeDb, getSetting, setSetting } from "../lib/db.ts";
+import { closeDb, getSetting, setSetting } from "../lib/storage/db.ts";
 import { deleteGoogleCredential, readGoogleCredential, writeGoogleCredential } from "../lib/googleCredentialStore.ts";
 import { cancelGoogleAuthorization, disconnectGoogleAccount, getGoogleAccount, getGoogleWorkspaceSummary, googleApiRequest, saveGoogleOAuthClient, startGoogleAuthorization, updateGoogleAccountAccess } from "../lib/googleWorkspace.ts";
 import { GOOGLE_SERVICE_SCOPES } from "../lib/googleWorkspaceTypes.ts";

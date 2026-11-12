@@ -102,7 +102,7 @@ async function runFrontEval() {
 }
 
 const { isSecretMarker } = await import("../lib/security/secretStore.ts");
-const db = await import("../lib/db.ts");
+const db = await import("../lib/storage/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
 if (front) { await runFrontEval(); process.exit(0); }
 const { reviewAnswer, reviewVerdict } = await import("../lib/typesafe.ts");

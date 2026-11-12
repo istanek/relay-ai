@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { mkdirSync, writeFileSync, existsSync, symlinkSync } from "node:fs";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
-import { closeDb, createConversation, finishRun } from "../lib/db.ts";
+import { closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
 import { saveMcpServer, publicMcpServers, listMcpTools, callMcpTool, disconnectMcp, removeMcpServer } from "../lib/mcpServers.ts";
 import { addSkill, readSkill, listSkills, updateSkill, removeSkill, skillInstructions } from "../lib/skills.ts";
 import { inspectSkill } from "../lib/skillCompatibility.ts";
@@ -11,7 +11,7 @@ import { availableTools, executeTool } from "../lib/tools.ts";
 import { POST } from "../app/api/integrations/route.ts";
 import { beginRun } from "../lib/runs.ts";
 import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
-import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => { await disconnectMcp(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); closeDb(); for (const name of ["sparkMcpSessions", "sparkMcpConnecting", "sparkMcpErrors", "sparkMcpGenerations"]) delete globalThis[name]; for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key]; Object.assign(process.env, initial); });
 function setup() { const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider("http://127.0.0.1:1/v1"); Object.assign(process.env, { SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), SPARK_MCP_SERVERS: "", AGENT_WORKSPACE: temp.path }); return temp.path; }

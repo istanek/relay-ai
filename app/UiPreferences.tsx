@@ -1,6 +1,6 @@
 "use client";
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
-import type { UiPreferences } from "@/lib/uiPreferenceTypes";
+import type { UiPreferences } from "@/lib/storage/uiPreferenceTypes";
 type Context = { preferences: UiPreferences; saving: boolean; error: string; update: (patch: Partial<UiPreferences>) => Promise<void> };
 const PreferenceContext = createContext<Context | null>(null);
 export const useUiPreferences = () => {

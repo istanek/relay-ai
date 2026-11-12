@@ -1,4 +1,4 @@
-import { addMessage, updateMessage } from "./db";
+import { addMessage, updateMessage } from "./storage/db";
 import { endCodeProgress } from "./codeProgress";
 import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, OUTPUT_RECOVERY_STRICT_HINT, PROSE_CONTINUATION_HINT } from "./outputBudget";
 import { InterruptedModelStreamError } from "./interruptedStream";

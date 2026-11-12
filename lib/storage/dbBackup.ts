@@ -3,15 +3,15 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { closeDb, conversationFamily, conversationRowDeletes, db, dbPath, getSetting, setSetting, type SqlStatement } from "./db";
-import { log } from "./platform/log";
-import { replaceFile } from "./platform/replaceFile";
+import { log } from "../platform/log";
+import { replaceFile } from "../platform/replaceFile";
 import { BACKUP_REMOVAL_PENDING } from "./deletionOutboxSchema";
 
 /**
  * A daily copy of the conversations, because losing them is the one thing in this app that cannot be undone.
  *
  * The file has been corrupted once already, by the app being killed hard, repeatedly, mid-write; closing cleanly
- * (lib/db.ts) narrowed that window rather than removing it. The only automatic backup before this one saved each
+ * (lib/storage/db.ts) narrowed that window rather than removing it. The only automatic backup before this one saved each
  * bot's history and notes to Obsidian, which is opt-in and is not the chats.
  *
  * `VACUUM INTO` is SQLite's own answer: a consistent copy taken while the database is in use, with no locking of

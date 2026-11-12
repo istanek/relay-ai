@@ -2,8 +2,8 @@ import { withSettingsRevision } from "./settings-request.mjs";
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { closeDb } from "../lib/db.ts";
-import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+import { closeDb } from "../lib/storage/db.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { POST } from "../app/api/tool-approvals/route.ts";
 
 afterEach(() => closeDb());

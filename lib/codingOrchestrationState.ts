@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { TaskContract } from "./types";
-import { db, getAgentState, getRun, getSetting, listMessages, listRuns, setSetting } from "./db";
+import { db, getAgentState, getRun, getSetting, listMessages, listRuns, setSetting } from "./storage/db";
 import { getBot } from "./bots";
 import { resolveEndpoint } from "./provider";
 import { recordedTaskPlan, taskContext } from "./taskCoordinator";
@@ -10,7 +10,7 @@ import type { BotProfile } from "./botTypes";
 import { activeChecks } from "./harness/contract";
 import { INSPECTION_STALL_REASON } from "./runProgress";
 import { planProjectChecks } from "./projectChecks";
-import { appendTaskEvent, taskTransaction } from "./taskSchema";
+import { appendTaskEvent, taskTransaction } from "./storage/taskSchema";
 
 export type CodingOrchestrationConfig = { orchestratorBotId: string; workerBotId: string; maxRepairs: number; autoRouting: boolean };
 type Pinned = CodingOrchestrationConfig & { worker: BotProfile; endpoint: string; model: string; connectionHash: string; repairPolicy?: "budget" };

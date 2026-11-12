@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { addAttachment, addMessage, closeDb, createConversation, finishRun, listAttachments, saveContract, savePlan } from "../lib/db.ts";
+import { addAttachment, addMessage, closeDb, createConversation, finishRun, listAttachments, saveContract, savePlan } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { handoffContext } from "../lib/handoffContext.ts";
 

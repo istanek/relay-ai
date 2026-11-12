@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { closeDb, createConversation, db, insertRun, setSetting } from "../lib/db.ts";
+import { closeDb, createConversation, db, insertRun, setSetting } from "../lib/storage/db.ts";
 import { GET, POST } from "../app/api/accounts/route.ts";
 import { cancelGoogleAuthorization } from "../lib/googleWorkspace.ts";
 import { writeGoogleCredential } from "../lib/googleCredentialStore.ts";

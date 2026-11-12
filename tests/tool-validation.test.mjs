@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { closeDb, createConversation } from "../lib/db.ts";
+import { closeDb, createConversation } from "../lib/storage/db.ts";
 import { executeTool } from "../lib/tools.ts";
 
 const initial = { ...process.env }, cleanups = [];

@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { db, getAgentState, getRun, saveVerification } from "./db";
+import { db, getAgentState, getRun, saveVerification } from "./storage/db";
 import { taskContext } from "./taskCoordinator";
-import { appendTaskEvent, taskTransaction } from "./taskSchema";
+import { appendTaskEvent, taskTransaction } from "./storage/taskSchema";
 import { assertRunMayAct } from "./runLifecycle";
 import { resolveInside } from "./workspace";
 import { splitHandle } from "./observations";

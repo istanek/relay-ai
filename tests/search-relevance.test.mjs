@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { closeDb, createConversation, db, finishRun, getRun, setSetting } from "../lib/db.ts";
+import { closeDb, createConversation, db, finishRun, getRun, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { taskContext } from "../lib/taskCoordinator.ts";
 import { prioritizeSearchResults } from "../lib/searchRelevance.ts";

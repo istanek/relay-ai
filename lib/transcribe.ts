@@ -4,7 +4,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join, sep } from "node:path";
 import { commandEnvironment } from "./security/commandEnvironment";
-import { getSetting } from "./db";
+import { getSetting } from "./storage/db";
 import { log } from "./platform/log";
 import { installedWhisper, speechHome } from "./speechInstall";
 

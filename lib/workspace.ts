@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, lstatSync
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { homedir } from "node:os";
-import { getSetting, setSetting } from "./db";
+import { getSetting, setSetting } from "./storage/db";
 import { notStarted } from "./failures";
 import { boundedNumber } from "./platform/limits";
 import { developmentEnvironment } from "./runtimePaths";

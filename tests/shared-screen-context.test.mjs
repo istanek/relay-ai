@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { addAttachment, addMessage, closeDb, createConversation, listMessages, finishRun } from '../lib/db.ts';
+import { addAttachment, addMessage, closeDb, createConversation, listMessages, finishRun } from '../lib/storage/db.ts';
 import { runChat } from '../lib/llm.ts';
 import { startSharedScreen, stopSharedScreen, pauseSharedScreen, updateSharedScreen, setScreenControl, hasScreenControl } from '../lib/sharedScreen.ts';
 import { asWorker } from '../lib/workerPolicy.ts';

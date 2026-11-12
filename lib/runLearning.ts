@@ -1,4 +1,4 @@
-import { addMessage, db, getRun } from "./db";
+import { addMessage, db, getRun } from "./storage/db";
 import { recordAgentJournal } from "./agentMemory";
 import { backupAgentRun } from "./obsidian";
 import { learnFromSnapshot, type LearningSnapshot } from "./learning";

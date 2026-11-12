@@ -1,4 +1,4 @@
-import { getRun } from "@/lib/db";
+import { getRun } from "@/lib/storage/db";
 import { workspaceBlockers } from "@/lib/toolOperations";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

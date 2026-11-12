@@ -7,7 +7,7 @@ import { savePortableSettings, portableStatus, updatePortableVault, clearPortabl
 import { testPortableConnection } from "../lib/portableProbe.ts";
 import { encryptPortableConnection } from "../lib/portableConnection.ts";
 import { POST } from "../app/api/portable/route.ts";
-import { db, closeDb, createConversation, finishRun } from "../lib/db.ts";
+import { db, closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 
 const original = { ...process.env }, cleanups = [];

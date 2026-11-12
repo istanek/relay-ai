@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { addMessage, appendRuntimeNote, closeDb, createConversation, getAgentState, getObservation, insertRun, listMessages, listObservations, saveMemory, saveRunContextBlock } from "../lib/db.ts";
+import { addMessage, appendRuntimeNote, closeDb, createConversation, getAgentState, getObservation, insertRun, listMessages, listObservations, saveMemory, saveRunContextBlock } from "../lib/storage/db.ts";
 import { runContextBlock } from "../lib/runContext.ts";
 import { estimateTokens, prepareMessages, requestWindow, requiredInputReserve } from "../lib/context.ts";
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";

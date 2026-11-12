@@ -1,12 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
-import { readContract } from "./harness/contract";
+import { readContract } from "../harness/contract";
 import { mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { AgentRun, ConversationDelegation, PlanStep, RunStats, RunStatus, TaskContract, Verification, RunReceipt } from "./types";
+import type { AgentRun, ConversationDelegation, PlanStep, RunStats, RunStatus, TaskContract, Verification, RunReceipt } from "../types";
 import { migrateTaskSchema, finishTaskAttempt, taskTransaction } from "./taskSchema";
-import { log } from "./platform/log";
-import { currentProcessOwner, runOwnerAlive } from "./platform/processOwner";
-import { finalRunOutcome } from "./runLifecycle";
+import { log } from "../platform/log";
+import { currentProcessOwner, runOwnerAlive } from "../platform/processOwner";
+import { finalRunOutcome } from "../runLifecycle";
 import { deletionJournals, enqueueDeletionProjection, migrateDeletionOutbox } from "./deletionOutboxSchema";
 
 /**
@@ -113,7 +113,7 @@ export function dbPath() {
  * a database is the user's decision, taken in Settings > Diagnostics, never a repair the app performs on the way
  * past an error it does not understand.
  *
- * Read directly rather than through lib/dbBackup.ts, which needs a working database for its own settings row -
+ * Read directly rather than through lib/storage/dbBackup.ts, which needs a working database for its own settings row -
  * and this runs precisely when there is not one.
  */
 function openOrExplain(path: string): DatabaseSync {
@@ -148,7 +148,7 @@ export function db(): DatabaseSync {
   handle.exec("PRAGMA foreign_keys = ON");
   // A chat deleted because it held a pasted key or personal data stayed readable in the file's free pages until
   // SQLite happened to reuse them (2026-10-21). Deleted content is now overwritten with zeros as it is freed. The
-  // last KEEP backups (lib/dbBackup.ts) still hold it unless the user asks for it to go from them too, and a database
+  // last KEEP backups (lib/storage/dbBackup.ts) still hold it unless the user asks for it to go from them too, and a database
   // a restore set aside holds it either way; the delete dialog says so.
   handle.exec("PRAGMA secure_delete = ON");
   // The one place that says which file holds the history; a wrong path here is otherwise invisible from outside the process.
@@ -608,7 +608,7 @@ export function touchConversation(id: string, model: string, endpoint: string) {
     .run(Date.now(), model, endpoint, id);
 }
 
-/** The chat and the worker chats its runs delegated to. `handle` is a backup being cleaned of it (lib/dbBackup.ts). */
+/** The chat and the worker chats its runs delegated to. `handle` is a backup being cleaned of it (lib/storage/dbBackup.ts). */
 export function conversationFamily(id: string, handle: DatabaseSync = db()): string[] {
   return (handle.prepare(`WITH RECURSIVE family(id) AS (
     SELECT id FROM conversations WHERE id=?
@@ -622,7 +622,7 @@ export type SqlStatement = { sql: string; params: string[] };
 /**
  * What deleting a chat removes, in order, as plain statements for the caller's transaction: on the live database
  * (deleteConversationRows), or on a copy of a backup the user asked to have the chat taken out of too, which a worker
- * thread rewrites (lib/dbBackup.ts, 2026-10-21). One list, so the two cannot drift. `handle` only says which tables
+ * thread rewrites (lib/storage/dbBackup.ts, 2026-10-21). One list, so the two cannot drift. `handle` only says which tables
  * the file has; the backup's own, opened read-only, for a backup.
  *
  * The cascades (messages, attachments, the search index through its trigger, runs and everything keyed to them) need

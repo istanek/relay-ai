@@ -10,7 +10,7 @@ import { registerRunResource } from "./runResources";
  * Same path as a foreground command (approvals and lib/security/commandSafety.ts before it, the && rewrite, the Windows job
  * or the process group), but the call returns with the pid and the first output, and the process belongs to its
  * run: lib/execution.ts stops it when the run ends. It does not outlive the app either: the app's shutdown stops it,
- * an exit hook kills it, and on Windows even a killed app ends the job (lib/platform/windowsJob.ts); lib/db.ts then settles
+ * an exit hook kills it, and on Windows even a killed app ends the job (lib/platform/windowsJob.ts); lib/storage/db.ts then settles
  * its operation. Only an app killed hard on macOS or Linux leaves its process group running, as it would a
  * foreground command. Repeating the exact call reads the output since the last report instead of starting a copy.
  */

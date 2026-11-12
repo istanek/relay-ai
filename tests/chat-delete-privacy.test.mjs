@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, dbPath, deleteConversation } from "../lib/db.ts";
-import { KEEP, backupDatabase, backupFolder } from "../lib/dbBackup.ts";
+import { addMessage, closeDb, createConversation, dbPath, deleteConversation } from "../lib/storage/db.ts";
+import { KEEP, backupDatabase, backupFolder } from "../lib/storage/dbBackup.ts";
 
 /**
  * A chat deleted because it held a pasted key or personal data (2026-10-21): it used to stay readable in the
@@ -64,7 +64,7 @@ test("the delete dialog says which backups keep a deleted chat", () => {
   const dialog = page.slice(page.indexOf("<h2>Delete this chat?</h2>"), page.indexOf("</footer>", page.indexOf("<h2>Delete this chat?</h2>")));
   assert.ok(dialog.length > 0);
   const text = dialog.replace(/\s+/g, " ");
-  assert.match(text, new RegExp(`last ${KEEP} daily backups`), "the count lib/dbBackup.ts keeps");
+  assert.match(text, new RegExp(`last ${KEEP} daily backups`), "the count lib/storage/dbBackup.ts keeps");
   assert.match(text, /each day the app starts/, "and when they are taken, so their age is not promised");
   assert.match(text, /earlier restore set aside/, "and the database a restore moved aside");
   assert.doesNotMatch(text, /up to \d+ days/, "not a time bound nothing enforces");

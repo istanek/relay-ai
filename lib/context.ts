@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { join, relative, resolve } from "node:path";
-import { addObservation, getObservation, getAgentState, listAttachments, listMessages, listRuns, markObservationsPacked, newestMessageId, restoreCompaction, runContextBlocks, saveCompaction, saveObservationSummary, saveReasoningFrom, type CompactionRecord, type MessageRow } from "./db";
+import { addObservation, getObservation, getAgentState, listAttachments, listMessages, listRuns, markObservationsPacked, newestMessageId, restoreCompaction, runContextBlocks, saveCompaction, saveObservationSummary, saveReasoningFrom, type CompactionRecord, type MessageRow } from "./storage/db";
 import { excerpt } from "./platform/limits";
 import { promptCost } from "./promptCost";
 import { imageFrameHandle, messageObservationHandle, packedView, project, splitHandle } from "./observations";
@@ -12,7 +12,7 @@ import { browserTargetDescription } from "./browserTarget";
 import { isCodingWorker, isWorker } from "./workerPolicy";
 import { availableTools } from "./tools";
 import type { Emit } from "./types";
-import { harnessSettings } from "./harnessSettings";
+import { harnessSettings } from "./storage/harnessSettings";
 import { reduceCommandLog, hasKnownSecret } from "./evidenceReducer";
 import { botToolText } from "./botImage";
 import { assertGoogleConversationAccess, hasGoogleSources } from "./googleWorkspacePolicy";

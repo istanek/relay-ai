@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
-import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, recoverInterruptedRuns, saveVerification } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, recoverInterruptedRuns, saveVerification } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
 import { executeTool } from '../lib/tools.ts';
@@ -12,7 +12,7 @@ import { markTaskAction, reserveTaskRound, taskContext } from '../lib/taskCoordi
 import { withTaskUsageContext } from '../lib/taskUsageContext.ts';
 import { requestRunCancellation } from '../lib/runLifecycle.ts';
 import { processBirth, runOwnerAlive, warmProcessOwner } from '../lib/platform/processOwner.ts';
-import { saveHarnessSettings } from '../lib/harnessSettings.ts';
+import { saveHarnessSettings } from '../lib/storage/harnessSettings.ts';
 import { approveCodingAction, approveBotHandoff, pendingApprovals, expirePendingApprovals, UNATTENDED_APPROVAL_MS } from '../lib/toolApprovals.ts';
 import { getBot } from '../lib/bots.ts';
 import { botIdentity } from '../lib/botTypes.ts';

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { addMessage, closeDb, createConversation, finishRun, getAgentState, getHeadSnapshot, listMessages } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, finishRun, getAgentState, getHeadSnapshot, listMessages } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { bundledBots, personaInstruction } from "../lib/bots.ts";
 import bundled from "../lib/defaultBots.ts";

@@ -107,7 +107,7 @@ try {
     OLLAMA_LAN_DISCOVERY: "false", AGENT_AUTO_LEARN: "false", LLAMA_MODEL_DIRS: join(output, "no-models"),
     LLM_ENDPOINTS: "unconfigured", LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
   delete process.env.ELECTRON_RUN_AS_NODE;
-  const { db, closeDb } = await import("../lib/db.ts");
+  const { db, closeDb } = await import("../lib/storage/db.ts");
   const { bots } = await import("../lib/bots.ts");
   const handle = db();
   const profiles = bots().filter(value => value.id !== bot.id);

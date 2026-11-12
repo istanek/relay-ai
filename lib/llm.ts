@@ -1,4 +1,4 @@
-import { addMessage, appendRuntimeNote, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "./db";
+import { addMessage, appendRuntimeNote, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "./storage/db";
 import { responseLanguage } from "./responseLanguage";
 import { createPlanningEvidence } from "./runEvidenceContext";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "./context";
@@ -54,7 +54,7 @@ import { runEvidenceContract } from "./runEvidenceContext";
 import { hasSelectedSharedScreen } from "./sharedScreen";
 import { chromeReadRequested, shouldSelectCurrentChromeTab } from "./chromeAuto";
 import { pinBrowserTarget } from "./browserTarget";
-import type { ModelReasoning } from "./uiPreferenceTypes";
+import type { ModelReasoning } from "./storage/uiPreferenceTypes";
 export { parseArguments } from "./runLoopDispatch";
 export { readConfig, resolveEndpoint, backendQuirks } from "./provider";
 export type { Endpoint, EndpointType, LlmConfig } from "./provider";

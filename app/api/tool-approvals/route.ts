@@ -1,5 +1,5 @@
 import { pendingApprovals, decideApproval } from "@/lib/toolApprovals";
-import { harnessSettings, saveHarnessSettings } from "@/lib/harnessSettings";
+import { harnessSettings, saveHarnessSettings } from "@/lib/storage/harnessSettings";
 import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

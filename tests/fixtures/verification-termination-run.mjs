@@ -3,7 +3,7 @@ import { register } from 'node:module';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 register('./verification-termination-loader.mjs', import.meta.url);
-const { createConversation, db, finishRun, closeDb, saveContract, getAgentState, getRun } = await import('../../lib/db.ts');
+const { createConversation, db, finishRun, closeDb, saveContract, getAgentState, getRun } = await import('../../lib/storage/db.ts');
 const { beginRun } = await import('../../lib/runs.ts');
 const { prepareVerificationPlan, verifyTask } = await import('../../lib/verification.ts');
 const { runToolOperation, releaseReviewedOperations } = await import('../../lib/toolOperations.ts');

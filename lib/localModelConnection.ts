@@ -1,6 +1,6 @@
 import { saveConfigValues } from "./security/credentials";
 import { envKey, readConfig, type Endpoint } from "./provider";
-import { harnessSettings } from "./harnessSettings";
+import { harnessSettings } from "./storage/harnessSettings";
 import { boundedNumber } from "./platform/limits";
 import { minimumLocalWindow } from "./localWindowMinimum";
 

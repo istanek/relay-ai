@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { db, closeDb, createConversation, addMessage, finishRun, deleteConversation, saveRunContextBlock, runContextBlocks } from "../lib/db.ts";
+import { db, closeDb, createConversation, addMessage, finishRun, deleteConversation, saveRunContextBlock, runContextBlocks } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { putAgentMemory, forgetAgentMemory } from "../lib/agentMemory.ts";
 import { listProjectKnowledge, saveProjectKnowledge, shareProjectKnowledge, deleteProjectKnowledge, projectKnowledgeWorkspace, projectKnowledgeReference } from "../lib/projectKnowledge.ts";

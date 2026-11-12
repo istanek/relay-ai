@@ -1,5 +1,5 @@
 import { browserAvailable } from "@/lib/browserGuidance";
-import { listObservations } from "@/lib/db";
+import { listObservations } from "@/lib/storage/db";
 import { canRenderPages, searchKeyRejection, searchProvider, searchReady } from "@/lib/search";
 import { listWorkspace, workspaceRoot } from "@/lib/workspace";
 import { xSearchConfigured } from "@/lib/xSearch";

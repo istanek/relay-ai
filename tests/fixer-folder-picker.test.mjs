@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { POST } from "../app/api/bots/folders/route.ts";
-import { getSetting, setSetting, closeDb } from "../lib/db.ts";
+import { getSetting, setSetting, closeDb } from "../lib/storage/db.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const originalEnv = { ...process.env }, cleanups = [];

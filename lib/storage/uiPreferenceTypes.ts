@@ -1,4 +1,4 @@
-import type { ModelReasoningChoice } from "./reasoning";
+import type { ModelReasoningChoice } from "../reasoning";
 export type ModelReference = { endpoint: string; model: string };
 export type Theme = "light" | "dark" | "black" | "system";
 export const SIDEBAR_WIDTH = { default: 224, min: 224, max: 360 } as const;

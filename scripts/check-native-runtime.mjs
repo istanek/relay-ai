@@ -2,7 +2,7 @@
 // Run with --experimental-strip-types --import ./tests/register.mjs.
 import { join } from "node:path";
 import { tempWorkspace } from "../tests/helpers.mjs";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 import { ensureLlamaRuntime, nativeRuntimeStatus, assertNativePE, nativeArchitecture } from "../lib/nativeRuntime.ts";
 const temp = tempWorkspace();
 process.env.SPARK_CHAT_DB = join(temp.path,"test.db");

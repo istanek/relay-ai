@@ -12,7 +12,7 @@ není součástí tohoto dokumentu.
 
 ### Trvalý cíl a jednotlivé pokusy
 
-[taskSchema.ts](../../lib/taskSchema.ts) přidává aditivní, opakovatelnou migraci:
+[taskSchema.ts](../../lib/storage/taskSchema.ts) přidává aditivní, opakovatelnou migraci:
 `agent_tasks`, `task_attempts`, `task_events`, `task_contracts`, `task_usage`
 a `task_approvals`. Staré zprávy a poznámky se nepřepisují. Stavové tabulky jsou
 autoritou; události jsou audit. Nejde o plný event sourcing ani o mechanismus
@@ -127,7 +127,7 @@ Při novém pokusu získat zámek se může odstranit opuštěný vlastník pouz
 když původní run existuje, je terminální a nemá žádnou nejistou operaci. Samotné
 stáří, mrtvé PID nebo chybějící run nejsou důkazem bezpečného uvolnění.
 [execution.ts](../../lib/execution.ts) uvolňuje prokazatelně ukončené vlastnictví
-ve `finally`. Obnova běhů v [db.ts](../../lib/db.ts) nerozbije živého vlastníka jiného
+ve `finally`. Obnova běhů v [db.ts](../../lib/storage/db.ts) nerozbije živého vlastníka jiného
 procesu a neprovádí replay.
 
 Smazání konverzace s neznámou operací nyní blokuje jak HTTP route, tak DB

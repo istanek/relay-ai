@@ -7,7 +7,7 @@ import { saveConfigValues } from "./security/credentials";
 import { combinedSignal } from "./platform/limits";
 import { prepareMcpLaunch } from "./mcpRuntime";
 import { cancelMcpAuthorization, mcpOAuthAuthorization, mcpOAuthFetch, mcpOAuthProvider, mcpOAuthRefreshable, mcpOAuthSecrets, mcpOAuthSignedIn, refuseMcpSignIn, signOutMcp, startMcpAuthorization } from "./mcpOAuth";
-import { hasRunningRun } from "./db";
+import { hasRunningRun } from "./storage/db";
 import { isSecretMarker } from "./security/secretStore";
 import { credentialFragments, openSealed, sealCredentials, sealedIds } from "./security/secretValues";
 import { builtInMcpServers, EVERY_BUILT_IN_HIDDEN, hiddenBuiltInMcpServers, isBuiltInMcpServer } from "./mcpBuiltIn";

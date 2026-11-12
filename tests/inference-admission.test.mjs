@@ -5,7 +5,7 @@ import { acquireInference, inferenceAdmissionSnapshot, inferencePolicy } from '.
 import { taskModelFetch, withTaskUsageContext } from '../lib/taskUsageContext.ts';
 import { streamTurn } from '../lib/provider.ts';
 import { newTurnTelemetry } from '../lib/turnTelemetry.ts';
-import { closeDb, createConversation, db } from '../lib/db.ts';
+import { closeDb, createConversation, db } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { fakeProvider, reply, tempWorkspace } from './helpers.mjs';
 

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, NOTES, STEER_MESSAGE, firstRunSteps, isCompactedMemory, scriptedProvider, statedLimit, text } from "./prefixReplayKit.mjs";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, getAgentState, getObservation, listMessages, listRuns } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, getAgentState, getObservation, listMessages, listRuns } from "../lib/storage/db.ts";
 import { archiveIfLarge, withHandle } from "../lib/observations.ts";
 import { estimateTokens, prepareMessages, requestWindow, requiredInputReserve } from "../lib/context.ts";
 import { tokenCounter } from "../lib/contextPolicy.ts";

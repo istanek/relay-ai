@@ -5,7 +5,7 @@ import { workspaceRoot } from "@/lib/workspace";
 import { isAbsolute, resolve } from "node:path";
 import { listLearnedProcedures, reviseLearnedProcedure } from "@/lib/learnedProcedures";
 import { semanticRecallEnabled } from "@/lib/memoryRecall";
-import { setSetting } from "@/lib/db";
+import { setSetting } from "@/lib/storage/db";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "cache-control": "no-store" };

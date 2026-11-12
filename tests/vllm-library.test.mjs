@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { closeDb } from '../lib/db.ts';
+import { closeDb } from '../lib/storage/db.ts';
 import { modelHome, selectModelFiles } from '../lib/modelLibrary.ts';
 import { vllmLibraryModels, vllmLibraryEntry, vllmParserSuggestions } from '../lib/vllmLibrary.ts';
 import { tempWorkspace } from './helpers.mjs';

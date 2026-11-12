@@ -16,7 +16,7 @@ import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
  * results stay under 10 KiB, below the ObservationPack threshold.
  */
 const clock = installReplayClock(); // before any app module reads the time
-const { closeDb, createConversation, addMessage, appendRuntimeNote, getRun, listMessages, listRuns, finishRun, runContextBlocks, savePlan } = await import("../lib/db.ts");
+const { closeDb, createConversation, addMessage, appendRuntimeNote, getRun, listMessages, listRuns, finishRun, runContextBlocks, savePlan } = await import("../lib/storage/db.ts");
 const { activeRun, beginRun, stopRun } = await import("../lib/runs.ts");
 const { interruptStep, queueMessage } = await import("../lib/steering.ts");
 const { sseData } = await import("../lib/platform/sse.ts");
@@ -29,7 +29,7 @@ const { forgetAgentMemory, listAgentMemories, putAgentMemory } = await import(".
 const { getBot, saveBot } = await import("../lib/bots.ts");
 const { delegateTasks } = await import("../lib/delegation.ts");
 const { WORKER_INSTRUCTION } = await import("../lib/workerPolicy.ts");
-const { saveUiPreferences } = await import("../lib/uiPreferences.ts");
+const { saveUiPreferences } = await import("../lib/storage/uiPreferences.ts");
 const { availableTools, executeTool } = await import("../lib/tools.ts");
 const { POST: chat } = await import("../app/api/chat/route.ts");
 

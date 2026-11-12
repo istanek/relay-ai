@@ -1,7 +1,7 @@
-import { conversationFamily, db, getAgentState, getConversation, getConversationDelegation, listMessages, saveContract, savePlan, saveReasoningFrom, saveVerification } from "./db";
+import { conversationFamily, db, getAgentState, getConversation, getConversationDelegation, listMessages, saveContract, savePlan, saveReasoningFrom, saveVerification } from "./storage/db";
 import { activeRun } from "./runs";
 import { removeRunJournalFiles } from "./agentMemory";
-import { taskTransaction } from "./taskSchema";
+import { taskTransaction } from "./storage/taskSchema";
 
 /**
  * Taking back the latest exchange, so it can be edited and sent again or simply asked again (Regenerate).
@@ -91,7 +91,7 @@ export function rewindLatestTurn(conversationId: string, messageId: string): { c
   const removedMessages = taskTransaction(handle, () => {
     const count = handle.prepare("DELETE FROM messages WHERE conversation_id=? AND rowid >= (SELECT rowid FROM messages WHERE id=?)").run(conversationId, messageId).changes;
     if (exists("workspace_write_owners")) handle.prepare("DELETE FROM workspace_write_owners WHERE run_id=?").run(message.run_id);
-    // Cascades to the attempt, its usage, approvals, Jev requests and journal (lib/db.ts, lib/taskSchema.ts): the
+    // Cascades to the attempt, its usage, approvals, Jev requests and journal (lib/storage/db.ts, lib/storage/taskSchema.ts): the
     // exchange goes with what it cost, as a deleted chat's usage does.
     handle.prepare("DELETE FROM runs WHERE id=? AND conversation_id=?").run(message.run_id, conversationId);
     if (task) handle.prepare("DELETE FROM agent_tasks WHERE id=? AND NOT EXISTS (SELECT 1 FROM task_attempts WHERE task_id=?)").run(task, task);

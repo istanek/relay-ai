@@ -1,9 +1,9 @@
 import { existsSync, openSync, readSync, closeSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { db, dbPath } from "./db";
+import { db, dbPath } from "./storage/db";
 import { logDirectory, scrub } from "./platform/log";
 import { envKey, readConfig } from "./provider";
-import { harnessSettings } from "./harnessSettings";
+import { harnessSettings } from "./storage/harnessSettings";
 import { workspaceRoot } from "./workspace";
 import { schedulerRunning } from "./scheduledTasks";
 import { lastEngineCheck } from "./nativeRuntime";

@@ -1,5 +1,6 @@
-import { BACKUP_REMOVAL_BUSY, backupDatabase, backupRemovalPending, backupRemovalStatus, lastBackupAt, listBackups, restoreDatabase } from "@/lib/dbBackup";
-import { hasRunningRun } from "@/lib/db";
+import { BACKUP_REMOVAL_BUSY, backupDatabase, backupRemovalPending, backupRemovalStatus, lastBackupAt, listBackups,
+  restoreDatabase } from "@/lib/storage/dbBackup";
+import { hasRunningRun } from "@/lib/storage/db";
 import { sameOriginJson } from "@/lib/security/http";
 
 export const runtime = "nodejs";
@@ -13,10 +14,10 @@ export const dynamic = "force-dynamic";
  * writing into the file being replaced, and it would keep writing into the handle afterwards.
  *
  * `removal` is how far taking a deleted chat out of the backups is, which happens in the background
- * (lib/dbBackup.ts requestBackupRemoval): the page that asked follows it here, and Diagnostics shows it.
+ * (lib/storage/dbBackup.ts requestBackupRemoval): the page that asked follows it here, and Diagnostics shows it.
  */
 export async function GET(request?: Request) {
-  const { deletionCleanupStatus, resumeDeletionCleanup } = await import("@/lib/deletionOutbox");
+  const { deletionCleanupStatus, resumeDeletionCleanup } = await import("@/lib/storage/deletionOutbox");
   const cleanupId = request ? new URL(request.url).searchParams.get("cleanupId") : null;
   if (cleanupId && !/^[a-zA-Z0-9_-]{1,128}$/.test(cleanupId)) return Response.json({ error: "Invalid cleanup identity." }, { status: 400 });
   void resumeDeletionCleanup();

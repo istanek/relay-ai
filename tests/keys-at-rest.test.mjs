@@ -13,8 +13,8 @@ import { saveConfigValues as storeEraSave } from "./fixtures/store-era/configVal
 import { commandEnvironment } from "../lib/security/commandEnvironment.ts";
 import { destructiveCommand, keyStoreReach } from "../lib/security/commandSafety.ts";
 import { log } from "../lib/platform/log.ts";
-import { closeDb, createConversation, finishRun, getConversation, addMessage, saveReceipt } from "../lib/db.ts";
-import { buildReceipt } from "../lib/receipts.ts";
+import { closeDb, createConversation, finishRun, getConversation, addMessage, saveReceipt } from "../lib/storage/db.ts";
+import { buildReceipt } from "../lib/storage/receipts.ts";
 import { GET as exportReceipt } from "../app/api/runs/[id]/receipt/route.ts";
 import { diagnosticsReport } from "../lib/diagnostics.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
@@ -23,7 +23,7 @@ import { connectionSettings, connectionConfigValues } from "../lib/connections.t
 import { listMcpTools, mcpRequirements, mcpServers, publicMcpServers, saveMcpServer, removeMcpServer } from "../lib/mcpServers.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { exportBotBundle, previewBotImport } from "../lib/botTransfer.ts";
-import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeTool } from "../lib/tools.ts";
 import { approveCodingAction, decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";

@@ -11,7 +11,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { db, getAgentState, getRun, type MessageRow } from "./db";
+import { db, getAgentState, getRun, type MessageRow } from "./storage/db";
 import { readContract, type ReviewObligation, type TaskContract } from "./harness/contract";
 import { artifactManifest } from "./artifactVerification";
 import { splitHandle } from "./observations";

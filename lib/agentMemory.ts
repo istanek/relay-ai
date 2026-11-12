@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, unlinkSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { db, dbPath, getConversation, getRun, getSetting, listMessages, listRuns, setSetting, type MessageRow } from "./db";
+import { db, dbPath, getConversation, getRun, getSetting, listMessages, listRuns, setSetting, type MessageRow } from "./storage/db";
 import type { AgentMemoryEntry } from "./types";
 import { botToolText } from "./botImage";
 import { hasGoogleSources } from "./googleWorkspacePolicy";

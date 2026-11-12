@@ -24,7 +24,7 @@ try {
     });
     process.env.LLM_BENCH_URL = provider.url;
   }
-  database = await import("../lib/db.ts");
+  database = await import("../lib/storage/db.ts");
   const { beginRun } = await import("../lib/runs.ts");
   const { executeRun } = await import("../lib/execution.ts");
   const { saveBot, getBot } = await import("../lib/bots.ts");

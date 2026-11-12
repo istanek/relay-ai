@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { addAttachment, addMessage, appendRuntimeNote, closeDb, createConversation, getAgentState, listAttachments, listMessages, restoreRuntimeNote } from "../lib/db.ts";
+import { addAttachment, addMessage, appendRuntimeNote, closeDb, createConversation, getAgentState, listAttachments, listMessages, restoreRuntimeNote } from "../lib/storage/db.ts";
 import { limitNote, runContextBlock } from "../lib/runContext.ts";
 import { COMPACTED_ENVELOPE_TOKENS, estimateTokens, prepareMessages, requestWindow, requiredInputReserve } from "../lib/context.ts";
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";

@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { approvedHandoffInstruction, isPendingHandoffReply } from "../lib/handoffContinuation.ts";
-import { addMessage, closeDb, createConversation, db, finishRun, getConversation, getRun, listConversations, listMessages } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getConversation, getRun, listConversations, listMessages } from "../lib/storage/db.ts";
 import { searchSessions } from "../lib/agentMemory.ts";
 import { botConversationTurns, handoffTakeoverIndex } from "../lib/botConversationView.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
-import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const handoff = {

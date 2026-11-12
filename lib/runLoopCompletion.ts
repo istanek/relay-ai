@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { addMessage, appendRuntimeNote, getAgentState, getRun, listMessages, nextRequestIndex, saveJevSkip } from "./db";
+import { addMessage, appendRuntimeNote, getAgentState, getRun, listMessages, nextRequestIndex, saveJevSkip } from "./storage/db";
 import { codingReviewState } from "./codingOrchestration";
 import { codingTask } from "./codingOrchestrationState";
 import { artifactManifest, hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "./artifactVerification";
@@ -9,7 +9,7 @@ import { sourceReadEvidence } from "./sourceReadEvidence";
 import { invalidCheckerReason } from "./verificationFailure";
 import type { ReviewCorrection, ReviewRevision } from "./answerRevision";
 import { isPendingHandoffReply } from "./handoffContinuation";
-import { jevEnabled } from "./harnessSettings";
+import { jevEnabled } from "./storage/harnessSettings";
 import { reviewAnswer } from "./typesafe";
 import { reviewAnswers, reviewReason, reviewRoute } from "./reviewPresentation";
 import { codingReviewApplicability, screenReviewApplicability } from "./reviewApplicability";

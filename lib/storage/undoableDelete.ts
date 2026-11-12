@@ -13,7 +13,7 @@ import type { BackupRemovalStatus } from "./dbBackup";
 export const UNDO_DELETE_MS = 10_000;
 /**
  * How often a page tells the server again what it holds while the Undo clock is stopped (pause): the server keeps a
- * hold for the Undo time and a little more (lib/heldDeletions.ts), and a quit after that would keep the chat.
+ * hold for the Undo time and a little more (lib/storage/heldDeletions.ts), and a quit after that would keep the chat.
  */
 export const UNDO_HOLD_RENEW_MS = 5_000;
 
@@ -38,7 +38,7 @@ export type DeferredDeletes<T> = {
   resume(reason: string): boolean;
 };
 
-/** What a deletion was asked to take with it: what the chat taught, and its copies in the daily backups (lib/dbBackup.ts). */
+/** What a deletion was asked to take with it: what the chat taught, and its copies in the daily backups (lib/storage/dbBackup.ts). */
 export type ChatDeleteChoice = { forget?: boolean; backups?: boolean };
 
 /** The query of a chat's DELETE, and of its hold, for that choice: one spelling for both apps and the server. */
@@ -49,7 +49,7 @@ export function chatDeleteQuery(choice?: ChatDeleteChoice | null): string {
 
 /**
  * What a deletion that was to take the backups' copies with it says when some backup could not be rewritten (a file
- * that is not a database, a disk that is full; lib/dbBackup.ts requestBackupRemoval), or null when nothing is left to say.
+ * that is not a database, a disk that is full; lib/storage/dbBackup.ts requestBackupRemoval), or null when nothing is left to say.
  */
 export function backupRemovalNotice(title: string, backups?: { failed?: number } | null): string | null {
   const failed = Number(backups?.failed) || 0;
@@ -59,7 +59,7 @@ export function backupRemovalNotice(title: string, backups?: { failed?: number }
 
 /**
  * Follows a chat's removal from the backups, which the server does in the background once the chat is deleted
- * (lib/dbBackup.ts requestBackupRemoval), until its request `job` is done. `read` is GET /api/backups's `removal`, and
+ * (lib/storage/dbBackup.ts requestBackupRemoval), until its request `job` is done. `read` is GET /api/backups's `removal`, and
  * `progress` hears how many backups are checked meanwhile. Returns what the pass that covered it found, or null when
  * the server can no longer say: it was restarted, or stopped answering.
  */
@@ -81,7 +81,7 @@ export async function followBackupRemoval(job: number, read: () => Promise<Backu
 
 /**
  * Tells the server what is held back (POST /api/conversations/<id>/hold) and what was undone (DELETE), so the app deletes
- * a chat still held when it quits (lib/heldDeletions.ts): a closing desktop window's keepalive DELETE is refused for want
+ * a chat still held when it quits (lib/storage/heldDeletions.ts): a closing desktop window's keepalive DELETE is refused for want
  * of its session (review 2026-10-21). One request after another, so an Undo never overtakes the hold it cancels.
  */
 export function serverHolds(send: (url: string, init: RequestInit) => Promise<unknown> = (url, init) => fetch(url, init)) {

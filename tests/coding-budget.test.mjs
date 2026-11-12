@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
-import { addMessage, closeDb, createConversation, db, finishRun, getRun } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { codingStore } from "../lib/codingOrchestrationState.ts";
 import { codingParentReviewReserve } from "../lib/codingReviewBudget.ts";

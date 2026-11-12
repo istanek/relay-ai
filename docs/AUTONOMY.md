@@ -366,7 +366,7 @@ search provider, not an address the content chose); links the browser follows by
 a click; and commands in an interactive Auto run after reading the web, where
 only the destructive-command checks apply. The approval modes and their default
 are unchanged: a profile that never chose one is in Auto mode
-(`lib/harnessSettings.ts`). This is a policy over tool calls, not a sandbox, and
+(`lib/storage/harnessSettings.ts`). This is a policy over tool calls, not a sandbox, and
 it is not a measurement of how often a model follows injected text.
 
 One run at a time changes files in a workspace (`lib/toolOperations.ts`). A

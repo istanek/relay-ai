@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { addMessage, closeDb, createConversation, finishRun, getRun, saveContract } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, finishRun, getRun, saveContract } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { readWorkspaceFile } from '../lib/workspace.ts';
 import { sourceReadEvidence } from '../lib/sourceReadEvidence.ts';

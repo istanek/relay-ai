@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { retryAfterMilliseconds, providerRetry } from '../lib/providerRetry.ts';
 import { resolveEndpoint, streamTurn } from '../lib/provider.ts';
 import { InterruptedModelStreamError } from '../lib/interruptedStream.ts';
-import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { taskContext } from '../lib/taskCoordinator.ts';
 import { withTaskUsageContext } from '../lib/taskUsageContext.ts';

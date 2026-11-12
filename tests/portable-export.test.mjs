@@ -2,7 +2,7 @@ import test, { afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { GET, POST } from "../app/api/portable-export/route.ts";
 import { decryptPortableConnection } from "../lib/portableConnection.ts";
-import { closeDb, setSetting } from "../lib/db.ts";
+import { closeDb, setSetting } from "../lib/storage/db.ts";
 import { useProvider, fakeProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];

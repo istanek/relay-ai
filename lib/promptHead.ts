@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
-import { db, getHeadSnapshot, runContextBlocks, saveHeadSnapshot, saveRunContextBlock } from "./db";
+import { db, getHeadSnapshot, runContextBlocks, saveHeadSnapshot, saveRunContextBlock } from "./storage/db";
 import { agentDocument, agentSnapshot, listAgentMemories, memorySafeText } from "./agentMemory";
 import { withoutMemoryChanges } from "./runContext";
 import { currentMemoryRequest, localMemorySelection, procedureReference, recordMemoryRecall, type MemorySelection } from "./memoryRecall";

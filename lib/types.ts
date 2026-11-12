@@ -148,7 +148,7 @@ export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxR
   /** Copy chat attachments into the workspace's attachments/ folder when a message is sent (lib/attachmentFiles.ts). */
   saveAttachments: boolean;
   /**
-   * Jev's three jobs, each switched on its own under typeSafeEnabled (lib/harnessSettings.ts jevEnabled): routing and
+   * Jev's three jobs, each switched on its own under typeSafeEnabled (lib/storage/harnessSettings.ts jevEnabled): routing and
    * request checks before work starts, suggestions and content checks during it, and the final answer review.
    */
   jevStartChecks: boolean; jevAssistance: boolean; jevAnswerReview: boolean };

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { contractInput, fakeProvider, jevAnswers, reply, tempWorkspace, useProvider } from './helpers.mjs';
-import { addMessage, closeDb, createConversation, db, getAgentState, getJudgment, getRun, insertRun, listMessages, saveJudgment } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, getAgentState, getJudgment, getRun, insertRun, listMessages, saveJudgment } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
 import { getBot, saveBot } from '../lib/bots.ts';
@@ -11,7 +11,7 @@ import { delegatedRuns } from '../lib/delegation.ts';
 import { pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from '../lib/codingOrchestrationState.ts';
 import { codingReviewApplicability } from '../lib/reviewApplicability.ts';
 import { finalReviewEvidence } from '../lib/finalReviewEvidence.ts';
-import { buildReceipt } from '../lib/receipts.ts';
+import { buildReceipt } from '../lib/storage/receipts.ts';
 import { bindRunToTask, taskContext } from '../lib/taskCoordinator.ts';
 import { receiptReviewSummary } from '../lib/reviewPresentation.ts';
 

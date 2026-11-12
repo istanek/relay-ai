@@ -1,6 +1,6 @@
-import { getRun } from "./db";
+import { getRun } from "./storage/db";
 import { hasGoogleSources } from "./googleWorkspacePolicy";
-import { harnessSettings, jevEnabled } from "./harnessSettings";
+import { harnessSettings, jevEnabled } from "./storage/harnessSettings";
 import { codingReviewApplicability } from "./reviewApplicability";
 
 /** Facts known before the acting model answers; configuration is not a review result. */

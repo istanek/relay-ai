@@ -2,7 +2,7 @@ import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { basename, dirname, delimiter } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { db, getSetting, setSetting } from "./db";
+import { db, getSetting, setSetting } from "./storage/db";
 import { commandEnvironment } from "./security/commandEnvironment";
 import { ensureLocalModelConnection } from "./localModelConnection";
 import { cleanVllmLog, readVllmDiagnostic, readVllmLog, recordVllmDiagnostic, vllmLogStream, type VllmDiagnostic } from "./vllmDiagnostics";

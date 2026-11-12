@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { compareQualityReports, selectQualitySplit, evaluateQuality, measuredUsage, qualityLatency, qualitySummary, qualityTransport, routingOutcome, sourceOutcome, validateQualityFixture } from "../scripts/jev-quality-core.mjs";
 import { buildReviewScenario, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
-import * as db from "../lib/db.ts";
+import * as db from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { automaticTaskRoute } from "../lib/taskRouting.ts";
 import { reviewAnswer } from "../lib/typesafe.ts";

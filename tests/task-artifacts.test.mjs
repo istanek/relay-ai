@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { createConversation, addMessage, closeDb, finishRun, getAgentState, db } from "../lib/db.ts";
+import { createConversation, addMessage, closeDb, finishRun, getAgentState, db } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeTool } from "../lib/tools.ts";
 import { artifactPaths, verificationIsCurrent } from "../lib/artifactVerification.ts";

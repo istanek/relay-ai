@@ -12,7 +12,7 @@ Relay AI is a desktop agent app. One Electron process hosts everything:
 Electron main (electron/main.js)
   └─ Next.js standalone server, in the same process, on 127.0.0.1 (app/, app/api/*)
        └─ the agent runtime (lib/): runs, tools, bots, models, harness
-            └─ SQLite profile database (node:sqlite, lib/db.ts)
+            └─ SQLite profile database (node:sqlite, lib/storage/db.ts)
 ```
 
 - **Electron main** (`electron/main.js`) sets the profile folder, starts the Next.js standalone server by importing
@@ -69,7 +69,7 @@ sequenceDiagram
    (SSE) while `executeRun` works.
 4. `executeRun` (`lib/execution.ts`) is the one lifecycle for interactive, scheduled and delegated runs. Around
    `runChat` it settles processes the run started (`quiesceRunResources`), applies the final verification freshness
-   check, writes the receipt (`lib/receipts.ts`) and starts background learning (`lib/runLearning.ts`).
+   check, writes the receipt (`lib/storage/receipts.ts`) and starts background learning (`lib/runLearning.ts`).
 
 ## 3. The agent loop
 
@@ -189,14 +189,14 @@ The full design record, with measurements and the live runs behind each rule, is
 
 ## 7. Data and persistence
 
-- **SQLite** through `node:sqlite` (`lib/db.ts`): conversations, messages (including tool rows), runs, agent state
-  (contract, verification), settings, tasks (`lib/taskSchema.ts`), artifacts (`lib/artifactRegistry.ts`), the
+- **SQLite** through `node:sqlite` (`lib/storage/db.ts`): conversations, messages (including tool rows), runs, agent state
+  (contract, verification), settings, tasks (`lib/storage/taskSchema.ts`), artifacts (`lib/artifactRegistry.ts`), the
   operation journal (`lib/toolOperations.ts`) and more. Tests use an in-memory database.
-- **Settings.** Agent settings are a JSON row (`harnessSettings`, `lib/harnessSettings.ts`); connections and their
-  keys are in `config.env` and the encrypted secret store; UI preferences in `lib/uiPreferences.ts`.
-- **Backups and deletion.** `lib/dbBackup.ts`; deletions are recoverable for a while (`lib/undoableDelete.ts`,
-  `lib/deletionOutbox.ts`).
-- **Receipts and exports.** Every run ends with a receipt (`lib/receipts.ts`); `lib/runExport.ts` produces the JSON
+- **Settings.** Agent settings are a JSON row (`harnessSettings`, `lib/storage/harnessSettings.ts`); connections and their
+  keys are in `config.env` and the encrypted secret store; UI preferences in `lib/storage/uiPreferences.ts`.
+- **Backups and deletion.** `lib/storage/dbBackup.ts`; deletions are recoverable for a while (`lib/storage/undoableDelete.ts`,
+  `lib/storage/deletionOutbox.ts`).
+- **Receipts and exports.** Every run ends with a receipt (`lib/storage/receipts.ts`); `lib/storage/runExport.ts` produces the JSON
   run summary users share.
 
 Known debt: many modules run SQL themselves and some create tables lazily (section 13).
@@ -248,7 +248,7 @@ The modules to open first in each area; the rest of an area shares their name pr
 | Review (Jev) | `lib/typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts` |
 | Memory and learning | `lib/agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |
 | Models | `lib/provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
-| Data | `lib/db.ts`, `taskSchema.ts`, `dbBackup.ts`, `deletionOutbox.ts`, `undoableDelete.ts`, `harnessSettings.ts`, `uiPreferences.ts`, `receipts.ts`, `runExport.ts` |
+| Data | `lib/storage/db.ts`, `taskSchema.ts`, `dbBackup.ts`, `deletionOutbox.ts`, `undoableDelete.ts`, `harnessSettings.ts`, `uiPreferences.ts`, `receipts.ts`, `runExport.ts` |
 | Security | `proxy.ts`, `lib/security/httpPerimeter.ts`, `commandSafety.ts`, `powershellChains.ts`, `secretStore.ts`, `credentials.ts`, `browserPolicy.ts`, `computerAccessPolicy.ts`, `googleWorkspacePolicy.ts` |
 | Integrations | `lib/googleWorkspace*.ts`, `mcp*.ts`, `obsidian.ts`, `chromeTab.ts`, `sharedScreen.ts`, `speech*.ts`, `transcribe.ts` |
 | Platform helpers | `lib/platform/log.ts`, `limits.ts`, `http.ts`, `processOwner.ts`, `windowsJob.ts`, `replaceFile.ts`, `workspace.ts` |
@@ -290,7 +290,7 @@ An OpenAI-compatible server needs none of this: add it as an `openai` connection
 3. Call it from the UI with `fetch` the way neighbouring components do.
 
 **Add a setting**
-1. An agent setting: a field in `HarnessSettings` (`lib/harnessSettings.ts`) with its default and bounds, saved
+1. An agent setting: a field in `HarnessSettings` (`lib/storage/harnessSettings.ts`) with its default and bounds, saved
    through `app/api/agent-settings/route.ts`, shown in `app/AgentSettings.tsx`.
 2. A connection setting goes in `config.env` through `lib/connections.ts`; a key goes in the secret store, never in
    `config.env`.
@@ -324,7 +324,7 @@ worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseli
   `lib/turnRewind.ts`, `lib/toolMetadata.ts`, …) that can disagree. Two of them fail open for a tool nobody added:
   the approval list in `lib/toolApprovals.ts` and the coordinator's deny-list in `lib/codingCapabilities.ts`. The
   plan: one registry from which every list is derived, where a missing property means the most restrictive value.
-- **SQL everywhere.** About 85 modules outside `lib/db.ts` run SQL; some create tables lazily.
+- **SQL everywhere.** About 85 modules outside `lib/storage/db.ts` run SQL; some create tables lazily.
 - **One large import cycle** (about 160 modules counting type-only imports), with dynamic imports used to break
   initialization cycles.
 - **Ambiguous names.** Several unrelated modules are called "context" (`lib/context.ts` assembles prompts,

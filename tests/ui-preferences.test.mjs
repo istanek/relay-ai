@@ -1,8 +1,8 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { closeDb, setSetting } from "../lib/db.ts";
-import { uiPreferences, saveUiPreferences } from "../lib/uiPreferences.ts";
+import { closeDb, setSetting } from "../lib/storage/db.ts";
+import { uiPreferences, saveUiPreferences } from "../lib/storage/uiPreferences.ts";
 import { PATCH } from "../app/api/ui-preferences/route.ts";
 import { REVIEW_THRESHOLDS, runNotice, reviewSummary } from "../lib/reviewPresentation.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";

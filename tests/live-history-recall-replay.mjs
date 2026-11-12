@@ -10,7 +10,7 @@ const temp = tempWorkspace(), path = join(temp.path, 'replay.db'); copyFileSync(
 process.env.SPARK_CHAT_DB = path; process.env.SPARK_DEFAULT_TEAM = 'presets'; process.env.SPARK_MCP_HIDDEN = '*';
 let closeDb;
 try {
-  const database = await import('../lib/db.ts'); closeDb = database.closeDb;
+  const database = await import('../lib/storage/db.ts'); closeDb = database.closeDb;
   const { addMessage, db } = database;
   const { executeTool } = await import('../lib/tools.ts');
   const run = db().prepare('SELECT id,conversation_id FROM runs ORDER BY started DESC LIMIT 1').get();

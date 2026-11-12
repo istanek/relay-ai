@@ -1,4 +1,4 @@
-import { getSetting, setSetting } from "./db";
+import { getSetting, setSetting } from "./storage/db";
 
 /** This bridge exists only in Electron's main process, never in the renderer. */
 export type GoogleSecureStorage = {

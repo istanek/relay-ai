@@ -1,8 +1,8 @@
-import { settingsDigest, requireSettingsRevision } from "./settingsConcurrency";
-import { taskTransaction } from "./taskSchema";
+import { settingsDigest, requireSettingsRevision } from "./storage/settingsConcurrency";
+import { taskTransaction } from "./storage/taskSchema";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { db, dbPath, getSetting, setSetting } from "./db";
+import { db, dbPath, getSetting, setSetting } from "./storage/db";
 import { deleteGoogleCredential, googleSecureStorageAvailable, hasGoogleCredential, readGoogleCredential, writeGoogleCredential } from "./googleCredentialStore";
 import { GOOGLE_SERVICE_SCOPES, type GoogleAccount, type GoogleAccountAccess, type GoogleAuthorizationRequest, type GoogleAuthorizationStatus, type GoogleGrant, type GoogleService, type GoogleWorkspaceSummary } from "./googleWorkspaceTypes";
 

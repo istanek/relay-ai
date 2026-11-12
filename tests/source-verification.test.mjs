@@ -1,9 +1,9 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { closeDb, createConversation, addMessage, getRun, finishRun, saveContract } from "../lib/db.ts";
+import { closeDb, createConversation, addMessage, getRun, finishRun, saveContract } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { verifyTask } from "../lib/verification.ts";
-import { buildReceipt } from "../lib/receipts.ts";
+import { buildReceipt } from "../lib/storage/receipts.ts";
 import { defineContract } from "../lib/harness/contract.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 

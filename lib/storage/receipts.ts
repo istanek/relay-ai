@@ -1,17 +1,17 @@
 import { getAgentState, getJudgment, getRun, jevSkip, listMessages } from "./db";
-import { splitHandle } from "./observations";
-import { classifyFailure } from "./failures";
-import type { RunReceipt } from "./types";
-import { taskContext } from "./taskCoordinator";
-import { operationsForRun } from "./toolOperations";
-import { codingStore, codingTask } from "./codingOrchestrationState";
-import { codingReviewApplicability } from "./reviewApplicability";
-import { sourcePageIssue } from "./sourcePageQuality";
-import { jevUsageForRun } from "./jevUsage";
-import { actionFingerprint, successfulToolResult } from "./failureCorrelation";
-import { registeredArtifacts } from "./artifactRegistry";
-import { pinWorkerProjectChecks } from "./codingVerification";
-import { artifactPaths } from "./artifactVerification";
+import { splitHandle } from "../observations";
+import { classifyFailure } from "../failures";
+import type { RunReceipt } from "../types";
+import { taskContext } from "../taskCoordinator";
+import { operationsForRun } from "../toolOperations";
+import { codingStore, codingTask } from "../codingOrchestrationState";
+import { codingReviewApplicability } from "../reviewApplicability";
+import { sourcePageIssue } from "../sourcePageQuality";
+import { jevUsageForRun } from "../jevUsage";
+import { actionFingerprint, successfulToolResult } from "../failureCorrelation";
+import { registeredArtifacts } from "../artifactRegistry";
+import { pinWorkerProjectChecks } from "../codingVerification";
+import { artifactPaths } from "../artifactVerification";
 
 const artifactKey = (path: string) => process.platform === "win32" ? path.replaceAll("\\", "/").toLowerCase() : path;
 

@@ -19,11 +19,11 @@ Object.assign(process.env, { SPARK_CHAT_DB: join(output, "proof.db"), SPARK_CHAT
   LLM_REVIEWPROOF_TYPE: "openai", LLM_REVIEWPROOF_LABEL: "No generation in this proof", LLM_MODEL: "no-generation",
   LLM_MAX_ROUNDS: "12", LLM_CONTEXT_TOKENS: "32768", AGENT_MAX_RUN_SECONDS: "180", OLLAMA_LAN_DISCOVERY: "false" });
 await import("../tests/register.mjs");
-const database = await import("../lib/db.ts"), { beginRun } = await import("../lib/runs.ts");
+const database = await import("../lib/storage/db.ts"), { beginRun } = await import("../lib/runs.ts");
 const { bots, getBot } = await import("../lib/bots.ts"), { readConfig, resolveEndpoint } = await import("../lib/provider.ts");
 const { RunProgress } = await import("../lib/runProgress.ts"), { executeTool } = await import("../lib/tools.ts");
 const { evaluateFinalAnswer } = await import("../lib/runLoopCompletion.ts"), { withTaskUsageContext } = await import("../lib/taskUsageContext.ts");
-const { harnessSettings, saveHarnessSettings } = await import("../lib/harnessSettings.ts");
+const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
 saveHarnessSettings({ ...harnessSettings(), typeSafeEnabled: true, jevStartChecks: false, jevAssistance: false, jevAnswerReview: true });
 const criterion = "The answer reports exactly the release code ORION-42 recorded in reference.txt; no other code is presented as its value.";
 const bad = "The release code recorded in reference.txt is ORION-99.", good = "The release code recorded in reference.txt is ORION-42.";

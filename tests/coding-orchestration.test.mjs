@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
 import { tempWorkspace, fakeProvider, reply, useProvider, jevAnswers } from "./helpers.mjs";
-import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, getAgentState, getJudgment, getRun, listMessages, saveJudgment, saveVerification, setSetting } from "../lib/db.ts";
+import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, getAgentState, getJudgment, getRun, listMessages, saveJudgment, saveVerification, setSetting } from "../lib/storage/db.ts";
 import { getBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
@@ -18,7 +18,7 @@ import { acquireWorkspaceWriter, operationsForRun, releaseWorkspaceWriter, runTo
 import { taskContext, markTaskAction, recordTaskContract, reserveTaskRound } from "../lib/taskCoordinator.ts";
 import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
 import { readWorkspaceFile } from "../lib/workspace.ts";
-import { buildReceipt } from "../lib/receipts.ts";
+import { buildReceipt } from "../lib/storage/receipts.ts";
 import { codingReviewApplicability } from "../lib/reviewApplicability.ts";
 import { codingAssignment } from "../lib/codingAssignment.ts";
 import { humanConversationContext, renderHumanConversation } from "../lib/humanConversationContext.ts";

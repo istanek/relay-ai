@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages, saveVerification, setSetting } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, finishRun, getAgentState, listMessages, saveVerification, setSetting } from "../lib/storage/db.ts";
 import { getBot } from "../lib/bots.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { delegateTasks } from "../lib/delegation.ts";
@@ -15,7 +15,7 @@ import { executeTool } from "../lib/tools.ts";
 import { asSpecialist, asWorker, executionRole, workerToolAllowed, specialistOutputs } from "../lib/workerPolicy.ts";
 import { evaluateCompletion } from "../lib/harness/completion.ts";
 import { pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from "../lib/codingOrchestrationState.ts";
-import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
 
 const initial = { ...process.env }, cleanups = [];

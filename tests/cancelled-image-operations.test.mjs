@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addMessage, closeDb, createConversation, db, finishRun, getConversation, getRun, listMessages } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, finishRun, getConversation, getRun, listMessages } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { executeTool } from '../lib/tools.ts';
 import { ImageGenerationError, imageGenerationFailure } from '../lib/imageGenerationError.ts';
 import { operationsForRun, recoverWorkspaceWriters, releaseWorkspaceWriter, runToolOperation } from '../lib/toolOperations.ts';
 import { withOperationEffects } from '../lib/operationEffects.ts';
 import { recordAgentJournal, putAgentMemory } from '../lib/agentMemory.ts';
-import { deletionCleanupStatus, resumeDeletionCleanup } from '../lib/deletionOutbox.ts';
+import { deletionCleanupStatus, resumeDeletionCleanup } from '../lib/storage/deletionOutbox.ts';
 import { DELETE } from '../app/api/conversations/[id]/route.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 

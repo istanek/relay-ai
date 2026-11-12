@@ -1,4 +1,4 @@
-import { configTransaction } from "../configTransaction";
+import { configTransaction } from "../storage/configTransaction";
 import { readFileSync } from "node:fs";
 import { configPath, replaceFile, secretWrites } from "./secretStore";
 

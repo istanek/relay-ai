@@ -1,7 +1,7 @@
 import { codingParentRun, codingTask } from "./codingOrchestrationState";
 import { readContract } from "./harness/contract";
 import { realpathSync } from "node:fs";
-import { db, getRun, listAttachments, listMessages } from "./db";
+import { db, getRun, listAttachments, listMessages } from "./storage/db";
 import { taskContext } from "./taskCoordinator";
 import { splitHandle } from "./observations";
 import { readWorkspaceFile, resolveInside } from "./workspace";

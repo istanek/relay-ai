@@ -30,7 +30,7 @@ Object.assign(process.env, { NODE_ENV: "production", SPARK_CHAT_PROFILE: profile
   LLAMA_MODEL_DIRS: join(output, "no-models"), LLM_ENDPOINTS: "unconfigured",
   LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
 delete process.env.ELECTRON_RUN_AS_NODE;
-const { addMessage, closeDb, createConversation, db, finishRun } = await import("../lib/db.ts");
+const { addMessage, closeDb, createConversation, db, finishRun } = await import("../lib/storage/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
 const { executeTool } = await import("../lib/tools.ts");
 const { operationsForRun } = await import("../lib/toolOperations.ts");

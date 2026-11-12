@@ -1,4 +1,4 @@
-import { addObservation, getAgentState, getRun, listMessages, newId } from "./db";
+import { addObservation, getAgentState, getRun, listMessages, newId } from "./storage/db";
 import { taskContext } from "./taskCoordinator";
 import { codingWorkerEvidence } from "./codingWorkerEvidence";
 import { humanConversationContext, renderHumanConversation } from "./humanConversationContext";

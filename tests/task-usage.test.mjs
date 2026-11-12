@@ -1,7 +1,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { closeDb, createConversation, db, finishRun, getRun } from '../lib/db.ts';
+import { closeDb, createConversation, db, finishRun, getRun } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/runs.ts';
 import { taskContext, isTaskBudgetError } from '../lib/taskCoordinator.ts';
 import { withTaskUsageContext, withTaskUsagePhase } from '../lib/taskUsageContext.ts';

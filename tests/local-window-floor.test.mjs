@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 import { minimumLocalWindow, reservedInputTokens } from "../lib/localWindowMinimum.ts";
 import { availableTools } from "../lib/tools.ts";
 import { tempWorkspace } from "./helpers.mjs";

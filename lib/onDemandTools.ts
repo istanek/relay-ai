@@ -1,4 +1,4 @@
-import { db } from "./db";
+import { db } from "./storage/db";
 import { wantsBotBuilding } from "./botBuilding";
 
 /**

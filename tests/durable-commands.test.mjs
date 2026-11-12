@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import sharp from 'sharp';
-import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages, listRuns } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, finishRun, getRun, listMessages, listRuns } from '../lib/storage/db.ts';
 import { activeRun, beginRun, stopRun } from '../lib/runs.ts';
 import { claimLeftovers, queueMessage, queuedMessages, takeQueuedMessages } from '../lib/steering.ts';
 import { getUserCommand } from '../lib/userCommands.ts';
@@ -37,7 +37,7 @@ test('accepted steering survives abrupt death of a real native process and SQLit
   const temp = setup(), fixture = join(temp.path, 'queue-and-wait.mjs'), id = randomUUID();
   const module = path => pathToFileURL(resolve(path)).href;
   writeFileSync(fixture, `
-    import {createConversation} from ${JSON.stringify(module('lib/db.ts'))};
+    import {createConversation} from ${JSON.stringify(module('lib/storage/db.ts'))};
     import {beginRun} from ${JSON.stringify(module('lib/runs.ts'))};
     import {queueMessage} from ${JSON.stringify(module('lib/steering.ts'))};
     import {warmProcessOwner} from ${JSON.stringify(module('lib/platform/processOwner.ts'))};

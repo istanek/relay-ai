@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { existsSync, openSync, readSync, closeSync, readdirSync, statSync, lstatSync, readFileSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { db, getSetting, setSetting } from "./db";
+import { db, getSetting, setSetting } from "./storage/db";
 import { modelHome, llamaExecutable, importModelFiles } from "./modelLibrary";
 import { ensureLlamaRuntime } from "./nativeRuntime";
 import { ensureLocalModelConnection, llamaBaseUrl, llamaPort, localWindowSetting } from "./localModelConnection";

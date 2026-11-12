@@ -4,7 +4,7 @@ import https from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import type { Readable } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
-import { db, getConversationDelegation } from "./db";
+import { db, getConversationDelegation } from "./storage/db";
 import { publicAddress } from "./publicDownload";
 import { isContinuePrompt } from "./continuePrompt";
 import { setTimeout as delay } from "node:timers/promises";

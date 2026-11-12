@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { ConversationSearchResult } from "@/lib/conversationSearch";
+import type { ConversationSearchResult } from "@/lib/storage/conversationSearch";
 import styles from "./chatSearch.module.css";
 
 export type ChatSearchResult = ConversationSearchResult;

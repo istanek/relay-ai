@@ -3,8 +3,8 @@ import { readFileSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { db, dbPath, getSetting, setSetting } from "./db";
 import { taskTransaction } from "./taskSchema";
-import { log } from "./platform/log";
-import { configPath, isSecretName, MCP_KEYS_FILE, replaceFile, SECRET_STORE_FILE, secretProtection, type SecureStorage } from "./security/secretStore";
+import { log } from "../platform/log";
+import { configPath, isSecretName, MCP_KEYS_FILE, replaceFile, SECRET_STORE_FILE, secretProtection, type SecureStorage } from "../security/secretStore";
 
 const COMMIT = "settings.config.commit", JOURNAL = "config.transaction.json";
 const host = globalThis as typeof globalThis & { __sparkChatSecureStorage?: SecureStorage; __sparkChatSecrets?: unknown;

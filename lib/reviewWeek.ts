@@ -1,4 +1,4 @@
-import { db } from "./db";
+import { db } from "./storage/db";
 import { leanReason, negativeLeans, reviewRoute } from "./reviewPresentation";
 import type { ReviewWeek, SemanticReview } from "./types";
 

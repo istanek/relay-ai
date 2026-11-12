@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { bots, getBot, saveBot, bundledBots } from "../lib/bots.ts";
 import { BOT_PRESETS } from "../lib/botTypes.ts";
-import { closeDb, createConversation, db, getSetting, setSetting } from "../lib/db.ts";
+import { closeDb, createConversation, db, getSetting, setSetting } from "../lib/storage/db.ts";
 import { FIXER_BOT, validateComputerAccess } from "../lib/fixerBot.ts";
 import { computerToolAllowed } from "../lib/security/computerAccessPolicy.ts";
 import { exportBotBundle, previewBotImport, importBotBundle } from "../lib/botTransfer.ts";

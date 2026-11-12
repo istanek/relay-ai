@@ -85,7 +85,7 @@ Důležité entity už existují:
 | Contract / verification | Co se má ověřit a jak dopadly konkrétní kontroly. Síla výsledku závisí na kvalitě a úplnosti těchto kontrol. |
 | Receipt / artifact | Záznam výsledku a výstupy pro uživatele. Doručení artefaktu není jednotnou podmínkou dokončení každého typu úkolu. |
 
-Zdroje: [taskSchema.ts](../../lib/taskSchema.ts),
+Zdroje: [taskSchema.ts](../../lib/storage/taskSchema.ts),
 [taskCoordinator.ts](../../lib/taskCoordinator.ts), [runs.ts](../../lib/runs.ts),
 [execution.ts](../../lib/execution.ts), [toolOperations.ts](../../lib/toolOperations.ts).
 
@@ -226,7 +226,7 @@ provede souborové projekce journalů/paměti a teprve následně uloží backup
 removal request. Pád procesu nebo chyba exportu mezi tím ztratí dosud
 neuložený záměr. Opakovaný delete už smazanou rodinu z DB neobnoví.
 
-[dbBackup.ts](../../lib/dbBackup.ts), ř. 163–167, navíc při chybě uložení
+[dbBackup.ts](../../lib/storage/dbBackup.ts), ř. 163–167, navíc při chybě uložení
 pending request vrací null; route může vrátit ok bez naplánovaného backup
 jobu. Jakmile je požadavek úspěšně uložen, retry mechanismus existuje.
 
@@ -280,7 +280,7 @@ U obyčejné odpovědi žádný soubor povinný není.
 
 **P2 · kód.**
 
-[receipts.ts](../../lib/receipts.ts), ř. 53, označí všechny předchozí chyby
+[receipts.ts](../../lib/storage/receipts.ts), ř. 53, označí všechny předchozí chyby
 stejného tool name jako recovered, když má pozdější záznam téhož nástroje
 state=done. Kód ani nekontroluje, zda tento záznam neobsahuje neúspěšný výsledek.
 Úspěšné čtení souboru B však neřeší selhání souboru A; odpověď z jiného
@@ -350,7 +350,7 @@ Draft se mění jen vůči snapshotu, který konkrétní operace skutečně odes
 
 Tyto body nejsou prezentované jako další právě reprodukované incidenty:
 
-- **P2, identita vlastníka:** [db.ts](../../lib/db.ts), ř. 382, rozpoznává
+- **P2, identita vlastníka:** [db.ts](../../lib/storage/db.ts), ř. 382, rozpoznává
   živý proces podle PID. Po jeho znovupoužití jiným procesem může vzniknout
   falešný živý owner. Potřebná je identita instance a generation/fencing;
   PID reuse zde nebylo vyvoláno.

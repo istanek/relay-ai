@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { closeDb, setSetting } from "../lib/db.ts";
+import { closeDb, setSetting } from "../lib/storage/db.ts";
 import { chooseWindowsAssets, assertNativePE, extractRuntimeZip, saveVerifiedRuntime, ensureLlamaRuntime, runtimeSupport, nativeRuntimeStatus } from "../lib/nativeRuntime.ts";
 import { startModelDownload } from "../lib/modelLibrary.ts";
 import { POST } from "../app/api/model-library/route.ts";

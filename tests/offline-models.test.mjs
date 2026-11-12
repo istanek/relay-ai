@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, existsSync, unlinkSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:http";
-import { closeDb, createConversation, finishRun } from "../lib/db.ts";
+import { closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { listOfflineModels, deleteOfflineModel } from "../lib/offlineModels.ts";
 import { listLocalModels } from "../lib/localModels.ts";

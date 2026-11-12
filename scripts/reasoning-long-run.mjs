@@ -36,7 +36,7 @@ for (const key of Object.keys(process.env)) if (/^LLM_|^REDUCER_|^TYPESAFE_|^X_S
 Object.assign(process.env, { SPARK_CHAT_DB: ":memory:", SPARK_LOG_DIR: "", SPARK_DEFAULT_TEAM: "presets", AGENT_AUTO_LEARN: "false", TYPESAFE_ENABLED: "false", OLLAMA_LAN_DISCOVERY: "false" });
 
 const { useProvider } = await import("../tests/helpers.mjs");
-const { addMessage, closeDb, createConversation, finishRun, getAgentState, saveRunContextBlock } = await import("../lib/db.ts");
+const { addMessage, closeDb, createConversation, finishRun, getAgentState, saveRunContextBlock } = await import("../lib/storage/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
 const { prepareMessages } = await import("../lib/context.ts");
 const { resolveEndpoint } = await import("../lib/provider.ts");

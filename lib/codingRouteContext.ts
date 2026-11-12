@@ -1,4 +1,4 @@
-import { db } from "./db";
+import { db } from "./storage/db";
 
 type CodingRoute = { conversation_id: string; source_conversation_id: string | null; source_bot_id: string; orchestrator_bot_id: string; worker_bot_id: string; automatic: number };
 export function codingRouteStore() {

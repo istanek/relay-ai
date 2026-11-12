@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { addAttachment, addMessage, closeDb, createConversation, getAgentState, listAttachments, listMessages } from '../lib/db.ts';
+import { addAttachment, addMessage, closeDb, createConversation, getAgentState, listAttachments, listMessages } from '../lib/storage/db.ts';
 import { imageTokens, prepareMessages, requiredInputReserve } from '../lib/context.ts';
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from '../lib/harness/context.ts';
 import { recallImage } from '../lib/observations.ts';

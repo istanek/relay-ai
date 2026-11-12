@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeProvider, jevAnswers, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, getSetting, listConversations, listMessages, setSetting } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, getSetting, listConversations, listMessages, setSetting } from "../lib/storage/db.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { automaticCodingRoute, judgeCodingIntent } from "../lib/codingIntent.ts";
 import { POST as suggest } from "../app/api/bots/suggest/route.ts";

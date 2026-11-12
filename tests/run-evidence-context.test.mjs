@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { addMessage, closeDb, createConversation, getAgentState, insertRun, listMessages, saveContract, finishRun, db } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, getAgentState, insertRun, listMessages, saveContract, finishRun, db } from '../lib/storage/db.ts';
 import { recordedRunEvidence, runEvidenceInstruction, requiredRunEvidence, recordedReviewInspection, recordedReviewNotes } from '../lib/runEvidenceContext.ts';
 import { prepareMessages, estimateTokens } from '../lib/context.ts';
 import { resolveEndpoint } from '../lib/provider.ts';

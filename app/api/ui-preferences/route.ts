@@ -1,4 +1,4 @@
-import { uiPreferences, saveUiPreferences } from "@/lib/uiPreferences";
+import { uiPreferences, saveUiPreferences } from "@/lib/storage/uiPreferences";
 import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

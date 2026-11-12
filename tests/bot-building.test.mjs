@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { botBuildingRequested, wantsBotBuilding } from "../lib/botBuilding.ts";
 import { availableTools } from "../lib/tools.ts";
 import { executeTool } from "../lib/tools.ts";
-import { addMessage, closeDb, createConversation } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation } from "../lib/storage/db.ts";
 import { bots } from "../lib/bots.ts";
 import bundled from "../lib/defaultBots.ts";
 import { withOutputFolders } from "../lib/outputConventions.ts";

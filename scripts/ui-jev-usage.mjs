@@ -32,7 +32,7 @@ async function seed() {
   // Imports see only isolated profile settings, even if the invoking terminal carried app configuration.
   for (const name of Object.keys(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete process.env[name];
   Object.assign(process.env, env);
-  const store = await import("../lib/db.ts"), coordinator = await import("../lib/taskCoordinator.ts"), usage = await import("../lib/jevUsage.ts");
+  const store = await import("../lib/storage/db.ts"), coordinator = await import("../lib/taskCoordinator.ts"), usage = await import("../lib/jevUsage.ts");
   const chat = store.createConversation("Jev usage fixture").id, childChat = store.createConversation("Usage worker fixture").id;
   const now = Date.now(), parent = "jev-usage-parent", worker = "jev-usage-worker";
   for (const [id, conversationId] of [[parent, chat], [worker, childChat]]) {

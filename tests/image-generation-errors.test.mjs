@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { generateImageBytes, generateImage } from "../lib/imageGeneration.ts";
 import { ImageGenerationError, imageGenerationFailure, classifyImageGenerationError } from "../lib/imageGenerationError.ts";
 import { MAX_IMAGE_BYTES } from "../lib/artifacts.ts";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const env = { ...process.env }, fetchOriginal = globalThis.fetch, cleanups = [];
@@ -175,7 +175,7 @@ test("public failure extraction supports duplicated module copies without trusti
 test("an image path that cannot be used is refused before anything is generated", async () => {
   const { imageTargetProblem, imagePathFormat } = await import("../lib/artifacts.ts");
   const { executeTool } = await import("../lib/tools.ts");
-  const { createConversation } = await import("../lib/db.ts");
+  const { createConversation } = await import("../lib/storage/db.ts");
   const s = setup(success);
   writeFileSync(join(s.root, "hero.png"), png);
   const context = { conversationId: createConversation("Images").id, workspace: s.root };

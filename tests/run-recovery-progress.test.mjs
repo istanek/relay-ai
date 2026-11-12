@@ -8,7 +8,7 @@ import { RunRecoveryEpisode } from "../lib/runRecoveryEpisode.ts";
 import { canRecoverOutput, canRecoverStream } from "../lib/runLoopTurn.ts";
 import { InterruptedModelStreamError } from "../lib/interruptedStream.ts";
 import { recoveryPacket, recoveryInstruction } from "../lib/runRecovery.ts";
-import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages, saveContract, saveReceipt } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages, saveContract, saveReceipt } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { runChat } from "../lib/llm.ts";
 import { executeTool } from "../lib/tools.ts";

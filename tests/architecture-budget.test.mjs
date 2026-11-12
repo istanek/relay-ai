@@ -27,10 +27,10 @@ test("each metric counts what it says, on a small repository with one known case
     const write = (path, text) => { mkdirSync(dirname(join(temp.path, path)), { recursive: true }); writeFileSync(join(temp.path, path), text); };
     execFileSync("git", ["init", "-q"], { cwd: temp.path });
     write("lib/tools.ts", 'const define = (name: string) => name;\ndefine("read_file"); define("write_file"); define("run_command");\n');
-    write("lib/db.ts", "export const db = () => ({ prepare: (sql: string) => sql });\n");
+    write("lib/storage/db.ts", "export const db = () => ({ prepare: (sql: string) => sql });\n");
     write("lib/cycleA.ts", 'import type { B } from "./cycleB";\nexport type A = { b?: B };\n');
     write("lib/cycleB.ts", 'import type { A } from "./cycleA";\nexport type B = { a?: A };\n');
-    write("lib/store.ts", 'import { db } from "./db";\nexport const count = () => db().prepare("SELECT count(*) FROM runs");\n');
+    write("lib/store.ts", 'import { db } from "./storage/db";\nexport const count = () => db().prepare("SELECT count(*) FROM runs");\n');
     write("lib/policy.ts", `export const reads = new Set(["read_file", "write_file", "run_command"]);\nexport const later = () => import("./store");\n`);
     write("lib/long.ts", `export function long() {\n${Array.from({ length: 120 }, (_, i) => `  const v${i} = ${i};`).join("\n")}\n}\n// ${"x".repeat(170)}\n`);
     write("lib/area/inner.ts", "export const inner = 1;\n");
@@ -39,10 +39,10 @@ test("each metric counts what it says, on a small repository with one known case
     write("docs/GUIDE.md", "Guide.\n");
     const { metrics, details } = measure(temp.path);
     assert.deepEqual(metrics, {
-      libRootFiles: 8, functionsOver100Lines: 1, functionsOver200Lines: 0, longestFunctionLines: 122, linesOver160Chars: 1,
+      libRootFiles: 7, functionsOver100Lines: 1, functionsOver200Lines: 0, longestFunctionLines: 122, linesOver160Chars: 1,
       dbFanIn: 1, sqlModulesOutsideDataLayer: 1, largestImportCycle: 2, dynamicRelativeImports: 1, toolNameLists: 1, brokenDocLinks: 1,
     });
-    assert.deepEqual(details.libFolders, { "lib (root)": 8, "lib/area": 1 });
+    assert.deepEqual(details.libFolders, { "lib (root)": 7, "lib/area": 1, "lib/storage": 1 });
     assert.match(details.longestFunctions[0], /^122 lines {2}long {2}lib\/long\.ts:1$/, "a generated file's long function is not counted");
     assert.deepEqual(details.brokenDocLinks, ["docs/README.md -> ./MISSING.md"], "links in code are not links");
     assert.deepEqual(regressions({ ...metrics, dbFanIn: 2 }, metrics), [{ name: "dbFanIn", allowed: 1, now: 2, meaning: METRICS.dbFanIn }]);

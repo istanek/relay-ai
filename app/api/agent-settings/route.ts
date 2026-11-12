@@ -1,5 +1,5 @@
-import { agentCredentialRevision, agentSettingsRevision, requireSettingsRevision, SettingsConflict } from "@/lib/settingsRevision";
-import { harnessSettings, saveHarnessSettings } from "@/lib/harnessSettings";
+import { agentCredentialRevision, agentSettingsRevision, requireSettingsRevision, SettingsConflict } from "@/lib/storage/settingsRevision";
+import { harnessSettings, saveHarnessSettings } from "@/lib/storage/harnessSettings";
 import { resolveEndpoint, type Endpoint } from "@/lib/provider";
 import { legacyRequested, localServerConnection } from "@/lib/localModelConnection";
 import { minimumLocalWindow, reservedInputTokens } from "@/lib/localWindowMinimum";
@@ -9,7 +9,7 @@ import { log } from "@/lib/platform/log";
 import type { HarnessSettings } from "@/lib/types";
 import { typeSafeKeyConfigured, saveConfigValues, validateApiKey } from "@/lib/security/credentials";
 import { connectionSettings, connectionConfigValues } from "@/lib/connections";
-import { db } from "@/lib/db";
+import { db } from "@/lib/storage/db";
 import { updatePendingTaskRequestLimits } from "@/lib/taskCoordinator";
 import { sameOriginJson } from "@/lib/security/http";
 import { protectionNote, savedKeyUnopened, secretProtection } from "@/lib/security/secretStore";
@@ -69,7 +69,7 @@ export async function POST(request: Request) {
     if (body.saveAttachments !== undefined && typeof body.saveAttachments !== "boolean") throw new Error("Choose whether to save chat attachments into the workspace.");
     // An older client that does not send the switch keeps the saved choice.
     const saveAttachments = body.saveAttachments ?? harnessSettings().saveAttachments;
-    // Jev's three parts, the same way: absent keeps what is saved (lib/harnessSettings.ts jevEnabled).
+    // Jev's three parts, the same way: absent keeps what is saved (lib/storage/harnessSettings.ts jevEnabled).
     const jev = (key: "jevStartChecks" | "jevAssistance" | "jevAnswerReview") => {
       if (body[key] !== undefined && typeof body[key] !== "boolean") throw new Error("Choose which Jev checks to use.");
       return body[key] ?? harnessSettings()[key];

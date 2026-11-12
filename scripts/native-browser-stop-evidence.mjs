@@ -6,9 +6,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import electron from 'electron';
 import { _electron } from 'playwright';
 import { launchFolder } from '../tests/helpers.mjs';
-import { closeDb, createConversation, finishRun } from '../lib/db.ts';
+import { closeDb, createConversation, finishRun } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
-import { saveHarnessSettings } from '../lib/harnessSettings.ts';
+import { saveHarnessSettings } from '../lib/storage/harnessSettings.ts';
 import { runBrowser } from '../lib/browserTool.ts';
 import { operationsForRun, runToolOperation, assertExternalOperationReplayAllowed } from '../lib/toolOperations.ts';
 

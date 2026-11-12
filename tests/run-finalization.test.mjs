@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
 import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
-import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun, getRun, listMessages, listRuns } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun, getRun, listMessages, listRuns } from '../lib/storage/db.ts';
 import { activeRun, beginRun, stopAllRuns } from '../lib/runs.ts';
 import { executeRun } from '../lib/execution.ts';
 import { cancelRunLearning, pendingRunLearning, settleRunLearning, startRunLearning } from '../lib/runLearning.ts';

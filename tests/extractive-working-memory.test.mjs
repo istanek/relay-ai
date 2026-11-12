@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { tempWorkspace, useProvider } from './helpers.mjs';
-import { addMessage, createConversation, getAgentState, listMessages, closeDb } from '../lib/db.ts';
+import { addMessage, createConversation, getAgentState, listMessages, closeDb } from '../lib/storage/db.ts';
 import { estimateTokens, prepareMessages, requiredInputReserve } from '../lib/context.ts';
 import { resolveEndpoint } from '../lib/provider.ts';
 import { asCodingWorker } from '../lib/workerPolicy.ts';

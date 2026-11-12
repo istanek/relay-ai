@@ -10,7 +10,7 @@ import "./kioskPolish.css";
 import "./fileChanges.css";
 import "./focusedChat.css";
 import "./screenShare.css";
-import { uiPreferences } from "@/lib/uiPreferences";
+import { uiPreferences } from "@/lib/storage/uiPreferences";
 import UiPreferencesProvider from "./UiPreferences";
 import DesktopTitleBar from "./DesktopTitleBar";
 

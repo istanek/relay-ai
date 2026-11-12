@@ -1,7 +1,7 @@
-import {createConversation,closeDb} from '../../lib/db.ts';
+import {createConversation,closeDb} from '../../lib/storage/db.ts';
 import {beginRun} from '../../lib/runs.ts';
 import {approveCodingAction,pendingApprovals} from '../../lib/toolApprovals.ts';
-import {harnessSettings,saveHarnessSettings} from '../../lib/harnessSettings.ts';
+import {harnessSettings,saveHarnessSettings} from '../../lib/storage/harnessSettings.ts';
 saveHarnessSettings({...harnessSettings(),approvalMode:'ask'});
 const conversation=createConversation('Isolated process recovery fixture');
 const entry=beginRun(conversation.id,process.env.AGENT_WORKSPACE,'test','fixture',30);

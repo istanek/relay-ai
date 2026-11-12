@@ -13,7 +13,7 @@ import { detectLanguage } from "@/lib/responseLanguage";
 import { presentResponses, type PresentedResponse } from "@/lib/responsePresentation";
 import { CONTINUE_PROMPT, continuePrompt, runNotice } from "@/lib/reviewPresentation";
 import { isContinuePrompt } from "@/lib/continuePrompt";
-import { deferredDeletes, serverHolds } from "@/lib/undoableDelete";
+import { deferredDeletes, serverHolds } from "@/lib/storage/undoableDelete";
 import { createDeletionCleanupWatcher } from "@/lib/deletionCleanupClient";
 import type { Attachment, Conversation } from "@/lib/types";
 import PortableSettings from "./PortableSettings";
@@ -217,7 +217,7 @@ export default function PortablePage() {
   };
 
   const removeConversation = async (chat: Conversation) => {
-    // Sent when its Undo time is up, after any deletion still on its way (lib/undoableDelete.ts). The chat is back in the
+    // Sent when its Undo time is up, after any deletion still on its way (lib/storage/undoableDelete.ts). The chat is back in the
     // list by then, so a refusal says why instead of leaving it there without a word (review 2026-10-21).
     const refusal = deleteLock.current ? "Another chat is still being deleted." : (activeIdRef.current === chat.id ? busy || sendLock.current : chat.running) ? "Stop its run first." : "";
     if (refusal) { if (mounted.current) setError(`Could not delete "${chat.title}": ${refusal}`); return; }
@@ -254,12 +254,12 @@ export default function PortablePage() {
   };
 
   // One click on × deleted at once. The chat now leaves the list and is deleted UNDO_DELETE_MS later, with Undo until
-  // then (lib/undoableDelete.ts, audit 2026-10-21); the chat on screen leaves it as after a deletion.
+  // then (lib/storage/undoableDelete.ts, audit 2026-10-21); the chat on screen leaves it as after a deletion.
   const removeRef = useRef(removeConversation);
   removeRef.current = removeConversation;
   const [pendingDelete, setPendingDelete] = useState<{ chat: Conversation; wasActive: boolean } | null>(null);
   const deletes = useMemo(() => deferredDeletes<{ chat: Conversation; wasActive: boolean }>(item => removeRef.current(item.chat), setPendingDelete), []);
-  // The server knows what is held, and deletes it if Fixer closes within the Undo time (lib/heldDeletions.ts).
+  // The server knows what is held, and deletes it if Fixer closes within the Undo time (lib/storage/heldDeletions.ts).
   const holdOnServer = useMemo(() => serverHolds(), []);
   useEffect(() => {
     const leave = () => { const item = deletes.take(); if (item) void fetch(`/api/conversations/${encodeURIComponent(item.chat.id)}`, { method: "DELETE", keepalive: true }).catch(() => {}); };

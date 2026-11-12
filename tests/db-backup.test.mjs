@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { tempWorkspace } from "./helpers.mjs";
-import { closeDb, createConversation, dbPath } from "../lib/db.ts";
-import { KEEP, backupDatabase, backupDatabaseIfDue, backupFolder, lastBackupAt, listBackups } from "../lib/dbBackup.ts";
+import { closeDb, createConversation, dbPath } from "../lib/storage/db.ts";
+import { KEEP, backupDatabase, backupDatabaseIfDue, backupFolder, lastBackupAt, listBackups } from "../lib/storage/dbBackup.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {

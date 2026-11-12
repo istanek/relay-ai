@@ -24,7 +24,7 @@ const nextConfig: NextConfig = {
   // mammoth reaches for files relative to itself - all three break when a
   // bundler flattens them.
   serverExternalPackages: ["pdfjs-dist", "@napi-rs/canvas", "mammoth"],
-  // lib/db.ts names data/ as the default database location, and the tracer
+  // lib/storage/db.ts names data/ as the default database location, and the tracer
   // takes that as a reason to copy whatever is sitting there into the bundle.
   // Without this, a fresh install ships with the last developer's conversations
   // in it.

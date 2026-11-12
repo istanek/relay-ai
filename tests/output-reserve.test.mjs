@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { call, scriptedProvider, statedLimit, text } from "./prefixReplayKit.mjs";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, listMessages } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, listMessages } from "../lib/storage/db.ts";
 import { tokenCounter } from "../lib/contextPolicy.ts";
 import { estimateTokens, requestWindow } from "../lib/context.ts";
 import { resolveEndpoint } from "../lib/provider.ts";

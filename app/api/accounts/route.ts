@@ -1,8 +1,8 @@
-import { taskTransaction } from "@/lib/taskSchema";
-import { requireSettingsRevision, SettingsConflict } from "@/lib/settingsConcurrency";
+import { taskTransaction } from "@/lib/storage/taskSchema";
+import { requireSettingsRevision, SettingsConflict } from "@/lib/storage/settingsConcurrency";
 import { z } from "zod";
 import { bots } from "@/lib/bots";
-import { db } from "@/lib/db";
+import { db } from "@/lib/storage/db";
 import { sameOriginJson } from "@/lib/security/http";
 import { googleResponseError } from "@/lib/googleWorkspaceErrors";
 import {

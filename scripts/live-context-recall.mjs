@@ -22,7 +22,7 @@ Object.assign(process.env, {
   LLM_ENDPOINTS: 'live', LLM_LIVE_URL: url.href.replace(/\/$/, ''), LLM_LIVE_TYPE: 'ollama', LLM_LIVE_LABEL: 'Isolated live endpoint',
   LLM_MODEL: model, LLM_CONTEXT_TOKENS: '32768', LLM_MAX_TOKENS: '16384', AGENT_AUTO_LEARN: 'false', OLLAMA_LAN_DISCOVERY: 'false',
 });
-const { addAttachment, addMessage, closeDb, createConversation, insertRun, listAttachments } = await import('../lib/db.ts');
+const { addAttachment, addMessage, closeDb, createConversation, insertRun, listAttachments } = await import('../lib/storage/db.ts');
 const { executeTool } = await import('../lib/tools.ts');
 const { prepareMessages, requiredInputReserve, imageTokens } = await import('../lib/context.ts');
 const { resolveEndpoint, streamTurn } = await import('../lib/provider.ts');

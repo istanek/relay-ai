@@ -1,6 +1,6 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { addMessage, closeDb, createConversation, db, getAgentState, insertRun, listMessages, saveContract } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, db, getAgentState, insertRun, listMessages, saveContract } from '../lib/storage/db.ts';
 import { bindRunToTask } from '../lib/taskCoordinator.ts';
 import { codingStore } from '../lib/codingOrchestrationState.ts';
 import { executeTool } from '../lib/tools.ts';

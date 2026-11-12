@@ -6,7 +6,7 @@ import { join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { agentHome } from "./agentMemory";
 import { commandEnvironment } from "./security/commandEnvironment";
-import { getSetting, setSetting } from "./db";
+import { getSetting, setSetting } from "./storage/db";
 import { log } from "./platform/log";
 import { removeTreeSync } from "./platform/removeTree";
 

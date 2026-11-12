@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { db, getSetting, setSetting } from "./db";
+import { db, getSetting, setSetting } from "./storage/db";
 import { getGoogleWorkspaceSummary } from "./googleWorkspace";
 import { GOOGLE_SERVICE_SCOPES, type GoogleAccount, type GoogleService } from "./googleWorkspaceTypes";
 

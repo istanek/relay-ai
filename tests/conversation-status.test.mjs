@@ -1,6 +1,6 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { closeDb, createConversation, finishRun } from "../lib/db.ts";
+import { closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { GET } from "../app/api/conversations/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";

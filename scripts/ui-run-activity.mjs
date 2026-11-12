@@ -69,7 +69,7 @@ try {
       if (conversation.id === complete.id) {
         const handoff = { from: spark, to: mia, reason: "Synthetic delegation fixture" }, callId = `${conversation.id}-handoff`;
         row("assistant", `Handing the fixture to ${mia.name}.`, "", spark, { calls: JSON.stringify([{ id: callId, function: { name: "handoff_to_bot" } }]) });
-        // approved: the flag lib/db.ts requires before it treats a handoff as one - without it the conversation
+        // approved: the flag lib/storage/db.ts requires before it treats a handoff as one - without it the conversation
         // still belongs to the sender, which is why this fixture was a state the app never writes.
         row("tool", JSON.stringify({ handoff, approved: true }), "", spark, { callId, name: "handoff_to_bot" });
         row("assistant", "Fixture finished with a meaningful final answer.", "Synthetic final-round reasoning.", mia);
@@ -77,7 +77,7 @@ try {
         // What a real handoff leaves behind: recordTaskHandoff (lib/taskCoordinator.ts) moves the conversation to
         // the recipient. Without this the fixture was a state the app never produces, and opening it showed the
         // sender's view - where botConversationTurns correctly filters the recipient's answer out.
-        // And the task ledger the owner is derived from (conversationHandoffOwners, lib/db.ts), plus the column
+        // And the task ledger the owner is derived from (conversationHandoffOwners, lib/storage/db.ts), plus the column
         // recordTaskHandoff moves. Together these are what a real transfer leaves behind.
         db.prepare("INSERT INTO agent_tasks(id,conversation_id,owner_bot_id,state,round_limit,rounds_used,created,updated) VALUES(?,?,?,?,?,?,?,?)").run(`${conversation.id}-task`, conversation.id, mia.id, "completed", 80, 43, now, now);
         db.prepare("INSERT INTO task_attempts(run_id,task_id,work_key,attempt_no,state,started,ended) VALUES(?,?,?,?,?,?,?)").run(runId, `${conversation.id}-task`, "parent", 1, "completed", now, now + 1000);
@@ -173,7 +173,7 @@ try {
   await confirm.getByRole("button", { name: "Delete and forget", exact: true }).click();
   await confirm.waitFor({ state: "detached" });
   await page.locator(`[data-conversation-id="${reasoningOnly.id}"]`).waitFor({ state: "detached" });
-  // The chat leaves the list at once and is deleted after ten seconds of Undo (lib/undoableDelete.ts); Delete now sends it.
+  // The chat leaves the list at once and is deleted after ten seconds of Undo (lib/storage/undoableDelete.ts); Delete now sends it.
   await page.getByRole("button", { name: "Delete now", exact: true }).click();
   for (let tries = 0; tries < 50 && (await api(`/api/conversations/${reasoningOnly.id}`).catch(() => null))?.conversation; tries++) await page.waitForTimeout(100);
   assert.equal((await api(`/api/agent-memory?workspace=${encodeURIComponent(workspace)}`)).memories?.some(note => note.key === "deploy-host") ?? false, false,

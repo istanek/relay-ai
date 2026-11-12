@@ -1,7 +1,7 @@
 "use client";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import type { DiagnosticsReport } from "@/lib/diagnostics";
-import type { BackupRemovalStatus } from "@/lib/dbBackup";
+import type { BackupRemovalStatus } from "@/lib/storage/dbBackup";
 import { reviewWeekLine } from "@/lib/reviewPresentation";
 import { LocalWindowLimits } from "./LocalWindowLimits";
 import JevUsageView from "./JevUsageView";
@@ -67,7 +67,7 @@ type Backup = { name: string; bytes: number; created: number };
  * the live database, so it asks first, it refuses while a run is working, and the file it replaces is
  * kept beside the new one rather than deleted.
  *
- * A deleted chat being taken out of the backups ("Also remove it from backups", lib/dbBackup.ts) is shown here as it
+ * A deleted chat being taken out of the backups ("Also remove it from backups", lib/storage/dbBackup.ts) is shown here as it
  * goes, including one the app finishes at start after it was closed in its middle, and so is a backup it could not
  * rewrite. Copying and restoring wait for it.
  */

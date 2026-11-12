@@ -1,7 +1,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { addMessage, addObservation, closeDb, createConversation, listObservations } from '../lib/db.ts';
+import { addMessage, addObservation, closeDb, createConversation, listObservations } from '../lib/storage/db.ts';
 import { archiveIfLarge, recall, withHandle, messageObservationHandle, project } from '../lib/observations.ts';
 import { executeTool } from '../lib/tools.ts';
 import { observeProgress } from '../lib/runLoopDispatch.ts';

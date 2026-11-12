@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages, saveContract, saveVerification, setSetting } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, finishRun, getAgentState, getRun, listMessages, saveContract, saveVerification, setSetting } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { verifyTask, verificationForModel } from '../lib/verification.ts';
 import { artifactManifest, contractDigest, verificationIsCurrent } from '../lib/artifactVerification.ts';

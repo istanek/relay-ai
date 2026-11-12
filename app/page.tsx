@@ -28,7 +28,7 @@ import ApprovalMode from "./ApprovalMode";
 import CodingWorkerActivity from "./CodingWorkerActivity";
 import Dictation from "./Dictation";
 import { useDialogFocus } from "./useDialogFocus";
-import { chatDeleteQuery, deferredDeletes, serverHolds, UNDO_HOLD_RENEW_MS, type ChatDeleteChoice } from "@/lib/undoableDelete";
+import { chatDeleteQuery, deferredDeletes, serverHolds, UNDO_HOLD_RENEW_MS, type ChatDeleteChoice } from "@/lib/storage/undoableDelete";
 import { createDeletionCleanupWatcher } from "@/lib/deletionCleanupClient";
 import { ATTACHMENT_ACCEPT } from "@/lib/attachmentTypes";
 import AgentProfile from "./AgentProfile";
@@ -169,7 +169,7 @@ function ContinuedMarker({ text }: { text: string }) {
   return <details className="sp-said sp-continued"><summary>Continued · addressing the review</summary><p>{text}</p></details>;
 }
 
-/** A chat on its way out (lib/undoableDelete.ts): wasActive reopens it on Undo; backups takes it out of the daily copies too. */
+/** A chat on its way out (lib/storage/undoableDelete.ts): wasActive reopens it on Undo; backups takes it out of the daily copies too. */
 type PendingChatDelete = { id: string; title: string; forget: boolean; backups: boolean; wasActive: boolean };
 
 type ChatTurnProps = {
@@ -286,7 +286,7 @@ export default function Home() {
   const [uploading, setUploading] = useState(false);
   const uploadsInFlight = useRef(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  /** How far taking a deleted chat out of the backups is, which the server does after the deletion (lib/dbBackup.ts). */
+  /** How far taking a deleted chat out of the backups is, which the server does after the deletion (lib/storage/dbBackup.ts). */
   const [backupNote, setBackupNote] = useState<string | null>(null);
   const cleanupWatcher = useRef(createDeletionCleanupWatcher()).current;
   useEffect(() => () => cleanupWatcher.cancel(), [cleanupWatcher]);
@@ -815,7 +815,7 @@ export default function Home() {
 
   const removeConversation = useCallback(
     async (id: string, choice: ChatDeleteChoice = {}, held?: { title: string }): Promise<string | null> => {
-      // A deletion held back for Undo (`held`, lib/undoableDelete.ts) is sent when its time is up, whatever is on screen
+      // A deletion held back for Undo (`held`, lib/storage/undoableDelete.ts) is sent when its time is up, whatever is on screen
       // by then. The run and the file edit these checks are about belong to the open chat, no longer the one being
       // deleted; refused for them, the deletion was dropped without a word and the chat came back (review 2026-10-21).
       // The server still refuses a chat whose own task is running, and a held deletion says why wherever the user is.
@@ -1218,7 +1218,7 @@ export default function Home() {
    * taught nothing has nothing to say, and goes straight away.
    *
    * Either way it leaves the list at once and is deleted UNDO_DELETE_MS later, with Undo until then: one click on ×
-   * used to delete the chat, its runs and its undo snapshots for good (lib/undoableDelete.ts, audit 2026-10-21).
+   * used to delete the chat, its runs and its undo snapshots for good (lib/storage/undoableDelete.ts, audit 2026-10-21).
    */
   const removeRef = useRef(removeConversation);
   useLayoutEffect(() => { removeRef.current = removeConversation; });
@@ -1226,7 +1226,7 @@ export default function Home() {
   /** The Undo clock is stopped: the pointer or the keyboard is on the toast (holdToast). */
   const [toastHeld, setToastHeld] = useState(false);
   const deletes = useMemo(() => deferredDeletes<PendingChatDelete>(item => removeRef.current(item.id, { forget: item.forget, backups: item.backups }, { title: item.title }), setPendingDelete), []);
-  // The server knows what is held, and deletes it if the app quits within the Undo time (lib/heldDeletions.ts).
+  // The server knows what is held, and deletes it if the app quits within the Undo time (lib/storage/heldDeletions.ts).
   const holdOnServer = useMemo(() => serverHolds(), []);
   useEffect(() => {
     // A window closing within the Undo time still deletes what was asked; keepalive lets the request outlive the page.
@@ -1252,7 +1252,7 @@ export default function Home() {
   const holdToast = (reason: "pointer" | "focus", on: boolean) => setToastHeld(on ? deletes.pause(reason) : deletes.resume(reason));
   useEffect(() => {
     if (!pendingDelete || !toastHeld) return;
-    // The server keeps a hold for the Undo time and a little more (lib/heldDeletions.ts): told again while the clock is
+    // The server keeps a hold for the Undo time and a little more (lib/storage/heldDeletions.ts): told again while the clock is
     // stopped, so that quitting then still deletes the chat.
     const renew = () => holdOnServer(pendingDelete.id, { forget: pendingDelete.forget, backups: pendingDelete.backups });
     renew();

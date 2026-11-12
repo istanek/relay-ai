@@ -2,7 +2,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { readContract, readContractStatus } from "./harness/contract";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync, unlinkSync } from "node:fs";
 import { isAbsolute, basename, extname, dirname, relative } from "node:path";
-import { db, getConversation, getRun, getSetting, setSetting, listMessages, listAttachments } from "./db";
+import { db, getConversation, getRun, getSetting, setSetting, listMessages, listAttachments } from "./storage/db";
 import { getBot } from "./bots";
 import { agentJournalMetadata, listAgentMemories, memoryBotId, memorySafeText } from "./agentMemory";
 import { hasGoogleSources } from "./googleWorkspacePolicy";

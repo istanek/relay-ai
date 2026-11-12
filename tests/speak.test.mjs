@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 import { MAX_SPOKEN, OUTPUT_PATH, saveVoiceSettings, speak, TEXT_PATH, voiceSettings } from "../lib/speak.ts";
 import { speechHome } from "../lib/speechInstall.ts";
 import { tempWorkspace } from "./helpers.mjs";

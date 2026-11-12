@@ -1,4 +1,4 @@
-import { addMessage, createConversation, db, finishRun, getAgentState, getRun, listMessages, saveContract, saveVerification } from "./db";
+import { addMessage, createConversation, db, finishRun, getAgentState, getRun, listMessages, saveContract, saveVerification } from "./storage/db";
 import { beginRun, stopRun } from "./runs";
 import { asCodingWorker, isWorker } from "./workerPolicy";
 import { getBot } from "./bots";
@@ -10,7 +10,7 @@ import { artifactManifest, artifactPaths, verificationIsCurrent, verificationWit
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { codingChildren, codingConnectionHash, codingContractRequirement, codingStore, codingTask } from "./codingOrchestrationState";
 import { markTaskAction, taskContext } from "./taskCoordinator";
-import { taskTransaction } from "./taskSchema";
+import { taskTransaction } from "./storage/taskSchema";
 import { splitHandle } from "./observations";
 import { readFileSync, realpathSync } from "node:fs";
 import { extname, relative, resolve } from "node:path";

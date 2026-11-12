@@ -1,4 +1,4 @@
-import { addAttachment, addMessage, db, finishRun, getConversation, listMessages, listRuns, renameConversation, saveContract, savePlan, saveVerification, updateAttachmentFile } from "@/lib/db";
+import { addAttachment, addMessage, db, finishRun, getConversation, listMessages, listRuns, renameConversation, saveContract, savePlan, saveVerification, updateAttachmentFile } from "@/lib/storage/db";
 import { readConfig, resolveEndpoint, summariseTitle, type Endpoint } from "@/lib/llm";
 import { activeRun, beginRun } from "@/lib/runs";
 import { ensureWorkspace, workspaceRoot } from "@/lib/workspace";
@@ -10,7 +10,7 @@ import { assertBotRoutingConversation, keepRunWithCurrentBot } from "@/lib/botRo
 import { resumeTaskOwner } from "@/lib/taskCoordinator";
 import { assertGoogleConversationAccess } from "@/lib/googleWorkspacePolicy";
 import { discardPendingUploads, isUploadId, ORIGINAL_NOT_KEPT, saveUploads, type AttachmentFileResult } from "@/lib/attachmentFiles";
-import { harnessSettings } from "@/lib/harnessSettings";
+import { harnessSettings } from "@/lib/storage/harnessSettings";
 import { log } from "@/lib/platform/log";
 import { codingTask, pinCodingConfig, prepareCodingConfig } from "@/lib/codingOrchestrationState";
 import { assertCodingConversation, automaticCodingConfig, bindCodingRoute } from "@/lib/codingRouting";
@@ -18,7 +18,7 @@ import { codingRoute } from "@/lib/codingRouteContext";
 import { bindRoutingUsageToRun } from "@/lib/jevRoutingUsage";
 import { isPortableFixer, portableBot } from "@/lib/portableFixer";
 import { commandDigest, commandId, commandProjection, commandStore, CommandConflict, consumeRetainedCommands, existingCommand, getUserCommand, queuedCommandIds, recordChatCommand } from "@/lib/userCommands";
-import { taskTransaction } from "@/lib/taskSchema";
+import { taskTransaction } from "@/lib/storage/taskSchema";
 import { normalizeImageAttachments } from "@/lib/attachmentNormalization";
 import { assertQueuedContinuation } from "@/lib/queuedContinuations";
 import { codingFollowUpAction } from "@/lib/codingRequest";

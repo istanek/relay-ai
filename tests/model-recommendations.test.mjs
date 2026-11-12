@@ -8,7 +8,7 @@ import { assessModelFit } from "../lib/modelFit.ts";
 import { parseNvidiaMemory, inspectHardware } from "../lib/modelHardware.ts";
 import { listDownloads, stopModelDownloads } from "../lib/modelLibrary.ts";
 import { GET } from "../app/api/model-recommendations/route.ts";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 import { fakeProvider, tempWorkspace } from "./helpers.mjs";
 const GiB = 1024 ** 3, initial = { ...process.env }, cleanups = [];
 const hardware = (extra = {}) => ({ checkedAt: Date.now(), platform: "win32", arch: "arm64", cpu: "Fixture ARM CPU", ramTotal: 48 * GiB, ramAvailable: 44 * GiB, diskFree: 200 * GiB,

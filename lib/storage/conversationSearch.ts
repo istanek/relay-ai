@@ -1,8 +1,8 @@
-import { bots } from "./bots";
+import { bots } from "../bots";
 import { db, getConversation, type ConversationRow, type MessageRow } from "./db";
-import { codingStore } from "./codingOrchestrationState";
-import { toTurns, type StoredMessage } from "./chatTurns";
-import { botConversationTurns } from "./botConversationView";
+import { codingStore } from "../codingOrchestrationState";
+import { toTurns, type StoredMessage } from "../chatTurns";
+import { botConversationTurns } from "../botConversationView";
 
 export type ConversationSearchResult = {
   conversationId: string;

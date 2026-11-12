@@ -105,7 +105,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
         .map(check => `${check.id} replaced ${check.replaces}: ${check.reason ?? ""}`).join("; ")}</p>}
     </div>}
     {receipt.changes.length > 0 && <ul>{receipt.changes.map((change, index) => <li key={index}><code>{change.path}</code> · SHA-256 {change.sha256.slice(0, 12)}</li>)}</ul>}
-    {/* Receipts written before lib/receipts.ts skipped a failed call's error row hold entries without a command. */}
+    {/* Receipts written before lib/storage/receipts.ts skipped a failed call's error row hold entries without a command. */}
     {commands.length > 0 && <ul>{commands.map((command, index) => <li key={index}><code>{command.command.slice(0, 300)}</code> · {command.background ? "ran in the background" : `exit ${command.exitCode ?? "unknown"}`}{command.timedOut ? " · timed out" : ""}{command.cancelled ? " · cancelled" : ""}</li>)}</ul>}
     {evidenceScope && <p className="sp-modal-note" aria-label="Verification scope">{evidenceScope.detail}</p>}
     {verification && <ul>{verification.results.map((result, index) => <li key={index}>{result.passed ? "✓" : "✗"} {result.check.description}: {result.detail}</li>)}</ul>}

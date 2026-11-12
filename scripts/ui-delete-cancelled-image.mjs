@@ -26,11 +26,11 @@ Object.assign(process.env, { NODE_ENV: "production", SPARK_BUILD_DIR: ".next-che
   AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false", LLAMA_MODEL_DIRS: join(output, "no-models"),
   LLM_ENDPOINTS: "unconfigured", LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
 
-const { addMessage, closeDb, createConversation, db, finishRun, saveReceipt } = await import("../lib/db.ts");
+const { addMessage, closeDb, createConversation, db, finishRun, saveReceipt } = await import("../lib/storage/db.ts");
 const { beginRun } = await import("../lib/runs.ts");
 const { acquireWorkspaceWriter, operationsForRun } = await import("../lib/toolOperations.ts");
 const { ImageGenerationError } = await import("../lib/imageGenerationError.ts");
-const { buildReceipt } = await import("../lib/receipts.ts");
+const { buildReceipt } = await import("../lib/storage/receipts.ts");
 const imageError = new ImageGenerationError("cancelled", "dispatch").message;
 assert.equal(imageError, "Image generation was cancelled. The provider may still finish or charge for the request; it was not retried.");
 const conversation = createConversation("Cancelled image request", "spark"), unrelated = createConversation("Keep unrelated uncertain history", "coder");

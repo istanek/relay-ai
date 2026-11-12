@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { closeDb, createConversation, db, finishRun, insertRun, setSetting } from "../lib/db.ts";
+import { closeDb, createConversation, db, finishRun, insertRun, setSetting } from "../lib/storage/db.ts";
 import { ggufHeader, qwen3next } from "./ggufFixture.mjs";
 import { log } from "../lib/platform/log.ts";
 import { diagnosticsReport, recentLogEntries } from "../lib/diagnostics.ts";

@@ -1,4 +1,4 @@
-import { db, getAgentState, getRun, listMessages, listRuns, type MessageRow } from "./db";
+import { db, getAgentState, getRun, listMessages, listRuns, type MessageRow } from "./storage/db";
 import { activeChecks, contractStatus, readContract } from "./harness/contract";
 import { splitHandle } from "./observations";
 import { recordedTaskPlan, taskContext, TASK_WORKING_NOTES_CHARS } from "./taskCoordinator";

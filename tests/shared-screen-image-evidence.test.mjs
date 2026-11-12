@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { addAttachment, addMessage, closeDb, createConversation } from '../lib/db.ts';
+import { addAttachment, addMessage, closeDb, createConversation } from '../lib/storage/db.ts';
 import { executeTool } from '../lib/tools.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 

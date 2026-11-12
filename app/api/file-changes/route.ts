@@ -1,5 +1,5 @@
 import { FileChangeConflict, getFileChange, listFileChanges, undoFileChange } from "@/lib/fileChanges";
-import { getRun } from "@/lib/db";
+import { getRun } from "@/lib/storage/db";
 import { sameOriginJson } from "@/lib/security/http";
 
 export const runtime = "nodejs";

@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, sep } from "node:path";
 import { commandEnvironment } from "./security/commandEnvironment";
-import { getSetting, setSetting } from "./db";
+import { getSetting, setSetting } from "./storage/db";
 import { saveConfigValues, validateApiKey } from "./security/credentials";
 import { log } from "./platform/log";
 import { speechHome } from "./speechInstall";

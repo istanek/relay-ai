@@ -10,8 +10,8 @@ import { type BrowserAction, type BrowserActed, type BrowserApprovalPreview, typ
 import { botIdentity } from "./botTypes";
 import { browserAvailable, browserBridge } from "./browserGuidance";
 import { publishCodeProgress } from "./codeProgress";
-import { getSetting } from "./db";
-import { harnessSettings } from "./harnessSettings";
+import { getSetting } from "./storage/db";
+import { harnessSettings } from "./storage/harnessSettings";
 import { httpSession } from "./security/httpPerimeter";
 import { readImageEvidence } from "./imageEvidence";
 import { llamaBaseUrl } from "./localModelConnection";
@@ -906,7 +906,7 @@ async function screenshot(bridge: BrowserBridge, context: ToolContext, state: Ru
   const { summary, detail } = summarize([`Saved ${file.path} (${reply.width}x${reply.height})`, reply.blank ? "the whole viewport is one flat colour" : "",
     ...canvases.slice(0, 2).map(text => `canvas ${text.replace(/ \(stdev [\d.]+\)/, "")}`), pixels ? "pixels attached" : "pixels not attached (no image input)",
     ...(found.errors.length ? [plural(found.errors.length, "new console error")] : [])], reply.ms);
-  // sha256 and verified (read back after writing) put the file among the run receipt's changes (lib/receipts.ts).
+  // sha256 and verified (read back after writing) put the file among the run receipt's changes (lib/storage/receipts.ts).
   const result = fit(caps => ({ summary, path: file.path, sha256: file.sha256, verified: file.verified, width: reply.width, height: reply.height, blank: Boolean(reply.blank), canvases, ms: reply.ms,
     ...(pixels ? { evidence: "Image pixels attached separately to this tool result." } : { pixels: "not attached: this model has no image input; use snapshot and the canvas figures" }),
     ...(anything(found) ? bufferFields(found, caps) : {}) }));

@@ -1,9 +1,9 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { closeDb, createConversation, db, finishRun, getRun, getSetting, setSetting } from "../lib/db.ts";
+import { closeDb, createConversation, db, finishRun, getRun, getSetting, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { harnessSettings } from "../lib/harnessSettings.ts";
+import { harnessSettings } from "../lib/storage/harnessSettings.ts";
 import { reserveTaskRound, taskContext } from "../lib/taskCoordinator.ts";
 import { GET, POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";
 import { withSettingsRevision } from "./settings-request.mjs";

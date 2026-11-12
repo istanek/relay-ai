@@ -9,7 +9,7 @@ import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, symlinkSync, readdirSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { closeDb, createConversation, finishRun } from "../lib/db.ts";
+import { closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { isImageProjector, isModelWeightFile } from "../lib/modelFiles.ts";
 import { selectImageProjector, modelImageSupport, preparedProjector } from "../lib/modelVision.ts";

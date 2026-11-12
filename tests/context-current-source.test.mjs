@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addAttachment, addMessage, closeDb, createConversation, db, getAgentState, getObservation, insertRun, listMessages, saveContract, saveMemory, saveRunContextBlock } from '../lib/db.ts';
+import { addAttachment, addMessage, closeDb, createConversation, db, getAgentState, getObservation, insertRun, listMessages, saveContract, saveMemory, saveRunContextBlock } from '../lib/storage/db.ts';
 import { prepareMessages, requestWindow, requiredInputReserve, estimateTokens } from '../lib/context.ts';
 import { tokenCounter } from '../lib/contextPolicy.ts';
 import { archiveIfLarge, recall, withHandle } from '../lib/observations.ts';

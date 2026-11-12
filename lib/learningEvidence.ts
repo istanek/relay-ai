@@ -1,4 +1,4 @@
-import type { MessageRow } from "./db";
+import type { MessageRow } from "./storage/db";
 import { splitHandle } from "./observations";
 import { browserCallLabel } from "./browserTypes";
 

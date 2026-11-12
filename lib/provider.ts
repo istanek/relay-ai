@@ -3,7 +3,7 @@ import { sseData } from "./platform/sse";
 import type { ToolDefinition } from "./toolTypes";
 import type { RunContextRef } from "./runContext";
 import { log, describeError } from "./platform/log";
-import { harnessSettings } from "./harnessSettings";
+import { harnessSettings } from "./storage/harnessSettings";
 import { discoveredEndpoint } from "./ollamaDiscovery";
 import { streamOllama } from "./ollamaChat";
 import { OutputLimitError } from "./outputBudget";

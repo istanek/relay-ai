@@ -2,13 +2,13 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addAttachment, addMessage, closeDb, createConversation, getAgentState, nextRequestIndex } from "../lib/db.ts";
+import { addAttachment, addMessage, closeDb, createConversation, getAgentState, nextRequestIndex } from "../lib/storage/db.ts";
 import { archiveIfLarge } from "../lib/observations.ts";
 import { estimateTokens } from "../lib/context.ts";
 import { tokenCounter } from "../lib/contextPolicy.ts";
 import { CONTEXT_MARGIN_TOKENS as MARGIN } from "../lib/harness/context.ts";
 import { runChat } from "../lib/llm.ts";
-import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 
 const initial = { ...process.env }, cleanup = [];
 afterEach(async () => {

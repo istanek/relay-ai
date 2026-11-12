@@ -36,11 +36,11 @@ try {
     reply(response, respond(body));
   });
   process.env.LLM_BENCH_URL = provider.url;
-  database = await import("../lib/db.ts");
+  database = await import("../lib/storage/db.ts");
   const { beginRun, stopRun } = await import("../lib/runs.ts");
   const { executeRun } = await import("../lib/execution.ts");
   const { saveBot, getBot } = await import("../lib/bots.ts");
-  const { harnessSettings, saveHarnessSettings } = await import("../lib/harnessSettings.ts");
+  const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
   const { canStopAskingForApproval } = await import("../lib/toolApprovalPolicy.ts");
   const { pendingApprovals } = await import("../lib/toolApprovals.ts");
   const { POST: approve } = await import("../app/api/tool-approvals/route.ts");

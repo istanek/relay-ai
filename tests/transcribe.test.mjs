@@ -54,7 +54,7 @@ test("a recording too short or too long to be one is refused without an installe
 });
 
 test("with nothing installed, transcription says so rather than failing obscurely", async () => {
-  const { closeDb } = await import("../lib/db.ts");
+  const { closeDb } = await import("../lib/storage/db.ts");
   const { tempWorkspace } = await import("./helpers.mjs");
   const temp = tempWorkspace();
   const before = { ...process.env };

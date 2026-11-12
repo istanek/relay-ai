@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages, setSetting } from "../lib/db.ts";
-import { saveUiPreferences, uiPreferences } from "../lib/uiPreferences.ts";
+import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages, setSetting } from "../lib/storage/db.ts";
+import { saveUiPreferences, uiPreferences } from "../lib/storage/uiPreferences.ts";
 import { PATCH } from "../app/api/ui-preferences/route.ts";
 import { GET as models } from "../app/api/models/route.ts";
 import { modelReasoningSnapshot, runReasoning } from "../lib/modelReasoning.ts";
@@ -21,7 +21,7 @@ import { decideApproval, pendingApprovals } from "../lib/toolApprovals.ts";
 import { delegateTasks } from "../lib/delegation.ts";
 
 /**
- * The model menu's per-model Reasoning choice (lib/uiPreferences.ts, lib/modelReasoning.ts): stored with the UI
+ * The model menu's per-model Reasoning choice (lib/storage/uiPreferences.ts, lib/modelReasoning.ts): stored with the UI
  * preferences, resolved once per run as the model's choice, else the connection's, and then the legacy flag and the
  * recovery floors as before. The wire tests talk to a llama.cpp-style server whose templates only know enable_thinking.
  */

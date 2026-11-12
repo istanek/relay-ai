@@ -8,7 +8,7 @@ import sharp from "sharp";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 import { el, installFakeBrowser } from "./fakeBrowser.mjs";
 import { canvasStats } from "../electron/browser-page.js";
-import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages, setSetting } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, finishRun, getRun, listMessages, setSetting } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { availableTools, executeTool, tools } from "../lib/tools.ts";
@@ -19,7 +19,7 @@ import { RunProgress } from "../lib/runProgress.ts";
 import { dispatchToolCall } from "../lib/runLoopDispatch.ts";
 import { readConfig, resolveEndpoint } from "../lib/provider.ts";
 import { bots, getBot } from "../lib/bots.ts";
-import { buildReceipt } from "../lib/receipts.ts";
+import { buildReceipt } from "../lib/storage/receipts.ts";
 import { INTERRUPTED_BY_USER, beginStep, endStep, interruptStep, queueMessage, takeQueuedMessages } from "../lib/steering.ts";
 
 const initial = { ...process.env }, cleanups = [];

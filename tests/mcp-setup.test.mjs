@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, finishRun } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
 import { mcpSetupPlan, mcpSetupCatalog, registerMcpFromAgent } from "../lib/mcpSetup.ts";
 import { disconnectMcp, mcpServers, publicMcpServers, saveMcpServer, listMcpTools } from "../lib/mcpServers.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
-import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
 

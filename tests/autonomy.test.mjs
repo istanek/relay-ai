@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { existsSync, writeFileSync } from "node:fs";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, db, finishRun, getRun, getConversation, deleteConversation, listMessages, listConversations } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getRun, getConversation, deleteConversation, listMessages, listConversations } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun, runAnswer } from "../lib/execution.ts";
 import { delegateTasks, delegatedRuns } from "../lib/delegation.ts";
@@ -11,7 +11,7 @@ import { createTask, changeTask, scheduledTasks, settleTasks, taskHistory, tickT
 import { asWorker } from "../lib/workerPolicy.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
 import { pendingApprovals, decideApproval } from "../lib/toolApprovals.ts";
-import { harnessSettings, saveHarnessSettings } from "../lib/harnessSettings.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { POST } from "../app/api/tasks/route.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 
@@ -318,7 +318,7 @@ test("Continue keeps a scheduled run's workspace when the default folder changes
     conversationId: first.conversation_id, endpoint: "test", model: "test-model", resume: true, message: { content: "Continue the task." },
   }) }));
   assert.equal(response.status, 200); await response.text();
-  const { listRuns } = await import("../lib/db.ts");
+  const { listRuns } = await import("../lib/storage/db.ts");
   const continued = listRuns(first.conversation_id).at(-1);
   assert.equal(continued.status, "completed"); assert.equal(continued.workspace, temp.path);
 });

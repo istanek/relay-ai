@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { extname, posix } from "node:path";
 import { Script } from "node:vm";
-import { db, getAgentState, listMessages, listRuns } from "./db";
+import { db, getAgentState, listMessages, listRuns } from "./storage/db";
 import { splitHandle } from "./observations";
 import { resolveInside } from "./workspace";
 import type { CheckResult, Verification } from "./types";

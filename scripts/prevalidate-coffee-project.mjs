@@ -10,7 +10,7 @@ import { prepareCoffeeAcceptance } from './coffee-repair-fixture.mjs';
 import { coffeeRepairContract } from './coffee-repair-checks.mjs';
 import { planProjectChecks, runProjectChecks } from '../lib/projectChecks.ts';
 import { contractCoverage } from '../lib/contractCoverage.ts';
-import { closeDb, setSetting } from '../lib/db.ts';
+import { closeDb, setSetting } from '../lib/storage/db.ts';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), workspace = resolve(process.argv[2]);
 assert.ok(workspace.startsWith(join(root, 'tests', '.tmp')));

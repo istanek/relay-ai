@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { addObservation, db, getObservation, newId, type AttachmentRow } from "./db";
+import { addObservation, db, getObservation, newId, type AttachmentRow } from "./storage/db";
 import { boundedNumber, excerpt } from "./platform/limits";
 import { projectGoogleObservation } from "./googleObservation";
 import { projectVerificationObservation } from "./verificationObservation";

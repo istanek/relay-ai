@@ -6,7 +6,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import sharp from "sharp";
 import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
 import { ggufModel } from "./ggufFixture.mjs";
-import { db, closeDb, createConversation, listConversations, finishRun, addMessage, listMessages } from "../lib/db.ts";
+import { db, closeDb, createConversation, listConversations, finishRun, addMessage, listMessages } from "../lib/storage/db.ts";
 import { getBot, bots, saveBot, personaInstruction } from "../lib/bots.ts";
 import { createTask, scheduledTasks, tickTasks, stopScheduler, settleTasks } from "../lib/scheduledTasks.ts";
 import { exportBotBundle, previewBotImport, importBotBundle } from "../lib/botTransfer.ts";

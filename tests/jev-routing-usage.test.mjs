@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { addMessage, closeDb, createConversation, db, finishRun, listRuns, setSetting } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, listRuns, setSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { getBot } from "../lib/bots.ts";
 import { beginJevRequest, finishJevRequest, jevUsageForRun } from "../lib/jevUsage.ts";

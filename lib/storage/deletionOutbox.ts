@@ -1,7 +1,7 @@
 import { db, dbPath } from "./db";
-import { exportAgentMemories, removeRunJournalFiles } from "./agentMemory";
+import { exportAgentMemories, removeRunJournalFiles } from "../agentMemory";
 import { resumeBackupRemoval } from "./dbBackup";
-import { log } from "./platform/log";
+import { log } from "../platform/log";
 import type { DeletionProjection } from "./deletionOutboxSchema";
 
 type Row = { id: string; payload: string; error: string; state: string };

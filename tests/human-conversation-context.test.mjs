@@ -1,7 +1,7 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, insertRun } from '../lib/db.ts';
+import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, insertRun } from '../lib/storage/db.ts';
 import { bindRunToTask, reserveTaskRound, taskContext } from '../lib/taskCoordinator.ts';
 import { codingAssignment } from '../lib/codingAssignment.ts';
 import { humanConversationContext, humanConversationRenderer, renderHumanConversation } from '../lib/humanConversationContext.ts';

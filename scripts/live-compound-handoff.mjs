@@ -137,7 +137,7 @@ try { live: {
       }, { url: String(url), body: init.body });
       init.signal?.throwIfAborted(); return new Response(actual.body, { status: actual.status });
     };
-    const sourceDb = await import(pathToFileURL(join(sourceRoot, 'lib/db.ts')).href);
+    const sourceDb = await import(pathToFileURL(join(sourceRoot, 'lib/storage/db.ts')).href);
     sourceDb.setSetting('bot_profiles', JSON.stringify(bots));
     const { automaticTaskRoute } = await import(pathToFileURL(join(sourceRoot, 'lib/taskRouting.ts')).href);
     proof.sourceCriteriaSha256 = digest(join(sourceRoot, 'lib/taskRouting.ts'));

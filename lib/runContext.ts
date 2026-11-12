@@ -1,4 +1,4 @@
-import type { MessageRow } from "./db";
+import type { MessageRow } from "./storage/db";
 import { contractForModel } from "./harness/contract";
 import type { PlanStep, TaskContract } from "./types";
 import { argumentCharGuide } from "./outputBudget";

@@ -1,6 +1,6 @@
-import { db, getAgentState, getConversation, getRun, listMessages, listRuns, newId, saveContract } from "./db";
-import { appendTaskEvent, taskTransaction } from "./taskSchema";
-import { harnessSettings } from "./harnessSettings";
+import { db, getAgentState, getConversation, getRun, listMessages, listRuns, newId, saveContract } from "./storage/db";
+import { appendTaskEvent, taskTransaction } from "./storage/taskSchema";
+import { harnessSettings } from "./storage/harnessSettings";
 import type { PlanStep, TaskContract } from "./types";
 import { assertRunMayAct } from "./runLifecycle";
 import { contractDigest, readContract } from "./harness/contract";

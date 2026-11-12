@@ -1,7 +1,7 @@
 import { UNDO_DELETE_MS } from "./undoableDelete";
 
 /**
- * Chat deletions a page is holding back for Undo (lib/undoableDelete.ts), as the server knows them.
+ * Chat deletions a page is holding back for Undo (lib/storage/undoableDelete.ts), as the server knows them.
  *
  * The page sends the DELETE when the Undo time is up. A window closed within it relied on a keepalive DELETE from the
  * closing page, and in the desktop app that request comes from a window being torn down: electron/http-session.js no

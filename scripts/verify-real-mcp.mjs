@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createConversation, closeDb, getAgentState, addMessage, finishRun } from "../lib/db.ts";
+import { createConversation, closeDb, getAgentState, addMessage, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeTool } from "../lib/tools.ts";
 import { disconnectMcp } from "../lib/mcpServers.ts";

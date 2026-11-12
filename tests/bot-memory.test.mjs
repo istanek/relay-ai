@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readFileSync, existsSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider, fakeProvider, reply } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, db, finishRun, getRun } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { cancelRunLearning, settleRunLearning } from "../lib/runLearning.ts";

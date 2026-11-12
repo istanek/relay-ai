@@ -1,8 +1,8 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun } from "../lib/db.ts";
-import { searchConversations } from "../lib/conversationSearch.ts";
+import { addMessage, closeDb, createConversation, db, deleteConversation, finishRun } from "../lib/storage/db.ts";
+import { searchConversations } from "../lib/storage/conversationSearch.ts";
 import { GET } from "../app/api/conversations/route.ts";
 import { beginRun } from "../lib/runs.ts";
 import { codingStore, pinCodingConfig, prepareCodingConfig } from "../lib/codingOrchestrationState.ts";

@@ -70,7 +70,7 @@ const mock = async (_input, init) => {
 const observer = qualityTransport({ fetchImpl: live ? originalFetch : mock, endpoint: `${base}/systemone`, maxCalls: maximum, getCaseId: () => current.id });
 globalThis.fetch = observer.fetch;
 try {
-  db = await import("../lib/db.ts");
+  db = await import("../lib/storage/db.ts");
   const { beginRun } = await import("../lib/runs.ts"), { automaticTaskRoute } = await import("../lib/taskRouting.ts"), { reviewAnswer } = await import("../lib/typesafe.ts");
   const { suggestSkills, inspectExternalContent } = await import("../lib/jevAssistance.ts"), { addSkill } = await import("../lib/skills.ts");
   const { pinCodingConfig, prepareCodingConfig } = await import("../lib/codingOrchestrationState.ts"), { automaticCodingConfig } = await import("../lib/codingRouting.ts");

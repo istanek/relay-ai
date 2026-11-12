@@ -1,6 +1,6 @@
 import { connectionConfigValues, connectionSettings } from "@/lib/connections";
 import { saveConfigValues } from "@/lib/security/credentials";
-import { db } from "@/lib/db";
+import { db } from "@/lib/storage/db";
 import { sameOriginJson } from "@/lib/security/http";
 import { ensureLocalModelConnection, legacyRequested, llamaBaseUrl, localServerConnection } from "@/lib/localModelConnection";
 import { localWindowFacts } from "@/lib/localWindowFacts";

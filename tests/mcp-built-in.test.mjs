@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
-import { closeDb } from "../lib/db.ts";
+import { closeDb } from "../lib/storage/db.ts";
 import { disconnectMcp, listMcpTools, mcpServers, publicMcpServers, removeMcpServer, saveMcpServer } from "../lib/mcpServers.ts";
 import { availableTools } from "../lib/tools.ts";
 import { BUILT_IN_MCP_SERVERS, COMFYUI_RESOLVED_AT } from "../lib/mcpBuiltIn.ts";

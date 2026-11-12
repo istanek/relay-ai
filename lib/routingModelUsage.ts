@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { db, newId } from "./db";
-import { harnessSettings } from "./harnessSettings";
-import { appendTaskEvent } from "./taskSchema";
+import { db, newId } from "./storage/db";
+import { harnessSettings } from "./storage/harnessSettings";
+import { appendTaskEvent } from "./storage/taskSchema";
 import { recordTaskUsage, taskContext, type TaskUsage } from "./taskCoordinator";
 
 type Context = { batchId?: string; dispatched: number; limit: number };

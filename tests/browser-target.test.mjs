@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { tempWorkspace, useProvider } from './helpers.mjs';
-import { addMessage, closeDb, createConversation } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation } from '../lib/storage/db.ts';
 import { assertBrowserTarget, browserTargetDescription, hasSelectedBrowserTarget, pinBrowserTarget } from '../lib/browserTarget.ts';
 import { hasScreenControl, pauseSharedScreen, startSharedScreen, stopSharedScreen, updateSharedScreen } from '../lib/sharedScreen.ts';
 import { asCodingWorker, asWorker } from '../lib/workerPolicy.ts';

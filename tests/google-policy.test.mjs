@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mkdirSync, readFileSync } from "node:fs";
-import { addMessage, closeDb, createConversation, db, finishRun, getSetting, setSetting } from "../lib/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getSetting, setSetting } from "../lib/storage/db.ts";
 import { getBot } from "../lib/bots.ts";
 import { availableTools, executeTool } from "../lib/tools.ts";
 import { runChat } from "../lib/llm.ts";

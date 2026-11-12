@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, insertRun, listMessages, saveContract } from '../lib/db.ts';
+import { addAttachment, addMessage, closeDb, createConversation, db, finishRun, insertRun, listMessages, saveContract } from '../lib/storage/db.ts';
 import { bindRunToTask, recordTaskContract } from '../lib/taskCoordinator.ts';
 import { codingStore } from '../lib/codingOrchestrationState.ts';
 import { executeTool } from '../lib/tools.ts';

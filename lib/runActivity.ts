@@ -1,4 +1,4 @@
-import { db } from "./db";
+import { db } from "./storage/db";
 import type { RunTaskPhase, StreamEvent } from "./types";
 
 export type ActivityPhase = "preparing" | "model_wait" | "model_output" | "step" | "between_steps" | "finishing";

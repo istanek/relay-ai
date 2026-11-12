@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeProvider, tempWorkspace, useProvider } from "./helpers.mjs";
-import { closeDb, db, listConversations } from "../lib/db.ts";
+import { closeDb, db, listConversations } from "../lib/storage/db.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { createTask, scheduledTasks } from "../lib/scheduledTasks.ts";
 import { POST } from "../app/api/tasks/review/route.ts";

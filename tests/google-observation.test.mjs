@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { projectGoogleObservation } from '../lib/googleObservation.ts';
 import { archiveIfLarge, project, recall } from '../lib/observations.ts';
-import { createConversation, closeDb, markObservationsPacked } from '../lib/db.ts';
+import { createConversation, closeDb, markObservationsPacked } from '../lib/storage/db.ts';
 
 afterEach(() => closeDb());
 const messages = Array.from({ length: 20 }, (_, i) => ({ id: `m${i}`, threadId: `t${i}`, subject: 'Important subject '.repeat(60), from: 'sender@example.test', date: '2026-09-22', snippet: 'Preview of this email '.repeat(40), labels: ['CATEGORY_UPDATES'], categories: ['updates'], url: `https://mail.google.com/mail/u/0/#all/t${i}` }));

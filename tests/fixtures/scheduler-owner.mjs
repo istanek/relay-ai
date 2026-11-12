@@ -1,4 +1,4 @@
-import { db } from "../../lib/db.ts";
+import { db } from "../../lib/storage/db.ts";
 import { tickTasks, settleTasks } from "../../lib/scheduledTasks.ts";
 
 // Only launched by the isolated process-ownership regression test.

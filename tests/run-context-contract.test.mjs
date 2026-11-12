@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
-import { addMessage, closeDb, createConversation, getObservation, insertRun, listMessages, runContextBlocks, saveRunContextBlock } from '../lib/db.ts';
+import { addMessage, closeDb, createConversation, getObservation, insertRun, listMessages, runContextBlocks, saveRunContextBlock } from '../lib/storage/db.ts';
 import { bindRunToTask, taskContext } from '../lib/taskCoordinator.ts';
 import { runEvidenceContract } from '../lib/runEvidenceContext.ts';
 import { runContextBlock } from '../lib/runContext.ts';

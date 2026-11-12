@@ -4,7 +4,7 @@ import { open, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { agentHome } from "./agentMemory";
-import { setSetting } from "./db";
+import { setSetting } from "./storage/db";
 import { resolveInside } from "./workspace";
 import { saveConfigValues, validateApiKey } from "./security/credentials";
 import { ensureLlamaRuntime, llamaExecutable, nativeRuntimeStatus, runtimeSupport } from "./nativeRuntime";
