@@ -59,6 +59,35 @@ for (const kind of ['write', 'text', 'lines']) test(`last_read resolves a real r
   assert.equal(readFileSync(join(root, 'file.txt'), 'utf8'), 'latest');
 });
 
+// Live run 2026-11-12: a worker's second edit in a row was refused eight times as "changed after reading", and for
+// its HTML page it was told to write index-v2.html beside the original. The run itself had made the change.
+for (const name of ['file.txt', 'index.html']) test(`last_read follows the run's own write and edits of ${name}: no read is needed between them`, async () => {
+  const root = setup(), owner = run(root), file = join(root, name);
+  // A file the run created: it knows what it wrote.
+  await executeTool('write_file', { path: name, content: 'one\ntwo\nthree', expected_hash: '' }, owner.ctx);
+  await executeTool('edit_file', { path: name, old_text: 'one', new_text: 'ONE', expected_hash: 'last_read' }, owner.ctx);
+  await executeTool('edit_file', { path: name, start_line: 2, end_line: 2, new_text: 'TWO', expected_hash: 'last_read' }, owner.ctx);
+  assert.equal(readFileSync(file, 'utf8'), 'ONE\nTWO\nthree');
+  // A read between two edits changes nothing about that, and an older read does not win over a newer edit.
+  await recordedRead(owner, name);
+  await executeTool('edit_file', { path: name, old_text: 'three', new_text: 'THREE', expected_hash: 'last_read' }, owner.ctx);
+  const whole = await executeTool('write_file', { path: name, content: 'rewritten', expected_hash: 'last_read' }, owner.ctx);
+  assert.equal(whole.result.versionCreated, undefined);
+  assert.equal(readFileSync(file, 'utf8'), 'rewritten');
+  assert.deepEqual(readdirSync(root).filter(path => path.startsWith(name.split('.')[0])), [name], 'no second version beside the file');
+  // Someone else's change after the run's own edit is still refused: the run has not seen it.
+  writeFileSync(file, 'external edit');
+  const refused = executeTool('edit_file', { path: name, old_text: 'external', new_text: 'mine', expected_hash: 'last_read' }, owner.ctx);
+  if (name.endsWith('.html')) assert.equal((await refused).result.code, 'html_version_required');
+  else await assert.rejects(refused, /changed since it was read/);
+  assert.equal(readFileSync(file, 'utf8'), 'external edit');
+  // A refused edit is not a version the run saw; reading the file is.
+  await recordedRead(owner, name);
+  await executeTool('edit_file', { path: name, old_text: 'external', new_text: 'seen', expected_hash: 'last_read' }, owner.ctx);
+  assert.equal(readFileSync(file, 'utf8'), 'seen edit');
+  assert.equal(workspaceBlockers(root).length, 0);
+});
+
 test('last_read survives archived/omitted history and SQLite reopen', async () => {
   const root = setup(), owner = run(root);
   writeFileSync(join(root, 'file.txt'), 'original');
