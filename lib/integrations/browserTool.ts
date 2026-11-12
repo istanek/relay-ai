@@ -136,9 +136,13 @@ function startingLine(args: Args, state: RunState): string {
     case "viewport": return `Resizing the private browser to ${args.width} × ${args.height}`;
     case "click": return `Clicking ${named}`;
     case "fill": return `Typing into ${named}${key ? ` and pressing ${key}` : ""}`;
+    case "select": return `Choosing an option in ${named}`;
+    case "focus": return `Focusing ${named}`;
     case "press": return `Pressing ${key}`;
+    case "reload": return "Reloading the page";
     case "scroll": return target ? `Scrolling to ${named}` : "Scrolling";
     case "wait": return args.text ? `Waiting for '${cut(args.text, 60)}'` : `Waiting ${seconds(args.ms ?? 0)}`;
+    case "wait_for": return `Waiting for ${cut(args.selector ?? "an element", 60)}`;
     case "screenshot": return "Taking a screenshot";
     case "back": return "Going back";
     case "close": return "Closing the browser session";
@@ -217,7 +221,7 @@ type Args = { action: BrowserToolAction; url?: string; ref?: string; selector?: 
   amount?: number; ms?: number; width?: number; height?: number };
 const REF = /^e\d{1,9}$/i;
 /** Actions that name an element: by ref from a snapshot, or by a CSS selector that matches exactly one. */
-const ELEMENT_ACTIONS = new Set<BrowserToolAction>(["click", "fill", "scroll"]);
+const ELEMENT_ACTIONS = new Set<BrowserToolAction>(["click", "fill", "select", "focus", "scroll"]);
 /** Actions whose result is complete in itself (a picture, a closed session): in a sequence only the last step. */
 const LAST_ONLY = new Set<BrowserToolAction>(["screenshot", "close"]);
 
@@ -225,7 +229,7 @@ const LAST_ONLY = new Set<BrowserToolAction>(["screenshot", "close"]);
 function browserArguments(args: Record<string, unknown>): Args {
   const value = args as Args, action = value.action;
   if (value.selector !== undefined) {
-    if (!ELEMENT_ACTIONS.has(action)) throw new Error(`browser ${action} does not take selector; it names the element for click, fill and scroll.`);
+    if (!ELEMENT_ACTIONS.has(action) && action !== "wait_for") throw new Error(`browser ${action} does not take selector; it names the element for click, fill, select, focus and scroll, and what wait_for waits for.`);
     if (value.ref !== undefined) throw new Error(`browser ${action} takes ref or selector, not both.`);
     const problem = cssSelectorProblem(value.selector);
     if (problem) throw new Error(`browser ${action} selector: ${problem}.`);
@@ -250,6 +254,13 @@ function browserArguments(args: Record<string, unknown>): Args {
       if (value.value === undefined) throw new Error("browser fill needs value, the field's new value; an empty value clears it.");
       if (value.key !== undefined) key();
       break;
+    case "select":
+      ref();
+      if (value.value === undefined) throw new Error("browser select needs value: the option's value or its label.");
+      if (value.key !== undefined) key();
+      break;
+    case "focus": ref(); break;
+    case "wait_for": if (!value.selector) throw new Error("browser wait_for needs selector: plain CSS; it waits until an element that matches is visible."); break;
     case "press": if (value.key === undefined) throw new Error("browser press needs key, such as Enter, Tab, Escape, ArrowDown or Control+A."); key(); break;
     case "scroll": if (value.ref !== undefined) ref(); break;
     case "wait": if (!value.text && value.ms === undefined) throw new Error("browser wait needs text or ms."); break;
@@ -648,14 +659,16 @@ type Target = { ref?: string; role: string; name: string };
 const described = (target: Target) => `${target.ref ? `${target.ref} ` : ""}(${target.role}${target.name ? `: ${cut(target.name, 60)}` : ""})`;
 /** A key's target worth naming: a listed element, or a field main found in a frame or a closed shadow root (no ref); not the page itself. */
 const keyTarget = (target: Target) => Boolean(target.ref) || (target.role !== "document" && Boolean(target.name));
-function actionPhrase(action: "click" | "fill" | "press", target: Target, key?: string): string {
+function actionPhrase(action: Interaction["action"], target: Target, key?: string): string {
   const name = cut(target.name || target.role, 60);
   if (action === "click") return `clicking '${name}'`;
+  if (action === "select") return `choosing an option in '${name}'`;
+  if (action === "focus") return `focusing '${name}'`;
   if (action === "fill") return `typing into '${name}'${key ? ` and pressing ${key}` : ""}`;
   return `pressing ${key}${keyTarget(target) ? ` on '${name}'` : ""}`;
 }
 
-type Interaction = { action: "click" | "fill" | "press"; args: Args };
+type Interaction = { action: "click" | "fill" | "select" | "focus" | "press"; args: Args };
 /** The element an action names, as main takes it: a ref, or a selector main turns into one. */
 const elementOf = (args: Args): Pick<BrowserRequest, "ref" | "selector"> => (args.ref ? { ref: args.ref } : args.selector ? { selector: args.selector } : {});
 /** The target's words when main described no element: what the call named it by. */
@@ -688,7 +701,7 @@ const MAX_DECISION_ROUNDS = 5;
 const MAIN_CHANGED = / after it was checked; (nothing was \w+)$/;
 
 /**
- * click, fill and press. Typing and keys are inspected first: a secret is never typed on an external site
+ * click, fill, select, focus and press. Typing, choosing and keys are inspected first: a secret is never typed on an external site
  * (lib/integrations/browserPolicy.ts decide), and on one main types only into the field that was checked (its fingerprint). Then
  * main acts. The approval boundary is the network, not the element: whatever the page sends as a result that can
  * change something on an external site (a method other than GET, HEAD or OPTIONS: a form, a frame, a script's fetch)
@@ -697,10 +710,10 @@ const MAIN_CHANGED = / after it was checked; (nothing was \w+)$/;
  * and settleHeld asks the user about each and answers main. Passwords, beacons and the rest are refused in both.
  */
 async function interact(bridge: BrowserBridge, { action, args }: Interaction, context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void): Promise<Interacted> {
-  const request: BrowserRequest = { session: state.key, action, ...elementOf(args), ...(args.value !== undefined && action === "fill" ? { value: args.value } : {}), ...(args.key ? { key: args.key } : {}) };
+  const request: BrowserRequest = { session: state.key, action, ...elementOf(args), ...(args.value !== undefined && (action === "fill" || action === "select") ? { value: args.value } : {}), ...(args.key ? { key: args.key } : {}) };
   const keyName = args.key === undefined ? undefined : keyLabel(args.key);
   let checked: Partial<BrowserRequest> = {}, inspectedElement: ElementFacts | undefined, secret = false;
-  if (action !== "click") {
+  if (action !== "click" && action !== "focus") {
     // Main refuses here what it would refuse when typing (disabled, a file input, a line break in a one-line field...).
     const inspected = await act(bridge, { ...request, phase: "inspect" }, context.signal);
     adopt(state, inspected); count(inspected);
@@ -710,7 +723,7 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
     if (decision.verdict === "refuse") {
       const target = targetOf(element, args);
       const why = classification.class === "blocked" ? classification.reason : `${decision.reason} (${classification.reason})`;
-      const error = `Refused ${actionPhrase(action, target, keyName)}: ${why}. ${action === "fill" ? "Nothing was typed." : "No key was pressed."}`;
+      const error = `Refused ${actionPhrase(action, target, keyName)}: ${why}. ${action === "fill" ? "Nothing was typed." : action === "select" ? "Nothing was chosen." : "No key was pressed."}`;
       return { failure: { kind: "failure", reply: inspected, error }, outcome: "refused", requests: [], refused: [] };
     }
     // A secret typed on the user's own page (a dummy login) may never reach an external site: main remembers it.
@@ -771,7 +784,7 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
   context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void, outcomes: RequestOutcome[], refused: RefusedRequest[], addMore: (more: number) => void): Promise<BrowserReply> {
   const mode = action.mode, pageScope = urlScope(action.pageUrl, root);
   const bot = context.bot ? botIdentity(context.bot, false) : { id: "agent", name: "The agent", avatar: "✦", color: "#a78bfa" };
-  const typed = action.action === "fill" ? { text: action.secret ? hidden(action.args.value ?? "") : cut(action.args.value ?? "", 200) } : {};
+  const typed = action.action === "fill" || action.action === "select" ? { text: action.secret ? hidden(action.args.value ?? "") : cut(action.args.value ?? "", 200) } : {};
   let reply = first, settled = false;
   // The final decision: nothing more is asked, and main cancels every held request that was not approved before it.
   const cancelRest = (): BrowserRequest => ({ session: state.key, action: "decide", decisions: [], final: true });
@@ -959,7 +972,7 @@ export async function runBrowser(args: Record<string, unknown>, context: ToolCon
 async function runStep(bridge: BrowserBridge, args: Args, place: { step?: number; of?: number }, context: ToolContext, state: RunState, root: string,
 ): Promise<Finding> {
   const logged = { ms: 0, navigated: false, errors: 0, failed: 0, blocked: 0, outcome: "ok" as Outcome };
-  doing(state, args.action === "open" || args.action === "back" ? "loading" : "acting", startingLine(args, state));
+  doing(state, args.action === "open" || args.action === "reload" || args.action === "back" ? "loading" : "acting", startingLine(args, state));
   // Counted before formatting, which advances what counts as new.
   const count = (reply: BrowserReply) => {
     const found = reported(reply, state, false);
@@ -1007,17 +1020,21 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
   // Another document, or main saw a navigation: main's wait does not report one, and a page may also move by itself.
   const moved = (reply: BrowserReply) => reply.navigated || Boolean(state.url && reply.url && withoutHash(reply.url) !== withoutHash(state.url));
   switch (args.action) {
-    case "open": {
+    // reload is the page opened again at its own address in the same session: its storage stays, as after a check's
+    // reload step, and the address passes the same policy as any other open.
+    case "open": case "reload": {
+      const again = args.action === "reload";
+      if (again && !state.url) throw new Error("browser reload needs an open page; open one first.");
       ensureWorkspace(root);
       const blockedOrigins = blockedOriginsFor(readConfig().endpoints, httpSession()?.origin, knownModelServers());
-      const target = normalizeTarget(args.url!, { root, blockedOrigins });
-      doing(state, "loading", `Opening ${target.display}`);
+      const target = normalizeTarget(again ? state.url : args.url!, { root, blockedOrigins });
+      doing(state, "loading", `${again ? "Reloading" : "Opening"} ${target.display}`);
       // Every page the run opens shows its live view in the review panel while it loads, unless the user closed the
       // panel for this run (lib/client/chatView.ts); the same view again changes nothing there.
       if (context.runId) context.emit?.({ type: "browser_view", conversationId: context.conversationId, runId: context.runId });
       const reply = await call({ session: key, action: "open", url: target.url, root, blockedOrigins });
       if (reply.error || !reply.page) return failure(reply, `${target.display} did not load`);
-      return { kind: "page", reply, head: `Loaded ${displayUrl(reply.url, root)}` };
+      return { kind: "page", reply, head: `${again ? "Reloaded" : "Loaded"} ${displayUrl(reply.url, root)}` };
     }
     case "snapshot": {
       const filter = args.text || undefined;
@@ -1034,7 +1051,7 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
         extra: { viewport: reply.page.viewport, responsiveCheck: "Viewport resized in the same private session; use the fresh refs. Check layout and controls at this width. This does not emulate a mobile device or touch input." },
       } };
     }
-    case "click": case "fill": case "press": {
+    case "click": case "fill": case "select": case "focus": case "press": {
       const interaction = await interact(bridge, { action: args.action, args }, context, state, root, count);
       if (interaction.outcome) mark(interaction.outcome);
       if (interaction.failure) return interaction.failure;
@@ -1052,7 +1069,9 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
         return { kind: "failure", reply, error: sent ? alreadySent(sent, phrase, reason) : reason, options };
       }
       const head = report.head ?? (args.action === "click" ? `Clicked ${described(target)}`
-        : args.action === "fill" ? (element?.tag === "select" ? `Chose '${cut(args.value ?? "", 60)}' in ${described(target)}` : `Typed ${plural([...(args.value ?? "")].length, "character")} into ${described(target)}${keyName ? ` and pressed ${keyName}` : ""}`)
+        : args.action === "fill" ? `Typed ${plural([...(args.value ?? "")].length, "character")} into ${described(target)}${keyName ? ` and pressed ${keyName}` : ""}`
+        : args.action === "select" ? `Chose '${cut(args.value ?? "", 60)}' in ${described(target)}`
+        : args.action === "focus" ? `Focused ${described(target)}`
         : `Pressed ${keyName}${keyTarget(target) ? ` on ${described(target)}` : ""}`);
       // A request that went out or was held back is something to look at before the next step.
       const ends = Boolean(error) || Object.keys(report.fields).length > 0;
@@ -1068,13 +1087,14 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       const options = { scrolled: true, extra: { scroll: { ...reply.page.scroll } } };
       return { kind: "change", reply, head: named ? `Scrolled to ${named}` : "Scrolled", options };
     }
-    case "wait": {
-      const text = args.text || undefined;
-      const reply = await call({ session: key, action: "wait", ...(text ? { text } : {}), ...(args.ms !== undefined ? { ms: args.ms } : {}) });
+    // wait_for is the bridge's wait with a selector: until an element that matches is visible, as a check's step waits.
+    case "wait": case "wait_for": {
+      const selector = args.action === "wait_for" ? args.selector : undefined, text = selector ? undefined : args.text || undefined, awaited = selector ?? text;
+      const reply = await call({ session: key, action: "wait", ...(text ? { text } : {}), ...(selector ? { selector } : {}), ...(args.ms !== undefined ? { ms: args.ms } : {}) });
       if (!reply.page) return failure(reply, NO_SNAPSHOT);
-      const head = text ? (reply.found ? `'${cut(text, 60)}' appeared` : reply.error ?? `'${cut(text, 60)}' did not appear`) : `Waited ${seconds(args.ms ?? 0)}`;
-      // Text that never came is an error with the page as it is now: a red stage, and the model sees what is there instead.
-      const extra = { ...(text ? { found: Boolean(reply.found) } : {}), ...(reply.error ? { error: reply.error } : {}) }, ends = Boolean(reply.error);
+      const head = awaited ? (reply.found ? `'${cut(awaited, 60)}' ${selector ? "is visible" : "appeared"}` : reply.error ?? `'${cut(awaited, 60)}' did not appear`) : `Waited ${seconds(args.ms ?? 0)}`;
+      // What never came is an error with the page as it is now: a red stage, and the model sees what is there instead.
+      const extra = { ...(awaited ? { found: Boolean(reply.found) } : {}), ...(reply.error ? { error: reply.error } : {}) }, ends = Boolean(reply.error);
       if (moved(reply)) return { kind: "page", reply, head: `${head} · opened ${displayUrl(reply.url, root)}`, ends, options: { navigated: true } };
       return { kind: "change", reply, head, ends, options: { extra } };
     }

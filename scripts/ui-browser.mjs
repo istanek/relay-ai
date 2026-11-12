@@ -439,8 +439,21 @@ try {
   reply = ok(await act({ session: "s1", action: "fill", ref: refs.Password, value: "hunter2" }), "type password");
   assert.equal(reply.page.elements.find(item => item.ref === refs.Password).value, "(7 characters hidden)");
   assert.ok(!JSON.stringify(reply).includes("hunter2"), "a typed password never comes back");
-  reply = ok(await act({ session: "s1", action: "fill", ref: refs.Size, value: "large" }), "choose option");
+  // One word, one meaning, as in a browser check: a list is chosen from with select, and fill says so (2026-11-12).
+  assert.match((await act({ session: "s1", action: "fill", ref: refs.Size, value: "large" })).error ?? "", /is a select; use select with the option's label or value/);
+  assert.match((await act({ session: "s1", action: "select", ref: refs.Name, value: "large" })).error ?? "", /is not a list of options \(a select element\); use fill for a field/);
+  reply = ok(await act({ session: "s1", action: "select", ref: refs.Size, value: "large" }), "choose option");
   assert.equal(reply.page.elements.find(item => item.ref === refs.Size).value, "Large");
+  // focus puts the keyboard focus on an element and does nothing else; the next key goes there.
+  reply = ok(await act({ session: "s1", action: "focus", ref: refs.Name }), "focus the name field");
+  assert.equal(reply.element.name, "Name"); assert.equal(reply.held, undefined, "focusing sends nothing");
+  assert.equal(ok(await act({ session: "s1", action: "press", key: "Tab", phase: "inspect" }), "what Tab would leave").element.name, "Name", "the focus is on the field");
+  // wait with a selector: any visible element that matches, where an action needs exactly one; what is not there fails in time.
+  reply = ok(await act({ session: "s1", action: "wait", selector: "input", ms: 2000 }), "wait for a selector that several elements match");
+  assert.equal(reply.found, true);
+  reply = await act({ session: "s1", action: "wait", selector: "#never-there", ms: 300 });
+  assert.equal(reply.found, false); assert.match(reply.error, /^no element matching '#never-there' became visible within 0\.3 s$/);
+  assert.match((await act({ session: "s1", action: "wait", selector: "p[", ms: 300 })).error ?? "", /is not valid CSS/);
   reply = ok(await act({ session: "s1", action: "click", ref: refs["Notify me"] }), "click checkbox label");
   assert.equal(reply.page.elements.find(item => item.name === "Notify me" && item.role === "checkbox")?.checked, true);
   reply = ok(await act({ session: "s1", action: "click", ref: refs.Next }), "click next");
@@ -640,9 +653,9 @@ try {
     ["Enter on a radio button", SHOP_ORDER, { action: "click", name: "Fast delivery" }, { action: "press", key: "Enter" }, /&speed=fast&/],
     ["type a date with Enter", SHOP_ORDER, null, { action: "fill", name: "Delivery day", value: "2026-10-03", key: "Enter" }, /&day=2026-10-03&/],
     ["type a range value with Enter", SHOP_ORDER, null, { action: "fill", name: "Stars", value: "4", key: "Enter" }, /&stars=4&/],
-    ["choose in a list box with Enter", SHOP_ORDER, null, { action: "fill", name: "Extras", value: "Spare bulb", key: "Enter" }, /&extras=Spare\+bulb&/],
+    ["choose in a list box with Enter", SHOP_ORDER, null, { action: "select", name: "Extras", value: "Spare bulb", key: "Enter" }, /&extras=Spare\+bulb&/],
     // Blink's LayoutTheme: Enter opens a drop-down select's list on Windows and Linux, and submits on macOS.
-    ["choose in a drop-down with Enter", SHOP_ORDER, null, { action: "fill", name: "Colour", value: "Blue", key: "Enter" }, process.platform === "darwin" ? /&colour=Blue$/ : null],
+    ["choose in a drop-down with Enter", SHOP_ORDER, null, { action: "select", name: "Colour", value: "Blue", key: "Enter" }, process.platform === "darwin" ? /&colour=Blue$/ : null],
     ["Enter in a GET search whose button posts", "http://shop.spark-test.example/shop/search.html", null, { action: "fill", name: "Search", value: "desk", key: "Enter" }, /^shop\.spark-test\.example\/shop\/order q=desk$/],
     ["CR in the user's form posting to a form service", fileUrl("contact.html"), { action: "click", name: "Message" }, { action: "press", key: "\r" }, /^forms\.spark-test\.example\/collect message=hello$/],
     ["Enter in the user's draft whose button sends elsewhere", fileUrl("draft.html"), null, { action: "fill", name: "Message", value: "desk", key: "Enter" }, /^forms\.spark-test\.example\/collect message=desk$/],

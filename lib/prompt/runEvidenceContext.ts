@@ -169,7 +169,7 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
         ...(summary ? { summary } : {}), ...(changed ? { changed } : {}),
         ...(actions.at(-1) === "screenshot" && lastInteraction ? { after: lastInteraction } : {}) });
     }
-    if (ok && actions.some(done => done === "click" || done === "open" || done === "back")) lastInteraction = row.id;
+    if (ok && actions.some(done => done === "click" || done === "open" || done === "reload" || done === "back")) lastInteraction = row.id;
     if (actions.at(-1) === "close" && ok) { sessionId = "unrecorded"; localPage = false; lastInteraction = undefined; }
   });
   // Navigation through a long input collection must survive compaction even

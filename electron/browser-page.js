@@ -385,6 +385,14 @@ export function pageAgent(command, args) {
       else { try { el.select(); } catch { /* Some input types have no selection: the value is replaced anyway. */ } }
       return { done: false, focused: composedContains(el, deepActive() ?? document.body) };
     }
+    // focus: the keyboard focus goes to the element, as a check's focus step puts it there; nothing is clicked or typed.
+    case "focus": {
+      const el = lookup(args.ref);
+      if (!el) return { error: `ref ${clean(args.ref, 12)} is not on the current page; take a snapshot` };
+      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      el.focus();
+      return { focused: composedContains(el, deepActive() ?? document.body) };
+    }
     case "scrollTo": {
       const el = lookup(args.ref);
       if (!el) return { error: `ref ${clean(args.ref, 12)} is not on the current page; take a snapshot` };
@@ -400,6 +408,11 @@ export function pageAgent(command, args) {
       const parts = [scrollX, scrollY];
       for (let el = document.elementFromPoint(args.x, args.y), depth = 0; el && depth < 200; el = el.parentElement ?? el.getRootNode()?.host ?? null, depth++) parts.push(el.scrollLeft, el.scrollTop);
       return { mark: parts.join(",") };
+    }
+    // wait_for: is any element matching the selector visible yet? Any one, as in a check's wait_for step.
+    case "hasVisible": {
+      try { return { found: [...document.querySelectorAll(String(args.selector))].some(el => Boolean(visibleRect(el))) }; }
+      catch { return { error: `selector ${clean(args.selector, 120)} is not valid CSS` }; }
     }
     case "hasText": return { found: ((document.body ?? document.documentElement)?.innerText ?? "").toLowerCase().includes(String(args.text).toLowerCase()) };
     case "quiet": return new Promise(resolve => {
@@ -556,7 +569,7 @@ const SINGLE_LINE = new Set(["text", "search", "email", "url", "tel", "password"
  * covered), the parsed key and the value to fill in. Main gives the same answer when
  * the server only inspects the target as when it acts, so nobody is asked to
  * approve a click that cannot happen.
- * @param {"click" | "fill" | "press"} action @param {Record<string, any>} facts
+ * @param {"click" | "fill" | "select" | "focus" | "press"} action @param {Record<string, any>} facts
  * @param {{ error?: string, covered?: string, key?: { name: string, modifiers: string[] }, value?: string }=} target
  * @returns {string | undefined}
  */
@@ -570,16 +583,23 @@ export function actionRefusal(action, facts, { error, covered, key, value } = {}
     if (facts.tag === "input" && facts.type === "file") return `${what} is a file input; uploads are out of scope`;
     if (facts.download) return `${what} downloads a file; downloads are out of scope`;
     if (facts.disabled) return `${what} is disabled`;
-    if (facts.tag === "select") return `${what} is a select; use fill with the option's label or value`;
+    if (facts.tag === "select") return `${what} is a select; use select with the option's label or value`;
     if (colour) return picker;
     if (covered) return `${what} is covered by ${covered}; scroll it into view or close what covers it`;
     return undefined;
   }
+  if (action === "focus") return facts.disabled ? `${what} is disabled` : undefined;
+  // One word, one meaning, as in a browser check: select chooses an option of a list, fill puts a value into a field.
+  if (action === "select") {
+    if (facts.disabled) return `${what} is disabled`;
+    return facts.tag === "select" ? undefined : `${what} is not a list of options (a select element); use fill for a field or click for another control`;
+  }
   if (action === "fill") {
     if (facts.disabled) return `${what} is disabled`;
+    if (facts.tag === "select") return `${what} is a select; use select with the option's label or value`;
     if (facts.tag === "input" && facts.type === "file") return `${what} is a file input; uploads are out of scope`;
     if (facts.tag === "input" && (facts.type === "checkbox" || facts.type === "radio")) return `${facts.ref} is a ${facts.type}; use click to change it`;
-    if (!facts.editable && facts.tag !== "select" && !(facts.tag === "input" && VALUE_TYPES.has(facts.type))) return `${what} does not take text; use click`;
+    if (!facts.editable && !(facts.tag === "input" && VALUE_TYPES.has(facts.type))) return `${what} does not take text; use click`;
     // Typing never sends a form: only a key does, and the server classifies the key.
     if (facts.tag === "input" && SINGLE_LINE.has(facts.type ?? "text") && /[\r\n]/.test(value ?? "")) return `${what} is a single-line field and takes no line breaks; fill it without them, and add key Enter to press Enter`;
     if (key && clipboardShortcut(key)) return CLIPBOARD_REFUSAL;

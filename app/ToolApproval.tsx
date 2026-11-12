@@ -84,6 +84,8 @@ function browserDone(browser: BrowserApprovalPreview): string {
   const name = `'${browser.element.name || browser.element.role}'`;
   if (browser.action === "click") return `clicked ${name}`;
   if (browser.action === "fill") return `typed into ${name}${browser.key ? ` and pressed ${browser.key}` : ""}`;
+  if (browser.action === "select") return `chose an option in ${name}`;
+  if (browser.action === "focus") return `moved the focus to ${name}`;
   return `pressed ${browser.key ?? "a key"}${browser.element.name ? ` on ${name}` : ""}`;
 }
 

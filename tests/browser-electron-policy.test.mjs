@@ -213,12 +213,13 @@ test("typing never sends a form: a line break into a single-line field is refuse
   assert.equal(actionRefusal("fill", field, { value: "" }), undefined);
   // Fields that hold line breaks, or take no typed text at all, are not concerned.
   for (const facts of [{ ...field, tag: "textarea", role: "textbox", type: undefined }, { ref: "e3", tag: "div", role: "textbox", name: "Message", editable: true, editingHost: true },
-    { ref: "e4", tag: "select", role: "combobox", name: "Size" }, { ...field, type: "date", role: "date input", editable: false }]) {
+    { ...field, type: "date", role: "date input", editable: false }]) {
     assert.equal(actionRefusal("fill", facts, { value: "a\nb" }), undefined, JSON.stringify(facts));
   }
+  assert.equal(actionRefusal("select", { ref: "e4", tag: "select", role: "combobox", name: "Size" }, { value: "a\nb" }), undefined, "a list takes its option by select");
 });
 
-test("main's refusals of click, fill and press come from the target's facts alone, so inspecting gives the same answer as acting", () => {
+test("main's refusals of click, fill, select, focus and press come from the target's facts alone, so inspecting gives the same answer as acting", () => {
   const button = { ref: "e1", tag: "button", role: "button", name: "Place order", type: "submit" }, field = { ref: "e2", tag: "input", role: "textbox", name: "Name", type: "text", editable: true };
   const colour = { ref: "e3", tag: "input", role: "color input", name: "Accent", type: "color" }, key = name => parseKey(name);
   const cases = [
@@ -228,10 +229,18 @@ test("main's refusals of click, fill and press come from the target's facts alon
     ["click", button, { error: "e1 (button: Place order) is not visible" }, "e1 (button: Place order) is not visible"],
     ["click", { ...field, type: "file", role: "file input", editable: false }, {}, "e2 (file input: Name) is a file input; uploads are out of scope"],
     ["click", { ref: "e4", tag: "a", role: "link", name: "Invoice", href: "https://example.com/i.pdf", download: true }, {}, "e4 (link: Invoice) downloads a file; downloads are out of scope"],
-    ["click", { ref: "e5", tag: "select", role: "combobox", name: "Size" }, {}, "e5 (combobox: Size) is a select; use fill with the option's label or value"],
+    ["click", { ref: "e5", tag: "select", role: "combobox", name: "Size" }, {}, "e5 (combobox: Size) is a select; use select with the option's label or value"],
     ["click", colour, {}, "e3 (color input: Accent) is a colour picker, which cannot open here; use fill with a value such as #3366ff"],
     ["fill", field, { key: key("Enter") }, undefined],
-    ["fill", { ref: "e5", tag: "select", role: "combobox", name: "Size" }, {}, undefined],
+    // One word, one meaning, as in a browser check (owner decision 2026-11-12): a list is chosen from with select, a field
+    // is filled, and each says so when it is asked for the other.
+    ["fill", { ref: "e5", tag: "select", role: "combobox", name: "Size" }, {}, "e5 (combobox: Size) is a select; use select with the option's label or value"],
+    ["select", { ref: "e5", tag: "select", role: "combobox", name: "Size" }, {}, undefined],
+    ["select", { ref: "e5", tag: "select", role: "combobox", name: "Size", disabled: true }, {}, "e5 (combobox: Size) is disabled"],
+    ["select", field, {}, "e2 (textbox: Name) is not a list of options (a select element); use fill for a field or click for another control"],
+    ["focus", field, {}, undefined],
+    ["focus", button, {}, undefined],
+    ["focus", { ...field, disabled: true }, {}, "e2 (textbox: Name) is disabled"],
     ["fill", { ...field, type: "date", role: "date input", editable: false }, {}, undefined],
     ["fill", { ...field, disabled: true }, {}, "e2 (textbox: Name) is disabled"],
     ["fill", { ...field, type: "checkbox", role: "checkbox", editable: false }, {}, "e2 is a checkbox; use click to change it"],

@@ -8,10 +8,16 @@
  */
 /**
  * Two lists, one per boundary. BROWSER_TOOL_ACTIONS is what a model can ask of the `browser` tool: the tool's schema,
- * its arguments and every reader of a recorded call use it. BROWSER_ACTIONS is what the bridge carries out for the
- * server: requests to main and the policy use it.
+ * its arguments and every reader of a recorded call use it. It holds every step of a browser check
+ * (electron/browser-acceptance-contract.js BROWSER_STEP_ACTIONS) under the same name and with the same fields: the steps an
+ * agent tried in the tool are the steps it writes into a check, and a check's steps run in the tool as written
+ * (tests/browser-steps-vocabulary.test.mjs). The tool adds what a check has no use for: it opens pages, observes them,
+ * scrolls and goes back, names an element by a ref as well, presses more keys and fills more kinds of field.
+ * BROWSER_ACTIONS is what the bridge carries out for the server: requests to main and the policy use it. It has the
+ * same words without two that the tool makes of others: reload opens the page's own address again, and wait_for is
+ * wait with a selector.
  */
-export const BROWSER_TOOL_ACTIONS = ["open", "snapshot", "viewport", "click", "fill", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
+export const BROWSER_TOOL_ACTIONS = ["open", "snapshot", "viewport", "click", "fill", "select", "focus", "press", "reload", "scroll", "wait", "wait_for", "screenshot", "back", "close"] as const;
 export type BrowserToolAction = typeof BROWSER_TOOL_ACTIONS[number];
 export const BROWSER_ACTIONS = ["open", "snapshot", "viewport", "click", "fill", "select", "focus", "press", "scroll", "wait", "screenshot", "back", "close"] as const;
 export type BrowserAction = typeof BROWSER_ACTIONS[number];
@@ -48,15 +54,15 @@ export type BrowserRequest = {
   root?: string;
   /** open: the app origin and loopback model servers, refused for the session (main adds the app origin itself). */
   blockedOrigins?: string[];
-  /** click, fill, scroll: a ref such as e3 from the latest snapshot. */
+  /** click, fill, select, focus, scroll: a ref such as e3 from the latest snapshot. */
   ref?: string;
-  /** click, fill, scroll: instead of ref, plain CSS that names exactly one element (the rule a check's step follows). */
+  /** click, fill, select, focus, scroll: instead of ref, plain CSS that names exactly one element (the rule a check's step follows). wait: what to wait for, any visible element that matches. */
   selector?: string;
-  /** fill: the new value (replaces the field's). */
+  /** fill: the new value (replaces the field's); select: the option's value or label. */
   value?: string;
   /** wait: the text to wait for. */
   text?: string;
-  /** press, or after fill: Enter, Tab, Escape, ArrowDown, Control+A. */
+  /** press, or after fill and select: Enter, Tab, Escape, ArrowDown, Control+A. */
   key?: string;
   /** scroll: pixels, negative scrolls up; default one screen down. */
   amount?: number;
@@ -67,9 +73,9 @@ export type BrowserRequest = {
   height?: number;
   /** open, snapshot: keep only elements and text lines containing this, before the caps apply. */
   filter?: string;
-  /** click, fill, press: resolve and describe the target without acting (the typing checks); main's refusals come back as error, as when acting. */
+  /** click, fill, select, focus, press: resolve and describe the target without acting (the typing checks); main's refusals come back as error, as when acting. */
   phase?: "inspect";
-  /** click, fill, press: act only when the target's fingerprint still matches the inspected one. */
+  /** click, fill, select, focus, press: act only when the target's fingerprint still matches the inspected one. */
   expect?: string;
   /** fill: the field is a secret one (password, card, PIN...): main never lets the typed value reach an external site. */
   secret?: boolean;
@@ -81,7 +87,7 @@ export type BrowserRequest = {
   /** decide: nothing more will be asked; every held request not approved here is cancelled, and so is what the page sends meanwhile. */
   final?: boolean;
   /**
-   * click, fill, press, decide: the server allows every request with an external effect this action causes (Auto
+   * click, fill, select, focus, press, decide: the server allows every request with an external effect this action causes (Auto
    * mode, lib/integrations/browserPolicy.ts decideRequest): main sends each at once, as if approved, and lists it in `sent`. A
    * password, a beacon, a request no action caused and a redirect on to another site are refused or cancelled as ever.
    */
@@ -234,7 +240,7 @@ export type BrowserReply = {
   page?: PageSnapshot;
   /** open and snapshot (two captures), screenshot (one capture). */
   canvases?: CanvasFigure[];
-  /** The target of click, fill and press, also in the inspect phase. */
+  /** The target of click, fill, select, focus and press, also in the inspect phase. */
   element?: ElementFacts;
   fingerprint?: string;
   /** Ring buffers of the session, oldest first, with sequence numbers the server remembers. */
@@ -351,7 +357,7 @@ export type BrowserApprovalPreview = {
   /** Origin and path of the page the agent acted on; workspace files relative to the workspace. */
   page: string;
   /** The agent's action that led the page to send it. */
-  action: "click" | "fill" | "press";
+  action: "click" | "fill" | "select" | "focus" | "press";
   element: { role: string; name: string };
   text?: string;
   key?: string;

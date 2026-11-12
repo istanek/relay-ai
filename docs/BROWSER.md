@@ -198,7 +198,7 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   - Work an abort or a timeout leaves behind sends no further input to the
     page: every action checks before it clicks, types, presses or scrolls.
 - **Settling.** After `open`: the load, then the DOM quiet for 150 ms (at most
-  1.5 s). After click, type, press and scroll: the navigation they started, or
+  1.5 s). After click, fill, select, focus, press and scroll: the navigation they started, or
   150 ms of DOM and scroll quiet (at most 1 s).
 - **Frame rate.** 60 fps while an action runs, 1 fps after 2 s idle, 4 fps
   after 2 s idle while the live view watches.
@@ -236,7 +236,7 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
 - **After a navigation, input waits for the first paint.** Chromium drops
   trusted input, clicks and keys alike, that reaches a newly committed
   document before its first paint is presented (measured offscreen in
-  Electron 44). So `click`, `type`, `press` and a wheel `scroll` wait until
+  Electron 44). So `click`, `fill`, `select`, `focus`, `press` and a wheel `scroll` wait until
   the document has a `paint` performance entry, once per document (`firstPaint`;
   at most 2 s, and a document that paints nothing gets its input then).
 - **Wheel scrolls, one event at a time.** One wheel event moves a page at most
@@ -256,11 +256,14 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   - an element covered by another (the reply names what covers it; a
     `<label>` over its own control does not count);
   - file inputs and download links;
-  - `<select>` (use `type`) and colour inputs. `press` Space or Enter on a
-    focused colour input and `type` into one with Enter or Space are refused
-    too.
-- **Typing.** `type` focuses the field, selects its value and inserts the text
-  with `insertText`, which replaces the value without the clipboard. Selects
+  - `<select>` (use `select`) and colour inputs (use `fill` with a value).
+    `press` Space or Enter on a focused colour input and `fill` into one with
+    Enter or Space are refused too.
+  `fill` on a `<select>` and `select` on anything else are refused as well,
+  each naming the other: one word has one meaning, as in a browser check.
+- **Typing.** `fill` focuses the field, selects its value and inserts the text
+  with `insertText`, which replaces the value without the clipboard. `select`
+  chooses an option of a `<select>` by its value or its label. Selects
   and date, time, month, week, colour and range inputs get their value set
   directly with `input` and `change` events, because offscreen pages cannot
   open native popups.
@@ -300,7 +303,7 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   give (`actionRefusal` in `electron/browser-page.js`): covered, disabled, a
   select, a file or colour input, a download, a field that does not take text,
   a line break typed into a single-line field, a clipboard shortcut. The server
-  inspects before `type` and `press` only, to refuse a secret typed on an
+  inspects before `fill`, `select` and `press` only, to refuse a secret typed on an
   external site before anything is typed. `expect` acts only when the target's
   fingerprint still matches (identity, name, link target and form, not
   position or a field's value); on an external site the server sends it, so a
@@ -370,7 +373,7 @@ stays held, so none of its scripts run.
     isolation (`crossOriginIsolated`, `SharedArrayBuffer`) still works.
 - **Colour inputs.** The picker is cancelled however the page activates it: a
   click, its label, Space or Enter, `click()`, `dispatchEvent` or `showPicker()`.
-  The agent sets colours with `type`.
+  The agent sets colours with `fill`.
 - **Passkeys and security keys.** WebAuthn requests go to an empty virtual
   authenticator (`WebAuthn.enable` in the page and every frame target), so the
   Windows Security dialog never opens. They fail when they time out.
@@ -416,10 +419,10 @@ What happens to it (`screen` in `electron/browser-sessions.js`):
 
 | Request | What happens |
 |---|---|
-| Caused by the agent's `click`, `type` or `press` in **Auto mode**: sent while that action runs (the rest of its burst too) | Sent at once, unasked. The server allows the action's requests (`allowRequests: true`, passed when the mode is Auto and the run has no decline), main lets each go as if approved (its redirects within its site too) and lists it in the reply's `sent` (method, origin and path, how it was sent; at most 20, then `sentMore`). The model reads `sent: ["POST https://shop.example.com/order"]` and a summary `Clicked e1 (button: Place order) · sent POST https://shop.example.com/order · ...` |
-| Caused by the agent's `click`, `type` or `press` in **Ask mode**: sent while that action runs (the rest of its burst too), while its decision continues it, or while its requests wait for the user's decision | Held. The action's reply carries it as `held` (method, origin and path, how it was sent, a digest) instead of a page; the server asks the user and answers with `decide`. One sent while the user decides comes back in that decision's reply and is asked about next. Auto mode holds too when the user declined a request earlier in the run (in Ask mode, before switching): the declined one is cancelled unasked, the rest go |
+| Caused by the agent's `click`, `fill` or `press` in **Auto mode**: sent while that action runs (the rest of its burst too) | Sent at once, unasked. The server allows the action's requests (`allowRequests: true`, passed when the mode is Auto and the run has no decline), main lets each go as if approved (its redirects within its site too) and lists it in the reply's `sent` (method, origin and path, how it was sent; at most 20, then `sentMore`). The model reads `sent: ["POST https://shop.example.com/order"]` and a summary `Clicked e1 (button: Place order) · sent POST https://shop.example.com/order · ...` |
+| Caused by the agent's `click`, `fill` or `press` in **Ask mode**: sent while that action runs (the rest of its burst too), while its decision continues it, or while its requests wait for the user's decision | Held. The action's reply carries it as `held` (method, origin and path, how it was sent, a digest) instead of a page; the server asks the user and answers with `decide`. One sent while the user decides comes back in that decision's reply and is asked about next. Auto mode holds too when the user declined a request earlier in the run (in Ask mode, before switching): the declined one is cancelled unasked, the rest go |
 | Its body or URL carries a secret main remembers: a password or other secret value typed into this browser, or one a page's password field held when the agent acted (see Secrets below). The same holds for any other request to an external site, a GET included, whose URL carries one | Refused outright, never asked, in both modes: `it carries a password to an external site` |
-| Sent while no `click`, `type` or `press` runs and nothing waits for a decision: on load, from a timer, during `open`, `snapshot`, `viewport`, `scroll`, `wait`, `screenshot` or `back`, or later than the action | Cancelled and counted, never asked, in both modes: `sent while no agent action was running` |
+| Sent while no `click`, `fill`, `select`, `focus` or `press` runs and nothing waits for a decision: on load, from a timer, during `open`, `reload`, `snapshot`, `viewport`, `scroll`, `wait`, `wait_for`, `screenshot` or `back`, or later than the action | Cancelled and counted, never asked, in both modes: `sent while no agent action was running` |
 | A beacon or browser report (`navigator.sendBeacon`, `<a ping>`, CSP reports), also during an action | Cancelled and counted, never asked, in both modes |
 | Still held when the next action starts, or 30 s after nobody holds the session for a decision | Cancelled and counted |
 | A redirect hop of any request with an external effect (a 307 or 308 keeps the method and body) | Decided at once, never held, in both modes. An approved request (in Auto mode: one sent at once) goes on while it stays on its approved site (its origin, or the same host upgraded to https). Any other hop to an external site is cancelled and comes back with the action as `refused` (`the server redirected it to <origin>; ...`), or is counted when nobody acted: the user's own server relaying a POST to an external site, an approved POST sent on to another site |
@@ -465,7 +468,7 @@ What happens to it (`screen` in `electron/browser-sessions.js`):
   `did-stop-loading`). So the reply that carries `held` has no page; the reply
   after the decision has one.
 - **Secrets.** Main remembers, for the session only (`addSecrets`):
-  - a value typed with `type` into a password field, or into one the server
+  - a value typed with `fill` into a password field, or into one the server
     calls secret (`secret: true`: a field `classifyAction` classes as
     `credential`, such as a card number, CVV, PIN or one-time code);
   - the values of password fields and of fields whose `autocomplete` is
@@ -492,7 +495,7 @@ The server's side (`interact` and `settleHeld` in `lib/integrations/browserTool.
 
 - **Auto mode.** Nothing the agent's action causes has to be asked about,
   with or without a run (`sendsWithoutAsking`), so the server sends
-  `allowRequests: true` with the `click`, `type` or `press` (and with a
+  `allowRequests: true` with the `click`, `fill`, `select`, `focus` or `press` (and with a
   `decide` that continues one). Nothing is held and nobody is asked; the
   reply's `sent` is reported as such, without "after the user's approval".
   Only after the user declined a request in this run (possible only in Ask
@@ -572,16 +575,22 @@ server never acts on a page except through main.
   failed, stopped), before the run is marked finished and its workspace
   writer is released.
 - **Arguments.** Each action names what it lacks, so the model can fix it in
-  one round (`browserArguments`): `open` needs `url`; `click` needs an
-  element, named by `ref` or by `selector`; `type` needs an element and
-  `text` (an empty text clears the field); `press` needs `key`; `wait` needs
-  `text` or `ms`; `viewport` needs `width` and `height`. `scroll` takes an
+  one round (`browserArguments`): `open` needs `url`; `click` and `focus`
+  need an element, named by `ref` or by `selector`; `fill` needs an element
+  and `value` (an empty value clears the field); `select` needs an element
+  and `value`, the option's value or label; `press` needs `key`; `wait`
+  needs `text` or `ms`; `wait_for` needs `selector`; `viewport` needs
+  `width` and `height`; `reload` needs an open page. `scroll` takes an
   element, or `amount`, or nothing (one screen down). `ref` and `selector`
   never come together, and no other action takes `selector`. Refs must look
-  like `e3`; keys are parsed as main parses them. Targets go through
+  like `e3`; keys are parsed as main parses them. The catalog states no
+  bounds (lengths, ranges): the runner checks every action against them, a
+  single one and each step alike, and names the bound it refuses
+  (`browserStepSchema`). Stated in the catalog as well, they cost a 14k
+  window the room for its answer (`tests/head-memory-budget.test.mjs`). Targets go through
   `normalizeTarget` before anything reaches main. Thrown messages never carry
   a query string.
-- **Naming an element.** `click`, `type` and `scroll` take `ref` from a
+- **Naming an element.** `click`, `fill`, `select`, `focus` and `scroll` take `ref` from a
   snapshot, or `selector`: plain CSS that matches exactly one element, the rule
   a check's step follows (`electron/browser-acceptance-contract.js`,
   `cssSelectorProblem`). Main turns the selector into a ref first
@@ -590,6 +599,27 @@ server never acts on a page except through main.
   works on refs alone. A selector that matches nothing, several elements or
   is not CSS comes back as the action's error. An element the page made in an
   earlier step has no ref the model has seen; a selector names it.
+- **One vocabulary with a browser check.** Every step a browser check can
+  take (`BROWSER_STEP_ACTIONS` in `electron/browser-acceptance-contract.js`:
+  `click`, `fill`, `select`, `focus`, `press`, `reload`, `viewport`,
+  `wait`, `wait_for`) is an action of this tool under the same name and with
+  the same fields, so the steps an agent tried here are the steps it writes
+  into a check, and a check's steps run here as written
+  (`tests/browser-steps-vocabulary.test.mjs`). The tool adds what a check has
+  no use for: `open`, `snapshot`, `scroll`, `screenshot`, `back` and
+  `close`, a `ref` beside a selector, more keys for `press`, more kinds of
+  field for `fill`, and a `key` after `fill` or `select`. Two of the steps
+  are made of what the bridge already does: `reload` opens the page's own
+  address again in the same session, so its storage stays and the address
+  passes the policy of any `open`; `wait_for` is the bridge's `wait` with a
+  selector, until any element that matches is visible. `focus` is the one
+  new thing main does: the keyboard focus goes to the element and nothing is
+  clicked or typed; what a page sends in answer is screened like the effect
+  of any action. Until 2.6.0 the tool called `fill` and `select` both
+  `type` and had no `focus`, `reload` or `wait_for`: in the live run of
+  2026-11-12 a coordinator used its check's steps in the tool and was refused.
+  A call recorded under the old name is read as the fill it was
+  (`browserCallActions`).
 - **Several actions in one call.** A call is a list of actions, and a call with
   one `action` is the list of one. `steps` holds up to 12 actions, each with
   the fields a single action takes (`lib/integrations/browserSchema.ts`
@@ -641,7 +671,7 @@ server never acts on a page except through main.
     of at most 120 characters (in view first, then `(outside the viewport:)`),
     a `(+N more; scroll or use text to filter)` line, and `text:` with up to
     2,000 characters of visible text.
-  - `click`, `type`, `press`, `scroll`, `wait` and `back` on the same page: a
+  - `click`, `fill`, `select`, `focus`, `press`, `scroll`, `wait`, `wait_for` and `back` on the same page: a
     delta against the last reply: the new visible lines (`changed`), how many
     lines went (`removedLines`), and the new or changed elements, or for
     `scroll` the elements that came into view. A URL change counts as a
@@ -697,9 +727,9 @@ server never acts on a page except through main.
 
 ### Approvals in practice
 
-`click`, `type` and `press` go through these steps:
+`click`, `fill`, `select`, `focus` and `press` go through these steps:
 
-1. For `type` and `press` only, main describes the target without acting
+1. For `fill`, `select` and `press` only, main describes the target without acting
    (`phase: "inspect"`): element facts, the page URL and a fingerprint, or
    main's refusal (disabled, a line break into a one-line field, ...), which
    ends the action. For `press` the target is where the key really goes,
@@ -1072,7 +1102,7 @@ mode and every other value as Auto mode (`approvalMode` in
 | A screened request whose body or URL carries a secret main remembers (a password or other secret value typed into this browser, or held in a page's password field), and any other request to an external site whose URL carries one | Refused outright | Refused outright |
 | A redirect that would carry a request with an external effect on to an external site, except an approved (or in Auto mode, sent) one within its own site | Refused at once; the reply says it was not sent there | Refused at once, never asked |
 | A screened request the page sends while no action runs and nothing waits (analytics, autosave), a beacon or report, one left undecided | Cancelled and counted | Cancelled and counted, never asked |
-| Typing into a field the server classes as secret (a password, card number, CVV, IBAN, PIN, one-time code or Czech birth number) on an external site, with `type` or key by key with `press` (behind a closed shadow root or in a frame too), and a character typed where main cannot look | Refused before anything is typed: "login and payment on external sites are out of scope; this browser has no accounts" | The same |
+| Typing into a field the server classes as secret (a password, card number, CVV, IBAN, PIN, one-time code or Czech birth number) on an external site, with `fill` or key by key with `press` (behind a closed shadow root or in a frame too), and a character typed where main cannot look | Refused before anything is typed: "login and payment on external sites are out of scope; this browser has no accounts" | The same |
 | Loopback and private addresses from an external page, the app origin and model servers, files outside the workspace | Blocked ([Request policy](#request-policy)) | Blocked |
 | File and colour inputs, downloads, clipboard shortcuts, a key main does not press | Refused | Refused |
 
@@ -1114,7 +1144,7 @@ for each request. In Ask mode, and in Auto mode once the run has a decline,
 main holds the requests and the server calls `decideRequest` for each address
 in the batch. Jev takes no part: neither module asks it.
 
-**`decide`** says, before `type` or `press` acts, what must never happen
+**`decide`** says, before `fill`, `select` or `press` acts, what must never happen
 there. It is the same in both modes.
 
 ```ts
@@ -1138,8 +1168,8 @@ export function decide(scope: BrowserScope | "blocked", action: ActionClass): De
   own nor a website (`scopeOf` returns `blocked` for a file outside the
   workspace or one that is gone), are refused.
 
-The server calls `decide` only for `type` and `press`, after main has
-described the target (`phase: "inspect"`). A `click` is not classified
+The server calls `decide` only for `fill`, `select` and `press`, after main has
+described the target (`phase: "inspect"`). A `click` or a `focus` is not classified
 before it happens: main refuses the clicks it never performs (a file or
 colour input, a download link, a `<select>`, a disabled or covered element),
 and what a click makes the page send is screened at the network.
@@ -1147,7 +1177,7 @@ and what a click makes the page send is screened at the network.
 ### Action classes
 
 `classifyAction` names what an action amounts to. The server calls it in one
-place, before `type` and `press`: the class goes to `decide`, and the reason
+place, before `fill`, `select` and `press`: the class goes to `decide`, and the reason
 into the refusal message. Only `credential` and `blocked` change what
 happens; `decide` allows the other four alike. The classes never decide
 whether a request leaves. They are a heuristic over the element and cannot
@@ -1156,11 +1186,12 @@ approval card's reason is worded separately, by `requestReason`: who sends
 what to which site, and what a consequential name on the element suggests,
 from the same list of verbs as the `submit` class.
 
-- **read:** open, snapshot, viewport, scroll, wait, screenshot, back, close;
+- **read:** open, reload, snapshot, viewport, scroll, wait, wait_for, screenshot, back, close;
+  moving the keyboard focus to an element with `focus`;
   following a link to another document; Enter in a GET form (as the button
   Enter clicks sends it: a GET search whose button posts is a POST form).
 - **input:** clicking into a text field; typing into an ordinary field, with
-  `type` or key by key with `press`; choosing an option. A control stays a
+  `fill` or key by key with `press`; choosing an option with `select`. A control stays a
   control when the page makes it editable (a `contenteditable` button or
   `role=button`, a control inside an editable region or a `designMode` page,
   an editable span inside a submit button).
@@ -1175,7 +1206,7 @@ from the same list of verbs as the `submit` class.
   `potvrd…`, `registr…`, `rezerv…`; the full list is `CONSEQUENTIAL`); any
   click on a page whose path names a checkout, cart, basket, payment,
   billing, delete or close-account step (`SENSITIVE_PAGE`).
-- **credential:** writing into a secret field, with `type` or key by key
+- **credential:** writing into a secret field, with `fill` or key by key
   (the field main found behind a closed shadow root or in a frame too); a
   character typed into a frame or closed component main could not look into.
   A field is secret (`secretField`) when its type is `password`, when its

@@ -12,13 +12,13 @@ import { integer, str, type Schema, type ToolDefinition } from "../tools/toolTyp
 const ACTION_FIELDS: Record<string, Schema> = {
   action: { type: "string", enum: [...BROWSER_TOOL_ACTIONS] },
   url: { ...str("open: workspace path, file:// or http(s)."), maxLength: 2048 },
-  ref: { ...str("click/fill/scroll ref, e.g. e3."), maxLength: 12 },
-  selector: { ...str("click/fill/scroll: plain CSS for one element, not ref."), maxLength: 300 },
-  value: { ...str("fill: the field's new value; empty clears it.", true), maxLength: 4000 },
+  ref: { ...str("click/fill/select/focus/scroll ref, e.g. e3."), maxLength: 12 },
+  selector: { ...str("Plain CSS for one element, instead of ref; wait_for: until one is visible."), maxLength: 300 },
+  value: { ...str("fill: new value, empty clears; select: option value or label.", true), maxLength: 4000 },
   text: { ...str("wait: await text; snapshot: filter lines.", true), maxLength: 4000 },
-  key: { ...str("press/after fill: e.g. Enter, Tab, Escape, Control+A."), maxLength: 40 },
+  key: { ...str("press/after fill/select: e.g. Enter, Tab, Escape, Control+A."), maxLength: 40 },
   amount: integer("scroll pixels; negative up; default one screen down.", -20000, 20000),
-  ms: integer("wait milliseconds; text default 5000.", 100, 10000),
+  ms: integer("wait/wait_for milliseconds; awaiting default 5000.", 1, 10000),
   width: integer("viewport CSS width; requires height.", 240, 2560),
   height: integer("viewport CSS height; keeps storage, refreshes refs.", 240, 1600),
 };
@@ -53,6 +53,6 @@ export const browserToolDefinition: ToolDefinition = { type: "function", functio
     ...fields(true),
     action: { type: "string", enum: [...BROWSER_TOOL_ACTIONS, SEQUENCE_ACTION] },
     steps: { type: "array", maxItems: MAX_BROWSER_STEPS,
-      description: "action steps: these actions run in order until one fails; one result.",
+      description: "action steps: these actions run in order until one fails; one result. A browser check's steps work as written.",
       items: { type: "object", properties: fields(false), required: ["action"] } },
   } } } };

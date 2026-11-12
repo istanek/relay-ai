@@ -158,6 +158,11 @@ covered and at rest; otherwise the step, and with it the check, fails with the r
 | `wait` | `ms` | Waits 1 to 10,000 ms (`MAX_STEP_WAIT_MS`) |
 | `wait_for` | `selector`, `ms` | Waits until a match is visible; default 5,000 ms |
 
+These nine steps are also actions of the `browser` tool, under the same names and with the same fields (section 11):
+an agent can try a check's steps in the tool as written, and write the steps it tried into a check. The verifier still
+carries them out itself, on a fresh page with its own input, because a check must not depend on the session an agent
+worked in.
+
 | Assertion | Holds when |
 |---|---|
 | `visible` | every match has layout and is not hidden by CSS |
@@ -539,9 +544,12 @@ requirement, and requested reviews are current. Jev does not review these runs (
 ## 11. The built-in browser tool
 
 `browser` is one tool with an action enum (`lib/integrations/browserSchema.ts`; the runner is
-`lib/integrations/browserTool.ts`). A call is either one action (`open`, `snapshot`, `viewport`, `click`, `type`,
-`press`, `scroll`, `wait`, `screenshot`, `back`, `close`) or `steps`: up to 12 actions (`MAX_BROWSER_STEPS`) with the
-same fields, run in order until one fails, with one result. `click`, `type` and `scroll` address an element by a `ref`
+`lib/integrations/browserTool.ts`). A call is either one action or `steps`: up to 12 actions (`MAX_BROWSER_STEPS`) with the
+same fields, run in order until one fails, with one result. The actions are the nine steps of a browser check
+(section 4: `click`, `fill`, `select`, `focus`, `press`, `reload`, `viewport`, `wait`, `wait_for`) and the tool's own:
+`open`, `snapshot`, `scroll`, `screenshot`, `back`, `close`. One vocabulary serves both (`BROWSER_TOOL_ACTIONS` in
+`lib/integrations/browserTypes.ts`, `tests/browser-steps-vocabulary.test.mjs`): a step that a check accepts runs in the
+tool as written. `click`, `fill`, `select`, `focus` and `scroll` address an element by a `ref`
 from the latest snapshot or by `selector`, plain CSS for one element, so a whole interaction fits in one call. The
 session is private to the run and closed when the run ends; it is not the user's Chrome, and verification never reuses
 it. Sessions, the request policy and the live view are in [BROWSER.md](BROWSER.md).

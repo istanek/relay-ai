@@ -215,7 +215,7 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
     // ...and when the server moved on without deciding, main cancels what is held first.
     if (request.action !== "decide" && session.pending.size) cancelPending(session, "no decision came before the next action");
     // An element named by a CSS selector gets its ref first, as in main: exactly one element of the page carries it (`css`).
-    if (request.selector !== undefined) {
+    if (request.selector !== undefined && request.action !== "wait") {
       const found = (session.page?.elements ?? []).filter(item => item.css === request.selector);
       if (found.length !== 1) return reply(session, { error: found.length ? `selector ${request.selector} matches ${found.length} elements; it must match exactly one`
         : `selector ${request.selector} matches no element on the current page; take a snapshot, or wait if it appears later` });
@@ -227,16 +227,21 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
         return reply(session, { navigated: true, page: snapshot(session), ...(session.page.canvases ? { canvases: session.page.canvases } : {}) });
       }
       case "snapshot": return reply(session, { page: snapshot(session, request.filter), ...(session.page.canvases ? { canvases: session.page.canvases } : {}) });
-      case "click": case "fill": case "press": {
+      case "click": case "fill": case "select": case "focus": case "press": {
         const target = request.action === "press" ? (session.page.focusedFacts ?? (session.page.focused ? facts(session, session.page.focused) : { ref: "", tag: "body", role: "document", name: session.page.title })) : facts(session, request.ref);
         if (!target) return reply(session, { error: `ref ${request.ref} is not on the current page; take a snapshot` });
         const element = { element: target, fingerprint: fingerprint(target) };
         const refusal = actionRefusal(request.action, target, { covered: session.page.covered?.[target.ref], key: request.key ? parseKey(request.key) : undefined, value: request.value });
         if (request.phase === "inspect") return reply(session, refusal ? { ...element, error: refusal } : element);
-        const thing = request.action === "click" ? "element" : request.action === "fill" ? "field" : "focused element", done = request.action === "click" ? "clicked" : request.action === "fill" ? "typed" : "pressed";
+        const thing = request.action === "click" || request.action === "focus" ? "element" : request.action === "press" ? "focused element" : "field";
+        const done = { click: "clicked", fill: "typed", select: "chosen", focus: "focused", press: "pressed" }[request.action];
         if (request.expect && request.expect !== element.fingerprint) return reply(session, { ...element, error: `the ${thing} changed after it was checked; nothing was ${done}` });
         if (refusal) return reply(session, { ...element, error: refusal });
+        // A list takes one of its options, by value or label, as main's page script chooses it.
+        const options = request.action === "select" ? session.page.elements.find(item => item.ref === request.ref)?.options : undefined;
+        if (options && !options.includes(request.value)) return reply(session, { ...element, error: `no option '${request.value}' in ${request.ref}; options: ${options.join(", ")}` });
         acted.push(structuredClone(request));
+        if (request.action === "focus") session.page.focused = request.ref;
         // A value typed into a password field, or one the server calls secret, never reaches an external site.
         if (request.action === "fill" && request.value && (request.secret || target.type === "password")) session.secrets.add(request.value);
         const acting = { action: request.action, held: [], refused: [], sent: [], allow: request.allowRequests === true }, before = session.url;
@@ -272,8 +277,14 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
         return reply(session, { page: snapshot(session) });
       }
       case "wait": {
+        const within = `within ${((request.ms ?? 5000) / 1000).toFixed(1).replace(/\.0$/, "")} s`;
+        // A selector waits for any element of the page that carries it (`css`), as main waits for one that is visible.
+        if (request.selector !== undefined) {
+          const found = (session.page.elements ?? []).some(item => item.css === request.selector);
+          return reply(session, { page: snapshot(session), found, ...(found ? {} : { error: `no element matching '${request.selector.slice(0, 80)}' became visible ${within}` }) });
+        }
         const found = request.text === undefined || session.page.text.toLowerCase().includes(request.text.toLowerCase());
-        return reply(session, { page: snapshot(session), ...(request.text !== undefined ? { found } : {}), ...(found ? {} : { error: `'${request.text.slice(0, 80)}' did not appear within ${((request.ms ?? 5000) / 1000).toFixed(1).replace(/\.0$/, "")} s` }) });
+        return reply(session, { page: snapshot(session), ...(request.text !== undefined ? { found } : {}), ...(found ? {} : { error: `'${request.text.slice(0, 80)}' did not appear ${within}` }) });
       }
       case "screenshot": {
         const shot = typeof screenshot === "function" ? screenshot(session) : screenshot;

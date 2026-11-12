@@ -35,7 +35,7 @@ import { ACTIVE_IN_ROOT, CLIPBOARD_REFUSAL, DEEP_ACTIVE, DESCRIBE_ELEMENT, NO_NA
  * nothing more.
  */
 
-const ACTIONS = new Set(["open", "snapshot", "viewport", "click", "fill", "press", "scroll", "wait", "screenshot", "back", "close", "decide"]);
+const ACTIONS = new Set(["open", "snapshot", "viewport", "click", "fill", "select", "focus", "press", "scroll", "wait", "screenshot", "back", "close", "decide"]);
 const MAX_SESSIONS = 3, IDLE_CLOSE_MS = 10 * 60 * 1000, IDLE_FRAME_MS = 2000;
 const OPEN_MS = 20_000, ACTION_MS = 10_000, CEILING_MS = 30_000;
 const CONSOLE_RING = 100, REQUEST_RING = 30, WORLD = 1001;
@@ -119,10 +119,11 @@ function validate(request) {
   text("url", 4096, request.action === "open"); text("root", 4096, request.action === "open");
   if (request.action === "open" && !isAbsolute(request.root)) throw new TypeError("browser open needs the absolute workspace root.");
   text("selector", 300);
-  text("ref", 12, (request.action === "click" || request.action === "fill") && request.selector === undefined); text("value", 4000, request.action === "fill"); text("text", 4000);
+  const fills = request.action === "fill" || request.action === "select";
+  text("ref", 12, (request.action === "click" || request.action === "focus" || fills) && request.selector === undefined); text("value", 4000, fills); text("text", 4000);
   text("key", 40, request.action === "press"); text("filter", 200); text("expect", 64);
-  if (request.action === "wait" && request.text === undefined && request.ms === undefined) throw new TypeError("browser wait needs text or ms.");
-  integer("amount", -20000, 20000); integer("ms", 100, 10000); integer("timeoutMs", 1000, CEILING_MS);
+  if (request.action === "wait" && request.text === undefined && request.selector === undefined && request.ms === undefined) throw new TypeError("browser wait needs text, selector or ms.");
+  integer("amount", -20000, 20000); integer("ms", 1, 10000); integer("timeoutMs", 1000, CEILING_MS);
   integer("width", 240, 2560); integer("height", 240, 1600);
   if (request.action === "viewport" && (request.width === undefined || request.height === undefined)) throw new TypeError("browser viewport needs width and height in CSS pixels.");
   if (request.phase !== undefined && request.phase !== "inspect") throw new TypeError("browser phase can only be inspect.");
@@ -897,10 +898,11 @@ class BrowserSession {
 
   /**
    * `stop` ends with the action (an abort or its time limit): no input reaches the page after it. An element named by
-   * a CSS selector gets its ref first, so every action below works on refs alone.
+   * a CSS selector gets its ref first, so every action below works on refs alone. wait is the exception: its selector
+   * names what it waits for, any element that matches and is visible, and nothing may match yet.
    */
   async perform(request, stop) {
-    if (request.selector !== undefined) {
+    if (request.selector !== undefined && request.action !== "wait") {
       const found = await this.isolated("locate", { selector: request.selector }, 3000);
       if (!found?.ref) return { error: found?.error ?? "the page did not answer for the selector; take a snapshot" };
       request = { ...request, ref: found.ref };
@@ -910,7 +912,8 @@ class BrowserSession {
       case "snapshot": return this.snapshot(request, { canvases: true });
       case "viewport": return this.resizeViewport(request, stop);
       case "click": return this.click(request, stop);
-      case "fill": return this.fill(request, stop);
+      case "fill": case "select": return this.fill(request, stop);
+      case "focus": return this.focus(request, stop);
       case "press": return this.press(request, stop);
       case "scroll": return this.scroll(request, stop);
       case "wait": return this.wait(request, stop);
@@ -1142,9 +1145,9 @@ class BrowserSession {
     const facts = target.facts, element = { element: facts, fingerprint: fingerprint(facts) };
     let key;
     if (request.key) { try { key = parseKey(request.key); } catch (error) { return { ...element, error: error.message }; } }
-    const refusal = actionRefusal("fill", facts, { key, value: request.value });
+    const refusal = actionRefusal(request.action, facts, { key, value: request.value });
     if (request.phase === "inspect") return refusal ? { ...element, error: refusal } : element;
-    if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the field changed after it was checked; nothing was typed" };
+    if (request.expect && request.expect !== element.fingerprint) return { ...element, error: `the field changed after it was checked; nothing was ${request.action === "select" ? "chosen" : "typed"}` };
     if (refusal) return { ...element, error: refusal };
     stop?.throwIfAborted();
     // A value typed into a password field (or one the server calls secret) never reaches an external site.
@@ -1168,6 +1171,28 @@ class BrowserSession {
     }
     // An Enter after an abort would send a form nobody is waiting for.
     if (key && !stop?.aborted) this.input(keyEvents(key));
+    return this.afterInput(before, watch, element, gesture);
+  }
+
+  /** focus: the keyboard focus goes to the element. A page may answer its focus event with a request: screened like any action's. */
+  async focus(request, stop) {
+    if (request.phase !== "inspect") await this.firstPaint(stop);
+    const target = await this.isolated("resolve", { ref: request.ref, scroll: true, hitTest: false, secrets: request.phase !== "inspect" }, 3000);
+    if (!target?.facts) return { error: target?.error ?? `ref ${request.ref} is not on the current page; take a snapshot` };
+    const facts = target.facts, element = { element: facts, fingerprint: fingerprint(facts) }, refusal = actionRefusal("focus", facts);
+    if (request.phase === "inspect") return refusal ? { ...element, error: refusal } : element;
+    if (request.expect && request.expect !== element.fingerprint) return { ...element, error: "the element changed after it was checked; nothing was focused" };
+    if (refusal) return { ...element, error: refusal };
+    stop?.throwIfAborted();
+    this.addSecrets(target.secrets);
+    const before = this.navigations, watch = this.watchNavigation(), gesture = this.beginGesture();
+    this.beginActing(before, undefined, request.allowRequests, facts);
+    const focused = await this.isolated("focus", { ref: request.ref }, 3000);
+    if (focused?.error || !focused?.focused) {
+      const error = focused?.error ?? `${describeTarget(facts)} did not take the keyboard focus; only fields, controls and elements with a tabindex can`;
+      if (!this.acting?.seen) { watch.dispose(); return { ...element, error }; }
+      return this.afterInput(before, watch, { ...element, error }, gesture);
+    }
     return this.afterInput(before, watch, element, gesture);
   }
 
@@ -1238,13 +1263,20 @@ class BrowserSession {
   }
 
   async wait(request, signal) {
-    const limit = request.ms ?? 5000, started = Date.now();
-    if (request.text === undefined) { await abortable(delay(limit), signal); return this.snapshot(request); }
+    const limit = request.ms ?? 5000, started = Date.now(), awaited = request.selector ?? request.text;
+    if (awaited === undefined) { await abortable(delay(limit), signal); return this.snapshot(request); }
+    // What is awaited: an element matching the selector that is visible (a check's wait_for), or text on the page.
+    const look = request.selector !== undefined ? ["hasVisible", { selector: request.selector }] : ["hasText", { text: request.text }];
     for (;;) {
       let found = false;
-      try { found = Boolean((await this.isolated("hasText", { text: request.text }, 1000))?.found); } catch { /* Between documents: try again. */ }
+      try {
+        const seen = await this.isolated(look[0], look[1], 1000);
+        if (seen?.error) return { ...(await this.snapshot(request)), found: false, error: seen.error };
+        found = Boolean(seen?.found);
+      } catch { /* Between documents: try again. */ }
       if (found) return { ...(await this.snapshot(request)), found: true };
-      if (Date.now() - started >= limit) return { ...(await this.snapshot(request)), found: false, error: `'${request.text.slice(0, 80)}' did not appear within ${seconds(limit)} s` };
+      if (Date.now() - started >= limit) return { ...(await this.snapshot(request)), found: false,
+        error: request.selector !== undefined ? `no element matching '${request.selector.slice(0, 80)}' became visible within ${seconds(limit)} s` : `'${awaited.slice(0, 80)}' did not appear within ${seconds(limit)} s` };
       await abortable(delay(100), signal);
     }
   }

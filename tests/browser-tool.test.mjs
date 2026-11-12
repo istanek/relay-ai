@@ -212,14 +212,18 @@ test("each action names what it is missing, and the schema's bounds use the shar
   const cases = [
     [{ action: "open" }, /browser open needs url/], [{ action: "click" }, /browser click needs ref from the latest snapshot, such as e3/],
     [{ action: "click", ref: "Save" }, /browser ref must be an element ref such as e3.*received 'Save'/], [{ action: "fill", ref: "e1" }, /browser fill needs value/],
+    [{ action: "select", ref: "e1" }, /browser select needs value: the option's value or its label/], [{ action: "focus" }, /browser focus needs ref from the latest snapshot/],
+    [{ action: "wait_for" }, /browser wait_for needs selector/], [{ action: "wait_for", ref: "e1" }, /browser wait_for needs selector/], [{ action: "wait", selector: "#x" }, /browser wait does not take selector/],
+    [{ action: "reload" }, /browser reload needs an open page; open one first/],
     [{ action: "press" }, /browser press needs key/], [{ action: "press", key: "Hyper+Q" }, /browser key: Unknown modifier Hyper/], [{ action: "fill", ref: "e1", value: "x", key: "Bogus" }, /browser key: Unknown key Bogus/],
     [{ action: "wait" }, /browser wait needs text or ms/], [{ action: "wait", text: "" }, /browser wait needs text or ms/], [{ action: "snapshot", text: "x".repeat(201) }, /at most 200 characters/],
-    [{ action: "wait", ms: 50 }, /browser\.ms must be an integer from 100 to 10000; received 50\./], [{ action: "scroll", amount: 30000 }, /browser\.amount must be an integer from -20000 to 20000; received 30000\./],
+    // A wait is as short as a check's wait step may be (1 ms) since 2026-11-12.
+    [{ action: "wait", ms: 0 }, /browser\.ms must be an integer from 1 to 10000; received 0\./], [{ action: "scroll", amount: 30000 }, /browser\.amount must be an integer from -20000 to 20000; received 30000\./],
     // The call's action list ends with steps since 2026-11-12: the action that names a sequence.
-    [{ action: "fly" }, /browser\.action must be one of open, snapshot, viewport, click, fill, press, scroll, wait, screenshot, back, close, steps; received "fly"\./],
+    [{ action: "fly" }, /browser\.action must be one of open, snapshot, viewport, click, fill, select, focus, press, reload, scroll, wait, wait_for, screenshot, back, close, steps; received "fly"\./],
     [{ action: "open", url: "a.html", xpath: "//x" }, /browser\.xpath is unknown/],
-    // A selector names the element of click, fill and scroll, in the plain CSS a check's step takes.
-    [{ action: "open", url: "a.html", selector: "#x" }, /browser open does not take selector; it names the element for click, fill and scroll/],
+    // A selector names the element of click, fill, select, focus and scroll, in the plain CSS a check's step takes.
+    [{ action: "open", url: "a.html", selector: "#x" }, /browser open does not take selector; it names the element for click, fill, select, focus and scroll, and what wait_for waits for/],
     [{ action: "click", ref: "e1", selector: "#x" }, /browser click takes ref or selector, not both/],
     [{ action: "click", selector: "text=Save" }, /browser click selector: "text=Save" is Playwright syntax; use plain CSS/],
     // A call is one action or steps, and every step is checked before any runs.
@@ -227,13 +231,13 @@ test("each action names what it is missing, and the schema's bounds use the shar
     [{ action: "open", url: "a.html", steps: [{ action: "snapshot" }] }, /browser takes one action or steps, not both; put action, url into a step/],
     [{ steps: [{ action: "open", url: "a.html" }, { action: "click" }] }, /Step 2: browser click needs ref from the latest snapshot/],
     [{ steps: [{ action: "screenshot" }, { action: "snapshot" }] }, /Step 1: browser screenshot ends a sequence; make it the last step/],
-    [{ steps: [{ action: "wait", ms: 50 }] }, /browser\.steps\[\]\.ms must be an integer from 100 to 10000; received 50\./],
+    [{ steps: [{ action: "wait", ms: 0 }] }, /browser\.steps\[\]\.ms must be an integer from 1 to 10000; received 0\./],
     [{ steps: [{ url: "a.html" }] }, /browser\.steps\[\]\.action is required/],
     [{ steps: new Array(13).fill({ action: "snapshot" }) }, /browser\.steps must be an array with at most 12 items; received 13 items\./],
     // The action steps names the sequence: it needs one, takes nothing else beside it, and is no step itself.
     [{ action: "steps" }, /browser action steps needs steps: the actions to run, each with its own action/],
     [{ action: "steps", url: "a.html", steps: [{ action: "snapshot" }] }, /browser takes one action or steps, not both; put url into a step/],
-    [{ steps: [{ action: "steps" }] }, /browser\.steps\[\]\.action must be one of open, snapshot, viewport, click, fill, press, scroll, wait, screenshot, back, close; received "steps"\./],
+    [{ steps: [{ action: "steps" }] }, /browser\.steps\[\]\.action must be one of open, snapshot, viewport, click, fill, select, focus, press, reload, scroll, wait, wait_for, screenshot, back, close; received "steps"\./],
   ];
   for (const [args, message] of cases) await assert.rejects(browse(args), message, json(args));
   assert.equal(browser.calls.length, 0);
