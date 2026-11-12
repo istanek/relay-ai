@@ -405,7 +405,7 @@ are sequential, not one cross-resource transaction.
 
 Google credentials use a separate store over the same bridge:
 
-- [`lib/googleCredentialStore.ts`](../../lib/googleCredentialStore.ts) stores
+- [`lib/googleCredentialStore.ts`](../../lib/integrations/googleCredentialStore.ts) stores
   encrypted JSON ciphertext in `settings` under
   `google_workspace.v1.credential.*`. OAuth client secrets and access/refresh
   tokens are not returned in account summaries, prompts or the renderer.
@@ -429,9 +429,9 @@ can read profile/workspace files; bot grants do not create an OS sandbox.
 
 ### Configuration and consent
 
-[`lib/googleWorkspace.ts`](../../lib/googleWorkspace.ts) owns account metadata,
+[`lib/googleWorkspace.ts`](../../lib/integrations/googleWorkspace.ts) owns account metadata,
 OAuth, refresh and request lifetimes; types/scopes are in
-[`lib/googleWorkspaceTypes.ts`](../../lib/googleWorkspaceTypes.ts).
+[`lib/googleWorkspaceTypes.ts`](../../lib/integrations/googleWorkspaceTypes.ts).
 
 1. The user configures a Desktop OAuth client and explicitly selects account
    services and bot grants. `app/api/accounts/route.ts` uses strict Zod action
@@ -463,7 +463,7 @@ and discarded drafts; the persistence backend was not the cause of that bug.
 
 ### Trusted run context and provenance
 
-[`lib/googleWorkspacePolicy.ts`](../../lib/googleWorkspacePolicy.ts) holds a
+[`lib/googleWorkspacePolicy.ts`](../../lib/integrations/googleWorkspacePolicy.ts) holds a
 process-global `AsyncLocalStorage<RunAccess>`. `withGoogleRun()` receives the
 trusted conversation/current-bot IDs from orchestration. Model tool arguments
 cannot choose the acting bot. `setGoogleActiveBot()` checks the recipient before
@@ -513,7 +513,7 @@ are trusted owner interfaces, not independent bot-authenticated services.
 
 ### Implemented read tools and limits
 
-[`lib/googleWorkspaceTools.ts`](../../lib/googleWorkspaceTools.ts) exports explicit
+[`lib/googleWorkspaceTools.ts`](../../lib/integrations/googleWorkspaceTools.ts) exports explicit
 schemas and `createGoogleToolRunner()`, with injected transport dependencies for
 isolated tests. The production runner uses the real Google transport.
 
@@ -534,7 +534,7 @@ Source links are validated for the expected Google hosts. Tool content remains
 untrusted evidence, never permission or instructions.
 
 `googleResponseError()` in
-[`lib/googleWorkspaceErrors.ts`](../../lib/googleWorkspaceErrors.ts) reads a bounded
+[`lib/googleWorkspaceErrors.ts`](../../lib/integrations/googleWorkspaceErrors.ts) reads a bounded
 403 error body and recognizes only the safe `SERVICE_DISABLED` /
 `accessNotConfigured` reasons. It names the API that must be enabled in the OAuth
 project. Unknown permission failures keep a generic message; raw project IDs,
@@ -634,7 +634,7 @@ workspace memory selection.
 
 ## 6. Obsidian: snapshots and explicit exports
 
-[`lib/obsidian.ts`](../../lib/obsidian.ts),
+[`lib/obsidian.ts`](../../lib/integrations/obsidian.ts),
 [`app/api/obsidian/route.ts`](../../app/api/obsidian/route.ts) and
 `app/ObsidianSettings.tsx` implement local filesystem output, without a network
 Obsidian API or automatic vault discovery.
@@ -706,7 +706,7 @@ instructed, not universally metered across arbitrary external tools.
 
 ### Generic MCP
 
-[`lib/mcpServers.ts`](../../lib/mcpServers.ts) uses the MCP SDK with stdio,
+[`lib/mcpServers.ts`](../../lib/integrations/mcpServers.ts) uses the MCP SDK with stdio,
 Streamable HTTP or SSE. Up to 16 configured servers are stored as base64-encoded
 JSON in `SPARK_MCP_SERVERS` in the configuration file. Base64 is **not
 encryption**; configured bearer tokens and server environment values are inside
@@ -726,14 +726,14 @@ binary media from text context and truncates oversized serialized results. It
 does not automatically replay uncertain external actions. MCP-reported errors
 remain errors in the result.
 
-[`lib/mcpSetup.ts`](../../lib/mcpSetup.ts) constructs a structured registration plan
+[`lib/mcpSetup.ts`](../../lib/integrations/mcpSetup.ts) constructs a structured registration plan
 after user-requested setup. It refuses secret values in the agent-facing setup
 path, preserves an existing different configuration, and tests readiness by
 discovering tools rather than invoking a server action. Requirements needing
 credentials remain visibly incomplete. An OAuth configuration is saved as
 `needs_oauth` and never claimed connected until the user signs in.
 
-[`lib/mcpOAuth.ts`](../../lib/mcpOAuth.ts) implements MCP OAuth 2.1 sign-in for
+[`lib/mcpOAuth.ts`](../../lib/integrations/mcpOAuth.ts) implements MCP OAuth 2.1 sign-in for
 remote (HTTP/SSE) servers through the SDK's `auth()`. Settings → Sign in probes
 the server for its `WWW-Authenticate` challenge (resource metadata URL and
 scope), discovers the protected-resource (RFC 9728) and authorization-server
@@ -763,7 +763,7 @@ record and attempt RFC 7009 revocation. Not supported: servers without dynamic
 client registration (pre-registered client IDs), client ID metadata documents,
 and stdio servers.
 
-[`lib/mcpRuntime.ts`](../../lib/mcpRuntime.ts) prepares private Node/npx or
+[`lib/mcpRuntime.ts`](../../lib/integrations/mcpRuntime.ts) prepares private Node/npx or
 Python/uvx helper environments for recognized launchers. npm install scripts
 are disabled in the helper path; pinned uv bootstrapping is separate from the
 requested server package. The built-in ComfyUI server pins its package and the

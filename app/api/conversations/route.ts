@@ -5,7 +5,7 @@ import { assertBotRoutingTransfer, bindBotRoutingTransfer } from "@/lib/botRouti
 import { assertCodingRoute, automaticCodingConfig, bindCodingRoute } from "@/lib/codingRouting";
 import { codingStore } from "@/lib/codingOrchestrationState";
 import { registerRoutingUsageTarget } from "@/lib/jevRoutingUsage";
-import { isPortableFixer } from "@/lib/portableFixer";
+import { isPortableFixer } from "@/lib/integrations/portableFixer";
 import { searchConversations } from "@/lib/storage/conversationSearch";
 import { codingActivities } from "@/lib/codingActivity";
 import { attemptActivities } from "@/lib/attemptActivity";

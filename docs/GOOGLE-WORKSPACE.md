@@ -122,12 +122,12 @@ accounts in this version.
 
 ## Implementation and validation
 
-- `lib/googleWorkspace.ts`: account settings, OAuth lifecycle, token refresh,
+- `lib/integrations/googleWorkspace.ts`: account settings, OAuth lifecycle, token refresh,
   revocation and restricted Google API requests.
-- `lib/googleCredentialStore.ts`, `electron/main.js`: encrypted credential storage
+- `lib/integrations/googleCredentialStore.ts`, `electron/main.js`: encrypted credential storage
   and system-browser authorization, without renderer token access.
-- `lib/googleWorkspaceTools.ts`: six bounded read adapters.
-- `lib/googleWorkspacePolicy.ts`: active-bot grants, conversation provenance,
+- `lib/integrations/googleWorkspaceTools.ts`: six bounded read adapters.
+- `lib/integrations/googleWorkspacePolicy.ts`: active-bot grants, conversation provenance,
   worker intersections and account bindings for schedules.
 - `app/AccountsSettings.tsx`, `app/api/accounts/route.ts`: account configuration,
   service/bot access, connection checks and lifecycle controls.

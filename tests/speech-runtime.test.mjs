@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { chooseWhisperAssets, WHISPER_MODELS, WHISPER_VAD, whisperSupport } from "../lib/speechRuntime.ts";
+import { chooseWhisperAssets, WHISPER_MODELS, WHISPER_VAD, whisperSupport } from "../lib/integrations/speechRuntime.ts";
 
 const HOST = "https://github.com/ggml-org/whisper.cpp/releases/download";
 const asset = (tag, name, extra = {}) => ({ name, size: 4 * 1024 * 1024, digest: `sha256:${"a".repeat(64)}`,
@@ -60,7 +60,7 @@ test("the model is pinned to a commit and a digest, so \"base\" cannot change un
 });
 
 test("nothing is installed until a setup has written its record", async () => {
-  const { installedWhisper, speechStatus } = await import("../lib/speechInstall.ts");
+  const { installedWhisper, speechStatus } = await import("../lib/integrations/speechInstall.ts");
   const { closeDb } = await import("../lib/storage/db.ts");
   const { tempWorkspace } = await import("./helpers.mjs");
   const temp = tempWorkspace();
@@ -81,14 +81,14 @@ test("nothing is installed until a setup has written its record", async () => {
 });
 
 test("the model may come from Hugging Face and its CDN, and nowhere else", async () => {
-  const { huggingFaceHost } = await import("../lib/speechInstall.ts");
+  const { huggingFaceHost } = await import("../lib/integrations/speechInstall.ts");
   // The download redirects to a regional CDN, so the rule is the domain rather than the hosts seen on one machine.
   for (const host of ["huggingface.co", "us.aws.cdn.hf.co", "eu.aws.cdn.hf.co", "cdn-lfs.huggingface.co"]) assert.equal(huggingFaceHost(host), true, host);
   for (const host of ["example.org", "huggingface.co.attacker.com", "hf.co.attacker.com", "nothuggingface.co", ""]) assert.equal(huggingFaceHost(host), false, host);
 });
 
 test("the installed build is read from the record at its root, not from beside the executable", async () => {
-  const { installedWhisper, speechHome } = await import("../lib/speechInstall.ts");
+  const { installedWhisper, speechHome } = await import("../lib/integrations/speechInstall.ts");
   const { setSetting, closeDb } = await import("../lib/storage/db.ts");
   const { tempWorkspace } = await import("./helpers.mjs");
   const { mkdirSync, writeFileSync } = await import("node:fs");
@@ -126,7 +126,7 @@ test("the installed build is read from the record at its root, not from beside t
 });
 
 test("a new build removes the one it replaced, and nothing else in the folder", async () => {
-  const { speechHome, sweepSupersededBuilds } = await import("../lib/speechInstall.ts");
+  const { speechHome, sweepSupersededBuilds } = await import("../lib/integrations/speechInstall.ts");
   const { closeDb } = await import("../lib/storage/db.ts");
   const { tempWorkspace } = await import("./helpers.mjs");
   const { existsSync, mkdirSync, symlinkSync, writeFileSync } = await import("node:fs");
@@ -188,7 +188,7 @@ test("the silence model is pinned the same way, and reported only once it is the
   assert.match(WHISPER_VAD.sha256, /^[a-f0-9]{64}$/);
   assert.equal(WHISPER_VAD.bytes, 885_098);
 
-  const { installedWhisper, speechHome } = await import("../lib/speechInstall.ts");
+  const { installedWhisper, speechHome } = await import("../lib/integrations/speechInstall.ts");
   const { setSetting, closeDb } = await import("../lib/storage/db.ts");
   const { tempWorkspace } = await import("./helpers.mjs");
   const { mkdirSync, writeFileSync } = await import("node:fs");

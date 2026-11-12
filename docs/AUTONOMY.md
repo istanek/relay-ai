@@ -329,7 +329,7 @@ the card has no "Approve and stop asking", because switching to Auto would not
 stop the pause):
 
 - **Carrying out.** In a chat that holds Gmail, Drive or Calendar content (the
-  provenance `lib/googleWorkspacePolicy.ts` records): `fetch_page`, or the
+  provenance `lib/integrations/googleWorkspacePolicy.ts` records): `fetch_page`, or the
   browser's `open`, to a web address whose host the user's own message in the
   chat does not name, and every `mcp_call`. Before this a crafted email could
   have the model fetch an address of its sender's with mailbox text in the

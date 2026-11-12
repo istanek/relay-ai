@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { googleResponseError } from "../lib/googleWorkspaceErrors.ts";
-import { createGoogleToolRunner } from "../lib/googleWorkspaceTools.ts";
+import { googleResponseError } from "../lib/integrations/googleWorkspaceErrors.ts";
+import { createGoogleToolRunner } from "../lib/integrations/googleWorkspaceTools.ts";
 
 test("disabled Google APIs give the exact setup action without forwarding Google response details", async () => {
   for (const reason of ["SERVICE_DISABLED", "accessNotConfigured"]) {

@@ -4,10 +4,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
 import { closeDb } from "../lib/storage/db.ts";
-import { disconnectMcp, listMcpTools, mcpServers, publicMcpServers, removeMcpServer, saveMcpServer } from "../lib/mcpServers.ts";
+import { disconnectMcp, listMcpTools, mcpServers, publicMcpServers, removeMcpServer, saveMcpServer } from "../lib/integrations/mcpServers.ts";
 import { availableTools } from "../lib/tools/tools.ts";
-import { BUILT_IN_MCP_SERVERS, COMFYUI_RESOLVED_AT } from "../lib/mcpBuiltIn.ts";
-import { uvxLaunch } from "../lib/mcpRuntime.ts";
+import { BUILT_IN_MCP_SERVERS, COMFYUI_RESOLVED_AT } from "../lib/integrations/mcpBuiltIn.ts";
+import { uvxLaunch } from "../lib/integrations/mcpRuntime.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -29,7 +29,7 @@ test("a profile that has configured nothing already has ComfyUI", () => {
   assert.ok(server, "ComfyUI is in the list");
   assert.equal(server.enabled, false, "listed, but off until the user turns it on");
   assert.equal(server.transport, "stdio");
-  // uvx is one of the two launchers lib/mcpRuntime.ts bootstraps, so the first Connect installs the package itself.
+  // uvx is one of the two launchers lib/integrations/mcpRuntime.ts bootstraps, so the first Connect installs the package itself.
   assert.equal(server.command, "uvx");
   // Pinned: the server is unmaintained against a moving SDK, and an unpinned resolve is what broke 1.5.0. The cutoff
   // pins what those two pull in (below).
@@ -46,7 +46,7 @@ test("a profile that has configured nothing already has ComfyUI", () => {
 
 // The two pins fixed the server and the SDK, but uvx resolved everything they pull in afresh on every install
 // (2026-10-21). Only the launch line is checked here: whether that resolution installs needs PyPI, and has to be tried
-// once online on Windows ARM64 (lib/mcpBuiltIn.ts).
+// once online on Windows ARM64 (lib/integrations/mcpBuiltIn.ts).
 test("ComfyUI's launch line has uv resolve as of a fixed moment, given before the package, inside the server's own folder", async () => {
   const root = setup();
   const folder = join(root, "agent", "mcp", "comfyui"), bin = join(folder, ".venv", process.platform === "win32" ? "Scripts" : "bin");

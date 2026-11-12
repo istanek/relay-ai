@@ -440,7 +440,7 @@ test('Relay takes the expected extension version from the manifest it bundles, l
   assert.ok(onStart.length > 0 && onStart.length < 1500, 'the start handler is where this test expects it');
   assert.match(onStart, /if \(extensionOutdated\) desktopLog\("warn", "chrome\.extension\.outdated", \{ expected: expectedExtensionVersion, running: extensionVersion \}\)/);
   assert.match(onStart, /'relay-chrome-extension'/);
-  const { chromeExtensionOutdatedBanner } = await import('../lib/chromeReadEnd.ts');
+  const { chromeExtensionOutdatedBanner } = await import('../lib/integrations/chromeReadEnd.ts');
   assert.match(chromeExtensionOutdatedBanner('0.3.7', '0.3.5'), /^Reload Relay Tab in chrome:\/\/extensions \(expected 0\.3\.7, running 0\.3\.5\)\./);
   assert.match(chromeExtensionOutdatedBanner('0.3.7', 'unreported'), /\(expected 0\.3\.7, running an older version\)/);
   // app/ScreenShare.tsx has no component harness; pin that it shows this banner from both the live event and Share screen.
@@ -448,7 +448,7 @@ test('Relay takes the expected extension version from the manifest it bundles, l
   assert.match(page, /window\.addEventListener\("relay-chrome-extension", reported\)/);
   assert.match(page, /if \(capability\.chromeExtension\) setExtensionOutdated\(/);
   assert.match(page, /\{extensionOutdated && <span role="alert">\{chromeExtensionOutdatedBanner\(extensionOutdated\.expected, extensionOutdated\.running\)\}/);
-  assert.match(readFileSync(new URL('../lib/screenRoute.ts', import.meta.url), 'utf8'), /chromeExtension: chromeTabBridge\(\)\?\.extension\?\.\(\) \?\? null/);
+  assert.match(readFileSync(new URL('../lib/integrations/screenRoute.ts', import.meta.url), 'utf8'), /chromeExtension: chromeTabBridge\(\)\?\.extension\?\.\(\) \?\? null/);
 });
 
 test('the bridge keeps what the extension did during the latest automatic invitation, and Relay can forget every browser', async t => {

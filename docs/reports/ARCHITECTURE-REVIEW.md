@@ -111,7 +111,7 @@ existující mechanismy by přidalo další vrstvu rozporů.
   by dnes bylo nepravdivé: [httpPerimeter.ts](../../lib/security/httpPerimeter.ts), [proxy.ts](../../proxy.ts).
 - Google má per-bot i parent omezení, provenance odvozených dat a aktuální
   kontrolu přístupu. Obecná paměť neukládá obsah chráněné Google historie:
-  [googleWorkspacePolicy.ts](../../lib/googleWorkspacePolicy.ts), [agentMemory.ts](../../lib/memory/agentMemory.ts).
+  [googleWorkspacePolicy.ts](../../lib/integrations/googleWorkspacePolicy.ts), [agentMemory.ts](../../lib/memory/agentMemory.ts).
 - Desktop používá OS úložiště klíčů a renderer nedostává dešifrovací bridge.
   Diagnostika rozlišuje nedostupné šifrování; shell nadále pracuje s
   oprávněními uživatele, nikoli v univerzálním sandboxu: [secretStore.ts](../../lib/security/secretStore.ts).
@@ -187,7 +187,7 @@ položky jako retained, bez automatického spuštění.
 [execution.ts](../../lib/execution.ts), ř. 53–68, zkontroluje abort, vybere
 terminal outcome, pak čeká na closeBrowserSession a bez nové kontroly
 zavolá finishRun. Browser close může čekat až pět sekund
-([browserTool.ts](../../lib/browserTool.ts), ř. 179–184).
+([browserTool.ts](../../lib/integrations/browserTool.ts), ř. 179–184).
 
 Stop během tohoto čekání může být přijat, ale uložený výsledek zůstane
 completed. Nový runStop helper správně chrání automatické pokračování

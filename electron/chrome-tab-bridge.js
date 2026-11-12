@@ -144,7 +144,7 @@ export function createChromeTabBridge({ onStop, onStart, trustStore, now = Date.
     // decision. Entries remain bounded and never survive their connection.
     if (bindings.size > 64) bindings.delete(bindings.keys().next().value);
     // The snapshot itself never leaves the bridge. Only this fixed flag does: whether the extension bound the scroll
-    // position (0.3.5+), so Relay may accept an older observation of it (lib/sharedScreen.ts). 0.3.4 never sets it.
+    // position (0.3.5+), so Relay may accept an older observation of it (lib/integrations/sharedScreen.ts). 0.3.4 never sets it.
     const scrollBound = Number.isFinite(snapshot?.viewport?.pageX) && Number.isFinite(snapshot?.viewport?.pageY);
     return { sourceId: s.id, binding, ...(scrollBound ? { scrollBound: true } : {}) };
   }

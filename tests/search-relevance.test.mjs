@@ -8,7 +8,7 @@ import { prioritizeSearchResults } from "../lib/tools/searchRelevance.ts";
 import { executeTool } from "../lib/tools/tools.ts";
 import { getBot } from "../lib/bots.ts";
 import { codingStore, pinCodingConfig, prepareCodingConfig } from "../lib/codingOrchestrationState.ts";
-import { recordGoogleSource } from "../lib/googleWorkspacePolicy.ts";
+import { recordGoogleSource } from "../lib/integrations/googleWorkspacePolicy.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const originalEnv = { ...process.env }, originalFetch = globalThis.fetch, cleanup = [];

@@ -2,7 +2,7 @@ import { bots, getBot } from "./bots";
 import { botIdentity, type BotIdentity, type BotProfile } from "./botTypes";
 import { db, getConversation, getConversationDelegation, listMessages } from "./storage/db";
 import { judgeSpecialist } from "./typesafe";
-import { assertGoogleConversationAccess, inheritGoogleSources } from "./googleWorkspacePolicy";
+import { assertGoogleConversationAccess, inheritGoogleSources } from "./integrations/googleWorkspacePolicy";
 import type { AgentRun } from "./types";
 import { explicitCodingAction } from "./codingRequest";
 

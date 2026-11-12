@@ -8,8 +8,8 @@ import { tempWorkspace } from "./helpers.mjs";
 import { addMessage, closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { buildReceipt } from "../lib/storage/receipts.ts";
-import { callMcpTool, disconnectMcp, saveMcpServer } from "../lib/mcpServers.ts";
-import { loopbackImageUrl } from "../lib/mcpImages.ts";
+import { callMcpTool, disconnectMcp, saveMcpServer } from "../lib/integrations/mcpServers.ts";
+import { loopbackImageUrl } from "../lib/integrations/mcpImages.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {

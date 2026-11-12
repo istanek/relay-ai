@@ -1,7 +1,7 @@
 import type { SearchResult } from "./search";
 import { judgeStart } from "../typesafe";
 import { harnessSettings, jevEnabled } from "../storage/harnessSettings";
-import { hasGoogleSources } from "../googleWorkspacePolicy";
+import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { codingReviewApplicability } from "../reviewApplicability";
 import { getRun } from "../storage/db";
 import { taskContext } from "../taskCoordinator";

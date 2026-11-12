@@ -1,6 +1,6 @@
 /** One line of the conversation, in the shape the OpenAI chat API expects. */
 import type { BotIdentity, BotHandoff } from "./botTypes";
-import type { BrowserApprovalPreview } from "./browserTypes";
+import type { BrowserApprovalPreview } from "./integrations/browserTypes";
 import type { ReasoningChoice } from "./models/reasoning";
 import type { ModelThinking } from "./models/reasoningMenu";
 import type { ReviewCorrection, ReviewRevision } from "./answerRevision";
@@ -159,7 +159,7 @@ export type ScheduledTaskPreview = { bot: BotIdentity; requestedBy: BotIdentity;
 export type ToolApprovalRequest = { id: string; conversationId: string; runId: string; tool: string; workspace: string; args: Record<string, unknown>; created: number; handoff?: { from: BotIdentity; to: BotIdentity; reason: string }; schedule?: ScheduledTaskPreview; risk?: CommandRisk;
   /** A bot policy requiring individual consent even in Auto mode, independently of command risk. */
   requiredReason?: string;
-  /** A request the built-in browser holds for an external site (lib/browserTool.ts); declining it is an answer, not a stop. */
+  /** A request the built-in browser holds for an external site (lib/integrations/browserTool.ts); declining it is an answer, not a stop. */
   browser?: BrowserApprovalPreview;
   /** Server-verified relation to the run that delegated this one, for displaying its approval in the responsible parent's chat. */
   parentRunId?: string;

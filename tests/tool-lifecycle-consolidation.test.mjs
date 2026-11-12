@@ -10,14 +10,14 @@ import { tempWorkspace } from './helpers.mjs';
 import { closeDb, createConversation, db, finishRun, recoverInterruptedRuns, getRun } from '../lib/storage/db.ts';
 import { beginRun } from '../lib/runs.ts';
 import { requestRunCancellation, finalRunOutcome } from '../lib/runLifecycle.ts';
-import { callMcpTool, disconnectMcp, saveMcpServer } from '../lib/mcpServers.ts';
-import { savePictures } from '../lib/mcpImages.ts';
+import { callMcpTool, disconnectMcp, saveMcpServer } from '../lib/integrations/mcpServers.ts';
+import { savePictures } from '../lib/integrations/mcpImages.ts';
 import { operationsForRun, runToolOperation, releaseWorkspaceWriter, recordExternalOperation, assertExternalOperationReplayAllowed, releaseReviewedOperations } from '../lib/tools/toolOperations.ts';
 import { operationEffects } from '../lib/tools/operationEffects.ts';
 import { writeWorkspaceFile, startWorkspaceCommand } from '../lib/tools/workspace.ts';
 import { bindRunResources, quiesceRunResources, registerRunResource } from '../lib/runResources.ts';
 import { startBackgroundCommand, stopAllBackgroundCommands } from '../lib/tools/backgroundCommands.ts';
-import { registerMcpFromAgent } from '../lib/mcpSetup.ts';
+import { registerMcpFromAgent } from '../lib/integrations/mcpSetup.ts';
 import { installSkill } from '../lib/tools/skillInstall.ts';
 
 const initial = { ...process.env }, entries = [], cleanups = [];
@@ -119,7 +119,7 @@ test('crashed MCP owner recovers from structured process identity without replay
   writeFileSync(fixture, `import {writeFileSync} from 'node:fs';
 const {createConversation}=await import(${module('lib/storage/db.ts')});
 const {beginRun}=await import(${module('lib/runs.ts')});
-const {saveMcpServer,callMcpTool}=await import(${module('lib/mcpServers.ts')});
+const {saveMcpServer,callMcpTool}=await import(${module('lib/integrations/mcpServers.ts')});
 const {runToolOperation}=await import(${module('lib/tools/toolOperations.ts')});
 const root=${JSON.stringify(root)},entry=beginRun(createConversation('Crash fixture').id,root,'fixture','unused');
 await saveMcpServer({id:'crash',name:'Crash fixture',enabled:true,transport:'stdio',command:${JSON.stringify(node)},args:[${JSON.stringify(resolve('tests/fixtures/mcp-stateful-run.mjs'))},root],cwd:root},true);

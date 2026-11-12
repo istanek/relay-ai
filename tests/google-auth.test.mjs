@@ -4,9 +4,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
 import { closeDb, getSetting, setSetting } from "../lib/storage/db.ts";
-import { deleteGoogleCredential, readGoogleCredential, writeGoogleCredential } from "../lib/googleCredentialStore.ts";
-import { cancelGoogleAuthorization, disconnectGoogleAccount, getGoogleAccount, getGoogleWorkspaceSummary, googleApiRequest, saveGoogleOAuthClient, startGoogleAuthorization, updateGoogleAccountAccess } from "../lib/googleWorkspace.ts";
-import { GOOGLE_SERVICE_SCOPES } from "../lib/googleWorkspaceTypes.ts";
+import { deleteGoogleCredential, readGoogleCredential, writeGoogleCredential } from "../lib/integrations/googleCredentialStore.ts";
+import { cancelGoogleAuthorization, disconnectGoogleAccount, getGoogleAccount, getGoogleWorkspaceSummary, googleApiRequest, saveGoogleOAuthClient, startGoogleAuthorization, updateGoogleAccountAccess } from "../lib/integrations/googleWorkspace.ts";
+import { GOOGLE_SERVICE_SCOPES } from "../lib/integrations/googleWorkspaceTypes.ts";
 
 const originalFetch = globalThis.fetch;
 const originalDb = process.env.SPARK_CHAT_DB;

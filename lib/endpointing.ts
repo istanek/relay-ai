@@ -4,7 +4,7 @@
  * Not Silero, and deliberately. The model would run in the browser, which means shipping an ONNX runtime and a second
  * place for the speech models to live, to answer a question that is "has this person stopped talking" rather than "is
  * this speech" - and the recording is already going to whisper.cpp, which has Silero and uses it on what arrives
- * (lib/transcribe.ts). This is the part that has to run while the microphone is open, so it is the part that has to be
+ * (lib/integrations/transcribe.ts). This is the part that has to run while the microphone is open, so it is the part that has to be
  * cheap: one number per 128 ms block, no allocation, no model.
  *
  * What it costs: a quiet voice in a loud room ends the recording early. That is why the button still stops it on a

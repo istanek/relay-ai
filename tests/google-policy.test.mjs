@@ -9,16 +9,16 @@ import { runChat } from "../lib/llm.ts";
 import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { putAgentMemory, recordAgentJournal } from "../lib/memory/agentMemory.ts";
-import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from "../lib/obsidian.ts";
+import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from "../lib/integrations/obsidian.ts";
 import { learnFromRun } from "../lib/memory/learning.ts";
 import { reviewAnswer } from "../lib/typesafe.ts";
 import { beginRun } from "../lib/runs.ts";
 import { asWorker } from "../lib/workerPolicy.ts";
-import { writeGoogleCredential } from "../lib/googleCredentialStore.ts";
-import { GOOGLE_SERVICE_SCOPES } from "../lib/googleWorkspaceTypes.ts";
+import { writeGoogleCredential } from "../lib/integrations/googleCredentialStore.ts";
+import { GOOGLE_SERVICE_SCOPES } from "../lib/integrations/googleWorkspaceTypes.ts";
 import { withGoogleRun, googleAccountsForBot, googleAccountInstructions, assertGoogleToolAccess, assertGoogleConversationAccess,
   recordGoogleSource, hasGoogleSources, setGoogleActiveBot, bindGoogleWorkerConversation,
-  inheritGoogleSources, pinGoogleTaskAccounts, bindGoogleTaskConversation } from "../lib/googleWorkspacePolicy.ts";
+  inheritGoogleSources, pinGoogleTaskAccounts, bindGoogleTaskConversation } from "../lib/integrations/googleWorkspacePolicy.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const originalFetch = globalThis.fetch;

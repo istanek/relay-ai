@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSy
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parseDocument } from "yaml";
 import { agentHome } from "../memory/agentMemory";
-import { BROWSER_SKILL_NOTE, browserAvailable, isBrowserSkill } from "../browserGuidance";
+import { BROWSER_SKILL_NOTE, browserAvailable, isBrowserSkill } from "../integrations/browserGuidance";
 import { getSetting, setSetting } from "../storage/db";
 import { resolveInside } from "./workspace";
 import { inspectSkill } from "./skillCompatibility";
@@ -84,7 +84,7 @@ export function readSkill(id: string, file = "SKILL.md") {
 }
 export function previewSkill(id: string, file = "SKILL.md") { const skill = skillRegistry().find(item => item.id === id); if (!skill) throw new Error("No such skill."); return { id, file, content: read(skill.path, file) }; }
 export function skillInstructions() {
-  // In the desktop app a skill that drives a browser points to the built-in browser tool, in the same words every time (lib/browserGuidance.ts).
+  // In the desktop app a skill that drives a browser points to the built-in browser tool, in the same words every time (lib/integrations/browserGuidance.ts).
   const browser = browserAvailable();
   const enabled = listSkills().filter(skill => skill.enabled && !skill.error && skill.compatibility?.status !== "blocked")
     .map(({ id, name, description }) => ({ id, name, description, ...(browser && isBrowserSkill({ name, description }) ? { note: BROWSER_SKILL_NOTE } : {}) }));

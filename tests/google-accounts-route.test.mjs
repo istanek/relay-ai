@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { closeDb, createConversation, db, insertRun, setSetting } from "../lib/storage/db.ts";
 import { GET, POST } from "../app/api/accounts/route.ts";
-import { cancelGoogleAuthorization } from "../lib/googleWorkspace.ts";
-import { writeGoogleCredential } from "../lib/googleCredentialStore.ts";
-import { GOOGLE_SERVICE_SCOPES } from "../lib/googleWorkspaceTypes.ts";
+import { cancelGoogleAuthorization } from "../lib/integrations/googleWorkspace.ts";
+import { writeGoogleCredential } from "../lib/integrations/googleCredentialStore.ts";
+import { GOOGLE_SERVICE_SCOPES } from "../lib/integrations/googleWorkspaceTypes.ts";
 
 const initial = { ...process.env }, originalFetch = globalThis.fetch;
 const clientId = "12345-desktop.apps.googleusercontent.com";

@@ -40,9 +40,9 @@ The central guard checks exact Host, any supplied Origin and cross-site fetch
 metadata before dispatch. Production requests require the session header. JSON
 actions, multipart upload and bodyless Stop/DELETE have separate policies. GET is
 also authenticated. OAuth is not exempted by a path on the app server:
-`lib/googleWorkspace.ts` owns a separate ephemeral loopback callback listener
+`lib/integrations/googleWorkspace.ts` owns a separate ephemeral loopback callback listener
 with its own exact Host/path, one-use state and PKCE validation, and MCP server
-sign-in (`lib/mcpOAuth.ts`) has its own listener built the same way.
+sign-in (`lib/integrations/mcpOAuth.ts`) has its own listener built the same way.
 
 ## Development and standalone automation
 

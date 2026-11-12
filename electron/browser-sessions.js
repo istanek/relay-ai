@@ -9,11 +9,11 @@ import { ACTIVE_IN_ROOT, CLIPBOARD_REFUSAL, DEEP_ACTIVE, DESCRIBE_ELEMENT, NO_NA
  * The agent's built-in browser (docs/BROWSER.md): Chromium mechanics only.
  * Sessions, offscreen windows, the request policy, page scripts in an isolated
  * world, trusted input, console and network buffers and captures. It returns raw,
- * bounded data (lib/browserTypes.ts); the server validates, decides, formats and
+ * bounded data (lib/integrations/browserTypes.ts); the server validates, decides, formats and
  * logs. No IPC and no preload: the server calls globalThis.__sparkChatBrowser in
  * this same process, as it calls the page renderer and the HTML verifier.
  *
- * The live view (view, frame; lib/browserView.ts) reads a session without acting
+ * The live view (view, frame; lib/integrations/browserView.ts) reads a session without acting
  * on it: its page and console errors, and while a viewer polls, the newest
  * painted frame as a small JPEG in memory (frameLease in browser-page.js).
  *
@@ -1179,7 +1179,7 @@ class BrowserSession {
     const secrets = request.phase !== "inspect", active = await this.isolated("active", { secrets }, 3000);
     let facts = active?.facts ?? { ref: "", tag: "body", role: "document", name: "" }, inside;
     // The key may go further than the page script sees: into a closed shadow root or a frame. DevTools looks; when it
-    // cannot tell, the target is opaque, and a character typed there counts as typing a secret (lib/browserPolicy.ts).
+    // cannot tell, the target is opaque, and a character typed there counts as typing a secret (lib/integrations/browserPolicy.ts).
     if (active?.hidden) {
       try { inside = await withTimeout(this.focusInside(secrets), 3000, "DevTools did not say where the focus is"); }
       catch { facts = { ...facts, opaque: active.hidden }; }
@@ -1355,7 +1355,7 @@ function createSession(key) {
   return entry;
 }
 
-/** @param {import("../lib/browserTypes").BrowserRequest} request @param {AbortSignal=} signal */
+/** @param {import("../lib/integrations/browserTypes").BrowserRequest} request @param {AbortSignal=} signal */
 async function act(request, signal) {
   validate(request);
   if (signal?.aborted) throw signal.reason;
@@ -1404,7 +1404,10 @@ function hold(key) {
   return entry ? entry.hold() : () => {};
 }
 
-/** The live view's facts about the session under this key (lib/browserView.ts), or why it is gone. Never a frame; the session's clocks stay as they are. */
+/**
+ * The live view's facts about the session under this key (lib/integrations/browserView.ts), or why it is gone. Never a
+ * frame; the session's clocks stay as they are.
+ */
 function view(key) {
   const entry = sessions.get(String(key));
   if (entry && !entry.closed) return entry.viewState();

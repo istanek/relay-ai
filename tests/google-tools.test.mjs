@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { crc32 } from "node:zlib";
 import sharp from "sharp";
-import { createGoogleToolRunner, googleToolDefinitions, googleToolService } from "../lib/googleWorkspaceTools.ts";
+import { createGoogleToolRunner, googleToolDefinitions, googleToolService } from "../lib/integrations/googleWorkspaceTools.ts";
 
 const account = { email: "reader@example.test", calendarIds: ["primary", "team@example.test"] };
 const encode = value => Buffer.from(value).toString("base64url");

@@ -13,7 +13,7 @@ import { asWorker } from "../lib/workerPolicy.ts";
 import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint, streamTurn } from "../lib/models/provider.ts";
 import { getBot } from "../lib/bots.ts";
-import { GOOGLE_SERVICE_SCOPES } from "../lib/googleWorkspaceTypes.ts";
+import { GOOGLE_SERVICE_SCOPES } from "../lib/integrations/googleWorkspaceTypes.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {

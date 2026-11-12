@@ -49,7 +49,7 @@ if (electronNode) console.log(`  on Electron's Node: ${runtime}\n`);
 const child = spawn(runtime, ["--experimental-strip-types", "--import", "./tests/register.mjs", "--test", `--test-concurrency=${concurrency}`,
   ...(namePattern ? [`--test-name-pattern=${namePattern}`] : []), ...chosen.map(file => `tests/${file}`)], { stdio: "inherit", windowsHide: true,
   // A test that opens the database before its own setup must not write into data/spark-chat.db.
-  // SPARK_MCP_HIDDEN=* keeps the built-in MCP servers (lib/mcpBuiltIn.ts) out of the fixtures' profile, for the same
+  // SPARK_MCP_HIDDEN=* keeps the built-in MCP servers (lib/integrations/mcpBuiltIn.ts) out of the fixtures' profile, for the same
   // reason as the presets: they pin the prompt head and the registry. tests/mcp-built-in.test.mjs clears it.
   env: { ...process.env, SPARK_CHAT_DB: process.env.SPARK_CHAT_DB ?? ":memory:", SPARK_DEFAULT_TEAM: process.env.SPARK_DEFAULT_TEAM ?? "presets",
     SPARK_TEST_NODE: process.env.SPARK_TEST_NODE || process.execPath,

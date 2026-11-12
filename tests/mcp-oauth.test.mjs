@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
 import { closeDb, createConversation, finishRun, getSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { mcpOAuthFetch } from "../lib/mcpOAuth.ts";
-import { cancelMcpSignIn, disconnectMcp, listMcpTools, mcpRequirements, mcpServers, publicMcpServers, removeMcpServer, saveMcpServer, signOutMcpServer, startMcpSignIn } from "../lib/mcpServers.ts";
-import { registerMcpFromAgent } from "../lib/mcpSetup.ts";
+import { mcpOAuthFetch } from "../lib/integrations/mcpOAuth.ts";
+import { cancelMcpSignIn, disconnectMcp, listMcpTools, mcpRequirements, mcpServers, publicMcpServers, removeMcpServer, saveMcpServer, signOutMcpServer, startMcpSignIn } from "../lib/integrations/mcpServers.ts";
+import { registerMcpFromAgent } from "../lib/integrations/mcpSetup.ts";
 
 /**
  * A remote MCP server with its own authorization server, both on 127.0.0.1: protected-resource metadata (RFC 9728),

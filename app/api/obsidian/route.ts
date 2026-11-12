@@ -1,5 +1,5 @@
 import { sameOriginJson } from "@/lib/security/http";
-import { obsidianVault, saveObsidianVault, exportObsidian, OBSIDIAN_FOLDERS, obsidianAutoBackup, setObsidianAutoBackup, obsidianBackupStatus } from "@/lib/obsidian";
+import { obsidianVault, saveObsidianVault, exportObsidian, OBSIDIAN_FOLDERS, obsidianAutoBackup, setObsidianAutoBackup, obsidianBackupStatus } from "@/lib/integrations/obsidian";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "cache-control": "no-store" };

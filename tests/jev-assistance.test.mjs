@@ -7,7 +7,7 @@ import { beginRun } from '../lib/runs.ts';
 import { addSkill, updateSkill, skillInstructions } from '../lib/tools/skills.ts';
 import { suggestSkills, inspectExternalContent } from '../lib/jevAssistance.ts';
 import { clearChoice, choiceSignals, validChoiceDistribution } from '../lib/jevDecisionPolicy.ts';
-import { recordGoogleSource } from '../lib/googleWorkspacePolicy.ts';
+import { recordGoogleSource } from '../lib/integrations/googleWorkspacePolicy.ts';
 import { taskContext, taskRequestAllowance } from '../lib/taskCoordinator.ts';
 
 const env = { ...process.env }, fetchOriginal = globalThis.fetch, cleanup = [];

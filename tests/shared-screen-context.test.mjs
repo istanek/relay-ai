@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { addAttachment, addMessage, closeDb, createConversation, listMessages, finishRun } from '../lib/storage/db.ts';
 import { runChat } from '../lib/llm.ts';
-import { startSharedScreen, stopSharedScreen, pauseSharedScreen, updateSharedScreen, setScreenControl, hasScreenControl } from '../lib/sharedScreen.ts';
+import { startSharedScreen, stopSharedScreen, pauseSharedScreen, updateSharedScreen, setScreenControl, hasScreenControl } from '../lib/integrations/sharedScreen.ts';
 import { asWorker } from '../lib/workerPolicy.ts';
-import { completeChromeRead } from '../lib/chromeAuto.ts';
+import { completeChromeRead } from '../lib/integrations/chromeAuto.ts';
 import { beginRun } from '../lib/runs.ts';
 import { jevAnswers, tempWorkspace, useProvider } from './helpers.mjs';
 

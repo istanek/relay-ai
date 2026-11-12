@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import { createScreenPicker } from '../electron/screen-sharing.js';
 import { appPermissionAllowed } from '../electron/app-permissions.js';
-import { startSharedScreen, stopSharedScreen, updateSharedScreen, hasSharedScreen, readSharedScreen } from '../lib/sharedScreen.ts';
+import { startSharedScreen, stopSharedScreen, updateSharedScreen, hasSharedScreen, readSharedScreen } from '../lib/integrations/sharedScreen.ts';
 import { availableTools } from '../lib/tools/tools.ts';
 import { FIXER_BOT } from '../lib/fixerBot.ts';
 import { RunProgress } from '../lib/runProgress.ts';

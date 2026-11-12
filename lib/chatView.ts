@@ -1,7 +1,7 @@
 import type { Attachment, Conversation, PlanStep, ReviewTarget, StreamEvent, TaskContract } from "./types";
 import { EMPTY_TASK_PANEL, observeTaskPanel, previewTaskPanel, startTaskPanel, type TaskPanelState, type TaskPanelTab } from "./taskPanelState";
 import type { BotIdentity } from "./botTypes";
-import { isBrowserScreenshot } from "./browserTypes";
+import { isBrowserScreenshot } from "./integrations/browserTypes";
 import { findActiveRun, newTurn, reconcileTurns, type ConversationSnapshot, type Stage, type Turn } from "./chatTurns";
 import { keepIfEqual } from "./platform/deepEqual";
 

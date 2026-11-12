@@ -337,7 +337,7 @@ function forgetMarkers(): string[] {
     if (!SECRET_NAME.test(name) || !isSecretMarker(value) || launched(name)) continue;
     delete process.env[name]; unopened.push(name);
   }
-  // MCP markers stay in the configuration (lib/mcpServers.ts never uses one), so a save keeps them.
+  // MCP markers stay in the configuration (lib/integrations/mcpServers.ts never uses one), so a save keeps them.
   const servers = process.env[MCP] ? decodeList(process.env[MCP]) : null;
   if (servers?.some(server => isSecretMarker(server?.token) || Object.values(server?.env && typeof server.env === "object" ? server.env as Record<string, unknown> : {}).some(isSecretMarker)
     || sealedIds(server?.url).length > 0 || (textList(server?.args) && server.args.some(arg => sealedIds(arg).length > 0)))) unopened.push(MCP);

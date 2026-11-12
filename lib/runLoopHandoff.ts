@@ -1,6 +1,6 @@
 import { getBot } from "./bots";
 import { approveBotHandoff } from "./tools/toolApprovals";
-import { assertGoogleConversationAccess, setGoogleActiveBot } from "./googleWorkspacePolicy";
+import { assertGoogleConversationAccess, setGoogleActiveBot } from "./integrations/googleWorkspacePolicy";
 import { localModelChanging } from "./models/localModels";
 import { assertImageInputSupported, hasImageInput } from "./models/imageInput";
 import { modelContext } from "./models/modelContext";
@@ -12,8 +12,8 @@ import { botIdentity, type BotHandoff } from "./botTypes";
 import { adoptHandoffCapacity } from "./runBudget";
 import { modelReasoningSnapshot, runReasoning } from "./models/modelReasoning";
 import { logCapacity } from "./runTelemetry";
-import { hasSelectedSharedScreen } from "./sharedScreen";
-import { hasSelectedBrowserTarget } from "./browserTarget";
+import { hasSelectedSharedScreen } from "./integrations/sharedScreen";
+import { hasSelectedBrowserTarget } from "./integrations/browserTarget";
 import type { HandoffGuard, OutputBudget, RunContext, RunLedger, Speaker } from "./runLoopState";
 
 /**

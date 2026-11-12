@@ -11,7 +11,7 @@ import { executeTool } from "../lib/tools/tools.ts";
 import { getBot } from "../lib/bots.ts";
 import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { closeBrowserSession } from "../lib/browserTool.ts";
+import { closeBrowserSession } from "../lib/integrations/browserTool.ts";
 import { GET as status, POST as end } from "../app/api/browser/route.ts";
 import { GET as frame } from "../app/api/browser/frame/route.ts";
 

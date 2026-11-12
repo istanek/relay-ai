@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 /**
  * Request policy shared by the HTML verifier (html-verifier.js) and the agent
  * browser (browser-sessions.js), and host classification the server reuses
- * (lib/browserPolicy.ts). Plain JS without an electron import, so node tests
+ * (lib/integrations/browserPolicy.ts). Plain JS without an electron import, so node tests
  * load it directly (tests/browser-electron-policy.test.mjs).
  *
  * This is a policy over URLs and paths, not a network sandbox: a public host

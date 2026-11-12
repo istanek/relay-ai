@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { appWindow, fakeProvider, reply } from "../tests/helpers.mjs";
-import { decryptPortableConnection } from "../lib/portableConnection.ts";
+import { decryptPortableConnection } from "../lib/integrations/portableConnection.ts";
 
 // Real main-app export, real packaged portable import/unlock and real HTTP requests to a local fake provider.
 // Only the download destination is selected by the harness; the export API, encryption and file are genuine.

@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { classifyAction, decide } from "../lib/browserPolicy.ts";
+import { classifyAction, decide } from "../lib/integrations/browserPolicy.ts";
 import { appWindow, buildDirectory, launchFolder } from "../tests/helpers.mjs";
 
 /**
@@ -1105,7 +1105,7 @@ try {
   assert.equal(reply.error, "The browser session was closed (the page stopped responding); open the page again.");
   ok(await act({ session: "s-busy", action: "open", url: fileUrl("second.html"), ...base }), "reopen after a hang");
 
-  // A session the server holds while the user decides is kept from the idle close (lib/browserTool.ts) and is not the one that
+  // A session the server holds while the user decides is kept from the idle close (lib/integrations/browserTool.ts) and is not the one that
   // makes room for another, even when it is the least recently used.
   await app.evaluate(() => globalThis.__sparkChatBrowser.closeAll());
   for (const key of ["h1", "h2", "h3"]) ok(await act({ session: key, action: "open", url: fileUrl("second.html"), ...base }), `open ${key}`);

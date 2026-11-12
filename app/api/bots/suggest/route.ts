@@ -4,8 +4,8 @@ import { automaticTaskRoute } from "@/lib/taskRouting";
 import { sameOriginJson } from "@/lib/security/http";
 import { withRoutingUsageBatch } from "@/lib/jevRoutingUsage";
 
-import { hasSelectedSharedScreen } from "@/lib/sharedScreen";
-import { chromeReadRequested } from "@/lib/chromeAuto";
+import { hasSelectedSharedScreen } from "@/lib/integrations/sharedScreen";
+import { chromeReadRequested } from "@/lib/integrations/chromeAuto";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

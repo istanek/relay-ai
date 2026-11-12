@@ -11,7 +11,7 @@ import { listLocalModels } from "./models/localModels";
 import { workspaceRoot } from "./tools/workspace";
 import { nextCron } from "./cronSchedule";
 import { listSkills } from "./tools/skills";
-import { mcpServers, mcpRequirements } from "./mcpServers";
+import { mcpServers, mcpRequirements } from "./integrations/mcpServers";
 import { connectionSettings } from "./models/connections";
 import { harnessSettings } from "./storage/harnessSettings";
 import { parseBotBundle, parseTransferOptions } from "./botTransferValidation";

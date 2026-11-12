@@ -87,7 +87,7 @@ export function buildReceipt(runId: string): RunReceipt {
     if (message.name === "view_image" && typeof result.path === "string" && result.imageMime
       && !receipt.viewed!.some(seen => seen.path === result.path)) receipt.viewed!.push({ path: result.path, ...(typeof result.sha256 === "string" ? { sha256: result.sha256 } : {}) });
     // A picture an MCP server produced is a file this run saved, so it belongs with the rest of them: the receipt lists
-    // it and the chat shows it, the way a generated image is shown (lib/mcpImages.ts, lib/chatTurns.ts).
+    // it and the chat shows it, the way a generated image is shown (lib/integrations/mcpImages.ts, lib/chatTurns.ts).
     if (message.name === "mcp_call" && Array.isArray(result.pictures)) for (const picture of result.pictures) {
       if (typeof picture?.path !== "string" || typeof picture?.sha256 !== "string") continue;
       if (receipt.changes.some(change => change.path === picture.path && change.sha256 === picture.sha256)) continue;

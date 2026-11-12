@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { db, getRun } from "../storage/db";
 import { memoryBotId, memorySafeText, messagesForMemoryBot } from "./agentMemory";
-import { hasGoogleSources } from "../googleWorkspacePolicy";
+import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import type { RunReceipt } from "../types";
 
 export type ProcedureEvidence = { sourceId: string; quote: string };

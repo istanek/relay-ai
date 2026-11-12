@@ -5,7 +5,7 @@ import { classifyFailure } from "./tools/failures";
 import { botIdentity, type BotHandoff } from "./botTypes";
 import { SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "./platform/log";
-import { BROWSER_COMMAND_HINT, isBrowserCommand } from "./browserGuidance";
+import { BROWSER_COMMAND_HINT, isBrowserCommand } from "./integrations/browserGuidance";
 import type { ToolCall } from "./models/provider";
 import type { Attachment, RunTaskPhase } from "./types";
 import { inspectExternalContent } from "./jevAssistance";
@@ -168,7 +168,7 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
 /** Runs already pointed from a browser command line to the browser tool, by their progress tracker (one per run). */
 const browserHinted = new WeakSet<object>();
 /**
- * A run_command that drives or opens a browser (lib/browserGuidance.ts), while the speaker has the browser tool, gets
+ * A run_command that drives or opens a browser (lib/integrations/browserGuidance.ts), while the speaker has the browser tool, gets
  * one hint per run in its result. The command has already run: the hint never blocks it.
  */
 function browserHintDue(ctx: RunContext, speaker: Speaker, args: Record<string, unknown>, result: unknown): boolean {

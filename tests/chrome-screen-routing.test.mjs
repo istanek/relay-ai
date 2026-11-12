@@ -6,9 +6,9 @@ import { readFileSync } from 'node:fs';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 import { getBot } from '../lib/bots.ts';
 import { createConversation, closeDb } from '../lib/storage/db.ts';
-import { screenRequest } from '../lib/screenRoute.ts';
-import { beginChromePair, cancelChromePair, chromePairStatus } from '../lib/chromeTab.ts';
-import { startSharedScreen, stopSharedScreen, pauseSharedScreen, setScreenControl, readSharedScreen, prepareScreenAction, hasScreenControl, hasSelectedSharedScreen, hasSharedScreen } from '../lib/sharedScreen.ts';
+import { screenRequest } from '../lib/integrations/screenRoute.ts';
+import { beginChromePair, cancelChromePair, chromePairStatus } from '../lib/integrations/chromeTab.ts';
+import { startSharedScreen, stopSharedScreen, pauseSharedScreen, setScreenControl, readSharedScreen, prepareScreenAction, hasScreenControl, hasSelectedSharedScreen, hasSharedScreen } from '../lib/integrations/sharedScreen.ts';
 import { combineScreenTransports } from '../electron/screen-transports.js';
 import sharp from 'sharp';
 

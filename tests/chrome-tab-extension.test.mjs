@@ -408,7 +408,7 @@ test('a screenshot that stalls is requested a second time instead of failing the
 
 test('a capture taken while the page is scrolling is retried by Relay without pausing the share or ending the session', async t => {
   // The image and its binding must agree, so a scroll during the capture still fails the capture. It must fail as a
-  // moving page (chrome_frame_changed, retried with the share and its control grant kept by lib/screenRoute.ts), not as
+  // moving page (chrome_frame_changed, retried with the share and its control grant kept by lib/integrations/screenRoute.ts), not as
   // an unreadable tab (chrome_read_unavailable, which pauses the share and revokes control) - review, 2026-10-20.
   const f = await setup(t);
   f.state.hook = async method => { if (method === 'Page.captureScreenshot') f.state.pageY += 40; };

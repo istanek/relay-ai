@@ -10,8 +10,8 @@ import { beginRun, stopRun } from '../lib/runs.ts';
 import { availableTools, executeTool } from '../lib/tools/tools.ts';
 import { pendingApprovals, decideApproval } from '../lib/tools/toolApprovals.ts';
 import { harnessSettings, saveHarnessSettings } from '../lib/storage/harnessSettings.ts';
-import { startSharedScreen, updateSharedScreen, stopSharedScreen, pauseSharedScreen, readSharedScreen, hasSharedScreen, hasSelectedSharedScreen, hasScreenControl, screenControlStatus, setScreenControl, prepareScreenAction } from '../lib/sharedScreen.ts';
-import { screenRequest } from '../lib/screenRoute.ts';
+import { startSharedScreen, updateSharedScreen, stopSharedScreen, pauseSharedScreen, readSharedScreen, hasSharedScreen, hasSelectedSharedScreen, hasScreenControl, screenControlStatus, setScreenControl, prepareScreenAction } from '../lib/integrations/sharedScreen.ts';
+import { screenRequest } from '../lib/integrations/screenRoute.ts';
 import { createScreenPicker } from '../electron/screen-sharing.js';
 import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
@@ -739,7 +739,7 @@ test('in a terminal, typing and Enter approved over 15 s after the screen read s
 });
 
 test('terminal hosts are recognised by their executable, not by a window title', async () => {
-  const { shellHostWindow } = await import('../lib/sharedScreen.ts');
+  const { shellHostWindow } = await import('../lib/integrations/sharedScreen.ts');
   for (const path of ['C:\\Windows\\System32\\conhost.exe','C:\\Windows\\System32\\cmd.exe','C:\\Program Files\\PowerShell\\7\\pwsh.exe','C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe','C:\\Windows\\System32\\wsl.exe','C:\\Program Files\\Git\\usr\\bin\\mintty.exe','C:\\Windows\\System32\\OpenSSH\\ssh.exe','C:/x/WindowsTerminal.exe','C:\\x\\OpenConsole.exe'])
     assert.equal(shellHostWindow(path),true,path);
   for (const path of ['C:\\Windows\\System32\\notepad.exe','C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe','C:\\x\\cmd.exe.bak','C:\\x\\mycmd.exe',undefined,42])
@@ -754,7 +754,7 @@ test('in an editor that can show a terminal panel, session input still asks for 
   // Review 2026-10-21: only stand-alone terminals were recognised, so VS Code shared with session input let the agent,
   // or text injected into what it read, type a command into its terminal panel and press Enter unasked.
   const {bot,chat,id,calls,data}=await setup();
-  const { terminalIdeWindow } = await import('../lib/sharedScreen.ts');
+  const { terminalIdeWindow } = await import('../lib/integrations/sharedScreen.ts');
   for (const path of ['C:\\Users\\fixture\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe','C:\\x\\Code - Insiders.exe','C:\\x\\Cursor.exe',
     'C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\Common7\\IDE\\devenv.exe','C:\\x\\idea64.exe','C:\\x\\pycharm64.exe','C:\\x\\rider64.exe'])
     assert.equal(terminalIdeWindow(path),true,path);

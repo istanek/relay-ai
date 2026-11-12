@@ -17,7 +17,7 @@ import { coordinatorProjectChecks } from "./codingVerification";
 import { planProjectChecks } from "./projectChecks";
 import { recordTaskContract, savedTaskContract, taskContext } from "./taskCoordinator";
 import { toolExecutionPolicy } from "./tools/toolExecutionPolicy";
-import { assertGoogleConversationAccess } from "./googleWorkspacePolicy";
+import { assertGoogleConversationAccess } from "./integrations/googleWorkspacePolicy";
 import { resolveInside } from "./tools/workspace";
 import { statSync } from "node:fs";
 import type { BotProfile } from "./botTypes";

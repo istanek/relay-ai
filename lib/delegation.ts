@@ -16,7 +16,7 @@ import { getBot } from "./bots";
 import { botIdentity, type BotProfile } from "./botTypes";
 import { localModelChanging } from "./models/localModels";
 import { contextLimit, resolveEndpoint } from "./models/provider";
-import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./googleWorkspacePolicy";
+import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./integrations/googleWorkspacePolicy";
 import { attachmentImageEvidence, MAX_DELEGATED_IMAGES, readImageEvidence } from "./tools/imageEvidence";
 import { NOT_VERIFIED, reviewReason, reviewRoute, reviewSummary, runReview } from "./reviewPresentation";
 

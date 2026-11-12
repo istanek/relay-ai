@@ -1,5 +1,5 @@
 import { db, getRun } from "./storage/db";
-import { assertGoogleConversationAccess } from "./googleWorkspacePolicy";
+import { assertGoogleConversationAccess } from "./integrations/googleWorkspacePolicy";
 import { memorySafeText } from "./memory/agentMemory";
 import { taskContext } from "./taskCoordinator";
 import { runEvidenceIndex } from "./prompt/runEvidenceContext";

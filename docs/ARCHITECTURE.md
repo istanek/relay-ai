@@ -101,7 +101,7 @@ edited or regenerated. Continue resumes an unfinished task from its recorded evi
 ## 4. Tools
 
 - **Catalog.** `tools[]` in `lib/tools/tools.ts` holds the definitions (`define(name, description, parameters)`), plus
-  `lib/googleWorkspaceTools.ts`, `lib/browserSchema.ts` and the contract tools in `lib/taskContractTools.ts`.
+  `lib/integrations/googleWorkspaceTools.ts`, `lib/integrations/browserSchema.ts` and the contract tools in `lib/taskContractTools.ts`.
   `availableTools(bot)` filters them for the bot, the role and what is configured (an absent integration offers no
   tool). On-demand groups (`lib/tools/onDemandTools.ts`) keep rarely used tools out of the catalog until asked for.
 - **Execution.** `executeTool` checks role permission (`workerToolAllowed`, `lib/workerPolicy.ts`), asks for approval
@@ -226,10 +226,10 @@ Default deny; these modules may be moved, but changing what they allow needs the
 | `lib/tools/toolApprovals.ts`, `lib/tools/toolApprovalPolicy.ts` | Approval requests and their scope |
 | `lib/security/secretStore.ts`, `lib/security/credentials.ts` | Keys encrypted at rest, never shown to models or logs |
 | `lib/tools/untrustedContent.ts` | After outside content, actions that run code or reach the network ask first |
-| `lib/browserPolicy.ts`, `electron/browser-policy.js` | Requests a page may send to external sites; no secrets typed there |
+| `lib/integrations/browserPolicy.ts`, `electron/browser-policy.js` | Requests a page may send to external sites; no secrets typed there |
 | `lib/workerPolicy.ts`, `lib/codingCapabilities.ts` | What each delegated role may do |
 | `lib/security/computerAccessPolicy.ts` | The Fixer bot's diagnostic access to this computer |
-| `lib/googleWorkspacePolicy.ts` | Google account data per conversation |
+| `lib/integrations/googleWorkspacePolicy.ts` | Google account data per conversation |
 
 ## 10. Code map
 

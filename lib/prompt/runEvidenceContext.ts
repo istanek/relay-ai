@@ -10,7 +10,7 @@ import type { TaskContract } from "../types";
 import { recordedCommandOutcomes } from "../codingWorkerEvidence";
 import { posix } from "node:path";
 import { executionRole } from "../workerPolicy";
-import { browserCallActions, browserCallLabel } from "../browserTypes";
+import { browserCallActions, browserCallLabel } from "../integrations/browserTypes";
 
 type Row = Pick<MessageRow, "id" | "run_id" | "role" | "name" | "tool_calls" | "tool_call_id" | "content" | "state">;
 const object = (text: string): Record<string, unknown> => {
@@ -135,7 +135,7 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
         ...(index < lastContractChange ? { beforeLaterContractChange: true as const } : {}),
         ...(failedChecks.length ? { failedChecks } : {}), ...(failures.length > 3 ? { omittedFailures: failures.length - 3 } : {}) };
     }
-    // A call is one action or a sequence of them (lib/browserTypes.ts): each counts, and the call is named once.
+    // A call is one action or a sequence of them (lib/integrations/browserTypes.ts): each counts, and the call is named once.
     const actions = row.name === "browser" ? browserCallActions(call.args) : [], action = browserCallLabel(call.args);
     if (!actions.length || !action) return;
     const info = value.browserSession as { id?: unknown } | undefined;

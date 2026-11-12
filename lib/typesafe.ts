@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { REVIEW_THRESHOLDS, decideAnswer, noulDecision, openQuestions, reviewCriterionLabel } from "./reviewPresentation";
 import { EVIDENCE_GAPS, blockingGaps, evidenceCoverage, reviewGaps } from "./reviewCoverage";
 import { log, scrub } from "./platform/log";
-import { mcpServers } from "./mcpServers";
+import { mcpServers } from "./integrations/mcpServers";
 import { knownSecretValues } from "./security/secretValues";
 import { isSecretMarker } from "./security/secretStore";
 import { getAgentState, getJudgment, listMessages, listAttachments, imageAttachmentCounts, saveJudgment } from "./storage/db";
@@ -12,7 +12,7 @@ import { reviewEvidence, researchEvidence, RESEARCH_TOOLS } from "./reviewEviden
 import { prepareResearchChecks } from "./researchChecks";
 import { reviewLogFields } from "./reviewLog";
 import type { CoverageGap, ReviewAnswer, ReviewThresholds, SemanticReview } from "./types";
-import { hasGoogleSources } from "./googleWorkspacePolicy";
+import { hasGoogleSources } from "./integrations/googleWorkspacePolicy";
 import { taskModelFetch, reportTaskResponseUsage, taskUsageRunId } from "./taskUsageContext";
 import { beginJevRequest, finishJevRequest } from "./jevUsage";
 import { isTaskBudgetError } from "./taskCoordinator";

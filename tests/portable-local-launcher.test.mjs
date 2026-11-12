@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import nativeFs from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
-import { decryptPortableConnection, encryptPortableConnection } from "../lib/portableConnection.ts";
+import { decryptPortableConnection, encryptPortableConnection } from "../lib/integrations/portableConnection.ts";
 
 // PowerShell handles these as physical archive bytes, even when the test runner is Electron.
 const { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } = process.versions.electron ? process.getBuiltinModule("original-fs") : nativeFs;

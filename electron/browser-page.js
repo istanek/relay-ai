@@ -23,7 +23,7 @@ export function pageAgent(command, args) {
   const VALUE_INPUTS = new Set(["date", "datetime-local", "month", "week", "time", "color", "range"]);
   const STRONG = "a[href],area[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=switch],[role=combobox],[role=textbox],[role=searchbox],[role=slider],[role=spinbutton],[contenteditable]:not([contenteditable=false]),[onclick],canvas,video";
   // What a click, Enter or Space activates even when the page makes it editable (contenteditable on it or around it,
-  // designMode): measured in Electron 44. lib/browserPolicy.ts keeps the same tags and roles.
+  // designMode): measured in Electron 44. lib/integrations/browserPolicy.ts keeps the same tags and roles.
   const CONTROL = "a[href],area[href],button,summary,label,select,option,[role=button],[role=link],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=tab],[role=option],[role=checkbox],[role=radio],[role=switch],[role=treeitem],[role=slider]";
   const clean = (value, max = 80) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
   const tagOf = el => el.localName;
@@ -482,7 +482,7 @@ const NAMED_KEYS = {
 };
 const MODIFIERS = { control: "control", ctrl: "control", shift: "shift", alt: "alt", option: "alt", meta: "meta", cmd: "meta", command: "meta", super: "meta", win: "meta" };
 // Sent alone, a carriage return is Return to Chromium (it submits forms) and a tab is Tab; a line feed is meant as
-// Enter. They are pressed as those keys, so main and the server's classes (lib/browserPolicy.ts) read them alike.
+// Enter. They are pressed as those keys, so main and the server's classes (lib/integrations/browserPolicy.ts) read them alike.
 const CONTROL_KEYS = { "\r": "enter", "\n": "enter", "\r\n": "enter", "\t": "tab" };
 // Other control, format and separator characters are no key anyone means, and some reach Chromium as named keys
 // (backspace, escape, delete): refused.

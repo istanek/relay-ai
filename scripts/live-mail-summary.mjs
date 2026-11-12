@@ -129,8 +129,8 @@ try {
     const { createConversation } = require(join(options.root, "lib/storage/db.ts"));
     const { getBot } = require(join(options.root, "lib/bots.ts"));
     const { executeTool } = require(join(options.root, "lib/tools/tools.ts"));
-    const { withGoogleRun, googleAccountsForBot } = require(join(options.root, "lib/googleWorkspacePolicy.ts"));
-    const { googleApiRequest } = require(join(options.root, "lib/googleWorkspace.ts"));
+    const { withGoogleRun, googleAccountsForBot } = require(join(options.root, "lib/integrations/googleWorkspacePolicy.ts"));
+    const { googleApiRequest } = require(join(options.root, "lib/integrations/googleWorkspace.ts"));
     const conversation = createConversation("Independent live mailbox reference", "spark");
     const salt = randomBytes(32), hash = value => createHmac("sha256", salt).update(value).digest("hex");
     return withGoogleRun(conversation.id, "spark", async () => {

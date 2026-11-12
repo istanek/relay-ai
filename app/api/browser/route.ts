@@ -1,9 +1,9 @@
-import { browserViewStatus, endBrowserView, idParam } from "@/lib/browserView";
+import { browserViewStatus, endBrowserView, idParam } from "@/lib/integrations/browserView";
 import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** The live view of a conversation's browser session (lib/browserView.ts): its page, line and errors; POST ends it. */
+/** The live view of a conversation's browser session (lib/integrations/browserView.ts): its page, line and errors; POST ends it. */
 const NO_STORE = { "cache-control": "no-store" };
 const invalid = (error: string) => Response.json({ error }, { status: 400, headers: NO_STORE });
 

@@ -8,9 +8,9 @@ import { addMessage, closeDb, createConversation, db, deleteConversation, finish
 import { beginRun } from '../lib/runs.ts';
 import { conversationMemories, putAgentMemory, recordAgentJournal } from '../lib/memory/agentMemory.ts';
 import { saveProjectKnowledge, shareProjectKnowledge, listProjectKnowledge } from '../lib/memory/projectKnowledge.ts';
-import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from '../lib/obsidian.ts';
+import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from '../lib/integrations/obsidian.ts';
 import { backupDatabase, backupFolder, requestBackupRemoval, settleBackupRemoval, backupRemovalStatus } from '../lib/storage/dbBackup.ts';
-import { recordGoogleSource } from '../lib/googleWorkspacePolicy.ts';
+import { recordGoogleSource } from '../lib/integrations/googleWorkspacePolicy.ts';
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {

@@ -138,7 +138,7 @@ async function shutdown() {
   // A run that did not end in time still loses its background processes before the app goes.
   const { stopAllBackgroundCommands } = await import("./tools/backgroundCommands");
   await stopAllBackgroundCommands();
-  const { disconnectMcp } = await import("./mcpServers");
+  const { disconnectMcp } = await import("./integrations/mcpServers");
   await disconnectMcp();
 }
 (globalThis as typeof globalThis & { __sparkChatShutdown?: () => Promise<void> }).__sparkChatShutdown = shutdown;

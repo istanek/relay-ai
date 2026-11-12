@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tempWorkspace } from "../tests/helpers.mjs";
-import { registerMcpFromAgent } from "../lib/mcpSetup.ts";
-import { disconnectMcp, callMcpTool } from "../lib/mcpServers.ts";
+import { registerMcpFromAgent } from "../lib/integrations/mcpSetup.ts";
+import { disconnectMcp, callMcpTool } from "../lib/integrations/mcpServers.ts";
 import { closeDb } from "../lib/storage/db.ts";
 
 const temp = tempWorkspace();

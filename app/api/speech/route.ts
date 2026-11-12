@@ -1,6 +1,6 @@
-import { cancelSpeechSetup, speechGpu, speechStatus, startSpeechSetup } from "@/lib/speechInstall";
-import { AUTO_STOP, LANGUAGE, SPEAK_ANSWERS, speaksAnswers, speechLanguage, stopsOnSilence } from "@/lib/transcribe";
-import { ELEVENLABS_MODELS, listVoices, OPENAI_MODELS, OPENAI_VOICE_CHOICES, saveVoiceSettings, VOICE_DEFAULTS, voiceSettings, voiceSettingsByProvider, windowsVoices } from "@/lib/speak";
+import { cancelSpeechSetup, speechGpu, speechStatus, startSpeechSetup } from "@/lib/integrations/speechInstall";
+import { AUTO_STOP, LANGUAGE, SPEAK_ANSWERS, speaksAnswers, speechLanguage, stopsOnSilence } from "@/lib/integrations/transcribe";
+import { ELEVENLABS_MODELS, listVoices, OPENAI_MODELS, OPENAI_VOICE_CHOICES, saveVoiceSettings, VOICE_DEFAULTS, voiceSettings, voiceSettingsByProvider, windowsVoices } from "@/lib/integrations/speak";
 import { setSetting } from "@/lib/storage/db";
 import { sameOriginJson } from "@/lib/security/http";
 

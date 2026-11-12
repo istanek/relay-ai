@@ -31,7 +31,7 @@ try {
   Object.assign(env,{NODE_ENV:'production',HOSTNAME:'127.0.0.1',PORT:String(port),SPARK_PORTABLE_FIXER:'1',SPARK_CHAT_PROFILE:profile,
     SPARK_CHAT_DB:join(profile,'test.db'),SPARK_CHAT_CONFIG_FILE:join(profile,'config.env'),SPARK_AGENT_HOME:join(profile,'agent'),AGENT_WORKSPACE:temp.path,
     SPARK_HTTP_TOKEN:token,SPARK_HTTP_ORIGIN:base,TYPESAFE_ENABLED:'false',AGENT_AUTO_LEARN:'false',OLLAMA_LAN_DISCOVERY:'false'});
-  const seed=`import {encryptPortableConnection} from ${JSON.stringify(pathToFileURL(join(root,'lib/portableConnection.ts')).href)};
+  const seed=`import {encryptPortableConnection} from ${JSON.stringify(pathToFileURL(join(root,'lib/integrations/portableConnection.ts')).href)};
     import {writeFileSync} from 'node:fs';
     const connection=${JSON.stringify({baseUrl:provider.url,model:'fixture-model',type:'openai',label:'Fixture provider'})};
     const vault=await encryptPortableConnection({...connection,apiKey:${JSON.stringify(key)}},${JSON.stringify(password)});

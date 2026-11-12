@@ -2,7 +2,7 @@
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { waitForScreenFrame, captureScreenFrame, NextScreenFrameTimeoutError, ScreenFrameUnavailableError } from "./screenFrames";
-import { chromeEndBanner, chromeExtensionOutdatedBanner, type ChromeReadEnd } from "@/lib/chromeReadEnd";
+import { chromeEndBanner, chromeExtensionOutdatedBanner, type ChromeReadEnd } from "@/lib/integrations/chromeReadEnd";
 
 type Source = { id: string; name: string };
 type RestorableWindow = { token: string; name: string; application: string };
@@ -63,7 +63,7 @@ export default forwardRef<ScreenShareHandle, {
   const [control, setControl] = useState(false);
   const [inputApproval, setInputApproval] = useState<InputApproval>("each_action");
   // The server keeps typing and Enter in a terminal window, and Enter in an editor with a terminal panel, on per-action
-  // approval (lib/sharedScreen.ts); say so here.
+  // approval (lib/integrations/sharedScreen.ts); say so here.
   const [terminal, setTerminal] = useState<"shell" | "editor" | null>(null);
   const [controlPending, setControlPending] = useState(false);
   const [modelSupportsImages, setModelSupportsImages] = useState<boolean>();
@@ -84,7 +84,7 @@ export default forwardRef<ScreenShareHandle, {
     const pairing = chromePairing.current; chromePairing.current = null;
     const automatic = pairing?.automatic ?? previous?.automatic;
     // The real cause goes with it. Every stop used to report "cancelled", which reached the model as "the selected
-    // chat, bot or model changed" even when the extension had ended the session itself (lib/chromeReadEnd.ts).
+    // chat, bot or model changed" even when the extension had ended the session itself (lib/integrations/chromeReadEnd.ts).
     if (automatic) void request({ action: "chromeAutoResult", ...automatic, reason: end.reason, ...(end.code ? { code: end.code } : {}) }).catch(() => {});
     if (pairing) { pairing.controller.abort(); clearTimeout(pairing.timer); }
     if (previous) { previous.controller.abort(); clearTimeout(previous.timer); previous.stream?.getTracks().forEach(track => track.stop()); if (previous.video) previous.video.srcObject = null; }
@@ -327,7 +327,7 @@ export default forwardRef<ScreenShareHandle, {
         setChromePair(null); setSharing(source.name); setPicker(null); setPending(false); setPaused(false);
         let refreshing = false, requestedFrame: string | undefined;
         const sessionIsCurrent = () => fresh() && session.current === active && !active.controller.signal.aborted;
-        // A read pause can keep tab control on the server (lib/sharedScreen.ts): show the grant it reports, so the user
+        // A read pause can keep tab control on the server (lib/integrations/sharedScreen.ts): show the grant it reports, so the user
         // can still stop it, and drop it only when the server did. `current`: no control change raced this answer.
         const showChromePaused = (status?: ControlStatus, current = false) => {
           active.paused = true;

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { AUDIO_RATE, cleanTranscript, MAX_AUDIO_BYTES, readWav, transcribe } from "../lib/transcribe.ts";
+import { AUDIO_RATE, cleanTranscript, MAX_AUDIO_BYTES, readWav, transcribe } from "../lib/integrations/transcribe.ts";
 
 /**
  * A WAV the way a browser writes one. `extra` is a chunk in front of the audio, which is the thing a parser that

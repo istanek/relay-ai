@@ -11,7 +11,7 @@ import { availableTools, executeTool } from '../lib/tools/tools.ts';
 import { pendingApprovals } from '../lib/tools/toolApprovals.ts';
 import { prepareMessages } from '../lib/prompt/assembly.ts';
 import { resolveEndpoint } from '../lib/models/provider.ts';
-import { startSharedScreen, stopSharedScreen, updateSharedScreen } from '../lib/sharedScreen.ts';
+import { startSharedScreen, stopSharedScreen, updateSharedScreen } from '../lib/integrations/sharedScreen.ts';
 
 const original = { ...process.env }, cleanup = [];
 afterEach(async () => {
@@ -155,7 +155,7 @@ test('the pin tells the model the truth about retrying: no retry after a real re
     .filter(message => message.role === 'system').map(message => message.content).join('\n');
   addMessage(f.chat.id, 'tool', JSON.stringify({ error: 'read_chrome_tab.url is unknown. Allowed: .' }),
     { name: 'read_chrome_tab', state: 'error', toolCallId: 'bad_arguments_fixture', runId: f.context.runId });
-  // A paired browser whose read can still start for this turn (lib/chromeAuto.ts canStartChromeRead).
+  // A paired browser whose read can still start for this turn (lib/integrations/chromeAuto.ts canStartChromeRead).
   globalThis.__sparkChromeTabs = { hasRemembered: () => true, active: () => false, target: () => null };
   globalThis.__sparkChromeRequestTab = () => {};
   globalThis.__sparkScreenPicker = { active: () => false, reset() {}, target: () => null };
@@ -168,7 +168,7 @@ test('the pin tells the model the truth about retrying: no retry after a real re
   await assert.rejects(executeTool('browser', { action: 'open', url: 'https://fixture.example/calculator' }, f.context),
     error => error.code === 'browser_target_selected' && /may be tried once more/.test(error.message));
   // Once a read has really been attempted in this turn, it may not be repeated.
-  const { blockChromeReadAfterInput } = await import('../lib/chromeAuto.ts');
+  const { blockChromeReadAfterInput } = await import('../lib/integrations/chromeAuto.ts');
   blockChromeReadAfterInput(f.chat.id);
   assert.equal(f.offered().includes('read_chrome_tab'), false);
   const final = await render();
@@ -180,7 +180,7 @@ test('the pin tells the model the truth about retrying: no retry after a real re
 test('the pin also refuses a browser opened through run_command, before any approval or execution', async () => {
   // Audit 2026-10-21: commandSafety lets `start index.html` or `Start-Process https://...` run unprompted in Auto mode,
   // so a model ignoring the note could still open another browser or an old workspace page through the shell.
-  const { browserLaunch } = await import('../lib/browserTarget.ts');
+  const { browserLaunch } = await import('../lib/integrations/browserTarget.ts');
   const launches = ['Start-Process "https://fixture.example/calculator"', 'start chrome https://fixture.example', 'start index.html',
     'npx playwright open https://fixture.example', '& "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --app=http://localhost:3000',
     'explorer.exe C:\\work\\out\\report.html', 'Invoke-Item .\\dist\\index.html', 'cmd /c start "" "https://fixture.example"',
@@ -204,7 +204,7 @@ test('the pin also refuses a browser opened through run_command, before any appr
 test('browser launches are recognised in blocks, assignments, cmd /c and -Command bodies, and a page run as a command', async () => {
   // Review 2026-10-21: PowerShell opens `.\dist\index.html` in the default browser - the old workspace page substitution -
   // and these forms all passed, while naming chrome.exe in a diagnostic command, or agent-browser in a file name, was refused.
-  const { browserLaunch } = await import('../lib/browserTarget.ts');
+  const { browserLaunch } = await import('../lib/integrations/browserTarget.ts');
   for (const [command, launch] of [['.\\index.html', '.\\index.html'], ['& .\\dist\\index.html', '.\\dist\\index.html'], ['& "C:\\out\\report.html"', '"C:\\out\\report.html"'],
     ['npm run build && .\\dist\\index.html', '.\\dist\\index.html'], ['cmd /c index.html', 'index.html'], ['cmd /c "start https://fixture.example"', 'start https://fixture.example'],
     ['cmd.exe /d /c start https://fixture.example', 'start https://fixture.example'], ['& { Start-Process https://fixture.example }', 'Start-Process https://fixture.example'],
@@ -275,12 +275,12 @@ test('in a pinned turn fetch_page is labelled as a separate logged-out copy, and
   const other = createConversation('Research elsewhere', f.bot.id); addMessage(other.id, 'user', `Read ${url}.`);
   const plain = await executeTool('fetch_page', { url }, { ...f.context, conversationId: other.id, runId: undefined, signal: undefined });
   assert.equal(plain.result.note, undefined, 'only a pinned turn gets the label');
-  const { browserDriverServer } = await import('../lib/browserTarget.ts');
+  const { browserDriverServer } = await import('../lib/integrations/browserTarget.ts');
   assert.equal(browserDriverServer({ id: 'playwright', name: 'Playwright', command: 'npx', args: ['@playwright/mcp@0.0.41'] }), true);
   assert.equal(browserDriverServer({ id: 'chrome-devtools', name: 'Chrome DevTools', command: 'npx', args: ['chrome-devtools-mcp'] }), true);
   assert.equal(browserDriverServer({ id: 'comfyui', name: 'ComfyUI', command: 'uvx', args: ['hh-mcp-comfyui==2025.7.1.1'] }), false);
   process.env.SPARK_CHAT_CONFIG_FILE = join(f.temp.path, 'config.env');
-  const { saveMcpServer } = await import('../lib/mcpServers.ts');
+  const { saveMcpServer } = await import('../lib/integrations/mcpServers.ts');
   await saveMcpServer({ id: 'playwright', name: 'Playwright', transport: 'stdio', command: 'npx', args: ['@playwright/mcp@0.0.41'], enabled: true });
   await assert.rejects(executeTool('mcp_call', { server: 'playwright', tool: 'browser_navigate', arguments: '{"url":"https://fixture.example"}' }, f.context),
     error => error.code === 'browser_target_selected' && /^Not run: the MCP server Playwright would open another browser/.test(error.message));

@@ -4,8 +4,8 @@ Status 2026-10-02, branch `feature/agent-browser`: steps B1–B10 of the browser
 plan are in. That is the shared request policy (`electron/browser-policy.js`),
 the HTML verifier built on it, the main-process sessions
 (`electron/browser-sessions.js`, bridge `globalThis.__sparkChatBrowser`), the
-server policy (`lib/browserPolicy.ts`), the model-facing `browser` tool
-(`lib/browserTool.ts`), its wiring and its approval card, the agent guidance
+server policy (`lib/integrations/browserPolicy.ts`), the model-facing `browser` tool
+(`lib/integrations/browserTool.ts`), its wiring and its approval card, the agent guidance
 (the skills note and the `run_command` hint), the bots' toolsets with their
 one-time migration, the capabilities line (see [Agent guidance, bots and
 the capabilities line](#agent-guidance-bots-and-the-capabilities-line)), and
@@ -37,9 +37,9 @@ Chromium already inside Electron, with no child process.
 - **Main process (`electron/browser-sessions.js`)** owns the Chromium mechanics:
   sessions, windows, the request policy, page scripts, input, console and
   network buffers, and captures. It returns raw, bounded data. The contract is
-  in `lib/browserTypes.ts`.
+  in `lib/integrations/browserTypes.ts`.
 - **Server (`lib/`)** owns validation, policy, approvals, formatting, files and
-  logs. `lib/browserPolicy.ts` resolves targets, classifies actions and applies
+  logs. `lib/integrations/browserPolicy.ts` resolves targets, classifies actions and applies
   the approval matrix.
 - They share one process. There is no IPC and no preload, the same pattern as
   the page renderer and the HTML verifier. Without Electron (`npm run dev`,
@@ -455,7 +455,7 @@ What happens to it (`screen` in `electron/browser-sessions.js`):
   WebSocket message is no request at all (see What this is not). Typing a
   secret on an external site is refused before anything is typed.
 
-The server's side (`interact` and `settleHeld` in `lib/browserTool.ts`):
+The server's side (`interact` and `settleHeld` in `lib/integrations/browserTool.ts`):
 
 - **Auto mode.** `decideRequest` allows what the agent's action causes, with or
   without a run, so the server sends `allowRequests: true` with the `click`,
@@ -471,7 +471,7 @@ The server's side (`interact` and `settleHeld` in `lib/browserTool.ts`):
    user decides, however long that takes. The run's time budget pauses too.
 2. For each address in the batch (method, origin and path; the card counts the
    requests to it and says whether their queries or bodies differ, from main's
-   digests), `decideRequest` in `lib/browserPolicy.ts`: one the user declined
+   digests), `decideRequest` in `lib/integrations/browserPolicy.ts`: one the user declined
    in this run, from the same control, is cancelled again without asking;
    without a run nobody can answer, so it is cancelled; otherwise the user is
    asked once for all of them.
@@ -487,7 +487,7 @@ The server's side (`interact` and `settleHeld` in `lib/browserTool.ts`):
 
 ## The `browser` tool (server)
 
-`lib/browserTool.ts` turns the bridge into one model tool. It checks the
+`lib/integrations/browserTool.ts` turns the bridge into one model tool. It checks the
 arguments, resolves targets, applies the approval rules, asks the user where
 they say so and formats each reply. It never formats in main and never acts
 without main.
@@ -499,9 +499,9 @@ without main.
   2,553 bytes: a 14,336-token window with an 8 KiB request then had 291 tokens
   left for its answer, under the 384 that `tests/head-memory-budget.test.mjs`
   holds. The schema is at that edge now, so the next field added to this tool
-  has to take its bytes from somewhere. The schema is `lib/browserSchema.ts`, which imports nothing that
+  has to take its bytes from somewhere. The schema is `lib/integrations/browserSchema.ts`, which imports nothing that
   reaches back to the catalog; `lib/tools/tools.ts` loads the runner on the first
-  call, because `lib/browserTool.ts` reaches the local model modules and they
+  call, because `lib/integrations/browserTool.ts` reaches the local model modules and they
   reach the catalog (`lib/models/localWindowMinimum.ts`).
   `availableTools` offers it only when the bridge is version 1, so it is
   absent under `npm run dev`, `app:dev` and in node tests, and the catalog is
@@ -533,7 +533,7 @@ without main.
   earlier step has no ref the model has seen; a selector names it.
 - **Several actions in one call.** A call is a list of actions, and a call with
   one `action` is the list of one. `steps` holds up to 12 actions, each with
-  the fields a single action takes (`lib/browserSchema.ts` builds both from one
+  the fields a single action takes (`lib/integrations/browserSchema.ts` builds both from one
   list). In the catalog a step's fields carry their names and types only; what
   each means and its bounds are said once, on the call's own fields, and the
   runner holds every step to them with the validator every tool call goes
@@ -551,7 +551,7 @@ without main.
   error says which step it was and that the steps before it ran. Measured on
   four ABYSS runs of 2026-11-10: 425 of 732 rounds were a single browser action
   (docs/reports/HARNESS-AUDIT-2026-11-11.md, D1). Everything that reads a
-  recorded call asks `browserCallSteps` (`lib/browserTypes.ts`) what it did:
+  recorded call asks `browserCallSteps` (`lib/integrations/browserTypes.ts`) what it did:
   the run's evidence, the worker's handback, learning, and the untrusted-content
   pause, which looks at every `open` of a call.
 - **Replies.** At most 6 KB of JSON, summary first, so a reply is never
@@ -774,7 +774,7 @@ of scope.
   the user's approval is declined with it, so no card is left for a page that
   is gone. The run's declines stay. The agent may still open again, and the
   view follows the new session.
-- **Routes** (`lib/browserView.ts`; policies in `lib/security/httpPerimeter.ts`). They
+- **Routes** (`lib/integrations/browserView.ts`; policies in `lib/security/httpPerimeter.ts`). They
   take the app session like every API, read the session the conversation used
   last (its run's, or `conv:<id>` without a run), and never act on the page.
   With `runId`, they read only that run's session. The panel always sends it,
@@ -796,7 +796,7 @@ of scope.
 
 Agents kept reaching for the agent-browser CLI skill and Edge or Chrome command
 lines, and nothing told them the app had a faster path. The guidance below is
-fixed text (`lib/browserGuidance.ts`), and none of it blocks anything: the
+fixed text (`lib/integrations/browserGuidance.ts`), and none of it blocks anything: the
 skill stays registered and enabled, and the command runs. There is no change to
 `lib/prompt/prompts.ts` or to bot instructions.
 
@@ -918,7 +918,7 @@ The same code decides in main (`browserRequestAllowed`) and on the server
 | `file://` inside the workspace, after junctions and symlinks | Allowed: the page, frames, subresources (up to 64 MiB; a folder only as the page) |
 | `file://` outside the workspace, UNC, device names, NTFS streams | Blocked (`outside workspace`, `UNC path`, `invalid path`) |
 | http(s) and ws(s) to public hosts | Allowed |
-| The app origin; every model connection except a cloud API (https on a public host name with an API key), named by address or by host name (`dgx-spark`, `gpu.local`); and the model servers the app knows without a connection: the llama-server it started, while it runs (`LLAMA_PORT`), Ollama's port on this computer (`127.0.0.1:11434`) and every Ollama server LAN discovery found (`knownModelServers` in `lib/browserTool.ts`) | Blocked for its host and port in every scheme, and on every loopback name for a loopback port (`app or model server`) |
+| The app origin; every model connection except a cloud API (https on a public host name with an API key), named by address or by host name (`dgx-spark`, `gpu.local`); and the model servers the app knows without a connection: the llama-server it started, while it runs (`LLAMA_PORT`), Ollama's port on this computer (`127.0.0.1:11434`) and every Ollama server LAN discovery found (`knownModelServers` in `lib/integrations/browserTool.ts`) | Blocked for its host and port in every scheme, and on every loopback name for a loopback port (`app or model server`) |
 | Loopback (127/8, 0/8, ::1, localhost, *.localhost) or private (10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, fc00::/7, fe80::/10) from an external page or redirect hop | Blocked (`private-network`); a LAN page may still load from its own host |
 | URLs with a user name or password | Blocked |
 | Page-level `data:`, `javascript:`, `chrome:`, `devtools:`, `view-source:`, `about:` other than blank | Blocked; `data:` and `blob:` below the page are allowed |
@@ -975,7 +975,7 @@ In Ask mode without a run nobody can answer, so a held request is cancelled and
 the reply says why; Auto mode needs nobody to answer. A Jev judgment may only
 escalate; it never authorizes anything.
 
-`classifyAction` in `lib/browserPolicy.ts` still names what an action amounts
+`classifyAction` in `lib/integrations/browserPolicy.ts` still names what an action amounts
 to, but only to word the approval card and to refuse secret typing (`decide`):
 
 - **read:** open, snapshot, scroll, wait, screenshot, back, close; following a

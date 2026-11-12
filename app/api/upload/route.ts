@@ -3,7 +3,7 @@ import { saveFailure, stashUpload, uploadName } from "@/lib/prompt/attachmentFil
 import { harnessSettings } from "@/lib/storage/harnessSettings";
 import { log } from "@/lib/platform/log";
 import type { Attachment } from "@/lib/types";
-import { isPortableFixer } from "@/lib/portableFixer";
+import { isPortableFixer } from "@/lib/integrations/portableFixer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

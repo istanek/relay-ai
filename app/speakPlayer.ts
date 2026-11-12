@@ -1,6 +1,6 @@
 "use client";
 
-import { MAX_SPOKEN, SpeechSourceChangedError, StreamingSpeechChunks, nextSpeechRequest, speechChunks } from "@/lib/speechChunks";
+import { MAX_SPOKEN, SpeechSourceChangedError, StreamingSpeechChunks, nextSpeechRequest, speechChunks } from "@/lib/integrations/speechChunks";
 
 /** One cancellable reading for the window, including gaps while an answer is still being written. */
 export type Speaking = { id: string; playing: boolean; phase: "waiting" | "synthesizing" | "playing" };

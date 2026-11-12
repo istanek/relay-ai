@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { ToolApprovalRequest } from "@/lib/types";
-import type { BrowserApprovalPreview } from "@/lib/browserTypes";
+import type { BrowserApprovalPreview } from "@/lib/integrations/browserTypes";
 import { STAGE_LABELS } from "@/lib/tools/toolMetadata";
 import { canStopAskingForApproval } from "@/lib/tools/toolApprovalPolicy";
 import BotAvatar from "./BotAvatar";

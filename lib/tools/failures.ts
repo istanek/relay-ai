@@ -15,7 +15,7 @@ export function notStarted(error: unknown): ActionNotStarted {
   return wrapped;
 }
 export function classifyFailure(message: string): { class: FailureClass; recovery: string } {
-  // A Chrome tab read that did not complete (lib/chromeReadEnd.ts). Only the user's own cancellation is "cancelled";
+  // A Chrome tab read that did not complete (lib/integrations/chromeReadEnd.ts). Only the user's own cancellation is "cancelled";
   // a session the extension ended is the environment changing. Either way the recovery is the same and it is not
   // "inspect the last action": nothing was done, and the one wrong move is reaching for another browser. Checked
   // first, because these sentences would otherwise be taken by the generic cancel/stopped rule below.

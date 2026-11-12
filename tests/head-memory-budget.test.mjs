@@ -16,7 +16,7 @@ import { resolveEndpoint } from "../lib/models/provider.ts";
 import { outputBudgetInstruction } from "../lib/outputBudget.ts";
 import { taskRecoveryInstruction } from "../lib/taskCoordinator.ts";
 import { systemPrompt } from "../lib/prompt/prompts.ts";
-import { googleAccountInstructions } from "../lib/googleWorkspacePolicy.ts";
+import { googleAccountInstructions } from "../lib/integrations/googleWorkspacePolicy.ts";
 import { researchBudgetInstruction, withResearchBudget } from "../lib/tools/researchBudget.ts";
 import { runChat } from "../lib/llm.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";

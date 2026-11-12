@@ -6,7 +6,7 @@ import { prepareMessages } from "../lib/prompt/assembly.ts";
 import { responseLanguageReminder, systemPrompt } from "../lib/prompt/prompts.ts";
 import { bundledBots, personaInstruction } from "../lib/bots.ts";
 import bundled from "../lib/defaultBots.ts";
-import { googleAccountInstructions, withGoogleRun } from "../lib/googleWorkspacePolicy.ts";
+import { googleAccountInstructions, withGoogleRun } from "../lib/integrations/googleWorkspacePolicy.ts";
 import { withResearchBudget } from "../lib/tools/researchBudget.ts";
 import { availableTools } from "../lib/tools/tools.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";

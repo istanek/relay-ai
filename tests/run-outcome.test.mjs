@@ -19,7 +19,7 @@ import { LEAN_MASS, PROBLEM_LEAN, REVIEW_THRESHOLDS, UNRECORDED_LEAN, UNRECORDED
 import { changeTask, createTask, scheduledTasks, settleTasks, stopScheduler, taskHistory, tickTasks } from "../lib/scheduledTasks.ts";
 import { delegateTasks } from "../lib/delegation.ts";
 import { diagnosticsReport } from "../lib/diagnostics.ts";
-import { exportObsidian, saveObsidianVault } from "../lib/obsidian.ts";
+import { exportObsidian, saveObsidianVault } from "../lib/integrations/obsidian.ts";
 import { toTurns } from "../lib/chatTurns.ts";
 import { GET as runRecord } from "../app/api/runs/[id]/receipt/route.ts";
 import { GET as conversationRoute } from "../app/api/conversations/[id]/route.ts";

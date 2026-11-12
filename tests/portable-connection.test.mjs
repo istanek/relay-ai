@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, scryptSync } from "node:crypto";
 import {
   validatePortableConnection, parsePortableEnvelope, encryptPortableConnection, decryptPortableConnection,
-} from "../lib/portableConnection.ts";
+} from "../lib/integrations/portableConnection.ts";
 
 const connection = { baseUrl: "https://inference-fixture.example/v1", model: "fixture/model", type: "openai", label: "NVIDIA inference fixture" };
 const fixtureKey = "nvapi-fixture-only-not-a-real-credential";
@@ -71,7 +71,7 @@ test("encrypted connection is random, hides metadata and credentials, and decryp
 
 test("a fresh process with no inherited environment can unlock the exported connection", async () => {
   const envelope = await encryptPortableConnection(input, password);
-  const moduleUrl = new URL("../lib/portableConnection.ts", import.meta.url).href;
+  const moduleUrl = new URL("../lib/integrations/portableConnection.ts", import.meta.url).href;
   const code = `import {readFileSync} from 'node:fs';
     const {decryptPortableConnection} = await import(${JSON.stringify(moduleUrl)});
     const fixture = JSON.parse(readFileSync(0, 'utf8'));

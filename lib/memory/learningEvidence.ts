@@ -1,6 +1,6 @@
 import type { MessageRow } from "../storage/db";
 import { splitHandle } from "../prompt/observations";
-import { browserCallLabel } from "../browserTypes";
+import { browserCallLabel } from "../integrations/browserTypes";
 
 /** App-derived provenance, not a classification supplied by the extraction model. */
 export type LearningEvidenceScope = {

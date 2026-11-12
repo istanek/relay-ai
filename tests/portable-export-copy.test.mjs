@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import nativeFs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { createPortableAppExport } from "../electron/portable-export.js";
-import { encryptPortableConnection, decryptPortableConnection } from "../lib/portableConnection.ts";
+import { encryptPortableConnection, decryptPortableConnection } from "../lib/integrations/portableConnection.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 // Assert physical archive bytes and inject failures into the same FS that the

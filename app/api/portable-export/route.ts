@@ -1,9 +1,9 @@
 import { sameOriginJson } from "@/lib/security/http";
-import { isPortableFixer } from "@/lib/portableFixer";
-import { validatePortableConnection } from "@/lib/portableConnection";
+import { isPortableFixer } from "@/lib/integrations/portableFixer";
+import { validatePortableConnection } from "@/lib/integrations/portableConnection";
 import { readConfig, type Endpoint } from "@/lib/models/provider";
 import { availablePortableKey as availableKey, createPortableExportProfile, PortableExportBodyTooLarge,
-  readPortableExportBody, validPortableExportSelection } from "@/lib/portableExportConnection";
+  readPortableExportBody, validPortableExportSelection } from "@/lib/integrations/portableExportConnection";
 import { listModels } from "@/lib/models/modelDiscovery";
 
 export const runtime = "nodejs";

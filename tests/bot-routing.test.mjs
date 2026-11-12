@@ -9,7 +9,7 @@ import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { GOOGLE_SERVICE_SCOPES } from "../lib/googleWorkspaceTypes.ts";
+import { GOOGLE_SERVICE_SCOPES } from "../lib/integrations/googleWorkspaceTypes.ts";
 import { POST as suggestion } from "../app/api/bots/suggest/route.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
 import { POST as createChat } from "../app/api/conversations/route.ts";

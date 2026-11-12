@@ -12,7 +12,7 @@ import { hostedProtocol, isOllamaEndpoint, providerHeaders } from "./providerPro
 import { systemMessagesFirst } from "./messageOrder";
 import { taskModelFetch, reportTaskResponseUsage, taskUsageRunId } from "../taskUsageContext";
 import { runActivity } from "../runActivity";
-import { isPortableFixer, portableEndpoint } from "../portableFixer";
+import { isPortableFixer, portableEndpoint } from "../integrations/portableFixer";
 import { isTaskBudgetError } from "../taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
 import { llamaToolSchema } from "./llamaToolSchema";

@@ -1,7 +1,7 @@
 import { getBot } from "./bots";
 import { getConversation, getConversationDelegation } from "./storage/db";
 import { codingOrchestrationConfig, validateCodingConfig, type CodingOrchestrationConfig } from "./codingOrchestrationState";
-import { assertGoogleConversationAccess, inheritGoogleSources } from "./googleWorkspacePolicy";
+import { assertGoogleConversationAccess, inheritGoogleSources } from "./integrations/googleWorkspacePolicy";
 import { codingRoute, codingRouteStore } from "./codingRouteContext";
 
 type RoutingInput = { botId: string; conversationId?: string };

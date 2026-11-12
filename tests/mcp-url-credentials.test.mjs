@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
 import { closeDb } from "../lib/storage/db.ts";
-import { disconnectMcp, listMcpTools, mcpServers, publicMcpServers, saveMcpServer } from "../lib/mcpServers.ts";
-import { mcpSetupPlan } from "../lib/mcpSetup.ts";
+import { disconnectMcp, listMcpTools, mcpServers, publicMcpServers, saveMcpServer } from "../lib/integrations/mcpServers.ts";
+import { mcpSetupPlan } from "../lib/integrations/mcpSetup.ts";
 import { credentialFragments, knownSecretValues, maskKnownSecrets, openSealed, sealCredentials, sealedValues } from "../lib/security/secretValues.ts";
 
 /**
@@ -63,7 +63,7 @@ test("the name of a variable, an address or a name next to a credential flag is 
 
 test("a server documented with such flags can be registered, and their values are not masked", () => {
   const root = setup();
-  // `--api-key-env` itself is still refused by the older, stricter argument rule in lib/mcpSetup.ts.
+  // `--api-key-env` itself is still refused by the older, stricter argument rule in lib/integrations/mcpSetup.ts.
   const args = ["-y", "graph-mcp", "--authority", "https://login.microsoftonline.com/common", "--auth-url", "https://auth.example.com/oauth2/authorize"];
   const plan = mcpSetupPlan({ id: "documented", name: "Documented", transport: "stdio", command: "npx", args }, root);
   assert.deepEqual(plan.server.args, args);

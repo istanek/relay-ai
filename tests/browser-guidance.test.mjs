@@ -16,7 +16,7 @@ import { systemPrompt } from "../lib/prompt/prompts.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { RunProgress } from "../lib/runProgress.ts";
 import { dispatchToolCall } from "../lib/runLoopDispatch.ts";
-import { BROWSER_COMMAND_HINT, BROWSER_SKILL_NOTE, isBrowserCommand } from "../lib/browserGuidance.ts";
+import { BROWSER_COMMAND_HINT, BROWSER_SKILL_NOTE, isBrowserCommand } from "../lib/integrations/browserGuidance.ts";
 import { GET as capabilities } from "../app/api/capabilities/route.ts";
 
 /**

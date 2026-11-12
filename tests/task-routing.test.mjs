@@ -12,7 +12,7 @@ import { pinCodingConfig, prepareCodingConfig } from "../lib/codingOrchestration
 import { beginRun } from "../lib/runs.ts";
 import { recordTaskContract } from "../lib/taskCoordinator.ts";
 
-import { startSharedScreen, updateSharedScreen, stopSharedScreen } from "../lib/sharedScreen.ts";
+import { startSharedScreen, updateSharedScreen, stopSharedScreen } from "../lib/integrations/sharedScreen.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {

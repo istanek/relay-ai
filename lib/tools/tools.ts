@@ -1,10 +1,10 @@
 import { executionPolicy, executionRole, specialistOutputs, workerToolAllowed, workerToolRefusal } from "../workerPolicy";
 import { computerToolAllowed } from "../security/computerAccessPolicy";
-import { hasSelectedSharedScreen, hasScreenControl, prepareScreenAction, readSharedScreen, type ScreenAction } from "../sharedScreen";
-import { canStartChromeRead, readChromeTab, blockChromeReadAfterInput } from "../chromeAuto";
-import { acceptanceCheckLaunch, assertBrowserTarget, assertNoSubstituteBrowser, browserDriverServer, browserLaunch, hasSelectedBrowserTarget, pinBrowserTarget, SEPARATE_COPY_NOTE } from "../browserTarget";
+import { hasSelectedSharedScreen, hasScreenControl, prepareScreenAction, readSharedScreen, type ScreenAction } from "../integrations/sharedScreen";
+import { canStartChromeRead, readChromeTab, blockChromeReadAfterInput } from "../integrations/chromeAuto";
+import { acceptanceCheckLaunch, assertBrowserTarget, assertNoSubstituteBrowser, browserDriverServer, browserLaunch, hasSelectedBrowserTarget, pinBrowserTarget, SEPARATE_COPY_NOTE } from "../integrations/browserTarget";
 import { assertComputerToolAccess } from "../security/computerAccess";
-import { computerInfo, computerFiles } from "../computerDiagnostics";
+import { computerInfo, computerFiles } from "../integrations/computerDiagnostics";
 import { assertWritableArgument } from "../prompt/historicalArguments";
 import { botToolText } from "../botImage";
 import { handoffContext } from "../handoffContext";
@@ -44,19 +44,19 @@ import { attachmentImageEvidence, readImageEvidence } from "./imageEvidence";
 import { approveCodingAction } from "./toolApprovals";
 import { activeRunSignal } from "../runs";
 import { publishCodeProgress } from "../codeProgress";
-import { mcpServers, listMcpTools, callMcpTool } from "../mcpServers";
+import { mcpServers, listMcpTools, callMcpTool } from "../integrations/mcpServers";
 import { skillRegistry, readSkill } from "./skills";
 import { readLearnedProcedure } from "../memory/learnedProcedures";
 import { developmentPlan, ensureDevelopmentRuntime } from "./developmentRuntime";
 import { installSkill, skillInstallPlan } from "./skillInstall";
-import { mcpSetupCatalog, mcpSetupPlan, registerMcpFromAgent } from "../mcpSetup";
+import { mcpSetupCatalog, mcpSetupPlan, registerMcpFromAgent } from "../integrations/mcpSetup";
 import { agentDocument, saveAgentDocument, forgetAgentMemory, listAgentMemories, putAgentMemory, searchSessions } from "../memory/agentMemory";
 import { listProjectKnowledge } from "../memory/projectKnowledge";
-import { googleToolDefinitions, googleToolService, executeGoogleTool } from "../googleWorkspaceTools";
-import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, assertGoogleConversationAccess, hasGoogleSources, canRecallGoogleConversation, inheritGoogleSources, googleHistoryExclusions } from "../googleWorkspacePolicy";
-// The runner (lib/browserTool.ts) is loaded on its first call: it reaches the local model modules, which reach this
+import { googleToolDefinitions, googleToolService, executeGoogleTool } from "../integrations/googleWorkspaceTools";
+import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, assertGoogleConversationAccess, hasGoogleSources, canRecallGoogleConversation, inheritGoogleSources, googleHistoryExclusions } from "../integrations/googleWorkspacePolicy";
+// The runner (lib/integrations/browserTool.ts) is loaded on its first call: it reaches the local model modules, which reach this
 // catalog through lib/models/localWindowMinimum.ts, so a static import would be a cycle that reads the catalog half-built.
-import { browserAvailable } from "../browserGuidance";
+import { browserAvailable } from "../integrations/browserGuidance";
 import { ON_DEMAND_NAMES, onDemandToolsFor } from "./onDemandTools";
 import { withOutputFolders } from "../prompt/outputConventions";
 import { xSearchConfigured } from "./xSearch";
@@ -65,7 +65,7 @@ import { botIdentity } from "../botTypes";
 import { generateBotIcon } from "../botIconGeneration";
 import { toolsInGroups } from "./toolMetadata";
 import { codingChildren, codingConversation, codingTask } from "../codingOrchestrationState";
-import { browserToolDefinition } from "../browserSchema";
+import { browserToolDefinition } from "../integrations/browserSchema";
 import { structured, validate } from "../harness/arguments";
 export { STAGE_ICONS, STAGE_LABELS } from "./toolMetadata";
 
@@ -583,7 +583,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     case "mcp_call": {
       const { output, pictures } = await callMcpTool(String(args.server), String(args.tool), String(args.arguments), context.signal, root);
       // A picture an MCP server produced is announced like a generated one, so the chat shows it instead of leaving
-      // the user to open a folder (lib/mcpImages.ts).
+      // the user to open a folder (lib/integrations/mcpImages.ts).
       for (const picture of pictures) if (context.runId && context.emit) publishCodeProgress({ id: `${context.runId}:${picture.path}`, runId: context.runId,
         root, path: picture.path, content: "", phase: "saved", operation: "write", sha256: picture.sha256 }, context.emit);
       const saved = pictures.length ? ` · ${pictures.length} image${pictures.length === 1 ? "" : "s"} saved` : "";
@@ -652,7 +652,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       const separate = hasSelectedBrowserTarget(context.conversationId, context.bot?.id);
       return { result: separate ? { note: SEPARATE_COPY_NOTE, ...page } : page, detail: `${page.title.slice(0, 60)} - ${Buffer.byteLength(page.text)} bytes` };
     }
-    case "browser": { const { runBrowser } = await import("../browserTool"); return runBrowser(args, context, root); }
+    case "browser": { const { runBrowser } = await import("../integrations/browserTool"); return runBrowser(args, context, root); }
     case "list_files": {
       const page = await listWorkspacePage(args.path as string | undefined, args.depth as number | undefined, root, args.cursor as string | undefined, context.signal);
       return { result: { root, ...page }, detail: `${page.entries.length} entries${page.truncated ? "; more available" : ""}` };

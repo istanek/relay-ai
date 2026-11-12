@@ -13,9 +13,9 @@ import { startRunLearning, settleRunLearning, cancelRunLearning } from "../lib/m
 import { saveLearnedProcedure, readLearnedProcedure, reviseLearnedProcedure } from "../lib/memory/learnedProcedures.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 import { GET as activity } from "../app/api/runs/[id]/memory/route.ts";
-import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from "../lib/obsidian.ts";
+import { backupAgentRun, saveObsidianVault, setObsidianAutoBackup } from "../lib/integrations/obsidian.ts";
 import { readFileSync } from "node:fs";
-import { recordGoogleSource } from "../lib/googleWorkspacePolicy.ts";
+import { recordGoogleSource } from "../lib/integrations/googleWorkspacePolicy.ts";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {

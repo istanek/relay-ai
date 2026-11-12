@@ -1,4 +1,4 @@
-import { chromeExtensionArchive } from "@/lib/chromeTab";
+import { chromeExtensionArchive } from "@/lib/integrations/chromeTab";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export function GET() {

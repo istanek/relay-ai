@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_SPOKEN, SpeechSourceChangedError, StreamingSpeechChunks, nextSpeechRequest, speakableText, speechChunks } from "../lib/speechChunks.ts";
+import { MAX_SPOKEN, SpeechSourceChangedError, StreamingSpeechChunks, nextSpeechRequest, speakableText, speechChunks } from "../lib/integrations/speechChunks.ts";
 
 test("markdown is read as words, not as punctuation", () => {
   const spoken = speakableText([

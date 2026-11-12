@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { mkdirSync, writeFileSync, existsSync, symlinkSync } from "node:fs";
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
 import { closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
-import { saveMcpServer, publicMcpServers, listMcpTools, callMcpTool, disconnectMcp, removeMcpServer } from "../lib/mcpServers.ts";
+import { saveMcpServer, publicMcpServers, listMcpTools, callMcpTool, disconnectMcp, removeMcpServer } from "../lib/integrations/mcpServers.ts";
 import { addSkill, readSkill, listSkills, updateSkill, removeSkill, skillInstructions } from "../lib/tools/skills.ts";
 import { inspectSkill } from "../lib/tools/skillCompatibility.ts";
 import { availableTools, executeTool } from "../lib/tools/tools.ts";

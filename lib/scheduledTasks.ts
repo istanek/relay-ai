@@ -10,7 +10,7 @@ import { classifyFailure } from "./tools/failures";
 import type { ScheduledRunInfo, ScheduledTask } from "./taskTypes";
 import { getBot } from "./bots";
 import { nextCron } from "./cronSchedule";
-import { pinGoogleTaskAccounts, bindGoogleTaskConversation } from "./googleWorkspacePolicy";
+import { pinGoogleTaskAccounts, bindGoogleTaskConversation } from "./integrations/googleWorkspacePolicy";
 import { describeError, log } from "./platform/log";
 import { expirePendingApprovals } from "./tools/toolApprovals";
 

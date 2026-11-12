@@ -4,8 +4,8 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { closeDb } from "../lib/storage/db.ts";
-import { MAX_SPOKEN, OUTPUT_PATH, saveVoiceSettings, speak, TEXT_PATH, voiceSettings } from "../lib/speak.ts";
-import { speechHome } from "../lib/speechInstall.ts";
+import { MAX_SPOKEN, OUTPUT_PATH, saveVoiceSettings, speak, TEXT_PATH, voiceSettings } from "../lib/integrations/speak.ts";
+import { speechHome } from "../lib/integrations/speechInstall.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const nativeNode = process.env.SPARK_TEST_NODE || process.execPath;
@@ -125,7 +125,7 @@ test("a saved key is written to this profile's configuration and nowhere else", 
 
 test("a service speaks over HTTP, with its key never leaving the machine in the settings", async () => {
   const { fakeProvider } = await import("./helpers.mjs");
-  const { voiceKeyName } = await import("../lib/speak.ts");
+  const { voiceKeyName } = await import("../lib/integrations/speak.ts");
   profile();
   let seen = null;
   const service = await fakeProvider((body, response, _count, request) => {
@@ -167,7 +167,7 @@ test("a service has to be named, reachable over TLS, and hold a key", async () =
 });
 
 test("a voice the chosen model cannot speak is refused here, not by OpenAI", async () => {
-  const { openaiVoicesFor, OPENAI_VOICE_CHOICES } = await import("../lib/speak.ts");
+  const { openaiVoicesFor, OPENAI_VOICE_CHOICES } = await import("../lib/integrations/speak.ts");
   profile();
   const base = { provider: "openai", baseUrl: "https://api.openai.com/v1", key: "sk-fixture-key" };
   // Measured against the real thing: tts-1 answered 400 with exactly this list, for a voice only the newer model has.

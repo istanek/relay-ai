@@ -4,7 +4,7 @@ import { carriesSecret, displayUrl, externalEffect, redirectRefusal, requestDige
 
 /**
  * A stand-in for the main process's browser bridge (electron/browser-sessions.js,
- * lib/browserTypes.ts) for node tests: sessions by key, each with its own
+ * lib/integrations/browserTypes.ts) for node tests: sessions by key, each with its own
  * instance and sequence numbers; pages by URL suffix; inspect returns element
  * facts and main's fingerprint, and main's refusals (actionRefusal) as error, in
  * the inspect phase as when acting; `expect` acts only on an unchanged element,

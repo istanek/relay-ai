@@ -1,7 +1,7 @@
 import { sameOriginJson } from "@/lib/security/http";
-import { isPortableFixer } from "@/lib/portableFixer";
+import { isPortableFixer } from "@/lib/integrations/portableFixer";
 import { createPortableExportProfile, PortableExportBodyTooLarge, readPortableExportBody,
-  validPortableExportSelection } from "@/lib/portableExportConnection";
+  validPortableExportSelection } from "@/lib/integrations/portableExportConnection";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

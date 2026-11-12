@@ -8,7 +8,7 @@ import { executeRun } from "@/lib/execution";
 import { getBot } from "@/lib/bots";
 import { assertBotRoutingConversation, keepRunWithCurrentBot } from "@/lib/botRouting";
 import { resumeTaskOwner } from "@/lib/taskCoordinator";
-import { assertGoogleConversationAccess } from "@/lib/googleWorkspacePolicy";
+import { assertGoogleConversationAccess } from "@/lib/integrations/googleWorkspacePolicy";
 import { discardPendingUploads, isUploadId, ORIGINAL_NOT_KEPT, saveUploads, type AttachmentFileResult } from "@/lib/prompt/attachmentFiles";
 import { harnessSettings } from "@/lib/storage/harnessSettings";
 import { log } from "@/lib/platform/log";
@@ -16,7 +16,7 @@ import { codingTask, pinCodingConfig, prepareCodingConfig } from "@/lib/codingOr
 import { assertCodingConversation, automaticCodingConfig, bindCodingRoute } from "@/lib/codingRouting";
 import { codingRoute } from "@/lib/codingRouteContext";
 import { bindRoutingUsageToRun } from "@/lib/jevRoutingUsage";
-import { isPortableFixer, portableBot } from "@/lib/portableFixer";
+import { isPortableFixer, portableBot } from "@/lib/integrations/portableFixer";
 import { commandDigest, commandId, commandProjection, commandStore, CommandConflict, consumeRetainedCommands, existingCommand, getUserCommand, queuedCommandIds, recordChatCommand } from "@/lib/userCommands";
 import { taskTransaction } from "@/lib/storage/taskSchema";
 import { normalizeImageAttachments } from "@/lib/prompt/attachmentNormalization";

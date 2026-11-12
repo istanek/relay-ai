@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 import { closeDb } from '../lib/storage/db.ts';
-import { screenRequest } from '../lib/screenRoute.ts';
+import { screenRequest } from '../lib/integrations/screenRoute.ts';
 
 const cleanup = [], originalEnv = { ...process.env };
 afterEach(() => {

@@ -3,7 +3,7 @@
 /**
  * Recording in the one shape the model wants. whisper.cpp reads 16 kHz mono 16-bit PCM, the Web Audio API resamples to
  * whatever rate the context asks for, and so the conversion happens where the microphone already is - for nothing, and
- * without shipping ffmpeg to undo an Opus encode that never needed to happen (lib/transcribe.ts says the rest).
+ * without shipping ffmpeg to undo an Opus encode that never needed to happen (lib/integrations/transcribe.ts says the rest).
  *
  * Nothing is kept here either. The samples live in an array until the recording stops, go up as one request, and are
  * dropped; there is no MediaRecorder blob in a cache and nothing written to disk on this side.

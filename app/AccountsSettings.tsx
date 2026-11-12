@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BotIdentity } from "@/lib/botTypes";
-import { GOOGLE_SERVICE_SCOPES, type GoogleAccount, type GoogleGrant, type GoogleService, type GoogleWorkspaceSummary } from "@/lib/googleWorkspaceTypes";
+import { GOOGLE_SERVICE_SCOPES, type GoogleAccount, type GoogleGrant, type GoogleService,
+  type GoogleWorkspaceSummary } from "@/lib/integrations/googleWorkspaceTypes";
 import "./accounts.css";
 
 type AccountsData = GoogleWorkspaceSummary & { bots: BotIdentity[] };

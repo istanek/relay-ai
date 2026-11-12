@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { addObservation, db, getObservation, newId, type AttachmentRow } from "../storage/db";
 import { boundedNumber, excerpt } from "../platform/limits";
-import { projectGoogleObservation } from "../googleObservation";
+import { projectGoogleObservation } from "../integrations/googleObservation";
 import { projectVerificationObservation } from "../verificationObservation";
 
 export const PACK_THRESHOLD_BYTES = 10 * 1024;

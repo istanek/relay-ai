@@ -152,7 +152,7 @@ beze změny; v Chromu s rozšířením 0.3.5+ psaní a klávesy hlídá rozší�
   the `relay-chrome-extension` event and from `/api/screen` capabilities (`chromeExtension`), so
   it stays visible after that tab disconnects. Reading and input are not refused; the banner only
   names the cause before old extension code can look like a new Relay bug.
-- Read pauses keep the control grant (`lib/sharedScreen.ts`): `chrome_read_unavailable`,
+- Read pauses keep the control grant (`lib/integrations/sharedScreen.ts`): `chrome_read_unavailable`,
   `chrome_capture_gap` and `chrome_image_too_large` drop the image, the observation and any
   post-input barrier, but not `share.control`. While paused, `control_shared_window` answers with
   the paused message without counting a stale attempt. The grant still ends with input in flight
@@ -163,12 +163,12 @@ beze změny; v Chromu s rozšířením 0.3.5+ psaní a klávesy hlídá rozší�
   or any other pause reason. Native windows always lose control on a pause.
 - Pairing truth: the bridge records, per automatic invitation, whether the extension asked for a
   proof (`invitation()`: `none`, `rejected` for a credential this Relay does not know, `accepted`),
-  kept after the invitation ends. `lib/chromeAuto.ts` words a read that no tab answered from it
-  (`no_contact`, `pairing_unknown` in `lib/chromeReadEnd.ts`), only for the invitation that request
+  kept after the invitation ends. `lib/integrations/chromeAuto.ts` words a read that no tab answered from it
+  (`no_contact`, `pairing_unknown` in `lib/integrations/chromeReadEnd.ts`), only for the invitation that request
   began (`chromeInvitationProof`). `/api/screen` `chromeForget` stops a Chrome share and calls
   `forgetBrowsers()` (trust store `forgetAll`, port kept). The extension's `forget()` reports
   `forget_unconfirmed` when `/forget` did not answer OK.
-- Approval tolerance (`lib/sharedScreen.ts`): each frame gets a 400 x 400 RGB copy when it
+- Approval tolerance (`lib/integrations/sharedScreen.ts`): each frame gets a 400 x 400 RGB copy when it
   arrives (sharp, about 10-20 ms). Where an approved action used to need a byte-identical JPEG, a
   click or fill now needs at most 2% of the pixels changed (by more than 24 levels in any colour
   channel; greyscale let a same-brightness red button replace a green one) within 5%
@@ -243,11 +243,11 @@ místo obecného odpojení, a Relay vypíše, že je potřeba ho znovu načíst.
 
 - A turn that called `read_chrome_tab`, even unsuccessfully, withholds the private browser and
   `handoff_to_bot` until the next user message, in the catalog and at execution
-  (`lib/browserTarget.ts`). It was previously prompt text only. Continue task does not open a new
+  (`lib/integrations/browserTarget.ts`). It was previously prompt text only. Continue task does not open a new
   turn: the first user message of a run started with resume is skipped. While `read_chrome_tab` can
   still start (no read was really attempted, or after Continue) the note allows one plain retry;
   after a real attempt it says not to retry.
-- A read that does not complete reports its real cause (`lib/chromeReadEnd.ts`); the bridge
+- A read that does not complete reports its real cause (`lib/integrations/chromeReadEnd.ts`); the bridge
   settles a pending read with its own end code before the page reports anything. `electron/main.js`
   queues the page's disconnect event before settling the read, so the cause banner is shown even
   when a read was pending — also when the tab ended before the page's status poll had seen it

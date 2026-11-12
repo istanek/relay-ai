@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { normalizeTarget, blockedOriginsFor, scopeOf, classifyAction, decide, decideRequest, requestLabel, requestReason, sendsWithoutAsking } from "../lib/browserPolicy.ts";
+import { normalizeTarget, blockedOriginsFor, scopeOf, classifyAction, decide, decideRequest, requestLabel, requestReason, sendsWithoutAsking } from "../lib/integrations/browserPolicy.ts";
 import { tempWorkspace } from "./helpers.mjs";
 
 const temp = tempWorkspace();

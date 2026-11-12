@@ -1,5 +1,5 @@
-import { screenRequest } from "@/lib/screenRoute";
-import { isPortableFixer } from "@/lib/portableFixer";
+import { screenRequest } from "@/lib/integrations/screenRoute";
+import { isPortableFixer } from "@/lib/integrations/portableFixer";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function POST(request: Request) {

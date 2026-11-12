@@ -4,11 +4,11 @@ import { z } from "zod";
 import { bots } from "@/lib/bots";
 import { db } from "@/lib/storage/db";
 import { sameOriginJson } from "@/lib/security/http";
-import { googleResponseError } from "@/lib/googleWorkspaceErrors";
+import { googleResponseError } from "@/lib/integrations/googleWorkspaceErrors";
 import {
   cancelGoogleAuthorization, disconnectGoogleAccount, getGoogleAccount, googleAccessRevision, getGoogleWorkspaceSummary, googleApiRequest,
   saveGoogleOAuthClient, startGoogleAuthorization, updateGoogleAccountAccess,
-} from "@/lib/googleWorkspace";
+} from "@/lib/integrations/googleWorkspace";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

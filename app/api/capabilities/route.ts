@@ -1,4 +1,4 @@
-import { browserAvailable } from "@/lib/browserGuidance";
+import { browserAvailable } from "@/lib/integrations/browserGuidance";
 import { listObservations } from "@/lib/storage/db";
 import { canRenderPages, searchKeyRejection, searchProvider, searchReady } from "@/lib/tools/search";
 import { listWorkspace, workspaceRoot } from "@/lib/tools/workspace";

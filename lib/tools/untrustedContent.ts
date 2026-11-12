@@ -1,6 +1,6 @@
-import { browserCallSteps } from "../browserTypes";
+import { browserCallSteps } from "../integrations/browserTypes";
 import { db } from "../storage/db";
-import { hasGoogleSources } from "../googleWorkspacePolicy";
+import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { userNamedHost } from "./pageFetch";
 import type { CommandRisk } from "../types";
 
@@ -11,7 +11,7 @@ import type { CommandRisk } from "../types";
  * model may follow them. Until this existed nothing changed once it had been read: a crafted email read with
  * gmail_read_thread could have the model fetch_page an address of the sender's with mailbox text in the query, with
  * no click even in Ask mode (fetch_page never asks), and a nightly scheduled "summarise my inbox" in Auto mode could
- * run a command the email asked for. The provenance guard (lib/googleWorkspacePolicy.ts) covered only the app's own
+ * run a command the email asked for. The provenance guard (lib/integrations/googleWorkspacePolicy.ts) covered only the app's own
  * stores.
  *
  * Conservative on purpose: the approval modes and their defaults are unchanged, and only these pause, in Ask and Auto
@@ -35,7 +35,7 @@ export const UNTRUSTED_RESULT_TOOLS = ["fetch_page", "browser", "read_chrome_tab
 const RUNNERS = new Set(["run_command", "install_mcp_server", "install_skill", "ensure_runtime", "mcp_call"]);
 const GOOGLE = "Gmail, Drive or Calendar content";
 
-/** The web addresses a call would send a request to, when the model chose them: a browser call's every `open` (lib/browserTypes.ts). */
+/** The web addresses a call would send a request to, when the model chose them: a browser call's every `open` (lib/integrations/browserTypes.ts). */
 function webTargets(tool: string, args: Record<string, unknown>): URL[] {
   const opened = () => browserCallSteps(args).filter(step => step.action === "open").map(step => step.url);
   const raw = tool === "fetch_page" ? [args.url] : tool === "browser" ? opened() : [];

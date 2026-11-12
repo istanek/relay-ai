@@ -12,7 +12,7 @@ import { addMessage, closeDb, createConversation, finishRun, getRun, listMessage
 import { beginRun, stopRun } from "../lib/runs.ts";
 import { executeRun } from "../lib/execution.ts";
 import { availableTools, executeTool, tools } from "../lib/tools/tools.ts";
-import { DESKTOP_ONLY, browserTimings, closeBrowserSession } from "../lib/browserTool.ts";
+import { DESKTOP_ONLY, browserTimings, closeBrowserSession } from "../lib/integrations/browserTool.ts";
 import { asCodingWorker, asWorker } from "../lib/workerPolicy.ts";
 import { PACK_THRESHOLD_BYTES } from "../lib/prompt/observations.ts";
 import { RunProgress } from "../lib/runProgress.ts";

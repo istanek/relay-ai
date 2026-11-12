@@ -641,7 +641,7 @@ test("run_command describes bounded background lifetime and declared foreground 
 
 test("a Chrome read that did not complete is classified by what happened, and its recovery forbids a substitute browser", async () => {
   const { classifyFailure } = await import("../lib/tools/failures.ts");
-  const { chromeReadFailure } = await import("../lib/chromeReadEnd.ts");
+  const { chromeReadFailure } = await import("../lib/integrations/chromeReadEnd.ts");
   const ended = classifyFailure(chromeReadFailure("sharing_ended", "operation_failed"));
   assert.equal(ended.class, "environment_changed", "the extension ending the session is not the user cancelling");
   assert.match(ended.recovery, /Do not substitute the private browser/);

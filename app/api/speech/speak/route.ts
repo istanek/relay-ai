@@ -1,4 +1,4 @@
-import { MAX_SPOKEN, speak } from "@/lib/speak";
+import { MAX_SPOKEN, speak } from "@/lib/integrations/speak";
 import { sameOriginJson } from "@/lib/security/http";
 
 export const runtime = "nodejs";

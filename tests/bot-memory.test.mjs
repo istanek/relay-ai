@@ -10,7 +10,7 @@ import { executeRun } from "../lib/execution.ts";
 import { cancelRunLearning, settleRunLearning } from "../lib/memory/runLearning.ts";
 import { agentSnapshot, forgetAgentMemory, listAgentJournal, listAgentMemories, putAgentMemory, recordAgentJournal, searchSessions } from "../lib/memory/agentMemory.ts";
 import { learnFromRun, learningEnabled, setLearningEnabled } from "../lib/memory/learning.ts";
-import { backupAgentRun, obsidianBackupStatus, saveObsidianVault, setObsidianAutoBackup } from "../lib/obsidian.ts";
+import { backupAgentRun, obsidianBackupStatus, saveObsidianVault, setObsidianAutoBackup } from "../lib/integrations/obsidian.ts";
 import { getBot } from "../lib/bots.ts";
 import { resolveEndpoint } from "../lib/models/provider.ts";
 

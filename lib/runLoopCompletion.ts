@@ -13,7 +13,7 @@ import { jevEnabled } from "./storage/harnessSettings";
 import { reviewAnswer } from "./typesafe";
 import { reviewAnswers, reviewReason, reviewRoute } from "./reviewPresentation";
 import { codingReviewApplicability, screenReviewApplicability } from "./reviewApplicability";
-import { hasGoogleSources } from "./googleWorkspacePolicy";
+import { hasGoogleSources } from "./integrations/googleWorkspacePolicy";
 import { dispatchToolCall, type RecordedToolOutcome } from "./runLoopDispatch";
 import { log } from "./platform/log";
 import { addTime } from "./runTelemetry";

@@ -460,7 +460,7 @@ export function failureNotice(reason: string, connections = "Settings → Connec
  * a blocker" while the blocker was the app's own (the search key, a paused share). Not one the run got past with a later
  * call of the same tool: a path refused early in a run that ended on a login page named the wrong cause (review 2026-10-21).
  */
-/** A refusal by the per-turn browser pin (lib/browserTarget.ts, lib/tools/tools.ts): a choice the user made, not a fault. */
+/** A refusal by the per-turn browser pin (lib/integrations/browserTarget.ts, lib/tools/tools.ts): a choice the user made, not a fault. */
 const BROWSER_PIN = /would open another browser|selected for this user turn|asked for the user's paired Chrome tab|user selected a (?:Chrome tab|shared window|shared screen) for this turn/;
 
 function userSideBlocker(receipt: RunReceipt | null): RunReceipt["failures"][number] | undefined {
@@ -500,7 +500,7 @@ export function runNotice(run?: AgentRun, error?: string | null, connections?: s
     if (review?.status === "concern") return { tone: "warning", title: "Review needed", message: review.detail };
     // Led by what blocked it when that was a setting or a boundary; Continue cannot change a setting.
     const blocker = review && reviewAnswers(review).addresses_request?.decision === "explains_blocker" ? userSideBlocker(receipt) : undefined;
-    // The browser pin's refusal is written for the model (lib/browserTarget.ts); the owner gets one plain sentence.
+    // The browser pin's refusal is written for the model (lib/integrations/browserTarget.ts); the owner gets one plain sentence.
     if (blocker && BROWSER_PIN.test(blocker.detail)) return { tone: "warning", title: "Kept to your browser tab", message: "Another browser was not opened, because this task works with your Chrome tab or shared window. Reconnect it to continue, or ask for another browser in a new message.", canContinue: true };
     if (blocker) return { tone: "warning", title: blocker.class === "configuration" ? "Blocked by a setting" : "Blocked by a boundary", message: blocker.detail, canContinue: blocker.class !== "configuration" };
     // An explained blocker speaks for itself in the answer; a lean toward a problem is why the run waits for the user.

@@ -1,8 +1,8 @@
-import { isPortableFixer, portableStatus, updatePortableVault } from "@/lib/portableFixer";
+import { isPortableFixer, portableStatus, updatePortableVault } from "@/lib/integrations/portableFixer";
 import { sameOriginJson } from "@/lib/security/http";
 import { db } from "@/lib/storage/db";
-import { testPortableConnection } from "@/lib/portableProbe";
-import { stopSharedScreen } from "@/lib/sharedScreen";
+import { testPortableConnection } from "@/lib/integrations/portableProbe";
+import { stopSharedScreen } from "@/lib/integrations/sharedScreen";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { portableJson, type PortableConfig } from "./portableTypes";
-import { normalizePortableConnectionImport } from "@/lib/portableConnectionImport";
+import { normalizePortableConnectionImport } from "@/lib/integrations/portableConnectionImport";
 
 type ConnectionTest = { status: string; message: string; model: string; latencyMs: number };
 

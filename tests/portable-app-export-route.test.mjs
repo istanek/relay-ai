@@ -2,7 +2,7 @@ import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { GET, POST } from '../app/api/portable-app-export/route.ts';
 import { POST as download } from '../app/api/portable-export/route.ts';
-import { decryptPortableConnection } from '../lib/portableConnection.ts';
+import { decryptPortableConnection } from '../lib/integrations/portableConnection.ts';
 import { checkHttpRequest } from '../lib/security/httpPerimeter.ts';
 import { closeDb } from '../lib/storage/db.ts';
 import { useProvider } from './helpers.mjs';

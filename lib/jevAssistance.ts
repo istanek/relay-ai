@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { getRun, listMessages } from "./storage/db";
 import { jevEnabled } from "./storage/harnessSettings";
-import { hasGoogleSources } from "./googleWorkspacePolicy";
+import { hasGoogleSources } from "./integrations/googleWorkspacePolicy";
 import { listSkills, readSkill } from "./tools/skills";
 import { TOOL_GROUPS } from "./tools/toolMetadata";
 import { judgeStart, typeSafeMask } from "./typesafe";

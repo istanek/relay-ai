@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { db, dbPath, getConversation, getRun, getSetting, listMessages, listRuns, setSetting, type MessageRow } from "../storage/db";
 import type { AgentMemoryEntry } from "../types";
 import { botToolText } from "../botImage";
-import { hasGoogleSources } from "../googleWorkspacePolicy";
+import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { runReviewSummary } from "../reviewPresentation";
 import { replaceFile } from "../platform/replaceFile";
 import { maskKnownSecrets } from "../security/secretValues";

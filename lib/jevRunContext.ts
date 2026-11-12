@@ -1,5 +1,5 @@
 import { getRun } from "./storage/db";
-import { hasGoogleSources } from "./googleWorkspacePolicy";
+import { hasGoogleSources } from "./integrations/googleWorkspacePolicy";
 import { harnessSettings, jevEnabled } from "./storage/harnessSettings";
 import { codingReviewApplicability } from "./reviewApplicability";
 

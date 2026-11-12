@@ -237,7 +237,7 @@ try {
   await panel.getByRole("button", { name: "Refresh code file", exact: true }).click();
   await panel.getByRole("heading", { name: "Project notes" }).waitFor();
   assert.equal(await panel.locator("table").count(), 1);
-  // Every note lives under its bot: Agents/<bot>/<folder>/<day> <name>.md (lib/obsidian.ts). Rather than pin that
+  // Every note lives under its bot: Agents/<bot>/<folder>/<day> <name>.md (lib/integrations/obsidian.ts). Rather than pin that
   // shape again, this reads the path the app reports and checks that the file is really there - which is the promise
   // the status makes, and the only one that survives the layout changing.
   const savedNote = async (where, folder) => {

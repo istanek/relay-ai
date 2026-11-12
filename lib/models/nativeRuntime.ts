@@ -176,7 +176,7 @@ export function binaryInUse(path: string) {
  * updating the engine twice quietly cost a gigabyte in the profile - found with two sitting side by side on the
  * machine this was written on.
  *
- * The rules are `sweepSupersededBuilds`' in lib/speechInstall.ts, with one more that matters here: a llama-server may
+ * The rules are `sweepSupersededBuilds`' in lib/integrations/speechInstall.ts, with one more that matters here: a llama-server may
  * be running out of the folder being removed, and `startRuntimeUpdate` deliberately leaves it running until it is
  * restarted. Deleting around it would strip the backend DLLs it has not loaded yet while its own locked executable
  * survived, which is worse than leaving the folder alone. So a build whose server is up is skipped whole, and the next

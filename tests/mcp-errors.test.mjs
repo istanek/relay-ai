@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { tempWorkspace } from "./helpers.mjs";
 import { closeDb } from "../lib/storage/db.ts";
-import { disconnectMcp, listMcpTools, saveMcpServer } from "../lib/mcpServers.ts";
-import { ContainedMcpTransport } from "../lib/containedMcpTransport.ts";
+import { disconnectMcp, listMcpTools, saveMcpServer } from "../lib/integrations/mcpServers.ts";
+import { ContainedMcpTransport } from "../lib/integrations/containedMcpTransport.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 
 const initial = { ...process.env }, cleanups = [];

@@ -20,7 +20,7 @@ import { diagnosticsReport } from "../lib/diagnostics.ts";
 import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { listModels } from "../lib/models/modelDiscovery.ts";
 import { connectionSettings, connectionConfigValues } from "../lib/models/connections.ts";
-import { listMcpTools, mcpRequirements, mcpServers, publicMcpServers, saveMcpServer, removeMcpServer } from "../lib/mcpServers.ts";
+import { listMcpTools, mcpRequirements, mcpServers, publicMcpServers, saveMcpServer, removeMcpServer } from "../lib/integrations/mcpServers.ts";
 import { getBot, saveBot } from "../lib/bots.ts";
 import { exportBotBundle, previewBotImport } from "../lib/botTransfer.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
@@ -1184,7 +1184,7 @@ test("the Obsidian chat export masks a known key that reached the transcript", (
   const conv = createConversation("Export");
   addMessage(conv.id, "user", `My key is ${profile.key("connection")}, please use it.`, { state: "done" });
   addMessage(conv.id, "assistant", "Understood.", { state: "done" });
-  return import("../lib/obsidian.ts").then(async ({ saveObsidianVault, exportObsidian }) => {
+  return import("../lib/integrations/obsidian.ts").then(async ({ saveObsidianVault, exportObsidian }) => {
     saveObsidianVault(vault);
     const result = exportObsidian({ kind: "chat", conversationId: conv.id });
     const text = readFileSync(join(vault, result.path), "utf8");

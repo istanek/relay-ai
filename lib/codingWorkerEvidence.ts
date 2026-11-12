@@ -1,7 +1,7 @@
 import type { MessageRow } from "./storage/db";
 import type { Verification } from "./types";
 import { splitHandle } from "./prompt/observations";
-import { browserCallLabel } from "./browserTypes";
+import { browserCallLabel } from "./integrations/browserTypes";
 
 /** The same bounded command receipts serve handback and in-run compaction.
  * They quote recorded streams; a successful command is not an acceptance verdict. */

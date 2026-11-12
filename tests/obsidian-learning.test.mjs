@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync } from 
 import { tempWorkspace, useProvider, fakeProvider } from "./helpers.mjs";
 import { closeDb, createConversation, addMessage, finishRun, db, getSetting } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/runs.ts";
-import { saveObsidianVault, exportObsidian, OBSIDIAN_FOLDERS } from "../lib/obsidian.ts";
+import { saveObsidianVault, exportObsidian, OBSIDIAN_FOLDERS } from "../lib/integrations/obsidian.ts";
 import { POST } from "../app/api/obsidian/route.ts";
 import { learnFromRun, setLearningEnabled } from "../lib/memory/learning.ts";
 import { agentSnapshot, listAgentMemories, putAgentMemory, forgetAgentMemory } from "../lib/memory/agentMemory.ts";

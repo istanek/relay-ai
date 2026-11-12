@@ -8,9 +8,9 @@ import { beginRun } from '../lib/runs.ts';
 import { getBot } from '../lib/bots.ts';
 import { availableTools } from '../lib/tools/tools.ts';
 import { asWorker, asCodingWorker } from '../lib/workerPolicy.ts';
-import { blockChromeReadAfterInput, canReadChromeTab, chromeReadRequested, completeChromeRead, readChromeTab, refersToCurrentChrome, shouldSelectCurrentChromeTab } from '../lib/chromeAuto.ts';
-import { screenRequest } from '../lib/screenRoute.ts';
-import { startSharedScreen, stopSharedScreen, updateSharedScreen, hasScreenControl, setScreenControl, readSharedScreen, hasSelectedSharedScreen } from '../lib/sharedScreen.ts';
+import { blockChromeReadAfterInput, canReadChromeTab, chromeReadRequested, completeChromeRead, readChromeTab, refersToCurrentChrome, shouldSelectCurrentChromeTab } from '../lib/integrations/chromeAuto.ts';
+import { screenRequest } from '../lib/integrations/screenRoute.ts';
+import { startSharedScreen, stopSharedScreen, updateSharedScreen, hasScreenControl, setScreenControl, readSharedScreen, hasSelectedSharedScreen } from '../lib/integrations/sharedScreen.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 
 const env = { ...process.env }, cleanups = [];
@@ -339,7 +339,7 @@ test('an old failed renderer handshake does not block a newer user request', asy
 test('a read that did not complete reports its real cause, and never blames a chat, bot or model change it did not see', async () => {
   // 2026-10-20: sharing ended with operation_failed and the model was told "the selected chat, bot or model changed".
   // Each case is a fresh read: a failed read blocks a second read for the same user turn.
-  const { chromeReadFailure } = await import('../lib/chromeReadEnd.ts');
+  const { chromeReadFailure } = await import('../lib/integrations/chromeReadEnd.ts');
   for (const [reason, code, expected] of [
     ['sharing_ended', 'operation_failed', /because a browser operation in the shared Chrome tab failed.*\[operation_failed\]/],
     ['sharing_ended', 'extension_disconnected', /because the Relay Tab extension disconnected from Relay \[extension_disconnected\]/],
@@ -430,11 +430,11 @@ test('a page request no tab answered says what the extension did, not that pairi
   const rejected = pending.then(() => assert.fail('no tab connected'), error => error);
   assert.equal(completeChromeRead(request.requestId, other.chat.id, other.bot.id, undefined, 'pairing_ended'), true);
   assert.match((await rejected).message, /one-time Chrome connection request ended/, 'this request never began an invitation');
-  assert.doesNotMatch(readFileSync(new URL('../lib/chromeAuto.ts', import.meta.url), 'utf8'), /Browser pairing is remembered/);
+  assert.doesNotMatch(readFileSync(new URL('../lib/integrations/chromeAuto.ts', import.meta.url), 'utf8'), /Browser pairing is remembered/);
 });
 
 test('the route forwards a whitelisted end code, and an unknown one never reaches the model as text', async () => {
-  const { chromeReadFailure } = await import('../lib/chromeReadEnd.ts');
+  const { chromeReadFailure } = await import('../lib/integrations/chromeReadEnd.ts');
   for (const [code, expected] of [['tab_closed', /the shared tab was closed \[tab_closed\]/], ['https://private.invalid/?q=secret', undefined]]) {
     // A failed read blocks a second read for the same user turn, so each case gets a fresh chat.
     cleanups.splice(0).reverse().forEach(cleanup => cleanup()); closeDb();

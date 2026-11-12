@@ -24,7 +24,7 @@ const keyLike = (value: string) => value.length >= 20 && /^[A-Za-z0-9_-]+$/.test
  * `saved-secret-<id>` stands where a key was cut out of an MCP server's address or arguments (2026-10-21). In the
  * desktop app config.env keeps the address and arguments with these in place and the encrypted store keeps each key
  * under its id (lib/security/secretStore.ts); Settings is shown the same kind of placeholder, and one it sends back stands for
- * the key it replaced (lib/mcpServers.ts). An id is only ever given to one value, so a placeholder that was moved,
+ * the key it replaced (lib/integrations/mcpServers.ts). An id is only ever given to one value, so a placeholder that was moved,
  * copied or left over from an older configuration puts back exactly the text it replaced, or nothing.
  */
 const SEALED = /saved-secret-([0-9a-f]{8})/g, SEALED_PART = /saved-secret-[0-9a-f]{8}/, SEALED_WHOLE = /^saved-secret-[0-9a-f]{8}$/;
@@ -39,7 +39,7 @@ const decodedLoosely = (value: string) => value.replace(/\+/g, " ").replace(/(?:
  * hosted server's URL with a key in its path or query (`/s/<key>/mcp`, `?api_key=`), or `--header "Authorization:
  * Bearer …"`, `--api-key=…`, `--token …` and `NAME_KEY=…` among the arguments. They are cut out and kept with the
  * token and env values (sealCredentials below), masked wherever text leaves the process, and the agent may not
- * register them (lib/mcpSetup.ts). A reference to a variable is not a credential, and neither is a placeholder.
+ * register them (lib/integrations/mcpSetup.ts). A reference to a variable is not a credential, and neither is a placeholder.
  */
 export function credentialFragments(url: unknown, args: unknown): string[] {
   const found: string[] = [];

@@ -3,7 +3,7 @@ import { beginRun, stopRun } from "./runs";
 import { asCodingWorker, isWorker } from "./workerPolicy";
 import { getBot } from "./bots";
 import { resolveEndpoint } from "./models/provider";
-import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./googleWorkspacePolicy";
+import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "./integrations/googleWorkspacePolicy";
 import { operationsForRun, releaseWorkspaceWriter } from "./tools/toolOperations";
 import { quiesceRunResources } from "./runResources";
 import { artifactManifest, artifactPaths, verificationIsCurrent, verificationWithSourcesIsCurrent } from "./artifactVerification";

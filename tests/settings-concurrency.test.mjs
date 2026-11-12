@@ -11,8 +11,8 @@ import { recoverConfigTransaction } from '../lib/storage/configTransaction.ts';
 import { mergeSettingsDraft } from '../lib/settingsDraft.ts';
 import { GET, POST } from '../app/api/agent-settings/route.ts';
 import { GET as accountsGet, POST as accountsPost } from '../app/api/accounts/route.ts';
-import { googleAccessRevision } from '../lib/googleWorkspace.ts';
-import { GOOGLE_SERVICE_SCOPES } from '../lib/googleWorkspaceTypes.ts';
+import { googleAccessRevision } from '../lib/integrations/googleWorkspace.ts';
+import { GOOGLE_SERVICE_SCOPES } from '../lib/integrations/googleWorkspaceTypes.ts';
 
 const original = { ...process.env }, cleanup = [];
 afterEach(() => { closeDb(); for (const fn of cleanup.splice(0).reverse()) fn(); for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key]; Object.assign(process.env, original); });

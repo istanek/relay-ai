@@ -8,12 +8,12 @@ import { pauseRunForApproval, stopRun } from "../runs";
 import type { ToolContext } from "./tools";
 import type { ScheduledTaskPreview, ToolApprovalRequest } from "../types";
 import type { BotHandoff } from "../botTypes";
-import type { BrowserApprovalPreview } from "../browserTypes";
+import type { BrowserApprovalPreview } from "../integrations/browserTypes";
 import { taskContext } from "../taskCoordinator";
 import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
 import { getBot } from "../bots";
 import { resolveEndpoint } from "../models/provider";
-import { assertGoogleConversationAccess, googleAccountsForBot } from "../googleWorkspacePolicy";
+import { assertGoogleConversationAccess, googleAccountsForBot } from "../integrations/googleWorkspacePolicy";
 import { resolveInside, MAX_READ_BYTES, readWorkspaceFile, previewTextEdit, previewLineEdit } from "./workspace";
 import { destructiveCommand, hostPersistenceRisk, keyStoreReach, mcpServerReach } from "../security/commandSafety";
 import type { CommandRisk } from "../types";
@@ -203,9 +203,9 @@ export async function approveScheduledTask(schedule: ScheduledTaskPreview, conte
 }
 
 /**
- * A request the built-in browser holds in Ask mode (lib/browserTool.ts): the agent's click, typing or key made a page
+ * A request the built-in browser holds in Ask mode (lib/integrations/browserTool.ts): the agent's click, typing or key made a page
  * send something with a method other than GET, HEAD or OPTIONS to an external site. Auto mode sends it without asking
- * (lib/browserPolicy.ts decideRequest). A decline is an answer, not a stop: the request is cancelled and the run
+ * (lib/integrations/browserPolicy.ts decideRequest). A decline is an answer, not a stop: the request is cancelled and the run
  * continues. One answer covers every request of the batch to that address, and the request line says how many.
  */
 export async function approveBrowserAction(preview: BrowserApprovalPreview, context: ToolContext, workspace: string): Promise<boolean> {

@@ -2,7 +2,7 @@ import type { ScheduledRunInfo } from "../taskTypes";
 import { workspaceRoot } from "../tools/workspace";
 import { imageGenerationInstruction } from "../tools/imageGeneration";
 import { harnessSettings } from "../storage/harnessSettings";
-import { mcpInstructions } from "../mcpServers";
+import { mcpInstructions } from "../integrations/mcpServers";
 import { skillInstructions } from "../tools/skills";
 import { developmentInstructions } from "../tools/developmentRuntime";
 import { researchBudgetInstruction } from "../tools/researchBudget";

@@ -18,7 +18,7 @@ import { operationsForRun, recoverWorkspaceWriters } from "@/lib/tools/toolOpera
 import { runWithCurrentOperations } from "@/lib/storage/runOperationView";
 import { codingChildren, codingTask } from "@/lib/codingOrchestrationState";
 import { codingRoute } from "@/lib/codingRouteContext";
-import { browserViewStatus } from "@/lib/browserView";
+import { browserViewStatus } from "@/lib/integrations/browserView";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

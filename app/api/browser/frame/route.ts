@@ -1,9 +1,9 @@
-import { browserViewFrame, idParam } from "@/lib/browserView";
+import { browserViewFrame, idParam } from "@/lib/integrations/browserView";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * The live view's newest frame above `after` as a JPEG, or 204 when there is none yet (lib/browserView.ts); with
+ * The live view's newest frame above `after` as a JPEG, or 204 when there is none yet (lib/integrations/browserView.ts); with
  * `runId`, only that run's session. Asking renews the viewer's 3 s lease in main; frames are never stored, so every
  * response is no-store.
  */
