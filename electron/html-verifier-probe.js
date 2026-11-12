@@ -20,7 +20,9 @@ function installProbe(key, requestedChecks) {
   const focus = HTMLElement.prototype.focus, contains = Node.prototype.contains;
   const clientWidth = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth").get;
   const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight").get;
-  const exactText = requestedChecks.some(check => check.assertion === "text_equals") ? Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText").get : null;
+  const readsText = requestedChecks.some(check => ["text_contains", "text_not_contains", "text_equals"].includes(check.assertion));
+  const HtmlElement = HTMLElement, innerText = readsText ? Object.getOwnPropertyDescriptor(HtmlElement.prototype, "innerText").get : null;
+  const textContent = readsText ? Object.getOwnPropertyDescriptor(Node.prototype, "textContent").get : null;
   const activeElement = requestedChecks.some(check => check.assertion === "focused") ? Object.getOwnPropertyDescriptor(Document.prototype, "activeElement").get : null;
   const scrollWidth = requestedChecks.some(check => check.assertion === "no_horizontal_overflow") ? Object.getOwnPropertyDescriptor(Element.prototype, "scrollWidth").get : null;
   // Capture native, brand-checked getters before page scripts can shadow an
@@ -48,20 +50,15 @@ function installProbe(key, requestedChecks) {
     }
     return true;
   };
-  // What a visitor can read in an element: text outside scripts, styles and templates, and outside anything CSS hides.
-  // textContent also returned script source and hidden text, so "the page says Paused" passed when the word only stood
-  // in a <script>, and "no NaN on the page" failed for ever because a script contained the token (audit 2026-11-11).
-  const UNREAD = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
-  const shownText = (element, limit) => {
-    let text = "";
-    const walk = node => {
-      if (text.length > limit) return;
-      if (node.nodeType === 3) { if (style(node.parentElement).visibility === "visible") text += node.nodeValue; return; }
-      if (node.nodeType !== 1 || UNREAD.has(node.tagName) || style(node).display === "none") return;
-      for (let child = node.firstChild; child; child = child.nextSibling) walk(child);
-    };
-    walk(element);
-    return text;
+  // What a visitor reads in an element: its text as the page shows it. That is innerText, the text the browser tool's
+  // snapshot shows an agent too (electron/browser-page.js): scripts, styles and what CSS hides are left out, and
+  // text-transform is applied. textContent returned script source and hidden text, so "the page says Paused" passed
+  // when the word only stood in a <script> (audit 2026-11-11); text nodes as written made "ACTIVE MISSION" on the
+  // screen fail a check for "MISSION" (live run 2026-11-12). An element that is not displayed has nothing to read
+  // (innerText would hand back its textContent), and an SVG element has no innerText: its text is its text content.
+  const readableText = element => {
+    for (let node = element; node instanceof Element; node = node.parentElement) if (style(node).display === "none") return "";
+    return element instanceof HtmlElement ? innerText.call(element) : textContent.call(element) ?? "";
   };
   const inView = element => {
     const box = rect.call(element), width = clientWidth.call(document.documentElement), height = clientHeight.call(document.documentElement);
@@ -166,12 +163,8 @@ function installProbe(key, requestedChecks) {
       const elements = Array.from(matches).slice(0, 32).map(element => {
         const seen = visible(element), result = { tag: element.tagName.toLowerCase(), visible: seen };
         if (assertion.assertion === "in_view") return { ...result, ...inView(element) };
-        if (assertion.assertion === "text_contains" || assertion.assertion === "text_not_contains") {
-          const text = shownText(element, 16000);
-          return { ...result, text: text.slice(0, 16000), textTruncated: text.length > 16000 };
-        }
-        if (assertion.assertion === "text_equals") {
-          const text = exactText.call(element);
+        if (["text_contains", "text_not_contains", "text_equals"].includes(assertion.assertion)) {
+          const text = readableText(element);
           return { ...result, text: text.slice(0, 16000), textTruncated: text.length > 16000 };
         }
         if (assertion.assertion === "focused") return { ...result, focused: activeElement.call(document) === element };
@@ -264,6 +257,19 @@ function installProbe(key, requestedChecks) {
   Object.defineProperty(window, key, { value: inspect, writable: false, configurable: false });
 }
 
+/** Text is compared the way it is read: a run of spaces and line breaks counts as one space. */
+const spaced = text => String(text ?? "").replace(/\s+/g, " ");
+
+/**
+ * Said on a text check that failed although the page shows the words in another letter case, usually through CSS
+ * text-transform: the check then needs the text as shown, and the page needs no change.
+ */
+function inOtherCase(shown, wanted, whole = false) {
+  const lower = shown.toLowerCase(), at = whole ? (lower === wanted.toLowerCase() ? 0 : -1) : lower.indexOf(wanted.toLowerCase());
+  if (at < 0 || !wanted || lower.length !== shown.length) return "";
+  return `: the page shows it as ${JSON.stringify(shown.slice(at, at + wanted.length))}, and a check compares the text as shown, letter case included`;
+}
+
 /** Compare fixed observations, not model prose or screenshots affected only by CSS animation. */
 export function assessBrowserAssertions(assertions, before, after) {
   return assertions.map((assertion, index) => {
@@ -285,8 +291,9 @@ export function assessBrowserAssertions(assertions, before, after) {
     if (matched > 32) problems.push("Selector matches more than the bounded 32 elements; narrow it");
     for (const [i, element] of (last?.elements ?? []).entries()) {
       if (assertion.assertion === "hidden") { if (element.visible) problems.push(`Element ${i + 1} is still visible`); continue; }
+      const shown = spaced(element.text), wanted = spaced(assertion.expected);
       if (assertion.assertion === "text_not_contains") {
-        if (element.text?.includes(assertion.expected)) problems.push(`Element ${i + 1} contains the forbidden text`);
+        if (shown.includes(wanted)) problems.push(`Element ${i + 1} contains the forbidden text`);
         // Absence cannot be shown from a part of the text.
         else if (element.textTruncated) problems.push(`Element ${i + 1} has more than 16000 characters of text; use a narrower selector`);
         continue;
@@ -296,10 +303,10 @@ export function assessBrowserAssertions(assertions, before, after) {
         if (element.inViewport !== true) problems.push(`Element ${i + 1} is clipped by the viewport`);
         else if (element.unobscured !== true) problems.push(`Element ${i + 1} is covered at a sampled hit-test point`);
       }
-      if (assertion.assertion === "text_contains" && !element.text?.includes(assertion.expected))
-        problems.push(`Element ${i + 1} lacks expected text${element.textTruncated ? " in its first 16000 characters; use a narrower selector" : ""}`);
-      if (assertion.assertion === "text_equals" && (typeof element.text !== "string" || element.textTruncated
-        || element.text.replace(/\s+/g, " ").trim() !== assertion.expected.replace(/\s+/g, " ").trim())) problems.push(`Element ${i + 1} does not have the exact expected rendered text`);
+      if (assertion.assertion === "text_contains" && !shown.includes(wanted))
+        problems.push(`Element ${i + 1} lacks expected text${element.textTruncated ? " in its first 16000 characters; use a narrower selector" : inOtherCase(shown, wanted)}`);
+      if (assertion.assertion === "text_equals" && (typeof element.text !== "string" || element.textTruncated || shown.trim() !== wanted.trim()))
+        problems.push(`Element ${i + 1} does not have the exact expected rendered text${element.textTruncated ? "" : inOtherCase(shown.trim(), wanted.trim(), true)}`);
       if (assertion.assertion === "focused" && element.focused !== true) problems.push(`Element ${i + 1} does not have keyboard focus`);
       if (assertion.assertion === "no_horizontal_overflow" && (!(element.clientWidth > 0) || !Number.isFinite(element.scrollWidth)
         || element.scrollWidth > element.clientWidth + 1 || !(element.pageClientWidth > 0) || !Number.isFinite(element.pageScrollWidth)

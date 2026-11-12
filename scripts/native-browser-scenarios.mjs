@@ -143,6 +143,25 @@ try {
   await run('text hidden with display:none is not on the page', [], body('text_contains', 'Secret hidden words'), false, sceneFile);
   await run('text hidden with visibility:hidden is not on the page', [], body('text_contains', 'Invisible words'), false, sceneFile);
   await run('script source does not make a forbidden word appear', [], body('text_not_contains', 'NaN'), true, sceneFile);
+  // The text of an element is the text the page shows (live run 2026-11-12: a heading in capitals through CSS failed
+  // a check for the word in capitals, and the page's source was rewritten to satisfy the verifier).
+  const shownFile = join(workspace, 'shown.html');
+  writeFileSync(shownFile, `<!doctype html><meta charset="utf-8"><style>h2,button{text-transform:uppercase}.row{display:flex;gap:8px}.off{display:none}</style>
+<h2>Active Mission Profile</h2><button id="storm">Simulate solar storm</button>
+<div class="row"><span>Unallocated Reserve</span><span>6%</span></div>
+<p id="objective">Hold the dome
+      through the night</p>
+<div class="off"><em id="folded">Folded away</em></div>
+<svg width="160" height="30"><text id="gauge" x="0" y="20">42 percent</text></svg>`);
+  await run('a heading shown in capitals by CSS says what the visitor reads', [], body('text_contains', 'ACTIVE MISSION PROFILE'), true, shownFile);
+  await run('a button shown in capitals has exactly the shown text', [], { assertion: 'text_equals', selector: '#storm', expected: 'SIMULATE SOLAR STORM' }, true, shownFile);
+  const asWritten = await run('the words in the letter case of the source are not what the page shows', [], body('text_contains', 'Active Mission Profile'), false, shownFile);
+  assert.match(asWritten.assertions[0].detail, /the page shows it as "ACTIVE MISSION PROFILE"/);
+  await run('capitals the page does not show are not on the page', [], body('text_not_contains', 'Active Mission'), true, shownFile);
+  await run('words in neighbouring boxes read as one line', [], body('text_contains', 'Unallocated Reserve 6%'), true, shownFile);
+  await run('a line break in the source is a space on the page', [], { assertion: 'text_contains', selector: '#objective', expected: 'Hold the dome through the night' }, true, shownFile);
+  await run('an element inside a folded part has no text to read', [], { assertion: 'text_not_contains', selector: '#folded', expected: 'Folded' }, true, shownFile);
+  await run('the text of an SVG element is read', [], { assertion: 'text_contains', selector: '#gauge', expected: '42 percent' }, true, shownFile);
   // The same native observations also pass through the actual saved contract,
   // verifyTask, per-scenario cache and artifact-version evidence path.
   Object.assign(process.env, { SPARK_CHAT_DB: join(profile, 'acceptance.db'), AGENT_WORKSPACE: workspace,

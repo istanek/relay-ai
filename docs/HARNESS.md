@@ -167,7 +167,7 @@ covered and at rest; otherwise the step, and with it the check, fails with the r
 | `count` | exactly `expected` elements match |
 | `text_contains` | every match's readable text contains `expected` |
 | `text_not_contains` | no match's readable text contains `expected` |
-| `text_equals` | every match's rendered text equals `expected` after whitespace is normalized |
+| `text_equals` | every match's readable text is exactly `expected` |
 | `focused` | the match has keyboard focus |
 | `no_horizontal_overflow` | neither the match nor the page scrolls horizontally |
 | `value` | a native input, textarea or select has exactly `expected` as its value |
@@ -177,8 +177,16 @@ covered and at rest; otherwise the step, and with it the check, fails with the r
 | `no_external_requests` | the page requested nothing outside the workspace |
 
 The last two are **page-level assertions** (`PAGE_ASSERTIONS`): they take no selector and are judged from what the
-page session recorded, not from the DOM. Readable text is what a visitor can read: text in scripts, styles, templates
-and in elements CSS hides does not count (`shownText` in `electron/html-verifier-probe.js`).
+page session recorded, not from the DOM.
+
+**Readable text** is one definition for the three text assertions (`readableText` in
+`electron/html-verifier-probe.js`): the text of the element as the page shows it, which is the browser's `innerText`
+and the text an agent sees in a snapshot of the browser tool. Text in scripts and styles and in anything CSS hides
+does not count, an element that is not displayed has no text, and CSS `text-transform` is applied: a heading written
+"Mission" and shown in capitals reads "MISSION". Text is compared the way it is read, with a run of spaces and line
+breaks as one space, so words in neighbouring boxes read as one line. When a text check fails although the page shows
+the words in another letter case, the failure says how the page shows them: the check is what needs to change, not
+the page.
 
 **Selector rules and the time budget** (`cssSelectorProblem`, `normalizeBrowserAssertion`). A selector is plain CSS of
 up to 300 characters, evaluated with `querySelectorAll`. Playwright and jQuery dialects are refused when the check is

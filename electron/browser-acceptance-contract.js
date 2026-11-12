@@ -13,9 +13,9 @@ const ELEMENT_ASSERTIONS = [
   "hidden",                 // at least one match, and none is visible (use "absent" for "does not exist")
   "absent",                 // no element matches the selector
   "count",                  // exactly `expected` elements match (expected is an integer as a string)
-  "text_contains",          // every match's text contains `expected` (page)
+  "text_contains",          // every match's text contains `expected` (page); text is the text as shown, see readableText
   "text_not_contains",      // no match's text contains `expected` (page)
-  "text_equals",            // every match's rendered text equals `expected` (whitespace-normalized)
+  "text_equals",            // every match's text is exactly `expected`
   "focused",                // the match has keyboard focus
   "no_horizontal_overflow", // neither the match nor the page scrolls horizontally (page)
   "value",                  // a native input/textarea/select has exactly `expected` as its value

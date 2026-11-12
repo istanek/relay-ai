@@ -45,6 +45,22 @@ test('browser check schema is explicit, bounded and cannot accept executable exp
   assert.match(JSON.stringify(result.notSaved), /belong to browser checks only/);
   assert.deepEqual(savedChecks(context.conversationId), [], 'a file check carrying browser fields is not saved');
 });
+test('text is compared as it is read: line breaks count as a space, and a difference in letter case is named', () => {
+  // What the probe hands over is the text as the page shows it (innerText): blocks are separated by line breaks.
+  const shown = text => [{ matched: 1, elements: [{ visible: true, text }] }];
+  const assess = (assertion, expected, text) => assessBrowserAssertions([{ assertion, selector: 'body', expected }], [], shown(text))[0];
+  assert.equal(assess('text_contains', 'Unallocated Reserve 6%', 'Bus Power\nUnallocated Reserve\n6%\n').passed, true);
+  assert.equal(assess('text_contains', 'Reserve 7%', 'Unallocated Reserve\n6%').passed, false);
+  assert.equal(assess('text_not_contains', 'Error: timeout', 'Status\nError:\n  timeout').passed, false, 'the forbidden words are on the page');
+  assert.equal(assess('text_not_contains', 'NaN', 'Depth 0 m').passed, true);
+  // The page shows the heading in capitals (CSS text-transform); the check was written from the source.
+  const cased = assess('text_contains', 'Active Mission Profile', 'ACTIVE MISSION PROFILE\nMARE NIGHT');
+  assert.equal(cased.passed, false);
+  assert.match(cased.detail, /lacks expected text: the page shows it as "ACTIVE MISSION PROFILE", and a check compares the text as shown, letter case included/);
+  assert.match(assess('text_equals', 'Add to cart', '  ADD TO CART\n').detail, /exact expected rendered text: the page shows it as "ADD TO CART"/);
+  assert.equal(assess('text_contains', 'Checkout', 'ADD TO CART').detail, 'Element 1 lacks expected text', 'no note when the words are not there at all');
+  assert.equal(assess('text_equals', 'Add', 'ADD TO CART').detail, 'Element 1 does not have the exact expected rendered text');
+});
 test('exact rendered outcomes, focus and overflow keep negative evidence and accept only isolated keyboard keys', () => {
   const exact = { assertion: 'text_equals', selector: '#total', expected: '$36.00' };
   const observation = text => [{ matched: 1, elements: [{ visible: true, text }] }];
