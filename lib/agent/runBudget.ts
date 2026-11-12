@@ -19,10 +19,14 @@ export function closingInstruction(reason: string, toolCalls: number, stagnation
   return `${reason} Tool execution is now disabled for this closing answer. ${toolCalls} tool attempts were recorded in this attempt; use their actual recorded results, not this count, as evidence. Summarize verified findings with available source links, precise coverage, remaining work and blockers. Distinguish snippets from full content, estimates from exact counts, and failed/skipped calls from successful results. Do not say that no tools were used merely because tools are disabled now. Clearly state why this attempt stopped; do not claim unfinished work is complete or invent missing findings.${stagnation ? " Repeated tool use stopped; that does not invalidate successful recorded checks. If all required work, source review and findings are resolved on the current artifacts, deliver the supported result and its limitations. Otherwise state the remaining work; do not infer success from the guard." : ""}`;
 }
 
-// The reasons a run closes early, in one place, because receipts, tests and the
-// closing instruction all quote them verbatim.
+// The reasons a limit closes a run early (time, shared requests, rounds, an unusable response): receipts, tests and
+// the closing instruction quote them verbatim. The stagnation reason is in runProgress.ts; a worker's checkpoint and
+// handback reasons are in runLoopCompletion.ts.
 export const SUMMARY_TIME_REASON = "The run is reserving its remaining time for a closing summary.";
 export const SHARED_RESERVE_REASON = "The task is reserving its last shared model request for a closing answer; Continue does not reset the shared allowance.";
+/** A worker's last usable request is its handback; `parentReserve` shared requests stay for its parent's review. */
+export const workerReserveReason = (parentReserve: number) =>
+  `The worker is reserving its last available request for a closing handback and leaving ${parentReserve} shared requests for the main bot's review.`;
 /** `cause` is the unusable response's own message (lib/models/interruptedStream.ts). */
 export const unusableResponseReason = (cause: string) =>
   `${cause} No further recovery is available in this attempt, so it stopped asking the model to act and closes with a summary of what is recorded.`;

@@ -30,8 +30,8 @@ export type RecoveryCounters = { semanticRepairs: number; outputRecoveries: numb
 export type OutputBudget = { outputCeiling: number; recoveringOutput: boolean; resumedFromCutoff?: boolean };
 /** What the user has seen so far, so a retracted candidate can restore it. */
 export type ProseState = { hadProse: boolean; visibleProse: string };
-/** How the run ends: the reason, the status a closing turn adopts, and the final status. */
-/** repairNote: an evidence-backed semantic recovery instruction, retained until a request actually sees it. */
+/** How the run ends: the reason, the status a closing turn adopts, and the final status.
+ * repairNote: an evidence-backed semantic recovery instruction, retained until a request actually sees it. */
 export type LoopVerdict = { finalReason: string; closingStatus: RunStatus; status: RunStatus; stagnating: boolean; closingCause?: "stagnation" | "worker_handback" | "limit"; repairNote?: string };
 
 export function runStats(ledger: RunLedger, started: number, endpointLabel: string): RunStats {

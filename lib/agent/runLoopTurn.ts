@@ -7,11 +7,12 @@ import { botIdentity } from "../team/botTypes";
 import { log } from "../platform/log";
 import type { TurnConfig } from "../models/provider";
 import type { OutputBudget, RecoveryCounters, RunContext, RunLedger, Speaker } from "./runLoopState";
+import type { CutoffKind } from "./runRecoveryEpisode";
 
 /**
  * Request-side guards of the agent loop: the provider's context rejection and
- * the bounded per-progress-episode recoveries (an interrupted stream, a
- * reasoning-only output cutoff). Predicates are pure; the record* functions
+ * the bounded per-progress-episode recoveries (an interrupted stream, an output
+ * cutoff in reasoning, prose or a tool call). Predicates are pure; the record* functions
  * perform the writes, log lines and events in the order the loop always used,
  * and the loop keeps its own `continue`. Live reads (time left, shared rounds)
  * arrive as thunks and are evaluated in the original conjunction order, so the
@@ -93,13 +94,13 @@ export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: Ru
  * truncated tool call receives one distinct, stricter small-action strategy;
  * no partial call is executed. Other consecutive cutoffs do not repeat.
  */
-export const OUTPUT_RECOVERY_LIMIT = 2;
+const OUTPUT_RECOVERY_LIMIT = 2;
 export const canRecoverOutput = (gate: { outputRecoveries: number; round: number; maxRounds: number; lastRecoveryRound?: number;
-  lastOutputKind?: "reasoning" | "prose" | "tool"; currentKind?: "reasoning" | "prose" | "tool" }): boolean =>
+  lastOutputKind?: CutoffKind; currentKind?: CutoffKind }): boolean =>
   gate.outputRecoveries < OUTPUT_RECOVERY_LIMIT && gate.round + 1 < gate.maxRounds
   && (gate.lastRecoveryRound !== gate.round - 1 || (gate.outputRecoveries === 1 && gate.lastOutputKind === "tool" && gate.currentKind === "tool"));
 
-export type OutputCutoff = { kind: "reasoning" | "prose" | "tool"; tools: { name: string; argumentChars: number }[] };
+export type OutputCutoff = { kind: CutoffKind; tools: { name: string; argumentChars: number }[] };
 export const outputCutoff = (content: string, cutOff: { name: string; argumentChars: number }[] = []): OutputCutoff =>
   ({ kind: cutOff.length ? "tool" : content.trim() ? "prose" : "reasoning", tools: cutOff });
 

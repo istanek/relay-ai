@@ -1,5 +1,6 @@
 import { addAttachment, addMessage, db, finishRun, getConversation, listMessages, listRuns, renameConversation, saveContract, savePlan, saveVerification, updateAttachmentFile } from "@/lib/storage/db";
-import { readConfig, resolveEndpoint, summariseTitle, type Endpoint } from "@/lib/agent/llm";
+import { summariseTitle } from "@/lib/agent/llm";
+import { readConfig, resolveEndpoint, type Endpoint } from "@/lib/models/provider";
 import { activeRun, beginRun } from "@/lib/agent/runs";
 import { ensureWorkspace, workspaceRoot } from "@/lib/tools/workspace";
 import type { Attachment, StreamEvent } from "@/lib/types";

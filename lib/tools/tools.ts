@@ -23,7 +23,6 @@ import { codingCoordinatorToolAllowed } from "../team/codingCapabilities";
 import { acknowledgeArtifactScope, assertOutputArtifactRoles, assertTemporaryArtifact, declareRunArtifacts, declaredArtifactPaths, noteArtifactScope, reconcileDirectoryDeclarations, reconcileInputDeclarations, recordRunArtifacts, registeredArtifacts } from "../review/artifactRegistry";
 import { notStarted } from "./failures";
 import { imageTargetProblem } from "./artifacts";
-import type { BotProfile, BotHandoff } from "../team/botTypes";
 import { RECALL_PAGE_BYTES, imageFrameHandle, messageObservationHandle, recall, recallImage, splitHandle } from "../prompt/observations";
 import { db, getAgentState, getObservation, getRun, listAttachments, listMessages, listObservations, savePlan, saveVerification } from "../storage/db";
 import { agentSearch, fetchPage } from "./search";
@@ -37,7 +36,7 @@ import type { Attachment, Emit, PlanStep } from "../types";
 import { prepareVerificationPlan, verificationForModel, verifyTask } from "../review/verification";
 import { contractInputChecks, contractToolDefinitions, CONTRACT_TOOLS, impliedContractTool, runContractTool } from "../review/taskContractTools";
 import { activeChecks } from "../harness/contract";
-import { searchX, type XSearchArgs } from "./xSearch";
+import { searchX, xSearchConfigured, type XSearchArgs } from "./xSearch";
 import { remainingXPasses, withXResearchPass } from "./researchBudget";
 import { generateImage } from "./imageGeneration";
 import { attachmentImageEvidence, readImageEvidence } from "./imageEvidence";
@@ -59,17 +58,15 @@ import { googleAccountsForBot, assertGoogleToolAccess, recordGoogleSource, asser
 import { browserAvailable } from "../integrations/browserGuidance";
 import { ON_DEMAND_NAMES, onDemandToolsFor } from "./onDemandTools";
 import { withOutputFolders } from "../prompt/outputConventions";
-import { xSearchConfigured } from "./xSearch";
 import { getBot, saveBot } from "../team/bots";
-import { botIdentity } from "../team/botTypes";
+import { botIdentity, type BotHandoff, type BotProfile } from "../team/botTypes";
 import { generateBotIcon } from "../team/botIconGeneration";
 import { toolsInGroups } from "./toolMetadata";
 import { codingChildren, codingConversation, codingTask } from "../team/codingOrchestrationState";
 import { browserToolDefinition } from "../integrations/browserSchema";
 import { structured, validate } from "../harness/arguments";
-export { STAGE_ICONS, STAGE_LABELS } from "./toolMetadata";
 
-import type { Schema, ToolDefinition } from "./toolTypes";
+import { integer, str, type Schema, type ToolDefinition } from "./toolTypes";
 import type { ModelReasoning } from "../storage/uiPreferenceTypes";
 export type { Schema, ToolDefinition } from "./toolTypes";
 /** holdOperation: the action outlives the call (a background process); see runToolOperation. */
@@ -85,8 +82,6 @@ export type ToolContext = { conversationId: string; workspace?: string; signal?:
   verificationIntent?: "resume" };
 export type ToolRunner = (name: string, args: Record<string, unknown>, context: ToolContext) => Promise<ToolOutcome>;
 
-const str = (description: string, optionalEmpty = false): Schema => ({ type: "string", description, minLength: optionalEmpty ? 0 : 1 });
-const integer = (description: string, minimum: number, maximum: number): Schema => ({ type: "integer", description, minimum, maximum });
 const path = str("Workspace-relative path.");
 const outputs: Schema = { type: "array", maxItems: 32, items: { type: "string", minLength: 1, maxLength: 512 }, description: "Relative output files, excluding temporary helpers and inputs; [] = none." };
 // Generic MCP calls can mutate the same files as built-in tools. Their outcome
@@ -357,6 +352,8 @@ export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "te
  */
 const EMPTY_MEANS_DEFAULT: Record<string, string[]> = { list_files: ["path"], search_files: ["path"], read_skill: ["file"] };
 const blank = (value: unknown) => typeof value === "string" && !value.trim();
+/** What update_plan answers to notes over the limit the task journal keeps (TASK_WORKING_NOTES_CHARS). */
+const workingNotesProblem = () => `Working notes must be text of at most ${TASK_WORKING_NOTES_CHARS} characters.`;
 
 /** Whether the speaking model takes images, as its server reports it (lib/models/modelContext.ts); unknown counts as yes. */
 async function modelTakesImages(context: ToolContext): Promise<boolean> {
@@ -944,7 +941,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     case "update_plan": {
       const steps = args.steps as PlanStep[];
       if (steps.filter(step => step.status === "in_progress").length > 1) throw new Error("Only one plan step can be in progress.");
-      if (args.notes !== undefined && (typeof args.notes !== "string" || args.notes.length > TASK_WORKING_NOTES_CHARS)) throw new Error("Working notes must be text of at most 3000 characters.");
+      if (args.notes !== undefined && (typeof args.notes !== "string" || args.notes.length > TASK_WORKING_NOTES_CHARS)) throw new Error(workingNotesProblem());
       const notes = args.notes === undefined ? recordedTaskPlan(context.conversationId, context.runId)?.notes : args.notes as string;
       savePlan(context.conversationId, steps);
       context.emit?.({ type: "plan", steps });

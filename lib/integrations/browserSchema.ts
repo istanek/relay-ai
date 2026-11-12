@@ -1,5 +1,5 @@
 import { BROWSER_ACTIONS, MAX_BROWSER_STEPS } from "./browserTypes";
-import type { Schema, ToolDefinition } from "../tools/toolTypes";
+import { integer, str, type Schema, type ToolDefinition } from "../tools/toolTypes";
 
 /**
  * The `browser` tool's schema, apart from its runner (lib/integrations/browserTool.ts). lib/tools/tools.ts builds its catalog from this
@@ -7,9 +7,6 @@ import type { Schema, ToolDefinition } from "../tools/toolTypes";
  * lib/models/localWindowMinimum.ts: imported from the runner, the catalog was read before the runner had loaded and the
  * production build stopped at /api/browser/frame. This module imports nothing that reaches back.
  */
-
-const str = (description: string, optionalEmpty = false): Schema => ({ type: "string", description, minLength: optionalEmpty ? 0 : 1 });
-const integer = (description: string, minimum: number, maximum: number): Schema => ({ type: "integer", description, minimum, maximum });
 
 /** What one action takes. A call is one action, or `steps`: several of them, each with these same fields. */
 const ACTION_FIELDS: Record<string, Schema> = {

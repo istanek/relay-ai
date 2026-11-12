@@ -5,13 +5,20 @@ import { RECALL_PAGE_BYTES } from "../prompt/observations";
 /** Tools that record the agent's own plan or contract: neither evidence nor a stall. */
 const BOOKKEEPING_TOOLS = new Set(["update_plan", "set_task_contract", "revise_checks"]);
 const MAX_NEUTRAL_BOOKKEEPING = 2;
+/** Calls without new evidence before the correction is shown, and after its delivery before the run closes. */
+const STALLS_BEFORE_CORRECTION = 4, STALLS_AFTER_CORRECTION = 3;
+/** How many of the latest calls the correction quotes. */
+const RECENT_ACTIVITY = 5;
 
 export const INSPECTION_STALL_REASON = "Stopped repeated inspections after a bounded correction because they produced no new evidence or changed result. Report the verified findings and their coverage; any unverified or unfinished work remains unfinished.";
 
 type RecordValue = Record<string, any>;
 const object = (value: unknown): RecordValue => value && typeof value === "object" && !Array.isArray(value) ? value : {};
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const pathKey = (value: unknown) => {
+/** A sha256 in hex, as tools report a file's or an image's content. */
+export const isSha256 = (value: unknown): boolean => /^[a-f0-9]{64}$/i.test(String(value));
+/** One key per file however its path is spelled: forward slashes, normalized, and lower case on Windows. */
+export const pathKey = (value: unknown) => {
   const path = posix.normalize(String(value ?? ".").replaceAll("\\", "/"));
   return process.platform === "win32" ? path.toLowerCase() : path;
 };
@@ -73,10 +80,10 @@ function verificationProgress(result: RecordValue): RecordValue {
   if (!Array.isArray(result.results)) return result;
   const complete = result.passed === true && result.checksPassed !== false && !result.cancelled && result.acceptanceCoverage?.complete !== false
     && result.results.length > 0 && result.results.every((item: unknown) => object(item).passed === true);
-  const versioned = typeof result.evidenceVersion === "string" && /^[a-f0-9]{64}$/i.test(result.evidenceVersion);
+  const versioned = typeof result.evidenceVersion === "string" && isSha256(result.evidenceVersion);
   const sourcePaths = new Set(result.results.flatMap((value: unknown) => {
     const evidence = object(object(value).evidence);
-    return typeof evidence.path === "string" && typeof evidence.sha256 === "string" && /^[a-f0-9]{64}$/i.test(evidence.sha256) ? [pathKey(evidence.path)] : [];
+    return typeof evidence.path === "string" && typeof evidence.sha256 === "string" && isSha256(evidence.sha256) ? [pathKey(evidence.path)] : [];
   }));
   return { ...result, results: result.results.map((value: unknown) => {
     const item = object(value), check = object(item.check), evidence = item.evidence;
@@ -152,12 +159,12 @@ export class RunProgress {
     let bytes = 0, image = false;
     const imageHash = result.sourceSha256 ?? result.sha256;
     if ((name === "view_image" || (name === "obs_recall" && typeof result.attachment_id === "string"))
-      && typeof imageHash === "string" && /^[a-f0-9]{64}$/i.test(imageHash)) {
+      && typeof imageHash === "string" && isSha256(imageHash)) {
       // Images have bounded decoded dimensions and a separate count allowance;
       // text restoration is bounded by bytes, independent of its page sizes.
       image = true;
       ranges.push({ key: `image:${imageHash.toLowerCase()}`, from: 0, to: 1 });
-    } else if (name === "read_file" && typeof result.content === "string" && /^[a-f0-9]{64}$/i.test(result.sha256)) {
+    } else if (name === "read_file" && typeof result.content === "string" && isSha256(result.sha256)) {
       bytes = Buffer.byteLength(result.content);
       const start = Number(result.startLine) || 1, source = `${pathKey(result.path)}:${result.sha256}`;
       result.content.split(/\r?\n/).forEach((line: string, index: number) => {
@@ -305,7 +312,7 @@ export class RunProgress {
         line(path, start + index, text); columns(start + index, 0, Array.from(text).length);
       });
       const fragment = object(result.fragment);
-      if (typeof result.sha256 === "string" && /^[a-f0-9]{64}$/i.test(result.sha256) && fragment.line === start
+      if (typeof result.sha256 === "string" && isSha256(result.sha256) && fragment.line === start
         && Number.isSafeInteger(fragment.startColumn) && Number.isSafeInteger(fragment.endColumn) && Number.isSafeInteger(fragment.totalColumns)
         && fragment.startColumn >= 1 && fragment.endColumn <= fragment.totalColumns && fragment.endColumn >= fragment.startColumn
         && typeof fragment.text === "string" && Array.from(fragment.text).length === fragment.endColumn - fragment.startColumn + 1
@@ -363,7 +370,7 @@ export class RunProgress {
       // content matters; attachment IDs, archive aliases and timestamps do not.
       if (typeof result.attachment_id === "string") {
         const source = result.sourceSha256 ?? result.sha256;
-        if (typeof source === "string" && /^[a-f0-9]{64}$/i.test(source)) add(`image:${source.toLowerCase()}`);
+        if (typeof source === "string" && isSha256(source)) add(`image:${source.toLowerCase()}`);
       } else if (typeof result.text === "string" && result.text.length) {
         // Re-reading the same large result can create another archive handle.
         // Its identical page is still old evidence, regardless of that new ID.
@@ -387,7 +394,7 @@ export class RunProgress {
       // A newer delivery time is not new evidence when the actual pixels did not change.
       add(`screen:${result.source}:${result.sha256}`);
     } else if (state === "done" && name === "view_image") {
-      if (typeof result.sha256 === "string" && /^[a-f0-9]{64}$/i.test(result.sha256)) add(`image:${result.sha256.toLowerCase()}`);
+      if (typeof result.sha256 === "string" && isSha256(result.sha256)) add(`image:${result.sha256.toLowerCase()}`);
     } else if (state === "done" && ["write_file", "edit_file", "generate_image"].includes(name)) {
       add(`artifact:${pathKey(result.path ?? args.path)}:${result.sha256 ?? hash(stableResult(result))}`);
     } else if (state === "done" && name === "dispatch_coding_worker") {
@@ -398,7 +405,7 @@ export class RunProgress {
       // parent cannot manufacture progress simply by returning from a worker.
       for (const artifact of Array.isArray(result.artifacts) ? result.artifacts : []) {
         const item = object(artifact);
-        if (typeof item.path === "string" && item.path.trim() && typeof item.sha256 === "string" && /^[a-f0-9]{64}$/i.test(item.sha256)) {
+        if (typeof item.path === "string" && item.path.trim() && typeof item.sha256 === "string" && isSha256(item.sha256)) {
           add(`file:${pathKey(item.path)}:${item.sha256.toLowerCase()}`);
         }
       }
@@ -434,12 +441,7 @@ export class RunProgress {
       add(`evidence:${name}:${hash(stableResult(evidence))}`);
     }
     const restored = !fresh && state === "done" && this.restoredContext(name, result);
-    if (fresh) {
-      this.version++;
-      this.warned = false;
-      this.correctedAt = null;
-      this.recovered.clear(); this.recoveryImages = 0; this.recoveryBytes = 0;
-    }
+    if (fresh) this.newEpisode();
     // Bookkeeping neither proves progress nor counts against it: a refused or unchanged contract save is the model
     // fixing its own record, which the harness asks it to do. Only a few in a row, though: endless plan rewrites
     // without new evidence are still a loop.
@@ -447,8 +449,8 @@ export class RunProgress {
     const neutral = !fresh && BOOKKEEPING_TOOLS.has(name) && this.bookkeeping <= MAX_NEUTRAL_BOOKKEEPING;
     this.stalled = fresh ? 0 : restored || neutral ? this.stalled : this.stalled + 1;
     this.recent.push(`${name}${args.path ? ` ${String(args.path).slice(0, 120)}` : ""}: ${fresh ? "new evidence" : restored ? "restored evicted evidence" : neutral ? "bookkeeping" : "no new evidence"}`);
-    this.recent = this.recent.slice(-5);
-    const warning = !this.warned && this.stalled >= 4;
+    this.recent = this.recent.slice(-RECENT_ACTIVITY);
+    const warning = !this.warned && this.stalled >= STALLS_BEFORE_CORRECTION;
     if (warning) this.warned = true;
     return { fresh, warning, stop: this.shouldStop(), stalled: this.stalled, ...(restored ? { restored: true } : {}) };
   }
@@ -458,10 +460,14 @@ export class RunProgress {
   correctionDelivered() { if (this.warned && this.correctedAt === null) this.correctedAt = this.stalled; }
   /** Commit only after the whole tool batch: a later edit/new result in the
    * same response can still resolve its preceding repeated inspections. */
-  shouldStop() { return this.correctedAt !== null && this.stalled - this.correctedAt >= 3; }
+  shouldStop() { return this.correctedAt !== null && this.stalled - this.correctedAt >= STALLS_AFTER_CORRECTION; }
 
   /** A message from the user during the run changes what counts as progress; earlier stalls no longer apply. */
-  resetForUserMessage() { this.stalled = 0; this.warned = false; this.correctedAt = null; this.version++; this.recovered.clear(); this.recoveryImages = 0; this.recoveryBytes = 0; }
+  resetForUserMessage() { this.stalled = 0; this.newEpisode(); }
+  /** A new progress episode: the correction and the bounded restoring of evicted context start again. */
+  private newEpisode() {
+    this.version++; this.warned = false; this.correctedAt = null; this.recovered.clear(); this.recoveryImages = 0; this.recoveryBytes = 0;
+  }
   /** Changes only for measured evidence/output or an explicit new user instruction. */
   revision() { return this.version; }
 

@@ -26,7 +26,7 @@ import { finalReviewEvidence } from "../review/finalReviewEvidence";
 import { operationsForRun } from "../tools/toolOperations";
 import { taskRequestAllowance } from "../team/taskCoordinator";
 import { activeChecks } from "../harness/contract";
-import { evaluateCompletion, type CompletionSnapshot, type Role } from "../harness/completion";
+import { evaluateCompletion, type CompletionSnapshot } from "../harness/completion";
 import { type HandoffGuard, type LoopVerdict, type RecoveryCounters, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
 /**
@@ -89,9 +89,8 @@ export async function runInspectedCodingVerification(deps: VerificationDeps, bat
   const attempts = inspectedVerifications.get(ctx) ?? new Set<string>();
   let inputs = await verificationInputs(ctx, signal);
   if (inputs.currentFailure || attempts.has(inputs.fingerprint) || await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, signal)) return;
-  if (operationsForRun(ctx.runId).some(operation => ["executing", "outcome_unknown", "remote_outcome_unknown"].includes(operation.state))) return;
-  const cleanup = await quiesceRunResources(ctx.runId, new Error("Settle owned resources before inspecting coding results."),
-    Math.min(20_000, Math.max(1, (ctx.remainingMs?.() ?? Infinity) - ctx.summaryReserveMs)));
+  if (unresolvedOperation(ctx.runId)) return;
+  const cleanup = await quiesceRunResources(ctx.runId, new Error("Settle owned resources before inspecting coding results."), settleBudgetMs(ctx));
   ctx.signal?.throwIfAborted();
   if (!cleanup.settled || deferred() || awaitingSource()) return;
   // Shutdown may change bytes: recheck both source coverage and input identity.
@@ -164,8 +163,9 @@ async function verificationInputs(ctx: RunContext, signal = ctx.signal) {
 const unresolvedOperation = (runId?: string) => Boolean(runId)
   && operationsForRun(runId!).some(operation => ["executing", "outcome_unknown", "remote_outcome_unknown"].includes(operation.state));
 
-const roleOf = (): Role => executionRole() === "owner" ? "owner" : executionRole();
-/** The specialist's assigned files that do not exist yet. */
+/** How long the run's own processes get to settle before a check: at most 20 s, and never into the closing reserve. */
+const settleBudgetMs = (ctx: RunContext) => Math.min(20_000, Math.max(1, (ctx.remainingMs?.() ?? Infinity) - ctx.summaryReserveMs));
+
 /** Assigned files this specialist run has not written yet. An older file it never touched is not its work. */
 const missingSpecialistOutputs = (runId?: string) => {
   const written = new Set(writtenByRun(runId, specialistOutputs()));
@@ -178,7 +178,7 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
   const artifactDuty = requiresArtifactVerification(speaker.bot);
   // A background process can change verified bytes while shutting down: settle owned work before judging freshness.
   const cleanup = artifactDuty && ctx.runId ? await quiesceRunResources(ctx.runId, new Error("Settle owned resources before final verification."),
-    Math.min(20_000, Math.max(1, (ctx.remainingMs?.() ?? Infinity) - ctx.summaryReserveMs))) : { settled: true };
+    settleBudgetMs(ctx)) : { settled: true };
   ctx.signal?.throwIfAborted();
   const state = getAgentState(ctx.conversationId), saved = state.verification;
   const fresh = saved ? await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, ctx.signal) : false;
@@ -187,7 +187,7 @@ async function completionSnapshot(deps: CompletionDeps, round: FinalAnswerRound)
   const reviews = ctx.runId && executionPolicy().mayDelegate ? finalReviewEvidence(ctx.runId).reviews.filter(review => review.status !== "current") : [];
   const name = (id: string) => ctx.roster.find(bot => bot.id === id)?.name ?? id;
   return {
-    role: roleOf(),
+    role: executionRole(),
     artifactDuty,
     verificationRequired: Boolean(state.contract) || hasVerifiableArtifacts(ctx.conversationId, ctx.runId),
     verification: saved ? {
@@ -287,7 +287,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   if (round.recordedOnly) {
     const recorded = getAgentState(ctx.conversationId).verification;
     if (!requiresArtifactVerification(speaker.bot) || !recorded?.artifacts?.length || !recorded.results.length) {
-      verdict.status = verdict.closingStatus ?? "needs_review";
+      verdict.status = verdict.closingStatus;
       return "break";
     }
   }
@@ -430,7 +430,7 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
 }
 
 /** Continue reruns the saved checks under the same tool approvals. The actual latest result is appended to history before asking the model to repair it. */
-export async function runResumeVerification(deps: { ctx: RunContext; speaker: Speaker; ledger: RunLedger; verdict: LoopVerdict }): Promise<void> {
+export async function runResumeVerification(deps: VerificationDeps): Promise<void> {
   const { ctx, speaker } = deps;
   if (!requiresArtifactVerification(speaker.bot)) return;
   await dispatchVerification(deps, `resume_verify_${ctx.runId ?? Date.now()}`, { label: "Checking the unfinished task", verificationIntent: "resume" });

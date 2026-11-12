@@ -16,7 +16,11 @@ import { retainUncontinuableMessages } from "./queuedContinuations";
  */
 export type QueuedMessage = { id: string; runId: string; conversationId: string; content: string; created: number; state: string; messageId?: string };
 
-export const QUEUE_LIMIT = 10, QUEUED_MESSAGE_CHARS = 20_000;
+export const QUEUE_LIMIT = 10;
+const QUEUED_MESSAGE_CHARS = 20_000;
+type Run = NonNullable<ReturnType<typeof getRun>>;
+/** A run that still takes messages: it runs and nobody asked it to stop. */
+const accepting = (run: Run | null): run is Run => Boolean(run && run.status === "running" && !run.cancel_requested);
 const queuedView = (row: UserCommand): QueuedMessage => ({ id: row.id, runId: row.run_id || "", conversationId: row.conversation_id,
   content: row.content, created: row.created, state: row.state, ...(row.message_id ? { messageId: row.message_id } : {}) });
 
@@ -30,7 +34,7 @@ export function queueMessage(conversationId: string, runId: string, content: str
     const saved = existingCommand(id, conversationId, "steering", hash);
     if (saved) return { ...queuedView(saved), content: text };
     const run = getRun(runId);
-    if (!run || run.conversation_id !== conversationId || run.status !== "running" || run.cancel_requested) throw new Error("The agent is no longer running. Send the message as a new request.");
+    if (!accepting(run) || run.conversation_id !== conversationId) throw new Error("The agent is no longer running. Send the message as a new request.");
     const count = (handle.prepare("SELECT count(*) AS n FROM user_commands WHERE conversation_id=? AND state IN ('queued','retained')").get(conversationId) as { n: number }).n;
     if (count >= QUEUE_LIMIT) throw new Error(`At most ${QUEUE_LIMIT} messages can wait for the agent. Wait for it to take the earlier ones.`);
     const created = Date.now();
@@ -55,7 +59,7 @@ export function takeQueuedMessages(runId: string | undefined): QueuedMessage[] {
   const handle = commandStore();
   return taskTransaction(handle, () => {
     const run = getRun(runId);
-    if (!run || run.status !== "running" || run.cancel_requested) return [];
+    if (!accepting(run)) return [];
     const queue = (handle.prepare("SELECT * FROM user_commands WHERE run_id=? AND state='queued' ORDER BY rowid").all(runId) as UserCommand[]).map(queuedView);
     for (const item of queue) {
       const message = addMessage(item.conversationId, "user", item.content, { runId });
@@ -85,7 +89,7 @@ export function claimLeftovers(conversationId: string): { items: QueuedMessage[]
     retainUncontinuableMessages(conversationId);
     const items = queuedMessages(conversationId).filter(item => item.state === "retained"), runs = items.map(item => getRun(item.runId));
     const cancelled = runs.some(run => Boolean(run?.cancel_requested) || run?.status === "stopped");
-    return { items: items.map(item => ({ ...item, state: "retained" })), runStatus: cancelled ? "stopped" : runs.some(run => !run) ? "interrupted" : runs.find(run => run?.status !== "completed")?.status ?? runs.at(-1)?.status ?? null, cancelRequested: cancelled };
+    return { items, runStatus: cancelled ? "stopped" : runs.some(run => !run) ? "interrupted" : runs.find(run => run?.status !== "completed")?.status ?? runs.at(-1)?.status ?? null, cancelRequested: cancelled };
   });
 }
 
@@ -115,7 +119,7 @@ export function endStep(runId: string | undefined) { if (runId) steps().delete(r
 /** Interrupt the current step so waiting messages arrive now; false when nothing waits or the step cannot be interrupted. */
 export function interruptStep(conversationId: string, runId: string): boolean {
   const run = getRun(runId);
-  if (!run || run.conversation_id !== conversationId || run.status !== "running" || run.cancel_requested) throw new Error("The agent is no longer running.");
+  if (!accepting(run) || run.conversation_id !== conversationId) throw new Error("The agent is no longer running.");
   const step = steps().get(runId);
   if (!step || !step.interruptible || step.controller.signal.aborted || !hasQueuedMessages(runId)) return false;
   step.controller.abort(Object.assign(new Error(INTERRUPTED_BY_USER), { name: "AbortError", interrupted: true }));

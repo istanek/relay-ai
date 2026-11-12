@@ -8,7 +8,7 @@ import { codingReviewState } from "../team/codingOrchestration";
 import { codingIntakeInstruction, codingTask } from "../team/codingOrchestrationState";
 import type { TaskContract } from "../types";
 import { recordedCommandOutcomes } from "../team/codingWorkerEvidence";
-import { posix } from "node:path";
+import { isSha256, pathKey } from "../agent/runProgress";
 import { executionRole } from "../team/workerPolicy";
 import { browserCallActions, browserCallLabel } from "../integrations/browserTypes";
 
@@ -20,6 +20,11 @@ const object = (text: string): Record<string, unknown> => {
 const short = (value: unknown, max = 100) => typeof value === "string" ? value.slice(0, max) : undefined;
 const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 const MAX_BROWSER_OBSERVATIONS = 12;
+/** Tools after which earlier observations may be stale: each can change workspace files, a failed call included. */
+const MUTATING_TOOLS = ["write_file", "edit_file", "run_command", "generate_image", "dispatch_coding_worker"];
+/** How many characters of a command and of its output a checkpoint keeps: less in the brief view, more of a failure's stderr. */
+const COMMAND_CAPS = { brief: { command: 120, stdout: 300, stderr: 200, failureStderr: 1200 },
+  full: { command: 400, stdout: 1000, stderr: 500, failureStderr: 1500 } };
 type BrowserObservation = { messageId: string; action: string; state: string; summary?: string; changed?: string; after?: string };
 type BrowserEvidence = { sessionId: string; actions: Record<string, number>; failedActions: number; latestMessageId: string;
   beforeLaterMutation: boolean; afterMutationMessageId?: string; viewports: string[]; observations: BrowserObservation[]; omittedObservations?: number };
@@ -75,7 +80,7 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
     if (row.role === "tool" && (row.name === "set_task_contract" || row.name === "revise_checks") && row.state === "done" && calls.get(row.tool_call_id)?.name === row.name
       && object(splitHandle(row.content).content).saved === true) lastContractChange = index;
     // Even a failed mutation may have changed files. A handback can introduce a new artifact version.
-    if (row.role === "tool" && ["write_file", "edit_file", "run_command", "generate_image", "dispatch_coding_worker"].includes(row.name)) lastMutation = index;
+    if (row.role === "tool" && MUTATING_TOOLS.includes(row.name)) lastMutation = index;
   });
   let projectLookup: { messageId: string; total?: number; matched?: number } | undefined;
   let verification: VerificationEvidence | undefined;
@@ -92,7 +97,7 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
   let localPage = false, mutationId: string | undefined, lastInteraction: string | undefined;
   own.forEach((row, index) => {
     if (row.role !== "tool") return;
-    if (["write_file", "edit_file", "run_command", "generate_image", "dispatch_coding_worker"].includes(row.name)) mutationId = row.id;
+    if (MUTATING_TOOLS.includes(row.name)) mutationId = row.id;
     const call = calls.get(row.tool_call_id);
     if (!call || call.name !== row.name) return;
     const value = object(splitHandle(row.content).content);
@@ -311,7 +316,7 @@ export function runEvidenceIndex(conversationId: string, runId: string) {
       SELECT run_id FROM task_attempts WHERE parent_run_id=? UNION SELECT run_id FROM delegated_runs WHERE parent_run_id=?
       ${coding ? "UNION SELECT run_id FROM coding_workers WHERE parent_run_id=?" : ""}) ORDER BY r.started,r.id`)
     .all(...Array(coding ? 5 : 3).fill(runId)) as { id: string; status: string; bot_snapshot: string; role: string }[];
-  const failure = facts.latestOwnVerification;
+  const verification = facts.latestOwnVerification;
   const summary = {
     runId, taskId: context?.taskId, recordedStatus: run.status, previousRunId: context?.previousRunId,
     objective: (contract?.objective || context?.objective || "").slice(0, 240),
@@ -324,9 +329,10 @@ export function runEvidenceIndex(conversationId: string, runId: string) {
       other: workers.filter(worker => worker.role === "worker").length,
       latest: workers.slice(-3).map(worker => ({ runId: worker.id, recordedStatus: worker.status,
         role: worker.role, botId: short(object(worker.bot_snapshot).id) })) },
-    latestVerification: failure ? { messageId: failure.messageId, recordedPassed: failure.passed,
-      beforeLaterMutation: failure.beforeLaterMutation, beforeLaterContractChange: failure.beforeLaterContractChange, checks: failure.checks,
-      failedChecks: failure.failedChecks?.slice(0, 1), omittedFailures: (failure.omittedFailures ?? 0) + Math.max(0, (failure.failedChecks?.length ?? 0) - 1) } : null,
+    latestVerification: verification ? { messageId: verification.messageId, recordedPassed: verification.passed,
+      beforeLaterMutation: verification.beforeLaterMutation, beforeLaterContractChange: verification.beforeLaterContractChange, checks: verification.checks,
+      failedChecks: verification.failedChecks?.slice(0, 1),
+      omittedFailures: (verification.omittedFailures ?? 0) + Math.max(0, (verification.failedChecks?.length ?? 0) - 1) } : null,
     fileReadProgress: facts.fileReadProgress,
     latestSourceReads: facts.workspaceFilesRead.slice(-1), latestWrites: facts.recordedArtifactWrites.slice(-1),
   };
@@ -403,10 +409,6 @@ function closureEvidence(conversationId: string, runId: string, contract: TaskCo
  * acceptance result. Reuse the runtime's existing per-file inspection cursor;
  * ordinary full reads need no cursor. Never retain source bodies here. */
 export function recordedReviewInspection(rows: readonly Row[], runId: string): string {
-  const pathKey = (path: string) => {
-    const normalized = posix.normalize(path.replaceAll("\\", "/"));
-    return process.platform === "win32" ? normalized.toLowerCase() : normalized;
-  };
   const calls = new Map<string, { path: string; index: number } | null>();
   const files = new Map<string, { path: string; sha256: string; complete: boolean; messageId: string }>();
   for (const [index, row] of rows.entries()) {
@@ -426,7 +428,7 @@ export function recordedReviewInspection(rows: readonly Row[], runId: string): s
     if (row.run_id !== runId || row.role !== "tool" || row.name !== "read_file" || row.state !== "done" || !call || call.index >= index) continue;
     const value = object(splitHandle(row.content).content);
     if (value.error || typeof value.path !== "string" || value.path.length > 512 || typeof value.sha256 !== "string"
-      || !/^[a-f0-9]{64}$/i.test(value.sha256) || pathKey(value.path) !== pathKey(call.path)) continue;
+      || !isSha256(value.sha256) || pathKey(value.path) !== pathKey(call.path)) continue;
     const key = pathKey(value.path), previous = files.get(key);
     const cursor = value.sourceInspection as { complete?: unknown; readLines?: unknown; totalLines?: unknown } | undefined;
     const total = count(value.totalLines);
@@ -521,20 +523,21 @@ function renderRequiredRunEvidence(conversationId: string, runId: string | undef
   // Keep the latest actual output beside older failures. An ID/exit code alone
   // forces a compacted worker to retrieve or rerun a check it already finished.
   // This is a bounded view of the same receipts, never a freshness/acceptance claim.
+  const cap = COMMAND_CAPS[brief ? "brief" : "full"];
   const commandCheckpoint = (item: (typeof commands)[number]) => ({
-    messageId: item.messageId, command: item.command.slice(0, brief ? 120 : 400), state: item.state, exitCode: item.exitCode,
-    stdoutTail: item.stdoutTail.slice(brief ? -300 : -1000),
-    ...(item.stderrHead ? { stderrHead: item.stderrHead.slice(0, brief ? 200 : 500) } : {}),
-    ...(item.commandExcerpted || item.command.length > (brief ? 120 : 400) ? { commandExcerpted: true } : {}),
-    ...(item.stdoutOmittedChars || item.stdoutTail.length > (brief ? 300 : 1000) ? { stdoutOmittedChars: item.stdoutOmittedChars + Math.max(0, item.stdoutTail.length - (brief ? 300 : 1000)) } : {}),
-    ...(item.stderrOmittedChars || item.stderrHead.length > (brief ? 200 : 500) ? { stderrOmittedChars: item.stderrOmittedChars + Math.max(0, item.stderrHead.length - (brief ? 200 : 500)) } : {}),
+    messageId: item.messageId, command: item.command.slice(0, cap.command), state: item.state, exitCode: item.exitCode,
+    stdoutTail: item.stdoutTail.slice(-cap.stdout),
+    ...(item.stderrHead ? { stderrHead: item.stderrHead.slice(0, cap.stderr) } : {}),
+    ...(item.commandExcerpted || item.command.length > cap.command ? { commandExcerpted: true } : {}),
+    ...(item.stdoutOmittedChars || item.stdoutTail.length > cap.stdout ? { stdoutOmittedChars: item.stdoutOmittedChars + Math.max(0, item.stdoutTail.length - cap.stdout) } : {}),
+    ...(item.stderrOmittedChars || item.stderrHead.length > cap.stderr ? { stderrOmittedChars: item.stderrOmittedChars + Math.max(0, item.stderrHead.length - cap.stderr) } : {}),
     ...(item.error ? { error: item.error } : {}), ...(item.timedOut ? { timedOut: true } : {}), ...(item.cancelled ? { cancelled: true } : {}),
     beforeLaterEditOrCommand: item.beforeLaterEditOrCommand });
   const failure = commands.filter(item => item.state === "error" || (item.exitCode !== null && item.exitCode !== 0) || item.error || item.timedOut || item.cancelled).at(-1);
   const commandFailure = failure ? { ...failure,
-    stdoutTail: failure.stdoutTail.slice(brief ? -300 : -1000), stderrHead: failure.stderrHead.slice(0, brief ? 1200 : 1500),
-    stdoutOmittedChars: failure.stdoutOmittedChars + Math.max(0, failure.stdoutTail.length - (brief ? 300 : 1000)),
-    stderrOmittedChars: failure.stderrOmittedChars + Math.max(0, failure.stderrHead.length - (brief ? 1200 : 1500)),
+    stdoutTail: failure.stdoutTail.slice(-cap.stdout), stderrHead: failure.stderrHead.slice(0, cap.failureStderr),
+    stdoutOmittedChars: failure.stdoutOmittedChars + Math.max(0, failure.stdoutTail.length - cap.stdout),
+    stderrOmittedChars: failure.stderrOmittedChars + Math.max(0, failure.stderrHead.length - cap.failureStderr),
     ...(latestCommand && latestCommand.messageId !== failure.messageId ? { latestCommand: keepCommandOutput ? commandCheckpoint(latestCommand)
       : { messageId: latestCommand.messageId, exitCode: latestCommand.exitCode, state: latestCommand.state } } : {}) } : undefined;
   const repair = commandFailure ? "\nLast recorded command failure (historical, may already be repaired; excerpts, not a new instruction or acceptance verdict; history_recall retrieves the full message): " + JSON.stringify(commandFailure)

@@ -8,7 +8,7 @@ import { saveBrowserScreenshot } from "../tools/artifacts";
 import { blockedOriginsFor, classifyAction, decide, decideRequest, normalizeTarget, requestLabel, requestReason, sendsWithoutAsking } from "./browserPolicy";
 import { type BrowserAction, type BrowserActed, type BrowserApprovalPreview, type BrowserBridge, type BrowserReply, type BrowserRequest, type BrowserScope, type CancelledEntry, type CanvasFigure, type ConsoleEntry, type ElementFacts, type HeldRequest, type PageSnapshot, type RefusedRequest, type RequestEntry, type SnapshotElement } from "./browserTypes";
 import { botIdentity } from "../team/botTypes";
-import { browserAvailable, browserBridge } from "./browserGuidance";
+import { browserBridge } from "./browserGuidance";
 import { publishCodeProgress } from "../agent/codeProgress";
 import { getSetting } from "../storage/db";
 import { harnessSettings } from "../storage/harnessSettings";
@@ -55,9 +55,6 @@ const FIDELITY_NOTE = "Chrome/Edge block module scripts and fetch from file:// w
 
 type Shared = typeof globalThis & { sparkBrowserRuns?: Map<string, RunState> };
 const shared = globalThis as Shared;
-
-// The bridge lookup lives with the agent guidance, which lib/tools/skills.ts reads without this module's imports.
-export { browserAvailable, browserBridge };
 
 /**
  * What the server remembers about a session: the page it showed last (lines,
@@ -119,6 +116,11 @@ function forgetPage(state: RunState) {
   state.lines = []; state.elements = new Map(); state.viewport = new Set(); state.names = new Map();
 }
 
+/** The session is gone: its page, its address and its buffer numbers do not hold for the next one. */
+function forgetSession(state: RunState) {
+  state.instance = undefined; state.url = ""; state.scope = "none"; state.seen = 0; state.pageSince = 0; forgetPage(state);
+}
+
 /** The live view's line; `status` idle after an action, with what it did. */
 function doing(state: RunState, status: RunState["status"], activity: string) {
   state.status = status; state.activity = cut(activity, 160);
@@ -165,7 +167,7 @@ export async function endBrowserSession(conversationId: string, runId?: string):
   for (const request of state.runId ? pendingApprovals(conversationId) : []) {
     if (request.browser && request.runId === state.runId) try { decideApproval(request.id, request.runId, false); } catch { /* Answered or expired meanwhile. */ }
   }
-  state.instance = undefined; state.url = ""; state.scope = "none"; state.seen = 0; state.pageSince = 0; forgetPage(state);
+  forgetSession(state);
   doing(state, "idle", "");
   return open;
 }
@@ -199,7 +201,7 @@ type Discovery = { sparkOllamaDiscovery?: { results?: { baseUrl?: string }[] } }
  * its latest scan (lib/models/ollamaDiscovery.ts). Configured connections are blocked by blockedOriginsFor itself. Main gets
  * the list on every open.
  */
-export function knownModelServers(): string[] {
+function knownModelServers(): string[] {
   const known = [...(ownServerGeneration() !== undefined ? [llamaBaseUrl()] : []), "http://127.0.0.1:11434"];
   try {
     const saved: unknown = JSON.parse(getSetting("ollama.discovered") || "[]");
@@ -404,6 +406,8 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 const seconds = (ms: number) => `${(Math.round(ms / 100) / 10).toFixed(1)} s`;
 const textLines = (text: string) => text.split(/\r?\n/).map(line => line.replace(/\s+/g, " ").trim()).filter(Boolean);
 const HIDDEN = /^\(\d+ characters hidden\)$/;
+/** What stands for a value that is never shown: its length only. */
+const hidden = (text: string) => `(${[...text].length} characters hidden)`;
 const withoutHash = (url: string) => url.replace(/#.*$/s, "");
 /** A thrown message never carries a query string or fragment: they can hold tokens, and failures are logged. */
 const withoutQueries = (text: string) => text.replace(/\b((?:https?|wss?|file):\/\/[^\s?#'"]*)[?#][^\s'"]*/gi, "$1");
@@ -411,7 +415,7 @@ const withoutQueries = (text: string) => text.replace(/\b((?:https?|wss?|file):\
 /** Passwords never come back, whatever the page or main reports. */
 function shownValue(element: SnapshotElement): string | undefined {
   if (element.value === undefined) return undefined;
-  if (element.type === "password" && element.value && !HIDDEN.test(element.value)) return `(${[...element.value].length} characters hidden)`;
+  if (element.type === "password" && element.value && !HIDDEN.test(element.value)) return hidden(element.value);
   return cut(element.value, 60);
 }
 
@@ -472,8 +476,8 @@ const requestLines = (entries: RequestEntry[], limit: number) => [...new Set(ent
 /**
  * What a reply reports from the session's buffers: entries new since the last
  * reply, or for a snapshot (`current`) the current page's latest ones: its last
- * 10 errors and 5 failed, blocked and cancelled requests. Popups are always the
- * new ones.
+ * 10 errors and its last 5 failed and 5 blocked requests. Cancelled requests are
+ * all kept here; bufferFields lists at most three. Popups are always the new ones.
  */
 type Reported = { errors: ConsoleEntry[]; errorTotal: number; failed: RequestEntry[]; blocked: RequestEntry[]; popups: RequestEntry[]; cancelled: CancelledEntry[]; current: boolean };
 function reported(reply: BrowserReply, state: RunState, current: boolean): Reported {
@@ -653,6 +657,9 @@ type Interaction = { action: "click" | "type" | "press"; args: Args };
 const elementOf = (args: Args): Pick<BrowserRequest, "ref" | "selector"> => (args.ref ? { ref: args.ref } : args.selector ? { selector: args.selector } : {});
 /** The target's words when main described no element: what the call named it by. */
 const namedTarget = (args: Args): Target => ({ ref: args.ref ?? args.selector, role: "element", name: "" });
+/** An action's target in words: the element main described, else what the call named it by. */
+const targetOf = (element: ElementFacts | undefined, args: Args): Target =>
+  element ? { ref: element.ref, role: element.role, name: element.name } : namedTarget(args);
 /**
  * What became of a request the action caused (identical ones in one batch count once), as the reply tells the model;
  * `asked` when the user approved it, not when it went in Auto mode.
@@ -698,7 +705,8 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
     const element = inspected.element, scope = urlScope(inspected.url, root);
     const classification = classifyAction({ action, element, key: args.key, pageUrl: inspected.url }), decision = decide(scope, classification.class);
     if (decision.verdict === "refuse") {
-      const target: Target = { ref: element.ref, role: element.role, name: element.name }, why = classification.class === "blocked" ? classification.reason : `${decision.reason} (${classification.reason})`;
+      const target = targetOf(element, args);
+      const why = classification.class === "blocked" ? classification.reason : `${decision.reason} (${classification.reason})`;
       const error = `Refused ${actionPhrase(action, target, keyName)}: ${why}. ${action === "type" ? "Nothing was typed." : "No key was pressed."}`;
       return { failure: { kind: "failure", reply: inspected, error }, outcome: "refused", requests: [], refused: [] };
     }
@@ -727,7 +735,7 @@ async function interact(bridge: BrowserBridge, { action, args }: Interaction, co
   } catch (error) {
     const acted = actedOf(error);
     element ??= acted?.element;
-    const target: Target = element ? { ref: element.ref, role: element.role, name: element.name } : namedTarget(args);
+    const target = targetOf(element, args);
     throw sentBeforeInterrupt(error, context, root, intent, [...requests, ...sentAtOnce(acted ?? {})], sentMore + (acted?.sentMore ?? 0), actionPhrase(action, target, keyName));
   }
 }
@@ -760,8 +768,10 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
   context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void, outcomes: RequestOutcome[], refused: RefusedRequest[], addMore: (more: number) => void): Promise<BrowserReply> {
   const mode = action.mode, pageScope = urlScope(action.pageUrl, root);
   const bot = context.bot ? botIdentity(context.bot, false) : { id: "agent", name: "The agent", avatar: "✦", color: "#a78bfa" };
-  const typed = action.action === "type" ? { text: action.secret ? `(${[...(action.args.text ?? "")].length} characters hidden)` : cut(action.args.text ?? "", 200) } : {};
+  const typed = action.action === "type" ? { text: action.secret ? hidden(action.args.text ?? "") : cut(action.args.text ?? "", 200) } : {};
   let reply = first, settled = false;
+  // The final decision: nothing more is asked, and main cancels every held request that was not approved before it.
+  const cancelRest = (): BrowserRequest => ({ session: state.key, action: "decide", decisions: [], final: true });
   const release = bridge.hold(state.key);
   try {
     for (let round = 0; reply.held?.length; round++) {
@@ -769,9 +779,10 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
       for (const held of reply.held) groups.set(requestLabel(held), [...(groups.get(requestLabel(held)) ?? []), held]);
       for (const [label, items] of groups) {
         const held = items[0], outcome: RequestOutcome = { label, ids: items.map(item => item.id), result: "cancelled" };
+        const declineKey = `${label}|${action.source}`;
         if (last) outcome.reason = "the page kept sending one request after another";
         else {
-          const verdict = decideRequest({ mode, canAsk: Boolean(context.runId), declined: state.declined.has(`${label}|${action.source}`) });
+          const verdict = decideRequest({ mode, canAsk: Boolean(context.runId), declined: state.declined.has(declineKey) });
           if (verdict.verdict === "refuse") Object.assign(outcome, { result: verdict.declined ? "not asked" : "refused", reason: verdict.reason });
           else if (verdict.verdict === "allow") outcome.result = "sent";
           else {
@@ -783,7 +794,7 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
             doing(state, "waiting", `Waiting for your approval: ${label}`);
             const approved = await approveBrowserAction(preview, context, context.workspace ?? root);
             doing(state, "acting", approved ? `Sending ${label}` : `Not sending ${label}: declined`);
-            if (!approved) state.declined.add(`${label}|${action.source}`);
+            if (!approved) state.declined.add(declineKey);
             Object.assign(outcome, { result: approved ? "sent" : "declined", asked: true });
           }
         }
@@ -810,11 +821,11 @@ async function settleHeld(bridge: BrowserBridge, first: BrowserReply, action: { 
       if (last) break;
     }
     // A page that still holds something after the last round gets nothing sent; main is told to cancel it now.
-    if (reply.held?.length) { reply = await act(bridge, { session: state.key, action: "decide", decisions: [], final: true }, context.signal); adopt(state, reply); count(reply); }
+    if (reply.held?.length) { reply = await act(bridge, cancelRest(), context.signal); adopt(state, reply); count(reply); }
     settled = !reply.held?.length;
   } finally {
     // Stopped, interrupted or failed while asking: nothing held may go out unanswered.
-    if (!settled) void act(bridge, { session: state.key, action: "decide", decisions: [], final: true }).catch(() => { /* The session is gone or closing. */ });
+    if (!settled) void act(bridge, cancelRest()).catch(() => { /* The session is gone or closing. */ });
     release();
   }
   return reply;
@@ -983,6 +994,9 @@ async function perform(bridge: BrowserBridge, args: Args, context: ToolContext, 
   }
 }
 
+/** What an action reports when main returns neither a page nor a reason of its own. */
+const NO_SNAPSHOT = "the page returned no snapshot";
+
 async function performAction(bridge: BrowserBridge, args: Args, context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void, mark: (outcome: Outcome) => void): Promise<Finding> {
   const key = state.key;
   const call = async (request: BrowserRequest) => { const reply = await act(bridge, request, context.signal); adopt(state, reply); count(reply); return reply; };
@@ -1005,12 +1019,12 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
     case "snapshot": {
       const filter = args.text || undefined;
       const reply = await call({ session: key, action: "snapshot", ...(filter ? { filter } : {}) });
-      if (reply.error || !reply.page) return failure(reply, "the page returned no snapshot");
+      if (reply.error || !reply.page) return failure(reply, NO_SNAPSHOT);
       return { kind: "page", reply, head: displayUrl(reply.url, root), options: { current: true, filter } };
     }
     case "viewport": {
       const reply = await call({ session: key, action: "viewport", width: args.width, height: args.height });
-      if (reply.error || !reply.page) return failure(reply, "the page returned no snapshot after resizing");
+      if (reply.error || !reply.page) return failure(reply, `${NO_SNAPSHOT} after resizing`);
       forgetPage(state);
       return { kind: "page", reply, head: `Viewport ${reply.page.viewport.width} × ${reply.page.viewport.height} CSS pixels`, options: {
         current: true,
@@ -1022,7 +1036,7 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       if (interaction.outcome) mark(interaction.outcome);
       if (interaction.failure) return interaction.failure;
       const reply = interaction.reply!, element = reply.element ?? interaction.element;
-      const target: Target = element ? { ref: element.ref, role: element.role, name: element.name } : namedTarget(args);
+      const target = targetOf(element, args);
       const keyName = args.key === undefined ? undefined : keyLabel(args.key);
       // What became of the requests the action caused, and whether its effect happened at all.
       const phrase = actionPhrase(args.action, target, keyName), report = requestReport(interaction, phrase);
@@ -1030,7 +1044,7 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       const error = interaction.firstError ?? report.error, extra = { ...report.fields, ...(error ? { error } : {}) };
       if (reply.error || !reply.page) {
         // The decision that continued the action is main's own step: the model knows the action it took.
-        const reason = error ?? reply.error?.replace(/^decide\b/, args.action) ?? "the page returned no snapshot";
+        const reason = error ?? reply.error?.replace(/^decide\b/, args.action) ?? NO_SNAPSHOT;
         const sent = report.fields.sent as string[] | undefined, options = { extra: report.fields, ...(report.head ? { head: report.head } : {}) };
         return { kind: "failure", reply, error: sent ? alreadySent(sent, phrase, reason) : reason, options };
       }
@@ -1046,7 +1060,7 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
     case "scroll": {
       const named = args.ref ?? args.selector;
       const reply = await call({ session: key, action: "scroll", ...(named ? elementOf(args) : args.amount !== undefined ? { amount: args.amount } : {}) });
-      if (reply.error || !reply.page) return failure(reply, "the page returned no snapshot");
+      if (reply.error || !reply.page) return failure(reply, NO_SNAPSHOT);
       if (moved(reply)) return { kind: "page", reply, head: `Scrolled · opened ${displayUrl(reply.url, root)}`, options: { navigated: true } };
       const options = { scrolled: true, extra: { scroll: { ...reply.page.scroll } } };
       return { kind: "change", reply, head: named ? `Scrolled to ${named}` : "Scrolled", options };
@@ -1054,7 +1068,7 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
     case "wait": {
       const text = args.text || undefined;
       const reply = await call({ session: key, action: "wait", ...(text ? { text } : {}), ...(args.ms !== undefined ? { ms: args.ms } : {}) });
-      if (!reply.page) return failure(reply, "the page returned no snapshot");
+      if (!reply.page) return failure(reply, NO_SNAPSHOT);
       const head = text ? (reply.found ? `'${cut(text, 60)}' appeared` : reply.error ?? `'${cut(text, 60)}' did not appear`) : `Waited ${seconds(args.ms ?? 0)}`;
       // Text that never came is an error with the page as it is now: a red stage, and the model sees what is there instead.
       const extra = { ...(text ? { found: Boolean(reply.found) } : {}), ...(reply.error ? { error: reply.error } : {}) }, ends = Boolean(reply.error);
@@ -1064,14 +1078,14 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
     case "screenshot": return { kind: "complete", built: await screenshot(bridge, context, state, root, count) };
     case "back": {
       const reply = await call({ session: key, action: "back" });
-      if (reply.error || !reply.page) return failure(reply, "the page returned no snapshot");
+      if (reply.error || !reply.page) return failure(reply, NO_SNAPSHOT);
       if (moved(reply)) return { kind: "page", reply, head: `Back to ${displayUrl(reply.url, root)}`, options: { navigated: true } };
       return { kind: "change", reply, head: "Went back within the page" };
     }
     case "close": {
       const reply = await call({ session: key, action: "close" });
       // Approvals and declines stay for the rest of the run; the page does not.
-      state.instance = undefined; state.url = ""; state.scope = "none"; state.seen = 0; state.pageSince = 0; forgetPage(state);
+      forgetSession(state);
       const summary = reply.notes[0]?.startsWith("No browser session") ? "No browser session was open" : "Closed the browser session";
       return { kind: "complete", built: { result: { summary }, detail: summary } };
     }

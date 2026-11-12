@@ -1,6 +1,7 @@
 import { addAttachment, addMessage, db, getObservation } from "../storage/db";
 import { archiveIfLarge, splitHandle, withHandle } from "../prompt/observations";
-import { STAGE_ICONS, STAGE_LABELS, availableTools, executeTool } from "../tools/tools";
+import { availableTools, executeTool } from "../tools/tools";
+import { STAGE_ICONS, STAGE_LABELS } from "../tools/toolMetadata";
 import { classifyFailure } from "../tools/failures";
 import { botIdentity, type BotHandoff } from "../team/botTypes";
 import { SUMMARY_TIME_REASON } from "./runBudget";
@@ -60,9 +61,12 @@ export type DispatchDeps = { ctx: RunContext; speaker: Speaker; verdict: LoopVer
   label?: string; verificationIntent?: "resume"; handoff: (id: string, reason: string) => Promise<BotHandoff> };
 export type RecordedToolOutcome = { result: Record<string, unknown>; detail: string; state: "done" | "error" | "stopped"; messageId: string };
 
+/** The tools that give work to a child run and return its result to this one. */
+const WORKER_DISPATCH_TOOLS = ["delegate_tasks", "dispatch_coding_worker"];
+
 /** Classify execution, never infer task progress from display wording or a model's claim. */
-export function toolTaskPhase(name: string): RunTaskPhase {
-  if (["handoff_to_bot", "delegate_tasks", "dispatch_coding_worker"].includes(name)) return "assign";
+function toolTaskPhase(name: string): RunTaskPhase {
+  if (name === "handoff_to_bot" || WORKER_DISPATCH_TOOLS.includes(name)) return "assign";
   if (["verify_task", "review_answer"].includes(name)) return "review";
   return "work";
 }
@@ -99,9 +103,6 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     payload = JSON.stringify(result.result);
     detail = result.detail;
     if (name === "run_command" && browserHintDue(ctx, speaker, args, result.result)) payload = JSON.stringify({ ...result.result as object, hint: BROWSER_COMMAND_HINT });
-    // A tool attempt (including planning or a failed read) does not make
-    // it valid to ask again for this already approved transfer. Keep the
-    // narrow recipient-specific guard active; repair remains once per run.
     // A background command that still runs has no exit code yet; it started as asked.
     const outcome = result.result as { error?: unknown; cancelled?: boolean; timedOut?: boolean; exitCode?: number | null; running?: boolean } | null;
     if (outcome?.error || outcome?.timedOut || (name === "run_command" && outcome?.exitCode !== 0 && !outcome?.running)) state = "error";
@@ -146,7 +147,7 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
       recordRunContext(ctx.runId, toolMessage.id, name, JSON.parse(payload));
       // Returning a child is not the same as delivering its evidence to this parent.
       // Begin the review stage only after the actual tool result and delivery are stored.
-      if (["delegate_tasks", "dispatch_coding_worker"].includes(name) && db().prepare(
+      if (WORKER_DISPATCH_TOOLS.includes(name) && db().prepare(
         "SELECT 1 FROM run_context_events WHERE run_id=? AND delivery_id=? AND kind='result' LIMIT 1"
       ).get(ctx.runId, toolMessage.id)) {
         returnedResults = true;

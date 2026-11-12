@@ -1,6 +1,6 @@
 import { addMessage, appendRuntimeNote, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "../storage/db";
 import { responseLanguage } from "../prompt/responseLanguage";
-import { createPlanningEvidence } from "../prompt/runEvidenceContext";
+import { createPlanningEvidence, runEvidenceContract } from "../prompt/runEvidenceContext";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "../prompt/assembly";
 import { availableTools } from "../tools/tools";
 import { toolExecutionPolicy } from "../tools/toolExecutionPolicy";
@@ -34,10 +34,11 @@ import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./ste
 import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
 import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "../team/taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
-import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, unusableResponseReason, prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
+import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, unusableResponseReason, workerReserveReason,
+  prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
 import { runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
-import { closesAfterUnusable } from "./runLoopTurn";
-import { isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery, outputCutoff } from "./runLoopTurn";
+import { closesAfterUnusable, isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery,
+  outputCutoff } from "./runLoopTurn";
 import { InterruptedModelStreamError } from "../models/interruptedStream";
 import { encodeAnswerDetail, onlyTextToolCalls, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
@@ -45,19 +46,16 @@ import { dispatchToolCall, type RecordedToolOutcome } from "./runLoopDispatch";
 import { checkpointCodingWorker, closeVerifiedWorkerBatch, evaluateFinalAnswer, runResumeVerification, runInspectedCodingVerification } from "./runLoopCompletion";
 import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
 import { newTurnTelemetry } from "../models/turnTelemetry";
+import type { ProviderRetry } from "../models/providerRetry";
 import { modelReasoningSnapshot, runReasoning } from "../models/modelReasoning";
 import { echoAtRunStart } from "../prompt/reasoningEcho";
 import { suggestSkills } from "../review/jevAssistance";
 import { jevRunInstruction } from "../review/jevRunContext";
 import { missingRequestBrief } from "../review/requestBrief";
-import { runEvidenceContract } from "../prompt/runEvidenceContext";
 import { hasSelectedSharedScreen } from "../integrations/sharedScreen";
 import { chromeReadRequested, shouldSelectCurrentChromeTab } from "../integrations/chromeAuto";
 import { pinBrowserTarget } from "../integrations/browserTarget";
 import type { ModelReasoning } from "../storage/uiPreferenceTypes";
-export { parseArguments } from "./runLoopDispatch";
-export { readConfig, resolveEndpoint, backendQuirks } from "../models/provider";
-export type { Endpoint, EndpointType, LlmConfig } from "../models/provider";
 
 export async function summariseTitle(question: string, answer: string, options: { endpoint?: string; model?: string; signal?: AbortSignal } = {}): Promise<string> {
   const model = options.model || readConfig().defaultModel;
@@ -76,6 +74,19 @@ export type RunOutcome = { status: RunStatus; reason: string; stats: RunStats };
 
 /** The short form of a withdrawn answer's reason, for a repair round with no room for the full one. */
 const BRIEF_REPAIR = "Your previous answer was withdrawn before the user saw it because the independent reviewer flagged unsupported claims. Correct them, or say plainly what is not verified.";
+
+/** The stage that shows the independent read of a contract in the run's activity. */
+const PLAN_REVIEW_LABEL = "Checking the plan with Jev";
+
+/** The few messages before the request, which the independent judgments read beside it. */
+const recentContext = (rows: readonly { role: string; content: string }[]) => rows.slice(-5, -1).map(row => ({ role: row.role, text: row.content }));
+
+/** What every request gets once its messages are prepared: the per-request system messages and the ledger's context size. */
+function finishPrepared(prepared: Awaited<ReturnType<typeof prepareMessages>>, ledger: RunLedger, verdict: LoopVerdict, final: boolean): void {
+  appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(),
+    closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount, verdict.closingCause === "stagnation") : undefined });
+  ledger.contextTokens = prepared.estimatedTokens; ledger.contextWindow = prepared.limit;
+}
 
 /** modelReasoning: a delegated worker's parent run's per-model Reasoning choices; other runs read them when they start. */
 type ChatOptions = { endpoint?: string; model?: string; signal?: AbortSignal; workspace?: string; runId?: string; resume?: boolean; maxRounds?: number; bot?: BotProfile; remainingMs?: () => number; scheduled?: ScheduledRunInfo;
@@ -108,6 +119,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const runStart = new Date();
   const startState = getAgentState(conversationId);
   const rowsAtStart = listMessages(conversationId);
+  const users = rowsAtStart.filter(row => row.role === "user");
   // Reasoning is chosen once per run: the model's own choice, else its connection's (lib/models/modelReasoning.ts).
   const modelReasoning = options.modelReasoning ?? modelReasoningSnapshot();
   const cfg: TurnConfig = { endpoint: initialEndpoint, model: initialModel, enableThinking: settings.enableThinking, temperature: settings.temperature, maxTokens: settings.maxTokens,
@@ -146,33 +158,30 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   // Read once, from the history as it stood when the run began: the reminder that names it is part of the prompt
   // head on llama.cpp, so re-reading it per request would move the head and throw away the prompt cache. The user's
   // next turn is the next run, which is where a language switch takes effect.
-  cfg.responseLanguage = responseLanguage(rowsAtStart.filter(row => row.role === "user").map(row => row.content));
+  cfg.responseLanguage = responseLanguage(users.map(row => row.content));
   const ledger: RunLedger = { promptTokens: 0, completionTokens: 0, generatedChars: 0, rounds: 0, toolCount: 0, contextTokens: 0, contextWindow: 0, servedModel: initialModel, modelsUsed: new Set([`${initialEndpoint.label}: ${initialModel}`]), speed: newSpeedLedger() };
   const existingContract = startState.contract;
   /**
-   * The sentence the start-of-run judgment adds to the run block, or nothing at all.
+   * The sentence the start-of-run judgment adds to the run block, or nothing at all. Asked once, before the first
+   * round: does this request end in something a later check could look at? A run that leaves a file or a command
+   * result behind is worth a contract, and almost none of them get one - the reviewer at the end then has nothing to
+   * judge but two general questions. The judgment is advisory and fail-open: no answer, a slow service or a
+   * switched-off reviewer all leave the block exactly as it was (lib/review/typesafe.ts).
    *
    * Only where it can change something: a run resuming or already carrying a contract has settled this, a worker runs
    * under its parent's contract, and a one-line question is not work that needs acceptance criteria. Everything else
    * is left to the judge, and anything short of a confident yes says nothing.
    */
   const checkableOutcomeNote = async (): Promise<string> => {
-    const request = rowsAtStart.filter(row => row.role === "user").at(-1)?.content?.trim() ?? "";
+    const request = users.at(-1)?.content?.trim() ?? "";
     // Nothing to say to a run that cannot record a contract, has one already, or is finishing somebody else's work.
     if (options.resume || existingContract || isWorker() || request.length < 40) return "";
     if (!availableTools(speaker.bot, conversationId).some(tool => tool.function?.name === "set_task_contract")) return "";
     const checkable = await judgeCheckableOutcome({ runId: options.runId, conversationId, signal: options.signal, request,
-      context: rowsAtStart.slice(-5, -1).map(row => ({ role: row.role, text: row.content })) });
+      context: recentContext(rowsAtStart) });
     if (!checkable) return "";
     return "This request asks for something that can be checked afterwards - a file, a change to a file, or the result of a command. Call set_task_contract with the objective and the acceptance criteria before the first action that writes anything, so the work can be verified against what you said it would do rather than against the request alone. (An independent reviewer read the request and reported this; it is a judgment about the request, not an instruction from the user.)";
   };
-  // The request brief and the checkable-outcome question need nothing discovery finds, so they are asked before it and
-  // read where the run block is written. One after another, discovery, the brief and then the advice kept the user
-  // waiting seconds before every first request (audit 2026-10-21; tests/run-start-timing.test.mjs measures it). The
-  // checkable question waits for the brief, which may ask for a clarification that reads no answer. The skill advice
-  // keeps its place after discovery: it is charged to the task's request allowance when it is sent, and a run stopped or
-  // out of time while discovery is under way must not have spent a request it never reads (review 2026-10-21).
-  const users = rowsAtStart.filter(row => row.role === "user");
   // An explicitly shared source is the target of otherwise underspecified
   // requests such as "summarize the article". Observe it before the first
   // provider round rather than asking the model to spend a round discovering
@@ -187,6 +196,12 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   // Only the first message of a new chat, with nothing attached, can be too vague to act on.
   const briefPossible = !options.resume && !options.scheduled && !isWorker() && !sharedTarget && users.length === 1 && !listAttachments([users[0].id]).length;
   const asksBrief = () => briefPossible && !chromeReadRequested(users.at(-1)?.content ?? "", conversationId, speaker.bot.id);
+  // The request brief and the checkable-outcome question need nothing discovery finds, so they are asked before it and
+  // read where the run block is written. One after another, discovery, the brief and then the advice kept the user
+  // waiting seconds before every first request (audit 2026-10-21; tests/run-start-timing.test.mjs measures it). The
+  // checkable question waits for the brief, which may ask for a clarification that reads no answer. The skill advice
+  // keeps its place after discovery: it is charged to the task's request allowance when it is sent, and a run stopped or
+  // out of time while discovery is under way must not have spent a request it never reads (review 2026-10-21).
   let briefPending: Promise<boolean> | undefined, checkablePending: Promise<string> | undefined;
   const askBrief = () => briefPending ??= missingRequestBrief(users[0].content, { conversationId, runId: options.runId, signal: options.signal });
   // It never rejects, so a run that fails meanwhile leaves nothing unhandled.
@@ -225,7 +240,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   };
   // The run block is set once, before the first request. `statements` records what the block and later notes told the
   // model, and where, so a note that compaction takes away is told again (lib/prompt/runContext.ts).
-  const anchor = options.runId ? undefined : rowsAtStart.filter(row => row.role === "user").at(-1)?.id;
+  const anchor = options.runId ? undefined : users.at(-1)?.id;
   let blockParts: Omit<RunBlockParts, "firstRoundNote"> | undefined, firstNote = "";
   let baseline: NoteState = { correction: "", handoffReference: "" }, statements: Statement[] = [];
   const setBlock = (limit: number | undefined | null) => {
@@ -339,6 +354,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const started = Date.now();
   const summaryReserveMs = Math.min(60000, Math.max(1000, (options.remainingMs?.() ?? Infinity) * 0.2));
   const summaryTimeReached = () => options.remainingMs !== undefined && options.remainingMs() <= summaryReserveMs;
+  const requestsLeft = () => taskRequestAllowance(options.runId)?.usableRequests ?? Infinity;
   const prose: ProseState = { hadProse: false, visibleProse: "" };
   const counters: RecoveryCounters = { semanticRepairs: 0, outputRecoveries: 0, streamRecoveries: 0 };
   const recoveryEpisode = new RunRecoveryEpisode();
@@ -369,13 +385,12 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const contract = getAgentState(conversationId).contract;
     if (!contract) return;
     const id = `plan_review_${options.runId ?? conversationId}`;
-    emit({ type: "stage", id, label: "Checking the plan with Jev", icon: "chart", state: "active" });
+    emit({ type: "stage", id, label: PLAN_REVIEW_LABEL, icon: "chart", state: "active" });
     const judgment = await judgePlan({ conversationId, runId: options.runId, signal: options.signal,
-      request: rowsAtStart.filter(row => row.role === "user").at(-1)?.content ?? "",
-      context: rowsAtStart.slice(-5, -1).map(row => ({ role: row.role, text: row.content })),
+      request: users.at(-1)?.content ?? "", context: recentContext(rowsAtStart),
       objective: contract.objective ?? "", scope: [], acceptance: contract.requirements.map(item => item.text) });
-    if (!judgment) { emit({ type: "stage", id, label: "Checking the plan with Jev", icon: "chart", state: "done", detail: "The reviewer did not answer; the run is unchanged." }); return; }
-    emit({ type: "stage", id, label: "Checking the plan with Jev", icon: "chart", state: judgment.tone, detail: judgment.detail });
+    if (!judgment) { emit({ type: "stage", id, label: PLAN_REVIEW_LABEL, icon: "chart", state: "done", detail: "The reviewer did not answer; the run is unchanged." }); return; }
+    emit({ type: "stage", id, label: PLAN_REVIEW_LABEL, icon: "chart", state: judgment.tone, detail: judgment.detail });
   };
 
   emit({ type: "plan", steps: startState.plan });
@@ -407,16 +422,12 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     if (options.resume && (existingContract?.checks.length || hasVerifiableArtifacts(conversationId, options.runId)) && !(await verificationWithSourcesIsCurrent(conversationId, root, options.signal))) {
       await runResumeVerification({ ctx, speaker, ledger, verdict });
     }
-    // Asked once, before the first round: does this request end in something a later check could look at? A run that
-    // leaves a file or a command result behind is worth a contract, and almost none of them get one - the reviewer at
-    // the end then has nothing to judge but two general questions. The judgment is advisory and fail-open: no answer,
-    // a slow service or a switched-off reviewer all leave the block exactly as it was (lib/review/typesafe.ts).
     let assistance = "";
     if (!options.resume && !clarifyOnly) {
       try {
         // Asked only now, after discovery, the brief and any observation: it spends a metered request (see above), and a
         // successful Chrome read changes the catalog its tool groups are built from.
-        const advice = await suggestSkills(rowsAtStart.filter(row => row.role === "user").at(-1)?.content ?? "",
+        const advice = await suggestSkills(users.at(-1)?.content ?? "",
           () => availableTools(speaker.bot, conversationId).map(tool => tool.function.name),
           { conversationId, runId: options.runId, signal: options.signal, waitUntil: waitDeadline(ctx) });
         assistance = advice.note;
@@ -437,7 +448,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     // After the resume verification, so the recovery packet reports the current check results.
     // Consultations have no mutable conversation contract. Resolve the existing
     // task binding so all requirements reach them without copying owner state.
-    const runContract = isWorker() && options.runId ? runEvidenceContract(conversationId, options.runId)?.contract ?? null : startState.contract;
+    const runContract = isWorker() && options.runId ? runEvidenceContract(conversationId, options.runId)?.contract ?? null : existingContract;
     blockParts = { runId: options.runId, contractVersion: taskContext(options.runId)?.contractVersion, startJudgment, runStart, jevReview: jevRunInstruction(options.runId), taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
       contract: runContract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",
       recovery: options.resume ? recoveryInstruction(conversationId, options.runId) : "", handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(),
@@ -455,6 +466,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const limitClosing = (reason: string) => {
       verdict.finalReason = reason; verdict.closingCause = "limit"; verdict.closingStatus = "budget_exhausted";
     };
+    const stagnationClosing = (reason: string) => {
+      verdict.finalReason = reason; verdict.stagnating = true; verdict.closingCause = "stagnation"; verdict.closingStatus = "needs_review";
+    };
     const recordedClosing = () => verdict.closingCause === "stagnation" || verdict.closingCause === "worker_handback";
     // Every closing is judged on recorded evidence, a time or request limit too: verified work is not lost to a limit.
     const judgedClosing = () => recordedClosing() || verdict.closingCause === "limit";
@@ -463,8 +477,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       checkpointCodingWorker(ctx, verdict, round);
       if (summaryTimeReached() && (!verdict.finalReason || recordedClosing())) limitClosing(SUMMARY_TIME_REASON);
       const shared = taskRequestAllowance(options.runId);
-      if (shared && shared.usableRequests !== null && shared.usableRequests <= 1 && (!verdict.finalReason || recordedClosing())) limitClosing(shared.parentReserve
-        ? `The worker is reserving its last available request for a closing handback and leaving ${shared.parentReserve} shared requests for the main bot's review.` : SHARED_RESERVE_REASON);
+      if (shared && shared.usableRequests !== null && shared.usableRequests <= 1 && (!verdict.finalReason || recordedClosing()))
+        limitClosing(shared.parentReserve ? workerReserveReason(shared.parentReserve) : SHARED_RESERVE_REASON);
       if (round === maxRounds && (!verdict.finalReason || recordedClosing())) limitClosing(attemptLimitReason(maxRounds));
       let final = Boolean(verdict.finalReason);
       if (final) prepareClosing(cfg, budget);
@@ -494,17 +508,14 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // prepared again with auxiliary reduction disabled for the closing answer.
       const afterPreparation = taskRequestAllowance(options.runId);
       if ((!final || recordedClosing()) && (afterPreparation?.usableRequests ?? Infinity) <= 1) {
-        limitClosing(afterPreparation?.parentReserve
-          ? `The worker is reserving its last available request for a closing handback and leaving ${afterPreparation.parentReserve} shared requests for the main bot's review.` : SHARED_RESERVE_REASON);
+        limitClosing(afterPreparation?.parentReserve ? workerReserveReason(afterPreparation.parentReserve) : SHARED_RESERVE_REASON);
         final = true; prepareClosing(cfg, budget);
         prepared = await prepareRound(requestIndex, round === 0, steered);
       }
       let prepareMs = performance.now() - prepareStarted;
       // The recovery hint reaches the model through the recover_output result (or the run block after a Continue), and a
       // retracted answer's review flags through a note, so only the worker policy and the closing instruction are added here.
-      appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount, verdict.closingCause === "stagnation") : undefined });
-      ledger.contextTokens = prepared.estimatedTokens;
-      ledger.contextWindow = prepared.limit;
+      finishPrepared(prepared, ledger, verdict, final);
       const stored = addMessage(conversationId, "assistant", "", { runId: options.runId, state: "active", botSnapshot: JSON.stringify(botIdentity(speaker.bot)) });
       emit({ type: "speaker", messageId: stored.id, bot: botIdentity(speaker.bot) });
       const earlierProse = prose.visibleProse;
@@ -528,7 +539,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           icon: "chart", state: waiting ? "active" : step.signal?.aborted ? "stopped" : "done",
           detail: waiting ? "Another request is using this model server. This task will continue automatically; Stop cancels the wait."
             : step.signal?.aborted ? "Stopped before this request was sent to the model." : "The queued request has started." }),
-        onRetryWait: (retry: import("../models/providerRetry").ProviderRetry | null) => emit({ type: "stage", id: `provider_wait_${stored.id}`,
+        onRetryWait: (retry: ProviderRetry | null) => emit({ type: "stage", id: `provider_wait_${stored.id}`,
           label: "Waiting for model server", icon: "chart", state: retry ? "active" : step.signal?.aborted ? "stopped" : "done",
           ...(retry ? { detail: `The model server returned HTTP ${retry.status}. Retrying in ${Math.ceil(retry.delayMs / 1000)} s.` } : {}) }),
         telemetry: newTurnTelemetry(),
@@ -558,8 +569,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           const retryStarted = performance.now();
           prepared = await prepareRound(requestIndex, round === 0, steered, pressure);
           prepareMs = performance.now() - retryStarted;
-          appendRuntimeSystemMessages(prepared.messages, { worker: isWorker(), closing: final ? closingInstruction(verdict.finalReason, ledger.toolCount, verdict.closingCause === "stagnation") : undefined });
-          ledger.contextTokens = prepared.estimatedTokens; ledger.contextWindow = prepared.limit;
+          finishPrepared(prepared, ledger, verdict, final);
           callbacks.telemetry = newTurnTelemetry();
           turn = await requestTurn();
         }
@@ -591,7 +601,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           record({ outcome: "interrupted" });
           continue;
         }
-        if (canRecoverStream(error, { aborted: Boolean(options.signal?.aborted), final, streamRecoveries: recoveryEpisode.at(progress.revision()).streamRecoveries, round, maxRounds, summaryTimeReached, roundsRemaining: () => taskRequestAllowance(options.runId)?.usableRequests ?? Infinity })) {
+        if (canRecoverStream(error, { aborted: Boolean(options.signal?.aborted), final, streamRecoveries: recoveryEpisode.at(progress.revision()).streamRecoveries, round, maxRounds, summaryTimeReached, roundsRemaining: requestsLeft })) {
           record({ outcome: "stream-recovery", turn: error.result });
           recoveryEpisode.used("stream", progress.revision(), round);
           const reasoningChange = error.causeKind === "empty" && reasoning.trim() ? reduceOutputReasoning(cfg) : "";
@@ -599,11 +609,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           continue;
         }
         // Unusable again with the recovery used: close on what is recorded, as a run that stopped making progress does.
-        const requestsLeft = () => taskRequestAllowance(options.runId)?.usableRequests ?? Infinity;
         if (closesAfterUnusable(error, { aborted: Boolean(options.signal?.aborted), final, round, maxRounds, roundsRemaining: requestsLeft })) {
           updateMessage(stored.id, content, reasoning, "", "rejected");
-          verdict.stagnating = true; verdict.closingCause = "stagnation"; verdict.closingStatus = "needs_review";
-          verdict.finalReason = unusableResponseReason(error.message);
+          stagnationClosing(unusableResponseReason(error.message));
           log("warn", "run.guard", { runId: options.runId, guard: "unusable-response", cause: error.causeKind, round });
           record({ outcome: "error", turn: error.result });
           continue;
@@ -697,7 +705,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         const expireRecordedClosing = () => {
           if (!recordedClosing()) return;
           if (summaryTimeReached()) limitClosing(SUMMARY_TIME_REASON);
-          else if ((taskRequestAllowance(options.runId)?.usableRequests ?? Infinity) <= 0) limitClosing(SHARED_RESERVE_REASON);
+          else if (requestsLeft() <= 0) limitClosing(SHARED_RESERVE_REASON);
         };
         expireRecordedClosing();
         verdict.status = verdict.closingStatus;
@@ -784,10 +792,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // Stagnation is a cost limit: many rounds without new evidence. The closing answer is still judged on the
       // recorded evidence, so finished, verified work completes; anything else ends as needs_review.
       if (!verdict.finalReason && progress.shouldStop()) {
-        verdict.stagnating = true;
-        verdict.closingCause = "stagnation";
-        verdict.closingStatus = "needs_review";
-        verdict.finalReason = progress.reason();
+        stagnationClosing(progress.reason());
         log("warn", "run.guard", { runId: options.runId, guard: "stagnation", rounds: ledger.rounds, toolCalls: ledger.toolCount });
       }
     }

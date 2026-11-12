@@ -1,6 +1,7 @@
-import { finishRun, getAgentState, getJudgment, getRun, listMessages, saveReceipt, touchConversation, updateMessage } from "../storage/db";
+import { db, finishRun, getAgentState, getJudgment, getRun, listMessages, saveReceipt, touchConversation, updateMessage, type MessageRow } from "../storage/db";
 import { reviewRoute, type ReviewRoute } from "../review/reviewPresentation";
-import { runChat, resolveEndpoint } from "./llm";
+import { runChat } from "./llm";
+import { resolveEndpoint } from "../models/provider";
 import { beginRun } from "./runs";
 import { buildReceipt } from "../storage/receipts";
 import { recordAgentJournal, runMemoryBots } from "../memory/agentMemory";
@@ -21,7 +22,6 @@ import { closeBrowserSession } from "../integrations/browserTool";
 import { maskKnownSecrets } from "../security/secretValues";
 import { releaseWorkspaceWriter } from "../tools/toolOperations";
 import { finalRunOutcome } from "./runLifecycle";
-import { db } from "../storage/db";
 import { startRunActivity } from "./runActivity";
 import { bindRunResources, quiesceRunResources } from "./runResources";
 import { drainQueuedContinuations } from "./queuedContinuations";
@@ -29,7 +29,6 @@ import { finalReviewEvidence } from "../review/finalReviewEvidence";
 import { PROSE_CONTINUATION_HINT } from "./outputBudget";
 import { textToolCalls } from "./answerRevision";
 import { recoverStalledCodingContinuation } from "../team/codingOrchestrationState";
-import type { MessageRow } from "../storage/db";
 
 /** How the run's last Jev review routed it (reviewRoute); null when no review ran. */
 function lastReviewRoute(runId: string): ReviewRoute | null {
@@ -77,7 +76,7 @@ export function runAnswer(rows: readonly MessageRow[], runId: string): string {
  * models do it in a closing turn that offers no tools. In a handback it reads like an action taken, so the parent
  * gets the prose only. The stored message keeps every byte.
  */
-export function withoutTextToolCalls(answer: string): string {
+function withoutTextToolCalls(answer: string): string {
   if (!answer.includes("<tool_call>")) return answer;
   const prose = answer.replace(textToolCalls(), "").replace(/\n{3,}/g, "\n\n").trim();
   return prose || answer;
@@ -103,8 +102,6 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
     if (options.resume && !isWorker() && !options.scheduled && recoverStalledCodingContinuation(run.id)) {
       log("info", "run.coding_continuation_recovered", { runId: run.id });
     }
-    // The agent can no longer use a background process once its loop has ended, whichever way: it is stopped
-    // here, before the title, lessons and receipt, and before the run releases its workspace writer.
     const outcome = await runChat(run.conversation_id, event => {
       activity.recorder.event(event);
       if (event.type === "stats") stats = event.stats;
@@ -136,6 +133,8 @@ export async function executeRun(entry: ReturnType<typeof beginRun>, emit: Emit 
       // Keep the durable run running during asynchronous resource cleanup. Once completed is visible to a
       // polling client, its evidence and ownership must also be settled, with no later await reopening this gap.
       try {
+        // The agent can no longer use a background process once its loop has ended, whichever way: it is stopped here,
+        // after the title (beforeFinish), before the receipt and the lessons and before the run releases its workspace writer.
         const cleanup = await quiesceRunResources(run.id, controller.signal.reason ?? new Error("Run finished; settle owned resources."));
         if (!cleanup.settled) {
           terminal = { status: "needs_review", reason: "Local process cleanup is not yet confirmed. Its writer ownership remains held; inspect the run before starting another write." };
