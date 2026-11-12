@@ -817,9 +817,11 @@ class BrowserSession {
         return this.reply(await abortable(work, stop), started);
       } catch (error) {
         if (signal?.aborted) {
-          // Capture dispatch evidence before closeEntry clears the active action.
+          // Capture dispatch evidence before closeEntry clears the active action. An action that sends the page no input
+          // (open, snapshot, scroll, wait) has no active action: reading its element threw, the abort ended as
+          // "Cannot read properties of null" and a Stop left the window open (scripts/ui-browser.mjs, 2026-11-12).
           const acted = this.acted(this.acting);
-          const receipt = { ...acted, ...(this.acting.element ? { element: this.acting.element } : {}) };
+          const receipt = { ...acted, ...(this.acting?.element ? { element: this.acting.element } : {}) };
           // "Send now" (keepSession) ends the step, not the run: a page that still answers keeps its session, its
           // fields and state. Stop closes the window at once, even while the renderer is busy (measured in ms).
           if (signal.reason?.keepSession === true) {
