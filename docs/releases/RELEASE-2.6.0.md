@@ -77,7 +77,9 @@ more per call, and the source is reorganized and documented for people who want 
   the message. In the first task of a new chat it stayed until the next check of the queue or the end of the run.
 - **Share screen right after the app starts.** Pressing it while the app was still finding models did nothing. It
   now opens the picker.
-- **Closing the window during screen sharing** no longer records a false internal error in the app's log.
+- **A request dropped by its window is not an error of the app.** Closing the window during screen sharing no longer
+  cuts a request short, and a request dropped any other way is logged as `http.client_aborted` instead of an
+  internal error, so the app's log no longer reports errors that were not the app's.
 - **The same steps live and afterwards.** A step that runs before the agent first speaks, such as checking the task
   again after Continue, has its row while the run works, and Jev's note that a verified result stands is part of
   the review step, so Run details lists what the chat showed.

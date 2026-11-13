@@ -21,7 +21,7 @@ import { installAgentBrowser } from "./browser-sessions.js";
 import { lockPortableSession, preparePortableMode } from "./portable-mode.js";
 import { createPortableAppExport } from "./portable-export.js";
 import { startSpectreSupervisor } from "./spectre-supervisor.js";
-import { beginSession, endSession } from "./session-record.js";
+import { beginSession, endSession, uncaughtRecord } from "./session-record.js";
 
 /**
  * The window, and the server under it.
@@ -129,7 +129,7 @@ function recordSessionStart() {
   if (previous) desktopLog("warn", "app.previous_session_not_ended", { previousPid: previous.pid ?? null, previousStarted: previous.started ?? null });
   process.on("exit", code => { desktopLog("info", "app.exit", { code }); endSession(profile, process.pid); });
 }
-process.on("uncaughtExceptionMonitor", error => desktopLog("error", "app.uncaught_error", { error: String(error?.stack ?? error).slice(0, 800) }));
+process.on("uncaughtExceptionMonitor", error => { const record = uncaughtRecord(error); desktopLog(record.level, record.event, record.fields); });
 app.on("child-process-gone", (_event, details) => {
   if (details.reason === "clean-exit") return;
   desktopLog("warn", "app.child_process_gone", { type: details.type, reason: details.reason, exitCode: details.exitCode, name: details.name ?? null });

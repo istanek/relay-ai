@@ -631,6 +631,7 @@ process appends to the same file). Lines carry numbers, ids and names: never pro
 | `tool.failed`, `tool.result` | `dispatchToolCall` | `tool.failed`: a tool call that threw, with the tool, its state and failure class (no detail for commands and the browser). `tool.result`: a call that returned a failure: exit code, timeout, cancellation |
 | `browser.action` | `lib/integrations/browserTool.ts` | one line per browser action: the action, its position in a `steps` call, duration, navigation, counts of errors and of failed and blocked requests, outcome; never a URL or typed text |
 | `app.exit` | `electron/main.js` | the exit code of the app process. Together with `app.previous_session_not_ended` at the next start it tells an orderly exit from a process that vanished |
+| `app.uncaught_error`, `http.client_aborted` | `uncaughtRecord` in `electron/session-record.js` | an error nothing handled, with its stack. A client that closed its connection before Next read the request's body is `http.client_aborted` instead: Next 16.4 leaves such a request without an error listener, its own handler catches the error, and the app goes on |
 
 **The receipt** (`buildReceipt` in `lib/storage/receipts.ts`) is stored when the run ends: status and error, the
 request and objective, files changed and viewed, commands with exit codes, sources read, tool failures and whether a
