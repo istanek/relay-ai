@@ -135,10 +135,24 @@ try {
   const keep = page.getByRole("button", { name: /^Continue with / });
   if (await keep.isVisible({ timeout: 1500 }).catch(() => false)) await keep.click();
   await page.getByText("Step 3:", { exact: false }).waitFor();
+  // 2026-11-13: the distance is read where a frame is painted. The chat follows in a ResizeObserver, after layout and
+  // before paint (app/useStickToBottom.ts), so a reading taken between two frames, as the 12 below are, also counts
+  // text that arrived since the last frame and that no reader has been shown yet. The 40 px allowed for that covered
+  // a line but not a "## Part" heading, and one run in seven read in such a moment (56 px, the next reading 0).
+  // Observers are called in the order they were made, so one made now runs after the application's in the same
+  // frame and reads what that frame shows: the newest line, to 2 px, in every frame. The readings between frames
+  // stay in the proof.
+  await page.evaluate(() => {
+    const node = document.querySelector(".sp-stream"), painted = window.paintedDistances = [];
+    window.paintedObserver = new ResizeObserver(() => painted.push(node.scrollHeight - node.clientHeight - node.scrollTop));
+    window.paintedObserver.observe(document.querySelector(".sp-stream-content"));
+  });
   const following = [];
   for (let sample = 0; sample < 12; sample++) { following.push((await where()).distance); await sleep(100); }
-  proof.following = following;
-  assert.ok(following.every(distance => distance <= 40), `follows the answer while it streams: ${following.join(", ")}`);
+  const painted = await page.evaluate(() => { window.paintedObserver.disconnect(); return window.paintedDistances; });
+  proof.following = following; proof.paintedFollowing = painted;
+  assert.ok(painted.length >= 3, `the answer grew while it was watched: ${painted.length} frames`);
+  assert.ok(painted.every(distance => distance <= 2), `follows the answer while it streams: ${painted.join(", ")}`);
 
   // Scrolling up during the stream lets go at once and nothing pulls the reader back.
   await wheel(-1500);
