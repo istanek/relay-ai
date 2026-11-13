@@ -7,8 +7,10 @@ import ModelLibrary from "./ModelLibrary";
 import { vllmStartupProgress } from "@/lib/client/vllmStartupProgress";
 
 const tabs: [LocalView, string][] = [["installed", "Installed"], ["get", "Get models"], ["advanced", "Advanced"]];
+const contextPresets = [8192, 16384, 32768, 65536, 131072, 262144];
 export default function VllmLocalModels({ view, onView, models, server, busy, failure, running, botName, selected, onLoad, onStop, onRefresh }: LocalModelsPageProps) {
   const [config, setConfig] = useState<VllmSettings | null>(null), [saved, setSaved] = useState("");
+  const [customContext, setCustomContext] = useState(false);
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [saving, setSaving] = useState(false), [logs, setLogs] = useState("");
   const [logFile, setLogFile] = useState('');
   const [parserSuggestions, setParserSuggestions] = useState<Record<string, Pick<VllmModel, 'toolParser' | 'reasoningParser'>>>({});
@@ -18,6 +20,7 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
   const dirtyRef = useRef(dirty); dirtyRef.current = dirty;
   const loading = Boolean(server?.loading || (busy && busy !== "stop"));
   const locked = Boolean(running || changing || server?.ours || saving);
+  const showCustomContext = customContext || Boolean(config && !contextPresets.includes(config.contextTokens));
   useEffect(() => {
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
@@ -72,6 +75,34 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
       {(logs || logFile) && <details><summary>Server log</summary>{logFile && <p className={styles.path}>Saved on this device: {logFile} (rotated; up to 768 KiB)</p>}<pre className={styles.log}>{logs || 'No server output yet.'}</pre></details>}
     </div>
     <section role="tabpanel" id="vllm-installed" aria-labelledby="vllm-tab-installed" hidden={current !== "installed"}>
+      {config && <div className={styles.card}>
+        <h3>Context window</h3>
+        <p id="vllm-context-help">Choose the context for the next Load. Larger windows need more memory and must be supported by the model.</p>
+        {server?.ours && <p>Stop the managed model above before changing the context window.</p>}
+        <fieldset disabled={locked} className={styles.fields}>
+          <div className={styles.grid}>
+            <label>Context preset
+              <select value={showCustomContext ? "custom" : String(config.contextTokens)} aria-describedby="vllm-context-help" onChange={e => {
+                const custom = e.target.value === "custom"; setCustomContext(custom);
+                if (!custom) change("contextTokens", Number(e.target.value));
+              }}>
+                {contextPresets.map(tokens => <option key={tokens} value={tokens}>
+                  {tokens / 1024}k ({tokens.toLocaleString()} tokens)
+                </option>)}
+                <option value="custom">Custom</option>
+              </select>
+            </label>
+            {showCustomContext && <label>Custom context (tokens)
+              <input type="number" min={8192} max={1000000} step={1} value={config.contextTokens} onChange={e => {
+                setCustomContext(true); change("contextTokens", Number(e.target.value));
+              }} />
+            </label>}
+          </div>
+          {showCustomContext && <p>Enter a whole number from 8,192 to 1,000,000 tokens.</p>}
+          <button disabled={!dirty} onClick={() => void save(config)}>{saving ? "Saving…" : "Save vLLM settings"}</button>
+        </fieldset>
+        {dirty && <p>Unsaved changes. Saving also includes any changes made in Advanced.</p>}
+      </div>}
       <div className={styles.row}><h3>Models</h3><button onClick={onRefresh} disabled={changing}>Refresh</button></div>
       {!config && <p>Reading vLLM settings…</p>}
       {config && !config.models.length && <p>Add a local checkpoint or a public Hugging Face model to get started.</p>}
@@ -95,7 +126,7 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
       </div>)}
       <p>Remove entry keeps downloaded files. Public Hugging Face models download into the cache on their first Load.</p>
       {!config?.python && <p>Choose the installed vLLM Python environment in Advanced before loading.</p>}
-      {dirty && <p>Save your Advanced changes before loading a model.</p>}
+      {dirty && <p>Save your vLLM settings before loading a model.</p>}
     </section>
     <section role="tabpanel" id="vllm-get" aria-labelledby="vllm-tab-get" hidden={current !== "get"}>
       <details id="vllm-manual"><summary>Add a checkpoint manually or configure parsers</summary>

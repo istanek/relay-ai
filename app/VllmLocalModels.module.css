@@ -6,7 +6,7 @@
 .path { overflow-wrap: anywhere; }
 .fields { border: 0; padding: 16px 0; display: grid; gap: 14px; min-width: 0; }
 .fields label { display: grid; gap: 7px; }
-.fields input:not([type="checkbox"]) { width: 100%; min-width: 0; padding: 10px; box-sizing: border-box; border: 1px solid var(--sp-line-strong); border-radius: 8px; background: var(--sp-surface); color: var(--sp-ink); }
+.fields input:not([type="checkbox"]), .fields select { width: 100%; min-width: 0; padding: 10px; box-sizing: border-box; border: 1px solid var(--sp-line-strong); border-radius: 8px; background: var(--sp-surface); color: var(--sp-ink); }
 .fields .check { display: flex; align-items: center; gap: 10px; }
 .fields button { justify-self: start; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }

@@ -99,6 +99,13 @@ running.
 with **Load** (or **Reload**); a saved entry also has **Remove entry**, which keeps the downloaded files. The status
 card shows what is being served and offers **Stop**, or **Cancel loading** while a model starts.
 
+The **Context window** card in Installed offers **8k, 16k, 32k, 64k, 128k and 256k** presets (1k is 1,024 tokens),
+plus **Custom** for any whole number from 8,192 to 1,000,000 tokens. An existing value outside the presets appears
+as Custom and is preserved. Stop the managed model, choose the context, click **Save vLLM settings**, then **Load**
+the model. Choosing a preset alone does not save or reload anything. Save includes any pending Advanced changes;
+the Advanced context field edits the same setting. Larger windows need more memory and must be supported by the
+checkpoint; the selection does not guarantee that the model will fit.
+
 **Get models** searches Hugging Face and downloads Safetensors checkpoints into the library; a download does not
 change the running model, and an incomplete download does not appear under Installed. Its collapsed section **Add a
 checkpoint manually or configure parsers** saves an entry for a complete local checkpoint directory (one that
