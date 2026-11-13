@@ -16,10 +16,17 @@ type ChromePairing = { pairingId: string; conversationId: string; botId: string;
 type ChromeInvitation = { code: string; expiresAt: number; remembered?: boolean };
 type ChromeCapabilities = { chromeTabSupported?: boolean; chromeBrowserPaired?: boolean; chromeExtension?: { expected: string; running: string; outdated: boolean } | null };
 export type ScreenShareHandle = { stop(end?: ChromeReadEnd): Promise<void> };
-async function request<T>(body: object, signal?: AbortSignal): Promise<T> {
+/**
+ * `leaving`: the page is going away (closed, reloaded, its renderer lost). The browser then completes the request on its
+ * own (keepalive). Without it the request died with the page, and when that happened before the route had read the
+ * body, Next 16.4.5 raised "aborted" (ECONNRESET) as an uncaught exception in the app's process: after its proxy has
+ * run, replaceRequestBody in next/dist/server/body-streams.js leaves the request without an error listener.
+ */
+async function request<T>(body: object, signal?: AbortSignal, leaving = false): Promise<T> {
   const action = (body as { action?: string }).action;
   const timeout = AbortSignal.timeout(action === "chromeCapture" ? 12000 : action === "frame" || action === "pause" || action === "availability" || action === "chromeStatus" || action === "chromeCapabilities" ? 5000 : 30000);
-  const response = await fetch("/api/screen", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+  const response = await fetch("/api/screen", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), keepalive: leaving,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "Screen sharing failed.");
   return data;
@@ -83,18 +90,19 @@ export default forwardRef<ScreenShareHandle, {
     const previous = session.current; session.current = null;
     const pairing = chromePairing.current; chromePairing.current = null;
     const automatic = pairing?.automatic ?? previous?.automatic;
+    const leaving = end.reason === "app_interrupted";
     // The real cause goes with it. Every stop used to report "cancelled", which reached the model as "the selected
     // chat, bot or model changed" even when the extension had ended the session itself (lib/integrations/chromeReadEnd.ts).
-    if (automatic) void request({ action: "chromeAutoResult", ...automatic, reason: end.reason, ...(end.code ? { code: end.code } : {}) }).catch(() => {});
+    if (automatic) void request({ action: "chromeAutoResult", ...automatic, reason: end.reason, ...(end.code ? { code: end.code } : {}) }, undefined, leaving).catch(() => {});
     if (pairing) { pairing.controller.abort(); clearTimeout(pairing.timer); }
     if (previous) { previous.controller.abort(); clearTimeout(previous.timer); previous.stream?.getTracks().forEach(track => track.stop()); if (previous.video) previous.video.srcObject = null; }
     if (mounted.current) { setSharing(""); setPaused(false); setPreview(""); setPicker(null); setPending(false); setChromePair(null); setAutomaticPending(false); setCodeCopied(false); setForgetConfirm(false); setControl(false); setInputApproval("each_action"); setTerminal(null); setControlPending(false); }
     const canceled = pairing ?? (previous?.pairingId && previous.conversationId && previous.botId ? { pairingId: previous.pairingId, conversationId: previous.conversationId, botId: previous.botId } : null);
     // A pairing has no share to stop yet. Its scoped cancel and a late start's
     // exact-id cleanup must never stop a replacement that connected meanwhile.
-    if (canceled) await request({ action: "chromeCancel", pairingId: canceled.pairingId, conversationId: canceled.conversationId, botId: canceled.botId }).catch(() => {});
-    if (previous?.id) await request({ action: "stop", id: previous.id }).catch(() => {});
-    else if (!canceled && revision.current === stoppedRevision) await request({ action: "stop" }).catch(() => {});
+    if (canceled) await request({ action: "chromeCancel", pairingId: canceled.pairingId, conversationId: canceled.conversationId, botId: canceled.botId }, undefined, leaving).catch(() => {});
+    if (previous?.id) await request({ action: "stop", id: previous.id }, undefined, leaving).catch(() => {});
+    else if (!canceled && revision.current === stoppedRevision) await request({ action: "stop" }, undefined, leaving).catch(() => {});
   }, []);
   const closePicker = () => {
     const opener = pickerOpener.current, closing = revision.current + 1;
