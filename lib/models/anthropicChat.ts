@@ -2,10 +2,10 @@ import type { Endpoint, Message, ToolCall, TurnConfig, TurnResult, StreamCallbac
 import { providerHeaders } from "./providerProtocol";
 import type { ToolDefinition } from "../tools/toolTypes";
 import { wait } from "../platform/limits";
-import { providerRetry, requestNotReceived, resend, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
+import { providerRetry, resend, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
 import { sseData } from "../platform/sse";
 import { OutputLimitError } from "../agent/outputBudget";
-import { ModelEndpointError } from "./modelEndpointError";
+import { ModelEndpointError, requestNotReceived } from "./modelEndpointError";
 import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";
 import { taskModelFetch, reportTaskResponseUsage } from "../team/taskUsageContext";
 import { isTaskBudgetError } from "../team/taskCoordinator";

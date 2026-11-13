@@ -8,7 +8,8 @@ import { isTaskBudgetError } from "../team/taskCoordinator";
 import { InterruptedModelStreamError } from "./interruptedStream";
 import { markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readOllamaDone, type TurnTelemetry } from "./turnTelemetry";
 import { cancelOnAbort } from "../platform/sse";
-import { providerRetry, requestNotReceived, resend, waitForProviderRetry } from "./providerRetry";
+import { providerRetry, resend, waitForProviderRetry } from "./providerRetry";
+import { requestNotReceived } from "./modelEndpointError";
 
 /** Native Ollama supports num_ctx; its OpenAI compatibility endpoint does not. */
 export async function streamOllama(messages: Message[], cfg: TurnConfig, options: StreamCallbacks): Promise<TurnResult> {

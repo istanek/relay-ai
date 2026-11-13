@@ -14,3 +14,18 @@ export class ModelEndpointError extends Error {
 
 /** What the provider said, without the connection's name. */
 export const providerWords = (error: unknown): string => error instanceof ModelEndpointError ? error.detail : String(error);
+
+/**
+ * The server says the request did not arrive whole: HTTP 408, or a 400 whose error is that the request body was
+ * incomplete. It has processed nothing, so the same request can be sent again; each adapter does that once (`resend`).
+ * Without it a task's first run ended as failed after 29 minutes of work on one such answer from the model server,
+ * and waited for the user's Continue (live run, 2026-11-12). A second such answer is the server's to explain.
+ */
+export function requestNotReceived(status: number, body: string): boolean {
+  if (status === 408) return true;
+  if (status !== 400) return false;
+  let message = body;
+  try { const error = JSON.parse(body)?.error; message = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : body; }
+  catch { /* A plain-text error is read as it is. */ }
+  return /\bincomplete request body\b/i.test(message);
+}
