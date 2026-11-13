@@ -34,7 +34,7 @@ export type ReasoningWire =
 /**
  * The thinking budgets Low and Medium send to a llama.cpp server that caps thinking per request: llama-server ends the
  * thinking after that many tokens and the model answers. High sends none. Measured with scripts/probe-reasoning-budget.mjs
- * on Laguna-XS-2.1 (docs/THINKING-BUDGET.md): unbounded it thought 3,798-6,331 tokens and answered after 62-100 s; 4,096
+ * on Laguna-XS-2.1 (docs/reports/THINKING-BUDGET-MEASUREMENTS-2026-10-01.md): unbounded it thought 3,798-6,331 tokens and answered after 62-100 s; 4,096
  * capped only the longest of those, so Medium is 2,048 (answer after 30 s) and Low 1,024 (14 s), all answers right.
  */
 export const THINKING_BUDGET = { low: 1024, medium: 2048 } as const;
@@ -42,7 +42,7 @@ export const THINKING_BUDGET = { low: 1024, medium: 2048 } as const;
  * mid-sentence and the answer ran on. On the same cut thoughts of Laguna-XS-2.1 in rounds with a tool it was right as
  * often as the first one, "act on what I have" (14 of 20), with a somewhat shorter reply before the call (median 629
  * against 781 tokens). Neither makes Laguna act at once: it still writes out a solution first, as without a cap
- * (docs/THINKING-BUDGET.md). */
+ * (docs/reports/THINKING-BUDGET-MEASUREMENTS-2026-10-01.md). */
 export const THINKING_BUDGET_MESSAGE = "\n\nThinking budget reached. My reply is now only the tool call or the final answer, without showing any more work.\n";
 /** The first llama-server build known to take `reasoning_budget_tokens` per request (probed on b10360; older builds
  * ignore the field, so they keep On and Off). */

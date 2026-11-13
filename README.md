@@ -94,9 +94,9 @@ app for someone who uses it, and the [tester guide](docs/TESTING.md) has install
 ![Relay AI components: the desktop app with its harness, local inference queue, tools and persisted state, beside the model layer, the reviewer Jev and the separate Spectre observer process](docs/images/relay-ai-architecture-spectre-en.png)
 
 *Component overview, a development snapshot of 5 November 2026
-([notes](docs/images/relay-ai-architecture-spectre-en.md)). The processes and components are current. The rules of
-the harness have changed since: the box "Fixed acceptance checks" is now a contract whose requirements are fixed
-and whose checks can be revised with a stated reason, and a delegated specialist writes its assigned files.*
+([notes](docs/images/relay-ai-architecture-spectre-en.md)). The processes and components are current. In the
+harness, "Fixed acceptance checks" stands for the contract: its requirements are fixed and its checks can be revised
+with a stated reason. A delegated specialist also writes its assigned files.*
 
 - One Electron process hosts everything. `electron/main.js` starts the Next.js standalone server inside itself on
   127.0.0.1 and opens the window on that address.

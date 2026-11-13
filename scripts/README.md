@@ -104,8 +104,9 @@ workspace, no key. A check either starts the real `electron/main.js` or starts t
 it in the bare test window `ui-shell.cjs`; `ui-standalone-session.mjs` gives that window and the check's own requests
 the desktop session the server requires. These checks need a build (`SPARK_BUILD_DIR=<dir> npm run build`), Electron
 and Playwright. `ui-checks.mjs` keeps three lists, and `tests/ui-checks.test.mjs` fails when a `ui-*.mjs` file is in
-none: checks without a mark run by default; (n) would mark one that runs only when named, and none does now; (s) is never
-run by `ui-checks.mjs`, because it needs what the last column says, and its header gives the command.
+none. The checks without a mark are the suite, which `npm run test:ui` runs whole. A new check that has passed only on
+its own waits in `BY_NAME`, runs only when named, and joins the suite once a group run is green. (s) is never run by
+`ui-checks.mjs`, because it needs what the last column says, and its header gives the command.
 
 | Feature | Checks | Extra needs of the (s) checks |
 |---|---|---|

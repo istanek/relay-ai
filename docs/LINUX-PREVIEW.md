@@ -8,7 +8,7 @@ Which Linux builds were published and on which hosts they were checked is record
 [releases/](releases/) and in the dated reports:
 
 - [LINUX-PREVIEW-VALIDATION-2026-11-09.md](reports/LINUX-PREVIEW-VALIDATION-2026-11-09.md): the builds, hosts and
-  measurements that used to be in this file;
+  measurements of the Linux preview;
 - [LINUX-LIBRARY-WINDOWS-2026-11-08.md](reports/LINUX-LIBRARY-WINDOWS-2026-11-08.md): the model library and the
   window controls;
 - [REPAIR-VALIDATION-2026-11-09.md](reports/REPAIR-VALIDATION-2026-11-09.md): the 2.5.0 repair build.

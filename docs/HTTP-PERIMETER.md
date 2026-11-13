@@ -53,10 +53,10 @@ the development mode, not a production fallback. `SPARK_CHAT_DEV_URL` must also
 be a loopback HTTP address.
 
 Those checks read headers a client chooses, so `npm run dev` listens on
-`127.0.0.1` only (`next dev -H 127.0.0.1`, 2026-10-21). Before that it listened on
-every interface, and on shared Wi-Fi a LAN client sending a loopback Host and the
-matching Origin could read conversations and start runs. Do not start `next dev`
-without `-H 127.0.0.1` or with another host.
+`127.0.0.1` only (`next dev -H 127.0.0.1`): on any other interface, a LAN client
+sending a loopback Host and the matching Origin, on shared Wi-Fi for instance,
+could read conversations and start runs. Do not start `next dev` without
+`-H 127.0.0.1` or with another host.
 
 A standalone production server launched outside Electron must supply both:
 
@@ -97,7 +97,7 @@ In the desktop app config.env holds no key, only `saved-encrypted:NAME`
 markers: saved keys are in `config.secrets.json`, encrypted with `safeStorage`
 (DPAPI on Windows), so a command that prints config.env or copies the profile
 finds none. A key typed into an MCP server's address or arguments instead of
-its token or env is kept encrypted too since 2026-10-21, in
+its token or env is kept encrypted too, in
 `config.secrets.mcp.json`, with a `saved-secret-<id>` placeholder left in
 `config.env` (docs/reports/ARCHITECTURE-DATA.md, "Keys at rest");
 one in a bare URL argument that no credential flag names is not recognised and
@@ -288,10 +288,9 @@ in a real Chromium, by `scripts/native-browser-scenarios.mjs` and
 ## fetch_page
 
 `fetch_page` reads a page the model names, so it has its own outbound boundary
-(2026-10-21, `lib/tools/pageFetch.ts`). Before that it checked only the scheme,
-followed redirects anywhere and buffered any body whole, so text injected into a
-page or an email could have the model read a local model server, ComfyUI, a
-router or an intranet page and send it on with a second fetch.
+(`lib/tools/pageFetch.ts`): without one, text injected into a page or an email
+could have the model read a local model server, ComfyUI, a router or an intranet
+page and send it on with a second fetch.
 
 - Every hop, the first and each redirect (at most five, followed by hand), is
   resolved first, and every address must be public (`publicAddress` in
@@ -304,10 +303,10 @@ router or an intranet page and send it on with a second fetch.
   own words do not count, and a longer name does not name its prefix
   (`example.com.au` is not `example.com`, `localhost.log` not `localhost`).
   Otherwise the error tells the model to ask the user for the address and not
-  to reach it another way. Until a review on 2026-10-21 it pointed to the
-  browser tool, which outside a chat with Google content opens loopback and LAN
-  pages without this check (that is how the agent looks at a local dev server);
-  that tool remains a route to such pages for a model that tries it unprompted.
+  to reach it another way. The built-in browser tool, outside a chat with Google
+  content, opens loopback and LAN pages without this check (that is how the
+  agent looks at a local dev server), so it remains a route to such pages for a
+  model that tries it unprompted.
 - At most 5 MiB of the decompressed body is read (`truncated` says so).
 - The window's browser (`electron/page-renderer.js`), used when plain HTTP
   gets a 403 or an unrun script page, is tried only after these checks pass and
@@ -317,8 +316,8 @@ router or an intranet page and send it on with a second fetch.
   cancels requests to loopback and private addresses, and pages or frames whose
   host name resolves to one. Chromium resolves names itself there, so that last
   check is not pinned, and a script's request on a host name is not looked up
-  at all. Since a review on 2026-10-21 every response is also judged by the
-  address Chromium says it came from: on a direct connection, one from a
+  at all. Every response is also judged by the address Chromium says it came
+  from: on a direct connection, one from a
   loopback or private address (a name that answered differently, DNS
   rebinding) is cancelled before its body reaches the page, and the whole
   render is discarded. Through a proxy that address is the proxy's and is not

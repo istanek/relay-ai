@@ -92,8 +92,8 @@ Obsidian files and rewritten SQLite backups. `tests/learning.test.mjs` guards
 against automatic retirement deleting explicit user shares.
 
 The measurements made with a real model when the feature was added are in
-[MEMORY-EVALUATION-2026-11-02.md](reports/MEMORY-EVALUATION-2026-11-02.md); the status notes that stood here are
-in [SHARED-PROJECT-KNOWLEDGE-VALIDATION-2026-11-02.md](reports/SHARED-PROJECT-KNOWLEDGE-VALIDATION-2026-11-02.md).
+[MEMORY-EVALUATION-2026-11-02.md](reports/MEMORY-EVALUATION-2026-11-02.md); the feature's status when it was added
+is in [SHARED-PROJECT-KNOWLEDGE-VALIDATION-2026-11-02.md](reports/SHARED-PROJECT-KNOWLEDGE-VALIDATION-2026-11-02.md).
 
 ## Known limits
 

@@ -43,10 +43,9 @@ to a teammate whose role fits better, or start a coding team (a coordinator plus
   and only those that may see the chat's Google account data. A bot with computer access has no candidates.
 - **The decision costs a request.** With Jev's **Routing and request checks** on, it is one Jev choice question
   (`judgeStart`). When Jev gives no answer (it is off, unreachable or skipped), the model the chat is using classifies
-  the request instead (`currentModelRoute`, `lib/team/currentModelRouting.ts`). Both share one time limit,
-  `TASK_ROUTING_TIMEOUT_MS` (25 seconds) of the models' own time: waiting for a local model that is answering another
-  chat does not count (`modelDeadline`, `lib/models/inferenceAdmission.ts`), so the send waits for it like any other
-  request. An answer from Jev that is uncertain is not retried with the model.
+  the request instead (`currentModelRoute`, `lib/team/currentModelRouting.ts`). Both share one allowance of the models'
+  own time, `TASK_ROUTING_TIMEOUT_MS` (25 seconds; [ARCHITECTURE.md](ARCHITECTURE.md), section 8). An answer from Jev
+  that is uncertain is not retried with the model.
 - **When it is used.** A Jev choice counts only with a probability of at least 0.85 and a confidence of at least
   0.75 (`MIN_PROBABILITY`, `MIN_CONFIDENCE`); the model must mark its own choice as clear. Anything else, including a
   timeout, keeps the request with the current bot and says why in a notice.
@@ -172,10 +171,11 @@ Reading and searching the workspace, web and X search, `fetch_page`, the Google 
 shared screen, recalling history, memory and profile notes, the plan and the task contract, image generation,
 `delegate_tasks` and `dispatch_coding_worker` run without a card in either mode, unless section 5 applies.
 
-The built-in browser has its own rule at the network. In Ask mode it holds a request that the agent's click, typing
-or key press would send to an external site with a method other than GET, HEAD or OPTIONS, and asks; in Auto mode
-it sends the request and lists it in the tool result. Reading and following links do not ask, and typing a password
-or payment detail on an external site is refused in both modes: see [BROWSER.md](BROWSER.md).
+The built-in browser has its own rule at the network. In Ask mode it holds a request that the agent's click, typing,
+choice of an option, focus or key press would send to an external site with a method other than GET, HEAD or
+OPTIONS, and asks; in Auto mode it sends the request and lists it in the tool result. Reading and following links do
+not ask, and typing a password or payment detail on an external site is refused in both modes: see
+[BROWSER.md](BROWSER.md).
 
 ### The card and its answers
 
@@ -236,9 +236,8 @@ ranges and steps; no seconds, no aliases) in an IANA time zone (`lib/team/cronSc
 **Reviewing the instructions.** **Review with** the bot in the task editor asks the task's model whether the
 instructions are clear (`reviewTask`, `lib/team/taskReview.ts`). It sends the draft, its schedule, the folder path
 and the bot's personality; it runs no tool and saves nothing. The reply is a validated assessment with at most six
-questions and an optional rewrite, which only **Use suggestion** puts into the editor. It times out after 60 seconds
-of the model's time, as every short completion does (`completeText`); waiting for a local model that answers another
-chat does not count.
+questions and an optional rewrite, which only **Use suggestion** puts into the editor. It has the 60 seconds of the
+model's time that every short completion has (`completeText`; [ARCHITECTURE.md](ARCHITECTURE.md), section 8).
 
 **Running.**
 

@@ -75,7 +75,8 @@ section gives their dates.
   that had gone stale, with the commit behind each; then the checks that take a release stage, and what was observed
   on the way and fixed.
 - [LIVE-RUN-2026-11-12.md](reports/LIVE-RUN-2026-11-12.md): one team task on the 2.6.0 build with real models,
-  66 minutes and two Continues; the eight findings and the change made for each.
+  66 minutes and two Continues; the eight findings and the change made for each; and a second run, of another task
+  on the changed build, with the three things it showed.
 - [HARNESS-AUDIT-2026-11-11.md](reports/HARNESS-AUDIT-2026-11-11.md) (Czech; in English as
   [HARNESS-AUDIT-EN-2026-11-11.md](reports/HARNESS-AUDIT-EN-2026-11-11.md)): four audits of the harness (contract
   and verification, the run loop and how a run ends, delegation and tool gates, efficiency in live runs) and which
@@ -117,8 +118,9 @@ are reports named after it:
 [LINUX-PREVIEW-VALIDATION-2026-11-09.md](reports/LINUX-PREVIEW-VALIDATION-2026-11-09.md),
 [MACOS-PREVIEW-TRANSFER-2026-10-21.md](reports/MACOS-PREVIEW-TRANSFER-2026-10-21.md),
 [MODEL-COMPATIBILITY-VALIDATION-2026-09-22.md](reports/MODEL-COMPATIBILITY-VALIDATION-2026-09-22.md),
-[PORTABLE-FIXER-VALIDATION-2026-10-14.md](reports/PORTABLE-FIXER-VALIDATION-2026-10-14.md) and
-[SHARED-PROJECT-KNOWLEDGE-VALIDATION-2026-11-02.md](reports/SHARED-PROJECT-KNOWLEDGE-VALIDATION-2026-11-02.md).
+[PORTABLE-FIXER-VALIDATION-2026-10-14.md](reports/PORTABLE-FIXER-VALIDATION-2026-10-14.md),
+[SHARED-PROJECT-KNOWLEDGE-VALIDATION-2026-11-02.md](reports/SHARED-PROJECT-KNOWLEDGE-VALIDATION-2026-11-02.md) and
+[THINKING-BUDGET-MEASUREMENTS-2026-10-01.md](reports/THINKING-BUDGET-MEASUREMENTS-2026-10-01.md).
 
 **Audits.** [reports/audits/](reports/audits/) holds the three audits of 3 November 2026:
 [execution architecture](reports/audits/2026-11-03-execution.md),

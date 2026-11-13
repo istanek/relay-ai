@@ -87,8 +87,8 @@ The output folder holds:
 electron-builder's downloaded helpers are CommonJS, so the script gives its cache folder (`.release/builder-cache`) a
 `package.json` of its own instead of letting it inherit the project's `"type": "module"`.
 
-Build in an ordinary local folder. The first macOS preparation reported that Finder metadata on files in Desktop and
-other Finder-managed folders broke `codesign`; the scripts do not detect or repair that.
+Build in an ordinary local folder: Finder metadata on files in Desktop and other Finder-managed folders can break
+`codesign`, and the scripts do not detect or repair that.
 
 ## Signing and notarization
 

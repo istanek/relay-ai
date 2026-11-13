@@ -61,8 +61,8 @@ name, description and role instructions (masked, shortened to fit), up to four r
   `currentModelRoute` (`lib/team/currentModelRouting.ts`) asks it for one JSON object `{"choice", "clear"}`, without
   tools and with at most two HTTP requests. `clear: false`, `unclear` or any other shape keeps the current bot.
 
-The whole decision has `TASK_ROUTING_TIMEOUT_MS` (25 s) of the models' own time; a wait for a local model that
-answers another chat does not count (`modelDeadline`). The thresholds are product policy, not measured accuracy.
+The whole decision has `TASK_ROUTING_TIMEOUT_MS` (25 s), an allowance of the models' own time
+([ARCHITECTURE.md](ARCHITECTURE.md), section 8). The thresholds are product policy, not measured accuracy.
 After the answer the candidates are computed again; if the team or its permissions changed meanwhile, the request
 stays. Each decision is logged as `routing.task_decision` (choice, probability, confidence, timings, no prompt text)
 and stored for measurement ([JEV-OUTCOME-MEASUREMENT.md](JEV-OUTCOME-MEASUREMENT.md)).
@@ -110,8 +110,9 @@ a browser check that uses the page or by a project test ([HARNESS.md](HARNESS.md
 [CODING-VERIFICATION.md](CODING-VERIFICATION.md)).
 
 The worker has no contract tool, and `recordTaskContract` (`lib/team/taskCoordinator.ts`) accepts a contract only from
-the task's owner in its own chat. Checks that turn out to be wrong are reported in the handback; the coordinator
-replaces them with `revise_checks`.
+the task's root run, in the task's chat, when the bot acting there owns the task: the coordinator records it even
+when the chat belongs to the bot the user addressed ([HARNESS.md](HARNESS.md), section 3). Checks that turn out to be
+wrong are reported in the handback; the coordinator replaces them with `revise_checks`.
 
 The coordinator may still delegate (`delegate_tasks`): consultants read and advise, specialists write the files
 assigned to them. In a coding task a code file is never a specialist's output; it goes to the coding worker
@@ -255,15 +256,13 @@ The gate is applied in three places:
 - The coordinator knows a version when its reads covered every line of it before the worker started, when it wrote
   the version whole, when it edited the version from one it knew, or when it reviewed the version the way this gate
   asks: its reads covered every line in which that version differed from one it knew. The rules build on each
-  other, so a task with several repairs is read one repair at a time. Before the last rule existed, every pass was
-  measured from the last version read whole: in the live run of 2026-11-12, five repairs of a few lines each made
-  the coordinator read some 500 of a page's 570 lines five times. A version read only in part is not known.
+  other, so a task with several repairs is read one repair at a time, not from the last version read whole after
+  each. A version read only in part is not known.
 - A read counts when it is a completed `read_file` result in the coordinator's own chat, its hash equals the file's
   current hash and its path resolves to the deliverable. Partial reads add up by line range, and a read from before
   the worker still counts while the file has that content. So does a read or an image view from an earlier run of
-  the task: after Continue nothing is read or viewed again that has not changed since (it was, twice, in the live
-  run of 2026-11-12: the page, the narration and three unchanged images). A worker's or a reviewer's reads are in
-  their own chats and never count.
+  the task: after Continue nothing is read or viewed again that has not changed since. A worker's or a reviewer's
+  reads are in their own chats and never count.
 
 **The handback names it.** `handbackReview` asks `reviewNeeds` when the worker returns and puts the answer into the
 handback: each entry of `sourceToRead` is the arguments of one `read_file` call (`path`, and for a part of a file

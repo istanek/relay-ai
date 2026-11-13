@@ -75,11 +75,8 @@ count against the budget beside the result itself:
   line). When the budget cannot give every result that much, the oldest results are left out and the gap
   `tools_omitted` says so. A repeat whose named entry was excerpted counts as excerpted too.
 
-Until 2026-11-13 only the newest 24 results were read, whatever their size: a reviewer that tested a page one browser
-action a call left most of its evidence unread, and its review was a partial one
-([reports/LIVE-RUN-2026-11-12.md](reports/LIVE-RUN-2026-11-12.md)). When an entry has `same_as`, the questions that
-read the evidence (`unsupported_completion` and every `criterion_N`) say what it means; a review without one asks what
-it asked before.
+When an entry has `same_as`, the questions that read the evidence (`unsupported_completion` and every `criterion_N`)
+say what it means.
 
 When the run itself has at most `FEW_TOOL_ROWS` (3) results, up to `EARLIER_ROWS` (8) results of earlier runs are
 added and marked `earlier_run`, so a follow-up that recounts earlier work can be checked; they share what the run's
@@ -140,9 +137,9 @@ section 8).
 Three rules in `reviewAnswerWithJev` come before that table:
 
 - **Verified work stands.** When the run's verification is current and passed, or a specialist has delivered its
-  assigned files, an `uncertain` review is only a warning: the review step's line says that the verified result
-  stands, and the run completes.
-  A `concern` still holds the answer back.
+  assigned files, an `uncertain` review is only a warning and the run completes. Where the review would otherwise have
+  held the answer back, the review step's line adds "The verified result stands; this is a warning for the reader." A
+  `concern` still holds the answer back.
 - **A consultant that delivered its findings** is not held back by an `uncertain` review of them.
 - **A new user message during the review** supersedes it: the review is recorded and the run continues with the
   new request.

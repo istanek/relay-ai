@@ -23,7 +23,7 @@ This document covers:
 | Sessions, snapshots, input, and the guards that keep native dialogs off the desktop | [Sessions](#sessions) |
 | Screening of requests that can change something on an external site | [Requests that leave for external sites](#requests-that-leave-for-external-sites) |
 | The model tool: arguments, sequences, replies, screenshots, approvals | [The `browser` tool (server)](#the-browser-tool-server) |
-| The view-only picture of the agent's page in the review panel | [Live view](#live-view) |
+| The view-only picture of the agent's page in the side panel's Browser tab | [Live view](#live-view) |
 | What points agents to the tool, and which bots have it | [Agent guidance, bots and the capabilities line](#agent-guidance-bots-and-the-capabilities-line) |
 | What may be loaded at all | [Request policy](#request-policy) |
 | The decisions in one table, and the two functions that make them | [What runs, what asks, what is refused](#what-runs-what-asks-what-is-refused) |
@@ -38,7 +38,7 @@ The code:
 | `electron/browser-page.js` | The page script, key parsing, main's refusals, canvas statistics, fingerprints, the idle clock and the frame lease. |
 | `lib/integrations/browserPolicy.ts` | The server's policy: targets, blocked origins, action classes, `decide` and `decideRequest`. |
 | `lib/integrations/browserTool.ts` | The `browser` tool: arguments, sequences, approvals, replies, screenshots. |
-| `lib/integrations/browserSchema.ts`, `lib/integrations/browserTypes.ts` | The tool's schema; the bridge contract. |
+| `lib/integrations/browserSchema.ts`, `lib/integrations/browserTypes.ts` | The tool's schema; the tool's and the bridge's action lists (`BROWSER_TOOL_ACTIONS`, `BROWSER_ACTIONS`), the bridge contract and how a recorded call is read. |
 | `lib/integrations/browserGuidance.ts` | The bridge lookup and the fixed guidance text. |
 | `lib/integrations/browserView.ts`, `app/BrowserView.tsx` | The live view. |
 | `lib/integrations/browserTarget.ts` | Withholds this browser while the user's own Chrome tab, window or screen is the turn's source. |
@@ -158,9 +158,10 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   no new session opens. Without this, a run still working while the HTML
   verifier's hidden window delays `window-all-closed` would create offscreen
   windows that keep the app alive.
-- **Timeouts.** `open` 20 s, `wait` its `ms` plus 1 s, every other action 10 s.
-  The ceiling is 30 s, and a request may ask for less (`timeoutMs`). Waiting
-  behind an earlier action is bounded too.
+- **Timeouts.** `open` 20 s, `wait` its `ms` (5 s without one) plus 1 s, every
+  other action 10 s; the tool's `reload` reaches main as an `open` and its
+  `wait_for` as a `wait`. The ceiling is 30 s, and a request may ask for less
+  (`timeoutMs`). Waiting behind an earlier action is bounded too.
   - On a timeout, a page that still answers keeps its session: loading stops
     and the reply says so.
   - Except when the page is still loading the answer to a request main let go
@@ -244,8 +245,11 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   centre. Two events sent back to back can reach the page as one. So each
   next event waits until the one before moved the page (the scroll offsets
   along the chain under the centre change, `scrollMark`), at most 300 ms for
-  a page that does not scroll. A `scroll` that names an element sends no
-  wheel: the page script scrolls the element into the centre.
+  a page that does not scroll. The mark before the first wheel and after the
+  page has settled says whether anything moved (`scrolled`); when nothing did,
+  at the end of the page or over something that does not scroll, the tool
+  answers "Did not scroll" instead of "Scrolled". A `scroll` that names an
+  element sends no wheel: the page script scrolls the element into the centre.
 - **Clicks.** A click scrolls the element to the centre and checks with
   `elementFromPoint` that the click lands on it. Then it sends trusted mouse
   events (`sendInputEvent`). Refused, with the reason in the reply:
@@ -259,14 +263,13 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   - `<select>` (use `select`) and colour inputs (use `fill` with a value).
     `press` Space or Enter on a focused colour input and `fill` into one with
     Enter or Space are refused too.
-  `fill` on a `<select>` and `select` on anything else are refused as well,
-  each naming the other: one word has one meaning, as in a browser check.
 - **Typing.** `fill` focuses the field, selects its value and inserts the text
   with `insertText`, which replaces the value without the clipboard. `select`
-  chooses an option of a `<select>` by its value or its label. Selects
-  and date, time, month, week, colour and range inputs get their value set
-  directly with `input` and `change` events, because offscreen pages cannot
-  open native popups.
+  chooses an option of a `<select>` by its value or its label; `fill` on a
+  `<select>` and `select` on anything else are refused, each naming the other,
+  as in a browser check. Selects and date, time, month, week, colour and range
+  inputs get their value set directly with `input` and `change` events,
+  because offscreen pages cannot open native popups.
   - Typing never sends a form; only a key does. A line break typed into a
     single-line input (text, search, email, URL, phone, password, number) is
     refused: a line feed inserted there submits the form as Enter does
@@ -419,8 +422,8 @@ What happens to it (`screen` in `electron/browser-sessions.js`):
 
 | Request | What happens |
 |---|---|
-| Caused by the agent's `click`, `fill` or `press` in **Auto mode**: sent while that action runs (the rest of its burst too) | Sent at once, unasked. The server allows the action's requests (`allowRequests: true`, passed when the mode is Auto and the run has no decline), main lets each go as if approved (its redirects within its site too) and lists it in the reply's `sent` (method, origin and path, how it was sent; at most 20, then `sentMore`). The model reads `sent: ["POST https://shop.example.com/order"]` and a summary `Clicked e1 (button: Place order) · sent POST https://shop.example.com/order · ...` |
-| Caused by the agent's `click`, `fill` or `press` in **Ask mode**: sent while that action runs (the rest of its burst too), while its decision continues it, or while its requests wait for the user's decision | Held. The action's reply carries it as `held` (method, origin and path, how it was sent, a digest) instead of a page; the server asks the user and answers with `decide`. One sent while the user decides comes back in that decision's reply and is asked about next. Auto mode holds too when the user declined a request earlier in the run (in Ask mode, before switching): the declined one is cancelled unasked, the rest go |
+| Caused by the agent's `click`, `fill`, `select`, `focus` or `press` in **Auto mode**: sent while that action runs (the rest of its burst too) | Sent at once, unasked. The server allows the action's requests (`allowRequests: true`, passed when the mode is Auto and the run has no decline), main lets each go as if approved (its redirects within its site too) and lists it in the reply's `sent` (method, origin and path, how it was sent; at most 20, then `sentMore`). The model reads `sent: ["POST https://shop.example.com/order"]` and a summary `Clicked e1 (button: Place order) · sent POST https://shop.example.com/order · ...` |
+| Caused by the agent's `click`, `fill`, `select`, `focus` or `press` in **Ask mode**: sent while that action runs (the rest of its burst too), while its decision continues it, or while its requests wait for the user's decision | Held. The action's reply carries it as `held` (method, origin and path, how it was sent, a digest) instead of a page; the server asks the user and answers with `decide`. One sent while the user decides comes back in that decision's reply and is asked about next. Auto mode holds too when the user declined a request earlier in the run (in Ask mode, before switching): the declined one is cancelled unasked, the rest go |
 | Its body or URL carries a secret main remembers: a password or other secret value typed into this browser, or one a page's password field held when the agent acted (see Secrets below). The same holds for any other request to an external site, a GET included, whose URL carries one | Refused outright, never asked, in both modes: `it carries a password to an external site` |
 | Sent while no `click`, `fill`, `select`, `focus` or `press` runs and nothing waits for a decision: on load, from a timer, during `open`, `reload`, `snapshot`, `viewport`, `scroll`, `wait`, `wait_for`, `screenshot` or `back`, or later than the action | Cancelled and counted, never asked, in both modes: `sent while no agent action was running` |
 | A beacon or browser report (`navigator.sendBeacon`, `<a ping>`, CSP reports), also during an action | Cancelled and counted, never asked, in both modes |
@@ -474,8 +477,8 @@ What happens to it (`screen` in `electron/browser-sessions.js`):
   - the values of password fields and of fields whose `autocomplete` is
     `current-password`, `new-password`, `one-time-code` or `cc-*`, in the
     page, its open shadow roots and its same-origin frames (three frames
-    deep, at most 20 values a time), read whenever the agent clicks, types or
-    presses;
+    deep, at most 20 values a time), read whenever the agent clicks, fills,
+    selects, focuses or presses;
   - on a key, also those of the document the focus is in behind a closed
     shadow root or a frame, and the focused field's own (see Where a key
     goes).
@@ -530,7 +533,7 @@ user where they say so and formats each reply. Main never formats, and the
 server never acts on a page except through main.
 
 - **Availability.** The tool is in the catalog right after `fetch_page`: one
-  tool with an `action` enum, whose definition is 2,194 bytes of JSON. The
+  tool with an `action` enum, whose definition is 2,209 bytes of JSON. The
   schema is `lib/integrations/browserSchema.ts`, which imports nothing that
   reaches back to the catalog; `lib/tools/tools.ts` loads the runner on the
   first call, because `lib/integrations/browserTool.ts` reaches the local
@@ -548,10 +551,11 @@ server never acts on a page except through main.
 - **The schema's size is budgeted.** A tool's definition travels with every
   request. `tests/head-memory-budget.test.mjs` holds a 14,336-token window
   with an 8 KiB request to at least 384 tokens for the answer, with this
-  schema counted. Repeating each field's description and bounds inside
-  `steps` does not fit that, so a step's fields carry names and types only
-  (see Several actions in one call), and every byte added to this schema is
-  taken from that answer. The sizes of earlier versions are in
+  schema counted. Repeating each field's description inside `steps`, or
+  stating bounds (lengths, ranges) at all, does not fit that, so a step's
+  fields carry names and types only and the catalog states no bounds (see
+  Several actions in one call), and every byte added to this schema is taken
+  from that answer. The sizes of earlier versions are in
   [reports/BROWSER-TOOL-SCHEMA-2026-11-11.md](reports/BROWSER-TOOL-SCHEMA-2026-11-11.md).
 - **Who may use it.** Every role: the owner, coding workers, and delegated
   consultants and specialists (`lib/team/workerPolicy.ts`). The browser
@@ -583,12 +587,10 @@ server never acts on a page except through main.
   `width` and `height`; `reload` needs an open page. `scroll` takes an
   element, or `amount`, or nothing (one screen down). `ref` and `selector`
   never come together, and no other action takes `selector`. Refs must look
-  like `e3`; keys are parsed as main parses them. The catalog states no
-  bounds (lengths, ranges): the runner checks every action against them, a
-  single one and each step alike, and names the bound it refuses
-  (`browserStepSchema`). Stated in the catalog as well, they cost a 14k
-  window the room for its answer (`tests/head-memory-budget.test.mjs`). Targets go through
-  `normalizeTarget` before anything reaches main. Thrown messages never carry
+  like `e3`; keys are parsed as main parses them. The runner checks every
+  action against the bounds (lengths, ranges), a single one and each step
+  alike, and names the bound it refuses (`browserStepSchema`). Targets go
+  through `normalizeTarget` before anything reaches main. Thrown messages never carry
   a query string.
 - **Naming an element.** `click`, `fill`, `select`, `focus` and `scroll` take `ref` from a
   snapshot, or `selector`: plain CSS that matches exactly one element, the rule
@@ -612,27 +614,20 @@ server never acts on a page except through main.
   are made of what the bridge already does: `reload` opens the page's own
   address again in the same session, so its storage stays and the address
   passes the policy of any `open`; `wait_for` is the bridge's `wait` with a
-  selector, until any element that matches is visible. `focus` is the one
-  new thing main does: the keyboard focus goes to the element and nothing is
-  clicked or typed; what a page sends in answer is screened like the effect
-  of any action. Until 2.6.0 the tool called `fill` and `select` both
-  `type` and had no `focus`, `reload` or `wait_for`: in the live run of
-  2026-11-12 a coordinator used its check's steps in the tool and was refused.
-  A call recorded under the old name is read as the fill it was
-  (`browserCallActions`).
+  selector, until any element that matches is visible. `focus` is main's own
+  action: the keyboard focus goes to the element and nothing is clicked or
+  typed; what a page sends in answer is screened like the effect of any
+  action.
 - **Several actions in one call.** A call is a list of actions, and a call with
   one `action` is the list of one. `steps` holds up to 12 actions, each with
   the fields a single action takes (`lib/integrations/browserSchema.ts`
   builds both from one list). A call has one action or `steps`, never both;
   the action `steps` names the sequence and is the same call as `steps`
-  alone. Models write it that way: when the catalog said only that `steps`
-  stands instead of an action, nine runs of ten sent `action: "steps"`, were
-  refused by the action list and went on with one action a call (372 calls
-  to 20 sequences, live run of 2026-11-12). In
-  the catalog a step's fields carry their names and types only; what each
-  means and its bounds are said once, on the call's own fields, and the
-  runner holds every step to them with the validator every tool call goes
-  through (`lib/harness/arguments.ts`). Every step is checked before any
+  alone, because models write a sequence that way. In the catalog a step's
+  fields carry their names and types only; what each means is said once, on
+  the call's own fields, and the runner holds every step to the same fields
+  and bounds with the validator every tool call goes through
+  (`lib/harness/arguments.ts`). Every step is checked before any
   runs. They run in order through the same path as a single action, so
   policy, approvals and the log line (`browser.action`, with `step` and `of`)
   are per action. The sequence ends at the first step that fails, and at a
@@ -647,9 +642,11 @@ server never acts on a page except through main.
   for sequences is the cost of a model round for every single action, measured
   in finding D1 of
   [reports/HARNESS-AUDIT-2026-11-11.md](reports/HARNESS-AUDIT-2026-11-11.md).
-  Everything that reads a recorded call asks `browserCallSteps`
-  (`lib/integrations/browserTypes.ts`) what it did: the run's evidence
-  (`lib/prompt/runEvidenceContext.ts`), the worker's handback
+  Everything that reads a recorded call asks `lib/integrations/browserTypes.ts`
+  what it did, in today's action names: `browserCallSteps` for its steps,
+  `browserCallActions` and `browserCallLabel` for their names, so a call
+  recorded as `type` reads as the `fill` it was. The readers are the run's
+  evidence (`lib/prompt/runEvidenceContext.ts`), the worker's handback
   (`lib/team/codingWorkerEvidence.ts`), learning
   (`lib/memory/learningEvidence.ts`), and the untrusted-content pause
   (`lib/tools/untrustedContent.ts`), which looks at every `open` of a call.
@@ -663,7 +660,7 @@ server never acts on a page except through main.
   line breaks become a space (none at either end of a string) and lone
   surrogates U+FFFD: Chromium keeps them in names and console text, and JSON
   would spend six bytes on each.
-  - `open`, `snapshot`, `viewport` and any action that navigated: `url`
+  - `open`, `reload`, `snapshot`, `viewport` and any action that navigated: `url`
     (workspace files relative to the workspace, web pages as origin and
     path), `title`, `status`, `ms`, `browserSession` (see Persistence
     evidence), `page` and the buffers. `page` is one string without double
@@ -703,8 +700,9 @@ server never acts on a page except through main.
   make room. The result carries the file's `sha256` and
   `verified` (read back after writing), so the run receipt lists the
   screenshot among its file changes, once per picture, and its chip opens it.
-- **Timeouts, Stop and Send now.** Main bounds every action (open 20 s, wait
-  its `ms` plus 1 s, others 10 s). If main itself does not answer within that
+- **Timeouts, Stop and Send now.** Main bounds every action (`open` and
+  `reload` 20 s, `wait` and `wait_for` their `ms`, or 5 s without one, plus
+  1 s, others 10 s). If main itself does not answer within that
   plus 15 s, the server closes the session and returns a plain error. Stop
   rejects the call at once; main destroys the window. "Send now" (a message
   typed while the agent works, `lib/agent/steering.ts`) ends the round's step with
@@ -814,7 +812,8 @@ tab. It is view only: nothing in it clicks or types into the page, and the
 user cannot take the page over. The panel and its three tabs (Team, Browser,
 Code & files) are described in [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md).
 
-- **When it is there.** Every `open` of a run sends the stream event
+- **When it is there.** Every `open` and `reload` of a run, not only the
+  first, sends the stream event
   `{ type: "browser_view", conversationId, runId }`, nothing else. The chat
   hands the run's view to the panel through `showAutomaticReview`, as it hands
   over file previews, and the panel stores it for the Browser tab
@@ -830,7 +829,6 @@ Code & files) are described in [TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md).
   A file the run writes is stored for the Code & files tab in the same way and
   does not replace the view. The run's own browser screenshots do not replace
   it either: the view already shows that page. Without a run nothing is sent.
-  - Every `open` sends the event, not only the run's first.
   - The event is not part of the conversation snapshot. A chat opened while
     its run browses (after a reload, or back from another chat) observes the
     run instead of streaming it. Its snapshot poll asks GET `/api/browser`

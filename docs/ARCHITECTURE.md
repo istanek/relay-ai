@@ -219,6 +219,14 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
 - **Requests.** `streamTurn` routes to `lib/models/anthropicChat.ts`, `lib/models/ollamaChat.ts` or the OpenAI-compatible path in
   `lib/models/provider.ts`, with retries (`lib/models/providerRetry.ts`), a stream watchdog and per-server quirk fallbacks (system
   message order, reasoning fields, grammar).
+- **Inference admission** (`lib/models/inferenceAdmission.ts`). A loopback model server answers one request at a time:
+  every model request to it waits for a slot (`acquireInference`, called by `taskModelFetch`) and holds it until its
+  response has been read to the end or cancelled. `LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS` (1 to 8) sets another
+  limit for a connection, a remote one included. A wait for a slot is not the model being slow, so nothing that times
+  the model counts it: not the stream's idle watchdog, and not an allowance of the model's time, `modelDeadline`, which
+  runs only outside such waits. Task routing has 25 s of it (`TASK_ROUTING_TIMEOUT_MS`), every short completion 60 s
+  (`completeText` in `lib/models/provider.ts`: titles, summaries, lessons, memory recall, the task review). A caller's
+  own signal (Stop, a wall-clock deadline) still ends a request while it waits.
 - **Capacity.** The context window is the smaller of the agent setting and what the model or server reports
   (`contextLimit` in `lib/models/provider.ts`, `lib/models/localWindow*.ts` for local servers); reasoning levels in
   `lib/models/reasoning*.ts`.
@@ -320,6 +328,11 @@ An OpenAI-compatible server needs none of this: add it as an `openai` connection
    through `app/api/agent-settings/route.ts`, shown in `app/AgentSettings.tsx`.
 2. A connection setting goes in `config.env` through `lib/models/connections.ts`; a key goes in the secret store, never in
    `config.env`.
+3. The settings editor's Save carries the revision its draft started from, and the route refuses it when something the
+   draft covers changed elsewhere (`requireSettingsRevision`, `lib/storage/settingsRevision.ts`). A section of Settings
+   with its own Save that rewrites the saved configuration or a key wraps that save in `settingsStep` and returns the
+   step with its answer; the section passes the answer to `reportSettingsStep` (`lib/client/settingsDraft.ts`), and the
+   open editor moves its base along the step (`advanceSettingsBase`), so its own draft stays savable.
 
 ## 12. Glossary
 

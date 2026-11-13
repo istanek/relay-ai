@@ -4,7 +4,7 @@
 `beginRun` / `executeRun` lifecycle, database, tool dispatch, verification and task
 usage ledger. Each case runs in a separate process with an in-memory database and
 a disposable workspace/profile. This is a development benchmark, not a held-out
-model leaderboard. No real provider was called while implementing it.
+model leaderboard.
 
 | Case | Outcome checked independently after the run |
 | --- | --- |
@@ -53,7 +53,7 @@ node scripts/agent-benchmark.mjs --real --only en-code-repair --seconds 120
 ```
 
 `SPARK_BENCHMARK_TYPE` accepts `openai` (default), `anthropic` or `ollama` using the
-app's existing provider adapters. For an authenticated endpoint, supply its key in
+app's provider adapters. For an authenticated endpoint, supply its key in
 `SPARK_BENCHMARK_KEY` through the environment; never put it in command arguments or
 committed files. A cloud run can incur provider charges. No automatic endpoint
 discovery, installed config, existing conversation database or personal memory is
@@ -93,7 +93,7 @@ npm run test:harness
 node scripts/agent-benchmark.mjs --suite reliability --only stop-worker,resume-contract
 ```
 
-This separate suite extends the existing runner with eight authored regressions.
+A second suite of the same runner holds eight authored regressions.
 Each runs the real `beginRun` / `executeRun` lifecycle and tool dispatch in its own
 process, disposable disk database and workspace. A local scripted provider supplies
 the tool choices; Jev, personal profiles and unrelated credentials stay excluded.
@@ -117,7 +117,7 @@ persistence, not an OS crash or app restart. The Fixer scenario tests the shared
 approval policy and HTTP handler, not the rendered button. The missing-input
 language check is a narrow fixture assertion, not general semantic evaluation.
 Stop covers an actual read-only delegated worker; coding-worker cancellation has
-its own existing tests.
+its own tests.
 
 Defaults: 45 seconds and 24 rounds per turn, 80 shared requests per task.
 `--seconds` and `--rounds` may lower/raise their respective bounded limits;
@@ -155,14 +155,13 @@ seven days; no real model credentials are required.
 
 The jobs install prebuilt native dependencies with `npm ci --ignore-scripts`.
 They do not launch packaged Electron, test GPU inference, or establish Windows 11
-desktop behavior. Those remain target-machine release checks. The existing
-GitLab packaging configuration is unchanged.
+desktop behavior. Those remain target-machine release checks.
 
 ## Jev front evaluation
 
 ```powershell
 node scripts/jev-eval.mjs --front --dry
-# Explicit live opt-in through the existing evaluator, after supplying TYPESAFE_API_KEY:
+# Explicit live opt-in, after supplying TYPESAFE_API_KEY:
 node scripts/jev-eval.mjs --front --only en-followup-file,cs-followup-text --out tests/.tmp/jev-front
 ```
 
@@ -170,22 +169,22 @@ node scripts/jev-eval.mjs --front --only en-followup-file,cs-followup-text --out
 of outcome requested, with Czech and English examples and pre-request context for
 short follow-ups. Having acceptance criteria does not make a reply-only request an
 external action. The evaluator calls the same question as the application while
-retaining its raw probability. The runtime's existing boolean, fail-open behavior
-is unchanged.
+retaining its raw probability. The application's own front question stays a boolean
+that fails open.
 
 Reports distinguish decided yes/no, abstention and unavailable service; agreement
 is calculated only over decided cases and accompanied by decision coverage. Zero
 decisions produces no agreement score. Service failures never become correct no
 answers. These authored examples do not justify enabling a policy or calibrating
-thresholds on their own. Existing phase-C research labels remain historical and
-are excluded from current scoring when their global question no longer exists.
+thresholds on their own. Research labels whose question the application no longer
+asks are kept but not scored.
 
 The evaluator accepts an environment key or an explicitly selected unmigrated
-`SPARK_CHAT_CONFIG_FILE`; it no longer searches the installed profile implicitly.
-`--dry` never calls Jev. Local mock tests cover context forwarding, abstention,
-outage handling, label validation and the unchanged runtime gate.
+`SPARK_CHAT_CONFIG_FILE`; it does not search the installed profile. `--dry` never
+calls Jev. Local mock tests cover context forwarding, abstention, outage handling,
+label validation and the runtime gate.
 
-Design references read during this work: [TypeSafe state](https://docs.typesafe.ai/concepts/state),
+Design references: [TypeSafe state](https://docs.typesafe.ai/concepts/state),
 [Noul](https://docs.typesafe.ai/primitives/noul), [confidence](https://docs.typesafe.ai/confidence)
 and [citation checks](https://docs.typesafe.ai/cookbooks/citation_check). Adapted
 mechanisms are explicit context, task-specific labels and selective decisions with

@@ -30,7 +30,7 @@ connects the rules to storage, tools and the model:
 | Roles and delegation | `lib/team/workerPolicy.ts`, `lib/team/delegation.ts`, `lib/team/codingCapabilities.ts`; enforced in `lib/tools/tools.ts` (`availableTools`, `executeTool`) |
 | The run loop and budgets | `lib/agent/runs.ts` (`beginRun`), `lib/agent/execution.ts` (`executeRun`), `lib/agent/llm.ts` (`runChat`), `lib/agent/runLoopTurn.ts`, `runLoopDispatch.ts`, `runLoopCompletion.ts`, `runLoopState.ts`, `runBudget.ts`, `runProgress.ts`, `runRecoveryEpisode.ts`, `steering.ts`; tasks and the shared budget in `lib/team/taskCoordinator.ts`, `lib/team/taskUsageContext.ts` |
 | Coding orchestration | `lib/team/codingOrchestration.ts`, `codingOrchestrationState.ts`, `codingAssignment.ts`, `codingWorkerEvidence.ts`, `codingReviewBudget.ts`; `lib/review/codingVerification.ts` |
-| Jev | `lib/review/typesafe.ts`, `reviewPresentation.ts`, `reviewApplicability.ts`, `reviewRecovery.ts`, `jevAssistance.ts`, `jevRunContext.ts` |
+| Jev | `lib/review/typesafe.ts`, `reviewEvidence.ts`, `reviewPresentation.ts`, `reviewApplicability.ts`, `reviewRecovery.ts`, `jevAssistance.ts`, `jevRunContext.ts` |
 
 Design rules that the rest of this document applies:
 
@@ -79,9 +79,12 @@ requirement) and `reviews` (teammates the user asked to review, and the files th
 3. A requirement is **covered** only when at least one active check can prove it (section 4) and every active check
    and linked project check for it passed (`contractStatus`). Otherwise it is `failed` or `unverified`.
 
-Only the task's owner writes the contract: `recordTaskContract` refuses a child run, and the worker roles are not
-offered the tools. Each change is a new version in `task_contracts`; saving the same content again is not a version,
-so a retry never looks like progress. A coding coordinator gets the two tools without command checks
+Only the task's owner writes the contract. `recordTaskContract` (`lib/team/taskCoordinator.ts`) accepts it from the
+task's root run, in the task's chat, when the bot that acts in that run owns the task. That need not be the bot the
+chat belongs to: a coordinator owns its coding task in the chat of the bot the user addressed (`pinCodingConfig`), and
+an approved handoff makes the recipient the owner (`recordTaskHandoff`). A child run is refused, and the worker roles
+are not offered the tools. Each change is a new version in `task_contracts`; saving the same content again is not a
+version, so a retry never looks like progress. A coding coordinator gets the two tools without command checks
 (`contractToolDefinitions(false)`, `CheckPolicy.allowCommands`), because it may not author shell commands. A contract
 stored in an older format is converted when read (`readContract`), which never throws.
 
@@ -158,10 +161,10 @@ covered and at rest; otherwise the step, and with it the check, fails with the r
 | `wait` | `ms` | Waits 1 to 10,000 ms (`MAX_STEP_WAIT_MS`) |
 | `wait_for` | `selector`, `ms` | Waits until a match is visible; default 5,000 ms |
 
-These nine steps are also actions of the `browser` tool, under the same names and with the same fields (section 11):
-an agent can try a check's steps in the tool as written, and write the steps it tried into a check. The verifier still
-carries them out itself, on a fresh page with its own input, because a check must not depend on the session an agent
-worked in.
+These nine steps are also actions of the `browser` tool, under the same names and with the same fields (section 11;
+`BROWSER_TOOL_ACTIONS` in `lib/integrations/browserTypes.ts`, `tests/browser-steps-vocabulary.test.mjs`): an agent can
+try a check's steps in the tool as written, and write the steps it tried into a check. The verifier still carries them
+out itself, on a fresh page with its own input, because a check must not depend on the session an agent worked in.
 
 | Assertion | Holds when |
 |---|---|
@@ -214,8 +217,7 @@ and a file's text, or what a page shows when it opens, cannot show that.
 its detail adds `HELD_BEFORE_STEPS` (`lib/review/browserAcceptance.ts`): a page whose controls do nothing would pass
 too. Such a check does not prove a **behavior** requirement (`requirementStatus`): when every check that could prove
 one held before its steps, the requirement stays unverified and "needs a check whose steps make it true", naming the
-checks to replace. For any other requirement it is a fact for the task owner, not a gate. (Owner's decision after the
-live run of 2026-11-12, where five such checks covered five behaviors.)
+checks to replace. For any other requirement it is a fact for the task owner, not a gate.
 
 ## 5. Roles
 
@@ -450,7 +452,7 @@ itself cut off is kept as partial text and not retried.
 | Status | Set when | To the user |
 |---|---|---|
 | `completed` | the decision was `completed` and nothing after it objected | The answer. "Finished · output not verified" when files changed but nothing beyond existence or format was checked; a Jev badge when a review ran |
-| `needs_review` | the run ended without a confirmed result: a `stop`, the same blocked state again, a closing turn that could not be promoted, a Jev concern, a failed freshness fence, unconfirmed process cleanup | The reason, stored as the run's error, and Continue |
+| `needs_review` | the run ended without a confirmed result: a `stop`, the same blocked state again, a closing turn that could not be promoted, a Jev concern, a failed freshness fence, unconfirmed process cleanup | "Review needed" with the reason stored as the run's error, which Run details does not repeat; a reason that is Jev's own is given by the Jev badge instead. And Continue |
 | `budget_exhausted` | a limit ended the run: time, rounds, shared requests, or an output cut-off with no recovery left | Which limit; Continue uses what is left of the shared allowance |
 | `failed` | an error ended the run | The error |
 | `stopped` | the user pressed Stop; Stop wins over a result computed at the same moment | "Stopped" |
@@ -495,11 +497,8 @@ The parts of a verification in detail:
 
 With coding enabled for a task, the owner is a **coordinator** that plans, records the contract and reviews, and a
 **coding worker** implements (`codingTask` in `lib/team/codingOrchestrationState.ts`). The coordinator owns the task
-in whichever chat it was started: when the user addressed another bot, the chat stays with that bot and the task is
-the coordinator's (`pinCodingConfig`). The owner is therefore the bot that acts in the task's root run, not the bot
-the chat belongs to, and that is who may record or revise the contract (`recordTaskContract` in
-`lib/team/taskCoordinator.ts`). Route selection is in
-[ARCHITECTURE.md](ARCHITECTURE.md), section 5; approvals and the user's view are in
+in whichever chat it was started; when the user addressed another bot, the chat stays with that bot (section 3).
+Route selection is in [ARCHITECTURE.md](ARCHITECTURE.md), section 5; approvals and the user's view are in
 [CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md).
 
 ```mermaid
@@ -560,15 +559,13 @@ requirement, and requested reviews are current. Jev does not review these runs (
 ## 11. The built-in browser tool
 
 `browser` is one tool with an action enum (`lib/integrations/browserSchema.ts`; the runner is
-`lib/integrations/browserTool.ts`). A call is either one action or `steps`: up to 12 actions (`MAX_BROWSER_STEPS`) with the
-same fields, run in order until one fails, with one result. The actions are the nine steps of a browser check
+`lib/integrations/browserTool.ts`). A call is either one action or `steps`: up to 12 actions (`MAX_BROWSER_STEPS`)
+with the same fields, run in order until one fails, with one result. The actions are the nine steps of a browser check
 (section 4: `click`, `fill`, `select`, `focus`, `press`, `reload`, `viewport`, `wait`, `wait_for`) and the tool's own:
-`open`, `snapshot`, `scroll`, `screenshot`, `back`, `close`. One vocabulary serves both (`BROWSER_TOOL_ACTIONS` in
-`lib/integrations/browserTypes.ts`, `tests/browser-steps-vocabulary.test.mjs`): a step that a check accepts runs in the
-tool as written. `click`, `fill`, `select`, `focus` and `scroll` address an element by a `ref`
-from the latest snapshot or by `selector`, plain CSS for one element, so a whole interaction fits in one call. The
-session is private to the run and closed when the run ends; it is not the user's Chrome, and verification never reuses
-it. Sessions, the request policy and the live view are in [BROWSER.md](BROWSER.md).
+`open`, `snapshot`, `scroll`, `screenshot`, `back`, `close`. `click`, `fill`, `select`, `focus` and `scroll` address an
+element by a `ref` from the latest snapshot or by `selector`, plain CSS for one element, so a whole interaction fits in
+one call. The session is private to the run and closed when the run ends; it is not the user's Chrome, and
+verification never reuses it. Sessions, the request policy and the live view are in [BROWSER.md](BROWSER.md).
 
 ## 12. Jev, the optional external reviewer
 
@@ -586,14 +583,14 @@ Jev on; three parts switch off separately (`jevEnabled` in `lib/storage/harnessS
 
 **What the final review is asked.** It receives the request, the candidate answer, up to 8 requirements, the last 4
 earlier messages, the text of attached documents, the run's tool calls and results within `EVIDENCE_BUDGET` (48,000
-bytes) and the verification results, with known secrets masked. The budget is the only bound on the results: it holds
-the newest of them it can give whole or as a real excerpt, the entries that carry them counted, and a result that
-repeats an earlier one of the same tool is sent as its difference from it (`same_as`, with the lines `added` and
-`removed`), so a review that tested a page one browser action a call is read whole. The questions are `addresses_request` (delivers the
-outcome, explains a blocker, or neither), `unsupported_completion` (does the answer claim a success that no result
-shows), one `criterion_N` per requirement (met, unmet, not shown) and, for research answers, each cited claim against
-its source passage. `reviewVerdict` turns the answers into `supported`, `uncertain`, `concern` or `unavailable` at the
-thresholds of `REVIEW_THRESHOLDS` (`lib/review/reviewPresentation.ts`), which are stored with every review.
+bytes, `lib/review/reviewEvidence.ts`) and the verification results, with known secrets masked. The budget is the only
+bound on the results, and a result that repeats an earlier one is sent as its difference (`same_as`);
+[JEV-EVIDENCE-WORKFLOW.md](JEV-EVIDENCE-WORKFLOW.md) says how the results are chosen. The questions are
+`addresses_request` (delivers the outcome, explains a blocker, or neither), `unsupported_completion` (does the answer
+claim a success that no result shows), one `criterion_N` per requirement (met, unmet, not shown) and, for research
+answers, each cited claim against its source passage. `reviewVerdict` turns the answers into `supported`,
+`uncertain`, `concern` or `unavailable` at the thresholds of `REVIEW_THRESHOLDS` (`lib/review/reviewPresentation.ts`),
+which are stored with every review.
 
 **How a review routes a run** (`reviewRoute`, applied in `reviewAnswerWithJev`):
 
@@ -606,9 +603,8 @@ thresholds of `REVIEW_THRESHOLDS` (`lib/review/reviewPresentation.ts`), which ar
 
 - **Advisory on verified work.** When the task's verification passed and is current, an `uncertain` review is a
   warning shown with the result and the run completes. Where the review would otherwise have held the answer back, the
-  review step's own line adds that the verified result stands; there is no separate step for it. The same holds for a
-  specialist that delivered all its files and for a consultant whose answer delivers findings. A `concern` still holds
-  the answer back.
+  review step's own line adds that the verified result stands. The same holds for a specialist that delivered all its
+  files and for a consultant whose answer delivers findings. A `concern` still holds the answer back.
 - **One repair per specific finding.** When the review names a defect that evidence backs (a requirement decided unmet
   with high confidence, a source passage that contradicts a claim, a citation with no recorded source),
   `decideReviewRecovery` (`lib/review/reviewRecovery.ts`) asks for a complete revised answer; meanwhile only reading,

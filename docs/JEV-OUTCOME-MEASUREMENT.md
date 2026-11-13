@@ -2,13 +2,15 @@
 
 The coordinator remains the only execution authority. This measurement layer records
 what happened; it neither retries an uncertain Jev answer nor chooses a more expensive
-model. An unavailable Jev service still has the existing current-model fallback.
+model. When the Jev service is unavailable, routing falls back to the current model.
 
 ## Runtime evidence
 
-`lib/team/taskRouting.ts` writes one best-effort `jev_route_decisions` record at its existing
-return boundary. It records the offered workflow choices, explicit bot model overrides,
-selected choice/source, fixed reason category, timings and numerical input coverage.
+`lib/team/taskRouting.ts` writes one best-effort `jev_route_decisions` record when the decision returns
+(`recordRoutingDecision`, `lib/review/jevDecisionTelemetry.ts`). It records the offered workflow choices, explicit
+bot model overrides, selected choice/source, fixed reason category, timings and numerical input coverage. The total
+time includes any wait for a local inference slot; only the `routing.task_decision` log line gives that wait, as
+`queuedMs`.
 It stores no prompt, persona description, provider URL, response body or credential.
 Model fields absent from a bot profile stay absent: they are not guessed from defaults.
 Policy exits before state preparation have unknown coverage, not complete coverage.

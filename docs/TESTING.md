@@ -74,11 +74,9 @@ request uses the tester's provider account, including requests made by workers.
 
 ## Checks for a particular release
 
-Checks written for one release are kept beside its release notes in [releases/](releases/):
-[TESTING-2.5.0.md](releases/TESTING-2.5.0.md) and
-[TESTING-2.5.0-rc.1.md](releases/TESTING-2.5.0-rc.1.md) for 2.5.0 and its release candidate, and
-[TESTING-1.8.0.md](releases/TESTING-1.8.0.md) for 1.8.0 (Fixer and folder access, transfers,
-Tailscale connections, Jev usage).
+Checks written for one release are kept beside its release notes in [releases/](releases/),
+as `TESTING-<version>.md`; [releases/README.md](releases/README.md) lists them with their
+releases.
 
 ## Report a defect
 

@@ -1,9 +1,9 @@
 # Run health (Spectre)
 
-The first Spectre slice is passive diagnostics in **Run details**. Opening the
-details polls the existing task endpoint every two seconds; closing them stops
-polling. The compact chat header is unchanged. There are no background model
-requests or automatic task/action retries.
+Run health (Spectre) is passive diagnostics in **Run details**. While the details
+are open and the run is working, they poll the run's task endpoint
+(`/api/runs/<id>/task`, `app/TaskOversight.tsx`) every two seconds; closing them
+stops polling. Spectre makes no model request and retries no task or action.
 
 ## Independent desktop process observer
 

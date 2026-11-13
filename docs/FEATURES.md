@@ -266,8 +266,10 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   what comes back.
 - **Automatic task routing** uses one short Jev decision over the permitted bots' descriptions
   and bounded role instructions; when Jev is off or does not answer, the model the chat is using
-  decides instead. It compares the requested topic, depth, deliverable and
-  evidence needs, so quick news and deep technical research can reach different specialists.
+  decides instead. A local model that is still answering another chat is waited for: the decision
+  has 25 seconds of the model's own time, not of the queue. It compares the requested topic,
+  depth, deliverable and evidence needs, so quick news and deep technical research can reach
+  different specialists.
   Before switching to a different bot, a confirmation shows the current and suggested bots'
   models and connections (plus the reviewer for coding). **Transfer** opens the suggested bot;
   **Stay** keeps this request with the current bot and its model. Cancel or Escape preserves the
@@ -340,8 +342,10 @@ chat removes its snapshots.
 For coding, completion also looks for existing project test, typecheck and build scripts, plus
 JavaScript/Python syntax checks. These checks install nothing, obey approvals, and show skipped
 checks in **Run details > Verification limits**. Passing checks supports the result; it does not
-guarantee all requested behavior. A coding orchestrator must inspect the resulting files and run
-fresh checks itself before completion, even when the worker reports success.
+guarantee all requested behavior. A behavior, such as "clicking Add puts the item in the cart", is
+proven only by a check that uses the page, a command or a project test, and a browser check that was
+already true before its click or typing does not count. A coding orchestrator must inspect the
+resulting files and run fresh checks itself before completion, even when the worker reports success.
 
 ### The web
 
@@ -519,13 +523,21 @@ When a run needs you, Windows shows a notification and the taskbar icon flashes.
 ## Watching a run
 
 While the agent works, the transcript shows each round as it is written, with the steps it took
-printed underneath the words that led to them — one line each, nothing to open. Tool images
-appear as they are produced. When the run finishes, the rounds fold back into the answer and the
-full list moves into **Run details**; an earlier round long enough to be an answer itself (about
-400 characters or more) stays on screen above the last one. Run details also has: files changed, which acceptance checks
-passed, tokens and speed, and the full run record as a download.
+printed underneath the words that led to them — one line each, nothing to open. Steps the app
+takes itself, such as checking the task again after **Continue**, verifying, or Jev's review, are
+rounds of their own. While a local model reads a very large prompt, the working round says how big
+it is and about how long reading it takes. Tool images appear as they are produced. When the run
+finishes, the rounds fold back into the answer and the same steps move into **Run details**; an
+earlier round long enough to be an answer itself (about 400 characters or more) stays on screen
+above the last one. Run details also has: files changed, which acceptance checks passed, tokens
+and speed, and the full run record as a download.
 
-**Stop** ends a run at any point, and what it already did is kept. A run that hit its output
+You can type while the agent works. **Enter** queues the message: it waits above the box until the
+agent takes it at its next step, and then appears in the chat. **Ctrl+Enter** (or **Send now**)
+also interrupts the current step, so the agent turns to the message at once.
+
+**Stop** ends a run at any point, and what it already did is kept. A run that stops for your review
+says why in its banner, such as the same unfinished state coming back. A run that hit its output
 limit or was held back by the reviewer offers **Continue**, which picks up from the partial answer
 — and when the reviewer held it, continues with what the reviewer actually said rather than the
 same generic sentence every run gets. The chat shows a small **Continued** marker for it, and
@@ -603,10 +615,13 @@ belongs to the main orchestrator and the actual tests. This does not mean the te
 checks and incomplete source review remain separate, visible outcomes. Ordinary chats and research
 keep their advisory Jev checks.
 
-Jev reads text only. An answer that rests on the shared screen or a Chrome tab alone, with no
-other tool result (a search, a fetched page, a file, a command, an MCP call) and no failed or
-stopped action, is not sent to it and shows **Jev: Not checked**; check that result on screen
-yourself. A run that failed or stopped before its answer was never sent and does not say this.
+Jev reads the request, the answer and the run's tool results, as many as fit its budget with the
+newest first; a page snapshot that repeats an earlier one is sent as what changed, so a reviewer
+that tried a page click by click is read whole. Jev reads text only. An answer that rests on the
+shared screen or a Chrome tab alone, with no other tool result (a search, a fetched page, a file, a
+command, an MCP call) and no failed or stopped action, is not sent to it and shows **Jev: Not
+checked**; check that result on screen yourself. A run that failed or stopped before its answer was
+never sent and does not say this.
 
 For cited research, **Source checks** shows selected claims beside the recorded passages Jev saw.
 Each can be supported, contradicted or not shown by that passage. Missing evidence stays neutral;
