@@ -34,7 +34,19 @@ const TEXT_ASSERTIONS = ["text_contains", "text_not_contains", "text_equals", "v
 const BODY_BY_DEFAULT = ["text_contains", "text_not_contains", "no_horizontal_overflow"];
 
 export const BROWSER_STEP_ACTIONS = ["click", "fill", "select", "focus", "press", "reload", "viewport", "wait", "wait_for"];
-export const PRESS_KEYS = ["Escape", "Enter", "Tab", "Shift+Tab", "Space"];
+/**
+ * The keys a press step sends, as the page receives them: DOM `key` and `code`, the Windows key code, the text a key
+ * types, and Shift where the name says so. The verifier (electron/html-verifier.js) sends them into its hidden renderer
+ * only; they never move the OS pointer or reach the desktop as a system shortcut.
+ */
+export const PRESS_KEY_EVENTS = {
+  Escape: { key: "Escape", code: "Escape", keyCode: 27 },
+  Enter: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" },
+  Tab: { key: "Tab", code: "Tab", keyCode: 9 },
+  "Shift+Tab": { key: "Tab", code: "Tab", keyCode: 9, shift: true },
+  Space: { key: " ", code: "Space", keyCode: 32, text: " " },
+};
+export const PRESS_KEYS = Object.keys(PRESS_KEY_EVENTS);
 export const MAX_STEP_WAIT_MS = 10000;
 /** How long a wait_for step waits when it names no time. */
 const DEFAULT_WAIT_FOR_MS = 5000;

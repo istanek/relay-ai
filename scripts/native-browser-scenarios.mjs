@@ -166,6 +166,16 @@ try {
   await run('an element inside a folded part has no text to read', [],
     { assertion: 'text_not_contains', selector: '#folded', expected: 'Folded' }, true, shownFile);
   await run('the text of an SVG element is read', [], { assertion: 'text_contains', selector: '#gauge', expected: '42 percent' }, true, shownFile);
+  // press: every key a step may name reaches the page as that key, trusted, and Tab moves the focus as a visitor's would.
+  const keysFile = join(workspace, 'keys.html');
+  writeFileSync(keysFile, `<!doctype html><meta charset="utf-8"><input id="field"><button id="after">After</button><output id="keys"></output><output id="trusted"></output>
+<script>const seen=[];document.addEventListener('keydown',e=>{seen.push((e.shiftKey?'Shift+':'')+(e.key===' '?'Space':e.key)+':'+e.code);keys.textContent=seen.join(' ');trusted.textContent=String(e.isTrusted)},true);</script>`);
+  const pressed = ['Escape', 'Enter', 'Space', 'Tab', 'Shift+Tab'];
+  const pressing = [{ action: 'focus', selector: '#field' }, ...pressed.map(key => ({ action: 'press', key }))];
+  await run('each key of a press step arrives as that key', pressing,
+    { assertion: 'text_equals', selector: '#keys', expected: 'Escape:Escape Enter:Enter Space:Space Tab:Tab Shift+Tab:Tab' }, true, keysFile);
+  await run('pressed keys are trusted input', pressing, { assertion: 'text_equals', selector: '#trusted', expected: 'true' }, true, keysFile);
+  await run('Tab and Shift+Tab move the focus there and back', pressing, { assertion: 'focused', selector: '#field' }, true, keysFile);
   // The same native observations also pass through the actual saved contract,
   // verifyTask, per-scenario cache and artifact-version evidence path.
   Object.assign(process.env, { SPARK_CHAT_DB: join(profile, 'acceptance.db'), AGENT_WORKSPACE: workspace,

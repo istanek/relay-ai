@@ -12,7 +12,7 @@
  *    an app behaves correctly).
  * There are no style rules. Error messages say what to change.
  */
-import { BROWSER_ASSERTIONS, normalizeBrowserAssertion, normalizeBrowserSteps, PAGE_ASSERTIONS } from "../../electron/browser-acceptance-contract.js";
+import { BROWSER_ASSERTIONS, normalizeBrowserAssertion, normalizeBrowserSteps, PAGE_ASSERTIONS, type PRESS_KEY_EVENTS } from "../../electron/browser-acceptance-contract.js";
 
 export const CHECK_KINDS = [
   "file_exists",       // target exists as a file
@@ -30,7 +30,7 @@ export type CheckKind = typeof CHECK_KINDS[number];
 export type BrowserStep = {
   action: "click" | "fill" | "select" | "focus" | "press" | "reload" | "viewport" | "wait" | "wait_for";
   selector?: string; value?: string; width?: number; height?: number; ms?: number;
-  key?: "Escape" | "Enter" | "Tab" | "Shift+Tab" | "Space";
+  key?: keyof typeof PRESS_KEY_EVENTS;
 };
 type BrowserAssertionName = typeof BROWSER_ASSERTIONS[number];
 

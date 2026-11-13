@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { displayUrl, inside, subresourceAllowed } from "./browser-policy.js";
 import { assessBrowserAssertions, browserProbeSource } from "./html-verifier-probe.js";
 import { browserCheckTimeoutMs, comparableBeforeSteps, MAX_ASSERTIONS_PER_LOAD, normalizeBrowserAssertion, normalizeBrowserSteps, PAGE_ASSERTIONS,
-  PAGE_BUDGET_MS } from "./browser-acceptance-contract.js";
+  PAGE_BUDGET_MS, PRESS_KEY_EVENTS } from "./browser-acceptance-contract.js";
 
 const MAX_LISTED = 10, MAX_EXTERNAL = 20;
 const sleep = ms => new Promise(resolveWait => setTimeout(resolveWait, ms));
@@ -114,12 +114,10 @@ export async function verifyHtml(input, signal) {
             width: step.width, height: step.height, deviceScaleFactor: 1, mobile: false,
           });
         } else if (step.action === "press") {
-          // Input stays inside this hidden renderer; never move the OS pointer
-          // or send system shortcuts. Only bounded page-navigation keys pass validation.
-          const keys = { Escape: ["Escape", "Escape", 27], Enter: ["Enter", "Enter", 13], Tab: ["Tab", "Tab", 9], "Shift+Tab": ["Tab", "Tab", 9], Space: [" ", "Space", 32] };
-          const [key, code, windowsVirtualKeyCode] = keys[step.key];
-          const event = { key, code, windowsVirtualKeyCode, modifiers: step.key === "Shift+Tab" ? 8 : 0 };
-          await view.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { ...event, type: "keyDown", ...(step.key === "Enter" ? { text: "\r" } : step.key === "Space" ? { text: " " } : {}) });
+          // Input stays inside this hidden renderer: only the keys of PRESS_KEY_EVENTS pass validation.
+          const { key, code, keyCode, text, shift } = PRESS_KEY_EVENTS[step.key];
+          const event = { key, code, windowsVirtualKeyCode: keyCode, modifiers: shift ? 8 : 0 };
+          await view.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { ...event, type: "keyDown", ...(text ? { text } : {}) });
           signal?.throwIfAborted();
           await view.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
         } else if (step.action === "wait") {
