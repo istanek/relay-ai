@@ -21,6 +21,7 @@ import { delegateTasks } from "../lib/team/delegation.ts";
 import { diagnosticsReport } from "../lib/agent/diagnostics.ts";
 import { exportObsidian, saveObsidianVault } from "../lib/integrations/obsidian.ts";
 import { toTurns } from "../lib/client/chatTurns.ts";
+import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/client/chatView.ts";
 import { GET as runRecord } from "../app/api/runs/[id]/receipt/route.ts";
 import { GET as conversationRoute } from "../app/api/conversations/[id]/route.ts";
 
@@ -53,9 +54,9 @@ async function task(prompt = "Summarize notes.md.", options = {}) {
   const conversation = createConversation("Outcome", "spark");
   const entry = beginRun(conversation.id, process.env.AGENT_WORKSPACE, "test", "test-model");
   addMessage(conversation.id, "user", prompt, { runId: entry.run.id });
-  const { contract, ...runtimeOptions } = options;
+  const { contract, events, ...runtimeOptions } = options;
   if (contract) saveContract(conversation.id, defineContract(contract, null, { runId: entry.run.id, policy: { allowCommands: true }, frozen: false }).contract);
-  const { run } = await executeRun(entry, () => {}, runtimeOptions);
+  const { run } = await executeRun(entry, event => events?.push(event), runtimeOptions);
   return { run, rows: listMessages(conversation.id) };
 }
 const N = p => ({ kind: "noul", value: p, confidence: null, decision: noulDecision(p) });
@@ -81,10 +82,21 @@ function stored(answers, gaps = [], criteria) {
 const atStepR = (answers, gaps, criteria) => ({ ...stored(answers, gaps, criteria), thresholds: { ...REVIEW_THRESHOLDS, problemLean: .6, leanMass: .4 } });
 /** How a needs_review run with this review shows: its banner, and the badge with its tooltip. */
 const shown = review => ({ banner: runNotice({ status: "needs_review", error: review.detail, receipt: JSON.stringify({ semanticReview: review }) })?.message ?? null, ...reviewSummary(review) });
-/** The Jev steps as Run details shows them once the chat is reopened: the conversation route, then toTurns. */
-async function reopenedReviewSteps(conversationId) {
+/** The turns as the chat rebuilds them from the stored rows, once the run is over or the chat is reopened: the conversation route, then toTurns. */
+async function reopenedTurns(conversationId) {
   const snapshot = await (await conversationRoute(new Request(`http://localhost/api/conversations/${conversationId}`), { params: Promise.resolve({ id: conversationId }) })).json();
-  return toTurns(snapshot.messages, snapshot.runs).flatMap(turn => turn.stages).filter(stage => stage.label === "Reviewing the answer with Jev").map(stage => [stage.state, stage.detail]);
+  return toTurns(snapshot.messages, snapshot.runs);
+}
+/** The Jev steps as Run details shows them once the chat is reopened. */
+async function reopenedReviewSteps(conversationId) {
+  return (await reopenedTurns(conversationId)).flatMap(turn => turn.stages).filter(stage => stage.label === "Reviewing the answer with Jev")
+    .map(stage => [stage.state, stage.detail]);
+}
+/** The turn the chat builds from a run's stream while the run works (lib/client/chatView.ts), as app/page.tsx folds it. */
+function streamedTurn(events) {
+  let state = chatViewReducer(EMPTY_CHAT_VIEW, { type: "turnAdded", id: "live", question: "", attachments: [] });
+  for (const event of events) state = chatViewReducer(state, { type: "streamEvent", turnId: "live", conversationId: "", fallbackBotId: "spark", event });
+  return state.turns[0];
 }
 
 test("abstention: Jev without a clear judgment completes the run, visibly not verified, and no lesson is taken from it", async () => {
@@ -397,6 +409,29 @@ test("a criterion leans by unmet against met whatever ranks first; on verified w
     const { run } = await task("Run the test suite and tell me whether it passes.", { contract });
     assert.deepEqual([run.status, run.error, reviewRoute(runReview(run)), reviewSummary(runReview(run)).label, runNotice(run)], ["completed", "", "not_verified", "Jev: not verified", null], JSON.stringify(probabilities));
   }
+});
+
+// 2026-11-13: the advisory on verified work is the outcome of the review step, not a step of its own (the owner's decision
+// of 2026-11-13, after the UI checks of 2026-11-12). It was a second step, "Jev could not confirm the answer", that only
+// the stream had: the chat showed it while the run worked and lost it from Run details when the run ended.
+test("a lean on verified work is one review step that says the verified result stands, in the stream and in the record alike", async () => {
+  const check = { kind: "file_contains", target: "test-output.txt", expected: "output" };
+  const contract = { objective: "Run the test suite.", requirements: [{ requirement: "All tests pass", kind: "artifact", checks: [check] }] };
+  const answer = "I ran the suite; the output was long and I could only read part of it.";
+  const { judge, temp } = await setup((_body, response) => reply(response, { content: answer }));
+  writeFileSync(join(temp.path, "test-output.txt"), "partial output");
+  judge.values = { criterion_1: { type: "choice", choice: "not_shown", probabilities: { not_shown: .5, unmet: .45, met: .05 }, confidence: .2 } };
+  const events = [];
+  const { run } = await task("Run the test suite and tell me whether it passes.", { contract, events });
+  assert.equal(run.status, "completed");
+  const live = streamedTurn(events), stored = (await reopenedTurns(run.conversation_id)).at(-1);
+  const step = stage => [stage.id, stage.label, stage.state, stage.detail, stage.botId];
+  const jev = turn => turn.stages.filter(stage => stage.id.startsWith("jev_")).map(step);
+  assert.deepEqual(jev(live), jev(stored), "the stream and the record have the same Jev steps");
+  assert.deepEqual(jev(stored).map(([, label, state, detail]) => [label, state, detail]), [["Reviewing the answer with Jev", "warning",
+    "Jev could not decide, but leans toward a problem: All tests pass (leaning Unmet). The verified result stands; this is a warning for the reader."]]);
+  // Every step of the record is one the stream showed, with the same label, state and line.
+  for (const stage of stored.stages) assert.deepEqual(step(live.stages.find(item => item.id === stage.id) ?? { id: stage.id }), step(stage));
 });
 
 test("completed: an abstention between step R's cuts and the owner's 2026-10-01 cuts, end to end, with no repair and no banner", async () => {

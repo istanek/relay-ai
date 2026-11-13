@@ -1,6 +1,7 @@
 import { db, finishRun, getAgentState, getJudgment, getRun, listMessages, saveReceipt, touchConversation, updateMessage, type MessageRow } from "../storage/db";
 import { reviewRoute, type ReviewRoute } from "../review/reviewPresentation";
 import { runChat } from "./llm";
+import { isRunRecord } from "./runLoopDispatch";
 import { resolveEndpoint } from "../models/provider";
 import { beginRun } from "./runs";
 import { buildReceipt } from "../storage/receipts";
@@ -48,8 +49,12 @@ export function runAnswer(rows: readonly MessageRow[], runId: string): string {
         && typeof calls[0]?.id === "string" && calls[0].id.startsWith(`learn_${runId}_`);
     } catch { return false; }
   };
+  // The run's own rows after the answer (verification, Jev's review) are not a response. They carry the speaker's bot
+  // since 2026-11-13, like every round, so they are known by their calls (isRunRecord); a row without bot or text is older.
+  const responds = (row: MessageRow) => row.role === "assistant" && Boolean(row.bot_snapshot || row.content.trim())
+    && !learningRecord(row) && !isRunRecord(row);
   let index = own.length - 1;
-  while (index >= 0 && !(own[index].role === "assistant" && (own[index].bot_snapshot || own[index].content.trim()) && !learningRecord(own[index]))) index--;
+  while (index >= 0 && !responds(own[index])) index--;
   const response = own[index];
   const noCalls = (row: MessageRow) => {
     try { const calls = JSON.parse(row.tool_calls || "[]"); return Array.isArray(calls) && calls.length === 0; }

@@ -1,4 +1,5 @@
-import { addMessage, appendRuntimeNote, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock, updateMessage } from "../storage/db";
+import { appendRuntimeNote, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock,
+  updateMessage } from "../storage/db";
 import { responseLanguage } from "../prompt/responseLanguage";
 import { createPlanningEvidence, runEvidenceContract } from "../prompt/runEvidenceContext";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "../prompt/assembly";
@@ -22,7 +23,7 @@ import type { ScheduledRunInfo } from "../team/taskTypes";
 import { scheduledRunInstruction } from "../prompt/prompts";
 import { conversationTitle } from "./chatTitles";
 import { bots, getBot, personaInstruction } from "../team/bots";
-import { botIdentity, type BotProfile } from "../team/botTypes";
+import type { BotProfile } from "../team/botTypes";
 import { approvedHandoffInstruction } from "../team/handoffContinuation";
 import { withGoogleRun, googleAccountInstructions } from "../integrations/googleWorkspacePolicy";
 import { withResearchBudget } from "../tools/researchBudget";
@@ -42,7 +43,7 @@ import { closesAfterUnusable, isContextRejection, canRecoverStream, recordStream
 import { InterruptedModelStreamError } from "../models/interruptedStream";
 import { encodeAnswerDetail, onlyTextToolCalls, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
 import { createHandoffCallback, type HandoffDeps } from "./runLoopHandoff";
-import { dispatchToolCall, type RecordedToolOutcome } from "./runLoopDispatch";
+import { dispatchToolCall, recordRoundRow, recordRunCall, type RecordedToolOutcome } from "./runLoopDispatch";
 import { checkpointCodingWorker, closeVerifiedWorkerBatch, evaluateFinalAnswer, runResumeVerification, runInspectedCodingVerification } from "./runLoopCompletion";
 import { addTime, logCapacity, newSpeedLedger, recordRound, type RoundKind, type RoundOutcome } from "./runTelemetry";
 import { newTurnTelemetry } from "../models/turnTelemetry";
@@ -401,9 +402,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     if (!options.resume && observeTool && cfg.supportsImages !== false && users.length
       && !listAttachments([users.at(-1)!.id]).length
       && availableTools(speaker.bot, conversationId).some(tool => tool.function.name === observeTool)) {
-      const row = addMessage(conversationId, "assistant", "", { runId: options.runId, botSnapshot: JSON.stringify(botIdentity(speaker.bot)) });
-      const call = { id: `screen_context_${row.id}`, type: "function" as const, function: { name: observeTool, arguments: "{}" } };
-      updateMessage(row.id, "", "", JSON.stringify([call]));
+      const call = recordRunCall(ctx, speaker, "screen_context", observeTool);
       await dispatchToolCall(call, { ctx, speaker, verdict, ledger, requestIndex: nextRequestIndex(conversationId),
         handoff: async () => { throw new Error("An automatic screen observation cannot transfer the task."); } });
       options.signal?.throwIfAborted();
@@ -516,8 +515,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // The recovery hint reaches the model through the recover_output result (or the run block after a Continue), and a
       // retracted answer's review flags through a note, so only the worker policy and the closing instruction are added here.
       finishPrepared(prepared, ledger, verdict, final);
-      const stored = addMessage(conversationId, "assistant", "", { runId: options.runId, state: "active", botSnapshot: JSON.stringify(botIdentity(speaker.bot)) });
-      emit({ type: "speaker", messageId: stored.id, bot: botIdentity(speaker.bot) });
+      const stored = recordRoundRow(ctx, speaker, { state: "active" });
       const earlierProse = prose.visibleProse;
       let content = "", reasoning = "", lastSaved = 0, firstDelta = true;
       const checkpoint = (force = false) => {
@@ -735,7 +733,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (canRecoverOutput({ ...episode, currentKind: cutoff.kind, round, maxRounds })) {
           const strict = episode.outputRecoveries === 1 && episode.lastRecoveryRound === round - 1;
           recoveryEpisode.used("output", progress.revision(), round, cutoff.kind);
-          recordOutputRecovery(cfg, ctx, stored.id, counters, budget, cutoff, round, strict);
+          recordOutputRecovery(cfg, ctx, stored.id, counters, budget, cutoff, round, strict, speaker);
           continue;
         }
         const episodeCount = recoveryEpisode.at(progress.revision()).outputRecoveries;

@@ -14,7 +14,7 @@ import { reviewAnswer } from "../review/typesafe";
 import { reviewAnswers, reviewReason, reviewRoute } from "../review/reviewPresentation";
 import { codingReviewApplicability, screenReviewApplicability } from "../review/reviewApplicability";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
-import { dispatchToolCall, type RecordedToolOutcome } from "./runLoopDispatch";
+import { dispatchToolCall, recordRunCall, type RecordedToolOutcome } from "./runLoopDispatch";
 import { log } from "../platform/log";
 import { addTime } from "./runTelemetry";
 import { activateReviewRecovery, currentReviewRecovery, decideReviewRecovery, reviewRecoveryInstruction, reviewRecoveryIntent } from "../review/reviewRecovery";
@@ -59,11 +59,11 @@ export function checkpointCodingWorker(ctx: RunContext, verdict: LoopVerdict, tu
 }
 
 type VerificationDeps = Pick<CompletionDeps, "ctx" | "speaker" | "ledger" | "verdict">;
-async function dispatchVerification(deps: VerificationDeps, id: string, options: { label?: string; verificationIntent?: "resume" } = {}) {
+async function dispatchVerification(deps: VerificationDeps, kind: "verify" | "inspect_verify" | "resume_verify", key: string,
+  options: { verificationIntent?: "resume" } = {}) {
   const { ctx, ledger } = deps;
   ctx.signal?.throwIfAborted();
-  const call = { id, type: "function" as const, function: { name: "verify_task", arguments: "{}" } };
-  addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([call]) });
+  const call = recordRunCall(ctx, deps.speaker, kind, "verify_task", key);
   const started = performance.now();
   try {
     return await dispatchToolCall(call, { ...deps, ...options, requestIndex: nextRequestIndex(ctx.conversationId),
@@ -97,8 +97,7 @@ export async function runInspectedCodingVerification(deps: VerificationDeps, bat
   inputs = await verificationInputs(ctx, signal);
   if (inputs.currentFailure || attempts.has(inputs.fingerprint)) return;
   attempts.add(inputs.fingerprint); inspectedVerifications.set(ctx, attempts);
-  await dispatchVerification({ ...deps, ctx: { ...ctx, signal } }, `inspect_verify_${batchId}`,
-    { label: "Verifying inspected work" });
+  await dispatchVerification({ ...deps, ctx: { ...ctx, signal } }, "inspect_verify", batchId);
   ctx.signal?.throwIfAborted();
 }
 
@@ -298,7 +297,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   let decision = evaluateCompletion(await completionSnapshot(deps, round));
   if (decision.outcome === "verify") {
     const before = getAgentState(ctx.conversationId).verification?.checkedAt;
-    const checked = await dispatchVerification(deps, `verify_${round.storedId}`);
+    const checked = await dispatchVerification(deps, "verify", round.storedId);
     ctx.signal?.throwIfAborted();
     const snapshot = await completionSnapshot(deps, round);
     // It just ran on exactly these inputs, so its result stands: running it again would only repeat it.
@@ -335,7 +334,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
 
 /** Optional Jev review of the answer. Advisory, except that a specific, fixable finding asks for one repair. */
 async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound): Promise<"continue" | "break" | undefined> {
-  const { ctx, verdict, ledger } = deps;
+  const { ctx, verdict, ledger, speaker } = deps;
   const { content, storedId } = round;
   const previousCandidate = currentReviewRecovery(ctx);
   if (previousCandidate && previousCandidate.candidateId !== storedId && previousCandidate.decision.action !== "needs_review") {
@@ -364,8 +363,7 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
       return "break";
     }
     const intent = reviewRecoveryIntent(ctx), previous = currentReviewRecovery(ctx);
-    const id = `jev_${storedId}`;
-    addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "review_answer", arguments: "{}" } }]) });
+    const { id } = recordRunCall(ctx, speaker, "jev", "review_answer", storedId);
     ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", icon: "chart", state: "active", taskPhase: "review" });
     try {
       const reviewStarted = performance.now();
@@ -386,12 +384,24 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
         recovery.action = "needs_review";
         recovery.reason = "A specific review finding remains, but this attempt cannot continue within its existing progress, request or time allowance.";
       }
+      // A consultant delivers findings, including defects for the owner to repair.
+      // An uncertain advisory about those delivered findings does not mean that
+      // the consultation failed to return. Keep the raw judgment and warning;
+      // concrete recovery above and confirmed concerns still prevent completion.
+      // The owner's current-source review and acceptance gates remain separate.
+      const findingsDelivered = executionRole() === "consultation" && review.status === "uncertain"
+        && reviewAnswers(review).addresses_request?.decision === "provides_outcome";
+      const holds = route === "needs_review" && !findingsDelivered;
+      // On verified work a review that would hold the answer back is a warning, and the review step says so itself. It was
+      // a second step, "Jev could not confirm the answer", that only the stream had: Run details lost it when the run
+      // ended (the owner's decision of 2026-11-13). One line, recorded and streamed alike.
+      const detail = holds && advisoryOnly && !superseded ? `${reason} The verified result stands; this is a warning for the reader.` : reason;
       // The model sees the outcome and the decisions, not the full receipt; the complete review stays in the judgments table for the receipt.
       addMessage(ctx.conversationId, "tool", JSON.stringify({ status: review.status, detail: review.detail, coverage: review.coverage,
         decisions: Object.fromEntries(Object.entries(reviewAnswers(review)).map(([key, answer]) => [key, answer.decision])),
         ...(recovery ? { recovery } : {}), ...(superseded ? { superseded_by_user_message: true } : {}) }),
-      { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: reason, state: reviewState });
-      ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", detail: reason, icon: "chart", state: reviewState });
+      { runId: ctx.runId, toolCallId: id, name: "review_answer", detail, state: reviewState });
+      ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", detail, icon: "chart", state: reviewState });
       if (superseded) {
         if (mayContinue) return "continue";
         verdict.status = "needs_review";
@@ -411,19 +421,7 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
         ctx.emit({ type: "stage", id: `review_recovery_${storedId}`, label: recovery.action === "gather_evidence" ? "Missing evidence identified" : "Review recovery requested", icon: "chart", state: "warning", detail: recovery.reason });
         return "continue";
       }
-      // A consultant delivers findings, including defects for the owner to repair.
-      // An uncertain advisory about those delivered findings does not mean that
-      // the consultation failed to return. Keep the raw judgment and warning;
-      // concrete recovery above and confirmed concerns still prevent completion.
-      // The owner's current-source review and acceptance gates remain separate.
-      const findingsDelivered = executionRole() === "consultation" && review.status === "uncertain"
-        && reviewAnswers(review).addresses_request?.decision === "provides_outcome";
-      if (route === "needs_review" && !findingsDelivered) {
-        if (advisoryOnly) {
-          ctx.emit({ type: "stage", id: `jev_advisory_${storedId}`, label: "Jev could not confirm the answer", icon: "chart", state: "warning",
-            detail: `${reason} The verified result stands; this is a warning for the reader.` });
-        } else { verdict.status = "needs_review"; verdict.finalReason = reason; }
-      }
+      if (holds && !advisoryOnly) { verdict.status = "needs_review"; verdict.finalReason = reason; }
     } catch (error) {
       addMessage(ctx.conversationId, "tool", JSON.stringify({ error: String(error), cancelled: true }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: String(error), state: "stopped" });
       throw error;
@@ -436,6 +434,6 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
 export async function runResumeVerification(deps: VerificationDeps): Promise<void> {
   const { ctx, speaker } = deps;
   if (!requiresArtifactVerification(speaker.bot)) return;
-  await dispatchVerification(deps, `resume_verify_${ctx.runId ?? Date.now()}`, { label: "Checking the unfinished task", verificationIntent: "resume" });
+  await dispatchVerification(deps, "resume_verify", `${ctx.runId ?? Date.now()}`, { verificationIntent: "resume" });
   ctx.signal?.throwIfAborted();
 }

@@ -1,9 +1,9 @@
-import { addAttachment, addMessage, db, getObservation } from "../storage/db";
+import { addAttachment, addMessage, db, getObservation, updateMessage, type MessageRow } from "../storage/db";
 import { archiveIfLarge, splitHandle, withHandle } from "../prompt/observations";
 import { availableTools, executeTool } from "../tools/tools";
 import { STAGE_ICONS, STAGE_LABELS } from "../tools/toolMetadata";
 import { classifyFailure } from "../tools/failures";
-import { botIdentity, type BotHandoff } from "../team/botTypes";
+import { botIdentity, type BotHandoff, type BotIdentity } from "../team/botTypes";
 import { SUMMARY_TIME_REASON } from "./runBudget";
 import { log } from "../platform/log";
 import { BROWSER_COMMAND_HINT, isBrowserCommand } from "../integrations/browserGuidance";
@@ -23,6 +23,54 @@ import { waitDeadline, type LoopVerdict, type RunContext, type RunLedger, type S
  * exactly one result row, including calls refused or cancelled after Stop; the
  * loop's own throwIfAborted after the whole group is what ends the run.
  */
+
+/**
+ * A round is an assistant row, and the run announces every row it records (the owner's decision of 2026-11-13). The
+ * model's rounds and the calls the run makes for itself (an observation before the first round, verification, Jev's
+ * review, a recovery) are recorded and announced here alike, under the speaker's bot. The chat then builds the same
+ * rounds, with the same steps in them, while the run streams (lib/client/chatView.ts) as from the stored rows afterwards
+ * (lib/client/chatTurns.ts). Until then only the model's rounds were announced: a step the run took before the first of
+ * them had no row in the transcript, and the run's own rows were stored without a bot and reopened as the default one.
+ */
+export function recordRoundRow(ctx: Pick<RunContext, "conversationId" | "runId" | "emit">, speaker: { bot: BotIdentity },
+  extra: { state?: string; toolCalls?: string } = {}): MessageRow {
+  const bot = botIdentity(speaker.bot);
+  const row = addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, botSnapshot: JSON.stringify(bot), ...extra });
+  ctx.emit({ type: "speaker", messageId: row.id, bot });
+  return row;
+}
+
+/**
+ * The calls the run makes for itself, named by the prefix of their ids; a model's calls carry the provider's ids. The
+ * prefix is how the record tells the run's own rows from a model's response (isRunRecord): they carry the speaker's bot
+ * like any round, so a row without a bot no longer marks them.
+ */
+const RUN_CALLS = ["screen_context", "resume_verify", "inspect_verify", "verify", "jev", "recover", "stream_recovery"] as const;
+export type RunCall = typeof RUN_CALLS[number];
+
+/** One call the run makes for itself, on a round of its own. Without a key the call is named after the row that holds it. */
+export function recordRunCall(ctx: Pick<RunContext, "conversationId" | "runId" | "emit">, speaker: { bot: BotIdentity }, kind: RunCall,
+  name: string, key?: string): ToolCall {
+  const call = (suffix: string): ToolCall => ({ id: `${kind}_${suffix}`, type: "function", function: { name, arguments: "{}" } });
+  if (key !== undefined) {
+    const made = call(key);
+    recordRoundRow(ctx, speaker, { toolCalls: JSON.stringify([made]) });
+    return made;
+  }
+  const row = recordRoundRow(ctx, speaker), made = call(row.id);
+  updateMessage(row.id, "", "", JSON.stringify([made]));
+  return made;
+}
+
+/** A row the run recorded for its own calls (recordRunCall): an assistant row without text whose every call has the run's id. */
+export function isRunRecord(row: Pick<MessageRow, "role" | "content" | "tool_calls">): boolean {
+  if (row.role !== "assistant" || row.content.trim() || !row.tool_calls) return false;
+  try {
+    const calls: unknown = JSON.parse(row.tool_calls);
+    return Array.isArray(calls) && calls.length > 0
+      && calls.every(call => typeof call?.id === "string" && RUN_CALLS.some(kind => call.id.startsWith(`${kind}_`)));
+  } catch { return false; }
+}
 
 /** Never guess missing bytes in an action which can overwrite a file. */
 export function parseArguments(raw: string): Record<string, unknown> {
@@ -58,7 +106,7 @@ export function observeProgress(ctx: RunContext, name: string, args: Record<stri
 }
 
 export type DispatchDeps = { ctx: RunContext; speaker: Speaker; verdict: LoopVerdict; ledger: RunLedger; requestIndex: number;
-  label?: string; verificationIntent?: "resume"; handoff: (id: string, reason: string) => Promise<BotHandoff> };
+  verificationIntent?: "resume"; handoff: (id: string, reason: string) => Promise<BotHandoff> };
 export type RecordedToolOutcome = { result: Record<string, unknown>; detail: string; state: "done" | "error" | "stopped"; messageId: string };
 
 /** The tools that give work to a child run and return its result to this one. */
@@ -76,7 +124,8 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
   // Captured before executeTool so a handoff row keeps the sender's identity.
   const actingBot = botIdentity(speaker.bot);
   const name = call.function.name;
-  const label = deps.label ?? STAGE_LABELS[name] ?? `Running ${name}`;
+  // The tool's own label, as the record names the step (lib/client/chatTurns.ts): the same while the run streams and after it.
+  const label = STAGE_LABELS[name] ?? `Running ${name}`;
   const icon = STAGE_ICONS[name] ?? "search";
   ctx.emit({ type: "stage", id: call.id, label, icon, state: "active", taskPhase: toolTaskPhase(name) });
   let payload: string, detail: string;

@@ -15,6 +15,9 @@ import { executeTool } from "../lib/tools/tools.ts";
 import { asCodingWorker, asWorker } from "../lib/team/workerPolicy.ts";
 import { recordRunArtifacts } from "../lib/review/artifactRegistry.ts";
 import { hasVerifiableArtifacts } from "../lib/review/artifactVerification.ts";
+import { chatViewReducer, EMPTY_CHAT_VIEW } from "../lib/client/chatView.ts";
+import { toTurns } from "../lib/client/chatTurns.ts";
+import { GET as conversationRoute } from "../app/api/conversations/[id]/route.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -297,10 +300,41 @@ test("runResumeVerification records the saved checks as an archived verify_task 
   await runResumeVerification({ ctx: deps.ctx, speaker: deps.speaker, ledger, verdict });
   assert.equal(ledger.toolCount, 1);
   assert.deepEqual(rows().map(row => [row.role, row.name, row.state, row.tool_call_id]), [["assistant", "", "done", ""], ["tool", "verify_task", "error", `resume_verify_${deps.ctx.runId}`]]);
+  // 2026-11-13: the row that holds the call is recorded under the speaker's bot and announced first, as every row the run
+  // records is, and the step has the tool's own label, as the record names it. It was "Checking the unfinished task"
+  // while the run streamed and "Checking completion" once the chat was reopened (the owner's decision of 2026-11-13).
+  const [announced, ...stages] = events;
+  assert.deepEqual([announced.type, announced.messageId, announced.bot.id, JSON.parse(rows()[0].bot_snapshot).id], ["speaker", rows()[0].id, "spark", "spark"]);
   // The resume variant wraps verifyTask's own per-check stages in its own pair.
-  assert.deepEqual(events.map(event => [event.type, event.state, event.label]), [["stage", "active", "Checking the unfinished task"], ["stage", "active", "The output file exists"], ["stage", "error", "The output file exists"], ["stage", "error", "Checking the unfinished task"]]);
-  assert.match(events[3].detail, /^0\/\d+ checks passed/, "verifyTask owns the count; the wrapper only relays its detail.");
+  assert.deepEqual(stages.map(event => [event.type, event.state, event.label]), [["stage", "active", "Checking completion"],
+    ["stage", "active", "The output file exists"], ["stage", "error", "The output file exists"], ["stage", "error", "Checking completion"]]);
+  assert.match(stages[3].detail, /^0\/\d+ checks passed/, "verifyTask owns the count; the wrapper only relays its detail.");
   assert.equal(verdict.stagnating, false);
+});
+
+// 2026-11-13: a round is an assistant row, and the run announces every row it records (the owner's decision of 2026-11-13,
+// after the UI checks of 2026-11-12). Only the model's rounds were announced, so Continue's verification, which runs
+// before the first of them, belonged to no round while the run streamed: the transcript had no row for it, while Run
+// details counted it, and the reopened chat showed it in a round of its own.
+test("a step taken before the first round rides with the row that recorded it, in the stream as in the reopened chat", async () => {
+  const { deps, ledger, conversation, rows, events, verdict } = setup();
+  const runId = deps.ctx.runId;
+  addMessage(conversation.id, "user", "Continue", { runId });
+  saveContract(conversation.id, { objective: "Write out.txt", scope: [], constraints: [], acceptance: [], decisions: [], risks: [], proposedBy: "agent", runId,
+    checks: [{ kind: "file_exists", target: "out.txt", description: "The output file exists" }] });
+  await runResumeVerification({ ctx: deps.ctx, speaker: deps.speaker, ledger, verdict });
+  let live = chatViewReducer(EMPTY_CHAT_VIEW, { type: "turnAdded", id: "live", question: "Continue", attachments: [] });
+  const stream = { type: "streamEvent", turnId: "live", conversationId: conversation.id, fallbackBotId: "spark" };
+  for (const event of events) live = chatViewReducer(live, { ...stream, event });
+  const request = new Request(`http://localhost/api/conversations/${conversation.id}`);
+  const snapshot = await (await conversationRoute(request, { params: Promise.resolve({ id: conversation.id }) })).json();
+  const stored = toTurns(snapshot.messages, snapshot.runs).at(-1), recorded = new Set(stored.stages.map(stage => stage.id));
+  // Per round: who speaks and the recorded steps it took. The stream also shows the per-check rows, which are not recorded.
+  const rounds = turn => (turn.responses ?? []).map(part => [part.id, part.bot.id,
+    (part.steps ?? []).filter(step => recorded.has(step.id)).map(step => [step.id, step.label, step.state])]);
+  const row = rows().find(item => item.role === "assistant");
+  assert.deepEqual(rounds(stored), [[row.id, "spark", [[`resume_verify_${runId}`, "Checking completion", "error"]]]]);
+  assert.deepEqual(rounds(live.turns[0]), rounds(stored), "the stream builds the same round, with the same step, as the record");
 });
 
 test("a stale acknowledgement on the last round or after the time reserve is retracted and goes straight to needs_review, without a repair", async () => {
@@ -353,7 +387,10 @@ test("a reviewer outage leaves a completed run completed, while an advisory conc
   assert.equal(await evaluateFinalAnswer(outage.deps, outage.round("The report is written.")), "break");
   assert.equal(outage.verdict.status, "completed"); assert.equal(outage.verdict.finalReason, "");
   assert.deepEqual(outage.rows().map(row => [row.role, row.name, row.state]), [["assistant", "", "done"], ["tool", "review_answer", "warning"]]);
-  assert.deepEqual(outage.events.map(event => [event.type, event.state]), [["stage", "active"], ["stage", "warning"]]);
+  // 2026-11-13: the review's row is announced (`speaker`) before its step, as every row the run records is (the owner's
+  // decision of 2026-11-13); until then the step rode with whichever round had spoken last.
+  assert.deepEqual(outage.events.map(event => [event.type, event.state ?? event.messageId]),
+    [["speaker", outage.rows()[0].id], ["stage", "active"], ["stage", "warning"]]);
   assert.match(JSON.parse(outage.rows()[1].content).detail, /HTTP 503/);
   const flagged = setup(); // setup() resets the provider environment, so the reviewer settings are applied again below.
   const jev = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body, { unsupported_completion: .95 }, "jev-test")))); cleanups.push(() => jev.close());

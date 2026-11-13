@@ -313,7 +313,13 @@ try {
       assert.equal(await page.getByRole("button", { name: /^Continue/ }).count(), 0, "a completed run offers no Continue");
       await openDetails();
       assert.equal(await reviewReason.textContent(), "Leans toward a problem: All tests pass (leaning Unmet). Check the answer before relying on it.");
-      assert.equal((await (await reviewStep("warning")).locator("small").first().textContent()).trim(), reason);
+      // 2026-11-13: the review step says that the verified result stands. That was a second step, "Jev could not confirm the
+      // answer", which only the stream had, so Run details lost it when the run ended (UI checks of 2026-11-12, "Observed
+      // and left for a decision"); it is now the line of the review step itself, recorded and streamed alike
+      // (reviewAnswerWithJev in lib/agent/runLoopCompletion.ts, the owner's decision of 2026-11-13).
+      assert.equal((await (await reviewStep("warning")).locator("small").first().textContent()).trim(),
+        `${reason} The verified result stands; this is a warning for the reader.`);
+      assert.equal(await page.locator(".sp-run-steps li").filter({ hasText: "Jev could not confirm the answer" }).count(), 0, "one review step, not two");
       // The verification the result stands on is in the same list, before the review.
       const verified = page.locator(".sp-run-steps li").filter({ hasText: "Checking completion" });
       assert.deepEqual([await verified.getAttribute("data-state"), (await verified.locator("small").first().textContent()).trim()], ["done", "1/1 checks passed; 1/1 requirements covered"]);

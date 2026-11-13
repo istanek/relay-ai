@@ -3,7 +3,8 @@ import { endCodeProgress } from "./codeProgress";
 import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, OUTPUT_RECOVERY_STRICT_HINT, PROSE_CONTINUATION_HINT } from "./outputBudget";
 import { InterruptedModelStreamError } from "../models/interruptedStream";
 import { providerWords } from "../models/modelEndpointError";
-import { botIdentity } from "../team/botTypes";
+import { botIdentity, DEFAULT_BOT, type BotIdentity } from "../team/botTypes";
+import { recordRunCall } from "./runLoopDispatch";
 import { log } from "../platform/log";
 import type { TurnConfig } from "../models/provider";
 import type { OutputBudget, RecoveryCounters, RunContext, RunLedger, Speaker } from "./runLoopState";
@@ -75,10 +76,8 @@ export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: Ru
   ctx.emit({ type: "replace_reply", text: round.earlierProse, rejectedMessageId: round.storedId, reason: replaced });
   if (ctx.runId) endCodeProgress(ctx.runId, ctx.emit);
   const detail = recovery.detail(reasoningChange);
-  const id = `stream_recovery_${round.storedId}`;
+  const { id } = recordRunCall(ctx, speaker, "stream_recovery", "recover_stream", round.storedId);
   const botSnapshot = JSON.stringify(botIdentity(speaker.bot));
-  addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, botSnapshot,
-    toolCalls: JSON.stringify([{ id, type: "function", function: { name: "recover_stream", arguments: "{}" } }]) });
   addMessage(ctx.conversationId, "tool", JSON.stringify({ ...flags, incompleteCallsExecuted: false, instruction }),
     { runId: ctx.runId, botSnapshot, name: "recover_stream", toolCallId: id, detail });
   ctx.emit({ type: "stage", id, label, icon: "list", state: "active", detail });
@@ -104,12 +103,13 @@ export type OutputCutoff = { kind: CutoffKind; tools: { name: string; argumentCh
 export const outputCutoff = (content: string, cutOff: { name: string; argumentChars: number }[] = []): OutputCutoff =>
   ({ kind: cutOff.length ? "tool" : content.trim() ? "prose" : "reasoning", tools: cutOff });
 
-export function recordOutputRecovery(cfg: TurnConfig, ctx: RunContext, storedId: string, counters: RecoveryCounters, budget: OutputBudget, cutoff: OutputCutoff = { kind: "reasoning", tools: [] }, round?: number, strict = false): void {
+/** speaker: whose round was cut off; a caller outside the loop that names none records under the default bot. */
+export function recordOutputRecovery(cfg: TurnConfig, ctx: RunContext, storedId: string, counters: RecoveryCounters, budget: OutputBudget,
+  cutoff: OutputCutoff = { kind: "reasoning", tools: [] }, round?: number, strict = false, speaker: { bot: BotIdentity } = { bot: DEFAULT_BOT }): void {
   counters.outputRecoveries += 1; budget.recoveringOutput = true;
   if (round !== undefined) counters.lastOutputRecoveryRound = round;
   log("info", "run.guard", { runId: ctx.runId, guard: "output-recovery", kind: cutoff.kind, maxTokens: cfg.maxTokens, recovery: counters.outputRecoveries });
   const reasoningChange = reduceOutputReasoning(cfg);
-  const id = `recover_${storedId}`;
   const limit = `${cfg.maxTokens.toLocaleString("en-US")}-token`;
   const names = [...new Set(cutoff.tools.map(tool => tool.name))].join(", "), chars = cutoff.tools.reduce((sum, tool) => sum + tool.argumentChars, 0);
   const detail = cutoff.kind === "tool"
@@ -117,8 +117,10 @@ export function recordOutputRecovery(cfg: TurnConfig, ctx: RunContext, storedId:
     : cutoff.kind === "prose"
       ? `The answer was cut off at the ${limit} response limit. Retrying with a request to continue exactly where it stopped${reasoningChange}; the token limit is unchanged.`
       : `The model used its ${limit} response budget on reasoning. Retrying with a request for smaller concrete steps${reasoningChange}; the token limit is unchanged.`;
-  // Unlike recover_stream, these rows carry no speaker snapshot; reopened chats attribute them to the default bot.
-  addMessage(ctx.conversationId, "assistant", "", { runId: ctx.runId, toolCalls: JSON.stringify([{ id, type: "function", function: { name: "recover_output", arguments: "{}" } }]) });
+  const { id } = recordRunCall(ctx, speaker, "recover", "recover_output", storedId);
   addMessage(ctx.conversationId, "tool", JSON.stringify({ detail, instruction: strict ? OUTPUT_RECOVERY_STRICT_HINT : cutoff.kind === "prose" ? PROSE_CONTINUATION_HINT : OUTPUT_RECOVERY_HINT, noActionExecuted: true }), { runId: ctx.runId, name: "recover_output", toolCallId: id, detail, state: "done" });
+  // Started and finished, as recover_stream's step: the chat adds no step it first hears of as done (lib/client/chatView.ts),
+  // so with only "done" the step was in Run details afterwards and never in the stream.
+  ctx.emit({ type: "stage", id, label: "Recovering from response limit", detail, icon: "list", state: "active" });
   ctx.emit({ type: "stage", id, label: "Recovering from response limit", detail, icon: "list", state: "done" });
 }

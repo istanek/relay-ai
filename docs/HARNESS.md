@@ -294,6 +294,15 @@ written. A Continue first runs the saved checks again (section 7). Then **one ro
 | Request | `streamTurn` (`lib/models/provider.ts`). Text and reasoning are streamed into an `active` assistant row |
 | Outcome | A failed or unusable response and an output cut-off are handled as in section 7. Tool calls run in order through `dispatchToolCall` (`lib/agent/runLoopDispatch.ts`): every recorded call gets exactly one result row, also when it is refused or stopped, and every result is measured by `RunProgress`. An answer without tool calls goes to `evaluateFinalAnswer` (section 8), which continues the loop or ends it |
 
+**A round is an assistant row.** Every assistant row the run records is written by `recordRoundRow`
+(`lib/agent/runLoopDispatch.ts`) under the speaker's bot and announced with a `speaker` event: the model's rounds, and
+the calls the run makes for itself (`recordRunCall`: the screen observation before the first round, verification,
+Jev's review, the two recoveries). The chat pairs each step with the round that holds its call while the run streams
+(`lib/client/chatView.ts`) as it does from the stored rows afterwards (`lib/client/chatTurns.ts`). A step's label is
+its tool's (`lib/tools/toolMetadata.ts`) in both, except that the recovery of an unusable response names its cause
+while the run streams. The prefix of a run call's id tells it from a model's response
+(`isRunRecord`, used by `runAnswer` in `lib/agent/execution.ts`).
+
 **Why the prompt head is byte-stable.** llama.cpp and cloud prompt caches reuse only the prefix a request shares with
 the previous one, so prompts are append-only (`lib/prompt/runContext.ts`). The head (system prompt, persona, tool
 catalog, a frozen memory snapshot from `lib/prompt/promptHead.ts`) is kept the same for every request of a
@@ -596,8 +605,10 @@ thresholds of `REVIEW_THRESHOLDS` (`lib/review/reviewPresentation.ts`), which ar
 | `needs_review` | a concern, an explained blocker, or an abstention whose problem side holds at least `PROBLEM_LEAN` (0.70) of the deciding probability | ends as `needs_review` with Jev's reason, unless one of the rules below applies |
 
 - **Advisory on verified work.** When the task's verification passed and is current, an `uncertain` review is a
-  warning shown with the result and the run completes. The same holds for a specialist that delivered all its files
-  and for a consultant whose answer delivers findings. A `concern` still holds the answer back.
+  warning shown with the result and the run completes. Where the review would otherwise have held the answer back, the
+  review step's own line adds that the verified result stands; there is no separate step for it. The same holds for a
+  specialist that delivered all its files and for a consultant whose answer delivers findings. A `concern` still holds
+  the answer back.
 - **One repair per specific finding.** When the review names a defect that evidence backs (a requirement decided unmet
   with high confidence, a source passage that contradicts a claim, a citation with no recorded source),
   `decideReviewRecovery` (`lib/review/reviewRecovery.ts`) asks for a complete revised answer; meanwhile only reading,

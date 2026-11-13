@@ -74,16 +74,21 @@ test("S1: one tool round then prose emits plan, context, speaker, stage pair and
   for (const row of trace.assistantRows) assert.match(row.bot_snapshot, /"id":"spark"/);
 });
 
-test("S2: a reasoning-only output cutoff recovers once through a recover_output pair whose assistant row carries no bot snapshot", async () => {
+// 2026-11-13: a round is an assistant row, and the run announces every row it records under the speaker's bot (the
+// owner's decision of 2026-11-13, lib/agent/runLoopDispatch.ts recordRoundRow). The recover_output row was written
+// without a snapshot and not announced, and its step was emitted only as done, which the chat never shows live
+// (lib/client/chatView.ts): it was in Run details afterwards and never while the run worked. S2 and S5 follow it.
+test("S2: a reasoning-only output cutoff recovers once through a recover_output pair on an announced row with the speaker snapshot", async () => {
   const trace = await scenario((body, response, count) => {
     if (count === 1) reply(response, { thinking: "Long deliberation without an answer", finish: "length" });
     else reply(response, { content: "Concise answer after recovery." });
   });
-  assert.deepEqual(trace.events, ["plan", "context", "speaker:<msg>", "thinking", "stage:recover_<msg>:done", "context", "speaker:<msg>", "delta", "stats"]);
+  assert.deepEqual(trace.events, ["plan", "context", "speaker:<msg>", "thinking", "speaker:<msg>", "stage:recover_<msg>:active", "stage:recover_<msg>:done",
+    "context", "speaker:<msg>", "delta", "stats"]);
   assert.deepEqual(trace.shape, [USER, PROSE, CALLS, TOOL("recover_output"), PROSE]);
   assert.equal(trace.outcome.status, "completed"); assert.equal(trace.outcome.stats.rounds, 2); assert.equal(trace.outcome.stats.toolCalls, 0);
   assert.equal(trace.assistantRows[0].reasoning, "Long deliberation without an answer"); assert.equal(trace.assistantRows[0].content, "");
-  assert.equal(trace.assistantRows[1].bot_snapshot, "", "recover_output rows are written without a speaker snapshot.");
+  assert.match(trace.assistantRows[1].bot_snapshot, /"id":"spark"/, "recover_output rows are written with the speaker snapshot.");
   assert.match(trace.assistantRows[0].bot_snapshot, /"id":"spark"/);
   assert.match(trace.toolRows[0].content, /4,096-token response budget on reasoning/);
   assert.equal(JSON.parse(trace.toolRows[0].content).noActionExecuted, true);
@@ -137,12 +142,14 @@ test("S5: an interrupted stream recovers once through a recover_stream pair whos
     if (count === 1) { response.writeHead(200, { "content-type": "text/event-stream" }); response.end(`data: ${JSON.stringify({ choices: [{ delta: { content: "Unfinished candidate" } }] })}\n\n`); return; }
     reply(response, { content: "Recovered answer." });
   });
-  assert.deepEqual(trace.events, ["plan", "context", "speaker:<msg>", "delta", "replace_reply:<msg>", "stage:stream_recovery_<msg>:active", "stage:stream_recovery_<msg>:done", "context", "speaker:<msg>", "delta", "stats"]);
+  // 2026-11-13: the recovery's row is announced before its step (see S2).
+  assert.deepEqual(trace.events, ["plan", "context", "speaker:<msg>", "delta", "replace_reply:<msg>", "speaker:<msg>", "stage:stream_recovery_<msg>:active",
+    "stage:stream_recovery_<msg>:done", "context", "speaker:<msg>", "delta", "stats"]);
   assert.deepEqual(trace.shape, [USER, ["assistant", "", "rejected", false, false], CALLS, TOOL("recover_stream"), PROSE]);
   assert.equal(trace.outcome.status, "completed"); assert.equal(trace.outcome.reason, ""); assert.equal(trace.outcome.stats.rounds, 2); assert.equal(trace.outcome.stats.toolCalls, 0);
   assert.equal(trace.requests.length, 2);
   assert.equal(trace.assistantRows[0].content, "Unfinished candidate", "The interrupted text stays on the rejected row; the view drops it through replace_reply.");
-  for (const row of trace.assistantRows) assert.match(row.bot_snapshot, /"id":"spark"/, "recover_stream rows keep the speaker snapshot, unlike recover_output in S2.");
+  for (const row of trace.assistantRows) assert.match(row.bot_snapshot, /"id":"spark"/, "recover_stream rows keep the speaker snapshot, as in S2.");
   const recovery = JSON.parse(trace.toolRows[0].content);
   assert.equal(recovery.interrupted, true); assert.equal(recovery.incompleteCallsExecuted, false); assert.match(recovery.instruction, /^Continue the original task/);
   assert.match(trace.toolRows[0].detail, /^The provider interrupted the response\. Its incomplete text and tool calls were discarded\./);
