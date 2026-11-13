@@ -44,6 +44,9 @@ more per call, and the source is reorganized and documented for people who want 
 - **A review you ask for.** When your request has a teammate review the result, the task finishes only once that
   teammate has reviewed the files as they are. The coordinator is told so with each review: what it repairs
   afterwards is reviewed once more, and a finding it leaves as it is belongs in its answer.
+- **A coding task started in any bot's chat.** When you ask a bot other than the coordinator for code and choose
+  that the worker writes it and the coordinator reviews, the task now runs. Before, the coordinator could not record
+  the task in a chat that was not its own, no worker started and the run ended as needing review.
 
 ## Built-in browser
 
@@ -55,6 +58,9 @@ more per call, and the source is reorganized and documented for people who want 
   `click`, `fill`, `select`, `focus`, `press`, `reload`, `viewport`, `wait` and `wait_for` mean the same in both. An
   agent can try the steps of a check in the browser exactly as it wrote them, and write the steps it tried into a
   check. The tool's former `type` action is `fill`; a list is chosen from with `select`.
+- **Stop and "Send now" while a page loads or the agent waits.** Interrupting the browser during an open, a
+  snapshot, a scroll or a wait ends that step as an interruption, and Stop closes the browser window. Before, such
+  an interruption ended in an internal error and Stop could leave the window open.
 
 ## Files and model connections
 
@@ -62,6 +68,15 @@ more per call, and the source is reorganized and documented for people who want 
   A change made by anyone else in between is still noticed and refused.
 - **A request that did not arrive.** When a model server answers that it did not receive a request whole, the same
   request is sent once more instead of ending the run.
+
+## Settings
+
+- **Save settings keeps your draft.** Save was refused, with only "Reload saved values (discard this draft)" on
+  offer, in three situations where nothing you were editing had changed: after an MCP server, a voice key or the
+  model library's token was saved in the same Settings window; after a local model was loaded while Settings was
+  open; and while another program, such as a backup or a virus scan, held the encrypted key file. The first two now
+  save. In the third, Settings says that the file could not be read and that trying again in a moment helps. A
+  change made to the same settings somewhere else is still detected and still refused.
 
 ## Diagnostics
 

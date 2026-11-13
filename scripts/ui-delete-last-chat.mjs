@@ -14,6 +14,9 @@ import { appWindow, buildDirectory, launchFolder } from "../tests/helpers.mjs";
 // Actual Electron/main.js + production HTTP routes. Only the historical SQLite
 // classification is seeded; no browser routes, model responses or services are mocked.
 // Run against immutable baseline/fixed stages, never the user's profile.
+// Usage, from the stage: SPARK_BUILD_DIR=<build folder> SPARK_PLAYWRIGHT_MODULE=<stage>/node_modules/playwright/index.mjs
+//   node scripts/ui-delete-last-chat.mjs <stage> [deleted|blocked]
+// "deleted" (the default) is what a stage with the fix shows; "blocked" is what a baseline from before it shows.
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const stage = resolve(process.argv[2] || root), expected = process.argv[3] || "deleted";
 assert.ok(["blocked", "deleted"].includes(expected));

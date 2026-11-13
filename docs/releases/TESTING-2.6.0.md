@@ -86,6 +86,19 @@ When packages for these platforms are added to the release, use the [macOS guide
 [Linux guide](../LINUX-PREVIEW.md), check About, a short chat, and the team task above. On Linux, Local models
 should show **Linux · vLLM**.
 
+## Settings
+
+Open Settings, type a new API key into a connection without saving, switch to Accounts and MCP, add or remove an MCP
+server there, then press Save settings. The save should go through and keep the key you typed. Settings should ask
+you to "Reload saved values (discard this draft)" only when the same settings were really changed elsewhere, for
+example in a second window.
+
+## A coding task from another bot's chat
+
+In a new chat with a bot that is not the coordinator, ask for a small page with a test, and in the dialog "Choose
+who writes the code" pick the option where the coding worker writes it and the coordinator reviews. The worker
+should start; a run that ends at once with "No coding worker has run" is a failure to report.
+
 ## Reporting a failure
 
 Send the prompt, the approximate duration, the operating system and architecture, the About version, the bots'

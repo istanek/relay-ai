@@ -1,5 +1,8 @@
 // Actual Electron/API/SQLite deletion, with sanitized persisted metadata from an
 // actual cancelled image request. This replays its terminal state, not generation.
+// Usage, from the stage: SPARK_BUILD_DIR=<build folder> SPARK_PLAYWRIGHT_MODULE=<stage>/node_modules/playwright/index.mjs
+//   node scripts/ui-delete-cancelled-image.mjs <stage> [deleted|blocked]
+// "deleted" (the default) is what a stage with the fix shows; "blocked" is what a baseline from before it shows.
 // 2026-11-13: the loader, as in ui-jev-usage.mjs. The fixture imports lib/*.ts into this process, and Node alone does
 // not resolve the extensionless imports between those sources (scripts/README.md). lib/storage/db.ts imports
 // ../harness/contract since efe5ef3, so plain `node` stopped with ERR_MODULE_NOT_FOUND before the app was opened.

@@ -70,6 +70,9 @@ section gives their dates.
 
 **The harness**, newest first:
 
+- [UI-CHECKS-2026-11-12.md](reports/UI-CHECKS-2026-11-12.md): the first group run of the UI checks since
+  2026-10-10, before the 2.6.0 release: 25 of 63 failed, six defects of the application behind them and the
+  checks that had gone stale, with the commit behind each.
 - [LIVE-RUN-2026-11-12.md](reports/LIVE-RUN-2026-11-12.md): one team task on the 2.6.0 build with real models,
   66 minutes and two Continues; the eight findings and the change made for each.
 - [HARNESS-AUDIT-2026-11-11.md](reports/HARNESS-AUDIT-2026-11-11.md) (Czech; in English as
