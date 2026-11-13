@@ -256,8 +256,10 @@ When the steps use the page's controls, the verifier also observes the fresh
 page before them (`comparableBeforeSteps`). An assertion that passes, and was
 already true then, is returned with `heldBeforeSteps: true`, and `verify_task`
 adds to its detail that a page whose controls do nothing would pass too
-(`HELD_BEFORE_STEPS` in `lib/review/browserAcceptance.ts`). It stays a pass;
-whether the check is strong enough is the task owner's decision.
+(`HELD_BEFORE_STEPS` in `lib/review/browserAcceptance.ts`). It stays a pass, but
+it does not prove a behavior requirement (`requirementStatus` in
+`lib/harness/contract.ts`); for any other requirement whether the check is
+strong enough is the task owner's decision.
 
 A result does not prove what the steps and the assertion do not state: other
 inputs and other paths through the page, behavior in another browser or at

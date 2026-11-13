@@ -6,8 +6,9 @@ export type BrowserAssertion = { assertion: NonNullable<AcceptanceCheck["asserti
 export type BrowserAssertionResult = { passed: boolean; assertion: BrowserAssertion; matched: number; detail: string; elements: Record<string, unknown>[]; heldBeforeSteps?: true };
 
 /**
- * Said on a passing check that proves little about its steps. It stays a pass: whether the check is strong enough is the
- * task owner's call, and this is the fact they decide it by.
+ * Said on a passing check that proves little about its steps. It stays a pass. It does not prove a behavior requirement
+ * (requirementStatus in lib/harness/contract.ts); for any other requirement whether it is strong enough is the task
+ * owner's call, and this is the fact they decide it by.
  */
 export const HELD_BEFORE_STEPS = "it was already true before the steps ran, so a page whose controls do nothing would pass too. "
   + "The task owner can replace the check with revise_checks so that it asserts what only the steps make true";

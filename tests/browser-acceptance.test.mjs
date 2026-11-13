@@ -146,6 +146,34 @@ test('a passing check that was already true before its steps stays a pass and sa
   assert.equal(comparableBeforeSteps({ assertion: 'webgl_rendered', animated: true }, steps), false, 'motion over time');
 });
 
+test('a check already true before its steps does not prove a behavior, and stays enough for what is there', async () => {
+  // Owner's decision after the live run of 2026-11-12 (finding 1): five text checks of words the page showed before any
+  // click covered five behaviors, and the run completed. The checks stay passes; the behaviors are not proven.
+  const { context, root } = setup();
+  const steps = [{ action: 'click', selector: '#descend' }];
+  const weak = { kind: 'browser', target: 'index.html', assertion: 'text_contains', selector: 'body', expected: 'm', description: 'Descending changes the depth', steps };
+  const strong = { ...weak, selector: '#depth', expected: '10 m', description: 'One descent reaches 10 m' };
+  // The page itself is checked too (an independent artifact check, without steps).
+  globalThis.__sparkChatVerifyHtml = async input => ({ passed: true, pagePassed: true, errors: [], completedSteps: input.steps?.length ?? 0,
+    assertions: (input.assertions ?? []).map(assertion => ({ assertion, passed: true, matched: 1, detail: 'Expected text found', elements: [], ...(assertion.expected === 'm' ? { heldBeforeSteps: true } : {}) })) });
+  await executeTool('set_task_contract', { objective: 'Build a working page', requirements: [
+    { requirement: 'Descending changes the depth', kind: 'behavior', checks: [weak] },
+    { requirement: 'One descent reaches 10 m', kind: 'behavior', checks: [{ ...weak, description: 'Depth shows metres' }, strong] },
+    { requirement: 'The page shows the depth in metres', kind: 'artifact', checks: [{ ...weak, description: 'Metres are shown' }] },
+  ] }, context);
+  const verified = await verifyTask(context.conversationId, root, context.signal, undefined, context.runId);
+  assert.deepEqual(verified.results.filter(result => !result.passed).map(result => [result.check.kind, result.check.description, result.detail]), [], 'every check passed');
+  const [only, both, artifact] = verified.acceptanceCoverage.requirements;
+  assert.equal(only.state, 'unverified', 'its only check was true before the click');
+  assert.equal(only.needsCheck, true, 'another verification cannot help; another check can');
+  assert.equal(only.detail, 'needs a check whose steps make it true: c1 was already true before the steps ran; '
+    + 'replace it with revise_checks so that it asserts what only the steps make true');
+  assert.equal(both.state, 'covered', 'a second check that the click makes true proves it');
+  assert.equal(artifact.state, 'covered', 'what a page shows is proven by what it shows');
+  assert.equal(verified.acceptanceCoverage.complete, false);
+  assert.equal(verified.passed, false);
+});
+
 test('missing assertion evidence fails closed even if a runtime returns passed', async () => {
   const { context, root } = setup();
   globalThis.__sparkChatVerifyHtml = async () => ({ passed: true, pagePassed: true, errors: [] });

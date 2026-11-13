@@ -212,7 +212,10 @@ and a file's text, or what a page shows when it opens, cannot show that.
 `focus`, `press`) and its assertion reads the page, the verifier also observes the fresh page before the steps
 (`comparableBeforeSteps`). If the assertion already held there and passes after the steps, the result stays a pass and
 its detail adds `HELD_BEFORE_STEPS` (`lib/review/browserAcceptance.ts`): a page whose controls do nothing would pass
-too, so the owner may want a stronger check. It is a fact for the task owner, not a gate.
+too. Such a check does not prove a **behavior** requirement (`requirementStatus`): when every check that could prove
+one held before its steps, the requirement stays unverified and "needs a check whose steps make it true", naming the
+checks to replace. For any other requirement it is a fact for the task owner, not a gate. (Owner's decision after the
+live run of 2026-11-12, where five such checks covered five behaviors.)
 
 ## 5. Roles
 
@@ -670,7 +673,7 @@ abstract). Where they differ from the code, the code is right. What a reader of 
 
 | Limit | Detail |
 |---|---|
-| Check strength is not judged | A check proves what it asserts and nothing more. The "already true before the steps" note exists only for browser checks with steps that use the page's controls, and it is advice; a weak check of another kind passes without comment |
+| Check strength is not judged | A check proves what it asserts and nothing more. The "already true before the steps" note exists only for browser checks with steps that use the page's controls; it keeps such a check from proving a behavior and is advice otherwise. A weak check of another kind passes without comment |
 | `source_read` proves behavior | `checkProves` accepts it for behavior and artifact requirements as well as source ones. Whether it should is an open decision |
 | A failed `verify_task` ends a worker's batch | `closeVerifiedWorkerBatch` returns control to the coordinator on any result, so a wrong check costs a handback and a new batch. Open decision |
 | The blocked-answer counter | It is keyed by the reason text for the whole run (`handleBlocked`). Kept on purpose: counting only repeats without new evidence would loosen the guard against endless repair loops |

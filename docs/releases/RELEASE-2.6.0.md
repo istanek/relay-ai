@@ -12,8 +12,9 @@ more per call, and the source is reorganized and documented for people who want 
   are a ledger: a check can be added at any time, and a wrong check can be replaced only with a stated reason. The
   replaced check stays visible in Run details, so a task cannot be made to pass by quietly weakening its test.
 - **A behavior needs a check that uses it.** "Clicking Add puts the item in the cart" is proved by a browser check
-  that clicks, a command or a project test, never by what a page shows when it opens or by text in a file. When a
-  browser check passes although it was already true before its steps ran, the result says so.
+  that clicks, a command or a project test, never by what a page shows when it opens or by text in a file. A
+  browser check that was already true before its steps ran says so, and does not prove a behavior: the task is not
+  finished until a check shows what only the click, the typing or the key press makes true.
 - **One decision per final answer.** When the agent says it is done, the app decides from recorded evidence:
   complete, verify now, not finished (with what can still be done), or stop for your review. An unfinished answer is
   sent back with its reason; when the same unfinished state comes back a third time, the run ends with that reason

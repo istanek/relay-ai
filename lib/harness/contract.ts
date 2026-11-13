@@ -222,8 +222,11 @@ export function reviseChecks(input: ReviseInput, previous: TaskContract | null, 
 // ---------------------------------------------------------------------------------------------------------
 // Status: which requirements are proven by a set of check results.
 
-/** One check's computed outcome. Keyed by check id; project checks by their name. */
-export type CheckOutcome = { passed: boolean; detail: string };
+/**
+ * One check's computed outcome. Keyed by check id; project checks by their name. heldBeforeSteps: a browser check that
+ * passed, and was already true on the fresh page before its steps (lib/review/browserAcceptance.ts).
+ */
+export type CheckOutcome = { passed: boolean; detail: string; heldBeforeSteps?: true };
 export type Outcomes = { checks: Record<string, CheckOutcome>; projectChecks?: Record<string, CheckOutcome> };
 
 export type RequirementStatus = {
@@ -268,9 +271,11 @@ function requirementStatus(contract: TaskContract, requirement: Requirement, out
   const base = { id: requirement.id, text: requirement.text, kind: requirement.kind };
   const checks = checksOf(contract, requirement.id);
   const projects = requirement.projectChecks ?? [];
-  const proves = checks.some(check => checkProves(requirement.kind, check))
-    || projects.some(name => requirement.kind === "artifact" || (requirement.kind === "behavior" && projectCheckRunsBehavior(name)));
-  if (!proves) {
+  const provers = [
+    ...checks.filter(check => checkProves(requirement.kind, check)).map(check => check.id),
+    ...projects.filter(name => requirement.kind === "artifact" || (requirement.kind === "behavior" && projectCheckRunsBehavior(name))),
+  ];
+  if (!provers.length) {
     const need = requirement.kind === "behavior" ? "a check that uses it (a browser check with a click, fill, select, press, focus or reload step, a command or a project test)"
       : requirement.kind === "source" ? "a source_url or source_read check" : "a check";
     return { ...base, state: "unverified", detail: `${NEEDS}${need}; add one with revise_checks`, needsCheck: true };
@@ -289,6 +294,14 @@ function requirementStatus(contract: TaskContract, requirement: Requirement, out
   if (gone.length) return { ...base, state: "unverified", detail: `${gone.map(item => item.id).join(", ")} did not run in the last verification: `
     + "the project no longer has it, or it was left out. Link a project check that runs, or add a command check, with revise_checks" };
   if (missing.length) return { ...base, state: "unverified", detail: `no result yet for ${missing.map(item => item.id).join(", ")}; run verify_task` };
+  // A behavior is proven by a check whose steps made it true. One that held on the fresh page as well would pass on a
+  // page whose controls do nothing: it stays a passed check, and does not prove the behavior (owner's decision after
+  // the live run of 2026-11-12, finding 1). Every other kind of requirement is about what is there, not what happens.
+  if (requirement.kind === "behavior" && results.every(item => !provers.includes(item.id) || item.outcome!.heldBeforeSteps)) {
+    const held = results.filter(item => item.outcome!.heldBeforeSteps).map(item => item.id);
+    return { ...base, state: "unverified", needsCheck: true, detail: `${NEEDS}a check whose steps make it true: ${held.join(", ")} `
+      + `${held.length === 1 ? "was" : "were"} already true before the steps ran; replace it with revise_checks so that it asserts what only the steps make true` };
+  }
   return { ...base, state: "covered", detail: `${results.length} check${results.length === 1 ? "" : "s"} passed` };
 }
 

@@ -29,7 +29,8 @@ export const contractDigest = (conversationId: string) => {
 /** Check results keyed the way the contract refers to them: contract checks by id, project checks by name. */
 function checkOutcomes(results: readonly CheckResult[], projectResults: readonly CheckResult[] = []): Outcomes {
   const checks: Outcomes["checks"] = {}, projectChecks: NonNullable<Outcomes["projectChecks"]> = {};
-  for (const result of results) if (result.checkId) checks[result.checkId] = { passed: result.passed, detail: result.detail };
+  for (const result of results) if (result.checkId) checks[result.checkId] = { passed: result.passed, detail: result.detail,
+    ...(result.passed && (result.evidence as { assertion?: { heldBeforeSteps?: true } } | null)?.assertion?.heldBeforeSteps ? { heldBeforeSteps: true as const } : {}) };
   for (const result of projectResults) projectChecks[result.check.description] = { passed: result.passed, detail: result.detail };
   return { checks, projectChecks };
 }
