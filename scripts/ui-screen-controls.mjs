@@ -55,7 +55,17 @@ try {
     const geometry = [];
     for (const [label, width, height] of [['normal', 1280, 850], ['narrow', 460, 760]]) {
       await app.evaluate(({ BrowserWindow }, size) => { const window = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http')); window.setMinimumSize(0, 0); window.setContentSize(size.width, size.height); }, { width, height });
-      await page.waitForFunction(expected => innerWidth === expected, width);
+      // 2026-11-13: a wait that ends without the width says what the window was instead (one run in twelve on the stage
+      // of 1678cb0 stopped here, with nothing in the app's log).
+      await page.waitForFunction(expected => innerWidth === expected, width).catch(async error => {
+        const state = await app.evaluate(({ BrowserWindow }) => {
+          const window = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('http'));
+          return { bounds: window.getBounds(), content: window.getContentBounds(), visible: window.isVisible(), minimized: window.isMinimized(),
+            maximized: window.isMaximized(), fullScreen: window.isFullScreen(), zoom: window.webContents.getZoomFactor() };
+        }).catch(() => null);
+        const inner = await page.evaluate(() => innerWidth).catch(() => '?');
+        throw new Error(`${mode} ${label}: innerWidth ${inner} of ${width}; window ${JSON.stringify(state)}`, { cause: error });
+      });
       const boxes = await Promise.all([chrome, screenshot, share].map(control => control.boundingBox()));
       assert.ok(boxes.every(box => box && box.x >= 0 && box.x + box.width <= width + 1), `${mode} ${label}: controls fit`);
       const centers = boxes.map(box => box.y + box.height / 2); assert.ok(Math.max(...centers) - Math.min(...centers) <= 2, `${mode} ${label}: three direct controls share one row`);
