@@ -577,7 +577,10 @@ Jev on; three parts switch off separately (`jevEnabled` in `lib/storage/harnessS
 
 **What the final review is asked.** It receives the request, the candidate answer, up to 8 requirements, the last 4
 earlier messages, the text of attached documents, the run's tool calls and results within `EVIDENCE_BUDGET` (48,000
-bytes) and the verification results, with known secrets masked. The questions are `addresses_request` (delivers the
+bytes) and the verification results, with known secrets masked. The budget is the only bound on the results: it holds
+the newest of them it can give whole or as a real excerpt, the entries that carry them counted, and a result that
+repeats an earlier one of the same tool is sent as its difference from it (`same_as`, with the lines `added` and
+`removed`), so a review that tested a page one browser action a call is read whole. The questions are `addresses_request` (delivers the
 outcome, explains a blocker, or neither), `unsupported_completion` (does the answer claim a success that no result
 shows), one `criterion_N` per requirement (met, unmet, not shown) and, for research answers, each cited claim against
 its source passage. `reviewVerdict` turns the answers into `supported`, `uncertain`, `concern` or `unavailable` at the

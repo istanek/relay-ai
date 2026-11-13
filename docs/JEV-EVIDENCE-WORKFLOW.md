@@ -54,17 +54,37 @@ job.
 | `task_objective`, `acceptance_criteria` | the contract's objective and its first eight requirements, each with an id |
 | `recent_conversation_context` | the last four messages before the run, 1,500 bytes each |
 | `attachments` | text of attached documents, 6,000 bytes in total; images are named, never sent |
-| `evidence` | the run's last 24 tool results. Each entry pairs `requested_action` (the call's arguments) with `result` and `state`; a retried action names the entry that replaces it (`superseded_by`) |
+| `evidence` | the run's tool results, the newest ones `EVIDENCE_BUDGET` holds. Each entry pairs `requested_action` (the call's arguments) with `result` and `state`; a retried action names the entry that replaces it (`superseded_by`); a result that repeats an earlier one names it (`same_as`) and lists only the lines that differ |
 | `deterministic_checks` | the saved verification: its outcome and each check's description and detail |
 | `research_checks` | for a research answer, each cited claim paired with the passages of the sources that were fetched |
 | `recovery_context` | during a recovery, the previous answer, marked as superseded and not as evidence |
 
-The tool results share `EVIDENCE_BUDGET` (48,000 bytes): short results stay whole and long ones are excerpted, with
-the lines that name a failure kept (`reviewEvidence` in `lib/review/reviewEvidence.ts`). When the run itself has at
-most `FEW_TOOL_ROWS` (3) results, up to `EARLIER_ROWS` (8) results of earlier runs are added and marked
-`earlier_run`, so a follow-up that recounts earlier work can be checked. The whole state stays under
-`STATE_CEILING` (96,000 bytes); over it the evidence shrinks by the overflow, not below `EVIDENCE_FLOOR` (9,000
-bytes).
+The tool results share `EVIDENCE_BUDGET` (48,000 bytes), and it is their only bound (`reviewEvidence` in
+`lib/review/reviewEvidence.ts`). Every result of the run is a candidate, and the bytes of the entry that carries one
+count against the budget beside the result itself:
+
+- **Repeats.** A result that repeats an earlier one of the same tool (a page seen again after a click, a file read
+  again, a command run again) is written as its difference from the earlier result it differs least from: the entry
+  names that one in `same_as`, and its `result` is `{"added": [...], "removed": [...]}`, the lines only it has and the
+  lines of the named entry it no longer has, as the lines themselves. Lines are those of the result's text; in JSON
+  text an escaped newline ends a line too. It is written so only when that is shorter, only against an entry that is
+  itself whole (one step), and only when the lines both keep are in the same order in both. Nothing is lost: the
+  named entry's lines without `removed`, plus `added`, are the result's lines; where an added line stands is not said.
+- **Share.** Short results stay whole and long ones are excerpted, with the lines that name a failure kept. No
+  result is excerpted below `EXCERPT_FLOOR` (780 bytes, the least share whose excerpt still holds one whole failure
+  line). When the budget cannot give every result that much, the oldest results are left out and the gap
+  `tools_omitted` says so. A repeat whose named entry was excerpted counts as excerpted too.
+
+Until 2026-11-13 only the newest 24 results were read, whatever their size: a reviewer that tested a page one browser
+action a call left most of its evidence unread, and its review was a partial one
+([reports/LIVE-RUN-2026-11-12.md](reports/LIVE-RUN-2026-11-12.md)). When an entry has `same_as`, the questions that
+read the evidence (`unsupported_completion` and every `criterion_N`) say what it means; a review without one asks what
+it asked before.
+
+When the run itself has at most `FEW_TOOL_ROWS` (3) results, up to `EARLIER_ROWS` (8) results of earlier runs are
+added and marked `earlier_run`, so a follow-up that recounts earlier work can be checked; they share what the run's
+own results leave. The whole state stays under `STATE_CEILING` (96,000 bytes); over it the evidence budget shrinks by
+the overflow, not below `EVIDENCE_FLOOR` (9,000 bytes).
 
 Everything the reviewer did not see whole is recorded as a **gap** (`lib/review/reviewCoverage.ts`): a shortened
 answer, request or tool result, omitted tools or requirements, omitted images. A gap that could change the answer to
@@ -120,7 +140,8 @@ section 8).
 Three rules in `reviewAnswerWithJev` come before that table:
 
 - **Verified work stands.** When the run's verification is current and passed, or a specialist has delivered its
-  assigned files, an `uncertain` review is only a warning ("Jev could not confirm the answer"); the run completes.
+  assigned files, an `uncertain` review is only a warning: the review step's line says that the verified result
+  stands, and the run completes.
   A `concern` still holds the answer back.
 - **A consultant that delivered its findings** is not held back by an `uncertain` review of them.
 - **A new user message during the review** supersedes it: the review is recorded and the run continues with the
@@ -193,7 +214,8 @@ assertions and steps.
 
 ## Tests
 
-`tests/review-recovery.test.mjs`, `tests/jev-quality.test.mjs`, `tests/jev-eval.test.mjs`,
+`tests/review-followup.test.mjs` (the evidence: its budget, repeats, earlier runs), `tests/review-recovery.test.mjs`,
+`tests/jev-quality.test.mjs`, `tests/jev-eval.test.mjs`,
 `tests/jev-switches.test.mjs`, `tests/jev-run-context.test.mjs` and `tests/final-review-completion.test.mjs`.
 `scripts/live-jev-evidence.mjs` drives the real desktop, the configured service and a real model in an isolated
 profile; it needs `SPARK_LIVE_JEV_EVIDENCE=1`. The record of its runs is

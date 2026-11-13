@@ -13,13 +13,15 @@ const call = (id, name, args, extra = {}) => ({
 const page = (id, url, text = "The source establishes the fact.", extra = {}) => result(id, "fetch_page", { url, text }, extra);
 const noise = (count, prefix = "recall") => Array.from({ length: count }, (_, index) => result(`${prefix}-${index}`, "obs_recall", { text: "Recalled fragment, not a new source." }));
 
-test("source collection retains an early original page after recall calls fill the general last-24 window", () => {
+test("source collection retains an early original page whole, where the general evidence keeps an excerpt of it", () => {
   const url = "https://example.org/release", text = "Original source. ".repeat(5000) + "Published 2026-10-11T04:23:57Z.";
   const rows = [call("fetch-1", "fetch_page", { url }), page("source-1", url, text, { tool_call_id: "fetch-1" }), ...noise(31), result("checked", "verify_task", { passed: true })];
   const general = reviewEvidence(rows);
-  assert.equal(general.evidence.length, 24);
-  assert.ok(general.omittedTools > 0);
-  assert.ok(!general.evidence.some(item => item.tool === "fetch_page"));
+  // 2026-11-13: the owner decided that the byte budget alone bounds the general evidence (lib/review/reviewEvidence.ts).
+  // Under the newest-24 cap the early page was left out of it; now it is in it, shortened. The research collection
+  // below keeps it whole, which is what this test is about.
+  assert.equal(general.omittedTools, 0);
+  assert.equal(general.evidence.filter(item => item.tool === "fetch_page").map(item => item.excerpted).join(), "true");
   const evidence = researchEvidence(rows);
   assert.equal(evidence.length, 1);
   assert.equal(evidence[0].id, "source-1");

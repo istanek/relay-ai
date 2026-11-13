@@ -176,9 +176,11 @@ test("early cited pages survive 49 later recalls and file checks without expandi
   for (let index = 0; index < 49; index++) record(index < 45 ? "obs_recall" : "read_file", { page: index + 1 }, { text: "Later unrelated work." });
   const answer = pages.map(page => `${page.fact} [Source](${page.url})`).join("\n\n");
   const review = await reviewAnswer(conv.id, entry.run.id, answer), request = requests[0];
-  assert.equal(review.evidenceBytes.omittedTools, 31, "The general last-24-results cap still applies.");
-  assert.equal(request.state.evidence.length, 24);
-  assert.ok(request.state.evidence.every(item => item.tool !== "fetch_page"));
+  // The owner decided on 2026-11-13 that the byte budget alone bounds the general evidence: the newest 24 results are no
+  // longer a second bound, so these 55 short results are all there, and the pages with them.
+  assert.equal(review.evidenceBytes.omittedTools, 0, "The byte budget alone bounds the general evidence.");
+  assert.equal(request.state.evidence.length, 55);
+  assert.equal(request.state.evidence.filter(item => item.tool === "fetch_page").length, 6);
   assert.equal(review.researchChecks.checks.length, 6);
   for (const [index, page] of pages.entries()) {
     const check = review.researchChecks.checks[index], source = check.sources[0];

@@ -6,8 +6,27 @@ import { reviewGaps } from "./reviewCoverage";
 import type { CoverageGap, EvidenceIndexEntry } from "../types";
 type Row = { id: string; name: string; content: string; created: number; state: string; role: string; tool_calls?: string; tool_call_id?: string };
 /** What Jev sees per tool result: a stable label to refer to, the action and its outcome. Provenance stays in the index next
- * to the judgment. earlier_run: a result from an earlier run of the conversation, present only on those entries. */
-export type StateEvidenceItem = { id: string; tool: string; state: string; requested_action: string | null; action_excerpted: boolean; result: string; excerpted: boolean; superseded_by?: string; earlier_run?: true };
+ * to the judgment. earlier_run: a result from an earlier run of the conversation, present only on those entries. same_as: the
+ * earlier entry this result repeats; its result is then only the lines that differ (lineDifference), present only on those entries. */
+export type StateEvidenceItem = { id: string; tool: string; state: string; requested_action: string | null; action_excerpted: boolean; result: string;
+  excerpted: boolean; same_as?: string; superseded_by?: string; earlier_run?: true };
+
+/**
+ * How much of a run's tool output the reviewer is shown, in bytes: the results and the entries that carry them.
+ *
+ * It was 18 kB, and real runs here produce 65-155 kB: the reviewer was reading about an eighth of what the agent read,
+ * so `evidence_truncated` was set on every run worth reviewing and the decisive result was usually among the bytes
+ * that were cut. An abstention on evidence that exists but was not supplied is not a judgment about the answer, and a
+ * badge that says the same thing after every run is one the reader stops reading.
+ *
+ * models.md allows 32k tokens of state. The ceiling is in bytes because bytes are what can be measured here: 96 kB of
+ * mostly English JSON leaves the questions and instructions their room under that limit, and the budget is what fits
+ * inside it beside the answer, the request, the recent context and the attachments (STATE_CEILING, lib/review/typesafe.ts).
+ *
+ * It is the only bound (the owner's decision of 2026-11-13). Until then only the newest 24 results were read, whatever their
+ * size: a reviewer that tested a page one browser action a call left 31 of 74 kB unread and its review was a partial one.
+ */
+export const EVIDENCE_BUDGET = 48_000;
 
 /**
  * A follow-up often answers from what an earlier run did ("what did you change?"), and its own run has few tool results or
@@ -29,6 +48,15 @@ function actionKey(args: string): string {
 
 /** Lines that decide a command's outcome; they survive an excerpt even from the middle of a long log. */
 const SALIENT = /\b(?:fail(?:ed|ure|s|ing)?|error|exception|traceback|not ok|fatal|denied|panic|timed? ?out|exit(?:ed)?(?: with)?(?: code)? [1-9]\d*|assert(?:ion)?)\b|✗|✖/i;
+/** A result's line break. Results are JSON text, so escaped newlines break lines too. */
+const lineBreak = (text: string) => text.includes("\\n") ? "\\n" : "\n";
+/** An excerpt's own bytes: a failure line is cut to SALIENT_LINE, and each kept one reserves room for an omission marker. */
+const SALIENT_LINE = 300, OMISSION_MARKER = 48, EXCERPT_MARKER = 80;
+/**
+ * The least share a result is excerpted to: one whose middle half still holds a whole failure line and its marker. A result
+ * the budget cannot give this much is left out and counted as omitted, never sent as a shred or a placeholder.
+ */
+const EXCERPT_FLOOR = 2 * (SALIENT_LINE + OMISSION_MARKER + "\\n".length) + EXCERPT_MARKER;
 /**
  * A long tool result keeps its head and tail, and the lines in between that name
  * a failure, so a FAIL at line 191 of a 25 KB log is not what the excerpt drops
@@ -38,7 +66,7 @@ const SALIENT = /\b(?:fail(?:ed|ure|s|ing)?|error|exception|traceback|not ok|fat
  */
 export function evidenceExcerpt(text: string, budget: number): string {
   if (Buffer.byteLength(text) <= budget) return text;
-  const separator = text.includes("\\n") ? "\\n" : "\n";
+  const separator = lineBreak(text);
   const lines = text.split(separator);
   const salient = lines.map((line, index) => ({ line, index })).filter(item => item.index > 0 && item.index < lines.length - 1 && SALIENT.test(item.line));
   if (!salient.length || lines.length < 8) return excerpt(text, budget);
@@ -51,10 +79,10 @@ export function evidenceExcerpt(text: string, budget: number): string {
   const middle: string[] = []; used = 0; let previous = headEnd - 1, dropped = 0;
   for (const item of salient) {
     if (item.index < headEnd || item.index >= tailStart) continue;
-    const line = Buffer.byteLength(item.line) > 300 ? excerpt(item.line, 300) : item.line;
-    if (used + size(line) + 48 > middleBudget) { dropped++; continue; }
+    const line = Buffer.byteLength(item.line) > SALIENT_LINE ? excerpt(item.line, SALIENT_LINE) : item.line;
+    if (used + size(line) + OMISSION_MARKER > middleBudget) { dropped++; continue; }
     if (item.index > previous + 1) middle.push(`[… ${item.index - previous - 1} lines omitted …]`);
-    middle.push(line); used += size(line) + 48; previous = item.index;
+    middle.push(line); used += size(line) + OMISSION_MARKER; previous = item.index;
   }
   if (tailStart > previous + 1) middle.push(`[… ${tailStart - previous - 1} lines omitted …]`);
   if (dropped) middle.push(`[… ${dropped} more lines with a failure marker omitted …]`);
@@ -72,6 +100,69 @@ function waterFill(sizes: number[], budget: number): { allocated: number[]; left
     for (const item of pending) { const extra = Math.min(share, item.bytes - allocated[item.index]); allocated[item.index] += extra; left -= extra; }
   }
   return { allocated, left };
+}
+
+/**
+ * A result as its difference from an earlier one: the lines only it has (`added`) and the earlier one's lines it no longer
+ * has (`removed`), as the lines themselves, never as a count. null when the lines both keep are not in the same order in
+ * both, so "the earlier result except these lines" holds for their order too; where an added line stands is not said.
+ */
+function lineDifference(earlier: string, result: string): { added: string[]; removed: string[] } | null {
+  const separator = lineBreak(result);
+  if (lineBreak(earlier) !== separator) return null;
+  const before = earlier.split(separator), after = result.split(separator);
+  const unmatched = new Map<string, number>(), shared = new Map<string, number>();
+  for (const line of before) unmatched.set(line, (unmatched.get(line) ?? 0) + 1);
+  for (const line of after) {
+    const left = unmatched.get(line) ?? 0;
+    if (left) { unmatched.set(line, left - 1); shared.set(line, (shared.get(line) ?? 0) + 1); }
+  }
+  // A line's first occurrences are the shared ones, in both results.
+  const part = (lines: string[]) => {
+    const left = new Map(shared), kept: string[] = [], other: string[] = [];
+    for (const line of lines) {
+      const count = left.get(line) ?? 0;
+      if (count) { left.set(line, count - 1); kept.push(line); } else other.push(line);
+    }
+    return { kept, other };
+  };
+  const was = part(before), now = part(after);
+  return was.kept.every((line, index) => line === now.kept[index]) ? { added: now.other, removed: was.other } : null;
+}
+
+type ItemFields = { id: string; row: Row; requestedAction: string | null; actionExcerpted: boolean; result: string; excerpted: boolean;
+  sameAs?: string; earlier?: boolean };
+/** One entry as Jev reads it; superseded_by is added once every entry exists. */
+const stateItem = ({ id, row, requestedAction, actionExcerpted, result, excerpted, sameAs, earlier }: ItemFields): StateEvidenceItem => ({
+  id, tool: row.name, state: row.state, requested_action: requestedAction, action_excerpted: actionExcerpted, result, excerpted,
+  ...(sameAs ? { same_as: sameAs } : {}), ...(earlier ? { earlier_run: true as const } : {}) });
+
+type Prepared = { row: Row; original: string; result: string };
+type Written = { text: string; envelope: number; reference?: number };
+/**
+ * This run's results from `from` on, as Jev reads them. A result that repeats an earlier whole entry of the same tool is
+ * written as its difference from the one it differs least from (one step: never from another difference), when that,
+ * with its entry, is shorter than the result with its own. `reference` indexes `items`; `differences` keeps the pairs.
+ */
+function writeRepeats(items: Prepared[], from: number, differences: Map<string, string | null>, envelope: (row: Row, repeat: boolean) => number): Written[] {
+  const written: Written[] = [];
+  for (let index = from; index < items.length; index++) {
+    const { row, result } = items[index];
+    let best: { text: string; reference: number } | undefined;
+    for (let earlier = from; earlier < index; earlier++) {
+      if (written[earlier - from].reference !== undefined || items[earlier].row.name !== row.name) continue;
+      const pair = `${earlier} ${index}`;
+      if (!differences.has(pair)) {
+        const difference = lineDifference(items[earlier].result, result);
+        differences.set(pair, difference && JSON.stringify(difference));
+      }
+      const text = differences.get(pair);
+      if (text != null && (!best || Buffer.byteLength(text) <= Buffer.byteLength(best.text))) best = { text, reference: earlier };
+    }
+    const whole = { text: result, envelope: envelope(row, false) }, repeat = best && { ...best, envelope: envelope(row, true) };
+    written.push(repeat && repeat.envelope + Buffer.byteLength(repeat.text) < whole.envelope + Buffer.byteLength(result) ? repeat : whole);
+  }
+  return written;
 }
 
 export type PreparedEvidence = { evidence: StateEvidenceItem[]; index: EvidenceIndexEntry[]; gaps: CoverageGap[]; suppliedBytes: number; originalBytes: number; omittedTools: number;
@@ -94,7 +185,7 @@ export function reviewToolCalls(rows: Row[]): Map<string, { name: string; argume
 }
 
 /**
- * Local source inventory, independent of the general review's last-24-results and byte limits.
+ * Local source inventory, independent of the general review's byte budget.
  * Research commonly finishes with many recalls/file operations, which must not evict the pages
  * its answer cites. Only prepareResearchChecks' bounded passages leave this process, never this
  * whole inventory. Earlier runs retain the same few-result / newest-eight-candidate policy.
@@ -129,49 +220,83 @@ export function researchEvidence(rows: Row[], redact: (text: string) => string =
 }
 
 /**
- * Share a bounded budget across observations instead of clipping every source at 1.8 KB. rows: this run's; earlierRows:
- * the conversation's earlier runs' (tool calls and results), used only when this run has at most FEW_TOOL_ROWS results.
+ * Share the budget across observations instead of clipping every source at 1.8 KB. rows: this run's; earlierRows: the
+ * conversation's earlier runs' (tool calls and results), used only when this run has at most FEW_TOOL_ROWS results.
+ * Every result of this run is a candidate, a repeat written as its difference (writeRepeats). The budget holds the newest
+ * of them it can give whole or at least EXCERPT_FLOOR bytes each, their entries counted; the older ones are omittedTools.
  * suppliedBytes counts every result sent; originalBytes and omittedTools are this run's, as before earlier runs came in.
  */
-export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: string) => string = text => text, earlierRows: Row[] = []): PreparedEvidence {
+export function reviewEvidence(rows: Row[], budget = EVIDENCE_BUDGET, redact: (text: string) => string = text => text,
+  earlierRows: Row[] = []): PreparedEvidence {
   const calls = reviewToolCalls([...earlierRows, ...rows]);
   const results = (list: Row[]) => list.filter(row => row.role === "tool" && row.name !== "review_answer");
   const prepare = (row: Row) => ({ row, original: splitHandle(row.content).content, result: redact(botToolText(row.name, splitHandle(row.content).content)) });
-  const all = results(rows), selected = all.slice(-24).map(prepare);
-  const current = waterFill(selected.map(item => Buffer.byteLength(item.result)), budget);
-  // Earlier runs' newest results share what this run's results leave, in the slots they leave. One too small to excerpt
-  // is left out rather than sent as a placeholder: the gap says so, and it never limits the verdict.
-  const earlierAll = all.length <= FEW_TOOL_ROWS ? results(earlierRows).filter(row => !EARLIER_SKIPPED.has(row.name)) : [], slots = Math.min(EARLIER_ROWS, 24 - selected.length);
-  const candidates = (slots > 0 ? earlierAll.slice(-slots) : []).map(prepare);
-  const shares = waterFill(candidates.map(item => Buffer.byteLength(item.result)), current.left).allocated;
-  const items = [...candidates.map((item, position) => ({ ...item, allocated: shares[position], earlier: true }))
-    .filter(item => item.allocated >= Buffer.byteLength(item.result) || item.allocated > 100),
-    ...selected.map((item, position) => ({ ...item, allocated: current.allocated[position], earlier: false }))];
+  const all = results(rows), own = all.map(prepare);
+  const earlierAll = all.length <= FEW_TOOL_ROWS ? results(earlierRows).filter(row => !EARLIER_SKIPPED.has(row.name)) : [];
+  const candidates = earlierAll.slice(-EARLIER_ROWS).map(prepare);
+  // Associate by call ID AND tool name; assistant requests are intent, not proof.
+  const paired = (row: Row) => { const call = calls.get(row.tool_call_id || ""); return call?.name === row.name ? call : undefined; };
+  const keyOf = (row: Row) => { const call = paired(row); return call ? actionKey(call.arguments) : null; };
+  // An entry is measured as Jev reads it, less its result and requested action (they have budgets of their own): with the
+  // widest id this review can give, and with room for superseded_by where a later result repeats its action.
+  const sequence = [...candidates, ...own].map(item => item.row), keys = sequence.map(keyOf), id = `evidence_${sequence.length}`;
+  const retried = new Set(sequence.filter((row, at) => keys[at] !== null
+    && sequence.some((other, later) => later > at && other.name === row.name && keys[later] === keys[at])));
+  const envelope = (row: Row, repeat: boolean, earlier = false) => Buffer.byteLength(JSON.stringify({ ...stateItem({ id, row, requestedAction: null,
+    actionExcerpted: false, result: "", excerpted: false, sameAs: repeat ? id : undefined, earlier }), ...(retried.has(row) ? { superseded_by: id } : {}) }));
+  const differences = new Map<string, string | null>();
+  const fitFrom = (from: number) => {
+    const written = writeRepeats(own, from, differences, envelope), sizes = written.map(item => Buffer.byteLength(item.text));
+    const room = budget - written.reduce((sum, item) => sum + item.envelope, 0), fill = waterFill(sizes, Math.max(0, room));
+    return room >= 0 && fill.allocated.every((bytes, at) => bytes >= sizes[at] || bytes >= EXCERPT_FLOOR) ? { from, written, fill } : null;
+  };
+  // All of them as a rule; otherwise the oldest result the budget can start from, by bisection (none always fits).
+  let chosen = fitFrom(0);
+  if (!chosen) {
+    let low = 0, high = own.length;
+    chosen = fitFrom(high)!;
+    while (high - low > 1) {
+      const middle = Math.floor((low + high) / 2), fit = fitFrom(middle);
+      if (fit) { high = middle; chosen = fit; } else low = middle;
+    }
+  }
+  const { from, written, fill } = chosen;
+  // Earlier runs' newest results share what this run's results leave. One too small to excerpt is left out rather than
+  // sent as a placeholder: the gap says so, and it never limits the verdict.
+  const room = fill.left - candidates.reduce((sum, item) => sum + envelope(item.row, false, true), 0);
+  const shares = waterFill(candidates.map(item => Buffer.byteLength(item.result)), Math.max(0, room)).allocated;
+  const kept = candidates.map((item, at) => ({ ...item, text: item.result, allocated: shares[at], earlier: true, reference: undefined as number | undefined }))
+    .filter(item => item.allocated >= Buffer.byteLength(item.result) || item.allocated >= EXCERPT_FLOOR);
+  const items = [...kept, ...own.slice(from).map((item, at) => ({ ...item, text: written[at].text, allocated: fill.allocated[at], earlier: false,
+    reference: written[at].reference === undefined ? undefined : kept.length + written[at].reference! - from }))];
   let suppliedBytes = 0, truncated = false, actionsTruncated = false, earlierShortened = false, argumentBudget = 6000;
   // This run's requested actions get the argument budget first, in the order they ran; earlier runs' get what is left,
   // the newest first, since a follow-up usually recounts how the previous run ended.
   const positions = items.map((item, position) => ({ item, position }));
   const byBudget = [...positions.filter(({ item }) => !item.earlier), ...positions.filter(({ item }) => item.earlier).reverse()];
   const actions = new Map(byBudget.map(({ item, position }) => {
-    const call = calls.get(item.row.tool_call_id || "");
-    // Associate by call ID AND tool name; assistant requests are intent, not proof.
-    const paired = call?.name === item.row.name ? call : undefined, args = paired ? redact(paired.arguments) : null;
+    const call = paired(item.row), args = call ? redact(call.arguments) : null;
     const requestedAction = args === null ? null : argumentBudget > 100 ? excerpt(args, Math.min(2400, argumentBudget)) : "";
     argumentBudget -= Buffer.byteLength(requestedAction || "");
-    return [position, { requestedAction, actionExcerpted: args !== requestedAction, key: paired ? actionKey(paired.arguments) : null }];
+    return [position, { requestedAction, actionExcerpted: args !== requestedAction, key: keyOf(item.row) }];
   }));
+  const whole = items.map(item => item.allocated >= Buffer.byteLength(item.text));
   const evidence: StateEvidenceItem[] = [], index: EvidenceIndexEntry[] = [];
-  items.forEach(({ row, original, result, allocated, earlier }, position) => {
+  items.forEach(({ row, original, text: full, allocated, earlier, reference }, position) => {
     // excerpt() adds a marker; reserve its bytes to keep the actual payload bounded.
-    const whole = allocated >= Buffer.byteLength(result);
-    const text = whole ? result : allocated > 100 ? evidenceExcerpt(result, allocated - 80) : "[Evidence omitted: review input budget]";
+    const text = whole[position] ? full : evidenceExcerpt(full, allocated - EXCERPT_MARKER);
+    // A repeat of a shortened entry is shortened with it: not every line it shares with that entry is there.
+    const complete = whole[position] && (reference === undefined || whole[reference]);
     const { requestedAction, actionExcerpted } = actions.get(position)!;
     // An earlier run's shortened result or action is the informational gap, never one of this run's evidence gaps.
-    if (!whole) { if (earlier) earlierShortened = true; else truncated = true; }
+    if (!complete) { if (earlier) earlierShortened = true; else truncated = true; }
     if (actionExcerpted) { if (earlier) earlierShortened = true; else actionsTruncated = true; }
     suppliedBytes += Buffer.byteLength(text);
-    evidence.push({ id: `evidence_${position + 1}`, tool: row.name, state: row.state, requested_action: requestedAction, action_excerpted: actionExcerpted, result: text, excerpted: !whole, ...(earlier ? { earlier_run: true as const } : {}) });
-    index.push({ tool: row.name, message_id: row.id, tool_call_id: row.tool_call_id || null, created: row.created, state: row.state, original_bytes: Buffer.byteLength(original), original_sha256: createHash("sha256").update(original).digest("hex"), supplied_bytes: Buffer.byteLength(text), excerpted: !whole, action_excerpted: actionExcerpted, ...(earlier ? { earlier_run: true } : {}) });
+    evidence.push(stateItem({ id: `evidence_${position + 1}`, row, requestedAction, actionExcerpted, result: text, excerpted: !complete,
+      sameAs: reference === undefined ? undefined : `evidence_${reference + 1}`, earlier }));
+    index.push({ tool: row.name, message_id: row.id, tool_call_id: row.tool_call_id || null, created: row.created, state: row.state,
+      original_bytes: Buffer.byteLength(original), original_sha256: createHash("sha256").update(original).digest("hex"),
+      supplied_bytes: Buffer.byteLength(text), excerpted: !complete, action_excerpted: actionExcerpted, ...(earlier ? { earlier_run: true } : {}) });
   });
   // A retried action supersedes its earlier attempt; the reviewer is told which entry replaces which instead of being asked
   // to order the list. Only the same tool with the same arguments is a retry: a failed lint is not replaced by a passing test.
@@ -183,6 +308,8 @@ export function reviewEvidence(rows: Row[], budget = 18000, redact: (text: strin
     }
   });
   const earlierRuns = evidence.filter(item => item.earlier_run).length, earlierOmitted = earlierAll.length - earlierRuns;
-  return { evidence, index, gaps: reviewGaps({ tools_omitted: selected.length !== all.length, evidence_truncated: truncated, actions_truncated: actionsTruncated, earlier_runs_omitted: earlierOmitted > 0 || earlierShortened }),
-    suppliedBytes, originalBytes: all.reduce((sum, row) => sum + Buffer.byteLength(splitHandle(row.content).content), 0), omittedTools: all.length - selected.length, earlierRuns, earlierOmitted };
+  const gaps = reviewGaps({ tools_omitted: from > 0, evidence_truncated: truncated, actions_truncated: actionsTruncated,
+    earlier_runs_omitted: earlierOmitted > 0 || earlierShortened });
+  const originalBytes = all.reduce((sum, row) => sum + Buffer.byteLength(splitHandle(row.content).content), 0);
+  return { evidence, index, gaps, suppliedBytes, originalBytes, omittedTools: from, earlierRuns, earlierOmitted };
 }

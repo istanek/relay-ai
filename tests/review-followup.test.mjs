@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { closeDb, createConversation, addMessage, finishRun, saveContract } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
-import { reviewAnswer, reviewVerdict } from "../lib/review/typesafe.ts";
+import { EVIDENCE_BUDGET, reviewAnswer, reviewVerdict } from "../lib/review/typesafe.ts";
 import { EARLIER_ROWS, FEW_TOOL_ROWS, reviewEvidence } from "../lib/review/reviewEvidence.ts";
 import { REVIEW_LOG_BYTES, reviewLogFields } from "../lib/review/reviewLog.ts";
 import { GAP_ORDER, blockingGaps } from "../lib/review/reviewCoverage.ts";
@@ -62,8 +62,9 @@ test("earlier runs' results fill only what a follow-up's few results leave, mark
   const shared = reviewEvidence(own, 18000, text => text, large);
   assert.equal(shared.evidence[0].earlier_run, true); assert.equal(shared.evidence[0].excerpted, true); assert.match(shared.evidence[0].result, /FAIL parser\.test\.js/, "the failure line survives the excerpt");
   assert.deepEqual(shared.gaps, ["earlier_runs_omitted"]); assert.ok(shared.suppliedBytes <= 18000);
-  // Too little left to excerpt: the earlier result is left out instead of a placeholder.
-  const full = call("read_file", { path: "big" }, { text: "y".repeat(17985) });
+  // Too little left to excerpt: the earlier result is left out instead of a placeholder. Since 2026-11-13 an entry's own bytes
+  // count against the budget beside its result (the owner's decision), so the read that fills it is that much shorter.
+  const full = call("read_file", { path: "big" }, { text: "y".repeat(17800) });
   const crowded = reviewEvidence(full, 18000, text => text, earlier);
   assert.equal(crowded.earlierRuns, 0); assert.equal(crowded.earlierOmitted, 2); assert.deepEqual(crowded.gaps, ["earlier_runs_omitted"]);
   assert.ok(crowded.evidence.every(item => !item.result.startsWith("[Evidence omitted")));
@@ -125,6 +126,108 @@ test("the harness's own rows of an earlier run (lessons, output and stream recov
   assert.equal(prepared.earlierRuns, 1); assert.equal(prepared.earlierOmitted, 0); assert.deepEqual(prepared.gaps, []);
   // This run's own recovery rows stay: they tell the reviewer that a cut-off response executed nothing.
   assert.deepEqual(reviewEvidence(harness("recover_output", { detail: "cut off", noActionExecuted: true })).evidence.map(item => item.tool), ["recover_output"]);
+});
+
+/**
+ * A reviewer's browser run as the browser tool stores it (lib/integrations/browserTool.ts, fullReply and deltaReply): the page
+ * opened, twelve single clicks each followed by a snapshot, and a reload that lost the draft. 26 results of about 80 kB, more than
+ * the newest 24 results and the 48 kB that bounded the evidence until 2026-11-13 (the live run of 2026-11-12 sent 31 of 74 kB).
+ */
+const SESSION = { id: "b1", localStorage: "temporary; cleared when this session closes", sharedWithOtherRuns: false, sharedWithUserBrowser: false,
+  persistenceCheck: "Change non-default data and reopen the same URL in this session. For preservation across an update, establish the data "
+    + "before editing and check it afterwards. Default samples and an unchanged storage key do not prove persistence." };
+const CONTROLS = Array.from({ length: 40 }, (_, index) => `[e${index + 1}] button: Control ${index + 1} of the mission panel`);
+const NOTES = Array.from({ length: 50 }, (_, index) => `Mission note ${index + 1}: the panel keeps its state between steps.`);
+const pageResult = (summary, counter, log, draft = true) => ({ summary, url: "index.html", title: "Mission control", ms: 120 + counter, browserSession: SESSION,
+  page: ["viewport 1280x800 · scroll 0/2400", ...CONTROLS, "text:", `Counter: ${counter}`, ...(draft ? ["Draft: Alpha"] : []), ...NOTES, ...log].join("\n"),
+  errors: [], errorCount: 0, failedRequests: [], blocked: [] });
+function reviewerRun() {
+  const log = [], rows = call("browser", { action: "open", url: "index.html" }, pageResult("Loaded index.html", 0, log));
+  for (let round = 1; round <= 12; round++) {
+    log.push(`Log ${round}: control ${round} pressed`);
+    const summary = `Clicked e${round} (button: Control ${round} of the mission panel) · 2 new lines`;
+    rows.push(...call("browser", { action: "click", ref: `e${round}` }, { summary, navigated: false, ms: 40, changed: `Counter: ${round}\n${log.at(-1)}`,
+      removedLines: 1, newElements: [] }));
+    rows.push(...call("browser", { action: "snapshot" }, pageResult("index.html", round, log)));
+  }
+  rows.push(...call("browser", { action: "reload" }, pageResult("Reloaded index.html", 12, log, false)));
+  return rows;
+}
+/** A result's lines as the evidence reads them (JSON text breaks them at escaped newlines), and the lines an entry stands for. */
+const linesOf = text => text.split(text.includes("\\n") ? "\\n" : "\n");
+function represented(entry, evidence) {
+  if (!entry.same_as) return { lines: linesOf(entry.result), kept: linesOf(entry.result), added: [] };
+  const named = evidence.find(item => item.id === entry.same_as), { added, removed } = JSON.parse(entry.result), kept = linesOf(named.result);
+  assert.equal(named.same_as, undefined, "one step: a repeat is never written against another repeat");
+  for (const line of removed) { assert.ok(kept.includes(line), "a removed line is a line of the named entry"); kept.splice(kept.indexOf(line), 1); }
+  return { lines: [...kept, ...added], kept, added };
+}
+
+test("a reviewer's single browser calls fit whole: a repeated page is its added and removed lines, and nothing is lost", () => {
+  const rows = reviewerRun(), stored = rows.filter(row => row.role === "tool");
+  assert.ok(stored.length > 24 && stored.reduce((sum, row) => sum + Buffer.byteLength(row.content), 0) > EVIDENCE_BUDGET, "over both former bounds");
+  const prepared = reviewEvidence(rows, EVIDENCE_BUDGET), { evidence } = prepared;
+  assert.equal(evidence.length, stored.length, "every result of the run has an entry");
+  assert.deepEqual(prepared.gaps, []); assert.equal(prepared.omittedTools, 0); assert.ok(evidence.every(item => !item.excerpted));
+  // Each entry stands for the whole result it records: the same lines, and the lines it keeps in the same order.
+  evidence.forEach((entry, position) => {
+    const original = linesOf(stored[position].content), { lines, kept, added } = represented(entry, evidence);
+    assert.deepEqual([...lines].sort(), [...original].sort(), entry.id);
+    assert.deepEqual(kept, original.filter(line => !added.includes(line)), `${entry.id}: the lines it keeps keep their order`);
+  });
+  // Every snapshot and the reload repeat the opened page; a click's two lines stay as the tool wrote them.
+  const pages = evidence.filter(item => /"action":"(?:snapshot|reload)"/.test(item.requested_action));
+  assert.equal(pages.length, 13); assert.ok(pages.every(item => item.same_as === "evidence_1"));
+  assert.ok(evidence.filter(item => /"action":"click"/.test(item.requested_action)).every(item => item.same_as === undefined));
+  // The draft the reload lost is named as removed, word for word: an absence stays visible.
+  assert.ok(JSON.parse(evidence.at(-1).result).removed.includes("Draft: Alpha"));
+  assert.ok(!represented(evidence.at(-1), evidence).lines.includes("Draft: Alpha"));
+  // The results and the entries that carry them stay within the budget.
+  assert.ok(evidence.reduce((sum, item) => sum + Buffer.byteLength(JSON.stringify({ ...item, requested_action: null })), 0) <= EVIDENCE_BUDGET);
+});
+
+test("without repeats each entry is its result as stored; past the budget the oldest results are left out, never shredded", () => {
+  const distinct = Array.from({ length: 30 }, (_, index) => call("read_file", { path: `f${index}.txt` },
+    { path: `f${index}.txt`, text: `${index} `.repeat(40) }));
+  const plain = reviewEvidence(distinct.flat(), EVIDENCE_BUDGET);
+  assert.deepEqual(plain.gaps, []); assert.ok(plain.evidence.every(item => !("same_as" in item)));
+  assert.deepEqual(plain.evidence.map(item => item.result), distinct.map(([, result]) => result.content));
+  // 80 logs of 3 kB: the budget holds the newest that it can give whole or as a real excerpt, and says the rest were left out.
+  const logs = Array.from({ length: 80 }, (_, index) => call("run_command", { command: `step ${index}` },
+    { exitCode: 0, stdout: `step ${index} ok\n`.repeat(200) }));
+  const crowded = reviewEvidence(logs.flat(), EVIDENCE_BUDGET), kept = crowded.evidence.length;
+  assert.ok(crowded.omittedTools > 0 && kept + crowded.omittedTools === 80); assert.deepEqual(crowded.gaps, ["evidence_truncated", "tools_omitted"]);
+  const first = crowded.index[0].message_id, last = crowded.index.at(-1).message_id;
+  assert.equal(first, logs[crowded.omittedTools][1].id, "the oldest are the ones left out"); assert.equal(last, logs[79][1].id);
+  assert.ok(crowded.evidence.every(item => item.result.startsWith('{"exitCode":0') && !item.result.startsWith("[Evidence omitted")));
+  assert.ok(crowded.evidence.reduce((sum, item) => sum + Buffer.byteLength(JSON.stringify({ ...item, requested_action: null })), 0) <= EVIDENCE_BUDGET);
+});
+
+test("Jev is told what same_as means only when an entry repeats another, and a careful review is no longer a partial one", async () => {
+  useProvider("http://127.0.0.1:1/v1");
+  const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
+  process.env.SPARK_LOG_DIR = join(temp.path, "logs"); process.env.SPARK_CHAT_CONFIG_FILE = join(temp.path, "config.env");
+  const fake = await fakeProvider((body, response) => response.end(JSON.stringify(jevAnswers(body))), { metadata: true });
+  cleanups.push(() => fake.close());
+  process.env.TYPESAFE_BASE_URL = fake.url; process.env.TYPESAFE_API_KEY = "test-jev-secret";
+  const review = async (rows, answer) => {
+    const conv = createConversation("Review"), entry = beginRun(conv.id, temp.path, "test", "test-model");
+    addMessage(conv.id, "user", "Test every control of index.html in the browser.", { runId: entry.run.id });
+    for (const row of rows) {
+      if (row.role === "assistant") addMessage(conv.id, "assistant", "", { runId: entry.run.id, toolCalls: row.tool_calls });
+      else addMessage(conv.id, "tool", row.content, { runId: entry.run.id, toolCallId: row.tool_call_id, name: row.name });
+    }
+    const result = await reviewAnswer(conv.id, entry.run.id, answer);
+    finishRun(entry.run.id, "completed"); entry.dispose();
+    return { result, request: fake.requests.at(-1) };
+  };
+  const page = call("read_file", { path: "index.html" }, { path: "index.html", text: "<button>Start</button>" });
+  const plain = await review(page, "index.html has a Start button.");
+  assert.ok(!JSON.stringify(plain.request.questions).includes("same_as"), "a review without repeats asks what it asked before");
+  const careful = await review(reviewerRun(), "All twelve controls work; the reload loses the draft.");
+  assert.match(careful.request.questions.unsupported_completion.criteria.false, /An entry with `same_as` repeats the earlier entry it names/);
+  assert.equal(careful.request.state.evidence.length, 26); assert.deepEqual(careful.result.gaps, []);
+  assert.equal(careful.result.coverage, "complete"); assert.equal(careful.result.status, "supported");
 });
 
 test("review.finished: one line per review with ids and numbers only, under 650 bytes and unchanged by scrub()", async () => {

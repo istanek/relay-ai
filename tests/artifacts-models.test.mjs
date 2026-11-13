@@ -143,7 +143,8 @@ test("Jev receives mid-sized research and separately checks a cited claim agains
   const refuting=await mock((body,response)=>response.end(JSON.stringify(jevAnswers(body,{source_claim_1:{type:"choice",choice:"contradicted",confidence:.97,probabilities:{supported:.01,contradicted:.98,not_shown:.01}}},"jev-test"))));process.env.TYPESAFE_BASE_URL=refuting.url;
   const refuted=await reviewAnswer(conv.id,entry.run.id,"The report says the CEO resigned. [Source](https://x.com/example/status/1)");
   assert.equal(refuted.status,"concern");assert.match(refuted.detail,/possible contradiction.*CEO resigned/);
-  const large=reviewEvidence([{id:"1",name:"fetch_page",role:"tool",created:1,state:"done",content:"x".repeat(50000)}]);assert.ok(large.gaps.includes("evidence_truncated"));assert.ok(large.suppliedBytes<=18000);
+  // 2026-11-13: the budget is passed; the default is EVIDENCE_BUDGET now, where it was a stale 18000.
+  const large=reviewEvidence([{id:"1",name:"fetch_page",role:"tool",created:1,state:"done",content:"x".repeat(50000)}],18000);assert.ok(large.gaps.includes("evidence_truncated"));assert.ok(large.suppliedBytes<=18000);
 });
 
 test("long command output keeps its failure lines when excerpted, and plain text without markers keeps head and tail", () => {

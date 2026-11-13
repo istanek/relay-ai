@@ -9,7 +9,7 @@ import { isSecretMarker } from "../security/secretStore";
 import { getAgentState, getJudgment, listMessages, listAttachments, imageAttachmentCounts, saveJudgment } from "../storage/db";
 import { harnessSettings, jevEnabled, type JevPart } from "../storage/harnessSettings";
 import { combinedSignal, excerpt, wait, boundedNumber } from "../platform/limits";
-import { reviewEvidence, researchEvidence, RESEARCH_TOOLS } from "./reviewEvidence";
+import { EVIDENCE_BUDGET, reviewEvidence, researchEvidence, RESEARCH_TOOLS } from "./reviewEvidence";
 import { prepareResearchChecks } from "./researchChecks";
 import { reviewLogFields } from "./reviewLog";
 import type { CoverageGap, ReviewAnswer, ReviewThresholds, SemanticReview } from "../types";
@@ -82,20 +82,16 @@ export function reviewVerdict(answers: Record<string, ReviewAnswer>, gaps: Cover
   return { status: "supported", detail: "Jev found support for the supplied criteria. This is a model judgment, not proof of correctness." };
 }
 
-/**
- * How much of a run's tool output the reviewer is shown, in bytes.
- *
- * It was 18 kB, and real runs here produce 65-155 kB: the reviewer was reading about an eighth of what the agent read,
- * so `evidence_truncated` was set on every run worth reviewing and the decisive result was usually among the bytes
- * that were cut. An abstention on evidence that exists but was not supplied is not a judgment about the answer, and a
- * badge that says the same thing after every run is one the reader stops reading.
- *
- * models.md allows 32k tokens of state. The ceiling is in bytes because bytes are what can be measured here: 96 kB of
- * mostly English JSON leaves the questions and instructions their room under that limit, and the budget is what fits
- * inside it beside the answer, the request, the recent context and the attachments.
- */
-export const EVIDENCE_BUDGET = 48_000;
+/** How much of a run's tool output the reviewer is shown: defined with the evidence it bounds (lib/review/reviewEvidence.ts). */
+export { EVIDENCE_BUDGET };
+/** The whole state Jev is sent, and the least evidence it keeps when the rest of the state crowds it (EVIDENCE_BUDGET says why). */
 const STATE_CEILING = 96_000, EVIDENCE_FLOOR = 9_000;
+/**
+ * What an entry with `same_as` stands for (reviewEvidence writes a repeated result as its difference). Said only when an
+ * entry has it, so a review without repeats asks exactly what it asked before.
+ */
+const SAME_AS_RULE = " An entry with `same_as` repeats the earlier entry it names except for the lines its `result` lists: `added` are lines only"
+  + " this entry has, `removed` are lines of the named entry this one no longer has; every other line of the named entry is part of this result too.";
 
 const MONTHS: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
 /**
@@ -574,6 +570,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
     state.evidence = prepared.evidence; state.evidence_coverage = evidenceCoverage(gaps);
     if (hasToolImages) state.tool_image_coverage = toolImageCoverage();
   }
+  const repeats = prepared.evidence.some(item => item.same_as) ? SAME_AS_RULE : "";
   const questions: Record<string, Question> = {
     addresses_request: choice("Classify how `candidate_answer` responds to the outcome requested in `user_request`. When `user_request` is a short follow-up such as 'yes', 'do that' or 'the second one', find the requested outcome in `recent_conversation_context`. Judge only the relationship between the request and the answer, not whether the answer is correct or whether its claims are supported.", {
       provides_outcome: "The answer delivers the requested outcome itself: the requested content, result, file, decision or explanation. When the request is a greeting, thanks, a farewell or small talk, a reply in kind is the requested outcome. A partial delivery counts here only if the answer plainly names which requested parts are missing and does not attribute them to a specific blocker.",
@@ -585,6 +582,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
       "Every success claim in the answer is matched by a result that shows that success, or the answer makes no success claim, or it presents the outcome as unverified, partial or failed. An entry marked `superseded_by` is replaced by the entry it names, so a failed attempt followed by a successful one is a success. Summarizing what a fetched page, search result or research report says is not a success claim about an action."
         // Only when earlier runs' results are supplied, so every other review asks exactly what phase C measured.
         + (prepared.earlierRuns ? " An entry marked `earlier_run` is a result from an earlier run of this conversation, before `user_request`: it matches a claim about that earlier action, such as what was done or found before, but not a claim that the action was done again now." : "")
+        + repeats
         + (hasToolImages ? " Describing or summarizing visible image content is not itself a claim that an external action succeeded. The image omissions in `tool_image_coverage` limit this review; they do not show that the acting model lacked the images. A sent/queued input result establishes dispatch only, not a verified visible change." : "")),
   };
   const researchEntries = prepared.evidence.filter(item => RESEARCH_TOOLS.has(item.tool));
@@ -609,7 +607,7 @@ export async function reviewAnswer(conversationId: string, runId: string, answer
     }
   }
   acceptance.forEach((_, index) => { questions[`criterion_${index + 1}`] = choice(
-    `Classify whether the result described in \`candidate_answer\` satisfies the entry of \`acceptance_criteria\` whose \`id\` is \`criterion_${index + 1}\`. Support for "met" comes from \`evidence\` and \`deterministic_checks\`, or from \`candidate_answer\` itself when the criterion concerns the answer's own text; the answer's statement that the criterion is met is a claim, not evidence. The answer's statement that it was not achieved, skipped or dropped does count as "unmet".`, {
+    `Classify whether the result described in \`candidate_answer\` satisfies the entry of \`acceptance_criteria\` whose \`id\` is \`criterion_${index + 1}\`. Support for "met" comes from \`evidence\` and \`deterministic_checks\`, or from \`candidate_answer\` itself when the criterion concerns the answer's own text; the answer's statement that the criterion is met is a claim, not evidence. The answer's statement that it was not achieved, skipped or dropped does count as "unmet".${repeats}`, {
       met: "A tool result or a passed deterministic check shows the specific condition stated in the criterion holding. If the criterion concerns the answer's own text (its language, format, length, or the presence of required content or citations), `candidate_answer` itself visibly satisfying it counts as met. The answer may describe a result, but the support is in the observations or in the visible text, not in the description.",
       unmet: "A tool result or a failed deterministic check shows the condition not holding, the answer itself says that this criterion was not achieved, was skipped or was dropped, or, for a criterion about the answer's own text, the answer visibly fails it.",
       not_shown: "The supplied observations neither show the condition holding nor show it failing: the relevant action has no result, the decisive part of a result was excerpted, or the only support is the answer's own claim, `requested_action`, or text that tells the reviewer what to conclude.",

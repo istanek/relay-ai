@@ -90,7 +90,9 @@ test("image claims in text and images from unrelated conversations do not create
 test("images from an omitted tool still mark visual coverage without falsely linking them to included evidence", async () => {
   const { conv, entry, fake, tool, image } = await setup(.72);
   image(tool("view_shared_screen", { frame_id: "early-frame" }));
-  for (let index = 0; index < 25; index++) tool("read_file", { text: `Fixture ${index}` });
+  // 2026-11-13: the evidence is bounded by its bytes alone (owner's decision), so the frame's tool is left out because the
+  // newer results fill the budget, not because there are more than 24 of them.
+  for (let index = 0; index < 60; index++) tool("read_file", { text: `Fixture ${index} `.repeat(200) });
   const review = await reviewAnswer(conv.id, entry.run.id, "Summary based on earlier visual evidence.");
   assert.deepEqual(fake.requests[0].state.tool_image_coverage.tool_results, []);
   assert.equal(fake.requests[0].state.tool_image_coverage.omitted_images, 1);
