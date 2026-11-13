@@ -46,7 +46,9 @@ test("appearance API accepts same-origin changes and rejects cross-origin writes
   assert.equal(uiPreferences().theme, "dark");
 });
 test("answer notices separate execution failures, inconclusive review and stopped work", () => {
-  const run = { status: "needs_review", error: "Jev uncertain", receipt: JSON.stringify({ semanticReview: { status: "uncertain", coverage: "complete" } }) };
+  // 2026-11-13: a run that needs review shows its stored reason unless the reason is Jev's own (runNotice; the owner's
+  // decision). A run Jev held back stores Jev's reason, so the fixtures' reviews carry the text the run stored.
+  const run = { status: "needs_review", error: "Jev uncertain", receipt: JSON.stringify({ semanticReview: { status: "uncertain", coverage: "complete", detail: "Jev uncertain" } }) };
   assert.equal(runNotice(run), null);
   assert.equal(reviewSummary(JSON.parse(run.receipt).semanticReview).label, "Jev: not verified");
   assert.equal(runNotice({ ...run, status: "failed" }).tone, "error");
@@ -54,7 +56,7 @@ test("answer notices separate execution failures, inconclusive review and stoppe
   assert.equal(runNotice({ ...run, status: "stopped" }).tone, "neutral");
   assert.equal(runNotice({ ...run, status: "completed", error: "" }), null);
   assert.equal(runNotice(undefined, "Network unavailable").title, "Task failed");
-  const partial = { status: "uncertain", coverage: "excerpted", probabilities: { addresses_request: .98, unsupported_completion: .02 } };
+  const partial = { status: "uncertain", coverage: "excerpted", detail: "Jev uncertain", probabilities: { addresses_request: .98, unsupported_completion: .02 } };
   assert.equal(runNotice({ ...run, receipt: JSON.stringify({ semanticReview: partial }) }), null);
   assert.equal(run.status, "needs_review", "presentation does not change the stored status");
 });
@@ -77,7 +79,8 @@ test("Jev abstentions remain visible without yellow alarms; concrete concerns an
   assert.equal(reviewSummary({ ...review, status: "supported" }).label, "Jev: checks supported");
   const unavailable = { ...review, status: "unavailable", detail: "HTTP 401", probabilities: {} };
   assert.equal(reviewSummary(unavailable).label, "Jev: unavailable");
-  assert.equal(runNotice({ ...run, receipt: JSON.stringify({ semanticReview: unavailable }) }), null);
+  // 2026-11-13: with the reason the run stored, Jev's own (see the first test of this file).
+  assert.equal(runNotice({ ...run, error: unavailable.detail, receipt: JSON.stringify({ semanticReview: unavailable }) }), null);
   const concern = { ...review, status: "concern", detail: "Jev flagged a completion claim without supporting evidence." };
   assert.equal(runNotice({ ...run, receipt: JSON.stringify({ semanticReview: concern }) }).message, concern.detail);
   for (const semanticReview of [review, unavailable, concern]) {
