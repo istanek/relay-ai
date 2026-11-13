@@ -29,7 +29,7 @@ afterEach(async () => {
 function setup() { const temp = tempWorkspace(); cleanups.push(() => temp.cleanup()); useProvider("http://127.0.0.1:1/v1"); Object.assign(process.env, { SPARK_AGENT_HOME: join(temp.path, "agent"), AGENT_WORKSPACE: temp.path, SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"), NODE_ENV: "test", LLAMA_MODEL_DIRS: join(temp.path, "external") }); return temp.path; }
 async function mock(handler) { const server = await fakeProvider(handler, { metadata: true }); cleanups.push(() => server.close()); return server; }
 const jsonRequest = body => new Request("http://localhost/api/artifacts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMioAAAAASUVORK5CYII=", "base64");
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64");
 async function settled(id) { for (let i=0; i<300; i++) { const job = listDownloads().find(j => j.id === id); if (job.status !== "downloading") return job; await new Promise(r=>setTimeout(r,10)); } throw new Error("Download did not settle"); }
 
 test("image generation uses the selected Images API and persists binary artifacts with receipts", async () => {

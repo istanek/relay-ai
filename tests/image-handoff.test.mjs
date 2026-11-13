@@ -9,7 +9,7 @@ import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts"
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];
-const pixels = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=";
+const pixels = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
   closeDb(); delete globalThis.sparkToolApprovals;

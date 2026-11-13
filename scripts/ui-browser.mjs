@@ -313,7 +313,7 @@ function draw() {
 }
 draw();
 </script>`);
-writeFileSync(join(outside, "secret.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMioAAAAASUVORK5CYII=", "base64"));
+writeFileSync(join(outside, "secret.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64"));
 writeFileSync(join(outside, "secret.html"), "<p>outside</p>");
 symlinkSync(outside, join(workspace, "link"), "junction");
 write("busy.html", "<!doctype html><title>Busy</title><script>while (true) {}</script>");

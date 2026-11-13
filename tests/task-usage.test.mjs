@@ -93,7 +93,7 @@ test('native Ollama and Anthropic auxiliary requests preserve actual reported co
 });
 
 test('X research and image generation charge their actual calls without copying private prompts to the ledger',async()=>{
-  const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7D8AAAAASUVORK5CYII=';
+  const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
   const {entry}=await setup((_body,response,_n,request)=>{
     if(request.url.endsWith('/responses')) json(response,{status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'A sourced report',annotations:[{type:'url_citation',url:'https://example.com/source'}]}]}],usage:{input_tokens:11,output_tokens:4}});
     else json(response,{data:[{b64_json:png}]});

@@ -9,7 +9,7 @@ import { closeDb } from "../lib/storage/db.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 
 const env = { ...process.env }, fetchOriginal = globalThis.fetch, cleanups = [];
-const secret = "private-prompt-and-provider-sentinel", png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMioAAAAASUVORK5CYII=", "base64");
+const secret = "private-prompt-and-provider-sentinel", png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64");
 afterEach(() => {
   globalThis.fetch = fetchOriginal; closeDb();
   for (const cleanup of cleanups.splice(0).reverse()) cleanup();

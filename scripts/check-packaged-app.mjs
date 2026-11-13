@@ -53,7 +53,7 @@ const proof = {
 let app, page, diagnostics = '';
 const errors = [], sentChatRequests = [];
 const writeProof = () => writeFileSync(join(output, 'proof.json'), JSON.stringify(proof, null, 2) + '\n');
-const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
 const shader = `const canvas=document.querySelector('canvas'),gl=canvas.getContext('webgl');if(!gl)throw Error('WebGL unavailable');
 const compile=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(o));return o;};
 const p=gl.createProgram();gl.attachShader(p,compile(gl.VERTEX_SHADER,'attribute vec2 pos;void main(){gl_Position=vec4(pos,0.,1.);}'));

@@ -25,7 +25,7 @@ const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRA
 const p=gl.getAttribLocation(program,'p');gl.enableVertexAttribArray(p);gl.vertexAttribPointer(p,2,gl.FLOAT,false,0,0);const tone=gl.getUniformLocation(program,'tone');
 function draw(t){gl.uniform1f(tone,t);gl.drawArrays(gl.TRIANGLES,0,3);}`;
 const canvasPage = code => `<!doctype html><style>canvas{width:200px;height:200px}</style><canvas id="scene" width="64" height="64"></canvas><script>${code}</script>`;
-const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
 const fixtures = {
   'plain.html': '<!doctype html><h1>Ordinary page</h1>',
   'images.html': `<!doctype html><img width="40" height="40" src="${image}"><img width="40" height="40" src="${image}">`,

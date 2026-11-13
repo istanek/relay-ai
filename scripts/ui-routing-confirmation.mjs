@@ -23,7 +23,7 @@ const bots = [
 const [spark, einstein, mia] = bots;
 const pair = { orchestratorBotId: spark.id, workerBotId: mia.id };
 const labels = { main: "Review fixture", research: "Research fixture", local: "Local fixture" };
-const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=";
+const image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
 const attachment = { id: "fixture-image", name: "fixture.png", mime: "image/png", kind: "image", text: "", data: image, note: "" };
 const snapshots = new Map(), sent = [], created = [], suggestions = [], errors = [], providerErrors = [];
 const proof = { mockedJudgments: true, realInference: false };
