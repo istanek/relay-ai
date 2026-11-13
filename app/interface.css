@@ -220,13 +220,6 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-stats { color: var(--sp-muted); font-size: 11px; }
 .sp-continue { border: 1px solid var(--sp-line-strong); background: var(--sp-surface); border-radius: 7px; padding: 7px 10px; cursor: pointer; margin-top: 8px; }
 .sp-run-outcome .sp-continue { margin-top: 0; padding: 3px 9px; border: 1px solid var(--sp-line-strong); background: var(--sp-surface); color: var(--sp-ink); }
-.sp-tool-activity { background: var(--sp-surface); border-bottom: 1px solid var(--sp-line); }
-.sp-tool-toggle { min-height: 40px; padding: 8px 28px; gap: 9px; }
-.sp-tool-current strong { font-size: 11px; font-weight: 500; color: var(--sp-muted); }
-.sp-tool-mark { background: var(--sp-inset); color: var(--sp-muted); width: 24px; height: 24px; flex-basis: 24px; border-radius: 7px; }
-.is-running .sp-tool-mark { color: var(--sp-accent); background: var(--sp-selected); }
-.sp-tool-mark.error { color: var(--sp-danger); background: var(--sp-danger-bg); }
-.is-running .sp-tool-mark.queued { color: var(--sp-muted); background: var(--sp-inset); }
 .sp-run-steps [data-state=queued] > span, .sp-run-steps [data-state=queued] small { color: var(--sp-muted); }
 /* A step that confirmed nothing (Jev: not verified) gets a neutral "?": neither the accent check nor the amber warning. */
 .sp-run-steps [data-state=unverified] > span { color: var(--sp-muted); }
@@ -249,7 +242,6 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-stage-images img { max-width: 100%; max-height: 220px; object-fit: contain; border-radius: 6px; background: var(--sp-inset); }
 .sp-stage-images span { overflow-wrap: anywhere; color: var(--sp-muted); }
 @media (max-width: 600px) { .sp-delegated-session { align-items: flex-start; flex-direction: column; gap: 8px; padding-inline: 12px; } }
-.sp-tool-progress { background: var(--sp-selected); }
 /* The top border, which spark.css gives this and an earlier restyle removed here, is the only thing that ends the
    transcript above it: without it the last line is cut off mid-sentence and reads as sliding underneath. */
 .sp-agent-plan { width: min(calc(100% - 68px), 780px); align-self: center; border: 0; border-top: 1px solid var(--sp-line-strong); padding: 7px 0; max-height: 130px; font-size: 11px; }
@@ -523,8 +515,6 @@ input, select, textarea { accent-color: var(--sp-accent); }
   .sp-prompt { max-width: 100%; }
   .sp-run-outcome { flex-wrap: wrap; }
   .sp-run-outcome > button { margin-left: 27px; }
-  .sp-tool-toggle { padding: 8px 12px; }
-  .sp-tool-meta { display: none; }
   .sp-settings-card { padding: 16px 12px; }
   .sp-field-pair, .sp-memory-form { grid-template-columns: minmax(0, 1fr); }
   .sp-connections-intro { flex-wrap: wrap; }
@@ -594,7 +584,7 @@ input, select, textarea { accent-color: var(--sp-accent); }
 .sp-download { display: grid; gap: 8px; margin: 12px 0; padding: 14px; border: 1px solid var(--sp-line); border-radius: 10px; }
 .sp-download progress { width: 100%; accent-color: var(--sp-accent); }.sp-download span { overflow-wrap: anywhere; font-size: 12px; }
 .sp-library-import { justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--sp-line); }.sp-library-import span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-.sp-tool-mark.warning, .sp-run-steps [data-state=warning] { color: #bd8b35; }
+.sp-run-steps [data-state=warning] { color: #bd8b35; }
 .sp-runtime-requirement { padding: 12px 14px; margin: 12px 0; border-left: 3px solid var(--sp-accent); border-radius: 0 8px 8px 0; background: var(--sp-inset); }
 .sp-runtime-requirement strong { font-weight: 600; font-size: 13px; }
 .sp-runtime-requirement p { margin: 5px 0; font-size: 12px; color: var(--sp-muted); line-height: 1.5; }

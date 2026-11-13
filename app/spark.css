@@ -44,23 +44,6 @@ html[data-window-controls="true"] .pf-shell { margin-top: 36px; height: calc(100
 .sp-review-note { display: inline-block; margin-left: 10px; font-size: 11px; color: #52717a; }
 .sp-review-reason { margin: 8px 0 0; font-size: 12px; line-height: 1.6; color: var(--sp-muted); }
 .sp-review-reason[data-tone="warning"] { color: var(--sp-ink); }
-.sp-tool-activity { flex: 0 0 auto; border-bottom: 1px solid var(--sp-line-strong); background: #f8fafb; }
-.sp-tool-toggle { display: flex; align-items: center; gap: 11px; min-height: 64px; padding: 11px 20px; color: var(--sp-ink); }
-.sp-tool-current { flex: 1; min-width: 0; display: grid; gap: 3px; }
-.sp-tool-current strong { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-tool-current small { font-size: 11px; color: var(--sp-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-tool-meta { display: grid; gap: 4px; justify-items: end; flex-shrink: 0; }
-.sp-tool-meta > small { font-size: 10px; color: var(--sp-muted); }
-.sp-tool-mark { display: grid; place-items: center; flex: 0 0 30px; height: 30px; border-radius: 9px; background: #eaf0f2; color: #4f707c; }
-.sp-tool-mark svg { width: 15px; height: 15px; fill: currentColor; }
-.sp-tool-mark.error { background: #fae9e6; color: #a33434; }
-.sp-tool-mark.stopped { color: var(--sp-muted); }
-.is-running .sp-tool-mark.active { animation: sp-pulse 1.5s ease-in-out infinite; }
-.sp-tool-progress { height: 2px; overflow: hidden; background: #e1ebed; }
-.sp-tool-progress i { display: block; width: 35%; height: 100%; background: var(--sp-accent); animation: sp-tool-travel 1.8s ease-in-out infinite alternate; }
-@keyframes sp-tool-travel { from { transform: translateX(-50%); } to { transform: translateX(280%); } }
-@media (prefers-reduced-motion: reduce) { .sp-tool-progress i, .is-running .sp-tool-mark.active { animation: none; } }
-@media (max-width: 600px) { .sp-tool-toggle { padding-inline: 12px; gap: 8px; } }
 .sp-agent-settings-button { margin-left: auto; border: 1px solid var(--sp-line-strong); border-radius: 8px; background: var(--sp-surface); padding: 7px 12px; cursor: pointer; font-size: 12px; }
 .sp-agent-settings-button:disabled { opacity: .5; cursor: default; }
 .sp-agent-fields { display: grid; gap: 12px; }

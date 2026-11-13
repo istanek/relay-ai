@@ -118,7 +118,6 @@ body { font-family: var(--sp-font-ui); }
   border-radius: var(--sp-control-radius);
   box-shadow: var(--sp-control-lift);
 }
-.sp-tool-mark { border-radius: 8px; }
 .sp-modal-card { border-radius: 20px; border-color: var(--sp-line-strong); }
 
 @media (max-width: 600px) {
