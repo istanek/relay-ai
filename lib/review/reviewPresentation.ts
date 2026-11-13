@@ -5,6 +5,7 @@ import { verificationScope } from "./verificationScope";
 import { codingGateReason } from "../team/codingReviewReasons";
 import type { CodingPhase } from "../harness/completion";
 import { listed } from "../harness/wording";
+import { requestNotReceived } from "../models/modelEndpointError";
 /** Fixer imports it from here; the one definition is lib/agent/continuePrompt.ts. */
 export { CONTINUE_PROMPT };
 
@@ -446,6 +447,8 @@ export function failureNotice(reason: string, connections = "Settings → Connec
     if (status === 401 || status === 403) return { title: "Model connection refused", message: `${named} rejected its API key. Replace the key in ${connections}, then start the task again.`, canContinue: false };
     if (status === 404) return { title: "Model not found", message: `${named} does not serve this model. Choose another model, or check the model ID in ${connections}.`, canContinue: false };
     if (status === 429 || status >= 500) return { title: "Model server error", message: `${named} answered ${status}${status === 429 ? ", busy or over its quota" : ""}. Continue once it is available again.`, canContinue: true };
+    // The adapters sent it twice already; the server refused nothing, the connection lost part of the request.
+    if (requestNotReceived(status, reason.slice(http.index + http[0].length).replace(/^\.\s*/, ""))) return { title: "Request did not arrive", message: `${named} did not receive the whole request, twice in a row: the connection broke off while it was being sent, as a VPN or an unstable network can do. Continue sends it again.`, canContinue: true };
     const parameter = /[`'"]?\b(temperature|top_p|reasoning_effort|max_tokens|max_completion_tokens|tools|chat_template_kwargs|think)\b[`'"]?[^\n.]{0,40}\b(?:deprecated|not supported|unsupported|not permitted)/i.exec(reason)?.[1];
     return { title: "Request rejected", message: `${named} rejected the request${parameter ? `: it does not accept ${parameter}` : ""} (${status}). The technical detail is in Run details.`, canContinue: true };
   }

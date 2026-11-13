@@ -340,8 +340,11 @@ Recoveries are bounded per **progress episode**: the stretch of work since `RunP
 long run is not limited by old recoveries and a stuck run cannot recover for ever. The predicates are in
 `lib/agent/runLoopTurn.ts`; provider-level retries before streaming are `lib/models/providerRetry.ts`: a rate
 limit or a failing gateway (HTTP 429, 502, 503, 504) at most twice, honoring `Retry-After`, and a request the server
-says it did not receive whole (HTTP 408, or a 400 whose error is an incomplete request body, `requestNotReceived`)
-once. Any other rejection ends the run as `failed` with the server's message, and Continue resumes the task.
+says it did not receive whole (HTTP 408, or a 400 whose error is an incomplete request body, `requestNotReceived`
+in `lib/models/modelEndpointError.ts`) once. Any other rejection ends the run as `failed` with the server's message,
+and Continue resumes the task. The chat's banner (`failureNotice` in `lib/review/reviewPresentation.ts`) reads the
+same rule: a request that did not arrive twice is "Request did not arrive", a broken connection rather than a
+refusal.
 
 | Situation | Bound | What happens |
 |---|---|---|

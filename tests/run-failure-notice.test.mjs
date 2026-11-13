@@ -27,6 +27,17 @@ test("an unreachable server, a busy one and a dropped stream say so and keep Con
   assert.equal(failureNotice("The model stream ended before a completion marker. Partial text was kept; retry to continue.").title, "Model stream interrupted");
 });
 
+test("a request the server did not receive whole says it did not arrive, not that it was rejected", () => {
+  // The run's error as the live test of 2026-11-13 stored it, over a VPN, after the adapter had sent it twice.
+  const lost = runNotice(failed('Model endpoint "Spark 2X" returned 400. {"error": {"message": "incomplete request body", "type": "invalid_request_error"}}'));
+  assert.deepEqual(lost, { tone: "error", title: "Request did not arrive", canContinue: true,
+    message: "The model connection “Spark 2X” did not receive the whole request, twice in a row: the connection broke off while it was being sent, as a VPN or an unstable network can do. Continue sends it again." });
+  assert.equal(failureNotice('Model endpoint "Cloud" returned 408. Request Timeout').title, "Request did not arrive");
+  // The same words outside the provider's error, or in the connection's own name, are not the condition.
+  assert.equal(failureNotice('Model endpoint "Cloud" returned 400. {"error":{"message":"Bad value"},"request":"incomplete request body"}').title, "Request rejected");
+  assert.equal(failureNotice('Model endpoint "incomplete request body" returned 400. {"error":{"message":"Bad value"}}').title, "Request rejected");
+});
+
 test("a rejected request names the parameter it rejected, and anything else stays a plain failure with Continue", () => {
   const rejected = failureNotice('Model endpoint "NVIDIA Inference" returned 400. {"error":{"message":"litellm.BadRequestError: `temperature` is deprecated for this model."}}');
   assert.equal(rejected.title, "Request rejected"); assert.match(rejected.message, /it does not accept temperature \(400\)/);
