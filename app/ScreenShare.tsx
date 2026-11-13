@@ -122,7 +122,16 @@ export default forwardRef<ScreenShareHandle, {
     const automatic = chromePairing.current?.automatic ?? session.current?.automatic;
     if (automatic && (automatic.conversationId !== visibleConversationId || automatic.botId !== botId)) void stop({ reason: "chat_changed" });
   }, [visibleConversationId, botId, stop]);
-  useEffect(() => { setModelSupportsImages(undefined); void stop({ reason: "model_changed" }); }, [model?.endpoint, model?.model, stop]);
+  // A change of model ends what was shared for the previous one, which may not read images. The first model the page
+  // learns at startup replaces none, and stopping there cancelled a Share screen pressed while models were still being
+  // found: the opening picker saw its revision move and returned without a word (ui-screen-controls, 2026-11-13).
+  const modelKey = model ? JSON.stringify([model.endpoint, model.model]) : "";
+  const sharedModel = useRef(modelKey);
+  useEffect(() => {
+    const previous = sharedModel.current; sharedModel.current = modelKey;
+    setModelSupportsImages(undefined);
+    if (previous && previous !== modelKey) void stop({ reason: "model_changed" });
+  }, [modelKey, stop]);
   useEffect(() => {
     mounted.current = true;
     // Render-process loss, suspend, lock and a closing page: Relay itself went away, not the user's choice.

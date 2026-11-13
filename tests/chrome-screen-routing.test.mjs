@@ -388,3 +388,12 @@ test('a repeatedly unavailable Chrome capture waits within a bounded pause witho
   assert.equal((await request({...scope,id,action:'chromeCapture'})).status,200);
   assert.equal(hasSharedScreen(chat.id,bot.id),true);
 });
+
+test('the first model the page learns does not cancel a Share screen pressed before it',()=>{
+  // ui-screen-controls failed once in six runs on the stage of 44be5d9: Share screen was pressed while the header still
+  // said "Finding models...", the models arrived, the model-change stop moved the picker's revision, and open() returned
+  // without opening anything. app/ScreenShare.tsx has no component harness here; this pins the rule at the source.
+  const page=readFileSync(new URL('../app/ScreenShare.tsx',import.meta.url),'utf8');
+  assert.match(page,/if \(previous && previous !== modelKey\) void stop\(\{ reason: "model_changed" \}\);/,'only a model that replaces another ends a share');
+  assert.doesNotMatch(page,/useEffect\(\(\) => \{ setModelSupportsImages\(undefined\); void stop\(\{ reason: "model_changed" \}\); \}/);
+});
