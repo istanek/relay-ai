@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { cpSync, mkdirSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { _electron } from 'playwright';
 import { appWindow, fakeProvider, reply, tempWorkspace } from '../tests/helpers.mjs';
@@ -12,6 +12,19 @@ const chromeOnly=process.argv.includes('--chrome-only');
 const chromeTaskOnly=process.argv.includes('--chrome-task-only');
 const temp=tempWorkspace(), output=resolve('tests/.tmp/ui-shared-screen'); mkdirSync(output,{recursive:true});
 assert.ok(existsSync(join(stage,buildDir,'standalone')),`Missing prepared build: ${buildDir}`);
+// 2026-11-13: Fixer starts from a runtime folder of this run. Portable mode takes no SPARK_* variable from its launch
+// (electron/portable-mode.js since 5c6f9ff), so the SPARK_BUILD_DIR this check passes since be2471a never reached it
+// and electron/main.js looked for <stage>/.next/standalone, which a release stage does not have: "The app could not
+// start ... ENOENT ... chdir". Before be2471a this check put a .next junction into the stage itself. The folder is the
+// one scripts/ui-screen-controls.mjs and scripts/ui-chrome-browser-pairing.mjs build, with the extension Fixer reads
+// its bundled version from; the junction is removed as a link with the temp workspace (lib/platform/removeTree.ts).
+function fixerRuntime(folder) {
+  mkdirSync(folder,{recursive:true});
+  for(const name of ['electron','build','extensions']) cpSync(join(stage,name),join(folder,name),{recursive:true});
+  cpSync(join(stage,'package.json'),join(folder,'package.json'));
+  symlinkSync(join(stage,buildDir),join(folder,'.next'),'junction');
+  return folder;
+}
 let lastPrompt='',mode='snapshot',approvalMode='auto',errors=[],app,page,fixtureCall=0;
 let providerRun={step:0,completedAt:0};
 // The shared reply helper intentionally reuses call_0. This multi-step fixture
@@ -760,16 +773,41 @@ async function manualChromeTaskFlow(portable) {
     writeFileSync(join(output,portable?'fixer-chrome-form.png':'relay-chrome-form.png'),Buffer.from(png,'base64'));
 
     // Exercise real route/UI recovery across the former 15-second expiry. An
-    // unavailable read must discard stale pixels and input permission, keep
-    // the selected tab, and resume viewing without another extension handshake.
+    // unavailable read must discard stale pixels, keep the selected tab, and
+    // resume viewing without another extension handshake.
+    // 2026-11-13, follows 8ad1daf (refined by 154fed5): a Chrome read pause no longer revokes tab control at
+    // once ("Stale frames revoke input permission"). It drops the image and the observation, so no input can
+    // follow, and keeps the grant for up to 30 s, which the page shows with Stop control still usable. A
+    // longer pause ends the grant, and recovery does not bring it back.
     await app.evaluate(()=>{globalThis.__manualChromeFixture.readUnavailable=true;});
     await page.locator('.rs-screen-live[data-paused="true"]').waitFor();
     await page.locator('.rs-screen-preview').waitFor({state:'hidden'});
     await page.waitForTimeout(17000);
     assert.equal(await app.evaluate(()=>globalThis.__manualChromeFixture.state),'connected','A frame gap must preserve the extension transport');
     assert.deepEqual(await app.evaluate(()=>({id:globalThis.__sparkScreenShare.id,conversationId:globalThis.__sparkScreenShare.conversationId,botId:globalThis.__sparkScreenShare.botId})),scope,'A frame gap must preserve bot/chat/source scope');
-    assert.equal(await app.evaluate(()=>Boolean(globalThis.__sparkScreenShare.control)),false,'Stale frames revoke input permission');
+    const pausedGrant=()=>app.evaluate(()=>{
+      const share=globalThis.__sparkScreenShare;
+      return {control:Boolean(share.control),inputApproval:share.control?.inputApproval??null,pixels:Boolean(share.data),
+        observation:Boolean(share.observed),pausedMs:Date.now()-share.pausedAt};
+    });
+    const {pausedMs:keptFor,...kept}=await pausedGrant();
+    assert.ok(keptFor<30000,`The first reading of the grant must fall inside the 30 s bound, got ${keptFor} ms`);
+    assert.deepEqual(kept,{control:true,inputApproval:'session',pixels:false,observation:false},
+      'A read pause under 30 s keeps the session grant, without pixels or an observation that input could use');
+    await page.getByText(/Tab control stays allowed for up to 30 seconds; nothing is sent until Relay has read the page again\./).waitFor();
+    const stopControl=page.getByRole('button',{name:'Stop control',exact:true});
+    assert.equal(await stopControl.isEnabled(),true,'Stop control stays usable during a read pause');
+    const pausedConsent=page.getByRole('checkbox',{name:'Allow clicks, typing and keys without asking',exact:true});
+    assert.deepEqual([await pausedConsent.isChecked(),await pausedConsent.isDisabled()],[true,true],
+      'The kept consent is shown and cannot be changed while paused');
     assert.ok(await app.evaluate(()=>globalThis.__manualChromeFixture.failedReads)>=2,'The renderer must retry unavailable reads');
+    const allowControl=page.getByRole('button',{name:'Allow tab control',exact:true});
+    await allowControl.waitFor({timeout:30000});
+    const ended=await pausedGrant();
+    assert.equal(ended.control,false,'A read pause longer than 30 s ends the kept grant');
+    assert.ok(ended.pausedMs>30000,`The grant must last the whole 30 s bound, ended within ${ended.pausedMs} ms`);
+    assert.equal(await allowControl.isDisabled(),true,'Enabling control waits for a fresh image');
+    assert.equal(await app.evaluate(()=>globalThis.__manualChromeFixture.state),'connected','A long frame gap must preserve the extension transport');
     await app.evaluate(()=>{globalThis.__manualChromeFixture.readUnavailable=false;});
     await page.locator('.rs-screen-live[data-paused="false"]').waitFor();
     await page.locator('.rs-screen-preview').waitFor();
@@ -804,7 +842,9 @@ try {
     const env={...process.env}; for(const key of Object.keys(env)) if(/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|TYPESAFE_|SEARCH_|AGENT_|OLLAMA_|IMAGE_GENERATOR_|MCP_|NEXT_|__NEXT_)/i.test(key))delete env[key]; delete env.ELECTRON_RUN_AS_NODE;
     Object.assign(env,{SPARK_BUILD_DIR:buildDir,SPARK_CHAT_PROFILE:profile,SPARK_CHAT_CONFIG_FILE:join(profile,'config.env'),SPARK_CHAT_DB:join(profile,'chat.db'),SPARK_AGENT_HOME:join(profile,'agent'),AGENT_WORKSPACE:join(profile,'workspace'),SPARK_DEFAULT_TEAM:'presets',SPARK_MCP_HIDDEN:'*',TYPESAFE_ENABLED:'false',OLLAMA_LAN_DISCOVERY:'false',AGENT_AUTO_LEARN:'false',LLM_ENDPOINTS:'test',LLM_TEST_URL:provider.url,LLM_TEST_TYPE:'openai',LLM_TEST_LABEL:'Fixture',LLM_MODEL:'screen-fixture'});
     if(portable)Object.assign(env,{SPARK_PORTABLE_FIXER:'1',SPARK_PORTABLE_ROOT:profile});
-    app=await _electron.launch({executablePath:resolve('node_modules/electron/dist/electron.exe'),args:[join(stage,'electron/main.js')],cwd:profile,env,timeout:60000});
+    const runtime=portable?fixerRuntime(join(temp.path,'fixer-runtime')):stage;
+    app=await _electron.launch({executablePath:resolve('node_modules/electron/dist/electron.exe'),args:[join(runtime,'electron/main.js')],
+      cwd:profile,env,timeout:60000});
     app.process().stderr.on('data',chunk=>process.stderr.write(chunk));
     console.log('Launched '+(portable?'Fixer':'Relay'));
     try { page=await appWindow(app,45000); } catch(error) { console.log(await Promise.all(app.windows().map(p=>p.locator('body').innerText().catch(()=>p.url())))); throw error; }page.on('pageerror',e=>errors.push(String(e)));page.setDefaultTimeout(20000);

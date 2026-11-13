@@ -6,9 +6,12 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const [stage, workspace, output, node] = process.argv.slice(2);
 const load = file => import(pathToFileURL(join(stage, 'lib', file + '.ts')).href);
-const database = await load('db'), { beginRun } = await load('runs'), { executeTool } = await load('tools');
-const { buildReceipt } = await load('receipts'), { releaseWorkspaceWriter } = await load('toolOperations');
-const { disconnectMcp } = await load('mcpServers');
+// 2026-11-13: lib/ is one folder per area since the moves of 2026-11-12 (465ba2e storage, 41918cf tools, c8fabbd
+// integrations, 8a5cf2a agent). The flat names stopped the fixture with ERR_MODULE_NOT_FOUND for lib/db.ts before
+// it did anything. The same modules and exports, at their folders.
+const database = await load('storage/db'), { beginRun } = await load('agent/runs'), { executeTool } = await load('tools/tools');
+const { buildReceipt } = await load('storage/receipts'), { releaseWorkspaceWriter } = await load('tools/toolOperations');
+const { disconnectMcp } = await load('integrations/mcpServers');
 database.setSetting('development.node', node);
 const html = label => `<!doctype html><html><head><meta charset="utf-8"><title>${label}</title></head><body><h1>${label}</h1><button id="count">Count</button><output id="value">0</output><script>document.querySelector('#count').onclick=()=>document.querySelector('#value').textContent=String(Number(document.querySelector('#value').textContent)+1);</script></body></html>`;
 const mcpFile = join(output, 'actual-mcp-server.mjs');

@@ -1,3 +1,7 @@
+// 2026-11-13: the loader, as in ui-jev-usage.mjs. The fixture imports lib/*.ts into this process, and Node alone does
+// not resolve the extensionless imports between those sources (scripts/README.md). lib/storage/db.ts imports
+// ../harness/contract since efe5ef3, so plain `node` stopped with ERR_MODULE_NOT_FOUND before the app was opened.
+import "../tests/register.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -5,7 +9,7 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { desktopApiFetch } from "./desktop-api.mjs";
-import { appWindow, launchFolder } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, launchFolder } from "../tests/helpers.mjs";
 
 // Actual Electron/main.js + production HTTP routes. Only the historical SQLite
 // classification is seeded; no browser routes, model responses or services are mocked.
@@ -16,6 +20,11 @@ assert.ok(["blocked", "deleted"].includes(expected));
 assert.equal(existsSync(join(stage, ".env.local")), false, "Stage must have no credential fallback");
 const playwright = process.env.SPARK_PLAYWRIGHT_MODULE;
 assert.ok(playwright, "Set SPARK_PLAYWRIGHT_MODULE");
+// 2026-11-13: the build is the folder SPARK_BUILD_DIR names, read here before the purge below removes the variable.
+// ".next-check" stood in both places as the only name, and a release stage is built into .next-release
+// (scripts/release.mjs), so the check stopped at a missing BUILD_ID. buildDirectory() is the helper the other
+// checks use; it also refuses a build that is older than the stage's source.
+const build = buildDirectory(stage, ".next-check");
 const output = join(root, "tests/.tmp", `last-chat-${expected}-${Date.now()}`);
 const profile = join(output, "profile"), workspace = join(output, "workspace"), dbPath = join(profile, "spark-chat.db");
 mkdirSync(profile, { recursive: true }); mkdirSync(workspace, { recursive: true });
@@ -26,7 +35,7 @@ const beforeHash = hash();
 for (const name of Object.keys(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(name)) delete process.env[name];
 Object.assign(process.env, { NODE_ENV: "production", SPARK_CHAT_PROFILE: profile, SPARK_CHAT_DB: dbPath,
   SPARK_CHAT_CONFIG_FILE: join(profile, "config.env"), SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: workspace,
-  SPARK_BUILD_DIR: ".next-check", AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false",
+  SPARK_BUILD_DIR: build, AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false",
   LLAMA_MODEL_DIRS: join(output, "no-models"), LLM_ENDPOINTS: "unconfigured",
   LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai", IMAGE_GENERATOR_ENDPOINT: "" });
 delete process.env.ELECTRON_RUN_AS_NODE;
@@ -46,7 +55,16 @@ const operation = operationsForRun(entry.run.id)[0];
 assert.equal(operation.state, "failed", "Current production tool refuses before execution");
 // The old release stored this exact preflight error as uncertain. Reproduce only
 // that durable state, after all schema/setup work so no writer call auto-repairs it.
-db().prepare("UPDATE tool_operations SET state='outcome_unknown',detail=? WHERE id=?").run("Action interrupted or failed after intent was recorded. Its outcome needs review.", operation.id);
+// 2026-11-13: since a43e354 an old release's record is more than its state. The current tool writes lifecycle_version 1
+// and a settled local result, and only a record of the earlier lifecycle (0 and unsettled, the columns' defaults in a
+// migrated database) is repaired: with the state alone changed, the 2.6.0 stage refused the deletion with 409, as it
+// must for a current record. The old release also kept its run-wide writer after the refusal, where the lease is now
+// released when the action settles, so the call above leaves no owner row. The fixture writes all three, as
+// tests/conversation-delete-recovery.test.mjs does since that commit.
+db().prepare("UPDATE tool_operations SET state='outcome_unknown',local_settled=0,lifecycle_version=0,detail=? WHERE id=?")
+  .run("Action interrupted or failed after intent was recorded. Its outcome needs review.", operation.id);
+db().prepare("INSERT OR REPLACE INTO workspace_write_owners(scope,run_id,acquired) SELECT scope,run_id,started FROM tool_operations WHERE id=?")
+  .run(operation.id);
 addMessage(conversation.id, "tool", JSON.stringify({ error: NO_ACCEPTANCE_CHECKS, cancelled: false }), {
   runId: entry.run.id, name: "verify_task", state: "error", detail: NO_ACCEPTANCE_CHECKS });
 finishRun(entry.run.id, "stopped"); entry.dispose();
@@ -56,9 +74,10 @@ const read = query => { const handle = new DatabaseSync(dbPath, { readOnly: true
 const snapshot = () => ({ conversations: read("SELECT id,bot_id,title FROM conversations ORDER BY rowid"),
   operations: read("SELECT id,run_id,tool,state FROM tool_operations ORDER BY rowid"),
   owners: read("SELECT run_id FROM workspace_write_owners ORDER BY rowid") });
-const proof = { actualElectronMain: join(stage, "electron/main.js"), buildId: readFileSync(join(stage, ".next-check/BUILD_ID"), "utf8").trim(),
+const proof = { actualElectronMain: join(stage, "electron/main.js"),
+  buildId: readFileSync(join(stage, build, "BUILD_ID"), "utf8").trim(),
   stage, expected, profile, workspace, responseMocks: false, providerRequests: false, copiedUserData: false,
-  fixture: "Real verify_task preflight refusal; only its stored operation state changed to reproduce legacy outcome_unknown",
+  fixture: "Real verify_task preflight refusal; its stored operation and writer owner rewritten to the old release's record of it",
   conversationId: conversation.id, runId: entry.run.id, operationId: operation.id, otherConversationId: other.id, before: snapshot() };
 const launcher = join(output, "launch.cjs");
 writeFileSync(launcher, `const { app } = require('electron');\napp.on('browser-window-created', (_event, window) => { window.show = () => {}; window.showInactive = () => {}; window.webContents.setBackgroundThrottling(false); });\nimport(${JSON.stringify(pathToFileURL(join(stage, "electron/main.js")).href)});\n`);

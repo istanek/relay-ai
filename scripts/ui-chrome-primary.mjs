@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { appWindow, launchFolder } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, launchFolder } from "../tests/helpers.mjs";
 import { ownedChromePairing } from "./owned-chrome-pairing.mjs";
 
 // Actual main, production routes, unchanged extension and fresh headless Chrome.
@@ -11,12 +11,16 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const stage = resolve(process.argv[2] || root), playwright = process.env.SPARK_PLAYWRIGHT_MODULE;
 assert.ok(playwright, "Set SPARK_PLAYWRIGHT_MODULE");
 assert.equal(existsSync(join(stage, ".env.local")), false);
+// 2026-11-13: the build is the folder SPARK_BUILD_DIR names, through buildDirectory() like the checks of the suite
+// (f2d24ee), which also refuses a build older than the stage's source. ".next-check" was assumed here, so on a release
+// stage, whose build is .next-release, the check ended on a missing .next-check/BUILD_ID before it started the app.
+const build = buildDirectory(stage, ".next-check");
 const output = join(root, "tests/.tmp", `chrome-primary-${Date.now()}`), profile = join(output, "profile"), workspace = join(output, "workspace");
 mkdirSync(profile, { recursive: true }); mkdirSync(workspace, { recursive: true });
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|TYPESAFE_|SEARCH_|AGENT_|OLLAMA_|IMAGE_GENERATOR_|MCP_|NEXT_|__NEXT_)/i.test(key)) delete env[key];
 Object.assign(env, { NODE_ENV: "production", SPARK_CHAT_PROFILE: profile, SPARK_CHAT_DB: join(profile, "chat.db"), SPARK_CHAT_CONFIG_FILE: join(profile, "config.env"),
-  SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: workspace, SPARK_BUILD_DIR: ".next-check", SPARK_MCP_HIDDEN: "*", TYPESAFE_ENABLED: "false",
+  SPARK_AGENT_HOME: join(profile, "agent"), AGENT_WORKSPACE: workspace, SPARK_BUILD_DIR: build, SPARK_MCP_HIDDEN: "*", TYPESAFE_ENABLED: "false",
   OLLAMA_LAN_DISCOVERY: "false", AGENT_AUTO_LEARN: "false", LLAMA_MODEL_DIRS: join(output, "no-models"),
   LLM_ENDPOINTS: "unconfigured", LLM_UNCONFIGURED_URL: "http://127.0.0.1:9/v1", LLM_UNCONFIGURED_TYPE: "openai",
   // Begin with no model: browser pairing must not need one. An inert model is
@@ -26,7 +30,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 const launcher = join(output, "launch.cjs");
 writeFileSync(launcher, `const { app } = require('electron');\napp.on('browser-window-created', (_event, window) => { window.webContents.setBackgroundThrottling(false); });\nimport(${JSON.stringify(pathToFileURL(join(stage, "electron/main.js")).href)});\n`);
 const { _electron } = await import(pathToFileURL(playwright).href);
-const proof = { buildId: readFileSync(join(stage, ".next-check/BUILD_ID"), "utf8").trim(), stage, profile,
+const proof = { buildId: readFileSync(join(stage, build, "BUILD_ID"), "utf8").trim(), stage, profile,
   actualElectronMain: true, routeMocks: false, providerMocks: false, modelInference: false, copiedUserData: false,
   nativeSourceSelected: false, desktopCaptured: false, clipboardWritten: false, checks: {} };
 let app, chrome;

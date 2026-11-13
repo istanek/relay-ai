@@ -1,18 +1,27 @@
 // Actual Electron/API/SQLite deletion, with sanitized persisted metadata from an
 // actual cancelled image request. This replays its terminal state, not generation.
+// 2026-11-13: the loader, as in ui-jev-usage.mjs. The fixture imports lib/*.ts into this process, and Node alone does
+// not resolve the extensionless imports between those sources (scripts/README.md). lib/storage/db.ts imports
+// ../harness/contract since efe5ef3, so plain `node` stopped with ERR_MODULE_NOT_FOUND before the app was opened.
+import "../tests/register.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { appWindow, launchFolder } from "../tests/helpers.mjs";
+import { appWindow, buildDirectory, launchFolder } from "../tests/helpers.mjs";
 import { desktopApiFetch } from "./desktop-api.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const stage = resolve(process.argv[2] || root), expected = process.argv[3] || "deleted";
 assert.ok(["blocked", "deleted"].includes(expected));
 const playwright = process.env.SPARK_PLAYWRIGHT_MODULE;
+// 2026-11-13: the build is the folder SPARK_BUILD_DIR names, read here before the purge below removes the variable.
+// ".next-check" stood in both places as the only name, and a release stage is built into .next-release
+// (scripts/release.mjs), so the check stopped at a missing BUILD_ID. buildDirectory() is the helper the other
+// checks use; it also refuses a build that is older than the stage's source.
+const build = buildDirectory(stage, ".next-check");
 const output = join(root, "tests/.tmp", `cancelled-image-delete-${expected}-${Date.now()}`);
 const profile = join(output, "profile"), workspace = join(output, "workspace"), otherWorkspace = join(output, "other-workspace");
 for (const path of [profile, workspace, otherWorkspace]) mkdirSync(path, { recursive: true });
@@ -20,7 +29,7 @@ const sentinel = join(workspace, "keep-original-file.txt");
 writeFileSync(sentinel, "This existing workspace file must survive chat deletion.\n");
 const fileHash = () => createHash("sha256").update(readFileSync(sentinel)).digest("hex"), initialHash = fileHash();
 for (const key of Object.keys(process.env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:SPARK_|LLM_|LLAMA_|OLLAMA_|AGENT_|OBSIDIAN_|TYPESAFE_|SEARCH_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_|GOOGLE_|MCP_|HF_|HUGGING|NEXT_|NODE_OPTIONS$|NODE_PATH$|ELECTRON_RUN_AS_NODE$)/i.test(key)) delete process.env[key];
-Object.assign(process.env, { NODE_ENV: "production", SPARK_BUILD_DIR: ".next-check", SPARK_CHAT_PROFILE: profile,
+Object.assign(process.env, { NODE_ENV: "production", SPARK_BUILD_DIR: build, SPARK_CHAT_PROFILE: profile,
   SPARK_CHAT_DB: join(profile, "spark-chat.db"), SPARK_CHAT_CONFIG_FILE: join(profile, "config.env"),
   SPARK_AGENT_HOME: join(profile, "agent"), SPARK_LOG_DIR: join(profile, "logs"), AGENT_WORKSPACE: workspace,
   AGENT_AUTO_LEARN: "false", OLLAMA_LAN_DISCOVERY: "false", LLAMA_MODEL_DIRS: join(output, "no-models"),
@@ -72,7 +81,7 @@ const snapshot = () => {
     savedReceipt: handle.prepare("SELECT receipt FROM runs WHERE id=?").get(run.run.id)?.receipt ?? null }; }
   finally { handle.close(); }
 };
-const proof = { stage, buildId: readFileSync(join(stage, ".next-check/BUILD_ID"), "utf8").trim(), profile, workspace, expected,
+const proof = { stage, buildId: readFileSync(join(stage, build, "BUILD_ID"), "utf8").trim(), profile, workspace, expected,
   actualElectronMain: true, actualHttpRoutes: true, responseMocks: false, modelRequests: false, imageProviderRequests: false,
   personalChatCopied: false, fixture: "Sanitized persisted cancellation replay; deletion itself runs through actual UI and production APIs",
   originalIncident: { runId: "mvigygkfm7mso7", operationId: "fee6670b-8db9-4ea5-bd50-ee0321b6ae85", imageRequestDurationMs: 18700 },
@@ -109,7 +118,11 @@ try {
   }
   const deletes = () => page.waitForResponse(response => new URL(response.url()).pathname === endpoint && response.request().method() === "DELETE");
   const beginDeletion = async () => {
-    const row = page.locator(`[data-conversation-id="${conversation.id}"]`); await row.waitFor();
+    // 2026-11-13: the row is the one in the chat list. The header's activity button carries the open chat's id as well
+    // (data-conversation-id on .sp-activity-trigger, app/TeamActivity.tsx, e95f575 of 2026-10-29), and this chat was
+    // opened above, so the id alone named two elements. As in ui-chat-search.mjs.
+    const row = page.getByRole("navigation", { name: "Chats", exact: true }).locator(`[data-conversation-id="${conversation.id}"]`);
+    await row.waitFor();
     const response = deletes();
     await row.getByRole("button", { name: `Delete ${conversation.title}`, exact: true }).click();
     await page.getByRole("button", { name: "Delete now", exact: true }).click();
