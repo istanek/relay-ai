@@ -88,7 +88,7 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       {run && <WorkerResults run={run} onOpenConversation={onOpenConversation} />}
       {run && <TaskOversight run={run} initialUsage={receipt?.jevUsage} />}
       {run && run.status !== "running" && <ExportObsidianButton kind="report" runId={run.id} label="Export report to Obsidian" />}
-      {(run?.error || error) && !isReviewReason(run?.error || error, receipt?.semanticReview) && <p className="sp-run-error-detail"><strong>Technical detail:</strong> {run?.error || error}</p>}
+      {(run?.error || error) && !isReviewReason(run?.error || error, receipt?.semanticReview) && notice?.message !== (run?.error || error) && <p className="sp-run-error-detail"><strong>Technical detail:</strong> {run?.error || error}</p>}
       {stats && <p className="sp-stats">{stats.model} on {stats.endpoint} · {stats.completionTokens} tokens{stats.estimated && " (estimated)"}{generation !== null
         ? <> · <span>{generation} tok/s generation</span> · <span>{stats.tokensPerSecond} tok/s overall</span></>
         : ` · ${stats.tokensPerSecond} tok/s`} · {(stats.ms / 1000).toFixed(1)}s</p>}

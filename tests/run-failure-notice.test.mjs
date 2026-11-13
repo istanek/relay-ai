@@ -64,3 +64,15 @@ test("Fixer names its own connection dialog, and the browser pin's refusal reads
   assert.match(notice.message, /^Another browser was not opened, because this task works with your Chrome tab or shared window\./);
   assert.doesNotMatch(notice.message, /read_chrome_tab|user turn/, "no model-facing wording reaches the owner");
 });
+
+test("a run that stopped for review says why in the chat, and Jev's own reason stays with its badge", () => {
+  // UI checks of 2026-11-12: the chat showed a bare "Continue task" or "This result could not be fully verified", and
+  // the reason was only the "Technical detail" line inside the closed Run details.
+  const reason = "The same unfinished state came back: requirement r2 still needs a check that uses it.";
+  const stopped = (review, error = reason) => ({ ...failed(error), status: "needs_review", receipt: JSON.stringify(review ? { semanticReview: review } : {}) });
+  assert.deepEqual(runNotice(stopped(null)), { tone: "warning", title: "Review needed", message: reason });
+  assert.deepEqual(runNotice(stopped({ status: "uncertain", detail: "Partial review: some inputs were shortened.", probabilities: {} })),
+    { tone: "warning", title: "Review needed", message: reason }, "an uncertain review does not hide why the run stopped");
+  assert.equal(runNotice(stopped({ status: "uncertain", detail: reason, probabilities: {} })), null, "Jev's reason is its badge's");
+  assert.equal(runNotice(stopped(null, "")).message, "This result could not be fully verified.");
+});

@@ -497,12 +497,13 @@ try {
     // that commit a contradiction ended the run after two and one, and a missing source completed it. A supported claim
     // and one the passage does not show ask for nothing, as before.
     const recovery = scenario.decision === "contradicted" ? "repair" : scenario.decision === null ? "gather_evidence" : null;
-    // The banner is as it was: one for the contradiction, none for missing evidence. For "source-missing" that now means
-    // a run that needs review without a notice in the chat (runNotice in lib/review/reviewPresentation.ts gives none
-    // when the review is "uncertain"): Continue stands alone, and the reason is the "Technical detail" line of Run
-    // details, asserted below. Whether such a run should have a notice is a question put to the owner on 2026-11-12;
-    // this line records what the app does and changes with that decision.
-    assert.equal(await page.locator(".sp-run-outcome").count(), scenario.decision === "contradicted" ? 1 : 0, "Missing evidence alone adds no warning banner.");
+    // 2026-11-13: a run that needs review says why in the chat (owner's decision; runNotice in
+    // lib/review/reviewPresentation.ts). The contradiction keeps its banner, Jev's concern. "source-missing" ended
+    // without a notice, Continue alone, its reason only the "Technical detail" line of Run details; it now has the
+    // banner "Review needed" with that reason, and the line is not repeated in Run details (asserted below).
+    assert.equal(await page.locator(".sp-run-outcome").count(), recovery ? 1 : 0, "A run that stopped for review has one banner; a completed one none.");
+    if (recovery === "gather_evidence") assert.match(await page.locator(".sp-run-outcome").innerText(),
+      /Review needed · The same review finding remains without new supporting evidence\. Automatic semantic recovery stopped\./);
     if (scenario.decision) {
       await check.getByText("Provider report", { exact: true }).waitFor();
       assert.equal(await check.getByRole("link", { name: "Launch announcement", exact: true }).getAttribute("href"), SOURCE_URL);
@@ -526,7 +527,8 @@ try {
     // Why the run needs review is its recorded reason, and Run details spells it out once; Continue is offered.
     const stopped = "The same review finding remains without new supporting evidence. Automatic semantic recovery stopped.";
     if (recovery) assert.equal(record.run.error, stopped);
-    assert.deepEqual(await page.locator(".sp-receipt[open] .sp-run-error-detail").allInnerTexts(), recovery ? [`Technical detail: ${stopped}`] : []);
+    // 2026-11-13: said once, in the banner when the banner is the reason (see above), else in Run details.
+    assert.deepEqual(await page.locator(".sp-receipt[open] .sp-run-error-detail").allInnerTexts(), recovery === "repair" ? [`Technical detail: ${stopped}`] : []);
     assert.equal(await page.getByRole("button", { name: /^Continue/ }).count(), recovery ? 1 : 0);
     // Both answers are on the page: the earlier one folded under its own heading, the later one named for what it is.
     const revisionLabel = { repair: "Correction after Jev review", gather_evidence: "Revised after Jev review" }[recovery];

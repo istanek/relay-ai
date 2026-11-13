@@ -507,6 +507,11 @@ export function runNotice(run?: AgentRun, error?: string | null, connections?: s
     if (blocker) return { tone: "warning", title: blocker.class === "configuration" ? "Blocked by a setting" : "Blocked by a boundary", message: blocker.detail, canContinue: blocker.class !== "configuration" };
     // An explained blocker speaks for itself in the answer; a lean toward a problem is why the run waits for the user.
     if (review && abstentionLeans(review).length) return { tone: "warning", title: "Review needed", message: reviewReason(review) };
+    // The reason the run stopped (stored as its error: the same unfinished state again, a step that could not be undone,
+    // a closing turn that could not be promoted). docs/HARNESS.md promises it to the user; it was only in the closed
+    // details as "Technical detail" (UI checks of 2026-11-12). Jev's own reason is said by its badge.
+    const stopped = reason && !isReviewReason(reason, review) ? reason : "";
+    if (stopped) return { tone: "warning", title: "Review needed", message: stopped };
     if (review?.status === "uncertain" || review?.status === "unavailable") return null;
     return { tone: "warning", title: "Review needed", message: "This result could not be fully verified." };
   }
