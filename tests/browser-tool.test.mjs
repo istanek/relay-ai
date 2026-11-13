@@ -709,6 +709,9 @@ test("scroll reports what came into view, and the snapshot's canvas figures say 
   assert.equal(scrolled.summary, "Scrolled · scroll 1200/4000 · 1 element came into view");
   assert.deepEqual(scrolled.scroll, { x: 0, y: 1200, width: 1280, height: 4000 }, "Progress uses observed scroll, not repeated request arguments");
   assert.deepEqual(scrolled.newElements, ["[e2] button: Far"]);
+  // Live run of 2026-11-12: at the end of the page, where the wheel moves nothing, the tool still said "Scrolled".
+  const again = (await browse({ action: "scroll", amount: 1200 })).result;
+  assert.equal(again.summary, "Did not scroll: already at the end in that direction, or nothing there scrolls · scroll 1200/4000 · no text or control changes; pixels not compared");
 });
 
 test("the stage label, icon and the Browser tool group", async () => {

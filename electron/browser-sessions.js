@@ -1241,16 +1241,20 @@ class BrowserSession {
     // sent once the one before moved the page: two sent together now and then reached it as one (ui-browser, whose
     // Playwright attaches DevTools to every page, scrolled 800 of 1200 in 3 of its last 6 runs; a bridge probe under
     // Playwright in 1 of 58 tries, never without it).
-    if (!request.ref) {
-      const amount = request.amount ?? this.viewport.height, steps = Math.max(1, Math.ceil(Math.abs(amount) / 600)), x = this.viewport.width / 2, y = this.viewport.height / 2;
-      for (let index = 0; index < steps; index++) {
-        const mark = index < steps - 1 ? await this.scrollMark(x, y) : undefined;
-        stop?.throwIfAborted();
-        this.input([{ type: "mouseWheel", x, y, deltaX: 0, deltaY: -Math.round(amount / steps + (index === steps - 1 ? amount - Math.round(amount / steps) * steps : 0)), canScroll: true }]);
-        if (mark !== undefined) await this.wheelArrived(mark, x, y, stop);
-      }
+    if (request.ref) return this.afterInput(before, watch, {});
+    const amount = request.amount ?? this.viewport.height, steps = Math.max(1, Math.ceil(Math.abs(amount) / 600)), x = this.viewport.width / 2, y = this.viewport.height / 2;
+    const start = await this.scrollMark(x, y);
+    for (let index = 0; index < steps; index++) {
+      const mark = index === 0 ? start : index < steps - 1 ? await this.scrollMark(x, y) : undefined;
+      stop?.throwIfAborted();
+      this.input([{ type: "mouseWheel", x, y, deltaX: 0, deltaY: -Math.round(amount / steps + (index === steps - 1 ? amount - Math.round(amount / steps) * steps : 0)), canScroll: true }]);
+      if (mark !== undefined && index < steps - 1) await this.wheelArrived(mark, x, y, stop);
     }
-    return this.afterInput(before, watch, {});
+    const reply = await this.afterInput(before, watch, {});
+    // Whether the wheel moved the page, or what it scrolls under the centre. At the end, or over something that does not
+    // scroll, nothing moves, and the tool said "Scrolled" anyway (live run of 2026-11-12: six times in one batch).
+    const end = start === null || reply.error || reply.navigated ? null : await this.scrollMark(x, y);
+    return end === null ? reply : { ...reply, scrolled: end !== start };
   }
 
   /** Where the page is scrolled under (x, y) (scrollMark in browser-page.js), or null when it cannot tell. */

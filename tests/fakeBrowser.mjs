@@ -272,9 +272,10 @@ export function installFakeBrowser({ pages = {}, screenshot, hang = () => false,
         return settled(session, acting, { decided }, session.url !== before);
       }
       case "scroll": {
-        const effect = session.effects.scroll;
+        const effect = session.effects.scroll, before = JSON.stringify(session.page.scroll ?? null);
         effect?.(session, request);
-        return reply(session, { page: snapshot(session) });
+        // As the bridge (electron/browser-sessions.js scroll): a scroll by an amount says whether the wheel moved anything.
+        return reply(session, { page: snapshot(session), ...(request.ref ? {} : { scrolled: JSON.stringify(session.page.scroll ?? null) !== before }) });
       }
       case "wait": {
         const within = `within ${((request.ms ?? 5000) / 1000).toFixed(1).replace(/\.0$/, "")} s`;

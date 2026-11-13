@@ -1097,6 +1097,7 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       if (reply.error || !reply.page) return failure(reply, NO_SNAPSHOT);
       if (moved(reply)) return { kind: "page", reply, head: `Scrolled · opened ${displayUrl(reply.url, root)}`, options: { navigated: true } };
       const options = { scrolled: true, extra: { scroll: { ...reply.page.scroll } } };
+      if (reply.scrolled === false) return { kind: "change", reply, head: "Did not scroll: already at the end in that direction, or nothing there scrolls", options };
       return { kind: "change", reply, head: named ? `Scrolled to ${named}` : "Scrolled", options };
     }
     // wait_for is the bridge's wait with a selector: until an element that matches is visible, as a check's step waits.

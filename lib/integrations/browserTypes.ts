@@ -247,6 +247,8 @@ export type BrowserReply = {
   error?: string;
   /** After open, snapshot and every action that ran on a live page. */
   page?: PageSnapshot;
+  /** scroll by an amount: whether the wheel moved the page or what it scrolls under the centre. Absent when unknown. */
+  scrolled?: boolean;
   /** open and snapshot (two captures), screenshot (one capture). */
   canvases?: CanvasFigure[];
   /** The target of click, fill, select, focus and press, also in the inspect phase. */
