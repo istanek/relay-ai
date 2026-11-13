@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 const source = resolve(process.argv[2]), build = process.argv[3];
 assert.equal(process.platform, 'win32', 'This launcher proof checks the actual Windows desktop window.');
@@ -10,8 +9,10 @@ mkdirSync(output, { recursive: true });
 const proof = { source, build, buildId: readFileSync(join(source, build, 'BUILD_ID'), 'utf8').trim(), actualDesktopWindow: true,
   isolatedProfile: true, actualModel: false, passed: false };
 for (const name of ['.env', '.env.local', '.env.production', '.env.production.local']) assert.equal(existsSync(join(source, name)), false);
-const profile = mkdtempSync(join(tmpdir(), 'relay-launch-proof-')), logs = join(profile, 'logs');
-mkdirSync(logs);
+// 2026-11-13: the profile is a folder of this run, beside its proof, as in every other check. It was made in the system's
+// temporary folder and never removed: one relay-launch-proof-* folder was left there by every run.
+const profile = join(output, 'profile'), logs = join(profile, 'logs');
+mkdirSync(logs, { recursive: true });
 writeFileSync(join(profile, 'config.env'), 'LLM_ENDPOINTS=fixture\nLLM_FIXTURE_URL=http://127.0.0.1:9/v1\nOLLAMA_LAN_DISCOVERY=false\nTYPESAFE_ENABLED=false\nAGENT_AUTO_LEARN=false\n');
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|TYPESAFE_|IMAGE_GENERATOR_|OLLAMA_|MCP_|GOOGLE_|NEXT_|__NEXT_)/i.test(key)) delete env[key];
