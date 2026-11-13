@@ -30,7 +30,7 @@ test("every UI check is in exactly one list, and every list names a real check",
 
 test("names pick checks like npm test does, and a check that cannot run here says why", () => {
   assert.deepEqual(select([]), SUITE);
-  assert.deepEqual(select(["chat-search"]), ["chat-search"], "a BY_NAME check runs when named");
+  assert.deepEqual(select(["chat-search"]), ["chat-search"], "a check runs when named");
   assert.ok(select(["model"]).includes("model-picker"));
   assert.throws(() => select(["packaged"]), /ui-packaged: drives an installed or unpacked EXE/);
   assert.throws(() => select(["no-such-check"]), /No UI check matches "no-such-check"/);

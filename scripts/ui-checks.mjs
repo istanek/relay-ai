@@ -14,8 +14,9 @@
  *
  * SUITE is the group that passed together in the last full run (docs/reports/NEXT-ROUND.md, 2026-10-10: 48 of 50; the two
  * red ones need a packaged EXE or a real configuration, and ui-packaged-live-code "passed" by doing nothing without
- * --run, so all three are in ELSEWHERE). BY_NAME came later and passed on its
- * own, but has not been through a group run yet: name it to run it, and move it to SUITE once a group run is green.
+ * --run, so all three are in ELSEWHERE). BY_NAME holds a check that has passed on its own but not yet in a group run:
+ * name it to run it, and move it to SUITE once a group run is green. The sixteen that were there passed as a group on
+ * the release stages of 44be5d9 and 054f426 (docs/reports/UI-CHECKS-2026-11-12.md) and moved on 2026-11-13.
  * ELSEWHERE needs something this command cannot supply. tests/ui-checks.test.mjs fails when a new ui-*.mjs is in
  * none of the three.
  *
@@ -27,18 +28,18 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const SUITE = [
-  "agent-browser", "artifacts", "attachment-files", "autonomy", "black-theme", "bot-transfer", "bots-cron", "browser",
-  "code-review", "command-environment", "conversation-reset", "copy-search", "default-team", "delegated-routing", "design",
-  "desktop-feedback", "diagnostics-tools", "dictation", "google-accounts", "handoff-views", "http-perimeter", "jev-review",
-  "keys-at-rest", "light-wallpaper", "local-launcher", "local-model-connection", "local-models-page", "mcp-setup",
-  "model-fit", "model-images", "model-picker", "model-reasoning", "ollama-search", "output-budget", "read-aloud",
-  "real-local", "reasoning-setting", "run-activity", "schedule-task", "scroll-perf", "session", "settings-footer",
-  "settings-transfer", "smoke", "steering", "stick-to-bottom", "tool-robustness",
+  "agent-browser", "artifacts", "attachment-files", "autonomy", "black-theme", "bot-icon", "bot-transfer",
+  "bots-cron", "browser", "chat-search", "chrome-tab", "code-review", "coding-browser", "coding-orchestration",
+  "command-environment", "connection-advanced", "conversation-reset", "copy-search", "default-team",
+  "delegated-routing", "design", "desktop-feedback", "diagnostics-tools", "dictation", "file-changes", "fixer",
+  "google-accounts", "handoff-views", "http-perimeter", "jev-review", "jev-usage", "keys-at-rest", "light-wallpaper",
+  "local-launcher", "local-model-connection", "local-models-page", "local-startup-preference", "mcp-setup",
+  "model-fit", "model-images", "model-picker", "model-reasoning", "ollama-search", "output-budget",
+  "portable-lifecycle", "read-aloud", "real-local", "reasoning-setting", "routing-confirmation", "run-activity",
+  "schedule-task", "scroll-perf", "session", "settings-footer", "settings-transfer", "smoke", "splash",
+  "startup-perf", "steering", "stick-to-bottom", "tailscale", "tool-robustness", "workspace-recovery",
 ];
-export const BY_NAME = [
-  "bot-icon", "chat-search", "chrome-tab", "coding-browser", "coding-orchestration", "connection-advanced", "file-changes", "fixer", "jev-usage",
-  "local-startup-preference", "portable-lifecycle", "routing-confirmation", "splash", "startup-perf", "tailscale", "workspace-recovery",
-];
+export const BY_NAME = [];
 export const ELSEWHERE = {
   "local-inference": "actual loaded local model, two real chats and queued Stop against an explicit frozen stage; no provider fixtures",
   "team-assignment-replay": "replays an explicitly selected recorded failed assignment family in actual Electron using an isolated stage and profile; no model calls",
