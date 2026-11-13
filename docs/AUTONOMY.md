@@ -44,7 +44,9 @@ to a teammate whose role fits better, or start a coding team (a coordinator plus
 - **The decision costs a request.** With Jev's **Routing and request checks** on, it is one Jev choice question
   (`judgeStart`). When Jev gives no answer (it is off, unreachable or skipped), the model the chat is using classifies
   the request instead (`currentModelRoute`, `lib/team/currentModelRouting.ts`). Both share one time limit,
-  `TASK_ROUTING_TIMEOUT_MS` (25 seconds). An answer from Jev that is uncertain is not retried with the model.
+  `TASK_ROUTING_TIMEOUT_MS` (25 seconds) of the models' own time: waiting for a local model that is answering another
+  chat does not count (`modelDeadline`, `lib/models/inferenceAdmission.ts`), so the send waits for it like any other
+  request. An answer from Jev that is uncertain is not retried with the model.
 - **When it is used.** A Jev choice counts only with a probability of at least 0.85 and a confidence of at least
   0.75 (`MIN_PROBABILITY`, `MIN_CONFIDENCE`); the model must mark its own choice as clear. Anything else, including a
   timeout, keeps the request with the current bot and says why in a notice.
@@ -234,7 +236,9 @@ ranges and steps; no seconds, no aliases) in an IANA time zone (`lib/team/cronSc
 **Reviewing the instructions.** **Review with** the bot in the task editor asks the task's model whether the
 instructions are clear (`reviewTask`, `lib/team/taskReview.ts`). It sends the draft, its schedule, the folder path
 and the bot's personality; it runs no tool and saves nothing. The reply is a validated assessment with at most six
-questions and an optional rewrite, which only **Use suggestion** puts into the editor. It times out after 60 seconds.
+questions and an optional rewrite, which only **Use suggestion** puts into the editor. It times out after 60 seconds
+of the model's time, as every short completion does (`completeText`); waiting for a local model that answers another
+chat does not count.
 
 **Running.**
 

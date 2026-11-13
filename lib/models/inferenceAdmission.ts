@@ -10,8 +10,43 @@ type Runtime = { lanes: Map<string, Lane>; observer: AsyncLocalStorage<Observer>
 const shared = globalThis as typeof globalThis & { relayInferenceAdmission?: Runtime };
 const runtime = shared.relayInferenceAdmission ??= { lanes: new Map(), observer: new AsyncLocalStorage<Observer>() };
 
+/** Requests made by `work` report their waits for a slot to `observer`, and to the observer of the scope around it. */
 export function withInferenceObserver<T>(observer: Observer, work: () => T): T {
-  return runtime.observer.run(observer, work);
+  const outer = runtime.observer.getStore();
+  if (!outer) return runtime.observer.run(observer, work);
+  return runtime.observer.run({ telemetry: observer.telemetry ?? outer.telemetry, onQueueWait: waiting => {
+    try { observer.onQueueWait?.(waiting); } finally { outer.onQueueWait?.(waiting); }
+  } }, work);
+}
+
+/**
+ * An allowance of the model's own time. A loopback model server answers one request at a time, so a request can wait
+ * for another chat's whole answer; that wait is not the model taking long, and it does not count, as it does not for
+ * the stream's idle watchdog (modelStreamWatchdog.ts). `signal` aborts with a TimeoutError after `ms` spent outside
+ * such waits, or with the caller's signal; requests made inside `run` pause it while they wait. Call `dispose` when done.
+ */
+export function modelDeadline(ms: number, caller?: AbortSignal) {
+  const controller = new AbortController();
+  let left = ms, since = 0, waiting = 0, queued = 0, queuedSince = 0, timer: ReturnType<typeof setTimeout> | undefined;
+  const start = () => {
+    since = performance.now();
+    timer = setTimeout(() => controller.abort(new DOMException("The model did not answer in the time allowed.", "TimeoutError")), left);
+    timer.unref?.();
+  };
+  const stop = () => { clearTimeout(timer); timer = undefined; };
+  const onQueueWait = (value: boolean) => {
+    if (controller.signal.aborted) return;
+    if (value) { if (waiting++ === 0) { stop(); left = Math.max(0, left - (performance.now() - since)); queuedSince = performance.now(); } }
+    else if (waiting > 0 && --waiting === 0) { queued += performance.now() - queuedSince; start(); }
+  };
+  start();
+  return {
+    signal: caller ? AbortSignal.any([caller, controller.signal]) : controller.signal,
+    run: <T>(work: () => T): T => withInferenceObserver({ onQueueWait }, work),
+    /** Time spent waiting for a slot so far. */
+    queuedMs: () => Math.round(queued + (waiting ? performance.now() - queuedSince : 0)),
+    dispose: stop,
+  };
 }
 
 /** Loopback model servers are serial by default. Remote servers are unchanged

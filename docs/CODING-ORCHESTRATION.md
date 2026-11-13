@@ -61,7 +61,8 @@ name, description and role instructions (masked, shortened to fit), up to four r
   `currentModelRoute` (`lib/team/currentModelRouting.ts`) asks it for one JSON object `{"choice", "clear"}`, without
   tools and with at most two HTTP requests. `clear: false`, `unclear` or any other shape keeps the current bot.
 
-The whole decision has `TASK_ROUTING_TIMEOUT_MS` (25 s). The thresholds are product policy, not measured accuracy.
+The whole decision has `TASK_ROUTING_TIMEOUT_MS` (25 s) of the models' own time; a wait for a local model that
+answers another chat does not count (`modelDeadline`). The thresholds are product policy, not measured accuracy.
 After the answer the candidates are computed again; if the team or its permissions changed meanwhile, the request
 stays. Each decision is logged as `routing.task_decision` (choice, probability, confidence, timings, no prompt text)
 and stored for measurement ([JEV-OUTCOME-MEASUREMENT.md](JEV-OUTCOME-MEASUREMENT.md)).

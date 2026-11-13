@@ -1,9 +1,9 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { acquireInference, inferenceAdmissionSnapshot, inferencePolicy } from '../lib/models/inferenceAdmission.ts';
+import { acquireInference, inferenceAdmissionSnapshot, inferencePolicy, modelDeadline } from '../lib/models/inferenceAdmission.ts';
 import { taskModelFetch, withTaskUsageContext } from '../lib/team/taskUsageContext.ts';
-import { streamTurn } from '../lib/models/provider.ts';
+import { completeText, streamTurn } from '../lib/models/provider.ts';
 import { newTurnTelemetry } from '../lib/models/turnTelemetry.ts';
 import { closeDb, createConversation, db } from '../lib/storage/db.ts';
 import { beginRun, stopRun } from '../lib/agent/runs.ts';
@@ -114,6 +114,32 @@ test('a caller deadline still expires while queued, without dispatch or a leaked
   await assert.rejects(result, error => error.name === 'TimeoutError');
   assert.equal(p.requests.length, 0); assert.equal(inferenceAdmissionSnapshot()[0].queued, 0);
   release();
+});
+
+test('an allowance of the model\'s time does not count the wait for a local slot, and the model\'s own time does', async () => {
+  // Owner's decision of 2026-11-13: task routing on one local server gave up while another chat's answer held the slot.
+  const p = await server((_body, res) => reply(res, { content: 'Ready' }));
+  const release = await acquireInference(p.url, 'admission'); cleanup.push(release);
+  const waited = modelDeadline(80);
+  const result = waited.run(() => streamTurn(message, cfg(p.url), { ...options, signal: waited.signal }));
+  await delay(200); assert.equal(p.requests.length, 0); assert.equal(waited.signal.aborted, false, 'the wait did not count');
+  release();
+  assert.equal((await result).content, 'Ready'); assert.ok(waited.queuedMs() >= 180); waited.dispose();
+  const slow = await server(async (_body, res) => { await delay(300); reply(res, { content: 'late' }); });
+  const working = modelDeadline(80);
+  await assert.rejects(working.run(() => streamTurn(message, cfg(slow.url), { ...options, signal: working.signal })), error => error.name === 'TimeoutError');
+  assert.equal(working.queuedMs(), 0); working.dispose();
+});
+
+test('a completion inside an allowance pauses that allowance too, as routing\'s current-model call does', async () => {
+  const p = await server((body, res) => body.stream ? reply(res, { content: 'Ready' })
+    : res.end(JSON.stringify({ choices: [{ message: { content: 'Ready' }, finish_reason: 'stop' }] })));
+  const release = await acquireInference(p.url, 'admission'); cleanup.push(release);
+  const outer = modelDeadline(80);
+  const result = outer.run(() => completeText(cfg(p.url).endpoint, 'test', 'System.', 'Input.', outer.signal));
+  await delay(200); assert.equal(outer.signal.aborted, false, 'the completion\'s own allowance does not hide the wait from the one around it');
+  release();
+  assert.equal(await result, 'Ready'); outer.dispose();
 });
 
 test('FIFO survives cancellation of a middle waiter and never blocks an independent server', async () => {

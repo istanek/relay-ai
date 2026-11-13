@@ -1,4 +1,4 @@
-import { boundedNumber, combinedSignal, wait } from "../platform/limits";
+import { boundedNumber, wait } from "../platform/limits";
 import { sseData } from "../platform/sse";
 import type { ToolDefinition } from "../tools/toolTypes";
 import type { RunContextRef } from "../prompt/runContext";
@@ -18,7 +18,7 @@ import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, i
 import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";
 import { watchModelStream } from "./modelStreamWatchdog";
-import { withInferenceObserver } from "./inferenceAdmission";
+import { modelDeadline, withInferenceObserver } from "./inferenceAdmission";
 import { providerRetry, requestNotReceived, resend, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
 import { ModelEndpointError } from "./modelEndpointError";
 import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
@@ -347,13 +347,23 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
   return result;
 }
 
+/** The model's time for one short completion; waiting for a local model that answers another request does not count. */
+const COMPLETION_MS = 60_000;
+
 export async function completeText(endpoint: Endpoint, model: string, system: string, input: string, signal?: AbortSignal, maxTokens = 800,
   options: { allowTruncated?: boolean; truncatedNote?: string } = {}): Promise<string> {
-  if (endpoint.type === "anthropic") return completeAnthropic(endpoint, model, system, input, combinedSignal(signal, 60000), maxTokens);
+  const deadline = modelDeadline(COMPLETION_MS, signal);
+  try { return await deadline.run(() => completion(endpoint, model, system, input, deadline.signal, maxTokens, options)); }
+  finally { deadline.dispose(); }
+}
+
+async function completion(endpoint: Endpoint, model: string, system: string, input: string, signal: AbortSignal, maxTokens: number,
+  options: { allowTruncated?: boolean; truncatedNote?: string }): Promise<string> {
+  if (endpoint.type === "anthropic") return completeAnthropic(endpoint, model, system, input, signal, maxTokens);
   // Titles, summaries and lessons need no deliberation: each model's lowest level (glm cannot switch thinking off).
   const response = await request({ endpoint, model, maxTokens, enableThinking: false, temperature: 0.1, reasoningEffort: "off" }, [
     { role: "system", content: system }, { role: "user", content: input },
-  ], false, combinedSignal(signal, 60000));
+  ], false, signal);
   const data = await response.json();
   reportTaskResponseUsage(response, { promptTokens: data.usage?.prompt_tokens ?? data.timings?.prompt_n, completionTokens: data.usage?.completion_tokens ?? data.timings?.predicted_n });
   const content = String(data.choices?.[0]?.message?.content ?? "").trim();
