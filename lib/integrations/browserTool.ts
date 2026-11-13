@@ -1028,6 +1028,8 @@ async function perform(bridge: BrowserBridge, args: Args, context: ToolContext, 
 
 /** What an action reports when main returns neither a page nor a reason of its own. */
 const NO_SNAPSHOT = "the page returned no snapshot";
+/** A scroll by an amount that moved nothing (BrowserReply.scrolled): the page is at its end, or nothing under its centre scrolls. */
+const NOT_SCROLLED = "Did not scroll: already at the end in that direction, or nothing there scrolls";
 
 async function performAction(bridge: BrowserBridge, args: Args, context: ToolContext, state: RunState, root: string, count: (reply: BrowserReply) => void, mark: (outcome: Outcome) => void): Promise<Finding> {
   const key = state.key;
@@ -1097,8 +1099,7 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       if (reply.error || !reply.page) return failure(reply, NO_SNAPSHOT);
       if (moved(reply)) return { kind: "page", reply, head: `Scrolled · opened ${displayUrl(reply.url, root)}`, options: { navigated: true } };
       const options = { scrolled: true, extra: { scroll: { ...reply.page.scroll } } };
-      if (reply.scrolled === false) return { kind: "change", reply, head: "Did not scroll: already at the end in that direction, or nothing there scrolls", options };
-      return { kind: "change", reply, head: named ? `Scrolled to ${named}` : "Scrolled", options };
+      return { kind: "change", reply, head: reply.scrolled === false ? NOT_SCROLLED : named ? `Scrolled to ${named}` : "Scrolled", options };
     }
     // wait_for is the bridge's wait with a selector: until an element that matches is visible, as a check's step waits.
     case "wait": case "wait_for": {

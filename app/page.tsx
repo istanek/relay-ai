@@ -228,6 +228,22 @@ const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, co
   </article>;
 });
 
+type QueuedMessage = { id: string; content: string };
+/**
+ * Messages typed while the agent works (lib/agent/steering.ts): shown above the composer until the agent takes them.
+ * A list is named by its chat, never by the chat that is open: the stream of a run outlives the render it started in,
+ * and the first run of a new chat starts before that chat has an id. Returns the open chat's list and the update.
+ */
+function useQueuedMessages(activeId: string | null) {
+  const [queues, setQueues] = useState<Record<string, QueuedMessage[]>>({});
+  const update = useCallback((conversationId: string, value: React.SetStateAction<QueuedMessage[]>) => {
+    setQueues(current => ({ ...current, [conversationId]: typeof value === "function" ? value(current[conversationId] ?? []) : value }));
+  }, []);
+  /** The lists of chats that were deleted. */
+  const forget = useCallback((ids: ReadonlySet<string>) => setQueues(current => Object.fromEntries(Object.entries(current).filter(([key]) => !ids.has(key)))), []);
+  return [(activeId && queues[activeId]) || [], update, forget] as const;
+}
+
 export default function Home() {
   const [bots, setBots] = useState<BotProfile[]>([DEFAULT_BOT]);
   // Bumped when a run creates a bot, so the roster is read again instead of waiting for the next start.
@@ -293,16 +309,7 @@ export default function Home() {
   const [backupNote, setBackupNote] = useState<string | null>(null);
   const cleanupWatcher = useRef(createDeletionCleanupWatcher()).current;
   useEffect(() => () => cleanupWatcher.cancel(), [cleanupWatcher]);
-  /**
-   * Messages typed while the agent works (lib/agent/steering.ts): shown above the composer until the agent takes them.
-   * A list is named by its chat, never by the chat that is open: the stream of a run outlives the render it started
-   * in, and the first run of a new chat starts before that chat has an id.
-   */
-  const [queues, setQueues] = useState<Record<string, { id: string; content: string }[]>>({});
-  const queued = (activeId && queues[activeId]) || [];
-  const updateQueue = useCallback((conversationId: string, value: React.SetStateAction<{ id: string; content: string }[]>) => {
-    setQueues(current => ({ ...current, [conversationId]: typeof value === "function" ? value(current[conversationId] ?? []) : value }));
-  }, []);
+  const [queued, updateQueue, forgetQueues] = useQueuedMessages(activeId);
   const stopIntents = useRef(createRunStopIntents()).current;
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
@@ -850,7 +857,7 @@ export default function Home() {
         conversationListRevision.current += 1;
         setConversations(current => current.filter(item => !removed.has(item.id)));
         setComposers(current => { const next = { ...current }; for (const member of removed) delete next[member]; return next; }, false, [...removed]);
-        setQueues(current => Object.fromEntries(Object.entries(current).filter(([key]) => !removed.has(key))));
+        forgetQueues(removed);
         for (const botId of Object.keys(lastBotChats.current)) {
           if (removed.has(lastBotChats.current[botId])) delete lastBotChats.current[botId];
         }
@@ -868,7 +875,7 @@ export default function Home() {
         return message;
       }
     },
-    [canLeaveEditor, detachView, followCleanup, loadConversations, running, setActiveId],
+    [canLeaveEditor, detachView, followCleanup, forgetQueues, loadConversations, running, setActiveId],
   );
 
   const commitRename = useCallback(
