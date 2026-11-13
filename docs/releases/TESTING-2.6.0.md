@@ -99,6 +99,25 @@ In a new chat with a bot that is not the coordinator, ask for a small page with 
 who writes the code" pick the option where the coding worker writes it and the coordinator reviews. The worker
 should start; a run that ends at once with "No coding worker has run" is a failure to report.
 
+## Jev and the reviewer
+
+In the team task, the reviewer usually tests the page one action after another. Its review in Run details should not
+read "Jev: not enough evidence" or "Partial review" only because the reviewer worked carefully; if it does, report it
+with the run record, since this is the first release that sends Jev every result that fits.
+
+## Two chats on one local model
+
+With a local model, start a long answer in one chat and, while it is generating, send a request in a new chat that
+another bot should handle. The new chat waits until the model is free and is then routed as usual; ending up with the
+current bot only because the model was busy is a failure to report.
+
+## Small things in the chat
+
+- In a new chat, type a second message while the agent works: its chip above the composer leaves as soon as the
+  message appears in the chat.
+- Right after starting Relay AI, press Share screen: the picker opens.
+- A run that ends with "Review needed" says why in the banner itself.
+
 ## Reporting a failure
 
 Send the prompt, the approximate duration, the operating system and architecture, the About version, the bots'

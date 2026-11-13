@@ -29,6 +29,12 @@ more per call, and the source is reorganized and documented for people who want 
   heading that CSS shows in capitals counts in capitals, and words in neighbouring boxes read as one line. When a
   check fails only over letter case, the result says how the page shows the text, so the check is corrected and the
   page is left alone.
+- **A run that stops for your review says why.** The chat shows "Review needed" with the reason the run stopped,
+  such as the same unfinished state coming back. Before, it said only that the result could not be fully verified,
+  or showed Continue alone, and the reason was hidden inside Run details.
+- **Jev reads a careful review whole.** A reviewer that tests a page one click at a time makes dozens of tool calls.
+  Jev used to see only the newest 24 of them and called such a review uncertain; it now gets every result that fits
+  its budget, and a page snapshot that repeats an earlier one is sent as what changed.
 
 ## Team
 
@@ -62,6 +68,19 @@ more per call, and the source is reorganized and documented for people who want 
 - **Stop and "Send now" while a page loads or the agent waits.** Interrupting the browser during an open, a
   snapshot, a scroll or a wait ends that step as an interruption, and Stop closes the browser window. Before, such
   an interruption ended in an internal error and Stop could leave the window open.
+- **A scroll that moved nothing says so.** At the end of a page, the browser answers "Did not scroll" instead of
+  "Scrolled", so the agent stops scrolling a page that has no more to show.
+
+## In the chat
+
+- **Messages typed while the agent works, in a new chat.** A queued message's chip leaves as soon as the agent takes
+  the message. In the first task of a new chat it stayed until the next check of the queue or the end of the run.
+- **Share screen right after the app starts.** Pressing it while the app was still finding models did nothing. It
+  now opens the picker.
+- **Closing the window during screen sharing** no longer records a false internal error in the app's log.
+- **The same steps live and afterwards.** A step that runs before the agent first speaks, such as checking the task
+  again after Continue, has its row while the run works, and Jev's note that a verified result stands is part of
+  the review step, so Run details lists what the chat showed.
 
 ## Files and model connections
 
@@ -69,6 +88,12 @@ more per call, and the source is reorganized and documented for people who want 
   A change made by anyone else in between is still noticed and refused.
 - **A request that did not arrive.** When a model server answers that it did not receive a request whole, the same
   request is sent once more instead of ending the run.
+- **Waiting for a local model is not the model being slow.** A local model server answers one request at a time.
+  Choosing which bot takes a new chat, titles, summaries and the other short requests now count only the model's own
+  time, not the wait while it answers another chat. Before, a chat started while another was generating gave up
+  choosing and stayed with the current bot.
+- **How long a large prompt takes.** While a local model reads a very large prompt, the working answer says how big
+  it is and about how long reading it takes, instead of only "Working". This line had gone missing in 2.4.
 
 ## Settings
 
