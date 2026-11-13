@@ -25,12 +25,11 @@ import { waitDeadline, type LoopVerdict, type RunContext, type RunLedger, type S
  */
 
 /**
- * A round is an assistant row, and the run announces every row it records (the owner's decision of 2026-11-13). The
- * model's rounds and the calls the run makes for itself (an observation before the first round, verification, Jev's
- * review, a recovery) are recorded and announced here alike, under the speaker's bot. The chat then builds the same
- * rounds, with the same steps in them, while the run streams (lib/client/chatView.ts) as from the stored rows afterwards
- * (lib/client/chatTurns.ts). Until then only the model's rounds were announced: a step the run took before the first of
- * them had no row in the transcript, and the run's own rows were stored without a bot and reopened as the default one.
+ * A round is an assistant row, and the run announces every row it records. The model's rounds and the calls the run
+ * makes for itself (an observation before the first round, verification, Jev's review, a recovery) are recorded and
+ * announced here alike, under the speaker's bot. The chat then builds the same rounds, with the same steps in them,
+ * while the run streams (lib/client/chatView.ts) as from the stored rows afterwards (lib/client/chatTurns.ts): a step
+ * the run takes before the model first speaks has its row, and a reopened run is attributed to the bot that spoke.
  */
 export function recordRoundRow(ctx: Pick<RunContext, "conversationId" | "runId" | "emit">, speaker: { bot: BotIdentity },
   extra: { state?: string; toolCalls?: string } = {}): MessageRow {

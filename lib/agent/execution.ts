@@ -49,8 +49,8 @@ export function runAnswer(rows: readonly MessageRow[], runId: string): string {
         && typeof calls[0]?.id === "string" && calls[0].id.startsWith(`learn_${runId}_`);
     } catch { return false; }
   };
-  // The run's own rows after the answer (verification, Jev's review) are not a response. They carry the speaker's bot
-  // since 2026-11-13, like every round, so they are known by their calls (isRunRecord); a row without bot or text is older.
+  // The run's own rows after the answer (verification, Jev's review) are not a response. They carry the speaker's bot like
+  // every round, so they are known by their calls (isRunRecord); such a row of an older run has neither bot nor text.
   const responds = (row: MessageRow) => row.role === "assistant" && Boolean(row.bot_snapshot || row.content.trim())
     && !learningRecord(row) && !isRunRecord(row);
   let index = own.length - 1;

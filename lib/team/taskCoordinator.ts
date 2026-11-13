@@ -246,9 +246,8 @@ export function savedTaskContract(runId?: string): TaskContract | null {
  * `actingBotId` is the bot that speaks in the run now. The owner is who acts, not whose chat it is: a coding task is
  * owned by its coordinator while the chat stays with the bot the user addressed (pinCodingConfig in
  * lib/team/codingOrchestrationState.ts), and a handoff inside a run moves the owner to the next speaker
- * (recordTaskHandoff). Compared with the chat's bot, as it was from 2026-11-04, a coordinator in a colleague's chat
- * could never record its contract, so no worker started and the run ended as needing review (UI check
- * ui-coding-orchestration, 2026-11-12). A call that names no bot is judged by the chat's bot, as before.
+ * (recordTaskHandoff). Compared with the chat's bot, a coordinator in a colleague's chat could never record its
+ * contract, and no worker would start. A call that names no bot is judged by the chat's bot.
  */
 export function recordTaskContract(runId: string | undefined, contract: TaskContract, revisions: Revision[] = [], actingBotId?: string) {
   const context = taskContext(runId);

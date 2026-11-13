@@ -392,9 +392,8 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
       const findingsDelivered = executionRole() === "consultation" && review.status === "uncertain"
         && reviewAnswers(review).addresses_request?.decision === "provides_outcome";
       const holds = route === "needs_review" && !findingsDelivered;
-      // On verified work a review that would hold the answer back is a warning, and the review step says so itself. It was
-      // a second step, "Jev could not confirm the answer", that only the stream had: Run details lost it when the run
-      // ended (the owner's decision of 2026-11-13). One line, recorded and streamed alike.
+      // On verified work a review that would hold the answer back is a warning, and the review step says so itself: one
+      // line, recorded and streamed alike, so Run details shows what the chat showed.
       const detail = holds && advisoryOnly && !superseded ? `${reason} The verified result stands; this is a warning for the reader.` : reason;
       // The model sees the outcome and the decisions, not the full receipt; the complete review stays in the judgments table for the receipt.
       addMessage(ctx.conversationId, "tool", JSON.stringify({ status: review.status, detail: review.detail, coverage: review.coverage,

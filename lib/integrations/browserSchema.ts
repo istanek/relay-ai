@@ -30,9 +30,8 @@ export const browserStepSchema: Schema = { type: "object", properties: ACTION_FI
 
 /**
  * A call's action may be `steps`: it names the sequence in `steps`. A call with `steps` and no action is the same
- * call. Models write the action that way: told only that `steps` stands instead of an action, nine runs of ten sent
- * `action: "steps"`, were refused by the action list and went on one action a call, 372 calls to 20 sequences
- * (live run, 2026-11-12).
+ * call. Models write the action that way when told that `steps` stands instead of an action, and when refused they
+ * go on one action a call (live run of 2026-11-12).
  */
 export const SEQUENCE_ACTION = "steps";
 

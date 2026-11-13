@@ -1252,7 +1252,7 @@ class BrowserSession {
     }
     const reply = await this.afterInput(before, watch, {});
     // Whether the wheel moved the page, or what it scrolls under the centre. At the end, or over something that does not
-    // scroll, nothing moves, and the tool said "Scrolled" anyway (live run of 2026-11-12: six times in one batch).
+    // scroll, nothing moves, and the tool says so instead of "Scrolled".
     const end = start === null || reply.error || reply.navigated ? null : await this.scrollMark(x, y);
     return end === null ? reply : { ...reply, scrolled: end !== start };
   }

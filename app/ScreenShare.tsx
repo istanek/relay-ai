@@ -18,9 +18,9 @@ type ChromeCapabilities = { chromeTabSupported?: boolean; chromeBrowserPaired?: 
 export type ScreenShareHandle = { stop(end?: ChromeReadEnd): Promise<void> };
 /**
  * `leaving`: the page is going away (closed, reloaded, its renderer lost). The browser then completes the request on its
- * own (keepalive). Without it the request died with the page, and when that happened before the route had read the
- * body, Next 16.4.5 raised "aborted" (ECONNRESET) as an uncaught exception in the app's process: after its proxy has
- * run, replaceRequestBody in next/dist/server/body-streams.js leaves the request without an error listener.
+ * own (keepalive). A request that dies with the page before its route has read the body makes Next 16.4 raise "aborted"
+ * (ECONNRESET) as an uncaught exception in the app's process: after the proxy has run, replaceRequestBody in
+ * next/dist/server/body-streams.js leaves the request without an error listener.
  */
 async function request<T>(body: object, signal?: AbortSignal, leaving = false): Promise<T> {
   const action = (body as { action?: string }).action;
@@ -123,8 +123,8 @@ export default forwardRef<ScreenShareHandle, {
     if (automatic && (automatic.conversationId !== visibleConversationId || automatic.botId !== botId)) void stop({ reason: "chat_changed" });
   }, [visibleConversationId, botId, stop]);
   // A change of model ends what was shared for the previous one, which may not read images. The first model the page
-  // learns at startup replaces none, and stopping there cancelled a Share screen pressed while models were still being
-  // found: the opening picker saw its revision move and returned without a word (ui-screen-controls, 2026-11-13).
+  // learns at startup replaces none: stopping there would cancel a picker opened while models are still being found,
+  // since an opening picker gives up when its revision moves.
   const modelKey = model ? JSON.stringify([model.endpoint, model.model]) : "";
   const sharedModel = useRef(modelKey);
   useEffect(() => {

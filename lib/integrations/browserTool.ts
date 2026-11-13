@@ -1047,8 +1047,8 @@ async function performAction(bridge: BrowserBridge, args: Args, context: ToolCon
       const blockedOrigins = blockedOriginsFor(readConfig().endpoints, httpSession()?.origin, knownModelServers());
       const target = normalizeTarget(again ? state.url : args.url!, { root, blockedOrigins });
       doing(state, "loading", `${again ? "Reloading" : "Opening"} ${target.display}`);
-      // Every page the run opens shows its live view in the review panel while it loads, unless the user closed the
-      // panel for this run (lib/client/chatView.ts); the same view again changes nothing there.
+      // Every page the run opens shows its live view in the side panel's Browser tab while it loads, unless the user
+      // closed the panel for this run (lib/client/chatView.ts); the same view again changes nothing there.
       if (context.runId) context.emit?.({ type: "browser_view", conversationId: context.conversationId, runId: context.runId });
       const reply = await call({ session: key, action: "open", url: target.url, root, blockedOrigins });
       if (reply.error || !reply.page) return failure(reply, `${target.display} did not load`);

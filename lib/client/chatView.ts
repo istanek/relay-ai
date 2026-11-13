@@ -38,8 +38,7 @@ export function promptCostLine(cost: { tokens: number; seconds: number | null })
 
 /**
  * What the working round says beside its bot's name: "Working", or, while it has said and thought nothing yet and the
- * prompt is large enough to be worth it, how long reading the prompt takes. The line was the activity strip's
- * (app/ActivityBar.tsx), which went with the tabbed side panel (7b33bb2) and took the line with it.
+ * prompt is large enough to be worth it, how long reading the prompt takes.
  */
 export function roundStatus(part: { content: string; thinking: string }, promptCost?: { tokens: number; seconds: number | null } | null): string {
   return promptCost && !part.content.trim() && !part.thinking.trim() ? promptCostLine(promptCost) : "Working";

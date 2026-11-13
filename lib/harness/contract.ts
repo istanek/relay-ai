@@ -295,8 +295,8 @@ function requirementStatus(contract: TaskContract, requirement: Requirement, out
     + "the project no longer has it, or it was left out. Link a project check that runs, or add a command check, with revise_checks" };
   if (missing.length) return { ...base, state: "unverified", detail: `no result yet for ${missing.map(item => item.id).join(", ")}; run verify_task` };
   // A behavior is proven by a check whose steps made it true. One that held on the fresh page as well would pass on a
-  // page whose controls do nothing: it stays a passed check, and does not prove the behavior (owner's decision after
-  // the live run of 2026-11-12, finding 1). Every other kind of requirement is about what is there, not what happens.
+  // page whose controls do nothing: it stays a passed check, and does not prove the behavior (live run of 2026-11-12,
+  // finding 1). Every other kind of requirement is about what is there, not what happens.
   if (requirement.kind === "behavior" && results.every(item => !provers.includes(item.id) || item.outcome!.heldBeforeSteps)) {
     const held = results.filter(item => item.outcome!.heldBeforeSteps).map(item => item.id);
     return { ...base, state: "unverified", needsCheck: true, detail: `${NEEDS}a check whose steps make it true: ${held.join(", ")} `

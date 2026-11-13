@@ -7,7 +7,7 @@ import { withRoutingModelDecision } from "./routingModelUsage";
 // One startup decision, including an optional Jev attempt, shares this allowance of the models' own time
 // (automaticTaskRoute). The selected model can legitimately need more than eight seconds to classify the full role
 // roster. Waiting for a local model that answers another chat does not count (modelDeadline): the send waits for the
-// model like any other request, and routing then decides as usual (owner's decision, 2026-11-13).
+// model like any other request, and routing then decides as usual.
 export const TASK_ROUTING_TIMEOUT_MS = 25000;
 
 /** The user's selected chat connection makes a bounded advisory choice when the optional Jev service is absent.

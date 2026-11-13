@@ -23,8 +23,8 @@ export type StateEvidenceItem = { id: string; tool: string; state: string; reque
  * mostly English JSON leaves the questions and instructions their room under that limit, and the budget is what fits
  * inside it beside the answer, the request, the recent context and the attachments (STATE_CEILING, lib/review/typesafe.ts).
  *
- * It is the only bound (the owner's decision of 2026-11-13). Until then only the newest 24 results were read, whatever their
- * size: a reviewer that tested a page one browser action a call left 31 of 74 kB unread and its review was a partial one.
+ * It is the only bound. A reviewer that tests a page one browser action a call makes dozens of results, most of them
+ * small or repeated, and a cap on their number would leave all but the last few unread and the review a partial one.
  */
 export const EVIDENCE_BUDGET = 48_000;
 
