@@ -7,7 +7,7 @@ import { cancelChatCommand, chatCommand, ChatCommandRejected, createPendingChatC
 import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns, type ConversationSnapshot, type Stage,
   type Turn } from "@/lib/client/chatTurns";
 import { keepIfEqual } from "@/lib/platform/deepEqual";
-import { chatViewReducer, EMPTY_CHAT_VIEW } from "@/lib/client/chatView";
+import { chatViewReducer, EMPTY_CHAT_VIEW, type ContextInfo } from "@/lib/client/chatView";
 import { needsRoutingConfirmation, routingDecisionGate, type RoutingDecision } from "@/lib/client/routingConfirmation";
 import { isTaskContinuationRequest } from "@/lib/agent/taskContinuationRequest";
 import RoutingConfirmation, { type RoutingProposal } from "./RoutingConfirmation";
@@ -179,6 +179,8 @@ type ChatTurnProps = {
   onOpenBot: (botId: string) => void; onReviewFile: (target: ReviewTarget) => void; onOpenConversation: (id: string) => void; onContinue: (brief?: string) => void;
   /** The latest finished exchange only: take it back and send it again, edited or as it was (lib/agent/turnRewind.ts). */
   onEdit?: (turn: Turn) => void; onRegenerate?: (turn: Turn) => void;
+  /** The working turn only: the size and wait of the prompt its round is reading (roundStatus in lib/client/chatView.ts). */
+  promptCost?: ContextInfo["promptCost"];
 };
 
 /**
@@ -206,7 +208,7 @@ function StepHistory({ stages }: { stages: Stage[] }) {
   </details>;
 }
 
-const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, coding: liveCoding, onOpenBot, onReviewFile, onOpenConversation, onContinue, onEdit, onRegenerate, searchMessageId }: ChatTurnProps & { searchMessageId?: string }) {
+const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, coding: liveCoding, onOpenBot, onReviewFile, onOpenConversation, onContinue, onEdit, onRegenerate, searchMessageId, promptCost }: ChatTurnProps & { searchMessageId?: string }) {
   const parts = useMemo(() => turn.responses?.length ? turn.responses : [{ id: turn.id, bot, content: turn.reply, thinking: turn.thinking }],
     [turn.responses, turn.id, turn.reply, turn.thinking, bot]);
   const coding = turn.run?.coding ?? liveCoding;
@@ -217,7 +219,7 @@ const ChatTurn = memo(function ChatTurn({ turn, bot, historical, canContinue, co
     <AttachmentChips items={turn.attachments} root={turn.run?.workspace} />
     {coding && turn.run && !historical
       ? <CodingWorkerActivity run={turn.run} parts={parts} running={!turn.done} workerId={coding.workerBotId} onOpenConversation={onOpenConversation} onOpenBot={onOpenBot} searchMessageId={searchMessageId} />
-      : <TurnResponses parts={parts} done={turn.done || historical} onOpenBot={onOpenBot} run={turn.run} searchMessageId={searchMessageId} />}
+      : <TurnResponses parts={parts} done={turn.done || historical} onOpenBot={onOpenBot} run={turn.run} searchMessageId={searchMessageId} promptCost={promptCost} />}
     {(turn.done || historical) && <StepHistory stages={turn.stages} />}
     {onRegenerate && <div className="sp-message-actions sp-regenerate"><button type="button" onClick={() => onRegenerate(turn)}><span aria-hidden="true">↻ </span>Regenerate</button></div>}
 
@@ -1663,7 +1665,8 @@ export default function Home() {
               {visibleTurns.length === 0 ? (
                 loadingChat ? <div className="sp-transcript-loading" role="status"><span className="sp-visually-hidden">Loading chat…</span><i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" /></div> : null
               ) : (
-                visibleTurns.map(turn => <ChatTurn key={turn.id} turn={turn} bot={activeBot} historical={historicalBotView} coding={turn.id === lastVisibleTurnId ? displayedCoding ?? undefined : undefined} searchMessageId={searchTarget?.conversationId === activeId ? searchTarget.messageId : undefined}
+                visibleTurns.map(turn => <ChatTurn key={turn.id} turn={turn} bot={activeBot} historical={historicalBotView} coding={turn.id === lastVisibleTurnId ? displayedCoding ?? undefined : undefined}
+                  promptCost={running && turn.id === lastVisibleTurnId ? contextInfo?.promptCost : undefined} searchMessageId={searchTarget?.conversationId === activeId ? searchTarget.messageId : undefined}
                   canContinue={!delegation && !running && turn.id === lastVisibleTurnId} onOpenBot={openBotView} onReviewFile={openReview}
                   onOpenConversation={openConversationById} onContinue={continueTask}
                   onEdit={canRewind(turn) ? editLast : undefined} onRegenerate={canRewind(turn) ? regenerateLast : undefined} />)

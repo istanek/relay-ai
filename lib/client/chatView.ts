@@ -26,14 +26,23 @@ import { keepIfEqual } from "../platform/deepEqual";
  * "Reading the prompt · 126k tokens · about 12 min" - the sentence the activity line shows instead of "Thinking".
  *
  * Here rather than beside the query that produces the figures (lib/prompt/promptCost.ts): that module reads the database,
- * and app/ActivityBar.tsx is a client component. Importing it there pulled node:fs into the browser bundle and the
- * production build failed - which the tests could not catch, because in Node node:fs is simply available.
+ * and the chat is client code. Importing it there pulled node:fs into the browser bundle and the production build
+ * failed - which the tests could not catch, because in Node node:fs is simply available.
  */
 export function promptCostLine(cost: { tokens: number; seconds: number | null }): string {
   const tokens = cost.tokens >= 1000 ? `${Math.round(cost.tokens / 1000)}k tokens` : `${cost.tokens} tokens`;
   if (cost.seconds === null) return `Reading the prompt · ${tokens}`;
   const wait = cost.seconds < 90 ? `${cost.seconds} s` : `${Math.round(cost.seconds / 60)} min`;
   return `Reading the prompt · ${tokens} · about ${wait} at this model's measured speed`;
+}
+
+/**
+ * What the working round says beside its bot's name: "Working", or, while it has said and thought nothing yet and the
+ * prompt is large enough to be worth it, how long reading the prompt takes. The line was the activity strip's
+ * (app/ActivityBar.tsx), which went with the tabbed side panel (7b33bb2) and took the line with it.
+ */
+export function roundStatus(part: { content: string; thinking: string }, promptCost?: { tokens: number; seconds: number | null } | null): string {
+  return promptCost && !part.content.trim() && !part.thinking.trim() ? promptCostLine(promptCost) : "Working";
 }
 
 export type ContextInfo = { estimatedTokens: number; limit: number; omittedMessages: number;

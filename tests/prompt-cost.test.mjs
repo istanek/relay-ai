@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { closeDb, createConversation, db, finishRun, insertRun } from "../lib/storage/db.ts";
 import { WORTH_SAYING_TOKENS, promptCost, typicalPrefillTps } from "../lib/prompt/promptCost.ts";
-import { promptCostLine } from "../lib/client/chatView.ts";
+import { promptCostLine, roundStatus } from "../lib/client/chatView.ts";
 import { attachmentCostNote } from "../lib/prompt/extract.ts";
 import { forgetBuild, rememberBuild, seenBuild } from "../lib/models/reasoning.ts";
 import { tempWorkspace } from "./helpers.mjs";
@@ -98,4 +98,14 @@ test("a restarted local server is not assumed to be the same binary", () => {
   rememberBuild("http://127.0.0.1:9999/v1", "b11461-5ad1c5da0");
   forgetBuild(url);
   assert.equal(seenBuild("http://127.0.0.1:9999/v1"), "b11461-5ad1c5da0");
+});
+
+test("the working round says how long reading a large prompt takes until it says or thinks something", () => {
+  // The line was the activity strip's (app/ActivityBar.tsx); the strip went with the tabbed side panel (7b33bb2) and the
+  // line with it, while the server kept computing it. It is the working round's status now.
+  const cost = { tokens: 126_535, seconds: 632 }, quiet = { content: "", thinking: "" };
+  assert.equal(roundStatus(quiet, cost), "Reading the prompt · 127k tokens · about 11 min at this model's measured speed");
+  assert.equal(roundStatus(quiet, null), "Working", "an ordinary prompt");
+  assert.equal(roundStatus({ content: "", thinking: "Let me see" }, cost), "Working", "the model is past the prompt");
+  assert.equal(roundStatus({ content: "Hello", thinking: "" }, cost), "Working");
 });

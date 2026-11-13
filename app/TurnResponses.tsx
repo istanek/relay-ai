@@ -12,6 +12,7 @@ import StageAttachments from "./StageAttachments";
 import styles from "./turnResponses.module.css";
 import ChatMarkdownLink, { ChatArtifactContext } from "./ChatMarkdownLink";
 import type { AgentRun } from "@/lib/types";
+import { roundStatus, type ContextInfo } from "@/lib/client/chatView";
 
 const COMPONENTS = { pre: CodeBlock, a: ChatMarkdownLink };
 
@@ -86,7 +87,9 @@ function EarlierAnswer({ part, searchMatch }: { part: PresentedResponse; searchM
   </>;
 }
 
-function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, afterPart, searchMessageId }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void; run?: Pick<AgentRun, "id" | "workspace">; preserveUpdates?: boolean; afterPart?: (part: ResponsePart) => ReactNode; searchMessageId?: string }) {
+function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, afterPart, searchMessageId, promptCost }: { parts: ResponsePart[]; done: boolean; onOpenBot?: (botId: string) => void; run?: Pick<AgentRun, "id" | "workspace">; preserveUpdates?: boolean; afterPart?: (part: ResponsePart) => ReactNode; searchMessageId?: string;
+  /** The size and wait of the prompt the working round is reading (roundStatus). */
+  promptCost?: ContextInfo["promptCost"] }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [earlierStepsOpen, setEarlierStepsOpen] = useState(false);
   const runId = run?.id, workspace = run?.workspace;
@@ -122,7 +125,7 @@ function TurnResponses({ parts, done, onOpenBot, run, preserveUpdates = false, a
             <div className="sp-reply" lang={replyLanguage(part.content)}><ResponseText content={part.content} /></div>
           </details>
         : part.content.trim() && <>
-        <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!done && part.id === activeMessageId && <small>Working</small>}</div>
+        <div className="sp-author"><BotAvatar bot={part.bot} /><strong>{part.bot.name}</strong>{!done && part.id === activeMessageId && <small>{roundStatus(part, promptCost)}</small>}</div>
         {part.revisionLabel && <p className={styles.revision} data-review-revision-label role="note"><strong>{part.revisionLabel}</strong></p>}
         <div className={`sp-reply${!done && part.id === activeMessageId ? " streaming" : ""}`} lang={replyLanguage(part.content)}><ResponseText content={part.content} live={!done && part.id === activeMessageId} /></div>
         <div className="sp-message-actions"><CopyCodeButton content={part.content} label="Copy response" iconOnly /><SpeechPlayback id={part.id} covers={part.id === answerId ? folded : undefined} /></div>
