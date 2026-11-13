@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { _electron } from 'playwright';
-import { appWindow, fakeProvider, reply, tempWorkspace } from '../tests/helpers.mjs';
+import { appWindow, fakeProvider, fixerRuntime, reply, tempWorkspace } from '../tests/helpers.mjs';
 
 // All images are synthetic fixtures, all input uses a fake bridge. Never capture
 // the desktop or send native input to the user's applications.
@@ -12,19 +12,6 @@ const chromeOnly=process.argv.includes('--chrome-only');
 const chromeTaskOnly=process.argv.includes('--chrome-task-only');
 const temp=tempWorkspace(), output=resolve('tests/.tmp/ui-shared-screen'); mkdirSync(output,{recursive:true});
 assert.ok(existsSync(join(stage,buildDir,'standalone')),`Missing prepared build: ${buildDir}`);
-// 2026-11-13: Fixer starts from a runtime folder of this run. Portable mode takes no SPARK_* variable from its launch
-// (electron/portable-mode.js since 5c6f9ff), so the SPARK_BUILD_DIR this check passes since be2471a never reached it
-// and electron/main.js looked for <stage>/.next/standalone, which a release stage does not have: "The app could not
-// start ... ENOENT ... chdir". Before be2471a this check put a .next junction into the stage itself. The folder is the
-// one scripts/ui-screen-controls.mjs and scripts/ui-chrome-browser-pairing.mjs build, with the extension Fixer reads
-// its bundled version from; the junction is removed as a link with the temp workspace (lib/platform/removeTree.ts).
-function fixerRuntime(folder) {
-  mkdirSync(folder,{recursive:true});
-  for(const name of ['electron','build','extensions']) cpSync(join(stage,name),join(folder,name),{recursive:true});
-  cpSync(join(stage,'package.json'),join(folder,'package.json'));
-  symlinkSync(join(stage,buildDir),join(folder,'.next'),'junction');
-  return folder;
-}
 let lastPrompt='',mode='snapshot',approvalMode='auto',errors=[],app,page,fixtureCall=0;
 let providerRun={step:0,completedAt:0};
 // The shared reply helper intentionally reuses call_0. This multi-step fixture
@@ -842,7 +829,11 @@ try {
     const env={...process.env}; for(const key of Object.keys(env)) if(/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|TYPESAFE_|SEARCH_|AGENT_|OLLAMA_|IMAGE_GENERATOR_|MCP_|NEXT_|__NEXT_)/i.test(key))delete env[key]; delete env.ELECTRON_RUN_AS_NODE;
     Object.assign(env,{SPARK_BUILD_DIR:buildDir,SPARK_CHAT_PROFILE:profile,SPARK_CHAT_CONFIG_FILE:join(profile,'config.env'),SPARK_CHAT_DB:join(profile,'chat.db'),SPARK_AGENT_HOME:join(profile,'agent'),AGENT_WORKSPACE:join(profile,'workspace'),SPARK_DEFAULT_TEAM:'presets',SPARK_MCP_HIDDEN:'*',TYPESAFE_ENABLED:'false',OLLAMA_LAN_DISCOVERY:'false',AGENT_AUTO_LEARN:'false',LLM_ENDPOINTS:'test',LLM_TEST_URL:provider.url,LLM_TEST_TYPE:'openai',LLM_TEST_LABEL:'Fixture',LLM_MODEL:'screen-fixture'});
     if(portable)Object.assign(env,{SPARK_PORTABLE_FIXER:'1',SPARK_PORTABLE_ROOT:profile});
-    const runtime=portable?fixerRuntime(join(temp.path,'fixer-runtime')):stage;
+    // 2026-11-13: Fixer starts from fixerRuntime() of tests/helpers.mjs. Portable mode takes no SPARK_* variable from
+    // its launch (5c6f9ff), so the SPARK_BUILD_DIR this check passes since be2471a never reached it and it looked for
+    // <stage>/.next/standalone, which a release stage does not have: "The app could not start ... ENOENT ... chdir".
+    // Before be2471a this check put a .next junction into the stage itself.
+    const runtime=portable?fixerRuntime(stage,buildDir,join(temp.path,'fixer-runtime')):stage;
     app=await _electron.launch({executablePath:resolve('node_modules/electron/dist/electron.exe'),args:[join(runtime,'electron/main.js')],
       cwd:profile,env,timeout:60000});
     app.process().stderr.on('data',chunk=>process.stderr.write(chunk));

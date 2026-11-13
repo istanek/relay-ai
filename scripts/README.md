@@ -247,7 +247,9 @@ are given in `PROBE_*` variables. Nothing here reads the app's profile.
   delete the key, token and app configuration variables they inherited from the terminal. Screenshots are of the
   app's own window, never of the desktop.
 - **Shared helpers** come from [../tests/helpers.mjs](../tests/helpers.mjs): `tempWorkspace`, `fakeProvider`,
-  `launchFolder`, `appWindow`, and `buildDirectory`, which refuses a build older than the source it was built from.
+  `launchFolder`, `appWindow`, `buildDirectory`, which refuses a build older than the source it was built from, and
+  `fixerRuntime`, the folder a check launches Fixer from: Fixer drops every `SPARK_*` variable when it starts,
+  `SPARK_BUILD_DIR` among them, so it needs a folder whose `.next` is a link to the build.
 - **Environment variables that recur.** `SPARK_BUILD_DIR`: the build folder (`.next` by default), read by
   `next.config.ts`, `bundle.mjs` and `electron/main.js`. `SPARK_CHAT_PROFILE`: the profile folder of the app a
   script starts. `SPARK_CHAT_DB`, `SPARK_CHAT_CONFIG_FILE`, `SPARK_AGENT_HOME`: the database, configuration file

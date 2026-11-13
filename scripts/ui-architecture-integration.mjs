@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { appWindow, launchFolder } from '../tests/helpers.mjs';
+import { appWindow, fixerRuntime, launchFolder } from '../tests/helpers.mjs';
 import { desktopApiFetch } from './desktop-api.mjs';
 // Actual app/API/processes only: no route stubs and no provider responses.
 // CDP offline is a transport outage. Its cancellation is checked against the
@@ -147,11 +147,9 @@ try {
   await page.reload();const mainId=evidence[0].conversationId;await page.locator(`[data-conversation-id="${mainId}"]`).getByRole('button').first().click();
   await offlineStop(page,api,mainId,'main');await close();
   phase('actual portable Fixer offline Stop durable recovery');
-  const fixer=join(output,'fixer-runtime'),portable=join(output,'portable');mkdirSync(fixer,{recursive:true});mkdirSync(join(portable,'profile'),{recursive:true});
-  cpSync(join(stage,'electron'),join(fixer,'electron'),{recursive:true});cpSync(join(stage,'build'),join(fixer,'build'),{recursive:true});cpSync(join(stage,'package.json'),join(fixer,'package.json'));
   // Portable bootstrap intentionally strips SPARK_BUILD_DIR. Its default .next
   // points to this same immutable build; production source is copied byte-for-byte.
-  symlinkSync(join(stage,build),join(fixer,'.next'),'junction');
+  const fixer=fixerRuntime(stage,build,join(output,'fixer-runtime')),portable=join(output,'portable');mkdirSync(join(portable,'profile'),{recursive:true});
   writeFileSync(join(portable,'profile/portable.json'),JSON.stringify({version:1,connection:{baseUrl:'http://127.0.0.1:9/v1',type:'openai',model:'no-inference',label:'Deliberately unavailable local endpoint'}}));
   const portableEnv={...env,SPARK_PORTABLE_FIXER:'1',SPARK_PORTABLE_ROOT:portable};
   const session=await launch(fixer,portableEnv);

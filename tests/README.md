@@ -56,8 +56,9 @@ Exports of `helpers.mjs`:
 - `buildReviewScenario(modules, scenario, workspace)`: stores a labelled review scenario
   (`fixtures/jev-eval.json`) as a run would have left it.
 - `contractInput(old)`: converts a contract written in the earlier fixture format to the current tool input.
-- `launchFolder`, `appWindow`, `buildDirectory`: for the Electron drivers in `scripts/`; `buildDirectory` refuses
-  a build that is older than the source.
+- `launchFolder`, `appWindow`, `buildDirectory`, `fixerRuntime`: for the Electron drivers in `scripts/`;
+  `buildDirectory` refuses a build that is older than the source, and `fixerRuntime` makes the folder a check
+  launches Fixer from.
 
 `fixtures/` holds four kinds of files:
 

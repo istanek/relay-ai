@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { appWindow, launchFolder } from "../tests/helpers.mjs";
+import { appWindow, fixerRuntime, launchFolder } from "../tests/helpers.mjs";
 import { desktopApiFetch } from "./desktop-api.mjs";
 
 // Genuine Electron, renderer, SQLite and HTTP APIs with a controlled outgoing-request delay.
@@ -42,11 +42,7 @@ async function scenario(portable) {
   if (portable) {
     // Portable mode intentionally discards SPARK_BUILD_DIR. Give an isolated copy of the real
     // native shell its normal .next path, pointing to exactly the same immutable build.
-    appRoot = join(own, "native-shell"); mkdirSync(appRoot); cpSync(join(source, "electron"), join(appRoot, "electron"), { recursive: true });
-    mkdirSync(join(appRoot, "build"));
-    for (const icon of ["icon.png", "icon.ico", "fixer-icon.png", "fixer-icon.ico"]) cpSync(join(source, "build", icon), join(appRoot, "build", icon));
-    cpSync(join(source, "package.json"), join(appRoot, "package.json"));
-    symlinkSync(build, join(appRoot, ".next"), process.platform === "win32" ? "junction" : "dir");
+    appRoot = fixerRuntime(source, buildDir, join(own, "native-shell"));
     writeFileSync(join(profile, "portable.json"), JSON.stringify({ version: 1, connection: { baseUrl: "http://127.0.0.1:9/v1", model: "never-invoked", type: "openai", label: "No provider" } }));
   }
   const env = environment();

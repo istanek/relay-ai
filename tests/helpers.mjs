@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, statSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, statSync, symlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join, resolve, relative, isAbsolute } from "node:path";
 import { createServer } from "node:http";
@@ -58,6 +58,22 @@ export function tempWorkspace() {
 export function launchFolder(path) {
   const folder = resolve(path);
   mkdirSync(folder, { recursive: true });
+  return folder;
+}
+
+/**
+ * The folder a check launches Fixer from. Fixer (the portable mode) starts without any SPARK_* variable of the
+ * process that launched it (electron/portable-mode.js), SPARK_BUILD_DIR among them, so it finds its build only as
+ * `.next` beside `electron/`, and a release stage keeps its build under another name. The folder holds copies of what
+ * the shell reads beside itself (its own source, the icons, the bundled extension, the version) and `.next` as a
+ * link to `build` of `stage`: the same build the Relay leg of the check runs, so both legs prove one bundle. Make it
+ * inside the run's temporary folder; the link is removed as a link with it (lib/platform/removeTree.ts).
+ */
+export function fixerRuntime(stage, build, folder) {
+  mkdirSync(folder, { recursive: true });
+  for (const name of ["electron", "build", "extensions"]) cpSync(join(stage, name), join(folder, name), { recursive: true });
+  cpSync(join(stage, "package.json"), join(folder, "package.json"));
+  symlinkSync(resolve(stage, build), join(folder, ".next"), process.platform === "win32" ? "junction" : "dir");
   return folder;
 }
 

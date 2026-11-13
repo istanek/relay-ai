@@ -5,10 +5,10 @@
 // --jev-enabled deliberately returns a missing-target judgment from a local
 // mock judge, then verifies that only the scoped Chrome read can resolve it.
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { _electron } from 'playwright';
-import { appWindow, fakeProvider, jevAnswers, reply, tempWorkspace } from '../tests/helpers.mjs';
+import { appWindow, fakeProvider, fixerRuntime, jevAnswers, reply, tempWorkspace } from '../tests/helpers.mjs';
 import { createChromeFixture, waitFor, delay } from './chrome-mv3-fixture.mjs';
 
 const stage = resolve(process.argv[2] || '.release/chrome-browser-pairing-build');
@@ -17,18 +17,6 @@ const judgeEnabled = process.argv.includes('--jev-enabled');
 const temp = tempWorkspace(), output = resolve('tests/.tmp/ui-chrome-browser-pairing');
 mkdirSync(output, { recursive: true });
 assert.ok(existsSync(join(stage, buildDir, 'standalone')), `Missing prepared build: ${buildDir}`);
-// 2026-11-13: Fixer starts from a runtime folder of this run. Portable mode takes no SPARK_* variable from its launch
-// (electron/portable-mode.js since 5c6f9ff), so SPARK_BUILD_DIR never reached it and electron/main.js looked for
-// <stage>/.next/standalone, which a release stage does not have: "the app window did not open". Until be2471a this
-// check put a .next junction into the stage itself. The folder is the one scripts/ui-screen-controls.mjs builds, with
-// the extension Fixer reads its bundled version from; the junction is removed as a link with the temp workspace.
-function fixerRuntime(folder) {
-  mkdirSync(folder, { recursive: true });
-  for (const name of ['electron', 'build', 'extensions']) cpSync(join(stage, name), join(folder, name), { recursive: true });
-  cpSync(join(stage, 'package.json'), join(folder, 'package.json'));
-  symlinkSync(join(stage, buildDir), join(folder, '.next'), 'junction');
-  return folder;
-}
 let app, page, chrome, prompt = '', turn = 0, callId = 0, observed = [], judgments = [], lifecyclePhase = 'setup';
 const failures = [], results = [], runtimeDiagnostics = [];
 const provider = await fakeProvider(async (body, response, _count, request) => {
@@ -108,8 +96,13 @@ try {
       LLM_TEST_LABEL: 'Fixture', LLM_MODEL: 'screen-fixture' });
     if (judgeEnabled) Object.assign(env, { TYPESAFE_ENABLED: 'true', TYPESAFE_API_KEY: 'owned-browser-fixture-key', TYPESAFE_BASE_URL: provider.url });
     if (portable) Object.assign(env, { SPARK_PORTABLE_FIXER: '1', SPARK_PORTABLE_ROOT: profile });
+    // 2026-11-13: Fixer starts from fixerRuntime() of tests/helpers.mjs. Portable mode takes no SPARK_* variable from
+    // its launch (5c6f9ff), so SPARK_BUILD_DIR never reached it and it looked for <stage>/.next/standalone, which a
+    // release stage does not have: "the app window did not open". Until be2471a this check put a .next junction into
+    // the stage itself.
+    const runtime = portable ? fixerRuntime(stage, buildDir, join(temp.path, 'fixer-runtime')) : stage;
     app = await _electron.launch({ executablePath: resolve('node_modules/electron/dist/electron.exe'),
-      args: [join(portable ? fixerRuntime(join(temp.path, 'fixer-runtime')) : stage, 'electron/main.js')], cwd: profile, env, timeout: 60_000 });
+      args: [join(runtime, 'electron/main.js')], cwd: profile, env, timeout: 60_000 });
     app.process().stderr.on('data', chunk => {
       process.stderr.write(chunk);
       if (/ECONNRESET|uncaughtException/.test(chunk.toString())) runtimeDiagnostics.push({ app: label, phase: lifecyclePhase, category: 'connection-reset' });

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { appWindow, launchFolder } from '../tests/helpers.mjs';
+import { appWindow, fixerRuntime, launchFolder } from '../tests/helpers.mjs';
 
 // Focused actual toolbar check. No model, Chrome pairing, global input, native
 // source selection or desktop capture. Screenshots contain only our app page.
@@ -33,11 +33,7 @@ try {
     let folder = stage;
     const appEnv = { ...env, SPARK_CHAT_PROFILE: profile, SPARK_CHAT_DB: join(profile, 'spark-chat.db'), SPARK_CHAT_CONFIG_FILE: join(profile, 'config.env'), SPARK_AGENT_HOME: join(profile, 'agent'), AGENT_WORKSPACE: workspace };
     if (mode === 'fixer') {
-      folder = join(output, 'fixer-runtime'); mkdirSync(folder, { recursive: true });
-      cpSync(join(stage, 'electron'), join(folder, 'electron'), { recursive: true });
-      cpSync(join(stage, 'build'), join(folder, 'build'), { recursive: true });
-      cpSync(join(stage, 'package.json'), join(folder, 'package.json'));
-      symlinkSync(join(stage, build), join(folder, '.next'), 'junction');
+      folder = fixerRuntime(stage, build, join(output, 'fixer-runtime'));
       appEnv.SPARK_PORTABLE_FIXER = '1'; appEnv.SPARK_PORTABLE_ROOT = join(output, mode);
       writeFileSync(join(profile, 'portable.json'), JSON.stringify({ version: 1, connection: { baseUrl: 'http://127.0.0.1:9/v1', type: 'openai', model: 'ui-no-inference', label: 'No inference test endpoint' } }));
     }
