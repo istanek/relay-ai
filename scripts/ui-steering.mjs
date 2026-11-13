@@ -13,8 +13,15 @@ import { appWindow, buildDirectory, fakeProvider, reply, tempWorkspace, launchFo
  */
 const root = dirname(dirname(fileURLToPath(import.meta.url))), temp = tempWorkspace();
 const { _electron } = await import(pathToFileURL(process.env.SPARK_PLAYWRIGHT_MODULE).href);
-let app, release;
+let app, release, releaseAnswer, releaseShort;
 const gate = new Promise(resolve => { release = resolve; });
+// 2026-11-13: the two requests that carry a taken message are held as well, so the chip is looked at while the run
+// still works. It was looked at after the answer, where the end of the run clears the list too (the claim in
+// app/page.tsx), and the check passed about every other time on an application that did not take the chip away at
+// delivery: in a new chat the stream's handler addressed the list of the chat that was open when the message was
+// sent, which had no id yet (since be2471a). With the request held, nothing but the delivery can take the chip away
+// except the list's own poll every 1.5 seconds.
+const answerGate = new Promise(resolve => { releaseAnswer = resolve; }), shortGate = new Promise(resolve => { releaseShort = resolve; });
 const errors = [], requests = [], output = join(root, "tests/.tmp/ui-steering");
 const STEER = "Also add a one-line summary at the end.";
 const provider = await fakeProvider(async (body, response, _count, request) => {
@@ -33,10 +40,11 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
     response.on("close", () => clearInterval(timer));
     return;
   }
-  if (lastUser === "Keep it short.") return reply(response, { content: "Short version: done." });
+  if (lastUser === "Keep it short.") { await shortGate; return reply(response, { content: "Short version: done." }); }
   if (requests.length === 1) { await gate; return reply(response, { content: "Looking at the workspace first.", calls: [{ name: "list_files", args: {} }] }); }
   const last = body.messages.filter(message => message.role !== "system").at(-1);
   assert.equal(last.role, "user"); assert.equal(last.content, STEER, "the queued message is the newest input of the next request");
+  await answerGate;
   return reply(response, { content: "Workspace checked. Summary: nothing to change." });
 }, { metadata: true });
 try {
@@ -73,9 +81,12 @@ try {
   assert.equal(await box.inputValue(), "", "the composer clears after queueing");
   await capture("queued.png");
   release();
-  await page.getByText("Workspace checked. Summary: nothing to change.", { exact: true }).waitFor();
+  // The agent took the message at its next step: it is a prompt of the chat, and the request that carries it is held.
   await page.locator(".sp-prompt .sp-said", { hasText: STEER }).waitFor();
   assert.equal(await queued.count(), 0, "the chip leaves once the agent took the message");
+  assert.equal(await page.getByRole("button", { name: "Stop agent", exact: true }).count(), 1, "and the run still works at that moment");
+  releaseAnswer();
+  await page.getByText("Workspace checked. Summary: nothing to change.", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
   await capture("delivered.png");
   assert.equal(requests.length, 2);
@@ -89,6 +100,9 @@ try {
   await queued.getByText("Keep it short.", { exact: true }).waitFor();
   await capture("send-now.png");
   await page.getByRole("button", { name: "Send now", exact: true }).click();
+  await page.locator(".sp-prompt .sp-said", { hasText: "Keep it short." }).waitFor({ timeout: 15000 });
+  assert.equal(await queued.count(), 0, "the chip leaves once the interrupted agent took the message");
+  releaseShort();
   await page.getByText("Short version: done.", { exact: true }).waitFor({ timeout: 15000 });
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
   assert.equal(await queued.count(), 0);
@@ -97,7 +111,7 @@ try {
   writeFileSync(join(output, "proof.json"), JSON.stringify({ composerOpenWhileRunning: true, queuedChip: true, deliveredAtNextStep: true, sendNowInterruptsStep: true, requests: requests.length, errors }, null, 2));
   console.log("Steering UI passed: open composer while running, queued chip, delivery at the next step, Send now interrupts a step and the task continues.");
 } finally {
-  release?.();
+  release?.(); releaseAnswer?.(); releaseShort?.();
   await app?.close().catch(() => {});
   await provider.close(); temp.cleanup();
 }

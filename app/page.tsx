@@ -291,13 +291,16 @@ export default function Home() {
   const [backupNote, setBackupNote] = useState<string | null>(null);
   const cleanupWatcher = useRef(createDeletionCleanupWatcher()).current;
   useEffect(() => () => cleanupWatcher.cancel(), [cleanupWatcher]);
-  /** Messages typed while the agent works (lib/agent/steering.ts): shown above the composer until the agent takes them. */
+  /**
+   * Messages typed while the agent works (lib/agent/steering.ts): shown above the composer until the agent takes them.
+   * A list is named by its chat, never by the chat that is open: the stream of a run outlives the render it started
+   * in, and the first run of a new chat starts before that chat has an id.
+   */
   const [queues, setQueues] = useState<Record<string, { id: string; content: string }[]>>({});
   const queued = (activeId && queues[activeId]) || [];
-  const setQueued = useCallback((value: React.SetStateAction<{ id: string; content: string }[]>) => {
-    if (!activeId) return;
-    setQueues(current => ({ ...current, [activeId]: typeof value === "function" ? value(current[activeId] ?? []) : value }));
-  }, [activeId]);
+  const updateQueue = useCallback((conversationId: string, value: React.SetStateAction<{ id: string; content: string }[]>) => {
+    setQueues(current => ({ ...current, [conversationId]: typeof value === "function" ? value(current[conversationId] ?? []) : value }));
+  }, []);
   const stopIntents = useRef(createRunStopIntents()).current;
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
@@ -1091,7 +1094,7 @@ export default function Home() {
           { const target = artifactFromRun(event.run); if (target) showAutomaticReview(target); }
           break;
         case "user_message":
-          setQueued(current => current.filter(item => item.id !== event.queueId));
+          updateQueue(conversationId!, current => current.filter(item => item.id !== event.queueId));
           break;
         case "bots":
           setBotRevision((value) => value + 1);
@@ -1152,7 +1155,7 @@ export default function Home() {
         }
       } catch { /* Last rendered data is still available. */ }
     }
-  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, endpoints, uploading, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, running, setDraft, setPending, setQueued, jumpToLatest, setActiveId, showAutomaticReview, hostedCoding, conversationCoding, canLeaveEditor, composerKey, composers, stopIntents, view.transport, commandInbox, queueInbox, turns.length]);
+  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, endpoints, uploading, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, running, setDraft, setPending, updateQueue, jumpToLatest, setActiveId, showAutomaticReview, hostedCoding, conversationCoding, canLeaveEditor, composerKey, composers, stopIntents, view.transport, commandInbox, queueInbox, turns.length]);
 
   // Stable handlers for the memoised turns. Continue always sends with the latest `send`, which changes per keystroke.
   const sendRef = useRef(send);
@@ -1298,7 +1301,7 @@ export default function Home() {
     try {
       const item = await recoverQueuedCommand(command);
       queueInbox.finish(command);
-      if (item.state === "queued" && runningRef.current.id === activeId && runningRef.current.runId === item.runId) setQueued(current => current.some(entry => entry.id === item.id) ? current : [...current, { id: item.id, content: item.content }]);
+      if (item.state === "queued" && runningRef.current.id === activeId && runningRef.current.runId === item.runId) updateQueue(activeId, current => current.some(entry => entry.id === item.id) ? current : [...current, { id: item.id, content: item.content }]);
       if (item.state === "retained") setComposers(current => ({ ...current, [key]: retainQueuedMessages([item], current[key]) }));
       if (now && item.state === "queued") void sendNow();
     } catch (error) {
@@ -1307,18 +1310,18 @@ export default function Home() {
       }
       if (navigation === navigationRef.current) setUploadError(error instanceof ChatCommandRejected ? error.message : "Checking whether your queued message was saved…");
     } finally { setQueueRevision(current => current + 1); }
-  }, [draft, activeId, runId, composerKey, queued.length, sendNow, setQueued, queueInbox]);
+  }, [draft, activeId, runId, composerKey, queued.length, sendNow, updateQueue, queueInbox]);
   const removeQueued = useCallback(async (id: string) => {
     if (!activeId) return;
     const item = queued.find(entry => entry.id === id);
-    setQueued(current => current.filter(entry => entry.id !== id));
+    updateQueue(activeId, current => current.filter(entry => entry.id !== id));
     try {
       const response = await fetch("/api/chat/queue", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "remove", conversationId: activeId, id }) });
       const data = await response.json();
       // Already delivered: the agent has it, and the chat shows it as a new turn.
       if (response.ok && !data.removed && item) setUploadError("The agent had already taken that message.");
     } catch { /* The next sync shows what is still waiting. */ }
-  }, [activeId, queued, setQueued]);
+  }, [activeId, queued, updateQueue]);
 
   const stop = useCallback(async () => {
     const targetRunId = runId || pendingRunStop?.runId;
@@ -1375,13 +1378,13 @@ export default function Home() {
           setQueueRevision(current => current + 1);
         }
         const data = await fetch(`/api/chat/queue?conversationId=${encodeURIComponent(conversationId)}`, { cache: "no-store", signal: controller.signal }).then(response => response.json());
-        if (!controller.signal.aborted) setQueued(current => keepIfEqual(current, (data.queued ?? []).filter((item: { runId?: string; state?: string }) => item.runId === runId && item.state === "queued").map((item: { id: string; content: string }) => ({ id: item.id, content: item.content }))));
+        if (!controller.signal.aborted) updateQueue(conversationId, current => keepIfEqual(current, (data.queued ?? []).filter((item: { runId?: string; state?: string }) => item.runId === runId && item.state === "queued").map((item: { id: string; content: string }) => ({ id: item.id, content: item.content }))));
       } catch { /* The next tick retries. */ }
     };
     void sync();
     const timer = setInterval(() => void sync(), 1500);
     return () => { controller.abort(); clearInterval(timer); };
-  }, [running, activeId, runId, setQueued, queueInbox, queueRevision]);
+  }, [running, activeId, runId, updateQueue, queueInbox, queueRevision]);
   // The server delivers eligible queued steering. The renderer only restores retained drafts.
   const runningRef = useRef<{ id: string | null; running: boolean; runId: string | null }>({ id: null, running: false, runId: null });
   useEffect(() => {
@@ -1393,12 +1396,12 @@ export default function Home() {
         const response = await fetch("/api/chat/queue", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "claim", conversationId }) });
         const data: { items?: { id: string; content: string; state?: string }[]; runStatus?: string | null; cancelRequested?: number | boolean | null } = await response.json();
         if (navigation !== navigationRef.current || activeIdRef.current !== conversationId) return;
-        if (response.ok) setQueued(current => current.length ? [] : current);
+        if (response.ok) updateQueue(conversationId, current => current.length ? [] : current);
         if (!response.ok || !data.items?.length) return;
         setComposers(current => ({ ...current, [conversationId]: retainQueuedMessages(data.items!, current[conversationId]) }));
       } catch { /* Nothing claimed; a later open retries. */ }
     })();
-  }, [running, activeId, conversationLoading, runId, stopIntents, setQueued, view.transport, commandInbox, queueInbox, queueRevision]);
+  }, [running, activeId, conversationLoading, runId, stopIntents, updateQueue, view.transport, commandInbox, queueInbox, queueRevision]);
 
   // Reopening a conversation can observe an existing run without a second agent.
   const listedRunId = conversations.find(item => item.id === activeId)?.lastRunId;
