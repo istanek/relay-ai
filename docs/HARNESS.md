@@ -100,12 +100,14 @@ and requirements keeps everything and adds the checks that are new (`redefineFro
 is refused with a pointer to `revise_checks`. A replacement made after that point is marked `revisedAfterFreeze` and
 is always shown with the result (`ContractStatus.revisions`).
 
-**`revise_checks`** (`reviseChecks`) takes four lists that refer to requirements and checks by id:
+**`revise_checks`** (`reviseChecks`) takes three lists that refer to requirements and checks by id. Each item of
+`checks` is one check, taken in the order given; the check's fields appear once in the tool's schema, which keeps the
+coordinator's tool definitions about 600 tokens smaller than two lists would:
 
 | List | Effect |
 |---|---|
-| `add` | A new check for a requirement. A check equal in every field to an active one (`sameSpec`) is a no-op. One that asserts the same thing as an active check after different steps (`sameSubject`) is added, and the answer says that both stay active and the older one should be replaced if it is outdated |
-| `replace` | A check id, a reason of at least 10 characters, and the new check. The old check must be active (a superseded one answers with the id of its replacement) and the new one must differ. The old check becomes `superseded` with `supersededBy`; the new one records `replaces` and `reason`. When an identical active check already exists for that requirement, it becomes the replacement, so no scenario runs twice |
+| `checks`, an item with `requirement` | A new check for that requirement. A check equal in every field to an active one (`sameSpec`) is a no-op. One that asserts the same thing as an active check after different steps (`sameSubject`) is added, and the answer says that both stay active and the older one should be replaced if it is outdated |
+| `checks`, an item with `check` and `reason` | Replaces that check: a reason of at least 10 characters, and the new check. The old check must be active (a superseded one answers with the id of its replacement) and the new one must differ. It stays with the old check's requirement; naming another requirement as well is refused. The old check becomes `superseded` with `supersededBy`; the new one records `replaces` and `reason`. When an identical active check already exists for that requirement, it becomes the replacement, so no scenario runs twice. An item with neither field is refused |
 | `projectChecks` | Links project checks the harness discovered (section 9) to a requirement by name. A name the workspace does not have is refused with the list of available ones. Only a project *test* proves a behavior requirement; a build or typecheck proves an artifact only (`projectCheckRunsBehavior`) |
 | `reviews` | Adds review obligations. A reviewer must be a teammate of the owner, the owner must have `delegate_tasks`, and the paths must be exact files inside the workspace (`mergeReviews`, `dropInvalidReviews`) |
 
@@ -116,10 +118,10 @@ spelled, inherits the first baseline, so replacing a check after an edit cannot 
 **Limits.** 64 requirements (`MAX_REQUIREMENTS`) of up to 300 characters; 200 active checks (`MAX_CHECKS`; a
 replacement keeps the number, so a full contract can still be corrected); 2,000 ledger entries including superseded
 ones (`MAX_LEDGER`); 12 reviewers (`MAX_REVIEWS`) with 1 to 32 paths each. One call carries up to 32 checks per
-requirement, 32 `add` and 16 `replace` items (`contractToolDefinitions`).
+requirement, or 32 items of `revise_checks` (`contractToolDefinitions`).
 
 **What the tools answer.** A call is saved in part: valid items are saved, and each refused item comes back in
-`notSaved` as `{ at, problems }`, where `at` names the item (`requirements[1].checks[0]`, `replace[0]`) and `problems`
+`notSaved` as `{ at, problems }`, where `at` names the item (`requirements[1].checks[0]`, `checks[0]`) and `problems`
 say what to change. The result also has `saved`, the new `version`, `contract` (`contractForModel`: the ids later
 calls use) and a `note` that tells four cases apart: saved and ready for `verify_task`; saved, but the named
 requirements still need a check that can prove them; "Nothing changed: the contract already says this."; and "Nothing

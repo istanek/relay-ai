@@ -71,10 +71,14 @@ export type DefineInput = {
   reviews?: ReviewObligation[];
 };
 
-/** revise_checks input. Requirements and checks are referenced by id ("r2", "c5"); exact requirement text also works. */
+/**
+ * revise_checks input. Requirements and checks are referenced by id ("r2", "c5"); exact requirement text also works.
+ * Each item of `checks` is a check: one that names a requirement is added to it, one that names a check and the reason
+ * replaces that check (it stays with that check's requirement).
+ */
+export type RevisedCheck = CheckSpec & { requirement?: string; check?: string; reason?: string };
 export type ReviseInput = {
-  add?: (CheckSpec & { requirement: string })[];
-  replace?: (CheckSpec & { check: string; reason: string })[];
+  checks?: RevisedCheck[];
   projectChecks?: { requirement: string; names: string[] }[];
   reviews?: ReviewObligation[];
 };
@@ -153,9 +157,9 @@ function redefineFrozen(input: DefineInput, texts: string[], previous: TaskContr
     throw new ContractError("Work has started, so the requirements are fixed (only a new user message can change them). "
       + "To add or fix checks, call revise_checks with the requirement or check ids shown in the task state.");
   }
-  const add = input.requirements.flatMap((row, index) => (row.checks ?? []).map(spec => ({ ...spec, requirement: previous.requirements[index].id })));
+  const checks = input.requirements.flatMap((row, index) => (row.checks ?? []).map(spec => ({ ...spec, requirement: previous.requirements[index].id })));
   const projectChecks = input.requirements.map((row, index) => ({ requirement: previous.requirements[index].id, names: row.projectChecks ?? [] }));
-  return reviseChecks({ add, projectChecks, reviews: input.reviews }, previous, ctx);
+  return reviseChecks({ checks, projectChecks, reviews: input.reviews }, previous, ctx);
 }
 
 /** revise_checks: add checks, replace wrong ones with a reason, link project checks, add reviews. */
@@ -165,46 +169,12 @@ export function reviseChecks(input: ReviseInput, previous: TaskContract | null, 
   const rejected: Rejection[] = [];
   const overlaps: Overlap[] = [];
 
-  for (const [index, item] of (input?.add ?? []).entries()) {
-    const at = `add[${index}]`;
-    const requirement = findRequirement(contract, item?.requirement);
-    if (!requirement) { rejected.push({ at, problems: [unknownRequirement(contract, item?.requirement)] }); continue; }
-    const { requirement: _requirement, ...spec } = item;
-    const problems = checkProblems(spec, ctx.policy);
-    if (problems.length) { rejected.push({ at, problems }); continue; }
-    const normalized = normalizeCheck(spec);
-    // Adding the same check twice is a no-op, not a new version: retries must not look like progress.
-    if (contract.checks.some(check => check.state === "active" && check.requirement === requirement.id && sameSpec(check, normalized))) continue;
-    const existing = contract.checks.find(check => check.state === "active" && check.requirement === requirement.id && sameSubject(check, normalized));
-    const added = newCheck(contract, spec, requirement.id, ctx);
-    contract.checks.push(added);
-    if (existing) overlaps.push({ added: added.id, existing: existing.id });
-  }
-
-  for (const [index, item] of (input?.replace ?? []).entries()) {
-    const at = `replace[${index}]`;
-    const old = contract.checks.find(check => check.id === item?.check);
-    if (!old) { rejected.push({ at, problems: [`unknown check ${JSON.stringify(item?.check)}; active checks: ${activeIds(contract)}`] }); continue; }
-    if (old.state !== "active") { rejected.push({ at, problems: [`${old.id} was already replaced by ${old.supersededBy}; replace that one instead`] }); continue; }
-    const reason = typeof item.reason === "string" ? item.reason.trim() : "";
-    if (reason.length < 10) { rejected.push({ at, problems: ["say in reason why the old check was wrong (at least a short sentence)"] }); continue; }
-    const { check: _check, reason: _reason, ...spec } = item;
-    const problems = checkProblems(spec as CheckSpec, ctx.policy);
-    if (problems.length) { rejected.push({ at, problems }); continue; }
-    const normalized = normalizeCheck(spec as CheckSpec);
-    if (sameSpec(old, normalized)) { rejected.push({ at, problems: ["the replacement is identical to the current check"] }); continue; }
-    // The corrected check is often there already: added first, and only then is the wrong one replaced by the same
-    // text. A second copy would run every scenario twice on each verification (6 of 26 in a live run, 2026-11-11), so
-    // the check that exists becomes the replacement. One that already replaces another check keeps that link.
-    const twin = contract.checks.find(check => check.state === "active" && check.requirement === old.requirement && !check.replaces
-      && sameSpec(check, normalized));
-    const replacement = twin ?? newCheck(contract, spec as CheckSpec, old.requirement, ctx);
-    replacement.replaces = old.id;
-    replacement.reason = reason.slice(0, 1500);
-    if (ctx.frozen) replacement.revisedAfterFreeze = true;
-    old.state = "superseded";
-    old.supersededBy = replacement.id;
-    if (!twin) contract.checks.push(replacement);
+  // In the order given: a check added earlier in the call can be the replacement of one named later.
+  for (const [index, item] of (input?.checks ?? []).entries()) {
+    const at = `checks[${index}]`;
+    const { requirement, check, reason, ...spec } = item ?? {} as RevisedCheck;
+    const problems = check === undefined ? addCheck(contract, requirement, spec, ctx, overlaps) : replaceCheck(contract, check, requirement, reason, spec, ctx);
+    if (problems.length) rejected.push({ at, problems });
   }
 
   for (const [index, item] of (input?.projectChecks ?? []).entries()) {
@@ -217,6 +187,53 @@ export function reviseChecks(input: ReviseInput, previous: TaskContract | null, 
   contract.reviews = mergeReviews(contract.reviews, input?.reviews ?? [], rejected);
   if (overLimit(contract)) throw new ContractError(`At most ${MAX_CHECKS} active checks. Replace a check instead of adding one.`);
   return { contract, rejected, changed: contractDigest(previous) !== contractDigest(contract), ...(overlaps.length ? { overlaps } : {}) };
+}
+
+/** A new check for a requirement; the problems that kept it out, if any. */
+function addCheck(contract: TaskContract, requirementRef: string | undefined, spec: CheckSpec, ctx: ContractContext, overlaps: Overlap[]): string[] {
+  if (requirementRef === undefined) return ["name the requirement this check proves (requirement), or the check it replaces (check, with reason)"];
+  const requirement = findRequirement(contract, requirementRef);
+  if (!requirement) return [unknownRequirement(contract, requirementRef)];
+  const problems = checkProblems(spec, ctx.policy);
+  if (problems.length) return problems;
+  const normalized = normalizeCheck(spec);
+  // Adding the same check twice is a no-op, not a new version: retries must not look like progress.
+  if (contract.checks.some(check => check.state === "active" && check.requirement === requirement.id && sameSpec(check, normalized))) return [];
+  const existing = contract.checks.find(check => check.state === "active" && check.requirement === requirement.id && sameSubject(check, normalized));
+  const added = newCheck(contract, spec, requirement.id, ctx);
+  contract.checks.push(added);
+  if (existing) overlaps.push({ added: added.id, existing: existing.id });
+  return [];
+}
+
+/** A wrong check replaced, with the reason; the old one stays visible as superseded. The problems that kept it, if any. */
+function replaceCheck(contract: TaskContract, id: string, requirementRef: string | undefined, why: string | undefined, spec: CheckSpec,
+  ctx: ContractContext): string[] {
+  const old = contract.checks.find(check => check.id === id);
+  if (!old) return [`unknown check ${JSON.stringify(id)}; active checks: ${activeIds(contract)}`];
+  if (old.state !== "active") return [`${old.id} was already replaced by ${old.supersededBy}; replace that one instead`];
+  if (requirementRef !== undefined && findRequirement(contract, requirementRef)?.id !== old.requirement) {
+    return [`${old.id} proves ${old.requirement}, and its replacement stays there; to add a check to ${requirementRef}, leave out check and reason`];
+  }
+  const reason = typeof why === "string" ? why.trim() : "";
+  if (reason.length < 10) return ["say in reason why the old check was wrong (at least a short sentence)"];
+  const problems = checkProblems(spec, ctx.policy);
+  if (problems.length) return problems;
+  const normalized = normalizeCheck(spec);
+  if (sameSpec(old, normalized)) return ["the replacement is identical to the current check"];
+  // The corrected check is often there already: added first, and only then is the wrong one replaced by the same
+  // text. A second copy would run every scenario twice on each verification (6 of 26 in a live run, 2026-11-11), so
+  // the check that exists becomes the replacement. One that already replaces another check keeps that link.
+  const twin = contract.checks.find(check => check.state === "active" && check.requirement === old.requirement && !check.replaces
+    && sameSpec(check, normalized));
+  const replacement = twin ?? newCheck(contract, spec, old.requirement, ctx);
+  replacement.replaces = old.id;
+  replacement.reason = reason.slice(0, 1500);
+  if (ctx.frozen) replacement.revisedAfterFreeze = true;
+  old.state = "superseded";
+  old.supersededBy = replacement.id;
+  if (!twin) contract.checks.push(replacement);
+  return [];
 }
 
 // ---------------------------------------------------------------------------------------------------------

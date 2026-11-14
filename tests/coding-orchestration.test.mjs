@@ -614,8 +614,8 @@ test("command checks block coding dispatch until replaced with revise_checks; th
   assert.equal(taskContext(p.entry.run.id).actionsStarted, false);
   assert.equal(codingChildren(p.entry.run.id).length, 0); assert.equal(s.provider.requests.length, 0);
   const commandRefused = result => assert.match(result.notSaved?.[0]?.problems.join(" ") ?? "", /command checks are not available in this role/);
-  commandRefused((await executeTool("revise_checks", { add: [{ requirement: "r1", ...legacyCommand }] }, p.context)).result);
-  const replaced = (await executeTool("revise_checks", { replace: [{ check: "c1", reason: "The coordinator proves behavior with the project test pinned at handoff, not a command.", ...sortCheck }] }, p.context)).result;
+  commandRefused((await executeTool("revise_checks", { checks: [{ requirement: "r1", ...legacyCommand }] }, p.context)).result);
+  const replaced = (await executeTool("revise_checks", { checks: [{ check: "c1", reason: "The coordinator proves behavior with the project test pinned at handoff, not a command.", ...sortCheck }] }, p.context)).result;
   assert.equal(replaced.saved, true, JSON.stringify(replaced));
   const checks = getAgentState(p.conv.id).contract.checks;
   assert.deepEqual(checks.filter(check => check.kind === "command").map(check => check.state), ["superseded"], "The replaced command stays visible, never active");
@@ -797,13 +797,13 @@ test("verification and review read one list of deliverables: a replaced check co
   assert.equal(blocked.phase, "blocked");
   assert.match(blocked.reason, /Cannot verify assets: it is a folder, and deliverables and checks name files/);
   await assert.rejects(executeTool("verify_task", { outputs: ["sort.cjs", "assets/notes.txt"] }, p.context), /it is a folder/);
-  await executeTool("revise_checks", { replace: [{ check: "c2", reason: "Check the delivered file, not its folder.", kind: "file_exists", target: "assets/notes.txt" }] }, p.context);
+  await executeTool("revise_checks", { checks: [{ check: "c2", reason: "Check the delivered file, not its folder.", kind: "file_exists", target: "assets/notes.txt" }] }, p.context);
   assert.equal(codingReviewState(p.entry.run.id), null, "the replaced folder check is not a deliverable any more");
   assert.equal((await executeTool("verify_task", { outputs: ["sort.cjs", "assets/notes.txt"] }, p.context)).result.passed, true);
-  const folder = (await executeTool("revise_checks", { add: [{ requirement: "r1", kind: "file_exists", target: "assets/" }] }, p.context)).result;
+  const folder = (await executeTool("revise_checks", { checks: [{ requirement: "r1", kind: "file_exists", target: "assets/" }] }, p.context)).result;
   assert.equal(folder.saved, false);
   assert.match(JSON.stringify(folder.notSaved), /name the file, not the folder assets\//, "a folder target is refused when it is written");
-  const existing = (await executeTool("revise_checks", { add: [{ requirement: "r1", kind: "file_contains", target: "assets", expected: "x" }] }, p.context)).result;
+  const existing = (await executeTool("revise_checks", { checks: [{ requirement: "r1", kind: "file_contains", target: "assets", expected: "x" }] }, p.context)).result;
   assert.match(JSON.stringify(existing.notSaved), /name the file, not the folder assets/, "an existing folder is refused without a trailing slash too");
 });
 
@@ -1427,11 +1427,11 @@ test("changed source cannot execute stale handoff checks and children cannot wea
   await dispatchCodingWorker(task, p.context);
   const before = getAgentState(p.conv.id).contract;
   for (const [name, args] of [["set_task_contract", contractArgs([])],
-    ["revise_checks", { replace: [{ check: "c1", reason: "A worker trying to swap the inherited check for an easier one.", kind: "file_exists", target: "check.cjs" }] }]]) {
+    ["revise_checks", { checks: [{ check: "c1", reason: "A worker trying to swap the inherited check for an easier one.", kind: "file_exists", target: "check.cjs" }] }]]) {
     // The refusal names the coding worker's own tools; it used to quote the consultant's "may only read and search" (audit 2026-11-11, C15).
     await assert.rejects(asCodingWorker(() => executeTool(name, args, p.context)), /unknown|A coding worker may read, write and edit files, run commands, use the browser and run verify_task\. Hand anything else back to the parent; no action was executed/, name);
   }
-  await assert.rejects(asWorker(() => executeTool("revise_checks", { replace: [] }, p.context)), /Delegated workers may only read and search/, "a consultant keeps its own words");
+  await assert.rejects(asWorker(() => executeTool("revise_checks", { checks: [] }, p.context)), /Delegated workers may only read and search/, "a consultant keeps its own words");
   assert.equal((await executeTool("set_task_contract", contractArgs([]), p.context)).result.saved, false, "Omitting checks after work started never deletes them");
   await assert.rejects(executeTool("set_task_contract", contractArgs([sortCheck], [{ requirement: "Also sort strings", kind: "behavior" }]), p.context), /requirements are fixed.*revise_checks/s);
   assert.deepEqual(getAgentState(p.conv.id).contract, before);

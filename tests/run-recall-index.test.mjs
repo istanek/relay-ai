@@ -186,7 +186,7 @@ test('late unlinked requirements survive brief compaction checkpoints and increm
     assert.doesNotMatch(text,/Original requirement 0:/,'Already-linked early goals do not crowd out remaining registration work');
   }
   assert.deepEqual(listMessages(conversation.id),before,'Projection cannot write evidence');
-  const extension={add:[{requirement:'r19',kind:'file_contains',target:'index.html',description:'Receipt controls implemented',expected:'receiptClose'}]};
+  const extension={checks:[{requirement:'r19',kind:'file_contains',target:'index.html',description:'Receipt controls implemented',expected:'receiptClose'}]};
   const updated=await executeTool('revise_checks',extension,context);call('revise_checks',extension,updated.result);
   closeDb();
   assert.deepEqual(runEvidenceIndex(conversation.id,'root').summary.contract.registration,{missingCheckLinks:[{requirement:'r20',text:contract.acceptance[19],needs}],omitted:0});

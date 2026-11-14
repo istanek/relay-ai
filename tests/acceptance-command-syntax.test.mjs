@@ -76,7 +76,7 @@ test("an impossible Boolean command is saved but never run; the owner replaces i
   markTaskAction(entry.run.id);
   await assert.rejects(executeTool("set_task_contract", { ...contract, requirements: [{ requirement: "Something else", kind: "artifact" }] }, context), /requirements are fixed.*revise_checks/);
   const corrected = `[bool](${nullablePipeline})`;
-  await executeTool("revise_checks", { replace: [{ check: "c1", reason: "A piped Select-String prints nothing on no match; cast it to a Boolean.", ...check(corrected), expected: "False" }] }, context);
+  await executeTool("revise_checks", { checks: [{ check: "c1", reason: "A piped Select-String prints nothing on no match; cast it to a Boolean.", ...check(corrected), expected: "False" }] }, context);
   const saved = getAgentState(conversation.id).contract;
   assert.deepEqual(saved.checks.map(item => [item.id, item.state, item.target]), [["c1", "superseded", nullablePipeline], ["c2", "active", corrected]]);
   assert.equal((await verifyTask(conversation.id, temp.path, undefined, undefined, entry.run.id)).passed, true);
@@ -190,7 +190,7 @@ test("a malformed contract command is saved but never run; after the first actio
   const { result } = await executeTool("set_task_contract", { ...contract, requirements: [{ ...contract.requirements[0], checks: [] }] }, context);
   assert.equal(result.saved, false, "The same requirements after work started only add checks; nothing is removed");
   const corrected = "(Select-String -Path vydaje.html -Pattern '(script[^>]+src=|link[^>]+href=)\"?https?://' -AllMatches).Matches.Count";
-  await executeTool("revise_checks", { replace: [{ check: "c2", reason: "Nested powershell -Command broke the quoting; run the pipeline directly.", ...check(corrected), expected: "0" }] }, context);
+  await executeTool("revise_checks", { checks: [{ check: "c2", reason: "Nested powershell -Command broke the quoting; run the pipeline directly.", ...check(corrected), expected: "0" }] }, context);
   const saved = getAgentState(conversation.id).contract;
   assert.deepEqual(saved.checks.map(item => [item.id, item.state]), [["c1", "active"], ["c2", "superseded"], ["c3", "active"]]);
   assert.equal(saved.checks[2].target, corrected);

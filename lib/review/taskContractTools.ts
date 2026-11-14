@@ -83,14 +83,16 @@ export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[
         reviews: reviewsSchema,
       }, required: ["objective", "requirements"] } } },
     { type: "function", function: { name: "revise_checks",
-      description: "Change the checks of the saved task contract, using the ids from the task state. add: new checks for a requirement. "
-        + "replace: a check that is itself wrong (bad selector or expectation), with the reason; the old check stays visible as replaced. "
+      description: "Change the checks of the saved task contract, using the ids from the task state. checks: each item is either a new check "
+        + "for a requirement, or replaces a check that is itself wrong (bad selector or expectation), with the reason; "
+        + "the old check stays visible as replaced. "
         + "Never replace a correct check to hide a real defect: fix the work instead.",
       parameters: { type: "object", properties: {
-        add: { type: "array", maxItems: 32, items: { type: "object", properties: { requirement: text("Requirement id, e.g. r2.", 300), ...check.properties },
-          required: ["requirement", "kind", "target"] } },
-        replace: { type: "array", maxItems: 16, items: { type: "object", properties: { check: text("Id of the check to replace, e.g. c3.", 20),
-          reason: text("Why the old check was wrong.", 1500), ...check.properties }, required: ["check", "reason", "kind", "target"] } },
+        checks: { type: "array", maxItems: 32, items: { type: "object", properties: {
+          requirement: text("New check: the requirement id it proves, e.g. r2.", 300),
+          check: text("Replacement: id of the wrong check, e.g. c3.", 20),
+          reason: text("Replacement: why the old check was wrong.", 1500),
+          ...check.properties }, required: ["kind", "target"] } },
         projectChecks: { type: "array", maxItems: 16, items: { type: "object", properties: { requirement: text("Requirement id.", 300),
           names: { type: "array", maxItems: 16, items: { type: "string", maxLength: 300 } } }, required: ["requirement", "names"] } },
         reviews: reviewsSchema,
@@ -105,7 +107,7 @@ export const impliedContractTool = (tools: readonly string[] | undefined, name: 
 /** Every check a contract tool call would save, for the shell/browser launch guard in tools.ts. */
 export function contractInputChecks(name: string, args: Record<string, unknown>): CheckSpec[] {
   if (name === "set_task_contract") return ((args.requirements ?? []) as { checks?: CheckSpec[] }[]).flatMap(row => row.checks ?? []);
-  if (name === "revise_checks") return [...((args.add ?? []) as CheckSpec[]), ...((args.replace ?? []) as CheckSpec[])];
+  if (name === "revise_checks") return (args.checks ?? []) as CheckSpec[];
   return [];
 }
 

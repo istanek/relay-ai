@@ -41,10 +41,18 @@ test("a call whose every change is refused says so, instead of claiming the cont
   await executeTool("set_task_contract", { objective: "Keep the notes", requirements }, context);
   const same = await executeTool("set_task_contract", { objective: "Keep the notes", requirements }, context);
   assert.equal(same.result.saved, false); assert.equal(same.result.note, "Nothing changed: the contract already says this.");
-  const refused = await executeTool("revise_checks", { add: [{ requirement: "r1", kind: "file_contains", target: "../elsewhere/notes.md", expected: "x" }] }, context);
+  const refused = await executeTool("revise_checks", { checks: [{ requirement: "r1", kind: "file_contains", target: "../elsewhere/notes.md", expected: "x" }] }, context);
   assert.equal(refused.result.saved, false);
   assert.equal(refused.result.note, "Nothing was saved: every change in this call was refused. notSaved says why for each; correct them and send them again.");
   assert.match(refused.result.notSaved[0].problems.join(" "), /outside the workspace/);
+});
+
+test("a call in the shape of add and replace, copied from an earlier run, is told the one list it takes", async () => {
+  const { context } = setup();
+  await executeTool("set_task_contract", { objective: "Keep the notes", requirements }, context);
+  for (const old of ["add", "replace"])
+    await assert.rejects(executeTool("revise_checks", { [old]: [{ requirement: "r1", kind: "file_exists", target: "notes.md" }] }, context),
+      new RegExp(`revise_checks\\.${old} is unknown\\. Allowed: checks, projectChecks, reviews\\.`));
 });
 
 test("a role without command checks is not told about them", () => {

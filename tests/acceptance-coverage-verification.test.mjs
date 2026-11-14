@@ -162,7 +162,7 @@ test('completion points at revise_checks for an unproven requirement; adding a c
   const f = setup();
   const contract = v2({ objective: 'Create the requested report', requirements: [{ requirement: 'The report contains verified result', kind: 'artifact' }] }, f.entry.run.id);
   recordTaskContract(f.entry.run.id, contract); markTaskAction(f.entry.run.id);
-  const add = { add: [{ requirement: 'r1', kind: 'file_contains', target: 'report.txt', expected: 'verified result' }] };
+  const add = { checks: [{ requirement: 'r1', kind: 'file_contains', target: 'report.txt', expected: 'verified result' }] };
   const provider = await fakeProvider((_body, response, count) => reply(response, count === 1 ? { content: 'The task is complete.' }
     : count === 2 ? { calls: [{ name: 'revise_checks', args: add }] } : { content: 'The requested report is checked against its preserved requirements.' }));
   cleanups.push(() => provider.close()); process.env.LLM_TEST_URL = provider.url;

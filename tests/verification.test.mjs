@@ -59,7 +59,7 @@ test("deterministic completion gate annotates an unverified answer, repairs work
   assert.equal(receipt.changes[0].path, "report.txt"); assert.equal(receipt.verification.passed, true);
   assert.ok(JSON.parse(getRun(entry.run.id).receipt).changes[0].sha256);
   const originalContract = getAgentState(conv.id).contract;
-  await assert.rejects(executeTool("revise_checks", { add: [{ requirement: "r1", kind: "file_exists", target: "report.txt" }] }, context), /no longer running/);
+  await assert.rejects(executeTool("revise_checks", { checks: [{ requirement: "r1", kind: "file_exists", target: "report.txt" }] }, context), /no longer running/);
   assert.deepEqual(getAgentState(conv.id).contract, originalContract, "A completed attempt cannot change the contract");
 });
 
@@ -160,6 +160,6 @@ test("a file the task wrote and then removed is named with both ways out, and a 
   assert.equal(stuck.passed, false);
   const evidence = stuck.results.find(item => item.check.description === "Stable artifact evidence");
   assert.match(evidence.detail, /^draft\.txt was written earlier in this task and no longer exists\. Create it again, or, if it was removed or renamed on purpose, record that with a file_absent check/);
-  await executeTool("revise_checks", { add: [{ requirement: "r1", kind: "file_absent", target: "draft.txt" }] }, context);
+  await executeTool("revise_checks", { checks: [{ requirement: "r1", kind: "file_absent", target: "draft.txt" }] }, context);
   assert.equal((await executeTool("verify_task", {}, context)).result.passed, true);
 });

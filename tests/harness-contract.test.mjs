@@ -78,7 +78,7 @@ test('after work starts the requirements are fixed; the same call only adds new 
 
 test('a wrong check can be replaced with a reason; the old one stays visible as superseded (ABYSS #3 deadlock)', () => {
   const contract = base();
-  const { contract: next, rejected } = reviseChecks({ replace: [
+  const { contract: next, rejected } = reviseChecks({ checks: [
     { check: 'c1', reason: 'The page offers the sites in a <select>, not as cards.', kind: 'browser', target: page, assertion: 'count', selector: '#site-select option', expected: '3' },
   ] }, contract, frozen);
   assert.deepEqual(rejected, []);
@@ -93,23 +93,40 @@ test('a wrong check can be replaced with a reason; the old one stays visible as 
 test('a replacement needs a reason and must differ from the check it replaces', () => {
   const contract = base();
   const spec = { kind: 'browser', target: page, assertion: 'count', selector: '.site-card', expected: '3' };
-  assert.match(reviseChecks({ replace: [{ check: 'c1', reason: '', ...spec, expected: '4' }] }, contract, frozen).rejected[0].problems[0], /reason/);
-  assert.match(reviseChecks({ replace: [{ check: 'c1', reason: 'same thing again', ...spec }] }, contract, frozen).rejected[0].problems[0], /identical/);
-  assert.match(reviseChecks({ replace: [{ check: 'c9', reason: 'does not exist at all', ...spec }] }, contract, frozen).rejected[0].problems[0], /active checks: c1, c2/);
+  assert.match(reviseChecks({ checks: [{ check: 'c1', reason: '', ...spec, expected: '4' }] }, contract, frozen).rejected[0].problems[0], /reason/);
+  assert.match(reviseChecks({ checks: [{ check: 'c1', reason: 'same thing again', ...spec }] }, contract, frozen).rejected[0].problems[0], /identical/);
+  assert.match(reviseChecks({ checks: [{ check: 'c9', reason: 'does not exist at all', ...spec }] }, contract, frozen).rejected[0].problems[0], /active checks: c1, c2/);
+});
+
+test('one list of checks: an item names the requirement it adds to, or the check it replaces, which keeps its requirement', () => {
+  // Owner's decision of 2026-11-14: revise_checks takes one list instead of add and replace, so the coordinator's tool
+  // schemas carry the check's fields once fewer (about 400 tokens in every request).
+  const contract = base(), spec = { kind: 'file_exists', target: 'out/report.txt' };
+  const neither = reviseChecks({ checks: [spec] }, contract, frozen);
+  assert.deepEqual(neither.rejected, [{ at: 'checks[0]', problems: ['name the requirement this check proves (requirement), or the check it replaces (check, with reason)'] }]);
+  assert.equal(neither.changed, false);
+  const fix = { check: 'c1', reason: 'The page offers the sites in a <select>, not as cards.', kind: 'browser', target: page, assertion: 'count', selector: '#site-select option', expected: '3' };
+  assert.deepEqual(reviseChecks({ checks: [{ ...fix, requirement: 'r1' }] }, contract, frozen).rejected, [], 'naming its own requirement as well is fine');
+  assert.deepEqual(reviseChecks({ checks: [{ ...fix, requirement: 'r2' }] }, contract, frozen).rejected,
+    [{ at: 'checks[0]', problems: ['c1 proves r1, and its replacement stays there; to add a check to r2, leave out check and reason'] }]);
+  // Each item stands alone: a refused one leaves the others saved, and the paths name the item.
+  const mixed = reviseChecks({ checks: [{ requirement: 'r7', ...spec }, { requirement: 'r1', ...spec }] }, contract, frozen);
+  assert.deepEqual(mixed.rejected.map(item => item.at), ['checks[0]']);
+  assert.equal(mixed.contract.checks.at(-1).target, 'out/report.txt');
 });
 
 test('adding a check that already exists is a no-op, so retries do not look like progress', () => {
   const contract = base();
-  const result = reviseChecks({ add: [{ requirement: 'r2', kind: 'file_not_contains', target: page, expected: 'cdn.' }] }, contract, frozen);
+  const result = reviseChecks({ checks: [{ requirement: 'r2', kind: 'file_not_contains', target: page, expected: 'cdn.' }] }, contract, frozen);
   assert.equal(result.changed, false);
   assert.equal(result.contract.checks.length, 2);
 });
 
 test('requirements may be referenced by id or exact text', () => {
   const contract = base();
-  const byText = reviseChecks({ add: [{ requirement: 'No runtime CDN dependencies', kind: 'browser', target: page, assertion: 'no_external_requests' }] }, contract, frozen);
+  const byText = reviseChecks({ checks: [{ requirement: 'No runtime CDN dependencies', kind: 'browser', target: page, assertion: 'no_external_requests' }] }, contract, frozen);
   assert.equal(byText.contract.checks.at(-1).requirement, 'r2');
-  assert.match(reviseChecks({ add: [{ requirement: 'r7', kind: 'file_exists', target: page }] }, contract, frozen).rejected[0].problems[0], /use one of r1, r2/);
+  assert.match(reviseChecks({ checks: [{ requirement: 'r7', kind: 'file_exists', target: page }] }, contract, frozen).rejected[0].problems[0], /use one of r1, r2/);
 });
 
 test('status: behavior needs a check that runs the thing; results are matched by check id', () => {
@@ -173,11 +190,11 @@ test('page text and overflow checks without a selector read the whole page, and 
 // Live ABYSS run, 2026-11-10: a corrected check was added beside the old one; the old stayed active and failed a later round.
 test('an added check that asserts the same as an active one after other steps is saved and reported as an overlap', () => {
   const contract = base();
-  const result = reviseChecks({ add: [{ requirement: 'r1', kind: 'browser', target: page, assertion: 'count', selector: '.site-card', expected: '3',
+  const result = reviseChecks({ checks: [{ requirement: 'r1', kind: 'browser', target: page, assertion: 'count', selector: '.site-card', expected: '3',
     steps: [{ action: 'wait', ms: 2000 }] }] }, contract, frozen);
   assert.equal(result.changed, true);
   assert.deepEqual(result.overlaps, [{ added: 'c3', existing: 'c1' }]);
-  const other = reviseChecks({ add: [{ requirement: 'r1', kind: 'browser', target: page, assertion: 'count', selector: '.site-card', expected: '4' }] }, contract, frozen);
+  const other = reviseChecks({ checks: [{ requirement: 'r1', kind: 'browser', target: page, assertion: 'count', selector: '.site-card', expected: '4' }] }, contract, frozen);
   assert.equal(other.overlaps, undefined, 'a different expectation is a different check');
 });
 
@@ -185,23 +202,26 @@ test('an added check that asserts the same as an active one after other steps is
 // Six scenarios ran twice on every verification after that.
 test('replacing a check with one that is already there makes the existing check the replacement, not a second copy', () => {
   const corrected = { kind: 'browser', target: page, assertion: 'count', selector: '.site-card', expected: '3', steps: [{ action: 'click', selector: '#sites' }] };
-  const added = reviseChecks({ add: [{ requirement: 'r1', ...corrected }] }, base(), frozen).contract;
+  const added = reviseChecks({ checks: [{ requirement: 'r1', ...corrected }] }, base(), frozen).contract;
   assert.deepEqual(added.checks.map(c => [c.id, c.state]), [['c1', 'active'], ['c2', 'active'], ['c3', 'active']]);
-  const result = reviseChecks({ replace: [{ check: 'c1', reason: 'The cards only exist after the site list is opened.', ...corrected }] }, added, frozen);
+  const result = reviseChecks({ checks: [{ check: 'c1', reason: 'The cards only exist after the site list is opened.', ...corrected }] }, added, frozen);
   assert.equal(result.changed, true); assert.deepEqual(result.rejected, []);
   assert.deepEqual(result.contract.checks.map(c => [c.id, c.state]), [['c1', 'superseded'], ['c2', 'active'], ['c3', 'active']], 'no c4');
   const [old, , kept] = result.contract.checks;
   assert.equal(old.supersededBy, 'c3'); assert.equal(kept.replaces, 'c1'); assert.equal(kept.revisedAfterFreeze, true);
   assert.match(kept.reason, /only exist after the site list is opened/);
   assert.deepEqual(contractStatus(result.contract, null).revisions, [{ check: 'c3', replaces: 'c1', reason: 'The cards only exist after the site list is opened.' }], 'the replacement is still shown with the result');
-  // In one call, in either order: the add is there when the replace looks.
-  const together = reviseChecks({ add: [{ requirement: 'r1', ...corrected }], replace: [{ check: 'c1', reason: 'The cards only exist after the site list is opened.', ...corrected }] }, base(), frozen);
-  assert.deepEqual(together.contract.checks.map(c => [c.id, c.state, c.replaces]), [['c1', 'superseded', undefined], ['c2', 'active', undefined], ['c3', 'active', 'c1']]);
+  // In one call, in either order: the added check becomes the replacement, or the replacement makes the add a no-op.
+  const fix = { check: 'c1', reason: 'The cards only exist after the site list is opened.', ...corrected };
+  for (const checks of [[{ requirement: 'r1', ...corrected }, fix], [fix, { requirement: 'r1', ...corrected }]]) {
+    const together = reviseChecks({ checks }, base(), frozen);
+    assert.deepEqual(together.contract.checks.map(c => [c.id, c.state, c.replaces]), [['c1', 'superseded', undefined], ['c2', 'active', undefined], ['c3', 'active', 'c1']]);
+  }
   // A check that already replaces another keeps that link: a second wrong check replaced by the same text gets its own.
   const two = define({ objective: 'Cards', requirements: [{ requirement: 'Three dive sites are offered', kind: 'artifact', checks: [
     { kind: 'browser', target: page, assertion: 'count', selector: '.site-card', expected: '3' }, { kind: 'browser', target: page, assertion: 'count', selector: '.card', expected: '3' }] }] }).contract;
-  const first = reviseChecks({ replace: [{ check: 'c1', reason: 'The cards only exist after the site list is opened.', ...corrected }] }, two, frozen).contract;
-  const second = reviseChecks({ replace: [{ check: 'c2', reason: 'The class is site-card, and the list must be open.', ...corrected }] }, first, frozen).contract;
+  const first = reviseChecks({ checks: [{ check: 'c1', reason: 'The cards only exist after the site list is opened.', ...corrected }] }, two, frozen).contract;
+  const second = reviseChecks({ checks: [{ check: 'c2', reason: 'The class is site-card, and the list must be open.', ...corrected }] }, first, frozen).contract;
   assert.deepEqual(second.checks.map(c => [c.id, c.state, c.replaces]), [['c1', 'superseded', undefined], ['c2', 'superseded', undefined], ['c3', 'active', 'c1'], ['c4', 'active', 'c2']]);
 });
 
@@ -273,10 +293,10 @@ test('the check limit counts checks in force, so a full contract can still be co
   const requirements = Array.from({ length: 10 }, (_, index) => ({ requirement: `Part ${index}`, kind: 'artifact', checks: checks.slice(index * 20, index * 20 + 20) }));
   const full = define({ objective: 'Many files', requirements }).contract;
   assert.equal(full.checks.length, 200);
-  const replaced = reviseChecks({ replace: [{ check: 'c1', reason: 'The file is named differently.', kind: 'file_exists', target: 'out/renamed.txt' }] }, full, frozen);
+  const replaced = reviseChecks({ checks: [{ check: 'c1', reason: 'The file is named differently.', kind: 'file_exists', target: 'out/renamed.txt' }] }, full, frozen);
   assert.equal(replaced.contract.checks.length, 201);
   assert.equal(replaced.contract.checks.filter(check => check.state === 'active').length, 200);
-  assert.throws(() => reviseChecks({ add: [{ requirement: 'r1', kind: 'file_exists', target: 'out/one-more.txt' }] }, full, frozen), /At most 200 active checks/);
+  assert.throws(() => reviseChecks({ checks: [{ requirement: 'r1', kind: 'file_exists', target: 'out/one-more.txt' }] }, full, frozen), /At most 200 active checks/);
 });
 
 test('"unchanged" is measured from the first baseline: replacing the check under another spelling of the path does not record the edited file', () => {
@@ -286,10 +306,10 @@ test('"unchanged" is measured from the first baseline: replacing the check under
     { requirement: 'invoice/test/ is not modified', kind: 'artifact', checks: [{ kind: 'file_unchanged', target: 'invoice/test' }] },
   ] }, null, ctx).contract;
   content = 'edited';
-  const replaced = reviseChecks({ replace: [{ check: 'c1', reason: 'Name the folder with a slash.', kind: 'file_unchanged', target: './invoice/Test/' }] },
+  const replaced = reviseChecks({ checks: [{ check: 'c1', reason: 'Name the folder with a slash.', kind: 'file_unchanged', target: './invoice/Test/' }] },
     contract, { ...ctx, frozen: true }).contract;
   assert.deepEqual(replaced.checks.map(check => [check.id, check.state, check.baseline]), [['c1', 'superseded', 'sha-of-original'], ['c2', 'active', 'sha-of-original']]);
-  const other = reviseChecks({ add: [{ requirement: 'r1', kind: 'file_unchanged', target: 'invoice/fixtures' }] }, contract, { ...ctx, frozen: true }).contract;
+  const other = reviseChecks({ checks: [{ requirement: 'r1', kind: 'file_unchanged', target: 'invoice/fixtures' }] }, contract, { ...ctx, frozen: true }).contract;
   assert.equal(other.checks.at(-1).baseline, 'sha-of-edited', 'another path gets its own baseline');
 });
 

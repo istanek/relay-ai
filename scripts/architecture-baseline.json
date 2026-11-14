@@ -5,7 +5,7 @@
     "functionsOver100Lines": 60,
     "functionsOver200Lines": 19,
     "longestFunctionLines": 1634,
-    "linesOver160Chars": 4114,
+    "linesOver160Chars": 4113,
     "dbFanIn": 137,
     "sqlModulesOutsideDataLayer": 86,
     "largestImportCycle": 161,
@@ -51,7 +51,7 @@
       "230 lines  PortableConnectionExport  app/PortableConnectionExport.tsx:12",
       "223 lines  reviewAnswer  lib/review/typesafe.ts:458",
       "219 lines  PortableSettings  app/portable/PortableSettings.tsx:9",
-      "190 lines  verifyHtml  electron/html-verifier.js:22"
+      "189 lines  verifyTask  lib/review/verification.ts:93"
     ],
     "sqlModulesOutsideDataLayer": [
       "app/api/accounts/route.ts",

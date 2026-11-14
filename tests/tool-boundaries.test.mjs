@@ -61,7 +61,7 @@ test('coding parent cannot execute implementation via shell, MCP/setup or a comm
   const pretend = { kind: 'command', target: putCommand('blocked.txt', 'bad'), description: 'Pretend test' };
   const { result } = await executeTool('set_task_contract', contract([pretend, fileCheck]), s.context);
   assert.match(JSON.stringify(result.notSaved), /command checks are not available in this role/);
-  const revised = await executeTool('revise_checks', { add: [{ requirement: 'r1', ...pretend }] }, s.context);
+  const revised = await executeTool('revise_checks', { checks: [{ requirement: 'r1', ...pretend }] }, s.context);
   assert.match(JSON.stringify(revised.result.notSaved), /command checks are not available in this role/);
   assert.deepEqual(getAgentState(s.conv.id).contract.checks.map(check => check.kind), ['file_contains']);
   assert.equal(existsSync(join(s.root, 'blocked.txt')), false);
