@@ -170,12 +170,22 @@ try {
   const keysFile = join(workspace, 'keys.html');
   writeFileSync(keysFile, `<!doctype html><meta charset="utf-8"><input id="field"><button id="after">After</button><output id="keys"></output><output id="trusted"></output>
 <script>const seen=[];document.addEventListener('keydown',e=>{seen.push((e.shiftKey?'Shift+':'')+(e.key===' '?'Space':e.key)+':'+e.code);keys.textContent=seen.join(' ');trusted.textContent=String(e.isTrusted)},true);</script>`);
-  const pressed = ['Escape', 'Enter', 'Space', 'Tab', 'Shift+Tab'];
+  const pressed = ['Escape', 'Enter', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Tab', 'Shift+Tab'];
   const pressing = [{ action: 'focus', selector: '#field' }, ...pressed.map(key => ({ action: 'press', key }))];
   await run('each key of a press step arrives as that key', pressing,
-    { assertion: 'text_equals', selector: '#keys', expected: 'Escape:Escape Enter:Enter Space:Space Tab:Tab Shift+Tab:Tab' }, true, keysFile);
+    { assertion: 'text_equals', selector: '#keys', expected: 'Escape:Escape Enter:Enter Space:Space ArrowUp:ArrowUp ArrowDown:ArrowDown ArrowLeft:ArrowLeft ArrowRight:ArrowRight Home:Home End:End PageUp:PageUp PageDown:PageDown Tab:Tab Shift+Tab:Tab' }, true, keysFile);
   await run('pressed keys are trusted input', pressing, { assertion: 'text_equals', selector: '#trusted', expected: 'true' }, true, keysFile);
   await run('Tab and Shift+Tab move the focus there and back', pressing, { assertion: 'focused', selector: '#field' }, true, keysFile);
+  // A slider moves as it does under a keyboard user's keys (live test 2026-11-13: without arrows the coordinator had
+  // numeric inputs added to the page only to be able to check it).
+  const sliderFile = join(workspace, 'slider.html');
+  writeFileSync(sliderFile, `<!doctype html><meta charset="utf-8"><label>Habitat <input id="power" type="range" min="0" max="50" value="40"></label><output id="shown">40</output>
+<script>power.oninput=()=>shown.textContent=power.value;</script>`);
+  const slide = keys => [{ action: 'focus', selector: '#power' }, ...keys.map(key => ({ action: 'press', key }))];
+  await run('arrow keys move a slider by its step', slide(['ArrowUp', 'ArrowUp', 'ArrowRight', 'ArrowDown']), { assertion: 'value', selector: '#power', expected: '42' }, true, sliderFile);
+  await run('the page sees the slider move', slide(['ArrowUp', 'ArrowLeft', 'ArrowLeft']), { assertion: 'text_equals', selector: '#shown', expected: '39' }, true, sliderFile);
+  await run('End and Home take a slider to its ends', slide(['End', 'Home', 'ArrowRight']), { assertion: 'value', selector: '#power', expected: '1' }, true, sliderFile);
+  await run('a slider at its top does not pass its maximum', slide(['End', 'ArrowUp', 'PageUp']), { assertion: 'value', selector: '#power', expected: '50' }, true, sliderFile);
   // The same native observations also pass through the actual saved contract,
   // verifyTask, per-scenario cache and artifact-version evidence path.
   Object.assign(process.env, { SPARK_CHAT_DB: join(profile, 'acceptance.db'), AGENT_WORKSPACE: workspace,

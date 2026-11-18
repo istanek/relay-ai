@@ -170,7 +170,7 @@ outside these limits is rejected before a window is created:
 | `file` | a regular `.html` or `.htm` file inside `root`, at most 2 MiB |
 | `selectors` | at most 32, each 1 to 300 characters |
 | `assertions` | at most `MAX_ASSERTIONS_PER_LOAD` (8), each a name from `BROWSER_ASSERTIONS`; a plain CSS selector of at most 300 characters; `expected` at most 1,000 characters; `minCount` 1 to 32 |
-| `steps` | at most 24, each an action from `BROWSER_STEP_ACTIONS` (`click`, `fill`, `select`, `focus`, `press`, `reload`, `viewport`, `wait`, `wait_for`); `press` takes only the keys in `PRESS_KEYS` (Escape, Enter, Tab, Shift+Tab, Space); a `fill` or `select` value has at most 2,000 characters; a `viewport` is 240 to 2560 by 240 to 1600 pixels; a wait lasts 1 to `MAX_STEP_WAIT_MS` (10,000) ms |
+| `steps` | at most 24, each an action from `BROWSER_STEP_ACTIONS` (`click`, `fill`, `select`, `focus`, `press`, `reload`, `viewport`, `wait`, `wait_for`); `press` takes only the keys in `PRESS_KEYS` (Escape, Enter, Tab, Shift+Tab, Space, the four arrows, Home, End, PageUp, PageDown; no character and no shortcut); a `fill` or `select` value has at most 2,000 characters; a `viewport` is 240 to 2560 by 240 to 1600 pixels; a wait lasts 1 to `MAX_STEP_WAIT_MS` (10,000) ms |
 | `timeoutMs` | clamped to the range from 250 ms to `PAGE_BUDGET_MS` (90,000 ms) |
 
 Without `timeoutMs`, which the app's own callers do not pass, the time for one

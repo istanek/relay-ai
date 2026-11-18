@@ -157,7 +157,7 @@ covered and at rest; otherwise the step, and with it the check, fails with the r
 | `fill` | `selector`, `value` | Selects the content of an editable input (text, search, email, url, tel, password, number) or textarea and types `value` (up to 2,000 characters) |
 | `select` | `selector`, `value` | Chooses the option of a native `<select>` by value or label and fires `input` and `change` |
 | `focus` | `selector` | Gives the element keyboard focus |
-| `press` | `key` | One key: `Escape`, `Enter`, `Tab`, `Shift+Tab` or `Space` |
+| `press` | `key` | One key a keyboard user moves through a page with: `Escape`, `Enter`, `Tab`, `Shift+Tab`, `Space`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, `End`, `PageUp` or `PageDown` (`PRESS_KEY_EVENTS`), so a slider, a radio group, a list or a game is tested with its own keys. The names are those the browser tool's `press` takes. No character and no shortcut: typing is `fill` |
 | `reload` | none | Loads the page again in the same session; its storage is kept |
 | `viewport` | `width`, `height` | Sets the viewport size: 240 to 2560 by 240 to 1600 |
 | `wait` | `ms` | Waits 1 to 10,000 ms (`MAX_STEP_WAIT_MS`) |

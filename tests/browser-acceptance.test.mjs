@@ -76,9 +76,11 @@ test('exact rendered outcomes, focus and overflow keep negative evidence and acc
     for (const [details, passed] of [[good, true], [bad, false], [{}, false]])
       assert.equal(assessBrowserAssertions([check], [], [{ matched: 1, elements: [{ visible: true, ...details }] }])[0].passed, passed);
   }
-  for (const key of ['Escape', 'Enter', 'Tab', 'Shift+Tab', 'Space'])
+  // The arrows, Home, End, PageUp and PageDown since the owner's decision of 2026-11-14: a slider or a game is tested
+  // with the keys a keyboard user moves it with. Characters, editing keys and shortcuts stay refused.
+  for (const key of ['Escape', 'Enter', 'Tab', 'Shift+Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'])
     assert.deepEqual(problems({ kind: 'browser', target: 'index.html', ...exact, steps: [{ action: 'focus', selector: '#add' }, { action: 'press', key }] }), []);
-  for (const key of ['Control+W', 'Alt+F4', 'Meta+A', 'F12'])
+  for (const key of ['Control+W', 'Alt+F4', 'Meta+A', 'F12', 'a', 'Backspace', 'Shift+ArrowUp', 'Control+End'])
     assert.match(problems({ kind: 'browser', target: 'index.html', ...exact, steps: [{ action: 'press', key }] }).join(' '), /press accepts/, key);
 });
 

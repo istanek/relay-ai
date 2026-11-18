@@ -38,6 +38,11 @@ export const BROWSER_STEP_ACTIONS = ["click", "fill", "select", "focus", "press"
  * The keys a press step sends, as the page receives them: DOM `key` and `code`, the Windows key code, the text a key
  * types, and Shift where the name says so. The verifier (electron/html-verifier.js) sends them into its hidden renderer
  * only; they never move the OS pointer or reach the desktop as a system shortcut.
+ *
+ * Keys a keyboard user moves through a page with: focus (Tab), activation (Enter, Space), dismissal (Escape), and the
+ * arrows, Home, End, PageUp and PageDown, which move a slider, a radio group, a list, a game or the page itself. The
+ * names are those the browser tool's press takes, so steps tried there can be written into a check. No character and
+ * no shortcut with Control, Alt or Meta: typing is `fill`.
  */
 export const PRESS_KEY_EVENTS = {
   Escape: { key: "Escape", code: "Escape", keyCode: 27 },
@@ -45,6 +50,14 @@ export const PRESS_KEY_EVENTS = {
   Tab: { key: "Tab", code: "Tab", keyCode: 9 },
   "Shift+Tab": { key: "Tab", code: "Tab", keyCode: 9, shift: true },
   Space: { key: " ", code: "Space", keyCode: 32, text: " " },
+  ArrowUp: { key: "ArrowUp", code: "ArrowUp", keyCode: 38 },
+  ArrowDown: { key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
+  ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
+  ArrowRight: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
+  Home: { key: "Home", code: "Home", keyCode: 36 },
+  End: { key: "End", code: "End", keyCode: 35 },
+  PageUp: { key: "PageUp", code: "PageUp", keyCode: 33 },
+  PageDown: { key: "PageDown", code: "PageDown", keyCode: 34 },
 };
 export const PRESS_KEYS = Object.keys(PRESS_KEY_EVENTS);
 export const MAX_STEP_WAIT_MS = 10000;
