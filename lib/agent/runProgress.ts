@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 import { posix, win32 } from "node:path";
 import { RECALL_PAGE_BYTES } from "../prompt/observations";
+import { BOOKKEEPING_TOOLS, FILE_WRITERS } from "../tools/toolRegistry";
 
-/** Tools that record the agent's own plan or contract: neither evidence nor a stall. */
-const BOOKKEEPING_TOOLS = new Set(["update_plan", "set_task_contract", "revise_checks"]);
 const MAX_NEUTRAL_BOOKKEEPING = 2;
 /** Calls without new evidence before the correction is shown, and after its delivery before the run closes. */
 const STALLS_BEFORE_CORRECTION = 4, STALLS_AFTER_CORRECTION = 3;
@@ -395,7 +394,7 @@ export class RunProgress {
       add(`screen:${result.source}:${result.sha256}`);
     } else if (state === "done" && name === "view_image") {
       if (typeof result.sha256 === "string" && isSha256(result.sha256)) add(`image:${result.sha256.toLowerCase()}`);
-    } else if (state === "done" && ["write_file", "edit_file", "generate_image"].includes(name)) {
+    } else if (state === "done" && FILE_WRITERS.includes(name)) {
       add(`artifact:${pathKey(result.path ?? args.path)}:${result.sha256 ?? hash(stableResult(result))}`);
     } else if (state === "done" && name === "dispatch_coding_worker") {
       // A partial handback can contain real changes and failed checks. Measure
@@ -445,8 +444,8 @@ export class RunProgress {
     // Bookkeeping neither proves progress nor counts against it: a refused or unchanged contract save is the model
     // fixing its own record, which the harness asks it to do. Only a few in a row, though: endless plan rewrites
     // without new evidence are still a loop.
-    this.bookkeeping = fresh ? 0 : BOOKKEEPING_TOOLS.has(name) ? this.bookkeeping + 1 : 0;
-    const neutral = !fresh && BOOKKEEPING_TOOLS.has(name) && this.bookkeeping <= MAX_NEUTRAL_BOOKKEEPING;
+    this.bookkeeping = fresh ? 0 : BOOKKEEPING_TOOLS.includes(name) ? this.bookkeeping + 1 : 0;
+    const neutral = !fresh && BOOKKEEPING_TOOLS.includes(name) && this.bookkeeping <= MAX_NEUTRAL_BOOKKEEPING;
     this.stalled = fresh ? 0 : restored || neutral ? this.stalled : this.stalled + 1;
     this.recent.push(`${name}${args.path ? ` ${String(args.path).slice(0, 120)}` : ""}: ${fresh ? "new evidence" : restored ? "restored evicted evidence" : neutral ? "bookkeeping" : "no new evidence"}`);
     this.recent = this.recent.slice(-RECENT_ACTIVITY);

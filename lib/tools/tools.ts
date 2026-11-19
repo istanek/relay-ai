@@ -9,7 +9,7 @@ import { assertWritableArgument } from "../prompt/historicalArguments";
 import { botToolText } from "../team/botImage";
 import { handoffContext } from "../team/handoffContext";
 import { runToolOperation } from "./toolOperations";
-import { toolExecutionPolicy } from "./toolRegistry";
+import { FILE_WRITERS, SCREEN_TOOLS, toolExecutionPolicy } from "./toolRegistry";
 import { assertRunMayAct } from "../agent/runLifecycle";
 import { log } from "../platform/log";
 import { runEvidenceContract, runEvidenceIndex } from "../prompt/runEvidenceContext";
@@ -688,7 +688,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
         // Only replace ENOENT for an exact tool attachment in this chat; a real
         // file with the same name still wins, and other errors keep their meaning.
         if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
-          const screenRows = listMessages(context.conversationId).filter(row => row.role === "tool" && row.state === "done" && ["view_shared_screen", "read_chrome_tab", "control_shared_window"].includes(row.name));
+          const screenRows = listMessages(context.conversationId).filter(row => row.role === "tool" && row.state === "done" && SCREEN_TOOLS.includes(row.name));
           if (listAttachments(screenRows.map(row => row.id)).some(file => file.kind === "image" && !file.workspace_path && file.name === args.path)) {
             throw new Error("This name labels screen pixels already attached inline to an earlier tool result, not a workspace file. Inspect those pixels directly as historical evidence; do not retry this path with view_image. For a current view, use view_shared_screen when available. If screen access is unavailable, explain that limit instead of claiming the earlier image is current.");
           }
@@ -959,7 +959,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       context.runId ? registeredArtifacts(context.runId, true).filter(row => row.temporary).map(row => row.path) : [], root) : undefined;
     if (guidance) outcome = { ...outcome, result: { testFailureGuidance: guidance, ...outcome.result as object } };
     const value = outcome.result as { path?: unknown; verified?: unknown; pictures?: { path?: unknown }[] } | null;
-    const returned = ["write_file", "edit_file", "generate_image", "browser"].includes(name) && value?.verified === true && typeof value.path === "string" ? [value.path] : [];
+    const returned = [...FILE_WRITERS, "browser"].includes(name) && value?.verified === true && typeof value.path === "string" ? [value.path] : [];
     if (name === "mcp_call" && Array.isArray(value?.pictures)) for (const picture of value.pictures) if (typeof picture.path === "string") returned.push(picture.path);
     const paths = [...new Set([...declaredOutputs, ...declaredArtifactPaths(returned, root)])];
     const purpose = name === "write_file" && args.purpose ? args.purpose === "temporary" : undefined;
@@ -975,7 +975,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
  * reason: an image under a generated name is not the output that was asked for.
  */
 function assertSpecialistWrite(name: string, args: Record<string, unknown>, root: string) {
-  if (executionRole() !== "specialist" || !["write_file", "edit_file", "generate_image"].includes(name)) return;
+  if (executionRole() !== "specialist" || !FILE_WRITERS.includes(name)) return;
   const outputs = specialistOutputs();
   const path = typeof args.path === "string" ? args.path.trim() : "";
   const same = (a: string, b: string) => {

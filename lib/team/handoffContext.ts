@@ -2,6 +2,7 @@ import { isAbsolute, resolve } from "node:path";
 import { getAgentState, getRun, listAttachments, listMessages } from "../storage/db";
 import { splitHandle } from "../prompt/observations";
 import { selectHandoffImages } from "./handoffReference";
+import { FILE_WRITERS } from "../tools/toolRegistry";
 
 const bounded = (text: string, max: number) => text.length > max ? `${text.slice(0, max)}… [excerpt; read the source message]` : text;
 
@@ -17,7 +18,7 @@ export function handoffContext(conversationId: string, runId: string | undefined
   const root = resolve(workspace);
   const runRoots = new Map<string, string>();
   for (const row of recent) {
-    if (row.role !== "tool" || row.state !== "done" || !["generate_image", "write_file", "edit_file"].includes(row.name) || !row.run_id) continue;
+    if (row.role !== "tool" || row.state !== "done" || !FILE_WRITERS.includes(row.name) || !row.run_id) continue;
     let recordedRoot = runRoots.get(row.run_id);
     if (!recordedRoot) {
       const sourceRun = getRun(row.run_id);

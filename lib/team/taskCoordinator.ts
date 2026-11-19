@@ -4,6 +4,7 @@ import { harnessSettings } from "../storage/harnessSettings";
 import type { PlanStep, TaskContract } from "../types";
 import { assertRunMayAct } from "../agent/runLifecycle";
 import { contractDigest, readContract, type Revision } from "../harness/contract";
+import { FILE_WRITERS } from "../tools/toolRegistry";
 
 type Binding = { run_id: string; task_id: string; work_key: string; attempt_no: number; previous_run_id: string | null; parent_run_id: string | null; resume_bound: number; state: string };
 type TaskRow = { id: string; conversation_id: string; owner_bot_id: string; objective: string; state: string; round_limit: number; request_limit_unlimited: number; rounds_used: number; action_started: number; contract_version: number; event_sequence: number };
@@ -75,7 +76,7 @@ export function bindRunToTask(runId: string, options: { resume?: boolean; parent
         handle.prepare("UPDATE agent_tasks SET contract_version=1 WHERE id=?").run(taskId);
         appendTaskEvent(handle, taskId, previous.id, "contract_recorded", { version: 1, imported: true });
       }
-      const acted = listMessages(run.conversation_id).some(row => row.run_id === previous.id && row.role === "tool" && ["write_file", "edit_file", "generate_image", "run_command", "mcp_call"].includes(row.name));
+      const acted = listMessages(run.conversation_id).some(row => row.run_id === previous.id && row.role === "tool" && [...FILE_WRITERS, "run_command", "mcp_call"].includes(row.name));
       if (acted) handle.prepare("UPDATE agent_tasks SET action_started=1 WHERE id=?").run(taskId);
     }
     return contextOf(binding(runId)!);

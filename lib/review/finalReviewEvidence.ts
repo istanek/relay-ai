@@ -18,6 +18,7 @@ import { splitHandle } from "../prompt/observations";
 import { taskContext } from "../team/taskCoordinator";
 import { resolveInside } from "../tools/workspace";
 import { executionPolicy } from "../team/workerPolicy";
+import { RUN_RECORDS } from "../tools/toolRegistry";
 
 export type ReviewState = {
   reviewer: string;
@@ -139,7 +140,7 @@ function finalAnswer(run: Run): string {
 function wroteOutsideConsultation(run: Run): boolean {
   const allowed = executionPolicy("consultation").tools;
   if (!allowed) return false;
-  const bookkeeping = new Set(["review_answer", "recover_output", "recover_stream", "learn_run"]);
+  const bookkeeping = new Set(RUN_RECORDS);
   const tools = db().prepare("SELECT DISTINCT name FROM messages WHERE run_id=? AND role='tool'").all(run.id) as { name: string }[];
   // The operation journal records actions even when no message row was written for them.
   const operations = hasTable("tool_operations") ? db().prepare("SELECT DISTINCT tool AS name FROM tool_operations WHERE run_id=?").all(run.id) as { name: string }[] : [];

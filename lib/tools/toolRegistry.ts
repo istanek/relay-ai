@@ -206,6 +206,10 @@ export const toolExecutionPolicy = (name: string): ToolExecutionPolicy => toolSp
 /** The steps the run records itself: lessons after it, Jev's review, the two recoveries. */
 export const RUN_RECORDS: readonly string[] = toolNames(spec => spec.group === null);
 export const FILE_WRITERS: readonly string[] = toolNames(spec => spec.writesFiles);
+/** The tools whose images are frames of the user's own screen or Chrome tab. */
+export const SCREEN_TOOLS: readonly string[] = toolNames(spec => spec.group === "screen");
+/** The tools that read the local workspace: listing, reading and searching files, viewing images. */
+export const WORKSPACE_READERS: readonly string[] = toolNames(spec => spec.group === "workspace");
 export const BOOKKEEPING_TOOLS: readonly string[] = toolNames(spec => spec.bookkeeping);
 /** What a coding coordinator hands to its worker: the tools a coding worker has and its coordinator may not call. */
 export const CODE_CHANGING_TOOLS: readonly string[] = toolNames(spec => spec.workers.includes("implementation") && !spec.coordinator);

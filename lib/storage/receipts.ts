@@ -12,6 +12,7 @@ import { actionFingerprint, successfulToolResult } from "../agent/failureCorrela
 import { registeredArtifacts } from "../review/artifactRegistry";
 import { pinWorkerProjectChecks } from "../review/codingVerification";
 import { artifactPaths } from "../review/artifactVerification";
+import { FILE_WRITERS } from "../tools/toolRegistry";
 
 const artifactKey = (path: string) => process.platform === "win32" ? path.replaceAll("\\", "/").toLowerCase() : path;
 
@@ -77,7 +78,7 @@ export function buildReceipt(runId: string): RunReceipt {
     }
     if (message.state === "error" || message.state === "stopped") receipt.failures.push({ tool: message.name, class: classifyFailure(message.detail).class, detail: message.detail,
       ...(message.tool_call_id ? { callId: message.tool_call_id } : {}), ...(inputHash ? { inputHash } : {}) });
-    if (["write_file", "edit_file", "generate_image"].includes(message.name) && result.verified) receipt.changes.push({ path: result.path, sha256: result.sha256, operation: message.name,
+    if (FILE_WRITERS.includes(message.name) && result.verified) receipt.changes.push({ path: result.path, sha256: result.sha256, operation: message.name,
       ...(typeof result.changeId === "string" ? { changeId: result.changeId } : {}) });
     // A browser screenshot is a file the run saved in the workspace; the same picture again is the same file, listed once.
     if (message.name === "browser" && result.verified === true && typeof result.path === "string" && typeof result.sha256 === "string"
@@ -105,7 +106,7 @@ export function buildReceipt(runId: string): RunReceipt {
     if (!artifact.temporary && artifact.sha256 && artifact.bytes !== null) (receipt.artifacts ??= []).push({ path: artifact.path, sha256: artifact.sha256, bytes: artifact.bytes, producer: artifact.producer, runId: artifact.runId });
   }
   for (const artifact of registeredArtifacts(runId)) {
-    if (["write_file", "edit_file", "generate_image", "browser"].includes(artifact.producer) && artifact.sha256 && !receipt.changes.some(change => artifactKey(change.path) === artifactKey(artifact.path) && change.sha256 === artifact.sha256)) {
+    if ([...FILE_WRITERS, "browser"].includes(artifact.producer) && artifact.sha256 && !receipt.changes.some(change => artifactKey(change.path) === artifactKey(artifact.path) && change.sha256 === artifact.sha256)) {
       receipt.changes.push({ path: artifact.path, sha256: artifact.sha256, operation: artifact.producer });
     }
   }

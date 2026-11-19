@@ -15,6 +15,7 @@ import { currentJevUsageBatch } from "../review/jevUsage";
 import { recordRoutingDecision, type RoutingCandidate, type RoutingEvidence } from "../review/jevDecisionTelemetry";
 import { codingRoute } from "./codingRouteContext";
 import { assertCodingConversation } from "./codingRouting";
+import { CODE_CHANGING_TOOLS } from "../tools/toolRegistry";
 
 export type AutomaticTaskRoute = {
   automatic: true;
@@ -32,7 +33,7 @@ function candidates(input: BotRoutingRequest): Candidate[] {
   const { current, permitted } = routingRoster(input);
   return [current, ...permitted].map(bot => {
     let code: CodingOrchestrationConfig | null = null;
-    if (!bot.computerAccess && (!bot.tools || bot.tools.some(name => ["write_file", "edit_file", "run_command"].includes(name)))) {
+    if (!bot.computerAccess && (!bot.tools || bot.tools.some(name => CODE_CHANGING_TOOLS.includes(name)))) {
       try { code = automaticCodingConfig(input, bot.id); } catch { /* Missing permission never becomes a candidate. */ }
     }
     return { bot, code };

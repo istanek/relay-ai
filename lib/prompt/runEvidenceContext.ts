@@ -11,6 +11,7 @@ import { recordedCommandOutcomes } from "../team/codingWorkerEvidence";
 import { isSha256, pathKey } from "../agent/runProgress";
 import { executionRole } from "../team/workerPolicy";
 import { browserCallActions, browserCallLabel } from "../integrations/browserTypes";
+import { FILE_WRITERS } from "../tools/toolRegistry";
 
 type Row = Pick<MessageRow, "id" | "run_id" | "role" | "name" | "tool_calls" | "tool_call_id" | "content" | "state">;
 const object = (text: string): Record<string, unknown> => {
@@ -21,7 +22,7 @@ const short = (value: unknown, max = 100) => typeof value === "string" ? value.s
 const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 const MAX_BROWSER_OBSERVATIONS = 12;
 /** Tools after which earlier observations may be stale: each can change workspace files, a failed call included. */
-const MUTATING_TOOLS = ["write_file", "edit_file", "run_command", "generate_image", "dispatch_coding_worker"];
+const MUTATING_TOOLS = [...FILE_WRITERS, "run_command", "dispatch_coding_worker"];
 /** How many characters of a command and of its output a checkpoint keeps: less in the brief view, more of a failure's stderr. */
 const COMMAND_CAPS = { brief: { command: 120, stdout: 300, stderr: 200, failureStderr: 1200 },
   full: { command: 400, stdout: 1000, stderr: 500, failureStderr: 1500 } };
@@ -111,7 +112,7 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
       readsSinceRecordedWrite++;
       reads.push({ messageId: row.id, path: value.path.slice(0, 150), sha256: value.sha256.slice(0, 64), beforeLaterMutation: index < lastMutation });
     }
-    if (ok && ["write_file", "edit_file", "generate_image"].includes(row.name) && typeof value.path === "string" && typeof value.sha256 === "string") {
+    if (ok && FILE_WRITERS.includes(row.name) && typeof value.path === "string" && typeof value.sha256 === "string") {
       readsSinceRecordedWrite = 0;
       writes.push({ messageId: row.id, tool: row.name, path: value.path.slice(0, 150), sha256: value.sha256.slice(0, 64) });
     }

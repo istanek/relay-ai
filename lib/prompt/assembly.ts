@@ -26,6 +26,7 @@ import { log } from "../platform/log";
 import { DEFERRED_HEAD_MEMORY, projectedMemoryLimit, saveMemoryProjection } from "./promptHead";
 import { createPlanningEvidence } from "./runEvidenceContext";
 import { humanConversationContext, humanConversationRenderer, type HumanConversationContext } from "./humanConversationContext";
+import { SCREEN_TOOLS } from "../tools/toolRegistry";
 
 export { imageTokens } from "../harness/tokenBudget";
 export { observePromptTokens } from "./contextPolicy";
@@ -323,7 +324,7 @@ function messageUnits(conversationId: string, count: TokenCounter, current?: Run
           const result = results.get(call.id);
           if (!result || result.state !== "done") return [];
           return attachments.filter(file => file.message_id === result.id && file.kind === "image" && file.data).flatMap(file => {
-            const screen = ["view_shared_screen", "read_chrome_tab", "control_shared_window"].includes(result.name) && !file.workspace_path;
+            const screen = SCREEN_TOOLS.includes(result.name) && !file.workspace_path;
             // Every earlier frame went out again with every request, and a frame could not be packed at all: only units
             // with archives could, so compaction dropped text history before a single frame (2026-10-20, a run growing
             // by 3-4k tokens a round). Packed, a frame is named instead of carried, recorded like an argument archive so

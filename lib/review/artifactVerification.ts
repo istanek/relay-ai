@@ -14,6 +14,7 @@ import { artifactPathKey, deliverableArtifactPaths, registeredArtifacts, unresol
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
 import { sourceReadEvidence } from "./sourceReadEvidence";
+import { FILE_WRITERS } from "../tools/toolRegistry";
 
 export type ArtifactManifest = { path: string; sha256: string; bytes: number }[];
 /** The largest file a manifest or an independent artifact check reads. */
@@ -76,7 +77,7 @@ export function artifactPaths(conversationId: string, runId?: string, includeChe
     for (const row of db().prepare("SELECT run_id FROM task_attempts WHERE task_id=(SELECT task_id FROM task_attempts WHERE run_id=?) AND work_key=?").all(activeRun, conversationId) as { run_id: string }[]) attempts.add(row.run_id);
   }
   for (const row of messages) {
-    if (row.role !== "tool" || !["write_file", "edit_file", "generate_image"].includes(row.name)) continue;
+    if (row.role !== "tool" || !FILE_WRITERS.includes(row.name)) continue;
     // Include earlier attempts of the same contract, but do not validate unrelated old chats.
     if (start && row.created < start) continue;
     if (!contractRun && activeRun && !attempts.has(row.run_id ?? "")) continue;

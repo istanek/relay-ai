@@ -7,8 +7,9 @@ import { splitHandle } from "../prompt/observations";
 import { readWorkspaceFile, resolveInside } from "../tools/workspace";
 import { sourceReadCoverage } from "./sourceReadCoverage";
 import type { RunReceipt } from "../types";
+import { BOOKKEEPING_TOOLS, RUN_RECORDS, SCREEN_TOOLS, WORKSPACE_READERS } from "../tools/toolRegistry";
 
-const LOCAL_SOURCE_TOOLS = new Set(["list_files", "read_file", "search_files", "view_image"]);
+const LOCAL_SOURCE_TOOLS = new Set(WORKSPACE_READERS);
 const canonicalPath = (path: string) => { const value = realpathSync(path); return process.platform === "win32" ? value.toLowerCase() : value; };
 const jsonObject = (text: string): Record<string, unknown> => {
   try { const value = JSON.parse(text); return value && typeof value === "object" && !Array.isArray(value) ? value : {}; }
@@ -77,9 +78,8 @@ export function codingReviewApplicability(runId?: string): RunReceipt["jevReview
   return { applicability: "not_applicable", reason: "coding_orchestration" };
 }
 
-const SCREEN_TOOLS = new Set(["view_shared_screen", "read_chrome_tab", "control_shared_window"]);
 /** The run's own bookkeeping: rows no answer rests on. */
-const NO_EVIDENCE_TOOLS = new Set(["update_plan", "set_task_contract", "revise_checks", "review_answer", "learn_run", "recover_output", "recover_stream"]);
+const NO_EVIDENCE_TOOLS = new Set([...BOOKKEEPING_TOOLS, ...RUN_RECORDS]);
 /**
  * Jev reads text only (lib/review/typesafe.ts, images_omitted). A run that worked from the shared screen or a Chrome tab, and
  * from nothing else, has its evidence in pixels Jev never receives: from 2026-10-16, 16 of 26 reviews had images
@@ -94,8 +94,8 @@ export function screenReviewApplicability(runId?: string): RunReceipt["jevReview
   const run = runId ? getRun(runId) : null;
   if (!run) return undefined;
   const rows = listMessages(run.conversation_id).filter(row => row.run_id === runId && row.role === "tool");
-  if (rows.some(row => row.state === "error" || (!NO_EVIDENCE_TOOLS.has(row.name) && !(row.state === "done" && SCREEN_TOOLS.has(row.name))))) return undefined;
-  const screens = rows.filter(row => row.state === "done" && SCREEN_TOOLS.has(row.name)).map(row => row.id);
+  if (rows.some(row => row.state === "error" || (!NO_EVIDENCE_TOOLS.has(row.name) && !(row.state === "done" && SCREEN_TOOLS.includes(row.name))))) return undefined;
+  const screens = rows.filter(row => row.state === "done" && SCREEN_TOOLS.includes(row.name)).map(row => row.id);
   if (!screens.length || !listAttachments(screens).some(file => file.kind === "image")) return undefined;
   return { applicability: "not_applicable", reason: "screen_evidence" };
 }

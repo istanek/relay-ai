@@ -11,6 +11,7 @@ import { activeChecks } from "../harness/contract";
 import { INSPECTION_STALL_REASON } from "../agent/runProgress";
 import { planProjectChecks } from "../review/projectChecks";
 import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
+import { CODE_CHANGING_TOOLS } from "../tools/toolRegistry";
 
 export type CodingOrchestrationConfig = { orchestratorBotId: string; workerBotId: string; maxRepairs: number; autoRouting: boolean };
 type Pinned = CodingOrchestrationConfig & { worker: BotProfile; endpoint: string; model: string; connectionHash: string; repairPolicy?: "budget" };
@@ -29,7 +30,7 @@ export function validateCodingConfig(value: unknown): CodingOrchestrationConfig 
   const config = v as CodingOrchestrationConfig, main = getBot(config.orchestratorBotId), worker = getBot(config.workerBotId);
   if (main.computerAccess || worker.computerAccess) throw new Error("Protected computer-assistance bots cannot be a coding orchestrator or worker.");
   for (const name of ["set_task_contract", "read_file", "verify_task"]) if (main.tools && !main.tools.includes(name)) throw new Error(`${main.name} needs ${name} for coding orchestration.`);
-  if (worker.tools && !worker.tools.some(name => ["write_file", "edit_file", "run_command"].includes(name))) throw new Error(`${worker.name} needs file editing or command tools.`);
+  if (worker.tools && !worker.tools.some(name => CODE_CHANGING_TOOLS.includes(name))) throw new Error(`${worker.name} needs file editing or command tools.`);
   return { orchestratorBotId: main.id, workerBotId: worker.id, maxRepairs: config.maxRepairs, autoRouting: v.autoRouting !== false };
 }
 export function saveCodingOrchestrationConfig(value: unknown) {

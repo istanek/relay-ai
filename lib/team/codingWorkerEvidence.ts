@@ -2,12 +2,13 @@ import type { MessageRow } from "../storage/db";
 import type { Verification } from "../types";
 import { splitHandle } from "../prompt/observations";
 import { browserCallLabel } from "../integrations/browserTypes";
+import { CODE_CHANGING_TOOLS } from "../tools/toolRegistry";
 
 /** Where a run last edited a file or ran a command; -1 when it did neither. A failed command or write can still have changed files. */
 function lastEditIndex(own: readonly MessageRow[]): number {
   let lastEdit = -1;
   own.forEach((row, index) => {
-    if (row.role === "tool" && ["write_file", "edit_file", "run_command"].includes(row.name)) lastEdit = index;
+    if (row.role === "tool" && CODE_CHANGING_TOOLS.includes(row.name)) lastEdit = index;
   });
   return lastEdit;
 }

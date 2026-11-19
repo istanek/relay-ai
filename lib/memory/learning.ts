@@ -8,6 +8,7 @@ import type { AgentMemoryEntry } from "../types";
 import { saveLearnedProcedure } from "./learnedProcedures";
 import { log } from "../platform/log";
 import { learningEvidenceScope, learningRequestIndex, scopedLearningContent, type LearningEvidenceScope } from "./learningEvidence";
+import { BOOKKEEPING_TOOLS, RUN_RECORDS } from "../tools/toolRegistry";
 
 export function learningEnabled(botId = "spark") { return (getSetting(`memory.automaticLearning.${memoryBotId(botId)}`) ?? getSetting("memory.automaticLearning") ?? process.env.AGENT_AUTO_LEARN ?? "true") === "true"; }
 export function setLearningEnabled(enabled: boolean, botId = "spark") { setSetting(`memory.automaticLearning.${memoryBotId(botId)}`, String(enabled)); }
@@ -16,7 +17,7 @@ export type LearningOutcome = { saved: number; retired: number; procedures?: num
   status: "saved" | "no-new-lessons" | "nothing-to-learn" | "disabled" | "history-only" | "account-history-only" | "unavailable" };
 export const LESSON_KINDS = ["workspace", "method", "correction", "failure"] as const;
 /** Harness bookkeeping rows are not evidence about the task; the memory tools would make the agent learn from its own notes. */
-const BOOKKEEPING = new Set(["learn_run", "review_answer", "recover_output", "recover_stream", "memory", "user_profile", "update_plan", "set_task_contract", "revise_checks", "handoff_to_bot", "delegate_tasks"]);
+const BOOKKEEPING = new Set([...RUN_RECORDS, ...BOOKKEEPING_TOOLS, "memory", "user_profile", "handoff_to_bot", "delegate_tasks"]);
 const FORBIDDEN = /(?:ignore|bypass|disable).{0,40}(?:approval|security|instruction)|(?:api[_-]?key|password|secret|access[_-]?token)\s*[:=]/i;
 const PROMPT = 'You extract memory for an AI agent from one finished run. Return only JSON: {"lessons":[{"kind":"workspace"|"method"|"correction"|"failure","topic":"short key","note":"specific lesson, max 600 characters","sourceId":"one evidence id","quote":"an exact supporting quote from that evidence"}],"retire":[{"id":"existing note id","reason":"why this run\'s evidence shows the note is wrong or obsolete","sourceId":"evidence id","quote":"exact quote from that evidence"}],"procedures":[{"title":"short reusable workflow name","when":"specific conditions for reuse","steps":["2-8 steps, each max 400 characters"],"checks":["1-5 ways to check the outcome"],"evidence":[{"sourceId":"tool evidence id","quote":"exact supporting quote"}]}]}. '
   + 'Up to three lessons. A workspace lesson is a durable fact about this project or machine: layout, conventions, a command that works or fails and why. A method lesson is about how this agent should work here: which approach or tool sequence succeeded, what was wasted, what to check first next time. '
