@@ -442,9 +442,11 @@ length. The actions come from the decision: a failed verification says to fix th
 itself is wrong, to replace it with `revise_checks`; an unproven requirement says to add a check; a pending review
 says whom to ask; a coding gap names its phase's next step. The plan (`update_plan`) is not read by the decision.
 
-**The closing turn.** A closing reason has a cause (`LoopVerdict.closingCause`) and a default status: `limit` (time
-reserve, last shared request, round limit) defaults to `budget_exhausted`; `stagnation` (the progress guard, or an
-unusable response with no recovery left) and `worker_handback` default to `needs_review`. The request is sent without
+**The closing turn.** A closing reason has a cause (`LoopVerdict.closingCause`, set by `closeRun` in
+`lib/agent/runLoopState.ts`) and a default status: `limit` (time reserve, last shared request, round limit) defaults
+to `budget_exhausted`; `stagnation` (the progress guard, or an unusable response with no recovery left) and
+`worker_handback` default to `needs_review`. A limit reached afterwards takes over a stall or a handback
+(`closeForLimit`); a run that has already ended (`endRun`) keeps its ending. The request is sent without
 tools and with lowered reasoning (`prepareClosing`), followed by `closingInstruction`, which states why the attempt
 stopped and asks for a summary of recorded results. Its answer is judged with `recordedOnly`. Nothing new runs: where
 the decision would be `verify` or `blocked`, it is `stop`. Without a recorded verification that has results, or for a

@@ -133,6 +133,8 @@ export function taskRequestAllowance(runId?: string): { remainingRequests: numbe
   }
   return { remainingRequests: context.roundsRemaining, parentReserve, usableRequests: Math.max(0, context.roundsRemaining - parentReserve) };
 }
+/** The requests this run may still spend; Infinity without a task or a limit. */
+export const usableRequests = (runId?: string): number => taskRequestAllowance(runId)?.usableRequests ?? Infinity;
 
 /** Continue inherits the approved task owner. A confirmed handoff also moves
  * the active chat to that bot; historical sender views cannot start work. */

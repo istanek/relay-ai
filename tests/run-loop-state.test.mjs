@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runStats } from "../lib/agent/runLoopState.ts";
+import { closeForLimit, closeRun, endRun, recordedClosing, roomForAnotherRound, roundAndTimeLeft, runStats } from "../lib/agent/runLoopState.ts";
 import { SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, prepareClosing, shrinkToReportedContext, adoptHandoffCapacity, appendRuntimeSystemMessages, closingInstruction } from "../lib/agent/runBudget.ts";
 import { isContextRejection, canRecoverStream, canRecoverOutput } from "../lib/agent/runLoopTurn.ts";
 import { InterruptedModelStreamError } from "../lib/models/interruptedStream.ts";
@@ -151,4 +151,30 @@ test("without server timings the decode rate is measured in the app, only over l
   assert.equal(s.cachedTokens, null); assert.equal(s.cacheHitPct, null); assert.equal(s.prefillTps, null); assert.equal(s.prefixPct, null);
   const empty = runStats(ledger({ speed: newSpeedLedger() }), Date.now(), "Cloud").speed;
   assert.deepEqual([empty.measured, empty.decodeTps, empty.decodeSource, empty.ttftMs, empty.source], [0, null, null, null, ""]);
+});
+
+const verdict = () => ({ finalReason: "", closingStatus: "budget_exhausted", status: "completed", stagnating: false });
+
+test("a closing's cause decides the status its answer adopts, and a limit takes over only a stall or a worker's handback", () => {
+  const limit = verdict(); closeRun(limit, "limit", "time");
+  assert.deepEqual([limit.closingCause, limit.closingStatus, limit.stagnating, limit.finalReason], ["limit", "budget_exhausted", false, "time"]);
+  const stalled = verdict(); closeRun(stalled, "stagnation", "no new evidence");
+  assert.deepEqual([stalled.closingStatus, stalled.stagnating, recordedClosing(stalled)], ["needs_review", true, true]);
+  const handback = verdict(); closeRun(handback, "worker_handback", "batch done");
+  assert.deepEqual([handback.closingStatus, handback.stagnating, recordedClosing(handback)], ["needs_review", false, true]);
+  closeForLimit(stalled, "time"); closeForLimit(handback, "requests");
+  assert.deepEqual([stalled.closingCause, stalled.closingStatus, stalled.finalReason], ["limit", "budget_exhausted", "time"]);
+  assert.deepEqual([handback.closingCause, handback.finalReason], ["limit", "requests"]);
+  // A limit already set keeps its reason, and a run that ended keeps its ending.
+  closeForLimit(limit, "rounds"); assert.equal(limit.finalReason, "time");
+  const ended = verdict(); endRun(ended, "needs_review", "clarify first"); closeForLimit(ended, "time");
+  assert.deepEqual([ended.status, ended.closingStatus, ended.finalReason, ended.closingCause], ["needs_review", "needs_review", "clarify first", undefined]);
+  const open = verdict(); closeForLimit(open, "rounds"); assert.equal(open.closingCause, "limit");
+});
+
+test("room for another round needs a round and time left, and a request besides the closing one", () => {
+  const ctx = (time = false) => ({ maxRounds: 4, summaryTimeReached: () => time });
+  assert.equal(roundAndTimeLeft(ctx(), 2), true); assert.equal(roundAndTimeLeft(ctx(), 3), false); assert.equal(roundAndTimeLeft(ctx(true), 0), false);
+  assert.equal(roomForAnotherRound(ctx(), 0, 2), true); assert.equal(roomForAnotherRound(ctx(), 0, 1), false);
+  assert.equal(roomForAnotherRound(ctx(), 0, Infinity), true); assert.equal(roomForAnotherRound(ctx(), 3, Infinity), false);
 });

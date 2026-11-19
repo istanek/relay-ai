@@ -363,10 +363,12 @@ worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseli
 - **SQL everywhere.** About 85 modules outside `lib/storage/db.ts` run SQL; some create tables lazily.
 - **One large import cycle** (about 160 modules counting type-only imports), with dynamic imports used to break
   initialization cycles.
-- **How a run ends is assigned in place.** The loop sets a closing or a needs-review ending by hand at each site
-  (`lib/agent/llm.ts`, `lib/agent/runLoopDispatch.ts`, `lib/agent/runLoopCompletion.ts`), and "may the run go on"
-  (rounds, time, requests left) is written in several variants. The plan: one function per ending and one for the
-  room left, in `lib/agent/runLoopState.ts`, with the sites' differences as arguments.
+- **Room left is asked two ways.** How a run ends is set by `closeRun`, `closeForLimit` and `endRun`
+  (`lib/agent/runLoopState.ts`). Whether it may go on is `roomForAnotherRound` (a round, time, and a request besides
+  the closing one) where a blocked answer is reported back, and `roundAndTimeLeft` (no request check) where a
+  handoff reply is repaired, a review finding is sent back and a queued message is taken up: those rely on the next
+  round becoming the closing turn when the requests are spent. The recovery predicates in `lib/agent/runLoopTurn.ts`
+  keep their own gates.
 - **Decisions that read a sentence.** A few modules recognise a state by text another module wrote: why the
   previous run ended (`lib/agent/llm.ts`, `lib/team/codingOrchestrationState.ts`, `lib/agent/answerRevision.ts`),
   a worker model that did not answer (`workerModelUnavailable` in `lib/team/codingOrchestration.ts`), parts of a

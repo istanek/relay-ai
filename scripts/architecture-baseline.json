@@ -5,7 +5,7 @@
     "functionsOver100Lines": 60,
     "functionsOver200Lines": 19,
     "longestFunctionLines": 1634,
-    "linesOver160Chars": 4096,
+    "linesOver160Chars": 4092,
     "dbFanIn": 137,
     "sqlModulesOutsideDataLayer": 86,
     "largestImportCycle": 161,
@@ -33,7 +33,7 @@
     },
     "longestFunctions": [
       "1634 lines  Home  app/page.tsx:247",
-      "696 lines  runChatWithAccounts  lib/agent/llm.ts:110",
+      "688 lines  runChatWithAccounts  lib/agent/llm.ts:110",
       "632 lines  ScreenShare  app/ScreenShare.tsx:49",
       "605 lines  executeTool  lib/tools/tools.ts:367",
       "414 lines  pageAgent  electron/browser-page.js:19",

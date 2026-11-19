@@ -30,9 +30,39 @@ export type RecoveryCounters = { semanticRepairs: number; outputRecoveries: numb
 export type OutputBudget = { outputCeiling: number; recoveringOutput: boolean; resumedFromCutoff?: boolean };
 /** What the user has seen so far, so a retracted candidate can restore it. */
 export type ProseState = { hadProse: boolean; visibleProse: string };
+/** Why the next request is the run's closing turn: a limit (time, requests, rounds), a run that stopped making progress,
+ * or a coding worker's batch handing back. */
+export type ClosingCause = "stagnation" | "worker_handback" | "limit";
 /** How the run ends: the reason, the status a closing turn adopts, and the final status.
  * repairNote: an evidence-backed semantic recovery instruction, retained until a request actually sees it. */
-export type LoopVerdict = { finalReason: string; closingStatus: RunStatus; status: RunStatus; stagnating: boolean; closingCause?: "stagnation" | "worker_handback" | "limit"; repairNote?: string };
+export type LoopVerdict = { finalReason: string; closingStatus: RunStatus; status: RunStatus; stagnating: boolean; closingCause?: ClosingCause; repairNote?: string };
+
+/** The status a closing answer adopts unless its evidence decides more: a limit leaves the work unfinished for want of
+ * budget; a stalled run and a worker's handback leave it for someone to review. */
+const CLOSING_STATUS: Record<ClosingCause, RunStatus> = { limit: "budget_exhausted", stagnation: "needs_review", worker_handback: "needs_review" };
+/** The next request is the run's closing turn, for `cause`: no tools, one answer, judged on recorded evidence. */
+export function closeRun(verdict: LoopVerdict, cause: ClosingCause, reason: string): void {
+  verdict.finalReason = reason; verdict.closingCause = cause; verdict.closingStatus = CLOSING_STATUS[cause];
+  if (cause === "stagnation") verdict.stagnating = true;
+}
+/** A closing that a limit reached afterwards takes over: a stalled run's or a worker's handback. */
+export const recordedClosing = (verdict: LoopVerdict) => verdict.closingCause === "stagnation" || verdict.closingCause === "worker_handback";
+/** A limit closes the run unless the run already ends for another reason. */
+export function closeForLimit(verdict: LoopVerdict, reason: string): void {
+  if (!verdict.finalReason || recordedClosing(verdict)) closeRun(verdict, "limit", reason);
+}
+/** The run ends now, with `status` and the reason the user reads; an answer after this adopts the same status. */
+export function endRun(verdict: LoopVerdict, status: RunStatus, reason: string): void {
+  verdict.status = status; verdict.closingStatus = status; verdict.finalReason = reason;
+}
+
+/** The attempt has a round and time left after `round`. */
+export const roundAndTimeLeft = (ctx: Pick<RunContext, "maxRounds" | "summaryTimeReached">, round: number) =>
+  round + 1 < ctx.maxRounds && !ctx.summaryTimeReached();
+/** Room for another working round after `round`: a round and time left, and a request for it besides the one the
+ * closing answer keeps. `requestsLeft` is `usableRequests` (lib/team/taskCoordinator.ts). */
+export const roomForAnotherRound = (ctx: Pick<RunContext, "maxRounds" | "summaryTimeReached">, round: number, requestsLeft: number) =>
+  roundAndTimeLeft(ctx, round) && requestsLeft > 1;
 
 export function runStats(ledger: RunLedger, started: number, endpointLabel: string): RunStats {
   const ms = Math.max(1, Date.now() - started);

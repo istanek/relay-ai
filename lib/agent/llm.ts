@@ -33,11 +33,11 @@ import { RunProgress, PROGRESS_CORRECTION } from "./runProgress";
 import { RunRecoveryEpisode } from "./runRecoveryEpisode";
 import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./steering";
 import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
-import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance } from "../team/taskCoordinator";
+import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance, usableRequests } from "../team/taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, unusableResponseReason, workerReserveReason,
   prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
-import { runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
+import { closeForLimit, closeRun, endRun, recordedClosing, roundAndTimeLeft, runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
 import { closesAfterUnusable, isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery,
   outputCutoff } from "./runLoopTurn";
 import { InterruptedModelStreamError } from "../models/interruptedStream";
@@ -355,7 +355,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   const started = Date.now();
   const summaryReserveMs = Math.min(60000, Math.max(1000, (options.remainingMs?.() ?? Infinity) * 0.2));
   const summaryTimeReached = () => options.remainingMs !== undefined && options.remainingMs() <= summaryReserveMs;
-  const requestsLeft = () => taskRequestAllowance(options.runId)?.usableRequests ?? Infinity;
+  const requestsLeft = () => usableRequests(options.runId);
   const prose: ProseState = { hadProse: false, visibleProse: "" };
   const counters: RecoveryCounters = { semanticRepairs: 0, outputRecoveries: 0, streamRecoveries: 0 };
   const recoveryEpisode = new RunRecoveryEpisode();
@@ -462,23 +462,16 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     statements = [{ told: { ...baseline } }];
     // One closing answer is allowed after the bounded action budget. The shared
     // request meter protects its final slot from actions, retries and reducers.
-    const limitClosing = (reason: string) => {
-      verdict.finalReason = reason; verdict.closingCause = "limit"; verdict.closingStatus = "budget_exhausted";
-    };
-    const stagnationClosing = (reason: string) => {
-      verdict.finalReason = reason; verdict.stagnating = true; verdict.closingCause = "stagnation"; verdict.closingStatus = "needs_review";
-    };
-    const recordedClosing = () => verdict.closingCause === "stagnation" || verdict.closingCause === "worker_handback";
     // Every closing is judged on recorded evidence, a time or request limit too: verified work is not lost to a limit.
-    const judgedClosing = () => recordedClosing() || verdict.closingCause === "limit";
+    const judgedClosing = () => recordedClosing(verdict) || verdict.closingCause === "limit";
     for (let round = 0; round <= maxRounds; round += 1) {
       options.signal?.throwIfAborted();
       checkpointCodingWorker(ctx, verdict, round);
-      if (summaryTimeReached() && (!verdict.finalReason || recordedClosing())) limitClosing(SUMMARY_TIME_REASON);
+      if (summaryTimeReached()) closeForLimit(verdict, SUMMARY_TIME_REASON);
       const shared = taskRequestAllowance(options.runId);
-      if (shared && shared.usableRequests !== null && shared.usableRequests <= 1 && (!verdict.finalReason || recordedClosing()))
-        limitClosing(shared.parentReserve ? workerReserveReason(shared.parentReserve) : SHARED_RESERVE_REASON);
-      if (round === maxRounds && (!verdict.finalReason || recordedClosing())) limitClosing(attemptLimitReason(maxRounds));
+      if (shared && shared.usableRequests !== null && shared.usableRequests <= 1)
+        closeForLimit(verdict, shared.parentReserve ? workerReserveReason(shared.parentReserve) : SHARED_RESERVE_REASON);
+      if (round === maxRounds) closeForLimit(verdict, attemptLimitReason(maxRounds));
       let final = Boolean(verdict.finalReason);
       if (final) prepareClosing(cfg, budget);
       // Messages typed while the agent worked arrive here: after the previous round's tool results (provider order
@@ -499,15 +492,15 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       try { prepared = await prepareRound(requestIndex, round === 0, steered); }
       catch (error) {
         if (!isTaskBudgetError(error) || !error.closingReserved || final) throw error;
-        limitClosing(error.message); final = true; prepareClosing(cfg, budget);
+        closeRun(verdict, "limit", error.message); final = true; prepareClosing(cfg, budget);
         prepared = await prepareRound(requestIndex, round === 0, steered);
       }
       // A reducer may legitimately spend the penultimate request during context
       // preparation. Change this request to the closing answer before dispatch,
       // prepared again with auxiliary reduction disabled for the closing answer.
       const afterPreparation = taskRequestAllowance(options.runId);
-      if ((!final || recordedClosing()) && (afterPreparation?.usableRequests ?? Infinity) <= 1) {
-        limitClosing(afterPreparation?.parentReserve ? workerReserveReason(afterPreparation.parentReserve) : SHARED_RESERVE_REASON);
+      if ((!final || recordedClosing(verdict)) && (afterPreparation?.usableRequests ?? Infinity) <= 1) {
+        closeRun(verdict, "limit", afterPreparation?.parentReserve ? workerReserveReason(afterPreparation.parentReserve) : SHARED_RESERVE_REASON);
         final = true; prepareClosing(cfg, budget);
         prepared = await prepareRound(requestIndex, round === 0, steered);
       }
@@ -609,7 +602,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         // Unusable again with the recovery used: close on what is recorded, as a run that stopped making progress does.
         if (closesAfterUnusable(error, { aborted: Boolean(options.signal?.aborted), final, round, maxRounds, roundsRemaining: requestsLeft })) {
           updateMessage(stored.id, content, reasoning, "", "rejected");
-          stagnationClosing(unusableResponseReason(error.message));
+          closeRun(verdict, "stagnation", unusableResponseReason(error.message));
           log("warn", "run.guard", { runId: options.runId, guard: "unusable-response", cause: error.causeKind, round });
           record({ outcome: "error", turn: error.result });
           continue;
@@ -618,7 +611,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           // A transport retry may reach the reserved slot. It has not emitted
           // content or actions; preserve its ledger, then make one closing turn.
           updateMessage(stored.id, "", "", "", "rejected");
-          limitClosing(error.message);
+          closeRun(verdict, "limit", error.message);
           record({ outcome: "error" });
           continue;
         }
@@ -689,8 +682,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           continue;
         }
         if (!content.trim() || turn.toolCalls.length) {
-          verdict.status = "needs_review";
-          verdict.finalReason = "The task needs a clearer description before any action can run.";
+          endRun(verdict, "needs_review", "The task needs a clearer description before any action can run.");
           emit({ type: "error", message: verdict.finalReason });
         }
         break;
@@ -701,9 +693,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         // completion authority. A deadline/shared limit supersedes that cause,
         // including while the closing request (or its transport retry) ran.
         const expireRecordedClosing = () => {
-          if (!recordedClosing()) return;
-          if (summaryTimeReached()) limitClosing(SUMMARY_TIME_REASON);
-          else if (requestsLeft() <= 0) limitClosing(SHARED_RESERVE_REASON);
+          if (!recordedClosing(verdict)) return;
+          if (summaryTimeReached()) closeRun(verdict, "limit", SUMMARY_TIME_REASON);
+          else if (requestsLeft() <= 0) closeRun(verdict, "limit", SHARED_RESERVE_REASON);
         };
         expireRecordedClosing();
         verdict.status = verdict.closingStatus;
@@ -715,8 +707,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           options.signal?.throwIfAborted();
           expireRecordedClosing();
           if (judgedClosing() && decision === "break") {
-            verdict.status = candidate.status;
-            verdict.finalReason = candidate.status === "completed" ? "" : candidate.finalReason;
+            endRun(verdict, candidate.status, candidate.status === "completed" ? "" : candidate.finalReason);
           } else verdict.status = verdict.closingStatus;
         }
         if (partial) {
@@ -738,7 +729,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         }
         const episodeCount = recoveryEpisode.at(progress.revision()).outputRecoveries;
         const tried = episodeCount === 1 ? "One automatic recovery was" : `${episodeCount} automatic recoveries were`;
-        verdict.status = "budget_exhausted"; verdict.finalReason = outputLimitReason(cfg.maxTokens, cutOffTool) + (episodeCount ? ` ${tried} already attempted for this unchanged work; it will not repeat indefinitely.` : ""); break;
+        endRun(verdict, "budget_exhausted", outputLimitReason(cfg.maxTokens, cutOffTool)
+          + (episodeCount ? ` ${tried} already attempted for this unchanged work; it will not repeat indefinitely.` : "")); break;
       }
       // Only a complete response to an action-capable request can act on the
       // correction. Rejected/partial/cutoff requests and closing summaries do
@@ -751,7 +743,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       if (!turn.toolCalls.length) {
         // The user added something while the model was answering: the answer stays visible and the next round starts with the new
         // message, instead of checking and closing a task the user has already extended.
-        if (hasQueuedMessages(options.runId) && round + 1 < maxRounds && !summaryTimeReached()) { log("info", "steering.continue", { runId: options.runId, round }); continue; }
+        if (hasQueuedMessages(options.runId) && roundAndTimeLeft(ctx, round)) { log("info", "steering.continue", { runId: options.runId, round }); continue; }
         if (await evaluateFinalAnswer({ ctx, speaker, guard, counters, verdict, ledger, identity }, { round, storedId: stored.id, content, retractCandidate, markCorrected, markRevision }) === "continue") continue;
         break;
       }
@@ -790,7 +782,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
       // Stagnation is a cost limit: many rounds without new evidence. The closing answer is still judged on the
       // recorded evidence, so finished, verified work completes; anything else ends as needs_review.
       if (!verdict.finalReason && progress.shouldStop()) {
-        stagnationClosing(progress.reason());
+        closeRun(verdict, "stagnation", progress.reason());
         log("warn", "run.guard", { runId: options.runId, guard: "stagnation", rounds: ledger.rounds, toolCalls: ledger.toolCount });
       }
     }

@@ -24,10 +24,11 @@ import { writtenByRun } from "../review/artifactRegistry";
 import { quiesceRunResources } from "./runResources";
 import { finalReviewEvidence } from "../review/finalReviewEvidence";
 import { operationsForRun } from "../tools/toolOperations";
-import { taskRequestAllowance } from "../team/taskCoordinator";
+import { usableRequests } from "../team/taskCoordinator";
 import { activeChecks } from "../harness/contract";
 import { evaluateCompletion, type CompletionSnapshot } from "../harness/completion";
-import { type HandoffGuard, type LoopVerdict, type RecoveryCounters, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
+import { closeRun, endRun, roomForAnotherRound, roundAndTimeLeft, type HandoffGuard, type LoopVerdict, type RecoveryCounters, type RunContext, type RunLedger,
+  type Speaker } from "./runLoopState";
 
 /**
  * The app side of completion: what happens when the model answers without tool calls.
@@ -52,9 +53,7 @@ const inspectedVerifications = new WeakMap<RunContext, Set<string>>();
 export function checkpointCodingWorker(ctx: RunContext, verdict: LoopVerdict, turns: number): void {
   if (executionRole() !== "implementation" || !ctx.runId || turns < CODING_WORKER_BATCH_TURNS
     || verdict.finalReason || ctx.signal?.aborted || hasQueuedMessages(ctx.runId)) return;
-  verdict.closingCause = "worker_handback";
-  verdict.closingStatus = "needs_review";
-  verdict.finalReason = `Worker checkpoint: this implementation batch is returning control to the parent after ${turns} turns. Give a concise handback of changed paths, actual check results, remaining work and the next concrete repair. Do not claim unperformed verification or whole-task completion. The parent will inspect this partial result and schedule continuation within the same task; no user Continue is required.`;
+  closeRun(verdict, "worker_handback", `Worker checkpoint: this implementation batch is returning control to the parent after ${turns} turns. Give a concise handback of changed paths, actual check results, remaining work and the next concrete repair. Do not claim unperformed verification or whole-task completion. The parent will inspect this partial result and schedule continuation within the same task; no user Continue is required.`);
   log("info", "run.guard", { runId: ctx.runId, guard: "worker-scheduling-checkpoint", turns });
 }
 
@@ -80,7 +79,7 @@ export async function runInspectedCodingVerification(deps: VerificationDeps, bat
   const config = codingTask(ctx.runId);
   if (!ctx.runId || !config || config.orchestratorBotId !== speaker.bot.id || !executionPolicy().mayDelegate || !requiresArtifactVerification(speaker.bot)) return;
   const deferred = () => signal?.aborted || hasQueuedMessages(ctx.runId) || verdict.stagnating || ctx.summaryTimeReached()
-    || (taskRequestAllowance(ctx.runId)?.usableRequests ?? Infinity) < 1;
+    || usableRequests(ctx.runId) < 1;
   ctx.signal?.throwIfAborted();
   const awaitingSource = () => { const review = codingReviewState(ctx.runId!); return review && review.phase !== "implementation"; };
   if (deferred() || awaitingSource()) return;
@@ -126,9 +125,7 @@ export async function closeVerifiedWorkerBatch(deps: VerificationDeps, outcome: 
   const current = !saved.passed || await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, signal);
   ctx.signal?.throwIfAborted();
   if (!current || signal?.aborted || hasQueuedMessages(ctx.runId)) return;
-  verdict.closingCause = "worker_handback";
-  verdict.closingStatus = "needs_review";
-  verdict.finalReason = "Worker handback: explicit verify_task recorded this batch's actual results. Return changed paths, findings and remaining failed or uncovered criteria to the parent now. The parent owns the next batch or repair and whole-task completion.";
+  closeRun(verdict, "worker_handback", "Worker handback: explicit verify_task recorded this batch's actual results. Return changed paths, findings and remaining failed or uncovered criteria to the parent now. The parent owns the next batch or repair and whole-task completion.");
   log("info", "run.guard", { runId: ctx.runId, guard: "worker-verification-boundary", receipt: outcome.messageId, passed: saved.passed });
 }
 
@@ -223,8 +220,7 @@ function handleBlocked(deps: CompletionDeps, round: FinalAnswerRound, decision: 
   const fingerprint = createHash("sha256").update(decision.state).digest("hex");
   const count = seen.get(fingerprint) ?? 0;
   round.markCorrected(decision.reason);
-  const room = !verdict.stagnating && round.round + 1 < ctx.maxRounds && !ctx.summaryTimeReached()
-    && (taskRequestAllowance(ctx.runId)?.usableRequests ?? Infinity) > 1;
+  const room = !verdict.stagnating && roomForAnotherRound(ctx, round.round, usableRequests(ctx.runId));
   if (room && count < SAME_BLOCK_LIMIT) {
     seen.set(fingerprint, count + 1); blockedAnswers.set(ctx, seen);
     appendRuntimeNote(round.storedId, `TASK NOT FINISHED. ${decision.reason}\nWhat you can do:\n${decision.actions.map(action => `- ${action}`).join("\n")}`);
@@ -232,8 +228,8 @@ function handleBlocked(deps: CompletionDeps, round: FinalAnswerRound, decision: 
     log("info", "run.guard", { runId: ctx.runId, guard: "completion-blocked", repeat: count + 1 });
     return "continue";
   }
-  verdict.status = "needs_review"; verdict.closingStatus = "needs_review";
-  verdict.finalReason = `${decision.reason} The task is unfinished: ${room ? "the same state was reported again without changes" : "no time or requests are left to continue"}.`;
+  endRun(verdict, "needs_review",
+    `${decision.reason} The task is unfinished: ${room ? "the same state was reported again without changes" : "no time or requests are left to continue"}.`);
   ctx.emit({ type: "error", message: verdict.finalReason });
   log("info", "run.guard", { runId: ctx.runId, guard: "completion-stopped", repeat: count });
   return "break";
@@ -242,8 +238,7 @@ function handleBlocked(deps: CompletionDeps, round: FinalAnswerRound, decision: 
 function stopUnfinished(deps: CompletionDeps, round: FinalAnswerRound, reason: string): "break" {
   const { ctx, verdict } = deps;
   round.markCorrected(reason);
-  verdict.status = "needs_review"; verdict.closingStatus = "needs_review";
-  verdict.finalReason = round.recordedOnly && verdict.finalReason ? `${verdict.finalReason} ${reason}` : reason;
+  endRun(verdict, "needs_review", round.recordedOnly && verdict.finalReason ? `${verdict.finalReason} ${reason}` : reason);
   ctx.emit({ type: "error", message: verdict.finalReason });
   return "break";
 }
@@ -253,15 +248,14 @@ function staleHandoffReply(deps: CompletionDeps, round: FinalAnswerRound): "cont
   const { ctx, speaker, guard, verdict } = deps;
   if (!(guard.pendingReply && guard.approved && isPendingHandoffReply(round.content, guard.approved))) return undefined;
   round.retractCandidate("Replaced: the transfer was already approved and this reply repeated it.");
-  if (!round.recordedOnly && guard.repairs < 1 && round.round + 1 < ctx.maxRounds && !ctx.summaryTimeReached()) {
+  if (!round.recordedOnly && guard.repairs < 1 && roundAndTimeLeft(ctx, round.round)) {
     guard.repairs++; guard.repair = true; deps.identity();
     log("info", "run.guard", { runId: ctx.runId, guard: "handoff-repair", bot: speaker.bot.id });
     ctx.emit({ type: "stage", id: `handoff_continue_${round.storedId}`, label: `Continuing with ${speaker.bot.name}`, icon: "list", state: "done",
       detail: "The transfer is already approved. Correcting the recipient's pending-transfer reply once." });
     return "continue";
   }
-  verdict.status = "needs_review";
-  verdict.finalReason = `The transfer to ${speaker.bot.name} was approved, but the recipient did not continue the task and repeated an outdated transfer acknowledgement. The task is unfinished; no further transfer approval is pending.`;
+  endRun(verdict, "needs_review", `The transfer to ${speaker.bot.name} was approved, but the recipient did not continue the task and repeated an outdated transfer acknowledgement. The task is unfinished; no further transfer approval is pending.`);
   ctx.emit({ type: "error", message: verdict.finalReason });
   return "break";
 }
@@ -279,7 +273,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   if (!round.content.trim()) throw new Error("The model returned no answer.");
   ctx.signal?.throwIfAborted();
   if (round.recordedOnly && hasQueuedMessages(ctx.runId)) {
-    verdict.status = "needs_review"; verdict.finalReason = "The user added work before the closing answer. Queued work remains available; this summary does not complete the new request.";
+    endRun(verdict, "needs_review", "The user added work before the closing answer. Queued work remains available; this summary does not complete the new request.");
     return "break";
   }
   const handoff = staleHandoffReply(deps, round);
@@ -324,9 +318,9 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
   if (round.recordedOnly) {
     ctx.signal?.throwIfAborted();
     if (hasQueuedMessages(ctx.runId)) {
-      verdict.status = "needs_review"; verdict.finalReason = "The user added work during completion checks. Queued work remains available.";
+      endRun(verdict, "needs_review", "The user added work during completion checks. Queued work remains available.");
     } else if (unresolvedOperation(ctx.runId)) {
-      verdict.status = "needs_review"; verdict.finalReason = "An operation still has an unresolved outcome. The closing summary does not confirm that action succeeded.";
+      endRun(verdict, "needs_review", "An operation still has an unresolved outcome. The closing summary does not confirm that action succeeded.");
     }
   }
   return "break";
@@ -358,8 +352,7 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
           detail: "The closing summary was not sent to Jev; the result rests on its passing verification." });
         return undefined;
       }
-      verdict.status = "needs_review";
-      verdict.finalReason = "The closing answer still requires answer review. No new review was run after the repetition guard; earlier findings and judgments remain recorded.";
+      endRun(verdict, "needs_review", "The closing answer still requires answer review. No new review was run after the repetition guard; earlier findings and judgments remain recorded.");
       return "break";
     }
     const intent = reviewRecoveryIntent(ctx), previous = currentReviewRecovery(ctx);
@@ -379,7 +372,7 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
       const superseded = reviewRecoveryIntent(ctx) !== intent || hasQueuedMessages(ctx.runId);
       const advisoryOnly = verifiedWork && review.status === "uncertain";
       const recovery = superseded || advisoryOnly ? undefined : decideReviewRecovery(ctx, review);
-      const mayContinue = !verdict.stagnating && round.round + 1 < ctx.maxRounds && !ctx.summaryTimeReached();
+      const mayContinue = !verdict.stagnating && roundAndTimeLeft(ctx, round.round);
       if (recovery && recovery.action !== "needs_review" && !mayContinue) {
         recovery.action = "needs_review";
         recovery.reason = "A specific review finding remains, but this attempt cannot continue within its existing progress, request or time allowance.";
@@ -403,13 +396,12 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
       ctx.emit({ type: "stage", id, label: "Reviewing the answer with Jev", detail, icon: "chart", state: reviewState });
       if (superseded) {
         if (mayContinue) return "continue";
-        verdict.status = "needs_review";
-        verdict.finalReason = "The user changed the request while review was running. The earlier review does not decide the new request; queued work remains available.";
+        endRun(verdict, "needs_review", "The user changed the request while review was running. The earlier review does not decide the new request; queued work remains available.");
         return "break";
       }
       if (recovery) {
         if (recovery.action === "needs_review") {
-          verdict.status = "needs_review"; verdict.finalReason = recovery.reason;
+          endRun(verdict, "needs_review", recovery.reason);
           return "break";
         }
         activateReviewRecovery(ctx, recovery, content, storedId);
@@ -420,7 +412,7 @@ async function reviewAnswerWithJev(deps: CompletionDeps, round: FinalAnswerRound
         ctx.emit({ type: "stage", id: `review_recovery_${storedId}`, label: recovery.action === "gather_evidence" ? "Missing evidence identified" : "Review recovery requested", icon: "chart", state: "warning", detail: recovery.reason });
         return "continue";
       }
-      if (holds && !advisoryOnly) { verdict.status = "needs_review"; verdict.finalReason = reason; }
+      if (holds && !advisoryOnly) endRun(verdict, "needs_review", reason);
     } catch (error) {
       addMessage(ctx.conversationId, "tool", JSON.stringify({ error: String(error), cancelled: true }), { runId: ctx.runId, toolCallId: id, name: "review_answer", detail: String(error), state: "stopped" });
       throw error;
