@@ -14,7 +14,7 @@ import { assertReviewRecoveryTool, currentReviewRecovery } from "../review/revie
 import { withReviewRecoveryScope } from "../review/reviewRecoveryScope";
 import { recordRunContext } from "./runContextEvents";
 import { runActivity } from "./runActivity";
-import { waitDeadline, type LoopVerdict, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
+import { closeForLimit, waitDeadline, type LoopVerdict, type RunContext, type RunLedger, type Speaker } from "./runLoopState";
 
 /**
  * Execution and recording of one tool call inside the agent loop, the
@@ -135,8 +135,8 @@ export async function dispatchToolCall(call: ToolCall, deps: DispatchDeps): Prom
     ctx.signal?.throwIfAborted();
     if (verdict.stagnating) throw new Error(`${ctx.progress.reason()} No further action was started.`);
     if (ctx.summaryTimeReached()) {
-      verdict.finalReason = SUMMARY_TIME_REASON;
-      verdict.closingCause = "limit";
+      // The same limit as at the start of a round (lib/agent/llm.ts): it takes over a worker's handback, and its answer is budget_exhausted.
+      closeForLimit(verdict, SUMMARY_TIME_REASON);
       throw new Error(`${SUMMARY_TIME_REASON} No action was started. Summarize the evidence already available and unfinished work.`);
     }
     args = parseArguments(call.function.arguments);

@@ -158,6 +158,12 @@ test("refused calls are recorded with one error row and never rethrow: bad JSON,
   const timed = setup({ summaryTimeReached: () => true });
   await dispatchToolCall(call("read_file", { path: "x" }, "time"), timed.deps());
   assert.equal(timed.verdict.finalReason, SUMMARY_TIME_REASON); assert.match(timed.rows().at(-1).content, /No action was started/);
+  assert.deepEqual([timed.verdict.closingCause, timed.verdict.closingStatus], ["limit", "budget_exhausted"]);
+  // A worker's handback earlier in the round is taken over by the time limit, as between rounds: its answer is budget_exhausted.
+  const handedBack = setup({ summaryTimeReached: () => true });
+  Object.assign(handedBack.verdict, { finalReason: "Worker handback: ...", closingCause: "worker_handback", closingStatus: "needs_review" });
+  await dispatchToolCall(call("read_file", { path: "x" }, "late"), handedBack.deps());
+  assert.deepEqual([handedBack.verdict.finalReason, handedBack.verdict.closingCause, handedBack.verdict.closingStatus], [SUMMARY_TIME_REASON, "limit", "budget_exhausted"]);
   const halted = setup({ signal: stopped.signal });
   await dispatchToolCall(call("update_plan", { steps: [] }, "stop"), halted.deps());
   assert.equal(halted.rows().at(-1).state, "stopped"); assert.equal(JSON.parse(halted.rows().at(-1).content).cancelled, true);
