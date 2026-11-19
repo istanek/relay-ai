@@ -547,7 +547,13 @@ try {
   Object.assign(server, runningServer, { running: false, model: null, loading: models[1].name });
   for (const key of ["supportsImages", "contextTokens", "slots", "launchedContext"]) delete server[key];
   facts = { ...runningFacts }; connectionExists = true;
-  await refresh(); await status.filter({ hasText: `Loading ${models[1].name}` }).waitFor();
+  // The app may read the new state before this click does: a read of its own that the previous step left in flight is
+  // answered with it, the load disables Refresh, and Loading is already shown. The step checks what the card shows while
+  // loading, not who read it first (the click lost that race in three runs of the 2.7.0 stage, 2026-11-19).
+  const loadingShown = status.filter({ hasText: `Loading ${models[1].name}` });
+  const clicked = settings.getByRole("button", { name: "Refresh local models", exact: true }).click({ timeout: 5000 })
+    .catch(async error => { if (!await loadingShown.count()) throw error; });
+  await loadingShown.waitFor(); await clicked;
   await summaryLine.filter({ hasText: /^Starts with 32,768 tokens, set by the Server context window/ }).waitFor();
   assert.doesNotMatch(await summaryLine.innerText(), /model maximum|memory fits/); assert.equal(await card.getByText(/^Memory ≈/).count(), 0);
   await capture("loading-light-1440.png");
