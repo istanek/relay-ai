@@ -49,7 +49,8 @@ function checkProperties(allowCommands: boolean): Record<string, Schema> {
     steps: { type: "array", maxItems: BROWSER_LIMITS.steps, description: "Browser setup on a fresh page, before the assertion.", items: { type: "object", properties: {
       action: { type: "string", enum: [...BROWSER_STEP_ACTIONS] },
       selector: { type: "string", maxLength: BROWSER_LIMITS.selector },
-      value: { type: "string", maxLength: BROWSER_LIMITS.value, description: "fill: text; select: option value or label." },
+      value: { type: "string", maxLength: BROWSER_LIMITS.value,
+        description: "fill: text for a text or number field (a slider moves with focus and press); select: option value or label." },
       ms: { type: "integer", minimum: 1, maximum: MAX_STEP_WAIT_MS, description: "wait: how long; wait_for: timeout." },
       width: { type: "integer", minimum: BROWSER_LIMITS.width.min, maximum: BROWSER_LIMITS.width.max },
       height: { type: "integer", minimum: BROWSER_LIMITS.height.min, maximum: BROWSER_LIMITS.height.max },
