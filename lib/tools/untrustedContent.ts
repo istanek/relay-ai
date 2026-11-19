@@ -3,7 +3,7 @@ import { db } from "../storage/db";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { userNamedHost } from "./pageFetch";
 import type { CommandRisk } from "../types";
-import { isRegistered, toolNames, toolSpec } from "./toolRegistry";
+import { toolNames, toolSpec } from "./toolRegistry";
 
 /**
  * Approval escalation after untrusted content (2026-10-21; docs/AUTONOMY.md, "After untrusted content").
@@ -33,7 +33,7 @@ import { isRegistered, toolNames, toolSpec } from "./toolRegistry";
 
 /** Tools whose results are text from outside the conversation. Google tools count through their recorded provenance. */
 export const UNTRUSTED_RESULT_TOOLS: readonly string[] = toolNames(spec => spec.outsideText === "always");
-const runsCode = (tool: string) => isRegistered(tool) && toolSpec(tool).runsCode;
+const runsCode = (tool: string) => toolSpec(tool).runsCode;
 const GOOGLE = "Gmail, Drive or Calendar content";
 
 /** The web addresses a call would send a request to, when the model chose them: a browser call's every `open` (lib/integrations/browserTypes.ts). */

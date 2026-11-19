@@ -113,7 +113,8 @@ edited or regenerated. Continue resumes an unfinished task from its recorded evi
   `lib/tools/toolExecutionPolicy.ts`), whether Ask mode asks first, which worker roles and whether a coding
   coordinator may call it, what a bot with computer access may do with it, whether its result is outside text,
   whether it runs code, and whether a turn that called it can be taken back. The rules read the registry; a property
-  an entry leaves out has its most restrictive value.
+  an entry leaves out has its most restrictive value, and a name with no entry has the most restrictive value of
+  every property (`RESTRICTIVE`).
 - **Untrusted content.** Text someone else wrote (an e-mail, a document, a web page, an MCP result) may carry
   instructions the model could follow, so some later actions ask for approval in Ask and Auto mode alike
   (`lib/tools/untrustedContent.ts`). In a chat that holds Gmail, Drive or Calendar content: `fetch_page` or a browser

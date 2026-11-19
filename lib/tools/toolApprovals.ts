@@ -4,7 +4,7 @@ import { AsyncResource } from "node:async_hooks";
 import { db, delegatedParentRun, getAgentState, getRun } from "../storage/db";
 import { harnessSettings, saveHarnessSettings } from "../storage/harnessSettings";
 import { canStopAskingForApproval } from "./toolApprovalPolicy";
-import { isRegistered, toolSpec } from "./toolRegistry";
+import { toolSpec } from "./toolRegistry";
 import { pauseRunForApproval, stopRun } from "../agent/runs";
 import type { ToolContext } from "./tools";
 import type { ScheduledTaskPreview, ToolApprovalRequest } from "../types";
@@ -263,7 +263,7 @@ export async function approveCodingAction(tool: string, args: Record<string, unk
     : commands.map(command => destructiveCommand(command, workspace)).find((item): item is CommandRisk => Boolean(item))
       ?? server ?? (written ? keyStoreReach(written, { command: false, workspace }) : null)) ?? untrusted;
   if (!ask && !risk) return;
-  const asked = isRegistered(tool) && toolSpec(tool).asksFirst || checks.length > 0;
+  const asked = toolSpec(tool).asksFirst || checks.length > 0;
   if (!asked && !untrusted) return;
   // A read-only research worker's approvals reach no card in the parent chat: refuse rather than wait unseen.
   if (risk === untrusted && untrusted && isWorker() && !isCodingWorker()) throw new Error(`${untrusted.reason} A delegated worker cannot ask for that; return the address to the parent instead. No request was sent.`);

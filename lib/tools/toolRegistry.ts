@@ -192,9 +192,8 @@ const SPECS: Readonly<Record<string, ToolSpec>> = Object.freeze(Object.fromEntri
 /** Every name in the table, tools and the run's own steps, in table order. */
 export const REGISTERED_NAMES: readonly string[] = Object.freeze(Object.keys(SPECS));
 
-export const isRegistered = (name: string) => Object.hasOwn(SPECS, name);
 /** A tool's properties; a name with no entry gets RESTRICTIVE. */
-export const toolSpec = (name: string): ToolSpec => isRegistered(name) ? SPECS[name] : RESTRICTIVE;
+export const toolSpec = (name: string): ToolSpec => Object.hasOwn(SPECS, name) ? SPECS[name] : RESTRICTIVE;
 /** The registered names whose properties satisfy `where`, in table order. */
 export const toolNames = (where: (spec: ToolSpec) => boolean): string[] => REGISTERED_NAMES.filter(name => where(SPECS[name]));
 
