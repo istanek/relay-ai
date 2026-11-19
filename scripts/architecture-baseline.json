@@ -2,10 +2,10 @@
   "note": "Lower is better. Written by node scripts/architecture-metrics.mjs --write-baseline; tests/architecture-budget.test.mjs fails when a metric rises above it.",
   "metrics": {
     "libRootFiles": 1,
-    "functionsOver100Lines": 60,
-    "functionsOver200Lines": 19,
+    "functionsOver100Lines": 59,
+    "functionsOver200Lines": 18,
     "longestFunctionLines": 1634,
-    "linesOver160Chars": 4092,
+    "linesOver160Chars": 4091,
     "dbFanIn": 137,
     "sqlModulesOutsideDataLayer": 86,
     "largestImportCycle": 161,
@@ -35,10 +35,9 @@
       "1634 lines  Home  app/page.tsx:247",
       "688 lines  runChatWithAccounts  lib/agent/llm.ts:110",
       "632 lines  ScreenShare  app/ScreenShare.tsx:49",
-      "605 lines  executeTool  lib/tools/tools.ts:367",
       "414 lines  pageAgent  electron/browser-page.js:19",
       "409 lines  AgentSettings  app/AgentSettings.tsx:66",
-      "393 lines  perform  lib/tools/tools.ts:561",
+      "407 lines  performTool  lib/tools/tools.ts:608",
       "370 lines  createChromeTabBridge  electron/chrome-tab-bridge.js:70",
       "362 lines  PortablePage  app/portable/page.tsx:95",
       "314 lines  ModelLibrary  app/ModelLibrary.tsx:88",
@@ -51,7 +50,8 @@
       "230 lines  PortableConnectionExport  app/PortableConnectionExport.tsx:12",
       "223 lines  reviewAnswer  lib/review/typesafe.ts:458",
       "219 lines  PortableSettings  app/portable/PortableSettings.tsx:9",
-      "189 lines  verifyTask  lib/review/verification.ts:93"
+      "189 lines  verifyTask  lib/review/verification.ts:93",
+      "188 lines  verifyHtml  electron/html-verifier.js:22"
     ],
     "sqlModulesOutsideDataLayer": [
       "app/api/accounts/route.ts",
@@ -341,12 +341,12 @@
       "lib/team/scheduledTasks.ts:198 ../models/nativeRuntime",
       "lib/tools/tools.ts:361 ../models/provider",
       "lib/tools/tools.ts:362 ../models/modelContext",
-      "lib/tools/tools.ts:433 ../team/agentScheduling",
-      "lib/tools/tools.ts:437 ../team/delegation",
-      "lib/tools/tools.ts:442 ../team/codingOrchestration",
-      "lib/tools/tools.ts:524 ../team/codingOrchestration",
-      "lib/tools/tools.ts:628 ./searchRelevance",
-      "lib/tools/tools.ts:653 ../integrations/browserTool"
+      "lib/tools/tools.ts:494 ../team/agentScheduling",
+      "lib/tools/tools.ts:498 ../team/delegation",
+      "lib/tools/tools.ts:503 ../team/codingOrchestration",
+      "lib/tools/tools.ts:583 ../team/codingOrchestration",
+      "lib/tools/tools.ts:689 ./searchRelevance",
+      "lib/tools/tools.ts:714 ../integrations/browserTool"
     ],
     "toolNameLists": [
       "lib/agent/runContextEvents.ts:7 (3 tools)",

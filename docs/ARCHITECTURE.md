@@ -104,9 +104,13 @@ edited or regenerated. Continue resumes an unfinished task from its recorded evi
   `lib/integrations/googleWorkspaceTools.ts`, `lib/integrations/browserSchema.ts` and the contract tools in `lib/review/taskContractTools.ts`.
   `availableTools(bot)` filters them for the bot, the role and what is configured (an absent integration offers no
   tool). On-demand groups (`lib/tools/onDemandTools.ts`) keep rarely used tools out of the catalog until asked for.
-- **Execution.** `executeTool` checks role permission (`workerToolAllowed`, `lib/team/workerPolicy.ts`), asks for approval
-  when needed (`lib/tools/toolApprovals.ts`), then runs the `perform` switch. Workspace writes go through
-  `lib/tools/toolOperations.ts` (one writer at a time, an operation journal for outcomes that may be unknown).
+- **Execution.** `executeTool` runs a call in steps: `normalizeArguments` (validated against the definition),
+  `admitCall` (browser target, computer access, the role through `workerToolAllowed` in `lib/team/workerPolicy.ts`,
+  the coordinator, the bot's toolset, Google access), `runWithoutOperation` (Google reads, handoff, scheduling,
+  delegation, a coding worker, a background command's stop or poll), `controlSharedWindow`, `prepareVerifyTask`,
+  approval (`approveCodingAction` in `lib/tools/toolApprovals.ts` with `approvalArguments`), and `performTool`, the
+  tool's own work, inside `runToolOperation` (`lib/tools/toolOperations.ts`: one writer at a time, an operation
+  journal for outcomes that may be unknown).
 - **Registry.** `lib/tools/toolRegistry.ts` has one entry per tool with its answer to every question a rule asks:
   its group, stage label and icon (presented by `lib/tools/toolMetadata.ts`), its execution policy (an effect, `read`,
   `write`, `mixed`, `control` or `unknown`, and whether it tracks workspace operations or invalidates verification;
@@ -296,7 +300,7 @@ is its entry in `lib/tools/toolRegistry.ts`.
 ## 11. Recipes
 
 **Add a tool**
-1. `lib/tools/tools.ts`: a `define()` entry in `tools[]` and a `case` in `perform`; filter it in `availableTools` if it
+1. `lib/tools/tools.ts`: a `define()` entry in `tools[]` and a `case` in `performTool`; filter it in `availableTools` if it
    depends on configuration.
 2. `lib/tools/toolRegistry.ts`: an entry with its group and stage label, and each less restrictive answer the tool
    earns, with the reason beside it when it is not obvious. What an entry leaves out is the most restrictive answer: an `unknown` effect (tracked as a workspace operation, invalidates
@@ -355,8 +359,8 @@ An OpenAI-compatible server needs none of this: add it as an `openai` connection
 Measured by `scripts/architecture-metrics.mjs`; `tests/architecture-budget.test.mjs` keeps every metric from getting
 worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseline.json).
 
-- **Long functions.** `runChatWithAccounts` (`lib/agent/llm.ts`) and `executeTool`/`perform` (`lib/tools/tools.ts`) run to
-  hundreds of lines; `app/page.tsx` holds a very large component.
+- **Long functions.** `runChatWithAccounts` (`lib/agent/llm.ts`) runs to hundreds of lines, and so does `performTool`
+  (`lib/tools/tools.ts`), one `case` per tool; `app/page.tsx` holds a very large component.
 - **Tool names in evidence rules.** The rules that decide what a tool may do read its entry in
   `lib/tools/toolRegistry.ts`. Some modules that read results still name the tools whose results they parse
   (`lib/agent/runProgress.ts`, `lib/review/reviewRecovery.ts`, `lib/memory/learning.ts`, …); the metric counts them.

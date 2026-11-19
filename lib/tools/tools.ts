@@ -367,6 +367,54 @@ async function modelTakesImages(context: ToolContext): Promise<boolean> {
 export const executeTool: ToolRunner = async (name, args, context) => {
   args = structuredClone(args);
   context.signal?.throwIfAborted();
+  normalizeArguments(name, args);
+  const { computerAccess, parentCoding } = admitCall(name, args, context);
+  const direct = await runWithoutOperation(name, args, context);
+  if (direct) return direct;
+  const root = context.workspace ?? workspaceRoot();
+  if ((name === "write_file" || name === "edit_file") && args.expected_hash === "last_read") {
+    // Bind the cloned arguments once before approval; the approved operation
+    // and actual mutation share the resolved full hash.
+    args.expected_hash = lastReadHash(String(args.path), root, context);
+  }
+  const declaredOutputs = ["run_command", "mcp_call"].includes(name) ? declaredArtifactPaths(args.outputs, root) : [];
+  assertOutputArtifactRoles(context.runId, declaredOutputs);
+  if (declaredOutputs.length && args.background === true) throw notStarted(new Error("Declared file outputs require a foreground command so completion and verification can observe their final bytes."));
+  if (name === "control_shared_window") return controlSharedWindow(name, args, context, root);
+  const verificationPlan = name === "verify_task" ? await prepareVerifyTask(args, context, root, parentCoding) : undefined;
+  await approveCodingAction(name, approvalArguments(name, args, root, verificationPlan), context, root);
+  context.signal?.throwIfAborted();
+  const admit = () => {
+    const current = assertComputerToolAccess(name, context);
+    if (JSON.stringify(computerAccess) !== JSON.stringify(current)) throw notStarted(new Error("Computer access changed during this action. Start a new task with the current permissions."));
+    if (invalidatesVerification(name)) {
+      if (context.runId) markTaskAction(context.runId);
+      saveVerification(context.conversationId, null);
+    }
+    declareRunArtifacts(context.runId, root, declaredOutputs, name);
+    if (["run_command", "mcp_call"].includes(name)) noteArtifactScope(context.runId, args.outputs !== undefined);
+  };
+  const performAndRecord = async () => {
+    // Calls without a run have no durable operation transaction; preserve their local invalidation.
+    if (!context.runId && invalidatesVerification(name)) admit();
+    let outcome = await performTool({ name, args, context, root, computerAccess, parentCoding, verificationPlan });
+    const guidance = name === "run_command" ? testFailureGuidance(outcome.result as Parameters<typeof testFailureGuidance>[0],
+      context.runId ? registeredArtifacts(context.runId, true).filter(row => row.temporary).map(row => row.path) : [], root) : undefined;
+    if (guidance) outcome = { ...outcome, result: { testFailureGuidance: guidance, ...outcome.result as object } };
+    const value = outcome.result as { path?: unknown; verified?: unknown; pictures?: { path?: unknown }[] } | null;
+    const returned = [...FILE_WRITERS, "browser"].includes(name) && value?.verified === true && typeof value.path === "string" ? [value.path] : [];
+    if (name === "mcp_call" && Array.isArray(value?.pictures)) for (const picture of value.pictures) if (typeof picture.path === "string") returned.push(picture.path);
+    const paths = [...new Set([...declaredOutputs, ...declaredArtifactPaths(returned, root)])];
+    const purpose = name === "write_file" && args.purpose ? args.purpose === "temporary" : undefined;
+    const artifacts = recordRunArtifacts(context.runId, root, paths, name, purpose);
+    return artifacts.length ? { ...outcome, result: { ...outcome.result as Record<string, unknown>, artifacts,
+      ...(artifacts.some(file => !file.sha256) ? { artifactWarning: "Some declared outputs are missing or unreadable. Verification must pass before claiming delivery." } : {}) } } : outcome;
+  };
+  return runToolOperation(name, args, context.runId, root, performAndRecord, { signal: context.signal, progress: context.progress, until: context.waitUntil, admit });
+};
+
+/** The call's arguments as its tool takes them, normalized and validated in place against its definition. */
+function normalizeArguments(name: string, args: Record<string, unknown>): void {
   const definition = tools.find(tool => tool.function.name === name);
   if (!definition) throw new Error(`Unknown tool ${name}. Available: ${tools.map(tool => tool.function.name).join(", ")}.`);
   // The reason is shown to the user and recorded; it authorizes nothing. Models
@@ -384,6 +432,13 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     throw notStarted(new Error("stop:true requires background:true and cannot declare file outputs. It only stops an existing command owned by this run."));
   if (name === "edit_file" && typeof args.old_text === "string" && args.old_text === args.new_text)
     throw notStarted(new Error("No change: old_text and new_text are identical. No file was written. Inspect the failing check and its expected value before proposing a different edit; repeating this replacement cannot repair it. A self-written test is not a user requirement: independently verify its expectation before changing correct implementation."));
+}
+
+/**
+ * Whether this bot, role and chat may make the call at all: browser targets, computer access, the worker role, a
+ * specialist's files, the coding coordinator, the bot's toolset and Google access. Nothing has run yet.
+ */
+function admitCall(name: string, args: Record<string, unknown>, context: ToolContext) {
   // A stale/hallucinated tool call must not create another browser, including
   // after the selected source disconnected during this same user turn.
   if (name === "browser") assertBrowserTarget(context.conversationId, context.bot?.id, canStartChromeRead(context.conversationId, context.bot?.id));
@@ -404,6 +459,12 @@ export const executeTool: ToolRunner = async (name, args, context) => {
   if (parentCoding && !codingCoordinatorToolAllowed(name)) throw notStarted(new Error("The coding coordinator cannot execute implementation, arbitrary shell or MCP/setup actions. Use dispatch_coding_worker for implementation and verify_task for pinned verification; no action was started."));
   if (context.bot?.tools && !context.bot.tools.includes(name) && !impliedContractTool(context.bot.tools, name) && !(name === "dispatch_coding_worker" && codingTask(context.runId))) throw new Error(`${context.bot.name}'s toolset does not include ${name}. Use the tools offered; the user can extend this bot's tools in Bot settings.`);
   assertGoogleConversationAccess(context.conversationId, context.bot?.id);
+  return { computerAccess, parentCoding };
+}
+
+/** The tools that run outside the workspace operation journal: Google reads, a handoff, scheduling, delegation, a
+ * coding worker, and a background command's stop or poll. undefined for every other call. */
+async function runWithoutOperation(name: string, args: Record<string, unknown>, context: ToolContext): Promise<ToolOutcome | undefined> {
   if (name === "google_list_accounts") return { result: { accounts: googleAccountsForBot() }, detail: "Listed Google accounts available to this bot" };
   const googleService = googleToolService(name);
   if (googleService) {
@@ -458,58 +519,56 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     const full = backgroundLimitError(context.runId);
     if (full) throw new Error(full);
   }
-  const root = context.workspace ?? workspaceRoot();
-  if ((name === "write_file" || name === "edit_file") && args.expected_hash === "last_read") {
-    // Bind the cloned arguments once before approval; the approved operation
-    // and actual mutation share the resolved full hash.
-    args.expected_hash = lastReadHash(String(args.path), root, context);
-  }
-  const declaredOutputs = ["run_command", "mcp_call"].includes(name) ? declaredArtifactPaths(args.outputs, root) : [];
-  assertOutputArtifactRoles(context.runId, declaredOutputs);
-  if (declaredOutputs.length && args.background === true) throw notStarted(new Error("Declared file outputs require a foreground command so completion and verification can observe their final bytes."));
-  if (name === "control_shared_window") {
-    const action = args as ScreenAction;
-    if (["click", "scroll", "fill"].includes(action.action) && (action.x === undefined || action.y === undefined)) throw new Error("Click, scroll and fill require x and y from the observed image.");
-    if (action.action === "scroll" && !action.steps) throw new Error("Scroll requires nonzero steps.");
-    if (["type", "fill"].includes(action.action) && (!action.text || /[\x00-\x1f\x7f]/.test(action.text))) throw new Error("Type and fill require text without control characters; request Enter separately.");
-    if (action.action === "key" && !action.key) throw new Error("Choose a key.");
-    const runSignal = activeRunSignal(context.runId, context.conversationId);
-    const signal = context.signal ? AbortSignal.any([context.signal, runSignal]) : runSignal;
-    const operation = prepareScreenAction(context.conversationId, context.bot?.id, action, signal);
-    try {
-      // The UI's window-control grant authorizes bounded scrolling for this
-      // source/chat/bot, in Ask and Auto. Other input needs exact approval unless
-      // the user explicitly enabled session input in the shared-window UI.
-      // Never move this exception into the generic approval policy: it is valid
-      // only after prepareScreenAction has checked and captured the live grant.
-      if (operation.requiresApproval) await approveCodingAction(name, { ...args, window: operation.source, ...(operation.warning ? { warning: operation.warning } : {}) }, { ...context, signal: operation.signal }, root);
-      activeRunSignal(context.runId, context.conversationId);
-      if (context.runId) markTaskAction(context.runId);
-      saveVerification(context.conversationId, null);
-      let result;
-      try { result = await operation.execute(); }
-      catch (error) { blockChromeReadAfterInput(context.conversationId); throw error; }
-      if (operation.immediateFrame) {
-        try {
-          let screen = await readSharedScreen(context.conversationId, operation.signal, context.bot?.id);
-          if (await operation.restoreFocus()) screen = await readSharedScreen(context.conversationId, operation.signal, context.bot?.id);
-          operation.signal.throwIfAborted();
-          return { result: { ...result as Record<string, unknown>, postActionScreen: screen.result,
-            verification: "Input was sent. Inspect the attached postActionScreen image and compare it with the previous frame before claiming the action worked. Use its frame_id for a subsequent action; a separate view_shared_screen call is unnecessary unless you need a newer view." }, images: screen.images,
-            detail: `${action.action} sent to ${operation.source}; new screen attached for inspection` };
-        } catch {
-          // The completed input must not disappear behind a later share/grant
-          // cancellation. Only an actual run cancellation aborts this result.
-          signal.throwIfAborted();
-          blockChromeReadAfterInput(context.conversationId);
-          return { result: { ...result as Record<string, unknown>, postActionScreen: null, verification: "Input was sent but a fresh result frame could not be read. Do not repeat the action. Use view_shared_screen if sharing continues; if it disconnected, ask the user to inspect the result before reconnecting or doing anything else." },
-            detail: `${action.action} sent; visual result is unverified` };
-        }
+  return undefined;
+}
+
+/** Input to a shared window: its own live grant and approval, outside the workspace operation journal. */
+async function controlSharedWindow(name: string, args: Record<string, unknown>, context: ToolContext, root: string): Promise<ToolOutcome> {
+  const action = args as ScreenAction;
+  if (["click", "scroll", "fill"].includes(action.action) && (action.x === undefined || action.y === undefined)) throw new Error("Click, scroll and fill require x and y from the observed image.");
+  if (action.action === "scroll" && !action.steps) throw new Error("Scroll requires nonzero steps.");
+  if (["type", "fill"].includes(action.action) && (!action.text || /[\x00-\x1f\x7f]/.test(action.text))) throw new Error("Type and fill require text without control characters; request Enter separately.");
+  if (action.action === "key" && !action.key) throw new Error("Choose a key.");
+  const runSignal = activeRunSignal(context.runId, context.conversationId);
+  const signal = context.signal ? AbortSignal.any([context.signal, runSignal]) : runSignal;
+  const operation = prepareScreenAction(context.conversationId, context.bot?.id, action, signal);
+  try {
+    // The UI's window-control grant authorizes bounded scrolling for this
+    // source/chat/bot, in Ask and Auto. Other input needs exact approval unless
+    // the user explicitly enabled session input in the shared-window UI.
+    // Never move this exception into the generic approval policy: it is valid
+    // only after prepareScreenAction has checked and captured the live grant.
+    if (operation.requiresApproval) await approveCodingAction(name, { ...args, window: operation.source, ...(operation.warning ? { warning: operation.warning } : {}) }, { ...context, signal: operation.signal }, root);
+    activeRunSignal(context.runId, context.conversationId);
+    if (context.runId) markTaskAction(context.runId);
+    saveVerification(context.conversationId, null);
+    let result;
+    try { result = await operation.execute(); }
+    catch (error) { blockChromeReadAfterInput(context.conversationId); throw error; }
+    if (operation.immediateFrame) {
+      try {
+        let screen = await readSharedScreen(context.conversationId, operation.signal, context.bot?.id);
+        if (await operation.restoreFocus()) screen = await readSharedScreen(context.conversationId, operation.signal, context.bot?.id);
+        operation.signal.throwIfAborted();
+        return { result: { ...result as Record<string, unknown>, postActionScreen: screen.result,
+          verification: "Input was sent. Inspect the attached postActionScreen image and compare it with the previous frame before claiming the action worked. Use its frame_id for a subsequent action; a separate view_shared_screen call is unnecessary unless you need a newer view." }, images: screen.images,
+          detail: `${action.action} sent to ${operation.source}; new screen attached for inspection` };
+      } catch {
+        // The completed input must not disappear behind a later share/grant
+        // cancellation. Only an actual run cancellation aborts this result.
+        signal.throwIfAborted();
+        blockChromeReadAfterInput(context.conversationId);
+        return { result: { ...result as Record<string, unknown>, postActionScreen: null, verification: "Input was sent but a fresh result frame could not be read. Do not repeat the action. Use view_shared_screen if sharing continues; if it disconnected, ask the user to inspect the result before reconnecting or doing anything else." },
+          detail: `${action.action} sent; visual result is unverified` };
       }
-      return { result, detail: `${action.action} sent to ${operation.source}; inspect the screen to verify` };
-    } finally { operation.release(); }
-  }
-  if (name === "verify_task" && args.outputs !== undefined) {
+    }
+    return { result, detail: `${action.action} sent to ${operation.source}; inspect the screen to verify` };
+  } finally { operation.release(); }
+}
+
+/** verify_task's output declarations and the coding review gate, before its plan is prepared and approved. */
+async function prepareVerifyTask(args: Record<string, unknown>, context: ToolContext, root: string, parentCoding: ReturnType<typeof codingTask>) {
+  if (args.outputs !== undefined) {
     if (context.runId) assertRunMayAct(db(), context.runId);
     const paths = declaredArtifactPaths(args.outputs, root, { existingFiles: true });
     assertOutputArtifactRoles(context.runId, paths);
@@ -520,7 +579,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     recordRunArtifacts(context.runId, root, paths, "declared_output");
     if (context.runId) acknowledgeArtifactScope(context.runId, root);
   }
-  if (name === "verify_task" && parentCoding && context.runId && context.verificationIntent !== "resume") {
+  if (parentCoding && context.runId && context.verificationIntent !== "resume") {
     const { codingReviewState } = await import("../team/codingOrchestration");
     const review = codingReviewState(context.runId);
     // Initial baseline checks remain available. Once a worker returns, inspect the source before testing it;
@@ -529,12 +588,25 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     // must be read. Existing output source still has to be inspected first.
     if (review?.childRunId && review.phase !== "implementation") throw new Error(`Coding review incomplete: ${review.reason}`);
   }
-  const verificationPlan = name === "verify_task" ? prepareVerificationPlan(context.conversationId, root, context.runId) : undefined;
-  const approvalArgs = verificationPlan ? { checks: [...(verificationPlan.contract ? activeChecks(verificationPlan.contract) : []).filter(check => check.kind === "command"),
+  return prepareVerificationPlan(context.conversationId, root, context.runId);
+}
+
+/** What the approval card shows: a verification's commands and project checks, an install's plan, or the arguments. */
+function approvalArguments(name: string, args: Record<string, unknown>, root: string,
+  verificationPlan?: ReturnType<typeof prepareVerificationPlan>): Record<string, unknown> {
+  return verificationPlan ? { checks: [...(verificationPlan.contract ? activeChecks(verificationPlan.contract) : []).filter(check => check.kind === "command"),
     ...verificationPlan.projectChecks.checks.map(item => ({ ...item.check, cwd: item.cwd, ...(item.script ? { script: item.script } : {}) }))], projectChecks: verificationPlan.projectChecks }
     : name === "install_mcp_server" ? { ...args, plan: mcpSetupPlan(args, root) } : name === "ensure_runtime" ? { ...args, plan: developmentPlan(args.runtime as "python" | "node", root) } : name === "install_skill" ? { ...args, plan: skillInstallPlan(String(args.repository), String(args.skill)), runtimeSetup: developmentPlan("node", root) } : args;
-  await approveCodingAction(name, approvalArgs, context, root);
-  context.signal?.throwIfAborted();
+}
+
+/** One admitted and approved call, as executeTool prepared it. */
+type AdmittedCall = { name: string; args: Record<string, unknown>; context: ToolContext; root: string;
+  computerAccess: ReturnType<typeof assertComputerToolAccess>; parentCoding: ReturnType<typeof codingTask>;
+  verificationPlan?: ReturnType<typeof prepareVerificationPlan> };
+
+/** The call's own work, inside its workspace operation (runToolOperation). */
+async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
+  const { name, args, context, root, computerAccess, parentCoding, verificationPlan } = call;
   const finishMutation = async (file: ReturnType<typeof writeWorkspaceFile>, detail: string, redirected = false) => {
     if (context.runId && context.emit) publishCodeProgress({ id: `${context.runId}:${file.path}`, runId: context.runId, root,
       path: file.path, content: "", phase: "saved", operation: name === "edit_file" ? "edit" : "write", sha256: file.sha256 }, context.emit);
@@ -548,17 +620,6 @@ export const executeTool: ToolRunner = async (name, args, context) => {
       return { result: { ...file, verification: { command: args.verify_command, exitCode: null, cancelled: Boolean(context.signal?.aborted) }, error: String(error), cancelled: Boolean(context.signal?.aborted) }, detail: `${detail}; verification interrupted` };
     }
   };
-  const admit = () => {
-    const current = assertComputerToolAccess(name, context);
-    if (JSON.stringify(computerAccess) !== JSON.stringify(current)) throw notStarted(new Error("Computer access changed during this action. Start a new task with the current permissions."));
-    if (invalidatesVerification(name)) {
-      if (context.runId) markTaskAction(context.runId);
-      saveVerification(context.conversationId, null);
-    }
-    declareRunArtifacts(context.runId, root, declaredOutputs, name);
-    if (["run_command", "mcp_call"].includes(name)) noteArtifactScope(context.runId, args.outputs !== undefined);
-  };
-  const perform = async (): Promise<ToolOutcome> => {
   // Approval and a queued workspace operation can outlive a settings change.
   const currentComputerAccess = assertComputerToolAccess(name, context);
   if (JSON.stringify(computerAccess) !== JSON.stringify(currentComputerAccess)) throw new Error("Computer access changed during this action. Start a new task with the current permissions.");
@@ -950,25 +1011,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
     }
     default: throw new Error(`No runner for ${name}.`);
   }
-  };
-  const performAndRecord = async () => {
-    // Calls without a run have no durable operation transaction; preserve their local invalidation.
-    if (!context.runId && invalidatesVerification(name)) admit();
-    let outcome = await perform();
-    const guidance = name === "run_command" ? testFailureGuidance(outcome.result as Parameters<typeof testFailureGuidance>[0],
-      context.runId ? registeredArtifacts(context.runId, true).filter(row => row.temporary).map(row => row.path) : [], root) : undefined;
-    if (guidance) outcome = { ...outcome, result: { testFailureGuidance: guidance, ...outcome.result as object } };
-    const value = outcome.result as { path?: unknown; verified?: unknown; pictures?: { path?: unknown }[] } | null;
-    const returned = [...FILE_WRITERS, "browser"].includes(name) && value?.verified === true && typeof value.path === "string" ? [value.path] : [];
-    if (name === "mcp_call" && Array.isArray(value?.pictures)) for (const picture of value.pictures) if (typeof picture.path === "string") returned.push(picture.path);
-    const paths = [...new Set([...declaredOutputs, ...declaredArtifactPaths(returned, root)])];
-    const purpose = name === "write_file" && args.purpose ? args.purpose === "temporary" : undefined;
-    const artifacts = recordRunArtifacts(context.runId, root, paths, name, purpose);
-    return artifacts.length ? { ...outcome, result: { ...outcome.result as Record<string, unknown>, artifacts,
-      ...(artifacts.some(file => !file.sha256) ? { artifactWarning: "Some declared outputs are missing or unreadable. Verification must pass before claiming delivery." } : {}) } } : outcome;
-  };
-  return runToolOperation(name, args, context.runId, root, performAndRecord, { signal: context.signal, progress: context.progress, until: context.waitUntil, admit });
-};
+}
 
 /**
  * A specialist writes only the files its coordinator assigned. generate_image needs an explicit path for the same
