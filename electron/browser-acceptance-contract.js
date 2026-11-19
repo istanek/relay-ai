@@ -194,7 +194,9 @@ export function normalizeBrowserSteps(steps = []) {
 }
 
 /** Steps the page's own controls answer. The rest (reload, viewport, wait, wait_for) the verifier carries out itself. */
-const PAGE_INTERACTIONS = ["click", "fill", "select", "focus", "press"];
+export const PAGE_INTERACTIONS = ["click", "fill", "select", "focus", "press"];
+/** Whether steps use the page's controls. */
+export const usesPageControls = (steps = []) => steps.some(step => PAGE_INTERACTIONS.includes(step.action));
 
 /**
  * Whether an assertion says something about its steps only when it was not already true before them. That holds when
@@ -203,7 +205,7 @@ const PAGE_INTERACTIONS = ["click", "fill", "select", "focus", "press"];
  * fresh page as well passes on a page whose controls do nothing; the verifier says so on the result
  * (electron/html-verifier.js), and it stays a pass.
  */
-export const comparableBeforeSteps = (assertion, steps = []) => steps.some(step => PAGE_INTERACTIONS.includes(step.action))
+export const comparableBeforeSteps = (assertion, steps = []) => usesPageControls(steps)
   && !PAGE_ASSERTIONS.includes(assertion.assertion) && !assertion.animated;
 
 /** How long one page may take: a base budget plus every explicit wait. */

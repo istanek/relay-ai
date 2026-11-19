@@ -12,7 +12,8 @@
  *    an app behaves correctly).
  * There are no style rules. Error messages say what to change.
  */
-import { BROWSER_ASSERTIONS, BROWSER_LIMITS, normalizeBrowserAssertion, normalizeBrowserSteps, PAGE_ASSERTIONS, type PRESS_KEY_EVENTS } from "../../electron/browser-acceptance-contract.js";
+import { BROWSER_ASSERTIONS, BROWSER_LIMITS, normalizeBrowserAssertion, normalizeBrowserSteps, PAGE_ASSERTIONS, PAGE_INTERACTIONS,
+  type PRESS_KEY_EVENTS } from "../../electron/browser-acceptance-contract.js";
 
 export const CHECK_KINDS = [
   "file_exists",       // target exists as a file
@@ -136,8 +137,8 @@ export function checkProves(kind: RequirementKind, spec: CheckSpec): boolean {
   return spec.kind === "command" || spec.kind === "source_read" || (spec.kind === "browser" && exercisesPage(spec));
 }
 
-/** Steps that use the page as a visitor would. viewport, wait and wait_for only set the scene. */
-const INTERACTIONS = new Set(["click", "fill", "select", "press", "focus", "reload"]);
+/** Steps that use the page as a visitor would: its own controls, and loading it again. viewport, wait and wait_for only set the scene. */
+const INTERACTIONS = new Set([...PAGE_INTERACTIONS, "reload"]);
 
 /**
  * A browser check exercises the page when it uses it (an interaction step), or when its assertion is about the page
