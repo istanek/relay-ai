@@ -10,10 +10,12 @@ how a run ends in one place, and every limit of a task contract beside the rule 
 - **Checks press the navigation keys.** A browser check's `press` step takes the arrow keys, Home, End, PageUp and
   PageDown, besides Escape, Enter, Tab, Shift+Tab and Space. A slider, a radio group, a list or a game can now be
   checked the way a keyboard user works it; before, the agent had to add other controls to the page to test them.
-  A check still cannot type characters (that is `fill`) or press a shortcut with Ctrl, Alt or Meta.
+  A check still cannot type characters (that is `fill`) or press a shortcut with Ctrl, Alt or Meta. `fill` types
+  into a text or number field, and the description of a check's steps now says that a slider moves with focus and
+  press: in a test of this release, a model filled a slider and had to correct two checks.
 - **One list for correcting checks.** The agent's `revise_checks` tool takes one list: each item is either a new
   check for a requirement, or a replacement for a wrong check with the reason. The tool's description is shorter, so
-  every request of a coordinator is about 560 tokens smaller, which matters most for local models with small
+  every request of a coordinator is about 520 tokens smaller, which matters most for local models with small
   context windows.
 - **"Request did not arrive".** When the model's server receives only part of a request twice in a row, as a VPN or
   an unstable network can cause, the chat says that the connection broke off while the request was being sent and
