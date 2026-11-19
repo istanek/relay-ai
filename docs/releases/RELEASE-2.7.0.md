@@ -13,6 +13,10 @@ how a run ends in one place, and every limit of a task contract beside the rule 
   A check still cannot type characters (that is `fill`) or press a shortcut with Ctrl, Alt or Meta. `fill` types
   into a text or number field, and the description of a check's steps now says that a slider moves with focus and
   press: in a test of this release, a model filled a slider and had to correct two checks.
+- **A reload alone does not prove a behavior.** A check whose only step reloads the page reads what the page shows
+  when it opens, so it no longer proves that something works; after a click or a key press, a reload still shows
+  that the result stays. In a test of this release, "Total: 100", written in the page's HTML, covered "raising one
+  slider lowers the others", and the run completed without a check that one slider lowered another.
 - **One list for correcting checks.** The agent's `revise_checks` tool takes one list: each item is either a new
   check for a requirement, or a replacement for a wrong check with the reason. The tool's description is shorter, so
   every request of a coordinator is about 520 tokens smaller, which matters most for local models with small

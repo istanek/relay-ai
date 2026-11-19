@@ -27,6 +27,8 @@ What to look for:
 - **The checks.** Run details shows checks that focus a slider and press ArrowUp, ArrowDown, Home or End. A run
   that adds number inputs or buttons to the page only so that it can test it, that fills a slider in a check, or
   that says a check cannot press these keys, is worth reporting with the run record.
+- **Raising one lowers the others.** That requirement needs a check that reads another slider after the keys. One
+  covered only by the total, or by the slider the keys moved, is worth reporting with the run record.
 - **A corrected check.** If the agent replaces a check, Run details lists it under "Replaced checks" with the
   reason, and the replacement belongs to the same requirement as the check it replaced.
 - **The end.** A completed run has every requirement covered by passing checks, and the sliders in the preview
