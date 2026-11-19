@@ -107,7 +107,7 @@ coordinator's tool definitions about 600 tokens smaller than two lists would:
 | List | Effect |
 |---|---|
 | `checks`, an item with `requirement` | A new check for that requirement. A check equal in every field to an active one (`sameSpec`) is a no-op. One that asserts the same thing as an active check after different steps (`sameSubject`) is added, and the answer says that both stay active and the older one should be replaced if it is outdated |
-| `checks`, an item with `check` and `reason` | Replaces that check: a reason of at least 10 characters, and the new check. The old check must be active (a superseded one answers with the id of its replacement) and the new one must differ. It stays with the old check's requirement; naming another requirement as well is refused. The old check becomes `superseded` with `supersededBy`; the new one records `replaces` and `reason`. When an identical active check already exists for that requirement, it becomes the replacement, so no scenario runs twice. An item with neither field is refused |
+| `checks`, an item with `check` and `reason` | Replaces that check: a reason of at least 10 characters, and the new check. The old check must be active and the new one must differ. A superseded one answers with the check now in force for it (`inForce`: the active end of its replacements) and both ways on: replace that check, or add a check to the requirement. One wrong check is often corrected into two, both sent as its replacement, and the second is the one refused. It stays with the old check's requirement; naming another requirement as well is refused. The old check becomes `superseded` with `supersededBy`; the new one records `replaces` and `reason`. When an identical active check already exists for that requirement, it becomes the replacement, so no scenario runs twice. An item with neither field is refused |
 | `projectChecks` | Links project checks the harness discovered (section 9) to a requirement by name. A name the workspace does not have is refused with the list of available ones. Only a project *test* proves a behavior requirement; a build or typecheck proves an artifact only (`projectCheckRunsBehavior`) |
 | `reviews` | Adds review obligations. A reviewer must be a teammate of the owner, the owner must have `delegate_tasks`, and the paths must be exact files inside the workspace (`mergeReviews`, `dropInvalidReviews`) |
 
@@ -125,10 +125,12 @@ schemas (`contractToolDefinitions`) read them, and the argument validator enforc
 **What the tools answer.** A call is saved in part: valid items are saved, and each refused item comes back in
 `notSaved` as `{ at, problems }`, where `at` names the item (`requirements[1].checks[0]`, `checks[0]`) and `problems`
 say what to change. The result also has `saved`, the new `version`, `contract` (`contractForModel`: the ids later
-calls use) and a `note` that tells four cases apart: saved and ready for `verify_task`; saved, but the named
-requirements still need a check that can prove them; "Nothing changed: the contract already says this."; and "Nothing
-was saved: every change in this call was refused". An input that saves nothing (`ContractError`: for instance changed
-requirements after work started, or a limit exceeded) fails the call with its message and "Nothing was saved."
+calls use) and a `note` that says what to do next, one case each: saved and ready for `verify_task`; saved, but the
+named requirements still need a check that can prove them; "Saved in part", with the number of refused changes;
+"Nothing changed: the contract already says this."; and "Nothing was saved: every change in this call was refused".
+The two notes with refused changes share one sentence (correct them and send them again), and "Saved in part" does
+not name `verify_task`: the next step is the correction. An input that saves nothing (`ContractError`: for instance
+changed requirements after work started, or a limit exceeded) fails the call with its message and "Nothing was saved."
 
 ## 4. The check vocabulary
 

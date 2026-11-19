@@ -47,6 +47,30 @@ test("a call whose every change is refused says so, instead of claiming the cont
   assert.match(refused.result.notSaved[0].problems.join(" "), /outside the workspace/);
 });
 
+test("a call saved in part says so and asks for the refused part again, instead of sending the model on to verify", async () => {
+  // Live run of 2026-11-19: "Saved. Run verify_task" answered a call whose second check had been refused, and the run
+  // completed without the check that read the other slider.
+  const { context } = setup();
+  await executeTool("set_task_contract", { objective: "Keep the notes", requirements }, context);
+  const fix = { check: "c1", reason: "The heading is spelled without the hash in the rendered notes.", kind: "file_contains", target: "notes.md", expected: "Notes" };
+  const part = await executeTool("revise_checks", { checks: [fix, { check: "c1", kind: "file_exists", target: "notes.md" }] }, context);
+  assert.equal(part.result.saved, true);
+  assert.equal(part.result.note, "Saved in part: 1 of this call's changes was refused. notSaved says why for each; correct them and send them again.");
+  assert.match(part.result.notSaved[0].problems[0], /^c1 was already replaced by c2: to correct that check, replace c2; to add another check to r1, name the requirement/);
+  const whole = await executeTool("revise_checks", { checks: [{ requirement: "r1", kind: "file_exists", target: "notes.md" }] }, context);
+  assert.equal(whole.result.notSaved, undefined);
+  assert.equal(whole.result.note, "Saved. Run verify_task once the work is ready; it runs every active check.");
+});
+
+test("a call saved in part still names the requirement that no saved check can prove", async () => {
+  const { context } = setup();
+  const opens = { requirement: "The notes open in a browser", kind: "behavior", checks: [{ kind: "file_exists", target: "../elsewhere/notes.md" }] };
+  const part = await executeTool("set_task_contract", { objective: "Keep the notes", requirements: [...requirements, opens] }, context);
+  assert.equal(part.result.saved, true);
+  assert.equal(part.result.note, "Saved in part: 1 of this call's changes was refused. notSaved says why for each; correct them and send them again. "
+    + "r2 still need a check that can prove them; add one with revise_checks.");
+});
+
 test("a call in the shape of add and replace, copied from an earlier run, is told the one list it takes", async () => {
   const { context } = setup();
   await executeTool("set_task_contract", { objective: "Keep the notes", requirements }, context);

@@ -218,7 +218,14 @@ function replaceCheck(contract: TaskContract, id: string, requirementRef: string
   ctx: ContractContext): string[] {
   const old = contract.checks.find(check => check.id === id);
   if (!old) return [`unknown check ${JSON.stringify(id)}; active checks: ${activeIds(contract)}`];
-  if (old.state !== "active") return [`${old.id} was already replaced by ${old.supersededBy}; replace that one instead`];
+  if (old.state !== "active") {
+    // One wrong check is often corrected into two, both sent as its replacement. The second was told only "replace
+    // that one instead", which would have removed the first: the check that read the other slider was lost, and the
+    // requirement stayed covered by the slider the keys moved (live run of 2026-11-19). Both ways on are named.
+    const current = inForce(contract, old);
+    return [`${old.id} was already replaced by ${current.id}: to correct that check, replace ${current.id}; `
+      + `to add another check to ${old.requirement}, name the requirement (requirement) and leave out check and reason`];
+  }
   if (requirementRef !== undefined && findRequirement(contract, requirementRef)?.id !== old.requirement) {
     return [`${old.id} proves ${old.requirement}, and its replacement stays there; to add a check to ${requirementRef}, leave out check and reason`];
   }
@@ -241,6 +248,12 @@ function replaceCheck(contract: TaskContract, id: string, requirementRef: string
   old.supersededBy = replacement.id;
   if (!twin) contract.checks.push(replacement);
   return [];
+}
+
+/** The check in force for a replaced one: the active end of its replacements, since a replacement can be replaced too. */
+function inForce(contract: TaskContract, check: ContractCheck): ContractCheck {
+  const next = check.state === "active" ? undefined : contract.checks.find(item => item.id === check.supersededBy);
+  return next ? inForce(contract, next) : check;
 }
 
 // ---------------------------------------------------------------------------------------------------------

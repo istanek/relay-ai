@@ -161,11 +161,15 @@ export async function runContractTool(name: string, args: Record<string, unknown
   const needsChecks = status.requirements.filter(item => item.needsCheck);
   const overlap = update.overlaps?.length
     ? ` ${update.overlaps.map(item => `${item.added} asserts the same as ${item.existing} after other steps`).join("; ")}: both stay active, so if the older one is outdated, replace it instead.` : "";
-  // Unchanged because it already said this, or because every change was refused: two different things to do next.
-  const refused = "Nothing was saved: every change in this call was refused. notSaved says why for each; correct them and send them again.";
-  const note = !update.changed ? (rejected.length ? refused : "Nothing changed: the contract already says this.")
-    : (needsChecks.length ? `Saved. ${needsChecks.map(item => item.id).join(", ")} still need a check that can prove them; add one with revise_checks.`
-      : "Saved. Run verify_task once the work is ready; it runs every active check.") + overlap;
+  // The note says what to do next. Refused changes come first, in one sentence whether none of the call was saved or a
+  // part of it: a call saved in part used to answer "Saved. Run verify_task", and the model went on without the check
+  // it had been refused (live run of 2026-11-19). Unchanged because the contract already said this is a third case.
+  const correct = "notSaved says why for each; correct them and send them again.";
+  const needs = needsChecks.length ? ` ${needsChecks.map(item => item.id).join(", ")} still need a check that can prove them; add one with revise_checks.` : "";
+  const note = !update.changed
+    ? (rejected.length ? `Nothing was saved: every change in this call was refused. ${correct}` : "Nothing changed: the contract already says this.")
+    : (rejected.length ? `Saved in part: ${rejected.length} of this call's changes ${rejected.length === 1 ? "was" : "were"} refused. ${correct}${needs}`
+      : `Saved.${needs || " Run verify_task once the work is ready; it runs every active check."}`) + overlap;
   return {
     result: {
       saved: update.changed,

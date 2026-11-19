@@ -115,6 +115,24 @@ test('one list of checks: an item names the requirement it adds to, or the check
   assert.equal(mixed.contract.checks.at(-1).target, 'out/report.txt');
 });
 
+test('a check replaced earlier answers with the check in force and both ways on: correct that one, or add to its requirement', () => {
+  // Live run of 2026-11-19: one wrong check was corrected into two, both sent as its replacement. The second, the one
+  // that read the other slider, was told only "replace that one instead", which would have removed the first.
+  const first = { check: 'c1', reason: 'The page offers the sites in a <select>, not as cards.', kind: 'browser', target: page, assertion: 'count', selector: '#site-select option', expected: '3' };
+  const second = { kind: 'browser', target: page, assertion: 'visible', selector: '#site-select' };
+  const both = reviseChecks({ checks: [first, { check: 'c1', ...second }] }, base(), frozen);
+  assert.deepEqual(both.rejected, [{ at: 'checks[1]', problems: [
+    'c1 was already replaced by c3: to correct that check, replace c3; to add another check to r1, name the requirement (requirement) and leave out check and reason'] }]);
+  assert.deepEqual(both.contract.checks.map(c => [c.id, c.state]), [['c1', 'superseded'], ['c2', 'active'], ['c3', 'active']], 'the first replacement is saved');
+  // Sent again the way the answer names, it stands beside the first.
+  const again = reviseChecks({ checks: [{ requirement: 'r1', ...second }] }, both.contract, frozen);
+  assert.deepEqual(again.rejected, []);
+  assert.deepEqual(again.contract.checks.filter(c => c.state === 'active' && c.requirement === 'r1').map(c => c.id), ['c3', 'c4']);
+  // A replacement replaced in turn: the answer names the check in force, not the one in between.
+  const twice = reviseChecks({ checks: [{ ...first, check: 'c3', reason: 'The select has a placeholder option as well.', expected: '4' }] }, both.contract, frozen).contract;
+  assert.match(reviseChecks({ checks: [first] }, twice, frozen).rejected[0].problems[0], /^c1 was already replaced by c4: to correct that check, replace c4; /);
+});
+
 test('adding a check that already exists is a no-op, so retries do not look like progress', () => {
   const contract = base();
   const result = reviseChecks({ checks: [{ requirement: 'r2', kind: 'file_not_contains', target: page, expected: 'cdn.' }] }, contract, frozen);
