@@ -115,10 +115,12 @@ coordinator's tool definitions about 600 tokens smaller than two lists would:
 `lib/review/pathDigest.ts`; for a folder, every file under it, up to 5,000). A later check for the same path, however
 spelled, inherits the first baseline, so replacing a check after an edit cannot make the edited file the original.
 
-**Limits.** 64 requirements (`MAX_REQUIREMENTS`) of up to 300 characters; 200 active checks (`MAX_CHECKS`; a
-replacement keeps the number, so a full contract can still be corrected); 2,000 ledger entries including superseded
-ones (`MAX_LEDGER`); 12 reviewers (`MAX_REVIEWS`) with 1 to 32 paths each. One call carries up to 32 checks per
-requirement, or 32 items of `revise_checks` (`contractToolDefinitions`).
+**Limits.** 64 requirements of up to 300 characters; 200 active checks (`MAX_CHECKS`; a replacement keeps the
+number, so a full contract can still be corrected); 2,000 ledger entries including superseded ones (`MAX_LEDGER`);
+12 reviewers with 1 to 32 paths each. One call carries up to 32 checks per requirement, or 32 items of
+`revise_checks`. Each bound is defined once, where it is enforced: `CONTRACT_LIMITS` (`lib/harness/contract.ts`),
+`CHECK_LIMITS` (`lib/harness/checks.ts`) and `BROWSER_LIMITS` (`electron/browser-acceptance-contract.js`); the tool
+schemas (`contractToolDefinitions`) read them, and the argument validator enforces the schema.
 
 **What the tools answer.** A call is saved in part: valid items are saved, and each refused item comes back in
 `notSaved` as `{ at, problems }`, where `at` names the item (`requirements[1].checks[0]`, `checks[0]`) and `problems`

@@ -103,13 +103,19 @@ export type ContractUpdate = { contract: TaskContract; rejected: Rejection[]; ch
 /** An input error that prevents saving anything. Its message tells the model what to do instead. */
 export class ContractError extends Error {}
 
-const MAX_REQUIREMENTS = 64;
+/**
+ * The bounds of a contract. contract.ts enforces those its rules read; the argument validator enforces all of them
+ * against the contract tools' schemas, which take them from here (lib/review/taskContractTools.ts). requirement bounds a
+ * requirement's text and a reference to one; projectCheckNames, the project checks one requirement names.
+ */
+export const CONTRACT_LIMITS = { objective: 1000, requirements: 64, requirement: 300, checksPerRequirement: 32, projectCheckNames: 16,
+  projectCheckName: 300, reviseItems: 32, projectCheckLinks: 16, checkId: 20, reason: 1500, reviews: 12, reviewer: 100, reviewPaths: 32,
+  path: 512 } as const;
 /** Checks in force. Replacing a check keeps this number, so a full contract can still be corrected. */
 const MAX_CHECKS = 200;
 /** The whole ledger, replaced checks included: a storage bound, far above what a task reaches. */
 const MAX_LEDGER = 2000;
 const overLimit = (contract: TaskContract) => activeChecks(contract).length > MAX_CHECKS || contract.checks.length > MAX_LEDGER;
-const MAX_REVIEWS = 12;
 
 /**
  * set_task_contract. Before work starts it defines (or fully redefines) the contract. After work started, the
@@ -117,11 +123,11 @@ const MAX_REVIEWS = 12;
  * different requirements is refused with a pointer to revise_checks.
  */
 export function defineContract(input: DefineInput, previous: TaskContract | null, ctx: ContractContext): ContractUpdate {
-  const objective = text(input?.objective, "objective", 1000);
+  const objective = text(input?.objective, "objective", CONTRACT_LIMITS.objective);
   const rows = Array.isArray(input?.requirements) ? input.requirements : [];
   if (!rows.length) throw new ContractError("Give at least one requirement: what the user asked for, each with the checks that prove it.");
-  if (rows.length > MAX_REQUIREMENTS) throw new ContractError(`At most ${MAX_REQUIREMENTS} requirements.`);
-  const texts = rows.map((row, index) => text(row?.requirement, `requirements[${index}].requirement`, 300));
+  if (rows.length > CONTRACT_LIMITS.requirements) throw new ContractError(`At most ${CONTRACT_LIMITS.requirements} requirements.`);
+  const texts = rows.map((row, index) => text(row?.requirement, `requirements[${index}].requirement`, CONTRACT_LIMITS.requirement));
   const duplicate = texts.find((value, index) => texts.indexOf(value) !== index);
   if (duplicate) throw new ContractError(`Requirement ${JSON.stringify(duplicate)} appears twice; give it once with all its checks.`);
   rows.forEach((row, index) => {
@@ -228,7 +234,7 @@ function replaceCheck(contract: TaskContract, id: string, requirementRef: string
     && sameSpec(check, normalized));
   const replacement = twin ?? newCheck(contract, spec, old.requirement, ctx);
   replacement.replaces = old.id;
-  replacement.reason = reason.slice(0, 1500);
+  replacement.reason = reason.slice(0, CONTRACT_LIMITS.reason);
   if (ctx.frozen) replacement.revisedAfterFreeze = true;
   old.state = "superseded";
   old.supersededBy = replacement.id;
@@ -487,11 +493,12 @@ function mergeReviews(existing: ReviewObligation[], additions: ReviewObligation[
     const reviewer = typeof review?.reviewer === "string" ? review.reviewer.trim() : "";
     const paths = Array.isArray(review?.paths) ? review.paths.map(path => String(path).trim().replaceAll("\\", "/")) : [];
     const problems: string[] = [];
-    if (!reviewer || reviewer.length > 100) problems.push("reviewer is the teammate's id");
-    if (!paths.length || paths.length > 32) problems.push("paths lists 1-32 workspace files the reviewer must read");
+    if (!reviewer || reviewer.length > CONTRACT_LIMITS.reviewer) problems.push("reviewer is the teammate's id");
+    if (!paths.length || paths.length > CONTRACT_LIMITS.reviewPaths)
+      problems.push(`paths lists 1-${CONTRACT_LIMITS.reviewPaths} workspace files the reviewer must read`);
     for (const path of paths) {
       if (/[*?]/.test(path)) problems.push(`${path}: list exact files, not patterns`);
-      else if (!path || path.length > 512 || path.includes("\0") || /^[a-z]:|^\//i.test(path) || path.split("/").some(part => part === ".."))
+      else if (!path || path.length > CONTRACT_LIMITS.path || path.includes("\0") || /^[a-z]:|^\//i.test(path) || path.split("/").some(part => part === ".."))
         problems.push(`${path}: use a path relative to the workspace`);
     }
     if (problems.length) { rejected.push({ at, problems }); continue; }
@@ -499,7 +506,7 @@ function mergeReviews(existing: ReviewObligation[], additions: ReviewObligation[
     if (current) current.paths = [...new Set([...current.paths, ...paths])];
     else reviews.push({ reviewer, paths: [...new Set(paths)] });
   }
-  if (reviews.length > MAX_REVIEWS) throw new ContractError(`At most ${MAX_REVIEWS} reviewers.`);
+  if (reviews.length > CONTRACT_LIMITS.reviews) throw new ContractError(`At most ${CONTRACT_LIMITS.reviews} reviewers.`);
   return reviews;
 }
 

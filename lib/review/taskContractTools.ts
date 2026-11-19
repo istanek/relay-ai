@@ -6,11 +6,11 @@
  * The rules live in lib/harness/contract.ts and lib/harness/checks.ts. This file only gathers what those pure
  * modules need (the saved contract, whether work has started, the role, the workspace) and saves the result.
  */
-import { BROWSER_ASSERTIONS, BROWSER_STEP_ACTIONS, MAX_STEP_WAIT_MS, PRESS_KEYS } from "../../electron/browser-acceptance-contract.js";
+import { BROWSER_ASSERTIONS, BROWSER_LIMITS, BROWSER_STEP_ACTIONS, MAX_STEP_WAIT_MS, PRESS_KEYS } from "../../electron/browser-acceptance-contract.js";
 import { getAgentState, getRun, listMessages, saveContract } from "../storage/db";
 import { bots, getBot } from "../team/bots";
-import { CHECK_KINDS, REQUIREMENT_KINDS, type CheckSpec } from "../harness/checks";
-import { activeChecks, ContractError, contractForModel, contractStatus, defineContract, reviseChecks, type ContractUpdate, type DefineInput, type Rejection,
+import { CHECK_KINDS, CHECK_LIMITS, REQUIREMENT_KINDS, type CheckSpec } from "../harness/checks";
+import { activeChecks, CONTRACT_LIMITS, ContractError, contractForModel, contractStatus, defineContract, reviseChecks, type ContractUpdate, type DefineInput, type Rejection,
   type ReviseInput, type TaskContract } from "../harness/contract";
 import { pathDigest } from "./pathDigest";
 import { codingChildren, codingTask } from "../team/codingOrchestrationState";
@@ -29,35 +29,39 @@ export const CONTRACT_TOOLS = ["set_task_contract", "revise_checks"] as const;
 
 // ---------------------------------------------------------------------------------------------------------
 // Tool definitions. Property order matters for grammar-constrained local models: a value comes after the field
-// that gives it meaning (assertion, then selector, then expected).
+// that gives it meaning (assertion, then selector, then expected). Every bound is the one the harness enforces
+// (CONTRACT_LIMITS, CHECK_LIMITS, BROWSER_LIMITS).
 
 const text = (description: string, maxLength: number): Schema => ({ type: "string", description, maxLength });
 
 function checkProperties(allowCommands: boolean): Record<string, Schema> {
   return {
     kind: { type: "string", enum: CHECK_KINDS.filter(kind => allowCommands || kind !== "command") },
-    target: text("File or folder path, URL, shell command, or the workspace .html page for browser checks.", 2000),
-    description: text("Optional short label.", 160),
+    target: text("File or folder path, URL, shell command, or the workspace .html page for browser checks.", CHECK_LIMITS.target),
+    description: text("Optional short label.", CHECK_LIMITS.description),
     assertion: { type: "string", enum: [...BROWSER_ASSERTIONS], description: "Browser checks only." },
-    selector: text("Plain CSS selector (no text= or :has-text). Omit to check the whole page: text, overflow, console errors, requests.", 300),
-    expected: text("Text to find or forbid; stdout substring for command; exact number for count and source_read.", 1000),
-    ...(allowCommands ? { exitCode: { type: "integer", minimum: 0, maximum: 255, description: "command: exit code that passes; default 0." } } : {}),
-    minCount: { type: "integer", minimum: 1, maximum: 32 },
+    selector: text("Plain CSS selector (no text= or :has-text). Omit to check the whole page: text, overflow, console errors, requests.",
+      BROWSER_LIMITS.selector),
+    expected: text("Text to find or forbid; stdout substring for command; exact number for count and source_read.", CHECK_LIMITS.expected),
+    ...(allowCommands ? { exitCode: { type: "integer", minimum: 0, maximum: CHECK_LIMITS.exitCode, description: "command: exit code that passes; default 0." } } : {}),
+    minCount: { type: "integer", minimum: 1, maximum: BROWSER_LIMITS.minCount },
     animated: { type: "boolean", description: "webgl_rendered only: pixels keep changing." },
-    steps: { type: "array", maxItems: 24, description: "Browser setup on a fresh page, before the assertion.", items: { type: "object", properties: {
+    steps: { type: "array", maxItems: BROWSER_LIMITS.steps, description: "Browser setup on a fresh page, before the assertion.", items: { type: "object", properties: {
       action: { type: "string", enum: [...BROWSER_STEP_ACTIONS] },
-      selector: { type: "string", maxLength: 300 },
-      value: { type: "string", maxLength: 2000, description: "fill: text; select: option value or label." },
+      selector: { type: "string", maxLength: BROWSER_LIMITS.selector },
+      value: { type: "string", maxLength: BROWSER_LIMITS.value, description: "fill: text; select: option value or label." },
       ms: { type: "integer", minimum: 1, maximum: MAX_STEP_WAIT_MS, description: "wait: how long; wait_for: timeout." },
-      width: { type: "integer", minimum: 240, maximum: 2560 }, height: { type: "integer", minimum: 240, maximum: 1600 },
+      width: { type: "integer", minimum: BROWSER_LIMITS.width.min, maximum: BROWSER_LIMITS.width.max },
+      height: { type: "integer", minimum: BROWSER_LIMITS.height.min, maximum: BROWSER_LIMITS.height.max },
       key: { type: "string", enum: [...PRESS_KEYS] },
     }, required: ["action"] } },
   };
 }
 
-const reviewsSchema: Schema = { type: "array", maxItems: 12, description: "Each teammate review the user asked for. The task finishes only after that review of the current files.", items: { type: "object", properties: {
-  reviewer: text("Teammate id.", 100),
-  paths: { type: "array", maxItems: 32, description: "Workspace files the reviewer reads; they may be created later.", items: { type: "string", maxLength: 512 } },
+const reviewsSchema: Schema = { type: "array", maxItems: CONTRACT_LIMITS.reviews, description: "Each teammate review the user asked for. The task finishes only after that review of the current files.", items: { type: "object", properties: {
+  reviewer: text("Teammate id.", CONTRACT_LIMITS.reviewer),
+  paths: { type: "array", maxItems: CONTRACT_LIMITS.reviewPaths, description: "Workspace files the reviewer reads; they may be created later.",
+    items: { type: "string", maxLength: CONTRACT_LIMITS.path } },
 }, required: ["reviewer", "paths"] } };
 
 export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[] {
@@ -73,12 +77,13 @@ export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[
         + (allowCommands ? "A command check may run a script you write: keep that script in the workspace, it is part of the check. " : "")
         + "After work starts the requirements are fixed; use revise_checks to add or correct checks.",
       parameters: { type: "object", properties: {
-        objective: text("The goal in one sentence.", 1000),
-        requirements: { type: "array", maxItems: 64, items: { type: "object", properties: {
-          requirement: text("One thing the user asked for.", 300),
+        objective: text("The goal in one sentence.", CONTRACT_LIMITS.objective),
+        requirements: { type: "array", maxItems: CONTRACT_LIMITS.requirements, items: { type: "object", properties: {
+          requirement: text("One thing the user asked for.", CONTRACT_LIMITS.requirement),
           kind: { type: "string", enum: [...REQUIREMENT_KINDS] },
-          checks: { type: "array", maxItems: 32, items: check },
-          projectChecks: { type: "array", maxItems: 16, description: "Names of discovered project tests/builds that prove it.", items: { type: "string", maxLength: 300 } },
+          checks: { type: "array", maxItems: CONTRACT_LIMITS.checksPerRequirement, items: check },
+          projectChecks: { type: "array", maxItems: CONTRACT_LIMITS.projectCheckNames, description: "Names of discovered project tests/builds that prove it.",
+            items: { type: "string", maxLength: CONTRACT_LIMITS.projectCheckName } },
         }, required: ["requirement", "kind"] } },
         reviews: reviewsSchema,
       }, required: ["objective", "requirements"] } } },
@@ -88,13 +93,15 @@ export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[
         + "the old check stays visible as replaced. "
         + "Never replace a correct check to hide a real defect: fix the work instead.",
       parameters: { type: "object", properties: {
-        checks: { type: "array", maxItems: 32, items: { type: "object", properties: {
-          requirement: text("New check: the requirement id it proves, e.g. r2.", 300),
-          check: text("Replacement: id of the wrong check, e.g. c3.", 20),
-          reason: text("Replacement: why the old check was wrong.", 1500),
+        checks: { type: "array", maxItems: CONTRACT_LIMITS.reviseItems, items: { type: "object", properties: {
+          requirement: text("New check: the requirement id it proves, e.g. r2.", CONTRACT_LIMITS.requirement),
+          check: text("Replacement: id of the wrong check, e.g. c3.", CONTRACT_LIMITS.checkId),
+          reason: text("Replacement: why the old check was wrong.", CONTRACT_LIMITS.reason),
           ...check.properties }, required: ["kind", "target"] } },
-        projectChecks: { type: "array", maxItems: 16, items: { type: "object", properties: { requirement: text("Requirement id.", 300),
-          names: { type: "array", maxItems: 16, items: { type: "string", maxLength: 300 } } }, required: ["requirement", "names"] } },
+        projectChecks: { type: "array", maxItems: CONTRACT_LIMITS.projectCheckLinks, items: { type: "object", properties: {
+          requirement: text("Requirement id.", CONTRACT_LIMITS.requirement),
+          names: { type: "array", maxItems: CONTRACT_LIMITS.projectCheckNames, items: { type: "string", maxLength: CONTRACT_LIMITS.projectCheckName } } },
+        required: ["requirement", "names"] } },
         reviews: reviewsSchema,
       } } } },
   ];

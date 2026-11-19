@@ -12,7 +12,7 @@
  *    an app behaves correctly).
  * There are no style rules. Error messages say what to change.
  */
-import { BROWSER_ASSERTIONS, normalizeBrowserAssertion, normalizeBrowserSteps, PAGE_ASSERTIONS, type PRESS_KEY_EVENTS } from "../../electron/browser-acceptance-contract.js";
+import { BROWSER_ASSERTIONS, BROWSER_LIMITS, normalizeBrowserAssertion, normalizeBrowserSteps, PAGE_ASSERTIONS, type PRESS_KEY_EVENTS } from "../../electron/browser-acceptance-contract.js";
 
 export const CHECK_KINDS = [
   "file_exists",       // target exists as a file
@@ -57,6 +57,10 @@ export type RequirementKind = typeof REQUIREMENT_KINDS[number];
  * What the actor writing the check may use (a coding coordinator, for example, may not author commands), and what the
  * host knows about the workspace: whether a path is an existing folder, and whether it lies inside the workspace at all.
  */
+/** The bounds of every check, enforced by checkProblems; the contract tools' schemas state them. A browser check's own
+ * bounds are BROWSER_LIMITS. */
+export const CHECK_LIMITS = { target: 2000, description: 160, expected: BROWSER_LIMITS.expected, exitCode: 255 } as const;
+
 export type CheckPolicy = { allowCommands: boolean; isFolder?: (target: string) => boolean; insideWorkspace?: (target: string) => boolean };
 
 /** The fields a stored check keeps. Its description is derived from them when the model gave none. */
@@ -73,15 +77,17 @@ export function checkProblems(spec: CheckSpec, policy: CheckPolicy): string[] {
   if (!spec || typeof spec !== "object") return ["a check must be an object"];
   if (!CHECK_KINDS.includes(spec.kind)) return [`unknown kind ${JSON.stringify(spec.kind)}; use one of ${CHECK_KINDS.join(", ")}`];
   if (typeof spec.target !== "string" || !spec.target.trim()) problems.push("target is required");
-  else if (spec.target.length > 2000) problems.push("target is longer than 2000 characters");
+  else if (spec.target.length > CHECK_LIMITS.target) problems.push(`target is longer than ${CHECK_LIMITS.target} characters`);
   else if (WORKSPACE_KINDS.has(spec.kind) && /^[a-z][a-z0-9+.-]*:\/\//i.test(spec.target.trim()))
     problems.push(`${spec.kind} reads a file in the workspace; ${spec.target.trim().slice(0, 80)} is a URL`);
   else if (WORKSPACE_KINDS.has(spec.kind) && policy.insideWorkspace?.(spec.target.trim()) === false)
     problems.push(`${spec.target.trim().slice(0, 120)} is outside the workspace; a check reads files inside it`);
   else if (ONE_FILE_KINDS.has(spec.kind) && (/[\\/]\s*$/.test(spec.target) || policy.isFolder?.(spec.target.trim())))
     problems.push(`${spec.kind} checks one file; name the file, not the folder ${spec.target.trim()}`);
-  if (spec.description !== undefined && (typeof spec.description !== "string" || spec.description.length > 160)) problems.push("description must be text up to 160 characters");
-  if (spec.expected !== undefined && (typeof spec.expected !== "string" || spec.expected.length > 1000)) problems.push("expected must be text up to 1000 characters");
+  if (spec.description !== undefined && (typeof spec.description !== "string" || spec.description.length > CHECK_LIMITS.description))
+    problems.push(`description must be text up to ${CHECK_LIMITS.description} characters`);
+  if (spec.expected !== undefined && (typeof spec.expected !== "string" || spec.expected.length > CHECK_LIMITS.expected))
+    problems.push(`expected must be text up to ${CHECK_LIMITS.expected} characters`);
   if (spec.kind !== "browser") {
     const stray = BROWSER_ONLY_FIELDS.filter(field => spec[field] !== undefined);
     if (stray.length) problems.push(`${stray.join(", ")} belong to browser checks only`);
@@ -94,7 +100,8 @@ export function checkProblems(spec: CheckSpec, policy: CheckPolicy): string[] {
       break;
     case "command":
       if (!policy.allowCommands) problems.push("command checks are not available in this role; use file, browser or project checks");
-      if (spec.exitCode !== undefined && (!Number.isInteger(spec.exitCode) || spec.exitCode < 0 || spec.exitCode > 255)) problems.push("exitCode must be an integer from 0 to 255");
+      if (spec.exitCode !== undefined && (!Number.isInteger(spec.exitCode) || spec.exitCode < 0 || spec.exitCode > CHECK_LIMITS.exitCode))
+        problems.push(`exitCode must be an integer from 0 to ${CHECK_LIMITS.exitCode}`);
       break;
     case "source_url":
       if (!/^https?:\/\//i.test(spec.target ?? "")) problems.push("source_url needs an http(s) URL as target");

@@ -379,8 +379,6 @@ worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseli
   browser result (`lib/agent/runProgress.ts`, `lib/prompt/runEvidenceContext.ts`) and replies of the Electron
   main process (`lib/integrations/browserTool.ts`). The plan: a stored cause or a code beside each sentence, as
   `needsCheck` and `lib/team/codingReviewReasons.ts` already do for theirs.
-- **Limits stated twice.** The JSON schemas of the contract tools (`lib/review/taskContractTools.ts`) repeat the
-  limits that `lib/harness/` and `electron/browser-acceptance-contract.js` enforce; they agree, by hand.
 - **Names from before the contract.** One role is called owner, coordinator, orchestrator, main bot and parent;
   "handoff" also names a dispatch to the coding worker and its return (the glossary's word for the return is
   handback); and the older words acceptance and criteria remain in types, stored fields and some text a model reads

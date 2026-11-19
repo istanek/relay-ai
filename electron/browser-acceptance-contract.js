@@ -61,6 +61,10 @@ export const PRESS_KEY_EVENTS = {
 };
 export const PRESS_KEYS = Object.keys(PRESS_KEY_EVENTS);
 export const MAX_STEP_WAIT_MS = 10000;
+/** The bounds of a browser check, enforced here; the contract tools' schemas (lib/review/taskContractTools.ts) state them.
+ * expected is also the bound of every check's expected text (lib/harness/checks.ts). */
+export const BROWSER_LIMITS = { selector: 300, expected: 1000, minCount: 32, steps: 24, value: 2000,
+  width: { min: 240, max: 2560 }, height: { min: 240, max: 1600 } };
 /** How long a wait_for step waits when it names no time. */
 const DEFAULT_WAIT_FOR_MS = 5000;
 /** The verifier observes at most this many assertions on one page load; more are split over several loads. */
@@ -73,7 +77,7 @@ export const MAX_ASSERTIONS_PER_LOAD = 8;
 export function cssSelectorProblem(selector) {
   const value = String(selector ?? "").trim();
   if (!value) return "a CSS selector is required";
-  if (value.length > 300) return "the selector is longer than 300 characters";
+  if (value.length > BROWSER_LIMITS.selector) return `the selector is longer than ${BROWSER_LIMITS.selector} characters`;
   if (/^(?:text|xpath|css|id|data-testid|role)=/i.test(value) || value.includes(">>"))
     return `"${value}" is Playwright syntax; use plain CSS (for text, use the text_contains assertion on a CSS selector)`;
   if (/:(?:has-text|text|text-is|text-matches|contains|visible|nth-match|eq|first|last)\(/i.test(value) || /:(?:visible|first|last)\b(?!-)/.test(value))
@@ -91,13 +95,13 @@ export function normalizeBrowserAssertion(value) {
   const selector = named ?? (pageLevel ? "html" : BODY_BY_DEFAULT.includes(value.assertion) ? "body" : undefined);
   const selectorProblem = cssSelectorProblem(selector);
   if (selectorProblem) throw new Error(`Browser ${value.assertion} check: ${selectorProblem}.`);
-  if (value.minCount !== undefined && (!Number.isInteger(value.minCount) || value.minCount < 1 || value.minCount > 32))
-    throw new Error("minCount must be an integer from 1 to 32.");
+  if (value.minCount !== undefined && (!Number.isInteger(value.minCount) || value.minCount < 1 || value.minCount > BROWSER_LIMITS.minCount))
+    throw new Error(`minCount must be an integer from 1 to ${BROWSER_LIMITS.minCount}.`);
   if (value.animated !== undefined && (typeof value.animated !== "boolean" || value.assertion !== "webgl_rendered"))
     throw new Error("animated is only valid for webgl_rendered.");
   const needsText = TEXT_ASSERTIONS.includes(value.assertion);
-  if (needsText && (typeof value.expected !== "string" || value.expected.length > 1000))
-    throw new Error(`Browser ${value.assertion} check for ${selector} needs the expected text in "expected" (up to 1000 characters).`);
+  if (needsText && (typeof value.expected !== "string" || value.expected.length > BROWSER_LIMITS.expected))
+    throw new Error(`Browser ${value.assertion} check for ${selector} needs the expected text in "expected" (up to ${BROWSER_LIMITS.expected} characters).`);
   // Every text contains "", so such a check passes on any page and its opposite fails on any page.
   if (["text_contains", "text_not_contains"].includes(value.assertion) && !value.expected.trim())
     throw new Error(`Browser ${value.assertion} check for ${selector} needs the text to look for in "expected"; it is empty.`);
@@ -128,7 +132,7 @@ const pageTimeMs = steps => (steps.length ? STEPS_BASE_MS : LOAD_ONLY_MS)
 
 /** Normalizes setup steps or throws. No executable expressions, navigation, scripts or desktop input. */
 export function normalizeBrowserSteps(steps = []) {
-  if (!Array.isArray(steps) || steps.length > 24) throw new Error("Browser checks allow up to 24 setup steps.");
+  if (!Array.isArray(steps) || steps.length > BROWSER_LIMITS.steps) throw new Error(`Browser checks allow up to ${BROWSER_LIMITS.steps} setup steps.`);
   const normalized = steps.map((step, index) => {
     const at = `Step ${index + 1}`;
     if (!step || typeof step !== "object" || !BROWSER_STEP_ACTIONS.includes(step.action))
@@ -152,8 +156,10 @@ export function normalizeBrowserSteps(steps = []) {
     switch (step.action) {
       case "viewport":
         only("width", "height");
-        if (!Number.isInteger(step.width) || step.width < 240 || step.width > 2560 || !Number.isInteger(step.height) || step.height < 240 || step.height > 1600)
-          throw new Error(`${at}: viewport needs width 240-2560 and height 240-1600.`);
+        const { width, height } = BROWSER_LIMITS;
+        if (!Number.isInteger(step.width) || step.width < width.min || step.width > width.max
+          || !Number.isInteger(step.height) || step.height < height.min || step.height > height.max)
+          throw new Error(`${at}: viewport needs width ${width.min}-${width.max} and height ${height.min}-${height.max}.`);
         return { action: "viewport", width: step.width, height: step.height };
       case "press":
         only("key");
@@ -171,7 +177,8 @@ export function normalizeBrowserSteps(steps = []) {
       case "fill":
       case "select":
         only("selector", "value");
-        if (typeof step.value !== "string" || step.value.length > 2000) throw new Error(`${at} (${step.action}): value must be text up to 2000 characters.`);
+        if (typeof step.value !== "string" || step.value.length > BROWSER_LIMITS.value)
+          throw new Error(`${at} (${step.action}): value must be text up to ${BROWSER_LIMITS.value} characters.`);
         return { action: step.action, selector: selector(), value: step.value };
       default: // click, focus
         only("selector");
