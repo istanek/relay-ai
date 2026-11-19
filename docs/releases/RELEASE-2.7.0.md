@@ -21,6 +21,12 @@ how a run ends in one place, and every limit of a task contract beside the rule 
   check for a requirement, or a replacement for a wrong check with the reason. The tool's description is shorter, so
   every request of a coordinator is about 520 tokens smaller, which matters most for local models with small
   context windows.
+- **A call saved in part says so.** When the agent sends several checks and one is refused, the answer opens with
+  "Saved in part" and asks for the refused change again; before, it read "Saved" and named the verification as the
+  next step. A check sent as the second replacement of one wrong check is told both ways on: correct the first
+  replacement, or add the check to the requirement. In a test of this release, the check that read a second slider
+  was refused this way, and the run completed with "raising one lowers the others" covered only by the slider the
+  keys moved.
 - **"Request did not arrive".** When the model's server receives only part of a request twice in a row, as a VPN or
   an unstable network can cause, the chat says that the connection broke off while the request was being sent and
   that Continue sends it again. Before, it read like an error of the model.
