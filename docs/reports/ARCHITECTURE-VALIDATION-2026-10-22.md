@@ -4,12 +4,14 @@ Aktuální lokální náhled a navazující opravy limitů, obrázkového kontex
 popisuje [novější protokol](LIMITS-CONTEXT-VALIDATION-2026-10-22.md). Níže zůstávají
 výsledky předchozího sestavení V4; spouštěcí CMD nyní míří na novější náhled.
 
+Cesty k důkazům (`tests/.tmp/…`) jmenují soubory počítače, na kterém ověření proběhlo; v repozitáři nejsou.
+
 Tento protokol navazuje na [audit](ARCHITECTURE-REVIEW.md) a
 [popis implementace A01–A12](ARCHITECTURE-IMPLEMENTATION-2026-10-22.md).
 Záznamy níže rozlišují skutečnou modelovou inferenci, skutečný lokální běh
 a automatizované testy s řízenými odpověďmi. Počty překrývajících se sad se nesčítají.
 
-[Souhrnný finální důkaz](../../tests/.tmp/architecture-final-proof.json) kontroluje
+Souhrnný finální důkaz (`tests/.tmp/architecture-final-proof.json`) kontroluje
 shodu 490 runtime vstupů se sestavením, BUILD_ID všech živých scénářů, konečné
 počty celé sady a existenci odkazovaných dokumentů.
 
@@ -30,16 +32,16 @@ Stage obsahuje kopii zdrojů bez soukromé `.env.local`. Všech 490 runtime vstu
 v pracovním stromu odpovídalo kopírovaným vstupům. Jediná úprava konfigurace
 stage izoluje Turbopack a file tracing do její vlastní složky. Identita sestavení
 je v `.next-check/relay-build.json` a v
-[`architecture-v4-build-proof.json`](../../tests/.tmp/architecture-v4-build-proof.json).
+`tests/.tmp/architecture-v4-build-proof.json`.
 Next build, bundle a oba TypeScript projekty prošly. Nevznikl instalátor,
 commit, push ani publikovaný release.
 
 ## Skutečný model a desktop
 
 Driver: [`live-architecture-lifecycle.mjs`](../../scripts/live-architecture-lifecycle.mjs).
-[Důkaz finálního V4 běhu](../../tests/.tmp/live-architecture-1792641857720/proof.json),
-[log](../../tests/.tmp/live-architecture-v4.log),
-[snímek skutečného UI](../../tests/.tmp/live-architecture-1792641857720/verified-website.png).
+Důkaz finálního V4 běhu (`tests/.tmp/live-architecture-1792641857720/proof.json`),
+log (`tests/.tmp/live-architecture-v4.log`),
+snímek skutečného UI (`tests/.tmp/live-architecture-1792641857720/verified-website.png`).
 
 Použitý model byl `glm-5.3-flash` přes existující nakonfigurovaný endpoint.
 Nešlo o test lokálního GGUF. Nebyly nahrazeny odpovědi modelu ani HTTP API.
@@ -69,8 +71,8 @@ redesignu a image Stop jsou v
 
 ## Stop před přijetím a skutečný spouštěč
 
-[Souhrnný důkaz V4](../../tests/.tmp/architecture-v4-launcher-stop.proof.json),
-[hlavní UI + Fixer](../../tests/.tmp/command-stop-ui-1792641873723/proof.json).
+Souhrnný důkaz V4 (`tests/.tmp/architecture-v4-launcher-stop.proof.json`),
+hlavní UI + Fixer (`tests/.tmp/command-stop-ui-1792641873723/proof.json`).
 
 Driver zadržel odchozí chat request a po Stop ho propustil nezměněný do
 skutečného API; nepodstrčil API odpověď. Hlavní chat i Fixer, včetně reloadu
@@ -93,8 +95,8 @@ volá skutečné aplikační API, PowerShell a stdio MCP. V této sadě nejsou m
 požadavky: testovací driver připravuje úlohu přímo a nesmí být zaměňovaný za
 autonomní úspěch modelu.
 
-[Finální V4 důkaz](../../tests/.tmp/architecture-ui-1792641844541/proof.json) a
-[log](../../tests/.tmp/architecture-ui-v4.log) potvrzují:
+Finální V4 důkaz (`tests/.tmp/architecture-ui-1792641844541/proof.json`) a
+log (`tests/.tmp/architecture-ui-v4.log`) potvrzují:
 
 - Dva editory nastavení sloučí nezávislé změny; překryvný konflikt zachová draft
   i již uloženou hodnotu. Save v Settings i bot editoru zůstane dosažitelné
@@ -110,14 +112,14 @@ autonomní úspěch modelu.
   **i Fixeru** s `accepted:false`, `cancelled:true`, beze změny počtu runů a
   zpráv. Vrácený neodeslaný text přežije reload. Stejný scénář ve V3 před
   opravou selhal v obou rozhraních:
-  [původní důkaz](../../tests/.tmp/architecture-ui-1792641174530/proof.json).
+  původní důkaz (`tests/.tmp/architecture-ui-1792641174530/proof.json`).
 - Dokončené úlohy zobrazují **Run history**; přítomný čas „Checking completion“
   zůstává pouze aktivní fázi. Historické neúspěšné kroky nejsou schované.
 
 Screenshoty jsou v `tests/.tmp/architecture-ui-1792641844541/`; byly vizuálně
 zkontrolované. Samostatný
-[Chrome V4 důkaz](../../tests/.tmp/chrome-primary-1792642011433/proof.json) a
-[log](../../tests/.tmp/architecture-chrome-v4-capture.log) potvrzují skutečné
+Chrome V4 důkaz (`tests/.tmp/chrome-primary-1792642011433/proof.json`) a
+log (`tests/.tmp/architecture-chrome-v4-capture.log`) potvrzují skutečné
 spárování nezměněného rozšíření s odděleným profilem Chrome 156, zrušení pozvánky,
 Keep versus explicitní Forget, guard bez modelu, klávesnici a úzké rozložení.
 Nativní enumerace našla 12 zdrojů; žádný nebyl vybrán ani zachycen a názvy
@@ -132,7 +134,7 @@ párovací a API kontroly prošly a integrační PNG výše ukazují hlavní ovl
 ## Automatizované a procesové kontroly
 
 Úplná nativní sada je vedená v
-[`architecture-full-native-v4.log`](../../tests/.tmp/architecture-full-native-v4.log).
+`tests/.tmp/architecture-full-native-v4.log`.
 **2 628 testů: 2 624 PASS, 0 FAIL, 4 SKIP, exit 0**, trvání 290,1 s.
 Tři vynechané testy potřebují oprávnění pro Windows file symlinky; jeden je
 určený pro POSIX změny oprávnění. Skutečné Windows junction testy prošly.
@@ -155,8 +157,8 @@ Další přímo ověřené hranice:
 | Modelový kontext | 47/47 prefix/boundary/HTML kontrol po zkrácení opakovaných popisů nástrojů. Původní 16k požadavky a minimální output limity nebyly snížené: `tests/.tmp/architecture-prefix-boundary-final.log` |
 | Modelové přílohy / soubory | Normalizace skutečných obrazových dat, registry souborů a hashe, desktop ARM/x64 volby a Windows junction hranice; plná sada viz výše |
 | Úklid v UI | 21/21 sdílených a 43/43 Fixer/cleanup kontrol; přesné cleanup ID, timeout a pozdní odpověď. Závěrečná politika GET/HEAD povolena, POST backup/restore odmítnut: 33/33 `tests/.tmp/architecture-backup-policy-final.log` |
-| Drafty po Stop | 48/48 cílených testů se storage doubles pro quota/recovery hranice: [proof](../../tests/.tmp/architecture-draft-persistence.proof.json). Samostatný skutečný V4 UI běh výše dokládá reload obou rozhraní. Velké drafty při quota zůstávají v RAM s trvalým upozorněním; pending příkaz se před bezpečnou obnovou nezahodí. |
-| Zaseknutí event loop | Skutečný blok JS 180 ms naměřen jako 180,224 ms. Skutečná minutová rotace, reset statistiky a přirozené ukončení procesu: [runtime-health-proof.json](../../tests/.tmp/runtime-health-proof.json), 16/16 společně s diagnostikou |
+| Drafty po Stop | 48/48 cílených testů se storage doubles pro quota/recovery hranice: proof (`tests/.tmp/architecture-draft-persistence.proof.json`). Samostatný skutečný V4 UI běh výše dokládá reload obou rozhraní. Velké drafty při quota zůstávají v RAM s trvalým upozorněním; pending příkaz se před bezpečnou obnovou nezahodí. |
+| Zaseknutí event loop | Skutečný blok JS 180 ms naměřen jako 180,224 ms. Skutečná minutová rotace, reset statistiky a přirozené ukončení procesu: runtime-health-proof.json (`tests/.tmp/runtime-health-proof.json`), 16/16 společně s diagnostikou |
 
 ## Meze a reprodukce
 

@@ -113,10 +113,16 @@ function knownToolNames(sources) {
   return names;
 }
 
-/** Relative markdown links outside code that resolve to no file. */
+/**
+ * Relative markdown links outside code whose target is no file or folder of the repository. A link into an ignored
+ * folder (tests/.tmp, .release) worked only on the machine that wrote it, and only until that folder was cleaned.
+ */
 function brokenLinks(base) {
+  const files = new Set(gitFiles(base, ["."])), folders = new Set([""]);
+  for (const file of files) for (let folder = dirname(file); folder !== "."; folder = dirname(folder)) folders.add(posix(folder));
+  const known = path => { const item = posix(relative(base, path)); return files.has(item) || folders.has(item); };
   const broken = [];
-  for (const file of gitFiles(base, ["docs", "README.md"]).filter(item => item.endsWith(".md"))) {
+  for (const file of [...files].filter(item => (item.startsWith("docs/") || item === "README.md") && item.endsWith(".md"))) {
     const text = readFileSync(join(base, file), "utf8").replace(/```[\s\S]*?```/g, "").replace(/`[^`\n]*`/g, "");
     for (const match of text.matchAll(/\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)) {
       const target = match[1];
@@ -124,7 +130,7 @@ function brokenLinks(base) {
       const path = decodeURIComponent(target.split("#")[0].split("?")[0]);
       if (!path) continue;
       const resolved = path.startsWith("/") ? join(base, path) : join(base, dirname(file), path);
-      if (!existsSync(resolved)) broken.push(`${file} -> ${target}`);
+      if (!known(resolved)) broken.push(`${file} -> ${target}`);
     }
   }
   return broken;

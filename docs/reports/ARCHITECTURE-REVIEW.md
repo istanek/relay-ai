@@ -4,6 +4,8 @@
 > Změny A01–A12, nové společné hranice a zbývající provozní omezení popisuje
 > [implementační dokument](ARCHITECTURE-IMPLEMENTATION-2026-10-22.md).
 > Výsledky testů jsou v [aktuálním validačním protokolu](ARCHITECTURE-VALIDATION-2026-10-22.md).
+>
+> Cesty k důkazům (`tests/.tmp/…`, `.release/…`) jmenují soubory počítače, na kterém audit vznikl; v repozitáři nejsou.
 
 **Závěr:** opakované závady mají společné návrhové příčiny. Nejde jen o kvalitu
 modelů ani o několik zapomenutých podmínek. Aplikace už má trvalé úkoly,
@@ -138,7 +140,7 @@ Reproduktor spustil executeTool, skutečný pokus o rezervaci budgetu a produkč
 Výsledek: TaskBudgetError, **0 transport requests, 0 task_usage řádků,
 1 ponechaný owner a DELETE 409**. Předem byl připraven pouze vyčerpaný
 budget; provider nebyl nahrazen falešnou odpovědí.
-[Proof](../../tests/.tmp/audit-image-admission-1792610754521/proof.json).
+Proof (`tests/.tmp/audit-image-admission-1792610754521/proof.json`).
 V běhu byla potvrzena varianta s vyčerpaným budgetem. HTTP odmítnutí jsou
 závěr ze zdroje; v tomto auditu nebyla vyvolána.
 
@@ -584,21 +586,21 @@ spojení či lokálního procesu a mít důkaz pro každou takovou hranici.
   žádný automatický follow-up, další explicitní prompt odeslaný testem přes UI
   dokončen a chat normálně smazán. Vzdálený výsledek zůstal neznámý; provider
   mohl požadavek dokončit nebo účtovat.
-  [Proof](../../tests/.tmp/live-stop-image-1792610190991/proof.json).
+  Proof (`tests/.tmp/live-stop-image-1792610190991/proof.json`).
   Toto není důkaz opravy A01 ani závěrečného cleanup okna A03.
 - **Skutečný CMD launcher:** viditelné Electron okno a obnovení stejného
   skrytého okna druhým spuštěním.
-  [Proof](../../.release/stop-cancelled-image-2026-10-21/tests/.tmp/local-launcher-1792610292810/proof.json).
+  Proof (`.release/stop-cancelled-image-2026-10-21/tests/.tmp/local-launcher-1792610292810/proof.json`).
 - **A01:** skutečný produkční tool flow a DELETE nad izolovanou SQLite,
   vyčerpaný budget jako počáteční fixture, nula transportních požadavků,
   outcome_unknown a DELETE 409.
-  [Proof](../../tests/.tmp/audit-image-admission-1792610754521/proof.json).
+  Proof (`tests/.tmp/audit-image-admission-1792610754521/proof.json`).
 - **A04 a A06:** skutečný Electron Node 24.21.0, izolovaná SQLite, skutečné
   soubory a PowerShell. Frozen kontrakt bez operace a parent shell zápis
   reprodukovány; žádné modelové volání. Úspěšný reproduktor znamená
   potvrzení chyb, nikoli jejich opravu.
-  [Proof](../../tests/.tmp/audit-lifecycle-2026-10-21.proof.json),
-  [log](../../tests/.tmp/audit-lifecycle-2026-10-21.log).
+  Proof (`tests/.tmp/audit-lifecycle-2026-10-21.proof.json`),
+  log (`tests/.tmp/audit-lifecycle-2026-10-21.log`).
 - **A10 reducer:** omezený test čisté funkce se vstupními stavy. Není označen
   za skutečný dvouoknový uživatelský incident.
 - Předchozí opravná sada má native/backend, UI/state, typecheck a build
