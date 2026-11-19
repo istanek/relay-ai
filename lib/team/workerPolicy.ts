@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Role } from "../harness/completion";
+import { toolNames, type WorkerRole } from "../tools/toolRegistry";
 
 /** A specialist's store carries the files it was asked to produce: the only files it may write. */
 type SpecialistStore = { role: "specialist"; outputs: readonly string[] };
@@ -31,12 +32,11 @@ export const specialistOutputs = (): readonly string[] => { const store = storag
  * partial result and may dispatch the next batch within the unchanged shared
  * allowance. Journal edits cannot indefinitely postpone that handback. */
 export const CODING_WORKER_BATCH_TURNS = 64;
-const readTools = new Set(["list_files", "read_file", "view_image", "search_files", "web_search", "x_search", "fetch_page", "obs_recall", "read_skill", "history_recall", "update_plan", "google_list_accounts", "gmail_search", "gmail_read_messages", "gmail_read_thread", "gmail_read_attachment", "drive_search", "drive_read_document", "calendar_list_calendars", "calendar_list_events"]);
-// A consultant also tries pages in the browser (screenshots land in screenshots/, as everyone's do); it changes no work file.
-const consultTools = new Set([...readTools, "browser"]);
-// A specialist works like a consultant and may create its assigned files: an image, or a text it writes.
-const specialistTools = new Set([...consultTools, "generate_image", "write_file", "edit_file"]);
-const codingTools = new Set(["list_files", "read_file", "view_image", "search_files", "obs_recall", "read_skill", "history_recall", "update_plan", "write_file", "edit_file", "run_command", "browser", "verify_task"]);
+// Each tool's `workers` (lib/tools/toolRegistry.ts). A consultant reads, researches and tries pages in the browser (screenshots
+// land in screenshots/, as everyone's do); it changes no work file. A specialist works like a consultant and may create its
+// assigned files: an image, or a text it writes.
+const toolsOf = (role: WorkerRole): ReadonlySet<string> => new Set(toolNames(spec => spec.workers.includes(role)));
+const consultTools = toolsOf("consultation"), specialistTools = toolsOf("specialist"), codingTools = toolsOf("implementation");
 /** Capabilities and completion obligations derive from the same execution role.
  * A read-only consultant delivers findings; it cannot verify the parent's files. */
 const policies = {

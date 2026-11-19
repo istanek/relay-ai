@@ -2,6 +2,7 @@ import { conversationFamily, db, getAgentState, getConversation, getConversation
 import { activeRun } from "./runs";
 import { removeRunJournalFiles } from "../memory/agentMemory";
 import { taskTransaction } from "../storage/taskSchema";
+import { toolSpec } from "../tools/toolRegistry";
 
 /**
  * Taking back the latest exchange, so it can be edited and sent again or simply asked again (Regenerate).
@@ -15,14 +16,8 @@ import { taskTransaction } from "../storage/taskSchema";
  * with no record of them: a file written, a command run, a handoff, a lesson saved, a worker started. The same goes for
  * a Continue attempt, which shares its task with the runs before it, and for history that compaction has already
  * summarised, whose summary would still carry the removed text. Those turns say why, and a new message is the way on.
+ * Which tools leave nothing behind is each tool's `rewindSafe` (lib/tools/toolRegistry.ts).
  */
-const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
-  "web_search", "fetch_page", "obs_recall", "x_search", "list_files", "read_file", "search_files", "view_image",
-  "history_recall", "session_search", "computer_info", "computer_files", "view_shared_screen", "read_chrome_tab",
-  "google_list_accounts", "gmail_search", "gmail_read_messages", "gmail_read_thread", "drive_search", "drive_read_document",
-  "calendar_list_calendars", "calendar_list_events", "mcp_list_servers", "mcp_list_tools", "read_skill",
-  "update_plan", "set_task_contract", "revise_checks", "review_answer", "recover_output", "recover_stream",
-]);
 
 export class RewindRefused extends Error {
   constructor(message: string) { super(message); this.name = "RewindRefused"; }
@@ -59,7 +54,7 @@ export function rewindRefusal(conversationId: string, messageId: string): string
         .filter(call => !(call.function?.name === "learn_run" && learnedNothing.has(call.id ?? ""))).map(call => call.function?.name ?? "");
     } catch { return ["unreadable"]; }
   })());
-  const acted = called.find(name => !READ_ONLY_TOOLS.has(name));
+  const acted = called.find(name => !toolSpec(name).rewindSafe);
   if (acted !== undefined) return `This answer ${acted === "learn_run" ? "saved lessons for the bot" : "took actions"} that removing it would not undo; send a new message instead.`;
   // A note linked to this message was saved during the exchange, whatever its rows say; its source would be lost.
   if (db().prepare("SELECT 1 FROM agent_memories WHERE source_message_id=? LIMIT 1").get(messageId)) return "This answer saved lessons for the bot that removing it would not undo; send a new message instead.";

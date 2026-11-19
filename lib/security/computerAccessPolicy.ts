@@ -1,16 +1,13 @@
 import type { ComputerAccess } from "../team/botTypes";
+import { toolSpec } from "../tools/toolRegistry";
 
-const diagnosticTools = new Set([
-  "computer_info", "computer_files", "list_files", "read_file", "search_files", "view_image", "view_shared_screen", "read_chrome_tab",
-  "web_search", "fetch_page", "x_search", "obs_recall", "read_skill", "update_plan", "history_recall", "session_search",
-]);
-const commandTools = new Set(["run_command", "ensure_runtime"]);
-
-/** Apply before dispatch as well as catalog discovery. Unknown tools fail closed for protected bots. */
+/** Apply before dispatch as well as catalog discovery. Each tool's `computer` (lib/tools/toolRegistry.ts); unknown tools fail
+ * closed for protected bots. */
 export function computerToolAllowed(name: string, access?: ComputerAccess): boolean {
   if (!access) return name !== "computer_info" && name !== "computer_files";
   // Window input has its own live user grant and mandatory per-action approval.
-  return name === "control_shared_window" || diagnosticTools.has(name) || access.commands === "ask" && commandTools.has(name);
+  const { computer } = toolSpec(name);
+  return computer === "window" || computer === "diagnostic" || access.commands === "ask" && computer === "command";
 }
 
 /** Shape-only validation also works for exports from another machine; never probes imported paths. */

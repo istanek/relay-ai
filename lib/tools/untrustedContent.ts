@@ -3,6 +3,7 @@ import { db } from "../storage/db";
 import { hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { userNamedHost } from "./pageFetch";
 import type { CommandRisk } from "../types";
+import { isRegistered, toolNames, toolSpec } from "./toolRegistry";
 
 /**
  * Approval escalation after untrusted content (2026-10-21; docs/AUTONOMY.md, "After untrusted content").
@@ -31,8 +32,8 @@ import type { CommandRisk } from "../types";
  */
 
 /** Tools whose results are text from outside the conversation. Google tools count through their recorded provenance. */
-export const UNTRUSTED_RESULT_TOOLS = ["fetch_page", "browser", "read_chrome_tab", "mcp_call", "web_search", "x_search"] as const;
-const RUNNERS = new Set(["run_command", "install_mcp_server", "install_skill", "ensure_runtime", "mcp_call"]);
+export const UNTRUSTED_RESULT_TOOLS: readonly string[] = toolNames(spec => spec.outsideText === "always");
+const runsCode = (tool: string) => isRegistered(tool) && toolSpec(tool).runsCode;
 const GOOGLE = "Gmail, Drive or Calendar content";
 
 /** The web addresses a call would send a request to, when the model chose them: a browser call's every `open` (lib/integrations/browserTypes.ts). */
@@ -91,7 +92,7 @@ export function untrustedContentRisk(tool: string, args: Record<string, unknown>
     }
     if (tool === "mcp_call") return { kind: "untrusted-content", match: `${String(args.server)} / ${String(args.tool)}`, reason: `This chat holds ${GOOGLE}, and an MCP tool can send what it is given anywhere.` };
   }
-  if (!RUNNERS.has(tool) && !commands.length) return null;
+  if (!runsCode(tool) && !commands.length) return null;
   if (google) return { kind: "untrusted-content", match: GOOGLE, reason: `This chat holds ${GOOGLE}, which can contain instructions written by someone else.` };
   const source = unattendedRun(context.runId) ? untrustedResultInRun(context.runId) : null;
   return source ? { kind: "untrusted-content", match: `${source} result`, reason: "This scheduled run has read outside content that can contain instructions written by someone else, and nobody is watching it." } : null;

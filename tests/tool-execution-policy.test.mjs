@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { tools } from "../lib/tools/tools.ts";
-import { TOOL_EXECUTION_POLICIES, toolExecutionPolicy } from "../lib/tools/toolExecutionPolicy.ts";
+import { TOOL_EXECUTION_POLICIES, toolExecutionPolicy } from "../lib/tools/toolRegistry.ts";
 
 test("every built-in tool declares server-owned execution effects and retry scope", () => {
   assert.deepEqual(Object.keys(TOOL_EXECUTION_POLICIES).sort(), tools.map(tool => tool.function.name).sort());

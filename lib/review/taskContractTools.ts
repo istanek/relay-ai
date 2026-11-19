@@ -17,7 +17,7 @@ import { codingChildren, codingTask } from "../team/codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
 import { planProjectChecks } from "./projectChecks";
 import { recordTaskContract, savedTaskContract, taskContext } from "../team/taskCoordinator";
-import { toolExecutionPolicy } from "../tools/toolExecutionPolicy";
+import { toolExecutionPolicy } from "../tools/toolRegistry";
 import { assertGoogleConversationAccess } from "../integrations/googleWorkspacePolicy";
 import { resolveInside } from "../tools/workspace";
 import { statSync } from "node:fs";

@@ -4,7 +4,7 @@ import { responseLanguage } from "../prompt/responseLanguage";
 import { createPlanningEvidence, runEvidenceContract } from "../prompt/runEvidenceContext";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "../prompt/assembly";
 import { availableTools } from "../tools/tools";
-import { toolExecutionPolicy } from "../tools/toolExecutionPolicy";
+import { toolExecutionPolicy } from "../tools/toolRegistry";
 import { codingInstruction, codingIntakeInstruction } from "../team/codingOrchestrationState";
 import { log } from "../platform/log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "../models/provider";

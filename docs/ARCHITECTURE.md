@@ -107,9 +107,13 @@ edited or regenerated. Continue resumes an unfinished task from its recorded evi
 - **Execution.** `executeTool` checks role permission (`workerToolAllowed`, `lib/team/workerPolicy.ts`), asks for approval
   when needed (`lib/tools/toolApprovals.ts`), then runs the `perform` switch. Workspace writes go through
   `lib/tools/toolOperations.ts` (one writer at a time, an operation journal for outcomes that may be unknown).
-- **Policy.** `TOOL_EXECUTION_POLICIES` (`lib/tools/toolExecutionPolicy.ts`) gives each tool an effect (`read`, `write`,
-  `mixed`, `control`, `unknown`) and whether it tracks workspace operations or invalidates verification.
-  `lib/tools/toolMetadata.ts` holds stage labels, icons and groups.
+- **Registry.** `lib/tools/toolRegistry.ts` has one entry per tool with its answer to every question a rule asks:
+  its group, stage label and icon (presented by `lib/tools/toolMetadata.ts`), its execution policy (an effect, `read`,
+  `write`, `mixed`, `control` or `unknown`, and whether it tracks workspace operations or invalidates verification;
+  `lib/tools/toolExecutionPolicy.ts`), whether Ask mode asks first, which worker roles and whether a coding
+  coordinator may call it, what a bot with computer access may do with it, whether its result is outside text,
+  whether it runs code, and whether a turn that called it can be taken back. The rules read the registry; a property
+  an entry leaves out has its most restrictive value.
 - **Untrusted content.** Text someone else wrote (an e-mail, a document, a web page, an MCP result) may carry
   instructions the model could follow, so some later actions ask for approval in Ask and Auto mode alike
   (`lib/tools/untrustedContent.ts`). In a chat that holds Gmail, Drive or Calendar content: `fetch_page` or a browser
@@ -117,12 +121,11 @@ edited or regenerated. Continue resumes an unfinished task from its recorded evi
   command. In a scheduled run that has read outside text (the `UNTRUSTED_RESULT_TOOLS`): every call that runs a
   command. An interactive run that only read the web is not paused; the destructive-command checks still apply to
   it. [AUTONOMY.md](AUTONOMY.md) has the full rule.
-- **Approvals.** `approveCodingAction` (`lib/tools/toolApprovals.ts`) asks in Ask mode for the tools in its hand-kept list
-  (file writes, commands, MCP calls, installs, bot changes); Auto mode runs them but still asks for anything beyond
-  the task (`lib/security/commandSafety.ts`, `lib/tools/toolApprovalPolicy.ts`). A new tool missing from that list runs without
-  asking (see section 13).
+- **Approvals.** `approveCodingAction` (`lib/tools/toolApprovals.ts`) asks in Ask mode for the tools whose entry says
+  `asksFirst` (file writes, commands, MCP calls, installs, bot changes); Auto mode runs them but still asks for
+  anything beyond the task (`lib/security/commandSafety.ts`, `lib/tools/toolApprovalPolicy.ts`).
 
-Known debt: the same tool names are listed by hand in many modules (see section 13).
+Known debt: some evidence rules still name the tools whose results they read (see section 13).
 
 ## 5. Bots and teams
 
@@ -146,7 +149,7 @@ Known debt: the same tool names are listed by hand in many modules (see section 
   | Route selection | `automaticTaskRoute` (`lib/team/taskRouting.ts`) through `/api/bots/suggest`; candidates checked by `automaticCodingConfig` and bound by `bindCodingRoute` (`lib/team/codingRouting.ts`); read back with `lib/team/codingRouteContext.ts`. `lib/team/codingIntent.ts` answers only explicit `checkCoding` requests. |
   | Applying the route to a message | `app/api/chat/route.ts` with `lib/team/codingRequest.ts`; the pinned team in `lib/team/codingOrchestrationState.ts` |
   | Worker dispatch and evidence | `lib/team/codingOrchestration.ts`, `lib/team/codingAssignment.ts`, `lib/team/codingWorkerEvidence.ts` |
-  | Roles and limits | `lib/team/workerPolicy.ts` (allow-lists per role), `lib/team/codingCapabilities.ts` (what the coordinator may not do) |
+  | Roles and limits | `lib/team/workerPolicy.ts` (what each role may call), `lib/team/codingCapabilities.ts` (what the coordinator may call), both from each tool's entry in `lib/tools/toolRegistry.ts` |
   | Contract and checks | `lib/harness/contract.ts`, `lib/harness/checks.ts`, through `lib/review/taskContractTools.ts`; no command checks for a coordinator |
   | Verification | `lib/review/verification.ts`; project checks pinned at worker handback (`pinWorkerProjectChecks`, `lib/review/codingVerification.ts`) |
   | Review gate before verification | `codingReviewState` in `lib/team/codingOrchestration.ts` |
@@ -247,6 +250,7 @@ Default deny; these modules may be moved, but changing what they allow needs the
 | `lib/tools/untrustedContent.ts` | After Google content, or outside text in a scheduled run, calls that run a command or reach a new address ask first |
 | `lib/integrations/browserPolicy.ts`, `electron/browser-policy.js` | Requests a page may send to external sites; no secrets typed there |
 | `lib/team/workerPolicy.ts`, `lib/team/codingCapabilities.ts` | What each delegated role may do |
+| `lib/tools/toolRegistry.ts` | Each tool's answers to the rules above; a property an entry leaves out is the most restrictive |
 | `lib/security/computerAccessPolicy.ts` | The Fixer bot's diagnostic access to this computer |
 | `lib/integrations/googleWorkspacePolicy.ts` | Google account data per conversation |
 
@@ -261,7 +265,7 @@ in its root. The modules to open first in each area:
 | `lib/harness/` | The pure rules of the harness (section 6) | `contract.ts`, `checks.ts`, `completion.ts`, `tokenBudget.ts`, `arguments.ts` |
 | `lib/review/` | Verification of the contract's checks, and the reviewer Jev | `taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts`; `typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts` |
 | `lib/team/` | Bots, routing, delegation, coding orchestration, the task ledger, schedules | `bots.ts`, `defaultBots.ts` (generated), `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
-| `lib/tools/` | The tool catalog, execution, approvals and the general tools | `tools.ts`, `toolExecutionPolicy.ts`, `toolMetadata.ts`, `toolApprovals.ts`, `toolApprovalPolicy.ts`, `toolOperations.ts`, `onDemandTools.ts`, `untrustedContent.ts`, `workspace.ts`, `backgroundCommands.ts`, `pageFetch.ts`, `search.ts`, `xSearch.ts`, `imageGeneration.ts`, `skills.ts` |
+| `lib/tools/` | The tool catalog, execution, approvals and the general tools | `tools.ts`, `toolRegistry.ts`, `toolExecutionPolicy.ts`, `toolMetadata.ts`, `toolApprovals.ts`, `toolApprovalPolicy.ts`, `toolOperations.ts`, `onDemandTools.ts`, `untrustedContent.ts`, `workspace.ts`, `backgroundCommands.ts`, `pageFetch.ts`, `search.ts`, `xSearch.ts`, `imageGeneration.ts`, `skills.ts` |
 | `lib/prompt/` | What is sent to the model: prompt text, history assembly, attachments | `prompts.ts`, `promptHead.ts`, `runContext.ts`, `assembly.ts` (history assembly, compaction), `contextPolicy.ts`, `runEvidenceContext.ts`, `responseLanguage.ts` |
 | `lib/models/` | Model connections, providers and local runtimes | `provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
 | `lib/memory/` | What the agent remembers between runs | `agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |
@@ -285,27 +289,21 @@ imports are counted (section 13). Two rules do hold. `lib/harness/` imports no r
 only imports from outside are one type and the browser-check contract it shares with the Electron verifier
 (`electron/browser-acceptance-contract.js`). And a security-sensitive module keeps its rule wherever it lives
 (section 9): `workerPolicy` is in `lib/team/`, `toolApprovals`, `toolApprovalPolicy` and `untrustedContent` in
-`lib/tools/`, `browserPolicy` and `googleWorkspacePolicy` in `lib/integrations/`.
+`lib/tools/`, `browserPolicy` and `googleWorkspacePolicy` in `lib/integrations/`. What each tool answers to those rules
+is its entry in `lib/tools/toolRegistry.ts`.
 
 ## 11. Recipes
 
 **Add a tool**
 1. `lib/tools/tools.ts`: a `define()` entry in `tools[]` and a `case` in `perform`; filter it in `availableTools` if it
    depends on configuration.
-2. `lib/tools/toolExecutionPolicy.ts`: its effect (`read`, `write`, `mixed`, `control` or `unknown`). A tool with no entry gets
-   `unknown`, which is handled like a write: it is tracked as a workspace operation and invalidates verification.
-3. `lib/tools/toolMetadata.ts`: stage label, icon and group. Parity tests (`tests/tool-execution-policy.test.mjs`,
-   `tests/bot-tools.test.mjs`) fail when one of these is missing.
-4. Go through the hand-kept lists; no test catches a missing entry, and two of them fail open:
-   - **approval**: a tool that writes or acts outside must be added to the list in `approveCodingAction`
-     (`lib/tools/toolApprovals.ts`), or Ask mode runs it without asking;
-   - **coding coordinator**: a tool that writes must be added to `implementationTools` (`lib/team/codingCapabilities.ts`),
-     or the coordinator may use it;
-   - **roles**: the allow-lists in `lib/team/workerPolicy.ts` (closed by default) and `lib/security/computerAccessPolicy.ts`;
-   - **turn rewind**: a read-only tool goes in `READ_ONLY_TOOLS` (`lib/agent/turnRewind.ts`);
-   - **untrusted content**: a tool that returns text from outside goes in `UNTRUSTED_RESULT_TOOLS`, one that runs
-     things in `RUNNERS` (`lib/tools/untrustedContent.ts`).
-5. A rarely used tool belongs in an on-demand group (`lib/tools/onDemandTools.ts`): every definition is part of the prompt
+2. `lib/tools/toolRegistry.ts`: an entry with its group and stage label, and each less restrictive answer the tool
+   earns, with the reason beside it when it is not obvious. What an entry leaves out is the most restrictive answer: an `unknown` effect (tracked as a workspace operation, invalidates
+   verification), Ask mode asks first, no "Stop asking", no worker role, not the coding coordinator, refused for a bot
+   with computer access, its result is outside text, it runs code, and a turn that called it cannot be taken back.
+   Parity tests
+   (`tests/tool-execution-policy.test.mjs`, `tests/bot-tools.test.mjs`) fail when a catalog tool has no entry.
+3. A rarely used tool belongs in an on-demand group (`lib/tools/onDemandTools.ts`): every definition is part of the prompt
    head, so a new tool changes the cached prefix and costs context on every request. Bots with an explicit tool list
    do not see a new tool until it is added there. Add prompt guidance in `lib/prompt/prompts.ts` only if the description
    cannot carry it.
@@ -358,10 +356,9 @@ worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseli
 
 - **Long functions.** `runChatWithAccounts` (`lib/agent/llm.ts`) and `executeTool`/`perform` (`lib/tools/tools.ts`) run to
   hundreds of lines; `app/page.tsx` holds a very large component.
-- **Hand-maintained tool lists.** Tool names are repeated in dozens of lists (`lib/team/workerPolicy.ts`,
-  `lib/agent/turnRewind.ts`, `lib/tools/toolMetadata.ts`, …) that can disagree. Two of them fail open for a tool nobody added:
-  the approval list in `lib/tools/toolApprovals.ts` and the coordinator's deny-list in `lib/team/codingCapabilities.ts`. The
-  plan: one registry from which every list is derived, where a missing property means the most restrictive value.
+- **Tool names in evidence rules.** The rules that decide what a tool may do read its entry in
+  `lib/tools/toolRegistry.ts`. Some modules that read results still name the tools whose results they parse
+  (`lib/agent/runProgress.ts`, `lib/review/reviewRecovery.ts`, `lib/memory/learning.ts`, …); the metric counts them.
 - **SQL everywhere.** About 85 modules outside `lib/storage/db.ts` run SQL; some create tables lazily.
 - **One large import cycle** (about 160 modules counting type-only imports), with dynamic imports used to break
   initialization cycles.
@@ -383,5 +380,5 @@ worse than [`scripts/architecture-baseline.json`](../scripts/architecture-baseli
   (`AcceptanceCheck`, `acceptanceCoverage`). [HARNESS.md](HARNESS.md) section 2 maps them. Renaming the text a model
   reads is a prompt change and gets its own commits.
 
-The order of work: a tool registry, splitting the two largest functions into pure decisions and thin adapters
+The order of work: splitting the two largest functions into pure decisions and thin adapters
 (the `lib/harness/` pattern), a data layer, then automatic CI.

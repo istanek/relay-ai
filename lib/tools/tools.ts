@@ -9,7 +9,7 @@ import { assertWritableArgument } from "../prompt/historicalArguments";
 import { botToolText } from "../team/botImage";
 import { handoffContext } from "../team/handoffContext";
 import { runToolOperation } from "./toolOperations";
-import { toolExecutionPolicy } from "./toolExecutionPolicy";
+import { toolExecutionPolicy } from "./toolRegistry";
 import { assertRunMayAct } from "../agent/runLifecycle";
 import { log } from "../platform/log";
 import { runEvidenceContract, runEvidenceIndex } from "../prompt/runEvidenceContext";

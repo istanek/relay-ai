@@ -5,16 +5,16 @@
     "functionsOver100Lines": 60,
     "functionsOver200Lines": 19,
     "longestFunctionLines": 1634,
-    "linesOver160Chars": 4113,
+    "linesOver160Chars": 4100,
     "dbFanIn": 137,
     "sqlModulesOutsideDataLayer": 86,
     "largestImportCycle": 161,
     "dynamicRelativeImports": 37,
-    "toolNameLists": 50,
+    "toolNameLists": 31,
     "brokenDocLinks": 0
   },
   "details": {
-    "sourceFiles": 516,
+    "sourceFiles": 517,
     "libFolders": {
       "lib (root)": 1,
       "lib/agent": 33,
@@ -29,7 +29,7 @@
       "lib/security": 10,
       "lib/storage": 17,
       "lib/team": 44,
-      "lib/tools": 36
+      "lib/tools": 37
     },
     "longestFunctions": [
       "1634 lines  Home  app/page.tsx:247",
@@ -353,7 +353,6 @@
       "lib/agent/runProgress.ts:398 (3 tools)",
       "lib/agent/runProgress.ts:437 (3 tools)",
       "lib/agent/runProgress.ts:6 (3 tools)",
-      "lib/agent/turnRewind.ts:19 (28 tools)",
       "lib/integrations/googleObservation.ts:5 (3 tools)",
       "lib/memory/learnedProcedures.ts:51 (6 tools)",
       "lib/memory/learning.ts:19 (8 tools)",
@@ -370,35 +369,17 @@
       "lib/review/reviewRecovery.ts:126 (12 tools)",
       "lib/review/reviewRecovery.ts:23 (5 tools)",
       "lib/review/reviewRecovery.ts:84 (3 tools)",
-      "lib/security/computerAccessPolicy.ts:3 (16 tools)",
       "lib/storage/receipts.ts:108 (4 tools)",
       "lib/storage/receipts.ts:80 (3 tools)",
-      "lib/team/codingCapabilities.ts:2 (8 tools)",
       "lib/team/codingOrchestrationState.ts:31 (3 tools)",
       "lib/team/codingOrchestrationState.ts:32 (3 tools)",
       "lib/team/codingWorkerEvidence.ts:10 (3 tools)",
       "lib/team/handoffContext.ts:20 (3 tools)",
       "lib/team/taskCoordinator.ts:78 (5 tools)",
       "lib/team/taskRouting.ts:35 (3 tools)",
-      "lib/team/workerPolicy.ts:34 (20 tools)",
-      "lib/team/workerPolicy.ts:38 (3 tools)",
-      "lib/team/workerPolicy.ts:39 (13 tools)",
-      "lib/tools/toolApprovalPolicy.ts:6 (4 tools)",
-      "lib/tools/toolApprovals.ts:265 (10 tools)",
-      "lib/tools/toolMetadata.ts:63 (3 tools)",
-      "lib/tools/toolMetadata.ts:65 (4 tools)",
-      "lib/tools/toolMetadata.ts:66 (4 tools)",
-      "lib/tools/toolMetadata.ts:67 (4 tools)",
-      "lib/tools/toolMetadata.ts:71 (6 tools)",
-      "lib/tools/toolMetadata.ts:72 (4 tools)",
-      "lib/tools/toolMetadata.ts:73 (4 tools)",
-      "lib/tools/toolMetadata.ts:74 (6 tools)",
-      "lib/tools/toolMetadata.ts:75 (9 tools)",
       "lib/tools/tools.ts:691 (3 tools)",
       "lib/tools/tools.ts:962 (4 tools)",
-      "lib/tools/tools.ts:978 (3 tools)",
-      "lib/tools/untrustedContent.ts:34 (6 tools)",
-      "lib/tools/untrustedContent.ts:35 (5 tools)"
+      "lib/tools/tools.ts:978 (3 tools)"
     ],
     "brokenDocLinks": []
   }

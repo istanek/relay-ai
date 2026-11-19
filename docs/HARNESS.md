@@ -94,7 +94,7 @@ are never reused. Before work starts, a call defines or fully redefines the cont
 
 **When requirements become fixed.** Work has started (`workStarted` in `lib/review/taskContractTools.ts`, passed as
 `ContractContext.frozen`) once `markTaskAction` has run for the task: when a tool whose policy has
-`invalidatesVerification` is admitted (`lib/tools/toolExecutionPolicy.ts`: file writes, commands, MCP calls, image
+`invalidatesVerification` is admitted (its `execution` in `lib/tools/toolRegistry.ts`: file writes, commands, MCP calls, image
 generation, window control) or a coding worker is dispatched. From then on `set_task_contract` with the same objective
 and requirements keeps everything and adds the checks that are new (`redefineFrozen`); with different requirements it
 is refused with a pointer to `revise_checks`. A replacement made after that point is marked `revisedAfterFreeze` and
@@ -303,7 +303,7 @@ written. A Continue first runs the saved checks again (section 7). Then **one ro
 the calls the run makes for itself (`recordRunCall`: the screen observation before the first round, verification,
 Jev's review, the two recoveries). The chat pairs each step with the round that holds its call while the run streams
 (`lib/client/chatView.ts`) as it does from the stored rows afterwards (`lib/client/chatTurns.ts`). A step's label is
-its tool's (`lib/tools/toolMetadata.ts`) in both, except that the recovery of an unusable response names its cause
+its tool's (`lib/tools/toolRegistry.ts`) in both, except that the recovery of an unusable response names its cause
 while the run streams. The prefix of a run call's id tells it from a model's response
 (`isRunRecord`, used by `runAnswer` in `lib/agent/execution.ts`).
 
@@ -697,4 +697,3 @@ abstract). Where they differ from the code, the code is right. What a reader of 
 | Code detection is an extension list | `isCodeArtifact`; a script type that is not on the list can be assigned to a specialist in a coding task |
 | Nothing new runs inside the time reserve | With a time limit set, an answer given after the reserve is reached cannot be verified by the harness, because tool dispatch refuses new actions then; the run ends as `needs_review` |
 | Jev reads text only | Images are left out of its evidence and it is told so; a claim about what a page looks like cannot be confirmed by it. After a continued cut-off answer it is given only the last part |
-| Role lists are kept by hand | The worker roles are allow-lists and closed by default, but the coordinator's list (`implementationTools`) is a deny-list: a new tool that writes must be added there. Section 13 of [ARCHITECTURE.md](ARCHITECTURE.md) has the planned tool registry |

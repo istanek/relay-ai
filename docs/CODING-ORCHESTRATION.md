@@ -94,14 +94,15 @@ and `CODING_INTENT_CONFIDENCE` 0.75), and `GET`/`POST /api/coding-orchestration`
 | | Coordinator | Coding worker |
 |---|---|---|
 | Run | the task's root run, in the user's chat | a child run in its own chat, role `implementation` (`asCodingWorker`) |
-| Tools | its profile's tools without `write_file`, `edit_file`, `run_command`, `mcp_call`, `ensure_runtime`, `install_skill`, `install_mcp_server` and `handoff_to_bot`; plus `dispatch_coding_worker` | of its profile's tools, only those in `codingTools`: `list_files`, `read_file`, `view_image`, `search_files`, `obs_recall`, `read_skill`, `history_recall`, `update_plan`, `write_file`, `edit_file`, `run_command`, `browser`, `verify_task` |
+| Tools | its profile's tools without `write_file`, `edit_file`, `run_command`, `mcp_call`, `ensure_runtime`, `install_skill`, `install_mcp_server` and `handoff_to_bot`; plus `dispatch_coding_worker` | of its profile's tools, only those a coding worker may call: `list_files`, `read_file`, `view_image`, `search_files`, `obs_recall`, `read_skill`, `history_recall`, `update_plan`, `write_file`, `edit_file`, `run_command`, `browser`, `verify_task` |
 | Contract | records it and revises its checks; cannot write `command` checks | works under a copy; cannot change it |
 | `verify_task` | allowed once the review gate is satisfied; its result decides completion | ends the worker's batch |
 | End of run | `completed` only through the completion decision | hands back to the coordinator; never completes the task |
 
 Both tool sets are enforced twice: the catalog offered to the model (`availableTools` in `lib/tools/tools.ts`) and
-the execution of a call (`executeTool`), which refuses with a sentence that says what the role may do. The lists are
-`codingCoordinatorToolAllowed` (`lib/team/codingCapabilities.ts`) and `codingTools` (`lib/team/workerPolicy.ts`).
+the execution of a call (`executeTool`), which refuses with a sentence that says what the role may do. The rules are
+`codingCoordinatorToolAllowed` (`lib/team/codingCapabilities.ts`) and `workerToolAllowed` (`lib/team/workerPolicy.ts`);
+each reads the tool's entry in `lib/tools/toolRegistry.ts` (`coordinator`, and `workers` including `implementation`).
 
 The coordinator runs no shell, so its contract may not hold a `command` check: the contract tools are offered to it
 without that kind, `codingContractRequirement` refuses to dispatch while an active command check exists, and

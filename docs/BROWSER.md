@@ -547,7 +547,7 @@ server never acts on a page except through main.
   without it. Use fetch_page for page text, or start the app with npm run
   app." Its own tool group, **Browser**, leaves the other groups as they
   are. The stage label is "Using the browser" with a globe icon
-  (`lib/tools/toolMetadata.ts`).
+  (its entry in `lib/tools/toolRegistry.ts`).
 - **The schema's size is budgeted.** A tool's definition travels with every
   request. `tests/head-memory-budget.test.mjs` holds a 14,336-token window
   with an 8 KiB request to at least 384 tokens for the answer, with this

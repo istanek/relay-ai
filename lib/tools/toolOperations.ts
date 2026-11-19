@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { sep } from "node:path";
 import { BACKGROUND_OPERATION, db, getConversation, getRun } from "../storage/db";
 import { ActionNotStarted, NO_ACCEPTANCE_CHECKS } from "./failures";
-import { toolExecutionPolicy } from "./toolExecutionPolicy";
+import { toolExecutionPolicy } from "./toolRegistry";
 import { boundedNumber } from "../platform/limits";
 import { log } from "../platform/log";
 import { ensureWorkspace } from "./workspace";
