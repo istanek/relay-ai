@@ -57,9 +57,10 @@ test("a call in the shape of add and replace, copied from an earlier run, is tol
 
 test("a role without command checks is not told about them", () => {
   const described = allowCommands => contractToolDefinitions(allowCommands).find(tool => tool.function.name === "set_task_contract").function.description;
-  assert.match(described(true), /focus or reload step, a command or a project test\./);
+  // The steps are named from the verifier's list; reload alone no longer proves a behavior (live run of 2026-11-19).
+  assert.match(described(true), /focus or press step, a command or a project test\./);
   assert.match(described(true), /A command check may run a script you write/);
-  assert.match(described(false), /focus or reload step, or a project test\./);
+  assert.match(described(false), /focus or press step, or a project test\./);
   assert.doesNotMatch(described(false), /command/i, "the coding coordinator has no command checks to write");
   const kinds = allowCommands => contractToolDefinitions(allowCommands)[0].function.parameters.properties.requirements.items.properties.checks.items.properties.kind.enum;
   assert.ok(kinds(true).includes("command")); assert.ok(!kinds(false).includes("command"), "its schema already left them out");

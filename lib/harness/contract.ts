@@ -15,7 +15,8 @@
  *     active check for it passed.
  */
 import { createHash } from "node:crypto";
-import { checkProblems, checkProves, normalizeCheck, REQUIREMENT_KINDS, SPEC_FIELDS, type CheckPolicy, type CheckSpec, type RequirementKind } from "./checks";
+import { checkProblems, checkProves, normalizeCheck, PAGE_STEPS_IN_WORDS, REQUIREMENT_KINDS, SPEC_FIELDS, type CheckPolicy, type CheckSpec,
+  type RequirementKind } from "./checks";
 
 export type { CheckSpec, RequirementKind } from "./checks";
 
@@ -299,7 +300,7 @@ function requirementStatus(contract: TaskContract, requirement: Requirement, out
     ...projects.filter(name => requirement.kind === "artifact" || (requirement.kind === "behavior" && projectCheckRunsBehavior(name))),
   ];
   if (!provers.length) {
-    const need = requirement.kind === "behavior" ? "a check that uses it (a browser check with a click, fill, select, press, focus or reload step, a command or a project test)"
+    const need = requirement.kind === "behavior" ? `a check that uses it (a browser check with a ${PAGE_STEPS_IN_WORDS} step, a command or a project test)`
       : requirement.kind === "source" ? "a source_url or source_read check" : "a check";
     return { ...base, state: "unverified", detail: `${NEEDS}${need}; add one with revise_checks`, needsCheck: true };
   }

@@ -173,8 +173,10 @@ loop, a small API, and a header that explains every outcome. Another harness can
 - **`checks.ts`: the check vocabulary.** Kinds: `file_exists`, `file_absent`, `file_contains`, `file_not_contains`,
   `file_unchanged`, `command`, `browser` (steps, then one assertion), `source_url`, `source_read`. `checkProblems`
   validates a check; error messages say what to change. `checkProves` decides which requirement a check can prove: a
-  **behavior** only by a check that uses it (a browser check with a click, fill, select, press, focus or reload step,
-  a command, a project test, or a page-runtime assertion), never by what a page shows when it opens.
+  **behavior** only by a check that uses it (a browser check with a click, fill, select, focus or press step, a
+  command, a project test, or a page-runtime assertion), never by what a page shows when it opens, also after a
+  reload. The steps that use a page are one list (`PAGE_INTERACTIONS` in `electron/browser-acceptance-contract.js`),
+  shared with the verifier's comparison with the fresh page.
 - **`contract.ts`: requirements and a check ledger.** `set_task_contract` records the user's request as requirements
   (artifact, behavior, source), each with checks. Once work starts the requirements are fixed. Checks are never
   deleted: `revise_checks` adds checks or replaces a wrong one with a stated reason, and the old one stays visible as

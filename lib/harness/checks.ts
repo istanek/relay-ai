@@ -13,7 +13,7 @@
  * There are no style rules. Error messages say what to change.
  */
 import { BROWSER_ASSERTIONS, BROWSER_LIMITS, normalizeBrowserAssertion, normalizeBrowserSteps, PAGE_ASSERTIONS, PAGE_INTERACTIONS,
-  type PRESS_KEY_EVENTS } from "../../electron/browser-acceptance-contract.js";
+  type PRESS_KEY_EVENTS, usesPageControls } from "../../electron/browser-acceptance-contract.js";
 
 export const CHECK_KINDS = [
   "file_exists",       // target exists as a file
@@ -137,15 +137,19 @@ export function checkProves(kind: RequirementKind, spec: CheckSpec): boolean {
   return spec.kind === "command" || spec.kind === "source_read" || (spec.kind === "browser" && exercisesPage(spec));
 }
 
-/** Steps that use the page as a visitor would: its own controls, and loading it again. viewport, wait and wait_for only set the scene. */
-const INTERACTIONS = new Set([...PAGE_INTERACTIONS, "reload"]);
+/** The steps that use a page, as the contract tools name them to the model: "click, fill, select, focus or press". */
+export const PAGE_STEPS_IN_WORDS = `${PAGE_INTERACTIONS.slice(0, -1).join(", ")} or ${PAGE_INTERACTIONS.at(-1)}`;
 
 /**
- * A browser check exercises the page when it uses it (an interaction step), or when its assertion is about the page
- * running: console errors and outside requests on load, layout at a set width, a WebGL scene that keeps drawing.
+ * A browser check exercises the page when it uses the page's controls, or when its assertion is about the page running:
+ * console errors and outside requests on load, layout at a set width, a WebGL scene that keeps drawing. Loading the
+ * page again does not use it: with reload as its only step, a check reads what the page shows when it opens, and the
+ * verifier does not compare it with the fresh page. In the live run of 2026-11-19 such a check, "Total: 100" written in
+ * the HTML, covered "raising one slider lowers the others". After a click or a key press, a reload still shows that the
+ * result stays.
  */
 function exercisesPage(spec: CheckSpec): boolean {
-  if (spec.steps?.some(step => INTERACTIONS.has(step.action))) return true;
+  if (usesPageControls(spec.steps)) return true;
   if (isPageAssertion(spec)) return true;
   if (spec.assertion === "no_horizontal_overflow") return Boolean(spec.steps?.some(step => step.action === "viewport"));
   return spec.assertion === "webgl_rendered" && spec.animated === true;

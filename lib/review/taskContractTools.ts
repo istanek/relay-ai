@@ -9,7 +9,7 @@
 import { BROWSER_ASSERTIONS, BROWSER_LIMITS, BROWSER_STEP_ACTIONS, MAX_STEP_WAIT_MS, PRESS_KEYS } from "../../electron/browser-acceptance-contract.js";
 import { getAgentState, getRun, listMessages, saveContract } from "../storage/db";
 import { bots, getBot } from "../team/bots";
-import { CHECK_KINDS, CHECK_LIMITS, REQUIREMENT_KINDS, type CheckSpec } from "../harness/checks";
+import { CHECK_KINDS, CHECK_LIMITS, PAGE_STEPS_IN_WORDS, REQUIREMENT_KINDS, type CheckSpec } from "../harness/checks";
 import { activeChecks, CONTRACT_LIMITS, ContractError, contractForModel, contractStatus, defineContract, reviseChecks, type ContractUpdate, type DefineInput, type Rejection,
   type ReviseInput, type TaskContract } from "../harness/contract";
 import { pathDigest } from "./pathDigest";
@@ -71,7 +71,7 @@ export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[
     { type: "function", function: { name: "set_task_contract",
       description: "Record what the user asked for and how each part will be checked, before changing anything. "
         + "requirements: the user's request in short items (behavior = a program or page that must work when run; artifact = a file or its content, including its length or wording; "
-        + "source = cited web sources), each with checks that prove it. A behavior is proven only by a check that uses it: a browser check with a click, fill, select, press, focus or reload step, "
+        + `source = cited web sources), each with checks that prove it. A behavior is proven only by a check that uses it: a browser check with a ${PAGE_STEPS_IN_WORDS} step, `
         // A role without command checks is not told about them (audit 2026-11-11, A12): the coding coordinator has none.
         + `${allowCommands ? "a command or a project test" : "or a project test"}. `
         + "Negative wishes use negative checks (file_not_contains, absent). A teammate review the user asked for goes in reviews now. "

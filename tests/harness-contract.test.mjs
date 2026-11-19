@@ -135,7 +135,8 @@ test('status: behavior needs a check that runs the thing; results are matched by
   ] }).contract;
   let status = contractStatus(contract, { checks: { c1: { passed: true, detail: 'exists' } } });
   assert.equal(status.requirements[0].state, 'unverified');
-  assert.match(status.requirements[0].detail, /a browser check with a click, fill, select, press, focus or reload step, a command or a project test/);
+  // Reload alone no longer uses the page (live run of 2026-11-19); the steps are named from the verifier's list.
+  assert.match(status.requirements[0].detail, /a browser check with a click, fill, select, focus or press step, a command or a project test/);
   const linked = reviseChecks({ projectChecks: [{ requirement: 'r1', names: ['Existing project test: invoice'] }] }, contract,
     { ...frozen, knownProjectChecks: ['Existing project test: invoice'] }).contract;
   status = contractStatus(linked, { checks: { c1: { passed: true, detail: 'exists' } }, projectChecks: { 'Existing project test: invoice': { passed: false, detail: '3 of 7 failed' } } });
@@ -234,6 +235,9 @@ test('a behavior is proven by a check that uses the page, not by what the page s
     'setting the scene is not using the page');
   assert.equal(proves({ assertion: 'text_contains', expected: 'Paused', steps: [{ action: 'click', selector: '#pause' }] }), true);
   assert.equal(proves({ assertion: 'count', selector: '.journal li', expected: '1', steps: [{ action: 'click', selector: '.discoverable' }, { action: 'reload' }] }), true);
+  // Live run of 2026-11-19: "Total: 100", written in the HTML, covered "raising one slider lowers the others".
+  assert.equal(proves({ assertion: 'text_contains', selector: 'body', expected: '100', steps: [{ action: 'reload' }] }), false,
+    'loading the page again shows what it shows when it opens');
   assert.equal(proves({ assertion: 'no_console_errors' }), true, 'the page running without errors is behavior');
   assert.equal(proves({ assertion: 'no_horizontal_overflow', steps: [{ action: 'viewport', width: 390, height: 844 }] }), true, 'layout at a set width');
   assert.equal(proves({ assertion: 'no_horizontal_overflow' }), false, 'at the default width it says nothing about a narrow screen');

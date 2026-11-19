@@ -176,6 +176,30 @@ test('a check already true before its steps does not prove a behavior, and stays
   assert.equal(verified.passed, false);
 });
 
+test('a check whose only step is a reload does not prove a behavior', async () => {
+  // Live run of 2026-11-19: "the total reads 100" after a reload, written in the HTML, and the same text after key presses,
+  // which the verifier found true before them, covered "raising one slider lowers the others". The run completed.
+  const { context, root } = setup();
+  const total = { kind: 'browser', target: 'index.html', assertion: 'text_contains', selector: 'body', expected: 'Total: 100' };
+  const pressed = [{ action: 'focus', selector: '#shields' }, { action: 'press', key: 'ArrowRight' }];
+  // As the verifier measures it: only steps that use the page's controls are compared with the fresh page.
+  globalThis.__sparkChatVerifyHtml = async input => ({ passed: true, pagePassed: true, errors: [], completedSteps: input.steps?.length ?? 0,
+    assertions: (input.assertions ?? []).map(assertion => ({ assertion, passed: true, matched: 1, detail: 'Expected text found', elements: [],
+      ...(comparableBeforeSteps(assertion, input.steps) ? { heldBeforeSteps: true } : {}) })) });
+  await executeTool('set_task_contract', { objective: 'Build a power panel', requirements: [
+    { requirement: 'Raising one slider lowers the others', kind: 'behavior', checks: [
+      { ...total, description: 'Total reads 100', steps: [{ action: 'reload' }] },
+      { ...total, description: 'Total still 100 after a key press', steps: pressed },
+    ] },
+  ] }, context);
+  const verified = await verifyTask(context.conversationId, root, context.signal, undefined, context.runId);
+  const [requirement] = verified.acceptanceCoverage.requirements;
+  assert.equal(requirement.state, 'unverified', 'neither check shows a slider lowering another');
+  assert.equal(requirement.detail, 'needs a check whose steps make it true: c2 was already true before the steps ran; '
+    + 'replace it with revise_checks so that it asserts what only the steps make true');
+  assert.equal(verified.passed, false);
+});
+
 test('missing assertion evidence fails closed even if a runtime returns passed', async () => {
   const { context, root } = setup();
   globalThis.__sparkChatVerifyHtml = async () => ({ passed: true, pagePassed: true, errors: [] });

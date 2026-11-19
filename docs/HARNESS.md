@@ -210,13 +210,16 @@ elements. One page has 5 s without steps, or 15 s plus every explicit wait with 
 
 **What can prove a requirement** (`checkProves`). A **source** requirement: `source_url` or `source_read`. An
 **artifact** requirement: any check except `source_url`. A **behavior** requirement: a `command`, a `source_read`, a
-linked project test, or a browser check that exercises the page (`exercisesPage`): one with a `click`, `fill`,
-`select`, `press`, `focus` or `reload` step, a page-level assertion, `no_horizontal_overflow` after a `viewport` step,
-or `webgl_rendered` with `animated: true`. The reason: behavior means that something happens when the thing is used,
-and a file's text, or what a page shows when it opens, cannot show that.
+linked project test, or a browser check that exercises the page (`exercisesPage`): one with a step that uses the
+page's controls (`PAGE_INTERACTIONS`: `click`, `fill`, `select`, `focus`, `press`), a page-level assertion,
+`no_horizontal_overflow` after a `viewport` step, or `webgl_rendered` with `animated: true`. The reason: behavior means
+that something happens when the thing is used, and a file's text, or what a page shows when it opens, cannot show
+that. A `reload` alone loads the page again and shows what it shows when it opens; after a click or a key press, it
+shows that the result stays. The contract tools and the "needs a check" detail name the steps from the same list
+(`PAGE_STEPS_IN_WORDS`).
 
-**Already true before the steps.** When a check has a step that uses the page's controls (`click`, `fill`, `select`,
-`focus`, `press`) and its assertion reads the page, the verifier also observes the fresh page before the steps
+**Already true before the steps.** When a check has a step that uses the page's controls (`usesPageControls`, the
+same list) and its assertion reads the page, the verifier also observes the fresh page before the steps
 (`comparableBeforeSteps`). If the assertion already held there and passes after the steps, the result stays a pass and
 its detail adds `HELD_BEFORE_STEPS` (`lib/review/browserAcceptance.ts`): a page whose controls do nothing would pass
 too. Such a check does not prove a **behavior** requirement (`requirementStatus`): when every check that could prove
