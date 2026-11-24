@@ -9,7 +9,7 @@ import { quiesceRunResources } from "../agent/runResources";
 import { artifactManifest, artifactPaths, contractDigest, verificationIsCurrent, verificationWithSourcesIsCurrent,
   type ArtifactManifest } from "../review/artifactVerification";
 import { isContinuePrompt } from "../agent/continuePrompt";
-import { detectCodingDeadEnd, type BatchVerificationOutcome, type CodingDeadEnd, type FailedCheckSummary } from "../harness/codingDeadEnd";
+import { detectCodingDeadEnd, failedChecks, type BatchVerificationOutcome, type CodingDeadEnd } from "../harness/codingDeadEnd";
 import type { CheckResult } from "../types";
 import { uniqueArtifactPaths } from "../review/artifactPaths";
 import { codingChildren, codingConnectionHash, codingContractRequirement, codingStore, codingTask } from "./codingOrchestrationState";
@@ -77,18 +77,6 @@ async function waitForWorkerModel(children: EndedBatch[], context: ToolContext) 
 
 type VerificationRow = { passed?: boolean; cancelled?: boolean; results?: CheckResult[] };
 
-function failedChecksOf(results: readonly CheckResult[] | undefined): FailedCheckSummary[] {
-  if (!Array.isArray(results)) return [];
-  return results
-    .filter(item => item && item.passed === false)
-    .map(item => {
-      const check = item.check ?? { kind: "unknown", target: "", description: "" };
-      const key = item.checkId || `${check.kind}:${check.target}:${check.description}`;
-      const label = `${item.checkId ? `${item.checkId} ` : ""}${check.description || check.target}`.trim().slice(0, 140);
-      return { key, label };
-    });
-}
-
 function parsedToolJson<T>(content: string): T | null {
   try {
     const parsed = JSON.parse(splitHandle(content).content);
@@ -130,12 +118,12 @@ export function codingDeadEndState(parentId: string): CodingDeadEnd | null {
         ? latestParentVerification.contractHash
         : revisedAfterChild ? (recent[index + 1] ? contractDigest(recent[index + 1].conversation_id) : currentHash) : childHash;
       return { ordinal: child.ordinal, contractHash: hash, passed: Boolean(postParent.data.passed),
-        failedChecks: failedChecksOf(postParent.data.results) };
+        failedChecks: failedChecks(postParent.data.results) };
     }
     const childVerify = getAgentState(child.conversation_id).verification;
     if (childVerify && !childVerify.cancelled && childVerify.results.length) {
       return { ordinal: child.ordinal, contractHash: childVerify.contractHash || childHash,
-        passed: childVerify.passed, failedChecks: failedChecksOf(childVerify.results) };
+        passed: childVerify.passed, failedChecks: failedChecks(childVerify.results) };
     }
     return { ordinal: child.ordinal, contractHash: childHash, passed: false, failedChecks: [] };
   });
