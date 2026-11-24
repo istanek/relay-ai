@@ -108,49 +108,7 @@ export async function verifyHtml(input, signal) {
       for (const step of steps) {
         signal?.throwIfAborted();
         phase = `setup ${completedSteps + 1}: ${step.action}`;
-        if (step.action === "reload") await view.loadURL(target);
-        else if (step.action === "viewport") {
-          await view.webContents.debugger.sendCommand("Emulation.setDeviceMetricsOverride", {
-            width: step.width, height: step.height, deviceScaleFactor: 1, mobile: false,
-          });
-        } else if (step.action === "press") {
-          // Input stays inside this hidden renderer: only the keys of PRESS_KEY_EVENTS pass validation.
-          const { key, code, keyCode, text, shift } = PRESS_KEY_EVENTS[step.key];
-          const event = { key, code, windowsVirtualKeyCode: keyCode, modifiers: shift ? 8 : 0 };
-          await view.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { ...event, type: "keyDown", ...(text ? { text } : {}) });
-          signal?.throwIfAborted();
-          await view.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
-        } else if (step.action === "wait") {
-          await sleep(step.ms);
-        } else if (step.action === "wait_for") {
-          // Poll the app-owned probe until the selector has a visible match; content that appears over time.
-          const until = Date.now() + step.ms;
-          const seen = () => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}].visibleMatch(${JSON.stringify(step.selector)})`);
-          while (!(await seen())) {
-            if (Date.now() >= until) throw new Error(`${phase}: nothing matching ${step.selector} became visible within ${step.ms} ms`);
-            await sleep(100);
-            signal?.throwIfAborted();
-          }
-        } else if (step.action === "select") {
-          // Choose an option the way a visitor would; the probe sets the native value and fires input/change.
-          const chosen = await view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}].selectOption(${JSON.stringify(step.selector)},${JSON.stringify(step.value)})`);
-          if (chosen?.error) throw new Error(`${phase}: ${chosen.error}`);
-        } else {
-          const locate = prepare => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}].target(${JSON.stringify(step.selector)},${prepare},${step.action === "fill"},${step.action === "focus"})`);
-          let targetPoint = await locate(true);
-          for (let attempt = 0; targetPoint.error && attempt < 10; attempt++) {
-            await sleep(50);
-            signal?.throwIfAborted(); targetPoint = await locate(false);
-          }
-          if (targetPoint.error) throw new Error(`${phase}: ${targetPoint.error}`);
-          signal?.throwIfAborted();
-          const send = (method, params) => view.webContents.debugger.sendCommand(method, params);
-          if (step.action === "fill") await send("Input.insertText", { text: step.value });
-          else if (step.action === "click") {
-            await send("Input.dispatchMouseEvent", { type: "mousePressed", x: targetPoint.x, y: targetPoint.y, button: "left", clickCount: 1 });
-            await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: targetPoint.x, y: targetPoint.y, button: "left", clickCount: 1 });
-          }
-        }
+        await carryOut(step, { view, probe, target, phase, signal });
         await sleep(100);
         completedSteps++;
       }
@@ -206,6 +164,56 @@ export async function verifyHtml(input, signal) {
   if (assertionResults.length !== assertions.length) reasons.push("Browser assertion observations were incomplete");
   for (const assertion of assertionResults) if (!assertion.passed) reasons.push(`${assertion.assertion.assertion} (${assertion.assertion.selector}): ${assertion.detail}`);
   return { passed: !reasons.length, pagePassed, pageErrors, errors: reasons, selectors: selectorResults, assertions: assertionResults, blockedRequests, externalRequests: [...external], completedSteps };
+}
+
+/**
+ * Carries out one step of a check in the verifier's hidden renderer: the verifier's own reload, viewport and waits,
+ * and input sent through the debugger, which never leaves that renderer. `phase` names the step in an error.
+ */
+async function carryOut(step, { view, probe, target, phase, signal }) {
+  if (step.action === "reload") await view.loadURL(target);
+  else if (step.action === "viewport") {
+    await view.webContents.debugger.sendCommand("Emulation.setDeviceMetricsOverride", {
+      width: step.width, height: step.height, deviceScaleFactor: 1, mobile: false,
+    });
+  } else if (step.action === "press") {
+    // Input stays inside this hidden renderer: only the keys of PRESS_KEY_EVENTS pass validation.
+    const { key, code, keyCode, text, shift } = PRESS_KEY_EVENTS[step.key];
+    const event = { key, code, windowsVirtualKeyCode: keyCode, modifiers: shift ? 8 : 0 };
+    await view.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { ...event, type: "keyDown", ...(text ? { text } : {}) });
+    signal?.throwIfAborted();
+    await view.webContents.debugger.sendCommand("Input.dispatchKeyEvent", { ...event, type: "keyUp" });
+  } else if (step.action === "wait") {
+    await sleep(step.ms);
+  } else if (step.action === "wait_for") {
+    // Poll the app-owned probe until the selector has a visible match; content that appears over time.
+    const until = Date.now() + step.ms;
+    const seen = () => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}].visibleMatch(${JSON.stringify(step.selector)})`);
+    while (!(await seen())) {
+      if (Date.now() >= until) throw new Error(`${phase}: nothing matching ${step.selector} became visible within ${step.ms} ms`);
+      await sleep(100);
+      signal?.throwIfAborted();
+    }
+  } else if (step.action === "select") {
+    // Choose an option the way a visitor would; the probe sets the native value and fires input/change.
+    const chosen = await view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}].selectOption(${JSON.stringify(step.selector)},${JSON.stringify(step.value)})`);
+    if (chosen?.error) throw new Error(`${phase}: ${chosen.error}`);
+  } else {
+    const locate = prepare => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}].target(${JSON.stringify(step.selector)},${prepare},${step.action === "fill"},${step.action === "focus"})`);
+    let targetPoint = await locate(true);
+    for (let attempt = 0; targetPoint.error && attempt < 10; attempt++) {
+      await sleep(50);
+      signal?.throwIfAborted(); targetPoint = await locate(false);
+    }
+    if (targetPoint.error) throw new Error(`${phase}: ${targetPoint.error}`);
+    signal?.throwIfAborted();
+    const send = (method, params) => view.webContents.debugger.sendCommand(method, params);
+    if (step.action === "fill") await send("Input.insertText", { text: step.value });
+    else if (step.action === "click") {
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", x: targetPoint.x, y: targetPoint.y, button: "left", clickCount: 1 });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: targetPoint.x, y: targetPoint.y, button: "left", clickCount: 1 });
+    }
+  }
 }
 
 export function installHtmlVerifier() { globalThis.__sparkChatVerifyHtml = verifyHtml; }
