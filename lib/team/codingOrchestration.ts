@@ -149,7 +149,8 @@ async function buildCodingHandback(params: {
       workerError: result.run.error, answer: result.answer.slice(0, 4000), truncated: result.answer.length > 4000, artifacts, evidenceError,
       ...(review?.sourceToRead.length ? { sourceToRead: review.sourceToRead } : {}),
       ...(review?.imagesToView.length ? { imagesToView: review.imagesToView } : {}),
-      ...(deadEnd ? { deadEnd } : {}),
+      // The level and the count as data; the failing checks are named once, in requiredNext.
+      ...(deadEnd ? { deadEnd: { level: deadEnd.level, streak: deadEnd.streak } } : {}),
       workerEvidence: codingWorkerEvidence(listMessages(child.run.conversation_id), child.run.id,
         getAgentState(child.run.conversation_id).verification, current),
       ...(config.repairPolicy === "budget"

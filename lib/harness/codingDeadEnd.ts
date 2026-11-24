@@ -47,8 +47,6 @@ export type CodingDeadEnd = {
   level: "warning" | "stopped";
   /** Bounded sorted labels of the repeatedly failing checks. */
   checks: string[];
-  /** Stable fingerprint: contractHash plus sorted unique failed check keys. */
-  fingerprint: string;
 };
 
 /** A check result as a verification saves it; only what identifies a failed check is read. */
@@ -111,6 +109,5 @@ export function detectCodingDeadEnd(
     streak,
     level: streak >= DEAD_END_STOP_STREAK ? "stopped" : "warning",
     checks,
-    fingerprint: failureSignature(latest)!,
   };
 }

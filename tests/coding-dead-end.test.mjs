@@ -143,6 +143,7 @@ test("coding orchestration warns on batch 2, stops batch 4 on a dead end, and un
   const second = await dispatchCodingWorker(task, s.context);
   assert.equal(second.result.deadEnd?.level, "warning");
   assert.equal(second.result.deadEnd?.streak, 2);
+  assert.deepEqual(second.result.deadEnd, { level: "warning", streak: 2 }, "The checks are named in requiredNext, once");
   assert.match(second.result.requiredNext, /Warning: the same checks failed in 2 consecutive batches \(c1 Output contains TARGET\)\. One more batch that ends with the same failures stops further dispatches/);
   // The worker changed out.txt in every batch: the text says which checks failed, not that nothing moved.
   assert.doesNotMatch(second.result.requiredNext, /without progress/);
