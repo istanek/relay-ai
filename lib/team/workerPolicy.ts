@@ -40,10 +40,10 @@ const consultTools = toolsOf("consultation"), specialistTools = toolsOf("special
 /** Capabilities and completion obligations derive from the same execution role.
  * A read-only consultant delivers findings; it cannot verify the parent's files. */
 const policies = {
-  owner: { tools: null, verifiesArtifacts: true, repairsFailedVerification: true, mayDelegate: true },
-  implementation: { tools: codingTools, verifiesArtifacts: true, repairsFailedVerification: false, mayDelegate: false },
-  consultation: { tools: consultTools, verifiesArtifacts: false, repairsFailedVerification: false, mayDelegate: false },
-  specialist: { tools: specialistTools, verifiesArtifacts: false, repairsFailedVerification: false, mayDelegate: false },
+  owner: { tools: null, verifiesArtifacts: true, mayDelegate: true },
+  implementation: { tools: codingTools, verifiesArtifacts: true, mayDelegate: false },
+  consultation: { tools: consultTools, verifiesArtifacts: false, mayDelegate: false },
+  specialist: { tools: specialistTools, verifiesArtifacts: false, mayDelegate: false },
 } as const;
 export const executionPolicy = (role: ExecutionRole = executionRole()) => policies[role];
 export const requiresArtifactVerification = (bot?: { computerAccess?: unknown }) => !bot?.computerAccess && executionPolicy().verifiesArtifacts;

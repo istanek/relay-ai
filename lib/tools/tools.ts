@@ -1,4 +1,4 @@
-import { executionPolicy, executionRole, specialistOutputs, workerToolAllowed, workerToolRefusal } from "../team/workerPolicy";
+import { executionRole, isWorker, specialistOutputs, workerToolAllowed, workerToolRefusal } from "../team/workerPolicy";
 import { computerToolAllowed } from "../security/computerAccessPolicy";
 import { hasSelectedSharedScreen, hasScreenControl, prepareScreenAction, readSharedScreen, type ScreenAction } from "../integrations/sharedScreen";
 import { canStartChromeRead, readChromeTab, blockChromeReadAfterInput } from "../integrations/chromeAuto";
@@ -668,7 +668,8 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
     case "verify_task": {
       const result = await verifyTask(context.conversationId, root, context.signal, context.emit, context.runId, verificationPlan);
       const coverage = result.acceptanceCoverage;
-      const worker = !executionPolicy().repairsFailedVerification;
+      // Somebody else owns the contract: what this role cannot fix inside its assignment goes back to the parent.
+      const worker = isWorker();
       const feedback = result.cancelled ? "Verification stopped. Remaining checks were not run; continue only on a new user request."
         : result.checksPassed && coverage && !coverage.complete
         ? "Checks passed, but task requirements are not fully covered. " + (worker
