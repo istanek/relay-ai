@@ -16,6 +16,18 @@ The source is ahead of 2.7.0 by the changes below. A change made after a release
   counts as proof that the last step works; before, it was set aside as already true before its steps. A state
   that only a reload brings back, and a value that no step changes, still do not count
   ([HARNESS.md](../HARNESS.md), "Already true before the steps").
+- **A coding worker repairs what its own check finds.** A failed `verify_task` no longer ends the worker's batch.
+  The worker fixes what belongs to its batch and verifies again; before, every failure went back to the coordinator
+  and cost a review and a new batch. The batch ends when the checks pass, when the same checks fail twice in a row,
+  or when the worker answers ([CODING-ORCHESTRATION.md](../CODING-ORCHESTRATION.md), "A batch ends").
+- **A coding task that keeps failing the same checks stops.** When two batches in a row end with the same checks
+  failing, the coordinator is warned; after three, no further worker starts until a check is corrected or the user
+  writes something new. Continue does not start the count again ([HARNESS.md](../HARNESS.md), "Repair limit and
+  dead-end detection").
+- **A failed verification is not repeated on unchanged work.** Each verification is saved with a digest of what it
+  ran on. An answer given after a failed `verify_task` used to run the same checks again whenever a required file
+  did not exist yet or the task had source checks; now it does not, for every role
+  ([HARNESS.md](../HARNESS.md), "Currency").
 
 ## Published releases
 

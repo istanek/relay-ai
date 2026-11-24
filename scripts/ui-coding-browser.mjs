@@ -83,7 +83,7 @@ const provider = await fakeProvider(async (body, response, _count, request) => {
     const tools = body.tools?.map(tool => tool.function.name) ?? [];
     let action;
     if (body.model === "worker-model") {
-      // 2026-11-12: a worker's verify_task with results ends its batch (closeVerifiedWorkerBatch in
+      // 2026-11-12: a worker's verify_task that passes ends its batch (closeVerifiedWorkerBatch in
       // lib/agent/runLoopCompletion.ts, 47c23ac of 2026-11-07), and the closing turn that asks for its summary is sent
       // without tools (prepareClosing; docs/HARNESS.md, sections 8 and 10). The browser is required wherever the
       // worker still acts: every request up to its verify_task.

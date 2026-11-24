@@ -287,6 +287,10 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   Workers run one at a time with the same action approvals. The main bot can request repairs
   within the shared request/time budgets; there is no separate fixed repair count for new
   automatic tasks. Continue preserves the task's remaining budget and any older repair cap.
+  A worker whose own check fails repairs its part and checks again before it hands back. When
+  three worker runs in a row end with the same checks failing, no further worker starts: the
+  main bot corrects a check that is wrong or tells you what blocks the task. A new message from
+  you starts that count again; Continue does not.
 
 Routing does not grant permissions. Team access, action approvals and budgets remain enforced.
 

@@ -244,6 +244,7 @@ test('missing future output hands failed verification back without rerunning unc
     if (count === 1) return reply(response, { calls: [{ name: 'write_file', args: { path: 'label.txt', content: 'New label' } }] });
     if (count === 2) return reply(response, { calls: [{ name: 'verify_task', args: {} }] });
     assert.equal(count, 3);
+    assert.ok(body.tools?.some(tool => tool.function.name === 'write_file'), 'A failed check leaves the worker its tools; its answer is the handback');
     const result = latestVerification(body); assertCanonical(result, chat.id);
     assert.equal(result.passed, false);
     assert.ok(result.results.some(item => item.check.target === 'future.txt' && !item.passed));
@@ -292,6 +293,7 @@ test('failed source-exposure evidence is handed back without pretending that ins
       { name: 'verify_task', args: {} },
     ] });
     assert.equal(count, 2);
+    assert.ok(body.tools?.some(tool => tool.function.name === 'write_file'), 'A failed check leaves the worker its tools; its answer is the handback');
     assert.equal(latestVerification(body).results.at(-1).passed, false);
     reply(response, { content: 'The outputs passed their text checks but the separate source inspection did not. Parent must handle that remaining obligation.' });
   });

@@ -127,7 +127,7 @@ const provider = await fakeProvider((body, response, _count, request) => {
         { name: "verify_task", args: {} },
       ];
       const action = actions[following ? followWorkerRound++ : workerRound++];
-      // 2026-11-12: a worker's verify_task with results ends its batch (closeVerifiedWorkerBatch in
+      // 2026-11-12: a worker's verify_task that passes ends its batch (closeVerifiedWorkerBatch in
       // lib/agent/runLoopCompletion.ts, 47c23ac of 2026-11-07), and the closing turn that asks for its handback is
       // sent without tools (prepareClosing; docs/HARNESS.md, sections 8 and 10). The worker's tools are therefore
       // required wherever it still acts, and the closing turn must carry none.

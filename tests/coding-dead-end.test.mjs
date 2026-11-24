@@ -10,10 +10,10 @@ import {
   failedChecks,
   failureStreak,
 } from "../lib/harness/codingDeadEnd.ts";
-import { addMessage, closeDb, createConversation, finishRun, getRun, setSetting } from "../lib/storage/db.ts";
+import { addMessage, closeDb, createConversation, finishRun, getRun, saveVerification, setSetting } from "../lib/storage/db.ts";
 import { getBot } from "../lib/team/bots.ts";
 import { beginRun } from "../lib/agent/runs.ts";
-import { pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from "../lib/team/codingOrchestrationState.ts";
+import { codingChildren, pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from "../lib/team/codingOrchestrationState.ts";
 import { codingDeadEndState, dispatchCodingWorker } from "../lib/team/codingOrchestration.ts";
 import { recordTaskContract } from "../lib/team/taskCoordinator.ts";
 import { defineContract } from "../lib/harness/contract.ts";
@@ -181,4 +181,46 @@ test("coding orchestration warns on batch 2, stops batch 4 on a dead end, and un
   // New user guidance resets the dead-end window.
   addMessage(s.conv.id, "user", "Use TARGET_V2 literally on the first line.", { runId: s.entry.run.id });
   assert.equal(codingDeadEndState(s.entry.run.id), null);
+});
+
+// In a real run the coordinator reads the worker's files and runs verify_task after every batch, and the run loop
+// stores each result as JSON in a tool row. Those rows are the batch's outcome; the test above never has them and
+// counts the workers' own results instead.
+test("a coordinator that reviews every batch is warned and stopped by its own verify_task results", async () => {
+  let attempt = 0, call = 0;
+  const s = await setupBudgetCoding((_body, response) => {
+    attempt++;
+    if (attempt % 2 === 1) return reply(response, { calls: [{ name: "write_file", args: { path: "out.txt", content: `still wrong ${attempt}
+` } }] });
+    return reply(response, { content: "Attempted update; check still fails." });
+  });
+  const asCoordinator = async (name, args) => {
+    const { result } = await executeTool(name, args, s.context);
+    addMessage(s.conv.id, "tool", JSON.stringify(result), { name, toolCallId: `call_${++call}`, runId: s.entry.run.id, state: result.error ? "error" : "done" });
+    return result;
+  };
+  // The review gate wants the current source read before verify_task. The worker's own result is then removed, so
+  // that only the coordinator's can be counted.
+  const reviewed = async () => {
+    await asCoordinator("read_file", { path: "out.txt" });
+    const verified = await asCoordinator("verify_task", {});
+    assert.equal(verified.passed, false); assert.deepEqual(verified.results.filter(item => !item.passed).map(item => item.checkId), ["c1"]);
+    saveVerification(codingChildren(s.entry.run.id).at(-1).conversation_id, null);
+    return codingDeadEndState(s.entry.run.id);
+  };
+  const task = { title: "Update out.txt", prompt: "Make out.txt contain TARGET." };
+
+  await dispatchCodingWorker(task, s.context);
+  assert.equal(await reviewed(), null);
+
+  const second = await dispatchCodingWorker(task, s.context);
+  assert.equal(second.result.deadEnd?.level, "warning", "Batch 1 by the coordinator's result, batch 2 by the worker's own");
+  const warned = await reviewed();
+  assert.equal(warned?.level, "warning"); assert.equal(warned?.streak, 2);
+  assert.deepEqual(warned?.checks, ["c1 Output contains TARGET"]);
+
+  await dispatchCodingWorker(task, s.context);
+  const stopped = await reviewed();
+  assert.equal(stopped?.level, "stopped"); assert.equal(stopped?.streak, 3);
+  await assert.rejects(dispatchCodingWorker(task, s.context), /Dead end detected: the same checks failed in 3 consecutive coding batches/);
 });
