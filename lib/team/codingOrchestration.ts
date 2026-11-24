@@ -6,8 +6,11 @@ import { resolveEndpoint } from "../models/provider";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { operationsForRun, releaseWorkspaceWriter } from "../tools/toolOperations";
 import { quiesceRunResources } from "../agent/runResources";
-import { artifactManifest, artifactPaths, verificationIsCurrent, verificationWithSourcesIsCurrent,
+import { artifactManifest, artifactPaths, contractDigest, verificationIsCurrent, verificationWithSourcesIsCurrent,
   type ArtifactManifest } from "../review/artifactVerification";
+import { isContinuePrompt } from "../agent/continuePrompt";
+import { detectCodingDeadEnd, type BatchVerificationOutcome, type CodingDeadEnd, type FailedCheckSummary } from "../harness/codingDeadEnd";
+import type { CheckResult } from "../types";
 import { uniqueArtifactPaths } from "../review/artifactPaths";
 import { codingChildren, codingConnectionHash, codingContractRequirement, codingStore, codingTask } from "./codingOrchestrationState";
 import { markTaskAction, taskContext } from "./taskCoordinator";
@@ -72,6 +75,132 @@ async function waitForWorkerModel(children: EndedBatch[], context: ToolContext) 
   });
 }
 
+type VerificationRow = { passed?: boolean; cancelled?: boolean; results?: CheckResult[] };
+
+function failedChecksOf(results: readonly CheckResult[] | undefined): FailedCheckSummary[] {
+  if (!Array.isArray(results)) return [];
+  return results
+    .filter(item => item && item.passed === false)
+    .map(item => {
+      const check = item.check ?? { kind: "unknown", target: "", description: "" };
+      const key = item.checkId || `${check.kind}:${check.target}:${check.description}`;
+      const label = `${item.checkId ? `${item.checkId} ` : ""}${check.description || check.target}`.trim().slice(0, 140);
+      return { key, label };
+    });
+}
+
+function parsedToolJson<T>(content: string): T | null {
+  try {
+    const parsed = JSON.parse(splitHandle(content).content);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as T : null;
+  } catch { return null; }
+}
+
+/**
+ * Cross-batch dead-end detection across settled work batches after the latest
+ * non-Continue user guidance. Prefers the coordinator's post-batch verify_task
+ * when present and falls back to the worker's own recorded verification.
+ */
+export function codingDeadEndState(parentId: string): CodingDeadEnd | null {
+  const parent = getRun(parentId);
+  if (!parent) return null;
+  const work = repairAttempts(codingChildren(parentId)).filter(child => Boolean(child.ended));
+  if (work.length < 2) return null;
+  const parentRows = listMessages(parent.conversation_id);
+  const latestGuidance = parentRows
+    .filter(row => row.role === "user" && !isContinuePrompt(row.content))
+    .reduce((max, row) => Math.max(max, row.created), 0);
+  const recent = work.filter(child => child.started >= latestGuidance);
+  if (recent.length < 2) return null;
+  const currentHash = contractDigest(parent.conversation_id);
+  const parentVerifyRows = parentRows
+    .filter(row => row.role === "tool" && row.name === "verify_task")
+    .map(row => ({ created: row.created, data: parsedToolJson<VerificationRow>(row.content) }))
+    .filter((entry): entry is { created: number; data: VerificationRow } =>
+      Boolean(entry.data && Array.isArray(entry.data.results) && !entry.data.cancelled));
+  const latestParentVerification = getAgentState(parent.conversation_id).verification;
+  const reviseRows = parentRows.filter(row => row.role === "tool" && row.name === "revise_checks" && row.state === "done");
+  const outcomes: BatchVerificationOutcome[] = recent.map((child, index) => {
+    const nextStart = recent[index + 1]?.started ?? Infinity;
+    const postParent = parentVerifyRows.filter(row => row.created >= child.ended! && row.created < nextStart).at(-1);
+    const childHash = contractDigest(child.conversation_id);
+    if (postParent) {
+      const revisedAfterChild = reviseRows.some(row => row.created >= child.ended! && row.created <= postParent.created);
+      const hash = index === recent.length - 1 && latestParentVerification?.contractHash
+        ? latestParentVerification.contractHash
+        : revisedAfterChild ? (recent[index + 1] ? contractDigest(recent[index + 1].conversation_id) : currentHash) : childHash;
+      return { ordinal: child.ordinal, contractHash: hash, passed: Boolean(postParent.data.passed),
+        failedChecks: failedChecksOf(postParent.data.results) };
+    }
+    const childVerify = getAgentState(child.conversation_id).verification;
+    if (childVerify && !childVerify.cancelled && childVerify.results.length) {
+      return { ordinal: child.ordinal, contractHash: childVerify.contractHash || childHash,
+        passed: childVerify.passed, failedChecks: failedChecksOf(childVerify.results) };
+    }
+    return { ordinal: child.ordinal, contractHash: childHash, passed: false, failedChecks: [] };
+  });
+  return detectCodingDeadEnd(outcomes, currentHash);
+}
+
+function assertNotDeadEnd(parentId: string): void {
+  const deadEnd = codingDeadEndState(parentId);
+  if (deadEnd?.level !== "stopped") return;
+  throw new Error(
+    `Dead end detected: the same checks failed in ${deadEnd.streak} consecutive coding batches without progress `
+    + `(${deadEnd.checks.join("; ")}). No worker was started. Inspect whether a check itself is wrong (revise_checks), `
+    + "or report the remaining failures and blocker to the user.",
+  );
+}
+
+function deadEndNote(deadEnd: CodingDeadEnd | null): string {
+  if (!deadEnd) return "";
+  const list = deadEnd.checks.join("; ");
+  return deadEnd.level === "stopped"
+    ? ` Dead end reached: the same checks failed in ${deadEnd.streak} consecutive batches without progress (${list}). `
+      + "Further worker dispatches are blocked until checks are revised (revise_checks) or you report this blocker."
+    : ` Warning: the same checks failed in ${deadEnd.streak} consecutive batches without progress (${list}). `
+      + "Inspect whether a check itself is wrong (revise_checks) or change strategy; one more identical batch failure will stop further dispatches.";
+}
+
+async function buildCodingHandback(params: {
+  parent: CodingRun;
+  child: ReturnType<typeof beginRun>;
+  worker: ReturnType<typeof getBot>;
+  children: CodingChildren;
+  config: NonNullable<ReturnType<typeof codingTask>>;
+  limit: number;
+  result: { run: CodingRun; answer: string };
+  context: ToolContext;
+}) {
+  const { parent, child, worker, children, config, limit, result, context } = params;
+  let artifacts: ArtifactManifest = [], evidenceError = "";
+  try { artifacts = artifactManifest(artifactPaths(context.conversationId, parent.id), parent.workspace); }
+  catch (error) { evidenceError = error instanceof Error ? error.message : String(error); }
+  const review = handbackReview(parent.id), deadEnd = codingDeadEndState(parent.id);
+  const current = await verificationWithSourcesIsCurrent(child.run.conversation_id, parent.workspace, context.signal);
+  const unavailable = workerModelUnavailable(result.run);
+  return {
+    result: {
+      runId: child.run.id, conversationId: child.run.conversation_id, workerBotId: worker.id, status: result.run.status,
+      // A settled worker's failed checks are delivered evidence, not a failed dispatch.
+      workerError: result.run.error, answer: result.answer.slice(0, 4000), truncated: result.answer.length > 4000, artifacts, evidenceError,
+      ...(review?.sourceToRead.length ? { sourceToRead: review.sourceToRead } : {}),
+      ...(review?.imagesToView.length ? { imagesToView: review.imagesToView } : {}),
+      ...(deadEnd ? { deadEnd } : {}),
+      workerEvidence: codingWorkerEvidence(listMessages(child.run.conversation_id), child.run.id,
+        getAgentState(child.run.conversation_id).verification, current),
+      ...(config.repairPolicy === "budget"
+        ? { repairPolicy: "orchestrator_decides_within_shared_budget", remainingRequests: taskContext(parent.id)?.roundsRemaining }
+        : { remainingRepairs: limit - repairAttempts([...children, result.run]).length }),
+      requiredNext: unavailable
+        ? "The worker's model did not answer, so this batch did nothing. Dispatch the same batch again; "
+          + "the harness waits before starting it. If the model stays unavailable, report that as the blocker."
+        : `${reviewFirst(review)} ${HANDBACK_NEXT}${deadEndNote(deadEnd)}`,
+    },
+    detail: `Coding worker returned ${result.run.status}; parent review and verification are required.`,
+  };
+}
+
 /** Refuses a dispatch while the task's contract lacks something; after it, the contract is known to exist. */
 function assertContractReady(contract: TaskContract | null | undefined): asserts contract is TaskContract {
   const requirement = codingContractRequirement(contract);
@@ -93,6 +222,7 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
   if (children.some(child => child.status === "running")) throw new Error("A coding worker is already running. Wait for it; parallel writers are not allowed.");
   // Refuse before waiting: a call that cannot start a worker should not first sit out the model's back-off.
   if (repairAttempts(children).length >= limit) throw new Error("The task's coding repair limit is exhausted, including earlier attempts. Report the remaining failures; Continue cannot reset this limit.");
+  assertNotDeadEnd(parent.id);
   await waitForWorkerModel(children, context);
   const parentTask = taskContext(parent.id);
   const remainingRequests = parentTask ? parentTask.roundsRemaining : 0;
@@ -157,23 +287,9 @@ export async function dispatchCodingWorker(input: { title: string; prompt: strin
     if (!releaseWorkspaceWriter(child.run.id)) throw new Error("The worker left an unconfirmed local process. Writer ownership is retained until it has stopped.");
     // What was verified for the parent before this handback does not cover the worker's changes.
     saveVerification(context.conversationId, null);
-    let artifacts: ArtifactManifest = [], evidenceError = "";
-    try { artifacts = artifactManifest(artifactPaths(context.conversationId, parent.id), parent.workspace); }
-    catch (error) { evidenceError = error instanceof Error ? error.message : String(error); }
-    context.emit?.({ type: "stage", id: child.run.id, label: input.title, icon: "draft", state: result.run.status === "completed" ? "done" : "warning", detail: `Worker ${result.run.status}; main bot must read artifacts and verify.` });
-    const review = handbackReview(parent.id);
-    return { result: { runId: child.run.id, conversationId: child.run.conversation_id, workerBotId: worker.id, status: result.run.status,
-      // A settled worker's failed checks are delivered evidence, not a failed
-      // dispatch. Keep its status/reason while allowing the parent to review
-      // the actual changes and decide the next batch. Thrown dispatch/cleanup
-      // errors still follow the ordinary tool-error path below.
-      workerError: result.run.error, answer: result.answer.slice(0, 4000), truncated: result.answer.length > 4000, artifacts, evidenceError,
-      ...(review?.sourceToRead.length ? { sourceToRead: review.sourceToRead } : {}),
-      ...(review?.imagesToView.length ? { imagesToView: review.imagesToView } : {}),
-      workerEvidence: codingWorkerEvidence(listMessages(child.run.conversation_id), child.run.id,
-        getAgentState(child.run.conversation_id).verification, await verificationWithSourcesIsCurrent(child.run.conversation_id, parent.workspace, context.signal)),
-      ...(config.repairPolicy === "budget" ? { repairPolicy: "orchestrator_decides_within_shared_budget", remainingRequests: taskContext(parent.id)?.roundsRemaining } : { remainingRepairs: limit - repairAttempts([...children, result.run]).length }),
-      requiredNext: workerModelUnavailable(result.run) ? "The worker's model did not answer, so this batch did nothing. Dispatch the same batch again; the harness waits before starting it. If the model stays unavailable, report that as the blocker." : `${reviewFirst(review)} ${HANDBACK_NEXT}` }, detail: `Coding worker returned ${result.run.status}; parent review and verification are required.` };
+    context.emit?.({ type: "stage", id: child.run.id, label: input.title, icon: "draft",
+      state: result.run.status === "completed" ? "done" : "warning", detail: `Worker ${result.run.status}; main bot must read artifacts and verify.` });
+    return await buildCodingHandback({ parent, child, worker, children, config, limit, result, context });
   } catch (error) {
     if (getRun(child.run.id)?.status === "running") finishRun(child.run.id, context.signal.aborted ? "stopped" : "failed", String(error));
     throw error;

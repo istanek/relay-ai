@@ -186,6 +186,9 @@ loop, a small API, and a header that explains every outcome. Another harness can
   (run verification now), `blocked` with concrete actions, or `stop` (nothing the agent does can change the outcome;
   the run ends as needs-review). Roles: owner, coding worker (hands back instead of repairing), consultant,
   specialist (finished when its files exist).
+- **`codingDeadEnd.ts`: cross-batch dead-end detection.** `detectCodingDeadEnd` warns after two and stops further
+  coding worker dispatches after three consecutive work batches that fail on the exact same set of checks under the
+  same contract.
 - **`tokenBudget.ts`: token budgets.** Calibrates token estimates and splits the window between head, history and
   output.
 - **`arguments.ts`: tool-call arguments.** `validate` checks a call's arguments against the tool's JSON schema and
@@ -269,7 +272,7 @@ in its root. The modules to open first in each area:
 | Folder | What it holds | Open first |
 |---|---|---|
 | `lib/agent/` | The run loop and the life of a run | `runs.ts`, `execution.ts`, `llm.ts`, `runLoopTurn.ts`, `runLoopDispatch.ts`, `runLoopCompletion.ts`, `runLoopHandoff.ts`, `runLoopState.ts`, `runBudget.ts`, `runProgress.ts`, `steering.ts`, `turnRewind.ts`, `continuePrompt.ts`, `runRecovery.ts` |
-| `lib/harness/` | The pure rules of the harness (section 6) | `contract.ts`, `checks.ts`, `completion.ts`, `tokenBudget.ts`, `arguments.ts` |
+| `lib/harness/` | The pure rules of the harness (section 6) | `contract.ts`, `checks.ts`, `completion.ts`, `codingDeadEnd.ts`, `tokenBudget.ts`, `arguments.ts` |
 | `lib/review/` | Verification of the contract's checks, and the reviewer Jev | `taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts`; `typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts` |
 | `lib/team/` | Bots, routing, delegation, coding orchestration, the task ledger, schedules | `bots.ts`, `defaultBots.ts` (generated), `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
 | `lib/tools/` | The tool catalog, execution, approvals and the general tools | `tools.ts`, `toolRegistry.ts`, `toolExecutionPolicy.ts`, `toolMetadata.ts`, `toolApprovals.ts`, `toolApprovalPolicy.ts`, `toolOperations.ts`, `onDemandTools.ts`, `untrustedContent.ts`, `workspace.ts`, `backgroundCommands.ts`, `pageFetch.ts`, `search.ts`, `xSearch.ts`, `imageGeneration.ts`, `skills.ts` |

@@ -1,0 +1,162 @@
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  DEAD_END_STOP_STREAK,
+  DEAD_END_WARNING_STREAK,
+  detectCodingDeadEnd,
+} from "../lib/harness/codingDeadEnd.ts";
+import { addMessage, closeDb, createConversation, finishRun, getRun, setSetting } from "../lib/storage/db.ts";
+import { getBot } from "../lib/team/bots.ts";
+import { beginRun } from "../lib/agent/runs.ts";
+import { pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from "../lib/team/codingOrchestrationState.ts";
+import { codingDeadEndState, dispatchCodingWorker } from "../lib/team/codingOrchestration.ts";
+import { recordTaskContract } from "../lib/team/taskCoordinator.ts";
+import { defineContract } from "../lib/harness/contract.ts";
+import { executeTool } from "../lib/tools/tools.ts";
+import { releaseWorkspaceWriter } from "../lib/tools/toolOperations.ts";
+import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+
+const initial = { ...process.env }, cleanup = [];
+afterEach(async () => {
+  for (const fn of cleanup.splice(0).reverse()) await fn();
+  closeDb();
+  for (const key of Object.keys(process.env)) if (!(key in initial)) delete process.env[key];
+  Object.assign(process.env, initial);
+});
+
+const batch = (ordinal, keys, contractHash = "hash-1", passed = false) => ({
+  ordinal,
+  contractHash,
+  passed,
+  failedChecks: keys.map(key => ({ key, label: `${key} check` })),
+});
+
+test("detectCodingDeadEnd warns at 2 identical failed batches, stops at 3, and clears on progress or contract revision", () => {
+  assert.equal(DEAD_END_WARNING_STREAK, 2);
+  assert.equal(DEAD_END_STOP_STREAK, 3);
+  assert.equal(detectCodingDeadEnd([batch(1, ["c1"])], "hash-1"), null);
+
+  const warned = detectCodingDeadEnd([batch(1, ["c2", "c1"]), batch(2, ["c1", "c2"])], "hash-1");
+  assert.equal(warned?.level, "warning");
+  assert.equal(warned?.streak, 2);
+  assert.deepEqual(warned?.checks, ["c1 check", "c2 check"]);
+
+  const stopped = detectCodingDeadEnd([batch(1, ["c1"]), batch(2, ["c1"]), batch(3, ["c1"])], "hash-1");
+  assert.equal(stopped?.level, "stopped");
+  assert.equal(stopped?.streak, 3);
+
+  // Revising the contract clears the dead end.
+  assert.equal(detectCodingDeadEnd([batch(1, ["c1"]), batch(2, ["c1"]), batch(3, ["c1"])], "hash-2"), null);
+
+  // Changing the failed-check set resets the streak.
+  assert.equal(detectCodingDeadEnd([batch(1, ["c1", "c2"]), batch(2, ["c1"]), batch(3, ["c2"])], "hash-1"), null);
+
+  // Passing or unverified latest batch returns null.
+  assert.equal(detectCodingDeadEnd([batch(1, ["c1"]), batch(2, ["c1"]), batch(3, [], "hash-1", true)], "hash-1"), null);
+  assert.equal(detectCodingDeadEnd([batch(1, ["c1"]), batch(2, ["c1"]), batch(3, [], "hash-1", false)], "hash-1"), null);
+});
+
+async function setupBudgetCoding(workerHandler) {
+  const tmp = tempWorkspace();
+  cleanup.push(() => { closeDb(); tmp.cleanup(); });
+  const provider = await fakeProvider(workerHandler);
+  cleanup.push(() => provider.close());
+  useProvider(provider.url, { LLM_CONTEXT_TOKENS: "65536", SPARK_TASK_MAX_ROUNDS: "80", LLM_MAX_ROUNDS: "16" });
+  Object.assign(process.env, {
+    SPARK_AGENT_HOME: join(tmp.path, "agent"),
+    SPARK_CHAT_CONFIG_FILE: join(tmp.path, "config.env"),
+    AGENT_WORKSPACE: tmp.path,
+    SPARK_MCP_SERVERS: "",
+  });
+  writeFileSync(join(tmp.path, "out.txt"), "initial\n");
+  const main = { ...getBot(), endpoint: "test", model: "main-model" };
+  const worker = { ...getBot("coder"), endpoint: "test", model: "worker-model" };
+  setSetting("bot_profiles", JSON.stringify([main, worker]));
+  saveCodingOrchestrationConfig({ orchestratorBotId: "spark", workerBotId: "coder", maxRepairs: 1 });
+  const conv = createConversation("Budget coding dead-end");
+  const entry = beginRun(conv.id, tmp.path, "test", "main-model");
+  cleanup.push(() => {
+    if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "stopped");
+    releaseWorkspaceWriter(entry.run.id);
+    entry.dispose();
+  });
+  addMessage(conv.id, "user", "Update out.txt to contain TARGET.", { runId: entry.run.id });
+  // Automatic routing uses repairPolicy: "budget" (no fixed repair cap).
+  pinCodingConfig(entry.run.id, prepareCodingConfig(undefined, undefined, true));
+  const contract = defineContract({
+    objective: "Update out.txt to contain TARGET",
+    requirements: [{
+      requirement: "out.txt contains TARGET",
+      kind: "artifact",
+      checks: [{ kind: "file_contains", target: "out.txt", expected: "TARGET", description: "Output contains TARGET" }],
+    }],
+  }, null, { runId: entry.run.id, policy: { allowCommands: false }, frozen: false }).contract;
+  recordTaskContract(entry.run.id, contract);
+  const context = {
+    conversationId: conv.id, runId: entry.run.id, workspace: tmp.path, bot: main,
+    signal: entry.controller.signal, endpoint: "test", model: "main-model",
+  };
+  return { root: tmp.path, provider, conv, entry, context };
+}
+
+test("coding orchestration warns on batch 2, stops batch 4 on a dead end, and unblocks after revise_checks or user guidance", async () => {
+  let attempt = 0;
+  const s = await setupBudgetCoding((_body, response) => {
+    attempt++;
+    // Each worker edits out.txt to a wrong value, then answers in prose so verification records failure on c1.
+    if (attempt % 2 === 1) {
+      return reply(response, { calls: [{ name: "write_file", args: { path: "out.txt", content: `still wrong ${attempt}\n` } }] });
+    }
+    return reply(response, { content: "Attempted update; check still fails." });
+  });
+  const task = { title: "Update out.txt", prompt: "Make out.txt contain TARGET." };
+
+  const first = await dispatchCodingWorker(task, s.context);
+  assert.equal(first.result.deadEnd, undefined);
+  assert.equal(codingDeadEndState(s.entry.run.id), null);
+
+  const second = await dispatchCodingWorker(task, s.context);
+  assert.equal(second.result.deadEnd?.level, "warning");
+  assert.equal(second.result.deadEnd?.streak, 2);
+  assert.match(second.result.requiredNext, /Warning: the same checks failed in 2 consecutive batches/);
+
+  const third = await dispatchCodingWorker(task, s.context);
+  assert.equal(third.result.deadEnd?.level, "stopped");
+  assert.equal(third.result.deadEnd?.streak, 3);
+  assert.match(third.result.requiredNext, /Dead end reached: the same checks failed in 3 consecutive batches/);
+
+  const requestsBeforeBlock = s.provider.requests.length;
+  await assert.rejects(
+    dispatchCodingWorker(task, s.context),
+    /Dead end detected: the same checks failed in 3 consecutive coding batches.*revise_checks/i,
+  );
+  assert.equal(s.provider.requests.length, requestsBeforeBlock, "Dead-end refusal starts no worker or model request");
+
+  // Revising the contract clears the dead end so a new batch can run.
+  const revised = await executeTool("revise_checks", {
+    checks: [{
+      check: "c1",
+      reason: "The expected marker was renamed to TARGET_V2.",
+      kind: "file_contains",
+      target: "out.txt",
+      expected: "TARGET_V2",
+      description: "Output contains TARGET_V2",
+    }],
+  }, s.context);
+  assert.equal(revised.result.saved, true);
+  assert.equal(codingDeadEndState(s.entry.run.id), null);
+
+  const fourth = await dispatchCodingWorker(task, s.context);
+  assert.equal(fourth.result.deadEnd, undefined);
+
+  // Two more identical failures under the revised contract hit warning (2) and stop (3).
+  await dispatchCodingWorker(task, s.context);
+  await dispatchCodingWorker(task, s.context);
+  assert.equal(codingDeadEndState(s.entry.run.id)?.level, "stopped");
+
+  // New user guidance resets the dead-end window.
+  addMessage(s.conv.id, "user", "Use TARGET_V2 literally on the first line.", { runId: s.entry.run.id });
+  assert.equal(codingDeadEndState(s.entry.run.id), null);
+});

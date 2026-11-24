@@ -675,7 +675,9 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
           ? "Return the missing coverage and actual results to the parent. Only the owner may add checks/coverage; do not change inherited criteria or expand your assigned batch."
           : "Add a check that can prove each uncovered requirement with revise_checks, then run verify_task.")
         : "Acceptance checks failed. " + (worker
-          ? "Return these actual failures and missing coverage to the parent in your batch handback; the parent decides the next repair. Do not expand the assignment or change inherited criteria."
+          ? "Fix failures that belong to your assigned batch and run verify_task again. "
+            + "If remaining failures belong to a later batch or a check itself is wrong, "
+            + "answer now to hand the actual failures back to the parent without expanding your assignment or changing inherited criteria."
           : parentCoding
             ? "Inspect the evidence and use dispatch_coding_worker for implementation repairs, then inspect the changed source and use verify_task."
             : "Inspect the evidence, fix the cause and verify again.");

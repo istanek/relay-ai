@@ -5,7 +5,7 @@
     "functionsOver100Lines": 59,
     "functionsOver200Lines": 18,
     "longestFunctionLines": 1634,
-    "linesOver160Chars": 4089,
+    "linesOver160Chars": 4081,
     "dbFanIn": 137,
     "sqlModulesOutsideDataLayer": 86,
     "largestImportCycle": 161,
@@ -14,12 +14,12 @@
     "brokenDocLinks": 0
   },
   "details": {
-    "sourceFiles": 517,
+    "sourceFiles": 518,
     "libFolders": {
       "lib (root)": 1,
       "lib/agent": 33,
       "lib/client": 24,
-      "lib/harness": 6,
+      "lib/harness": 7,
       "lib/integrations": 39,
       "lib/memory": 8,
       "lib/models": 48,
@@ -37,7 +37,7 @@
       "632 lines  ScreenShare  app/ScreenShare.tsx:49",
       "414 lines  pageAgent  electron/browser-page.js:19",
       "409 lines  AgentSettings  app/AgentSettings.tsx:66",
-      "407 lines  performTool  lib/tools/tools.ts:608",
+      "409 lines  performTool  lib/tools/tools.ts:608",
       "370 lines  createChromeTabBridge  electron/chrome-tab-bridge.js:70",
       "362 lines  PortablePage  app/portable/page.tsx:95",
       "314 lines  ModelLibrary  app/ModelLibrary.tsx:88",
@@ -51,7 +51,7 @@
       "223 lines  reviewAnswer  lib/review/typesafe.ts:458",
       "219 lines  PortableSettings  app/portable/PortableSettings.tsx:9",
       "189 lines  verifyTask  lib/review/verification.ts:93",
-      "188 lines  verifyHtml  electron/html-verifier.js:22"
+      "187 lines  observe  lib/agent/runProgress.ts:269"
     ],
     "sqlModulesOutsideDataLayer": [
       "app/api/accounts/route.ts",
@@ -336,8 +336,8 @@
       "lib/integrations/googleWorkspaceTools.ts:235 ../tools/imageEvidence",
       "lib/models/nativeRuntime.ts:320 ./localModelConnection",
       "lib/models/nativeRuntime.ts:320 ./reasoning",
-      "lib/team/codingOrchestration.ts:102 ../models/localModels",
-      "lib/team/codingOrchestration.ts:141 ../agent/execution",
+      "lib/team/codingOrchestration.ts:232 ../models/localModels",
+      "lib/team/codingOrchestration.ts:271 ../agent/execution",
       "lib/team/scheduledTasks.ts:198 ../models/nativeRuntime",
       "lib/tools/tools.ts:361 ../models/provider",
       "lib/tools/tools.ts:362 ../models/modelContext",
@@ -345,8 +345,8 @@
       "lib/tools/tools.ts:498 ../team/delegation",
       "lib/tools/tools.ts:503 ../team/codingOrchestration",
       "lib/tools/tools.ts:583 ../team/codingOrchestration",
-      "lib/tools/tools.ts:689 ./searchRelevance",
-      "lib/tools/tools.ts:714 ../integrations/browserTool"
+      "lib/tools/tools.ts:691 ./searchRelevance",
+      "lib/tools/tools.ts:716 ../integrations/browserTool"
     ],
     "toolNameLists": [
       "lib/agent/runContextEvents.ts:7 (3 tools)",

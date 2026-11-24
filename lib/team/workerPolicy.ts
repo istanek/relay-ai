@@ -64,7 +64,8 @@ const CODING_WORKER_INSTRUCTION = `You are a serial coding worker. Implement onl
   + `preserve inherited acceptance checks. Inspect the next repair and implement it before surveying unrelated code. `
   + `Save concise cumulative findings, path/range references and next steps in update_plan notes. Private reasoning is not retained; `
   + `resume these notes after compaction rather than repeating inspection. Debug with run_command. `
-  + `Explicit verify_task ends this batch with one handback answer; finish repairs and checkpoint first. `
+  + `Explicit verify_task ends this batch when its checks pass; if a check fails inside your assigned batch, fix it and verify again, `
+  + `or answer to hand out-of-batch or wrong-check failures back to the parent. `
   + `After ${CODING_WORKER_BATCH_TURNS} turns the scheduler also returns control to the parent, which may assign remaining work. `
   + `Return changed paths, actual results and unresolved whole-task criteria. Failed inherited checks do not authorize scope expansion. `
   + `Test UI in the actual browser, not simulated logic. Handback is for parent review, not whole-task completion. `

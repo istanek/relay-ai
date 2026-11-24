@@ -140,7 +140,10 @@ is at most 100 characters and the prompt at most 12,000. No worker starts unless
 A task routed automatically has `repairPolicy: "budget"`: the coordinator decides after each handback whether
 another batch is needed, limited only by the shared request and time budget. A task started with a saved team has
 a fixed limit of one batch plus `maxRepairs` (0 to 2) repairs, counted over the whole task; Continue does not reset
-it. A batch whose model never answered did no work and is not counted (`repairAttempts`).
+it. A batch whose model never answered did no work and is not counted (`repairAttempts`). Across consecutive settled
+work batches under the same contract (`codingDeadEndState`, `lib/harness/codingDeadEnd.ts`), failing on the exact same
+set of checks twice attaches a warning to the handback, and three times stops further worker dispatches until the
+coordinator revises the checks (`revise_checks`) or new user guidance arrives.
 
 When the latest batches failed only because the worker's model did not answer (`workerModelUnavailable`: HTTP 429
 or 5xx, a failed connection, no output), dispatch waits before it starts the next one: 30 seconds, doubling, at most
@@ -169,8 +172,10 @@ results, what remains.
 
 - The worker answers without a tool call. If verification is due, the harness runs it. A worker is never sent back
   to repair: a failed or incomplete result ends its run as a handback (`Worker handback: ...`).
-- The worker runs `verify_task` itself (`closeVerifiedWorkerBatch`, `lib/agent/runLoopCompletion.ts`). A recorded
-  result, passed or failed, closes the batch. Debugging belongs before it, with `run_command`.
+- The worker runs `verify_task` itself (`closeVerifiedWorkerBatch`, `lib/agent/runLoopCompletion.ts`). A passing
+  result (or a coverage-only gap, where all active checks passed and only the owner can add checks) closes the batch.
+  When checks fail, the worker keeps its tools to fix in-batch defects and verify again, or answers in prose to hand
+  out-of-batch or wrong-check failures back to the coordinator.
 - The worker has used `CODING_WORKER_BATCH_TURNS` (64) rounds (`lib/team/workerPolicy.ts`). This is a scheduling
   slice, not a budget: `checkpointCodingWorker` checks between rounds, so no tool is interrupted, and returns
   control with the partial result.

@@ -62,19 +62,27 @@ function assertCanonical(result, conversationId) {
   assert.deepEqual(evidence, verificationForModel(getAgentState(conversationId).verification), "Only guidance changes; all model-visible verifier evidence remains canonical");
 }
 
-for (const missingCoverage of [false, true]) test(`explicit implementation verification hands back ${missingCoverage ? "coverage gap" : "future-batch failure"} without another action round`, async () => {
+// Audit D2 (owner decision): a failed verify_task keeps tools open so the worker can self-repair in-batch failures
+// or answer in prose to hand out-of-batch failures back; a coverage-only gap (only the owner can add checks) still
+// closes the batch immediately.
+for (const missingCoverage of [false, true]) test(`explicit implementation verification ${missingCoverage ? "hands back coverage gap without another action round" : "keeps tools open on failure so the worker can hand back future-batch failures"}`, async () => {
   const f = fixture({ missingCoverage }), childChat = createConversation("Label-only batch"), child = f.begin(childChat, { parentRunId: f.entry.run.id });
   saveContract(childChat.id, f.contract);
   addMessage(childChat.id, "user", "Change label.txt to New label. Do not modify future.txt; its implementation belongs to a later batch.", { runId: child.run.id });
   const provider = await providerFor((body, response, count) => {
     const tools = (body.tools ?? []).map(tool => tool.function.name);
     if (count < 3) {
-    assert.ok(tools.includes("verify_task")); assert.ok(tools.includes("write_file")); assert.ok(!tools.includes("set_task_contract")); assert.ok(!tools.includes("dispatch_coding_worker"));
+      assert.ok(tools.includes("verify_task")); assert.ok(tools.includes("write_file")); assert.ok(!tools.includes("set_task_contract")); assert.ok(!tools.includes("dispatch_coding_worker"));
     }
     if (count === 1) return reply(response, { calls: [{ name: "write_file", args: { path: "label.txt", content: "New label" } }] });
     if (count === 2) return reply(response, { calls: [{ name: "verify_task", args: {} }] });
-    assert.equal(count, 3); assert.equal(body.tools, undefined, "Explicit verification must not enter another inspection/recheck cycle");
-    assert.match(body.messages.at(-1).content, /Worker handback/);
+    assert.equal(count, 3);
+    if (missingCoverage) {
+      assert.equal(body.tools, undefined, "Coverage-only gap closes immediately because only the owner can add checks");
+      assert.match(body.messages.at(-1).content, /Worker handback/);
+    } else {
+      assert.ok(tools.includes("write_file") && tools.includes("verify_task"), "Failed check leaves tools open for in-batch self-repair or prose handback");
+    }
     const result = latestVerification(body); assertCanonical(result, childChat.id);
     assert.equal(result.passed, false); assert.doesNotMatch(result.error, /set_task_contract|dispatch_coding_worker/);
     assert.match(result.error, /parent/); assert.match(result.error, /assigned batch|assignment/);
@@ -84,7 +92,7 @@ for (const missingCoverage of [false, true]) test(`explicit implementation verif
       assert.match(result.error, /Only the owner may add checks\/coverage/);
     } else {
       assert.equal(result.checksPassed, false); assert.equal(result.results.length, 2);
-      assert.match(result.error, /parent decides the next repair/);
+      assert.match(result.error, /Fix failures that belong to your assigned batch/);
       assert.equal(result.results[0].passed, true); assert.equal(result.results[1].passed, false);
     }
     reply(response, { content: "Assigned label updated. The other requirement is unfinished and belongs to a later batch; parent must review these results." });
@@ -92,7 +100,7 @@ for (const missingCoverage of [false, true]) test(`explicit implementation verif
   const outcome = await asCodingWorker(() => runChat(childChat.id, () => {}, { runId: child.run.id, workspace: f.root, endpoint: "test", model: "main-model" }));
   assert.equal(outcome.status, "needs_review"); assert.match(outcome.reason, /Worker handback/);
   assert.doesNotMatch(outcome.reason, /use set_task_contract/);
-  assert.equal(provider.requests.length, 3, "One handback answer, no extra parent-level repair loop inside the assigned batch");
+  assert.equal(provider.requests.length, 3, "Prose handback ends cleanly without a forced parent-level repair loop");
   assert.equal(readFileSync(join(f.root, "label.txt"), "utf8"), "New label");
   assert.equal(readFileSync(join(f.root, "future.txt"), "utf8"), "Untouched future batch");
   assert.deepEqual(getAgentState(childChat.id).contract, f.contract); assert.deepEqual(getAgentState(f.conversation.id).contract, f.contract);
@@ -102,7 +110,9 @@ for (const missingCoverage of [false, true]) test(`explicit implementation verif
   assert.equal(rows.filter(row => row.name === "verify_task").length, 1);
 });
 
-for (const failure of [false, true]) test(`explicit verification closes a ${failure ? 'defective' : 'passing'} batch without changing parent acceptance`, async () => {
+// Audit D2 (owner decision): passing explicit verification closes immediately; failed explicit verification allows
+// the worker to hand back in prose (or self-repair inside the same batch, tested below).
+for (const failure of [false, true]) test(`explicit verification ${failure ? 'lets a defective batch hand back in prose' : 'closes a passing batch'} without changing parent acceptance`, async () => {
   const f = fixture(), chat = createConversation('Bounded implementation'), child = f.begin(chat, { parentRunId: f.entry.run.id });
   saveContract(chat.id, f.contract);
   addMessage(chat.id, 'user', 'Implement both outputs and hand back actual results.', { runId: child.run.id });
@@ -112,7 +122,9 @@ for (const failure of [false, true]) test(`explicit verification closes a ${fail
       { name: 'write_file', args: { path: 'future.txt', content: 'Finished future batch' } },
       { name: 'verify_task', args: {} },
     ] });
-    assert.equal(count, 2); assert.equal(body.tools, undefined);
+    assert.equal(count, 2);
+    if (!failure) assert.equal(body.tools, undefined);
+    else assert.ok(body.tools?.some(tool => tool.function.name === 'write_file'));
     assert.equal(latestVerification(body).passed, !failure);
     reply(response, { content: failure ? 'Label check failed. Parent should assign its repair; future.txt passed.' : 'Both recorded checks passed. Parent must review the two outputs and verify independently.' });
   });
@@ -125,14 +137,46 @@ for (const failure of [false, true]) test(`explicit verification closes a ${fail
   assert.equal(listMessages(chat.id).filter(row => row.name === 'verify_task').length, 1);
 });
 
-test('missing future output hands failed verification back even though no complete manifest exists', async () => {
+test('coding worker self-repairs after a failed verify_task in the same batch and closes once checks pass (D2)', async () => {
+  const f = fixture(), chat = createConversation('In-batch self-repair'), child = f.begin(chat, { parentRunId: f.entry.run.id });
+  saveContract(chat.id, f.contract);
+  addMessage(chat.id, 'user', 'Implement both outputs and verify them.', { runId: child.run.id });
+  const provider = await providerFor((body, response, count) => {
+    if (count === 1) return reply(response, { calls: [
+      { name: 'write_file', args: { path: 'label.txt', content: 'Typo label' } },
+      { name: 'write_file', args: { path: 'future.txt', content: 'Finished future batch' } },
+      { name: 'verify_task', args: {} },
+    ] });
+    if (count === 2) {
+      assert.ok(body.tools?.some(tool => tool.function.name === 'write_file'), 'Failed verify_task keeps tools available for self-repair');
+      assert.equal(latestVerification(body).passed, false);
+      return reply(response, { calls: [
+        { name: 'write_file', args: { path: 'label.txt', content: 'New label' } },
+        { name: 'verify_task', args: {} },
+      ] });
+    }
+    assert.equal(count, 3);
+    assert.equal(body.tools, undefined, 'Passing verify_task closes the batch with one handback summary');
+    assert.equal(latestVerification(body).passed, true);
+    reply(response, { content: 'Fixed the typo in label.txt and re-verified; all checks now pass for parent review.' });
+  });
+  const result = await asCodingWorker(() => runChat(chat.id, () => {}, { runId: child.run.id, workspace: f.root, endpoint: 'test', model: 'main-model' }));
+  assert.equal(result.status, 'completed');
+  assert.equal(provider.requests.length, 3);
+  assert.equal(readFileSync(join(f.root, 'label.txt'), 'utf8'), 'New label');
+  assert.equal(getAgentState(chat.id).verification.passed, true);
+  assert.equal(getAgentState(f.conversation.id).verification, null, 'Worker verification never substitutes for parent verification');
+  assert.equal(listMessages(chat.id).filter(row => row.name === 'verify_task').length, 2);
+});
+
+test('missing future output hands failed verification back without rerunning unchanged checks', async () => {
   const f = fixture({ missingFile: true }), chat = createConversation('Future output absent'), child = f.begin(chat, { parentRunId: f.entry.run.id });
   saveContract(chat.id, f.contract);
   addMessage(chat.id, 'user', 'Update label.txt only; future.txt belongs to a later batch.', { runId: child.run.id });
   const provider = await providerFor((body, response, count) => {
     if (count === 1) return reply(response, { calls: [{ name: 'write_file', args: { path: 'label.txt', content: 'New label' } }] });
     if (count === 2) return reply(response, { calls: [{ name: 'verify_task', args: {} }] });
-    assert.equal(count, 3); assert.equal(body.tools, undefined, 'Missing whole-task output cannot reopen the worker action loop');
+    assert.equal(count, 3);
     const result = latestVerification(body); assertCanonical(result, chat.id);
     assert.equal(result.passed, false);
     assert.ok(result.results.some(item => item.check.target === 'future.txt' && !item.passed));
@@ -146,7 +190,7 @@ test('missing future output hands failed verification back even though no comple
   assert.equal(getAgentState(f.conversation.id).verification, null);
 });
 
-test('a command after a failed verification must obtain a new receipt before handback', async () => {
+test('a command after a failed verification keeps tools active and prose handback ends on the fresh receipt', async () => {
   const f = fixture({ missingFile: true }), chat = createConversation('Command after failed check'), child = f.begin(chat, { parentRunId: f.entry.run.id });
   saveContract(chat.id, f.contract);
   addMessage(chat.id, 'user', 'Verify the current batch and report the failures.', { runId: child.run.id });
@@ -159,12 +203,13 @@ test('a command after a failed verification must obtain a new receipt before han
       assert.ok(body.tools?.some(tool => tool.function.name === 'verify_task'));
       return reply(response, { calls: [{ name: 'verify_task', args: {} }] });
     }
-    assert.equal(count, 3); assert.equal(body.tools, undefined);
+    assert.equal(count, 3);
     reply(response, { content: 'The required outputs are still unfinished; the latest check failed and the parent must continue.' });
   });
   const result = await asCodingWorker(() => runChat(chat.id, () => {}, { runId: child.run.id, workspace: f.root, endpoint: 'test', model: 'main-model' }));
   assert.equal(result.status, 'needs_review'); assert.equal(provider.requests.length, 3);
   assert.equal(getAgentState(chat.id).verification.passed, false);
+  assert.equal(listMessages(chat.id).filter(row => row.name === 'verify_task').length, 2);
 });
 
 test('failed source-exposure evidence is handed back without pretending that inspection passed', async () => {
@@ -179,7 +224,7 @@ test('failed source-exposure evidence is handed back without pretending that ins
       { name: 'write_file', args: { path: 'future.txt', content: 'Finished future batch' } },
       { name: 'verify_task', args: {} },
     ] });
-    assert.equal(count, 2); assert.equal(body.tools, undefined);
+    assert.equal(count, 2);
     assert.equal(latestVerification(body).results.at(-1).passed, false);
     reply(response, { content: 'The outputs passed their text checks but the separate source inspection did not. Parent must handle that remaining obligation.' });
   });
