@@ -142,17 +142,23 @@ test("coding orchestration warns on batch 2, stops batch 4 on a dead end, and un
   const second = await dispatchCodingWorker(task, s.context);
   assert.equal(second.result.deadEnd?.level, "warning");
   assert.equal(second.result.deadEnd?.streak, 2);
-  assert.match(second.result.requiredNext, /Warning: the same checks failed in 2 consecutive batches/);
+  assert.match(second.result.requiredNext, /Warning: the same checks failed in 2 consecutive batches \(c1 Output contains TARGET\)\. One more batch that ends with the same failures stops further dispatches/);
+  // The worker changed out.txt in every batch: the text says which checks failed, not that nothing moved.
+  assert.doesNotMatch(second.result.requiredNext, /without progress/);
+  assert.match(second.result.requiredNext, /or a different approach to it\. Only if a check itself is wrong \(selector, expectation\), replace it with revise_checks and a reason\.$/);
 
   const third = await dispatchCodingWorker(task, s.context);
   assert.equal(third.result.deadEnd?.level, "stopped");
   assert.equal(third.result.deadEnd?.streak, 3);
-  assert.match(third.result.requiredNext, /Dead end reached: the same checks failed in 3 consecutive batches/);
+  assert.match(third.result.requiredNext, /Dead end reached: the same checks failed in 3 consecutive batches \(c1 Output contains TARGET\)\. Unless your own verify_task shows a different result, no further worker starts/);
+  // Reporting comes before replacing a check, which is named only for a check that is wrong.
+  assert.match(third.result.requiredNext, /report the remaining failures and the blocker to the user\. Only if a check itself is wrong .*revise_checks and a reason; a corrected check allows another batch\.$/);
+  assert.doesNotMatch(third.result.requiredNext, /without progress/);
 
   const requestsBeforeBlock = s.provider.requests.length;
   await assert.rejects(
     dispatchCodingWorker(task, s.context),
-    /Dead end detected: the same checks failed in 3 consecutive coding batches.*revise_checks/i,
+    /Dead end detected: the same checks failed in 3 consecutive coding batches \(c1 Output contains TARGET\)\. No worker was started\. Now report the remaining failures and the blocker to the user\. Only if a check itself is wrong .*revise_checks and a reason; a corrected check allows another batch\.$/,
   );
   assert.equal(s.provider.requests.length, requestsBeforeBlock, "Dead-end refusal starts no worker or model request");
 

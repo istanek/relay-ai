@@ -130,24 +130,33 @@ export function codingDeadEndState(parentId: string): CodingDeadEnd | null {
   return detectCodingDeadEnd(outcomes, currentHash);
 }
 
+/**
+ * The dead-end texts say what was counted, the same checks failing batch after batch, and not that nothing moved:
+ * the rule does not look at the files (lib/harness/codingDeadEnd.ts). Replacing a check is named last and only for a
+ * check that is wrong, because it is also the cheapest way to be allowed another batch.
+ */
+const WRONG_CHECK_ONLY = "Only if a check itself is wrong (selector, expectation), replace it with revise_checks and a reason";
+const DEAD_END_WAYS_OUT = `report the remaining failures and the blocker to the user. ${WRONG_CHECK_ONLY}; a corrected check allows another batch.`;
+
 function assertNotDeadEnd(parentId: string): void {
   const deadEnd = codingDeadEndState(parentId);
   if (deadEnd?.level !== "stopped") return;
   throw new Error(
-    `Dead end detected: the same checks failed in ${deadEnd.streak} consecutive coding batches without progress `
-    + `(${deadEnd.checks.join("; ")}). No worker was started. Inspect whether a check itself is wrong (revise_checks), `
-    + "or report the remaining failures and blocker to the user.",
+    `Dead end detected: the same checks failed in ${deadEnd.streak} consecutive coding batches (${deadEnd.checks.join("; ")}). `
+    + `No worker was started. Now ${DEAD_END_WAYS_OUT}`,
   );
 }
 
 function deadEndNote(deadEnd: CodingDeadEnd | null): string {
   if (!deadEnd) return "";
   const list = deadEnd.checks.join("; ");
+  // At a handback the latest batch counts by the worker's own result; the coordinator's verify_task replaces it.
   return deadEnd.level === "stopped"
-    ? ` Dead end reached: the same checks failed in ${deadEnd.streak} consecutive batches without progress (${list}). `
-      + "Further worker dispatches are blocked until checks are revised (revise_checks) or you report this blocker."
-    : ` Warning: the same checks failed in ${deadEnd.streak} consecutive batches without progress (${list}). `
-      + "Inspect whether a check itself is wrong (revise_checks) or change strategy; one more identical batch failure will stop further dispatches.";
+    ? ` Dead end reached: the same checks failed in ${deadEnd.streak} consecutive batches (${list}). `
+      + `Unless your own verify_task shows a different result, no further worker starts: ${DEAD_END_WAYS_OUT}`
+    : ` Warning: the same checks failed in ${deadEnd.streak} consecutive batches (${list}). `
+      + "One more batch that ends with the same failures stops further dispatches: give the next batch the work these checks need, "
+      + `or a different approach to it. ${WRONG_CHECK_ONLY}.`;
 }
 
 async function buildCodingHandback(params: {
