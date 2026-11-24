@@ -2,7 +2,7 @@ import type { AcceptanceCheck, BrowserCheckStep } from "../types";
 import { normalizeBrowserAssertion } from "../../electron/browser-acceptance-contract.js";
 
 export type BrowserAssertion = { assertion: NonNullable<AcceptanceCheck["assertion"]>; selector: string; expected?: string; minCount?: number; animated?: boolean };
-/** heldBeforeSteps: it passed, and was already true on the fresh page before the check's steps (electron/browser-acceptance-contract.js, comparableBeforeSteps). */
+/** heldBeforeSteps: it passed, and was already true before every step of the check that uses the page's controls, the first included (electron/browser-acceptance-contract.js, comparableBeforeSteps). */
 export type BrowserAssertionResult = { passed: boolean; assertion: BrowserAssertion; matched: number; detail: string; elements: Record<string, unknown>[]; heldBeforeSteps?: true };
 
 /**

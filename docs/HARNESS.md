@@ -221,12 +221,17 @@ shows that the result stays. The contract tools and the "needs a check" detail n
 (`PAGE_STEPS_IN_WORDS`).
 
 **Already true before the steps.** When a check has a step that uses the page's controls (`usesPageControls`, the
-same list) and its assertion reads the page, the verifier also observes the fresh page before the steps
-(`comparableBeforeSteps`). If the assertion already held there and passes after the steps, the result stays a pass and
-its detail adds `HELD_BEFORE_STEPS` (`lib/review/browserAcceptance.ts`): a page whose controls do nothing would pass
-too. Such a check does not prove a **behavior** requirement (`requirementStatus`): when every check that could prove
-one held before its steps, the requirement stays unverified and "needs a check whose steps make it true", naming the
-checks to replace. For any other requirement it is a fact for the task owner, not a gate.
+same list) and its assertion reads the page (`comparableBeforeSteps`), the verifier also looks at the page before
+each such step: at the fresh page, and between the steps for as long as one that uses the controls still follows. A
+step made the assertion true when it was false at one of those looks. So a round trip counts: "press End, click
+Reset, read 50" is true on the fresh page and false before the Reset click. A state that only the verifier's own
+reload or wait brings back does not: after the last step that uses the controls nothing is looked at. If the
+assertion held at every look and passes after the steps, the result stays a pass and its detail adds
+`HELD_BEFORE_STEPS` (`lib/review/browserAcceptance.ts`): a page whose controls do nothing would pass too. Such a
+check does not prove a **behavior** requirement (`requirementStatus`): when every check that could prove one held
+before its steps, the requirement stays unverified and "needs a check whose steps make it true", naming the checks to
+replace. For any other requirement it is a fact for the task owner, not a gate. A value that no step changes (a total
+that is the same in every state) is true at every look, so it cannot be proven this way.
 
 ## 5. Roles
 

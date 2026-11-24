@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { displayUrl, inside, subresourceAllowed } from "./browser-policy.js";
 import { assessBrowserAssertions, browserProbeSource } from "./html-verifier-probe.js";
 import { browserCheckTimeoutMs, comparableBeforeSteps, MAX_ASSERTIONS_PER_LOAD, normalizeBrowserAssertion, normalizeBrowserSteps, PAGE_ASSERTIONS,
-  PAGE_BUDGET_MS, PRESS_KEY_EVENTS } from "./browser-acceptance-contract.js";
+  PAGE_BUDGET_MS, PRESS_KEY_EVENTS, usesPageControls } from "./browser-acceptance-contract.js";
 
 const MAX_LISTED = 10, MAX_EXTERNAL = 20;
 const sleep = ms => new Promise(resolveWait => setTimeout(resolveWait, ms));
@@ -34,8 +34,9 @@ export async function verifyHtml(input, signal) {
   isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   isolated.on("will-download", event => event.preventDefault());
   const errors = [], failed = [], blocked = [], selectorResults = [], external = new Set(), denied = new Set();
-  let assertionResults = [], completedSteps = 0, heldBefore = [];
-  const comparable = assertions.map(assertion => comparableBeforeSteps(assertion, steps));
+  let assertionResults = [], completedSteps = 0;
+  // Per assertion: true at every look so far. It starts as "is it compared at all" and can only turn false.
+  let heldBefore = assertions.map(assertion => comparableBeforeSteps(assertion, steps));
   const animated = assertions.some(assertion => assertion.animated);
   const blockedOrigins = globalThis.__sparkChatHttpSession?.origin ? [globalThis.__sparkChatHttpSession.origin] : [];
   let blockedRequests = 0, finished = false, initializing = assertions.length > 0 || steps.length > 0;
@@ -98,15 +99,27 @@ export async function verifyHtml(input, signal) {
       phase = "page load";
       await view.loadURL(target);
       await sleep(250);
-      const observe = (armAnimation = false) => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}](${JSON.stringify(assertions)},${armAnimation})`);
-      // The fresh page, before any step: an assertion that already holds here says nothing about what the steps did.
-      if (comparable.some(Boolean)) {
-        phase = "observation before the steps";
-        const fresh = await observe();
-        heldBefore = assessBrowserAssertions(assertions, fresh, fresh).map((result, index) => comparable[index] && result.passed);
-      }
-      for (const step of steps) {
+      const observe = (armAnimation = false, list = assertions) => view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}](${JSON.stringify(list)},${armAnimation})`);
+      // A step made an assertion true when it was false at some look before a step that uses the page's controls: on
+      // the fresh page, or between two steps. "End, Reset, read the default" is true on the fresh page and false before
+      // the Reset click, and that click is what the check is about (live run of 2026-11-20, finding 1). An assertion
+      // true at every such look says nothing about what the steps did. Only those still true are looked at again.
+      const look = async () => {
+        const watched = assertions.filter((_, index) => heldBefore[index]);
+        if (!watched.length) return;
+        const seen = await observe(false, watched);
+        const held = assessBrowserAssertions(watched, seen, seen).map(result => result.passed);
+        let next = 0;
+        heldBefore = heldBefore.map(still => still && held[next++]);
+      };
+      for (const [index, step] of steps.entries()) {
         signal?.throwIfAborted();
+        // After the last step that uses the page's controls nothing is looked at: what a reload or a wait changes
+        // from there on is not the page answering a control.
+        if (usesPageControls(steps.slice(index))) {
+          phase = index ? `observation before step ${index + 1}` : "observation before the steps";
+          await look();
+        }
         phase = `setup ${completedSteps + 1}: ${step.action}`;
         await carryOut(step, { view, probe, target, phase, signal });
         await sleep(100);

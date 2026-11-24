@@ -176,7 +176,7 @@ loop, a small API, and a header that explains every outcome. Another harness can
   **behavior** only by a check that uses it (a browser check with a click, fill, select, focus or press step, a
   command, a project test, or a page-runtime assertion), never by what a page shows when it opens, also after a
   reload. The steps that use a page are one list (`PAGE_INTERACTIONS` in `electron/browser-acceptance-contract.js`),
-  shared with the verifier's comparison with the fresh page.
+  shared with the verifier, which looks at the page before each of them to tell whether a step made an assertion true.
 - **`contract.ts`: requirements and a check ledger.** `set_task_contract` records the user's request as requirements
   (artifact, behavior, source), each with checks. Once work starts the requirements are fixed. Checks are never
   deleted: `revise_checks` adds checks or replaces a wrong one with a stated reason, and the old one stays visible as

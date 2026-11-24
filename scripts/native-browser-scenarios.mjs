@@ -79,6 +79,19 @@ try {
   const strong = await run('the same steps with an assertion only they make true', [{ action: 'click', selector: '#open' }, { action: 'click', selector: '#increment' }],
     { assertion: 'text_contains', selector: '#count', expected: '1' }, true);
   assert.equal(strong.assertions[0].heldBeforeSteps, undefined);
+  // A round trip ends where the fresh page started, and a control made it so: the cart was open before Close was
+  // clicked. "End, Reset, read the default" was refused as proof of a Reset button (live run of 2026-11-20, finding 1).
+  const roundTrip = await run('a round trip back to the starting state is made true by its last step', [{ action: 'click', selector: '#open' }, { action: 'click', selector: '#close' }],
+    { assertion: 'hidden', selector: '#cart' }, true);
+  assert.equal(roundTrip.assertions[0].heldBeforeSteps, undefined, 'the cart was not hidden before Close was clicked');
+  // The same starting state brought back by the verifier's own reload is not the page answering a control.
+  const reloaded = await run('a reload that brings the starting state back says nothing about the controls', [{ action: 'click', selector: '#open' }, { action: 'reload' }],
+    { assertion: 'hidden', selector: '#cart' }, true);
+  assert.equal(reloaded.assertions[0].heldBeforeSteps, true);
+  // True at every look, the one between the two clicks included.
+  const unmoved = await run('an assertion no step ever made false says so', [{ action: 'click', selector: '#open' }, { action: 'click', selector: '#close' }],
+    { assertion: 'text_contains', selector: 'body', expected: 'Save' }, true);
+  assert.equal(unmoved.assertions[0].heldBeforeSteps, true);
   // Steps the verifier carries out itself, and what the session records, are not compared with the fresh page.
   const resized = await run('a viewport step is the verifier\'s own', [{ action: 'viewport', width: 400, height: 700 }], { assertion: 'visible', selector: '#open' }, true);
   assert.equal(resized.assertions[0].heldBeforeSteps, undefined);

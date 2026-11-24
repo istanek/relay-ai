@@ -199,11 +199,14 @@ export const PAGE_INTERACTIONS = ["click", "fill", "select", "focus", "press"];
 export const usesPageControls = (steps = []) => steps.some(step => PAGE_INTERACTIONS.includes(step.action));
 
 /**
- * Whether an assertion says something about its steps only when it was not already true before them. That holds when
- * the steps use the page's controls, and the assertion reads the page: not the session's record (page-level, where
- * "nothing went wrong during the steps" is the point) and not motion over time (animated). A check that is true on the
- * fresh page as well passes on a page whose controls do nothing; the verifier says so on the result
- * (electron/html-verifier.js), and it stays a pass.
+ * Whether an assertion says something about its steps only when one of them made it true. That holds when the steps
+ * use the page's controls, and the assertion reads the page: not the session's record (page-level, where "nothing
+ * went wrong during the steps" is the point) and not motion over time (animated).
+ *
+ * A step made it true when it was false at some look before a step that uses the page's controls: on the fresh page,
+ * or between two steps, so a round trip back to the starting state counts (press End, click Reset, read the default).
+ * The verifier takes those looks (electron/html-verifier.js). An assertion that was true at every one of them passes
+ * on a page whose controls do nothing; the verifier says so on the result, and it stays a pass.
  */
 export const comparableBeforeSteps = (assertion, steps = []) => usesPageControls(steps)
   && !PAGE_ASSERTIONS.includes(assertion.assertion) && !assertion.animated;

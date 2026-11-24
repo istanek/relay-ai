@@ -344,7 +344,8 @@ JavaScript/Python syntax checks. These checks install nothing, obey approvals, a
 checks in **Run details > Verification limits**. Passing checks supports the result; it does not
 guarantee all requested behavior. A behavior, such as "clicking Add puts the item in the cart", is
 proven only by a check that uses the page, a command or a project test, and a browser check that was
-already true before its click or typing does not count. A coding orchestrator must inspect the
+already true before every one of its clicks and typing does not count. One that changes something and
+then returns it, such as a Reset button, does. A coding orchestrator must inspect the
 resulting files and run fresh checks itself before completion, even when the worker reports success.
 
 ### The web

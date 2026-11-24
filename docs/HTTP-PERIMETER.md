@@ -252,9 +252,11 @@ those steps, each asserted observation held within the time allowed. So a
 browser check can prove that a control does what the check states, for example
 that after a click on one element another shows a given text.
 
-When the steps use the page's controls, the verifier also observes the fresh
-page before them (`comparableBeforeSteps`). An assertion that passes, and was
-already true then, is returned with `heldBeforeSteps: true`, and `verify_task`
+When the steps use the page's controls, the verifier also looks at the page
+before each step that uses them, the fresh page included
+(`comparableBeforeSteps`). An assertion that passes, and was already true at
+every one of those looks, is returned with `heldBeforeSteps: true`, and
+`verify_task`
 adds to its detail that a page whose controls do nothing would pass too
 (`HELD_BEFORE_STEPS` in `lib/review/browserAcceptance.ts`). It stays a pass, but
 it does not prove a behavior requirement (`requirementStatus` in
