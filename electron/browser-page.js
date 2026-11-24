@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { FILL_INPUT_TYPES } from "./browser-acceptance-contract.js";
 
 /**
  * Pure helpers of the agent browser (browser-sessions.js): the page script that
@@ -13,14 +14,13 @@ import { createHash } from "node:crypto";
  * tamper with its state or prototypes. Refs (e12) come from a counter main keeps
  * per session (args.next), so a ref is never reused within a session: a stale
  * ref fails instead of hitting another element. Must stay self-contained, it is
- * sent as source text.
- * @param {string} command @param {Record<string, any>} args
+ * sent as source text; what fill types into and what it sets at once is handed in for that reason (PAGE_AGENT).
+ * @param {string} command @param {Record<string, any>} args @param {{ typed: string[], set: string[] }} fillTypes
  */
-export function pageAgent(command, args) {
+export function pageAgent(command, args, fillTypes) {
   const S = (globalThis.__spark ??= { ids: new WeakMap(), refs: new Map(), next: 1 });
   if (Number.isInteger(args.next) && args.next > S.next) S.next = args.next;
-  const TEXT_INPUTS = new Set(["text", "search", "email", "url", "tel", "password", "number"]);
-  const VALUE_INPUTS = new Set(["date", "datetime-local", "month", "week", "time", "color", "range"]);
+  const TEXT_INPUTS = new Set(fillTypes.typed), VALUE_INPUTS = new Set(fillTypes.set);
   const STRONG = "a[href],area[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=option],[role=switch],[role=combobox],[role=textbox],[role=searchbox],[role=slider],[role=spinbutton],[contenteditable]:not([contenteditable=false]),[onclick],canvas,video";
   // What a click, Enter or Space activates even when the page makes it editable (contenteditable on it or around it,
   // designMode): measured in Electron 44. lib/integrations/browserPolicy.ts keeps the same tags and roles.
@@ -431,7 +431,8 @@ export function pageAgent(command, args) {
   }
 }
 
-const PAGE_AGENT = `(${pageAgent.toString()})`;
+// The page agent with FILL_INPUT_TYPES bound: one definition for the tool and for a browser check.
+const PAGE_AGENT = `((command, args) => (${pageAgent.toString()})(command, args, ${JSON.stringify(FILL_INPUT_TYPES)}))`;
 /** Source for executeJavaScriptInIsolatedWorld. */
 export const pageScript = (command, args = {}) => `${PAGE_AGENT}(${JSON.stringify(command)}, ${JSON.stringify(args)})`;
 /**
@@ -558,11 +559,11 @@ export function clipboardShortcut({ name, modifiers }) {
 export const CLIPBOARD_REFUSAL = "clipboard shortcuts are not available: they would read or overwrite this computer's clipboard";
 /** e3 (button: Save), or the page for a key pressed with nothing focused. */
 export const describeTarget = facts => `${facts.ref || "the page"} (${facts.role}${facts.name ? `: ${facts.name}` : ""})`;
-// Inputs whose value type sets directly, as pageAgent's prepareFill does.
-const VALUE_TYPES = new Set(["date", "datetime-local", "month", "week", "time", "color", "range"]);
-// Single-line text inputs (pageAgent's TEXT_INPUTS). A line feed inserted into one submits its form, as Enter would
+// Inputs whose value fill sets at once, as pageAgent's prepareFill does (FILL_INPUT_TYPES.set).
+const VALUE_TYPES = new Set(FILL_INPUT_TYPES.set);
+// Single-line text inputs (FILL_INPUT_TYPES.typed). A line feed inserted into one submits its form, as Enter would
 // (measured: Chromium submits implicitly on a typed "\n"), and any other line break is dropped from the value.
-const SINGLE_LINE = new Set(["text", "search", "email", "url", "tel", "password", "number"]);
+const SINGLE_LINE = new Set(FILL_INPUT_TYPES.typed);
 
 /**
  * Why main does not act on a target, from its facts, the hit test (error,

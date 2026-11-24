@@ -35,6 +35,17 @@ const BODY_BY_DEFAULT = ["text_contains", "text_not_contains", "no_horizontal_ov
 
 export const BROWSER_STEP_ACTIONS = ["click", "fill", "select", "focus", "press", "reload", "viewport", "wait", "wait_for"];
 /**
+ * What `fill` puts its value into, the same for a browser check (electron/html-verifier-probe.js) and for the browser
+ * tool (electron/browser-page.js). Both run in the page as source text, so each is handed these lists.
+ *  typed: the value is typed into the field, in place of what it held.
+ *  set:   a field with no typed form (a slider, a date, a colour). Its value is set at once and the page receives one
+ *         `input` and one `change` event, as it does when a visitor clicks a slider's track or picks a date.
+ */
+export const FILL_INPUT_TYPES = {
+  typed: ["text", "search", "email", "url", "tel", "password", "number"],
+  set: ["date", "datetime-local", "month", "week", "time", "color", "range"],
+};
+/**
  * The keys a press step sends, as the page receives them: DOM `key` and `code`, the Windows key code, the text a key
  * types, and Shift where the name says so. The verifier (electron/html-verifier.js) sends them into its hidden renderer
  * only; they never move the OS pointer or reach the desktop as a system shortcut.
