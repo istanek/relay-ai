@@ -212,7 +212,9 @@ an application-owned probe (`electron/html-verifier-probe.js`) that is
 installed before the page's scripts and keeps its own references to the native
 DOM accessors. Steps are carried out as input to that one hidden renderer,
 through the DevTools protocol: a `click` is a mouse press and release at the
-element's centre, `fill` inserts text into a focused text field, `press` sends
+element's centre, `fill` inserts text into a focused text field (the value of
+a slider, a date or a colour field is set by the probe, with `input` and
+`change` events), `press` sends
 one of the five keys, `select` chooses an option of a native `<select>`,
 `reload` loads the same file again, `viewport` sets the viewport size. The
 operating system's pointer and keyboard are never used, and no step can

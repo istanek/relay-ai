@@ -221,8 +221,13 @@ async function carryOut(step, { view, probe, target, phase, signal }) {
     if (targetPoint.error) throw new Error(`${phase}: ${targetPoint.error}`);
     signal?.throwIfAborted();
     const send = (method, params) => view.webContents.debugger.sendCommand(method, params);
-    if (step.action === "fill") await send("Input.insertText", { text: step.value });
-    else if (step.action === "click") {
+    if (step.action === "fill") {
+      // A slider, a date or a colour has no typed form: the probe sets its value and fires input and change, as for select.
+      const done = targetPoint.set
+        ? await view.webContents.executeJavaScript(`window[${JSON.stringify(probe)}].setValue(${JSON.stringify(step.selector)},${JSON.stringify(step.value)})`)
+        : await send("Input.insertText", { text: step.value });
+      if (done?.error) throw new Error(`${phase}: ${done.error}`);
+    } else if (step.action === "click") {
       await send("Input.dispatchMouseEvent", { type: "mousePressed", x: targetPoint.x, y: targetPoint.y, button: "left", clickCount: 1 });
       await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: targetPoint.x, y: targetPoint.y, button: "left", clickCount: 1 });
     }

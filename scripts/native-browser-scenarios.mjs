@@ -32,6 +32,15 @@ document.documentElement.setAttribute('value','light');document.documentElement.
 Object.defineProperty(document.getElementById('actual'),'value',{get:()=> 'fabricated own value'});
 for(const type of [HTMLInputElement,HTMLTextAreaElement,HTMLSelectElement]) Object.defineProperty(type.prototype,'value',{get:()=> 'fabricated prototype value'});
 </script></html>`);
+// Fields with no typed form. The slider counts the events it receives, so one fill is seen to be one move.
+const fillFile = join(workspace, 'fill.html');
+writeFileSync(fillFile, `<!doctype html><meta charset="utf-8"><style>body{font:18px sans-serif}input,button{padding:12px}</style>
+<input id="level" type="range" min="0" max="100" value="50"><output id="shown">50</output><output id="events">0/0</output>
+<input id="day" type="date"><input id="tint" type="color" value="#000000"><input id="agree" type="checkbox"><button id="reset">Reset</button>
+<script>let inputs=0,changes=0;const level=document.getElementById('level');
+level.addEventListener('input',()=>{inputs++;shown.textContent=level.value;events.textContent=inputs+'/'+changes});
+level.addEventListener('change',()=>{changes++;events.textContent=inputs+'/'+changes});
+reset.onclick=()=>{level.value=50;shown.textContent='50'};</script>`);
 const motionFile = join(workspace, 'motion.html');
 writeFileSync(motionFile, `<!doctype html><meta charset="utf-8"><style>
 button{padding:12px}#drawer{position:fixed;top:100px;left:400px;transform:translateX(280px);transition:transform .32s ease}
@@ -101,6 +110,27 @@ try {
   await run('typed value survives save and reload', [{ action: 'fill', selector: '#name', value: 'Night shift' }, { action: 'click', selector: '#save' }, { action: 'reload' }], { assertion: 'text_contains', selector: '#saved', expected: 'Night shift' }, true);
   await run('actual input value', [{ action: 'fill', selector: '#name', value: 'Relay' }], { assertion: 'value', selector: '#name', expected: 'Relay' }, true);
   await run('a number input is filled like a text one', [{ action: 'fill', selector: '#depth', value: '120' }], { assertion: 'value', selector: '#depth', expected: '120' }, true);
+  // fill means in a check what it means in the browser tool: a slider, a date and a colour take a value at once.
+  // A check that filled a slider was refused, and its rewrite into three ArrowUps kept the values of one move of 3:
+  // the worker then changed a correct page to pass it (live run of 2026-11-24).
+  const moved = await run('a slider is filled in one move and the page reacts', [{ action: 'fill', selector: '#level', value: '53' }],
+    { assertion: 'text_equals', selector: '#shown', expected: '53' }, true, fillFile);
+  assert.equal(moved.assertions[0].heldBeforeSteps, undefined, 'the page showed 50 before the slider was filled');
+  await run('one fill of a slider is one input and one change event', [{ action: 'fill', selector: '#level', value: '53' }],
+    { assertion: 'text_equals', selector: '#events', expected: '1/1' }, true, fillFile);
+  const back = await run('a filled slider and Reset are a round trip', [{ action: 'fill', selector: '#level', value: '80' }, { action: 'click', selector: '#reset' }],
+    { assertion: 'value', selector: '#level', expected: '50' }, true, fillFile);
+  assert.equal(back.assertions[0].heldBeforeSteps, undefined, 'the slider was at 80 before Reset was clicked');
+  await run('a date takes its value in the form the field expects', [{ action: 'fill', selector: '#day', value: '2026-09-30' }],
+    { assertion: 'value', selector: '#day', expected: '2026-09-30' }, true, fillFile);
+  await run('a colour takes its value', [{ action: 'fill', selector: '#tint', value: '#3366ff' }],
+    { assertion: 'value', selector: '#tint', expected: '#3366ff' }, true, fillFile);
+  const misformed = await run('a date in another form is refused with its cause', [{ action: 'fill', selector: '#day', value: '30.9.2026' }],
+    { assertion: 'value', selector: '#day', expected: '30.9.2026' }, false, fillFile);
+  assert.equal(misformed.completedSteps, 0); assert.match(misformed.errors.join('; '), /the date input did not take "30\.9\.2026"/);
+  const unfillable = await run('a checkbox takes no value', [{ action: 'fill', selector: '#agree', value: 'yes' }],
+    { assertion: 'value', selector: '#agree', expected: 'yes' }, false, fillFile);
+  assert.equal(unfillable.completedSteps, 0); assert.match(unfillable.errors.join('; '), /fill requires an editable text, number, date, colour or range input, or a textarea/);
   await run('close hides previously open drawer', [{ action: 'click', selector: '#open' }, { action: 'click', selector: '#close' }], { assertion: 'hidden', selector: '#cart' }, true);
   for (let attempt = 0; attempt < 8; attempt++) {
     const motion = await run(`animated drawer receives exactly two settled clicks ${attempt + 1}`,

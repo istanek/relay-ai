@@ -1,10 +1,12 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { el, installFakeBrowser } from "./fakeBrowser.mjs";
-import { BROWSER_STEP_ACTIONS, PRESS_KEYS, MAX_STEP_WAIT_MS, normalizeBrowserSteps } from "../electron/browser-acceptance-contract.js";
+import { BROWSER_STEP_ACTIONS, FILL_INPUT_TYPES, PRESS_KEYS, MAX_STEP_WAIT_MS, normalizeBrowserSteps } from "../electron/browser-acceptance-contract.js";
+import { actionRefusal, pageScript } from "../electron/browser-page.js";
+import { browserProbeSource } from "../electron/html-verifier-probe.js";
 import { BROWSER_ACTIONS, BROWSER_TOOL_ACTIONS } from "../lib/integrations/browserTypes.ts";
 import { closeDb, createConversation, finishRun } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
@@ -134,4 +136,20 @@ test("what a check accepts is inside the tool's bounds", async () => {
   const long = "x".repeat(2000);
   assert.deepEqual(normalizeBrowserSteps([{ action: "fill", selector: "#name", value: long }]), [{ action: "fill", selector: "#name", value: long }]);
   assert.equal((await browse({ action: "fill", selector: "#name", value: long })).result.error, undefined, "the longest value of a check");
+});
+
+// The same word means the same thing on the same element. A check's fill refused a slider that the tool's fill set;
+// the check was rewritten into three presses of an arrow with the values of one move of 3, and a worker changed a
+// correct page to pass it (live run of 2026-11-24). Both run in the page as source text and are handed one list.
+test("fill takes the same fields in a check and in the browser tool", () => {
+  const lists = JSON.stringify(FILL_INPUT_TYPES);
+  assert.ok(pageScript("snapshot").includes(lists), "The tool's page agent is handed the lists");
+  assert.ok(browserProbeSource("probe").includes(lists), "The verifier's probe is handed the lists");
+  for (const type of FILL_INPUT_TYPES.set) {
+    assert.equal(actionRefusal("fill", { ref: "e1", role: "slider", tag: "input", type, editable: false }, { value: "5" }), undefined, type);
+  }
+  assert.match(actionRefusal("fill", { ref: "e1", role: "checkbox", tag: "input", type: "checkbox", editable: false }, { value: "5" }), /use click/);
+  for (const source of ["electron/browser-page.js", "electron/html-verifier-probe.js"]) {
+    assert.doesNotMatch(readFileSync(source, "utf8"), /"search", "email"|"datetime-local", "month"/, `${source} keeps no copy of the lists`);
+  }
 });

@@ -1,10 +1,12 @@
+import { FILL_INPUT_TYPES } from "./browser-acceptance-contract.js";
+
 /** Application-owned probe installed before page scripts. It observes the page;
  * assertions never contain executable JavaScript supplied by a model. */
 export function browserProbeSource(key, assertions = []) {
-  return `(${installProbe.toString()})(${JSON.stringify(key)},${JSON.stringify(assertions)})`;
+  return `(${installProbe.toString()})(${JSON.stringify(key)},${JSON.stringify(assertions)},${JSON.stringify(FILL_INPUT_TYPES)})`;
 }
 
-function installProbe(key, requestedChecks) {
+function installProbe(key, requestedChecks, fillTypes) {
   const contexts = new WeakMap(), canvases = new WeakMap();
   const glChecks = requestedChecks.filter(check => check.assertion === "webgl_rendered");
   const matches = Element.prototype.matches;
@@ -213,11 +215,13 @@ function installProbe(key, requestedChecks) {
       return { error: "Action target is still moving or changing; waiting for stable position" };
     }
     if (fill) {
-      if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) || element.readOnly
-        || element instanceof HTMLInputElement && !["text", "search", "email", "url", "tel", "password", "number"].includes(element.type)) {
-        return { error: "fill requires an editable text or number input, or a textarea" };
-      }
+      // What takes a value, and how, is FILL_INPUT_TYPES: typed into, or set at once (setValue below).
+      const input = element instanceof HTMLInputElement;
+      const typed = element instanceof HTMLTextAreaElement || input && fillTypes.typed.includes(element.type);
+      const set = input && fillTypes.set.includes(element.type);
+      if (!typed && !set || element.readOnly) return { error: "fill requires an editable text, number, date, colour or range input, or a textarea" };
       focus.call(element);
+      if (set) return { x, y, set: true };
       element.select();
     }
     if (focusOnly) {
@@ -250,9 +254,29 @@ function installProbe(key, requestedChecks) {
     element.dispatchEvent(new Event("change", { bubbles: true }));
     return { selected: options[index].value };
   };
+  // fill on a field with no typed form (FILL_INPUT_TYPES.set): the native value is set and the page gets the events of
+  // one change by a visitor. The accessor is captured before page scripts run, like the others above.
+  const InputElement = typeof HTMLInputElement === "undefined" ? null : HTMLInputElement;
+  const inputValue = InputElement ? Object.getOwnPropertyDescriptor(InputElement.prototype, "value") : null;
+  const setValue = (selector, wanted) => {
+    let found;
+    try { found = select.call(document, selector); } catch { return { error: "Invalid CSS selector" }; }
+    const element = found.length === 1 ? found[0] : null;
+    if (!inputValue || !(element instanceof InputElement) || !fillTypes.set.includes(element.type)) {
+      return { error: "fill target changed before its value was set" };
+    }
+    inputValue.set.call(element, wanted);
+    element.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+    // A value in a form the field does not take leaves it empty: say so, or the check fails without a cause.
+    if (!wanted || inputValue.get.call(element) !== "") return { set: true };
+    const shown = JSON.stringify(String(wanted).slice(0, 40));
+    return { error: `the ${element.type} input did not take ${shown}; use the form it expects, such as 2026-09-30 or #3366ff` };
+  };
   Object.defineProperty(inspect, "target", { value: target });
   Object.defineProperty(inspect, "visibleMatch", { value: visibleMatch });
   Object.defineProperty(inspect, "selectOption", { value: selectOption });
+  Object.defineProperty(inspect, "setValue", { value: setValue });
   Object.freeze(inspect);
   Object.defineProperty(window, key, { value: inspect, writable: false, configurable: false });
 }

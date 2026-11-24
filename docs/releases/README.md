@@ -16,6 +16,11 @@ The source is ahead of 2.7.0 by the changes below. A change made after a release
   counts as proof that the last step works; before, it was set aside as already true before its steps. A state
   that only a reload brings back, and a value that no step changes, still do not count
   ([HARNESS.md](../HARNESS.md), "Already true before the steps").
+- **A check fills a slider, a date and a colour.** `fill` in a browser check now takes the same fields as the
+  browser tool's `fill`: the value of a range, date or colour input is set in one move and the page receives the
+  `input` and `change` events. Before, such a step was refused and the check had to press keys instead, which is a
+  different interaction: three presses of an arrow are three moves, not one move of 3
+  ([HARNESS.md](../HARNESS.md), section 4, the steps).
 - **A coding worker repairs what its own check finds.** A failed `verify_task` no longer ends the worker's batch.
   The worker fixes what belongs to its batch and verifies again; before, every failure went back to the coordinator
   and cost a review and a new batch. The batch ends when the checks pass, when the same checks fail twice in a row,
