@@ -21,6 +21,11 @@ The source is ahead of 2.7.0 by the changes below. A change made after a release
   `input` and `change` events. Before, such a step was refused and the check had to press keys instead, which is a
   different interaction: three presses of an arrow are three moves, not one move of 3
   ([HARNESS.md](../HARNESS.md), section 4, the steps).
+- **A wrong check is settled by the coordinator, before code changes.** After a failed verification the coordinator
+  is told to replace a check that is itself wrong before it dispatches the next batch, and the worker's assignment
+  says that a check can be wrong too: when a check and the assignment or the user's request disagree, the worker
+  hands both back. In a live run the coordinator named its wrong checks, dispatched first, and the worker rewrote a
+  correct page to pass them ([HARNESS.md](../HARNESS.md), section 10, "Assignment").
 - **A coding worker repairs what its own check finds.** A failed `verify_task` no longer ends the worker's batch.
   The worker fixes what belongs to its batch and verifies again; before, every failure went back to the coordinator
   and cost a review and a new batch. The batch ends when the checks pass, when the same checks fail twice in a row,

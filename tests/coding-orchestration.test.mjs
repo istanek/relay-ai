@@ -429,6 +429,20 @@ test("coding assignment delivers original and steering separately from an incorr
   assert.equal(readFileSync(join(s.root, 'sort.cjs'), 'utf8'), 'module.exports = values => [...values].sort();\n');
 });
 
+// A check is the coordinator's work as much as the assignment is. Told only to keep the checks fixed, a worker whose
+// assignment said 53/27/20 and whose inherited check said 53/28/19 took the check for the oracle and rewrote a
+// correct page to pass it (live run of 2026-11-24).
+test("the assignment says what to do when a check and the assignment disagree", async () => {
+  const s = await setup(), p = parent(s), recipient = createConversation('Recipient', 'coder');
+  addMessage(p.conv.id, 'user', 'Each arrow press moves the slider by one.', { runId: p.entry.run.id });
+  const text = codingAssignment(p.entry.run.id, recipient.id, 'After three ArrowUps the values are 53/27/20.');
+  assert.ok(text.includes("Keep inherited acceptance checks fixed."));
+  assert.ok(text.endsWith("An acceptance check is the coordinator's work too and can be wrong. When a check expects something other than the human "
+    + "instructions or this assignment, do not choose between them and do not change working code to pass the check: answer, name both, "
+    + "and the coordinator corrects one."), text.slice(-320));
+  assert.equal(s.provider.requests.length, 0);
+});
+
 test("long coding originals remain exactly recallable only inside the assigned conversation", async () => {
   const s = await setup(), p = parent(s), recipient = createConversation('Recipient', 'coder');
   const original = 'Preserve all requirements: ' + 'žluťoučký '.repeat(900) + 'FINAL REQUIREMENT: retain empty inputs';

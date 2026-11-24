@@ -376,6 +376,9 @@ test("coding coordinator receives failed native evidence, delegates repair and i
       const result = latestVerification(body); assertCanonical(result, f.conversation.id);
       assert.equal(result.passed, false); assert.equal(result.results.length, 2); assert.equal(result.results.every(check => !check.passed), true);
       assert.match(result.error, /use dispatch_coding_worker for implementation repairs/);
+      // A wrong check is corrected before the batch: the worker repairs toward the checks it inherits.
+      assert.ok(result.error.includes("First replace any check that is itself wrong (selector, expectation) with revise_checks: "
+        + "the worker repairs toward the checks it inherits. Then use dispatch_coding_worker"), result.error);
       return reply(response, { calls: [{ name: "dispatch_coding_worker", args: { title: "Repair both batches", prompt: "Set label.txt to New label and future.txt to Finished future batch. Keep the original criteria." } }] });
     }
     if (coordinatorRequests === 3) return reply(response, { calls: [

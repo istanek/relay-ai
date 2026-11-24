@@ -47,5 +47,10 @@ export function codingAssignment(parentRunId: string, conversationId: string, pr
     `Coordinator's assigned batch and proposed diagnosis (not verified facts):\n${prompt}`,
     repair ? `Previous attempt's recorded evidence (historical, may be stale; output may be excerpted):\n${JSON.stringify(repair)}` : "",
     "Before implementing a diagnosis, compare it with the original specification and actual failing assertion, including expected versus actual behavior. If they disagree, correct the diagnosis within the assigned scope; do not change requirements or tests to fit it. Reproduce remaining failures and inspect the current source. The fixed acceptance contract remains in the app's run context.",
+    // A check is the coordinator's work as well. Told only to keep the checks fixed, a worker whose assignment said 53/27/20
+    // and whose inherited check said 53/28/19 took the check for the oracle and rewrote a correct page (live run of 2026-11-24).
+    "An acceptance check is the coordinator's work too and can be wrong. When a check expects something other than the human instructions "
+      + "or this assignment, do not choose between them and do not change working code to pass the check: answer, name both, and the "
+      + "coordinator corrects one.",
   ].filter(Boolean).join("\n\n");
 }

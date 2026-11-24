@@ -680,7 +680,11 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
             + "If remaining failures belong to a later batch or a check itself is wrong, "
             + "answer now to hand the actual failures back to the parent without expanding your assignment or changing inherited criteria."
           : parentCoding
-            ? "Inspect the evidence and use dispatch_coding_worker for implementation repairs, then inspect the changed source and use verify_task."
+            // The worker repairs toward the checks it inherits: a wrong one is corrected before the batch, not after
+            // (live run of 2026-11-24: the coordinator named its wrong checks, dispatched first, and the worker made them pass).
+            ? "Inspect the evidence. First replace any check that is itself wrong (selector, expectation) with revise_checks: "
+              + "the worker repairs toward the checks it inherits. Then use dispatch_coding_worker for implementation repairs, "
+              + "inspect the changed source and use verify_task."
             : "Inspect the evidence, fix the cause and verify again.");
       return { result: { ...verificationForModel(result), ...(!result.passed ? { error: feedback } : {}) },
         detail: `${result.results.filter(check => check.passed).length}/${result.results.length} checks passed${coverage ? `; ${coverage.requirements.filter(item => item.state === "covered").length}/${coverage.requirements.length} requirements covered` : ""}` };
