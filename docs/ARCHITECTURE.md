@@ -186,9 +186,11 @@ loop, a small API, and a header that explains every outcome. Another harness can
   (run verification now), `blocked` with concrete actions, or `stop` (nothing the agent does can change the outcome;
   the run ends as needs-review). Roles: owner, coding worker (hands back instead of repairing), consultant,
   specialist (finished when its files exist).
-- **`codingDeadEnd.ts`: cross-batch dead-end detection.** `detectCodingDeadEnd` warns after two and stops further
-  coding worker dispatches after three consecutive work batches that fail on the exact same set of checks under the
-  same contract.
+- **`codingDeadEnd.ts`: the same checks failing again and again.** `failureStreak` counts how many of the latest
+  verification outcomes in a row failed the exact same set of checks under the same contract. `detectCodingDeadEnd`
+  applies it to the work batches of a coding task: it warns after two and stops further coding worker dispatches
+  after three. Inside one batch the run loop applies it to the worker's own `verify_task` results: the second
+  identical failure ends the batch.
 - **`tokenBudget.ts`: token budgets.** Calibrates token estimates and splits the window between head, history and
   output.
 - **`arguments.ts`: tool-call arguments.** `validate` checks a call's arguments against the tool's JSON schema and

@@ -24,6 +24,7 @@ import { finalReviewEvidence } from "../review/finalReviewEvidence";
 import { operationsForRun } from "../tools/toolOperations";
 import { usableRequests } from "../team/taskCoordinator";
 import { evaluateCompletion, type CompletionSnapshot } from "../harness/completion";
+import { BATCH_REPEATED_FAILURE_LIMIT, failedChecks, failureStreak, type VerificationOutcome } from "../harness/codingDeadEnd";
 import { closeRun, endRun, roomForAnotherRound, roundAndTimeLeft, type HandoffGuard, type LoopVerdict, type RecoveryCounters, type RunContext, type RunLedger,
   type Speaker } from "./runLoopState";
 
@@ -41,6 +42,8 @@ export type FinalAnswerRound = { round: number; storedId: string; content: strin
   /** A closing summary: judged on current recorded evidence only; no new checks, reviews or recovery rounds. */
   recordedOnly?: boolean };
 const inspectedVerifications = new WeakMap<RunContext, Set<string>>();
+/** What each explicit verify_task of a worker's batch found, oldest first (closeVerifiedWorkerBatch). */
+const batchOutcomes = new WeakMap<RunContext, VerificationOutcome[]>();
 
 /** Cooperatively return control after a bounded implementation slice. This does
  * not stop the parent or spend a fresh task allowance, and never grants success.
@@ -101,7 +104,11 @@ export async function runInspectedCodingVerification(deps: VerificationDeps, bat
  * is the batch's handback boundary. When checks fail, the worker keeps its tools to fix
  * in-batch defects and re-verify (audit D2), or answers in prose to hand out-of-batch or
  * wrong-check failures back to the parent. An answer given at once runs nothing again: the
- * saved result carries the digest of its inputs, and they have not changed (verificationInputs). */
+ * saved result carries the digest of its inputs, and they have not changed (verificationInputs).
+ * The same failure BATCH_REPEATED_FAILURE_LIMIT times in a row also ends the batch: the repair
+ * changed nothing about what fails, and trying further is the parent's decision. Without that
+ * bound a worker whose check kept failing ran verify_task 64 times in one batch, until the
+ * scheduling slice ended it (review 2026-11-24). */
 export async function closeVerifiedWorkerBatch(deps: VerificationDeps, outcome: RecordedToolOutcome | undefined, signal = deps.ctx.signal): Promise<void> {
   const { ctx, verdict } = deps;
   if (executionRole() !== "implementation" || !ctx.runId || !outcome || outcome.state === "stopped"
@@ -111,18 +118,26 @@ export async function closeVerifiedWorkerBatch(deps: VerificationDeps, outcome: 
   if (!saved || saved.cancelled || !version || outcome.result.evidenceVersion !== version
     || outcome.result.passed !== saved.passed || !Array.isArray(outcome.result.results)
     || !outcome.result.results.length || saved.checkedAt < (getRun(ctx.runId)?.started ?? Infinity)) return;
+  const outcomes = [...(batchOutcomes.get(ctx) ?? []),
+    { contractHash: saved.contractHash ?? "", passed: saved.passed, failedChecks: failedChecks(saved.results) }];
+  batchOutcomes.set(ctx, outcomes);
   const coverageGapOnly = saved.checksPassed === true && saved.acceptanceCoverage?.complete === false;
-  if (!saved.passed && !coverageGapOnly) return;
+  const failed = !saved.passed && !coverageGapOnly;
+  if (failed && failureStreak(outcomes) < BATCH_REPEATED_FAILURE_LIMIT) return;
   const current = !saved.passed || await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, signal);
   ctx.signal?.throwIfAborted();
   if (!current || signal?.aborted || hasQueuedMessages(ctx.runId)) return;
   const reason = saved.passed
     ? "Worker handback: explicit verify_task passed on the current files. Return changed paths and recorded results to the parent now. "
       + "The parent owns source review, independent verification and whole-task completion."
-    : "Worker handback: all active checks passed, and only owner-managed contract coverage remains incomplete. "
-      + "Return changed paths, recorded results and the uncovered requirements to the parent now. Only the owner may add checks.";
+    : failed
+      ? "Worker handback: verify_task failed the same checks again, so this batch ends here. Return changed paths, the actual failures "
+        + "and what you tried to the parent now. The parent assigns the next repair or corrects a check that is wrong."
+      : "Worker handback: all active checks passed, and only owner-managed contract coverage remains incomplete. "
+        + "Return changed paths, recorded results and the uncovered requirements to the parent now. Only the owner may add checks.";
   closeRun(verdict, "worker_handback", reason);
-  log("info", "run.guard", { runId: ctx.runId, guard: "worker-verification-boundary", receipt: outcome.messageId, passed: saved.passed });
+  log("info", "run.guard", { runId: ctx.runId, guard: "worker-verification-boundary", receipt: outcome.messageId, passed: saved.passed,
+    ...(failed ? { sameFailureInARow: failureStreak(outcomes) } : {}) });
 }
 
 /**

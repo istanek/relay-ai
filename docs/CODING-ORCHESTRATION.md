@@ -176,6 +176,11 @@ results, what remains.
   result (or a coverage-only gap, where all active checks passed and only the owner can add checks) closes the batch.
   When checks fail, the worker keeps its tools to fix in-batch defects and verify again, or answers in prose to hand
   out-of-batch or wrong-check failures back to the coordinator.
+- The worker's `verify_task` fails the very same checks twice in a row (`BATCH_REPEATED_FAILURE_LIMIT`, counted by
+  `failureStreak` in `lib/harness/codingDeadEnd.ts`). Its repair changed nothing about what fails, so the batch
+  closes and the coordinator decides: another batch, or a corrected check. A different set of failed checks starts
+  the count again. Without this bound a worker whose check could not pass ran `verify_task` 64 times in one batch
+  (review 2026-11-24).
 - The worker has used `CODING_WORKER_BATCH_TURNS` (64) rounds (`lib/team/workerPolicy.ts`). This is a scheduling
   slice, not a budget: `checkpointCodingWorker` checks between rounds, so no tool is interrupted, and returns
   control with the partial result.

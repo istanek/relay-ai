@@ -760,7 +760,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         for (const call of turn.toolCalls) {
           // A later effect in this same tool group makes the earlier check an
           // intermediate result. Only a subsequent explicit verification can
-          // request handback, even when the failed receipt has no full manifest.
+          // close a worker's batch or count as one of its results (closeVerifiedWorkerBatch).
           if (toolExecutionPolicy(call.function.name).invalidatesVerification) explicitVerification = undefined;
           const outcome = await dispatchToolCall(call, { ctx: stepCtx, speaker, verdict, ledger, requestIndex,
             handoff: createHandoffCallback(handoffDeps, { messages: prepared.messages, toolCallCount: turn.toolCalls.length, storedId: stored.id }) });

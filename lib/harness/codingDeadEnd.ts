@@ -5,12 +5,19 @@
  * first. One outcome is identified by its contract digest and the set of checks it failed (failureSignature), and
  * failureStreak counts how many of the latest outcomes in a row are the same failure. detectCodingDeadEnd applies
  * that to the settled work batches of a coding task (batches whose model never answered are left out by the caller).
+ * Inside one batch the worker's own verify_task results are counted the same way (BATCH_REPEATED_FAILURE_LIMIT).
  */
 
 /** Consecutive identical failed batches before warning the coordinator. */
 export const DEAD_END_WARNING_STREAK = 2;
 /** Consecutive identical failed batches before refusing another worker dispatch. */
 export const DEAD_END_STOP_STREAK = 3;
+/**
+ * A worker's batch ends when this many of its own verify_task results in a row are the same failure: its repair
+ * changed nothing about what fails, so the coordinator decides. verify_task's feedback to a worker says "again"
+ * for this number (lib/tools/tools.ts).
+ */
+export const BATCH_REPEATED_FAILURE_LIMIT = 2;
 
 export type FailedCheckSummary = {
   /** Stable identity of a check (contract checkId, or kind + target + description). */

@@ -117,8 +117,10 @@ many batches a run may send. A delegated run cannot delegate.
 
 With a coding team, the coordinator plans, defines the checks and reviews; `dispatch_coding_worker` gives one batch
 of implementation to the coding worker, which may read, write and edit files, run commands, use the browser and run
-`verify_task` (the tools whose `workers` in `lib/tools/toolRegistry.ts` include `implementation`). It returns control to the coordinator when it verifies, or after 64 turns
-(`CODING_WORKER_BATCH_TURNS`). The workflow is in [CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md).
+`verify_task` (the tools whose `workers` in `lib/tools/toolRegistry.ts` include `implementation`). It returns control
+to the coordinator when its `verify_task` passes, when that fails the same checks twice in a row, when it answers
+without a tool call, or after 64 turns (`CODING_WORKER_BATCH_TURNS`). Between a failed `verify_task` and the next one
+it repairs what belongs to its batch. The workflow is in [CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md).
 
 ## 4. Approvals
 

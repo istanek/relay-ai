@@ -169,6 +169,73 @@ test('coding worker self-repairs after a failed verify_task in the same batch an
   assert.equal(listMessages(chat.id).filter(row => row.name === 'verify_task').length, 2);
 });
 
+// The repair is bounded by what it achieves: the same checks failing twice in a row end the batch, a different
+// failure does not. Without the bound one batch ran verify_task 64 times (review 2026-11-24).
+test('the same failed checks twice in a row return the batch to the parent', async () => {
+  const f = fixture(), chat = createConversation('Repair that changes nothing'), child = f.begin(chat, { parentRunId: f.entry.run.id });
+  saveContract(chat.id, f.contract);
+  addMessage(chat.id, 'user', 'Implement both outputs and verify them.', { runId: child.run.id });
+  const provider = await providerFor((body, response, count) => {
+    if (count === 1) return reply(response, { calls: [
+      { name: 'write_file', args: { path: 'label.txt', content: 'Typo label' } },
+      { name: 'write_file', args: { path: 'future.txt', content: 'Finished future batch' } },
+      { name: 'verify_task', args: {} },
+    ] });
+    if (count === 2) {
+      assert.ok(body.tools?.some(tool => tool.function.name === 'write_file'), 'The first failure leaves the tools for a repair');
+      assert.match(latestVerification(body).error, /if the same checks fail again, the batch returns to the parent/);
+      return reply(response, { calls: [
+        { name: 'write_file', args: { path: 'label.txt', content: 'Another typo' } },
+        { name: 'verify_task', args: {} },
+      ] });
+    }
+    assert.equal(count, 3);
+    assert.equal(body.tools, undefined, 'The same failure a second time closes the batch');
+    assert.match(body.messages.at(-1).content, /verify_task failed the same checks again/);
+    assert.equal(latestVerification(body).passed, false);
+    reply(response, { content: 'label.txt still fails its check after two attempts; future.txt passes. The parent must decide.' });
+  });
+  const result = await asCodingWorker(() => runChat(chat.id, () => {}, { runId: child.run.id, workspace: f.root, endpoint: 'test', model: 'main-model' }));
+  assert.equal(result.status, 'needs_review'); assert.match(result.reason, /Worker handback: verify_task failed the same checks again/);
+  assert.equal(provider.requests.length, 3);
+  assert.equal(listMessages(chat.id).filter(row => row.name === 'verify_task').length, 2);
+  assert.equal(getAgentState(f.conversation.id).verification, null, 'Worker verification never substitutes for parent verification');
+});
+
+test('a repair that changes which checks fail keeps the batch open until they pass', async () => {
+  const f = fixture(), chat = createConversation('Repair that moves the failure'), child = f.begin(chat, { parentRunId: f.entry.run.id });
+  saveContract(chat.id, f.contract);
+  addMessage(chat.id, 'user', 'Implement both outputs and verify them.', { runId: child.run.id });
+  const failed = body => latestVerification(body).results.filter(item => !item.passed).map(item => item.checkId);
+  const provider = await providerFor((body, response, count) => {
+    if (count === 1) return reply(response, { calls: [
+      { name: 'write_file', args: { path: 'label.txt', content: 'Typo label' } },
+      { name: 'verify_task', args: {} },
+    ] });
+    if (count === 2) {
+      assert.deepEqual(failed(body), ['c1', 'c2']);
+      return reply(response, { calls: [
+        { name: 'write_file', args: { path: 'label.txt', content: 'New label' } },
+        { name: 'verify_task', args: {} },
+      ] });
+    }
+    if (count === 3) {
+      assert.deepEqual(failed(body), ['c2'], 'The second failure is a different one');
+      assert.ok(body.tools?.some(tool => tool.function.name === 'write_file'), 'A different failure leaves the tools for the next repair');
+      return reply(response, { calls: [
+        { name: 'write_file', args: { path: 'future.txt', content: 'Finished future batch' } },
+        { name: 'verify_task', args: {} },
+      ] });
+    }
+    assert.equal(count, 4);
+    assert.equal(body.tools, undefined, 'Passing verify_task closes the batch');
+    reply(response, { content: 'Both outputs are written and all checks pass for parent review.' });
+  });
+  const result = await asCodingWorker(() => runChat(chat.id, () => {}, { runId: child.run.id, workspace: f.root, endpoint: 'test', model: 'main-model' }));
+  assert.equal(result.status, 'completed'); assert.equal(provider.requests.length, 4);
+  assert.equal(listMessages(chat.id).filter(row => row.name === 'verify_task').length, 3);
+});
+
 test('missing future output hands failed verification back without rerunning unchanged checks', async () => {
   const f = fixture({ missingFile: true }), chat = createConversation('Future output absent'), child = f.begin(chat, { parentRunId: f.entry.run.id });
   saveContract(chat.id, f.contract);

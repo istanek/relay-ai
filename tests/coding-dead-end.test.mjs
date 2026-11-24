@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  BATCH_REPEATED_FAILURE_LIMIT,
   DEAD_END_STOP_STREAK,
   DEAD_END_WARNING_STREAK,
   detectCodingDeadEnd,
+  failedChecks,
+  failureStreak,
 } from "../lib/harness/codingDeadEnd.ts";
 import { addMessage, closeDb, createConversation, finishRun, getRun, setSetting } from "../lib/storage/db.ts";
 import { getBot } from "../lib/team/bots.ts";
@@ -56,6 +59,25 @@ test("detectCodingDeadEnd warns at 2 identical failed batches, stops at 3, and c
   // Passing or unverified latest batch returns null.
   assert.equal(detectCodingDeadEnd([batch(1, ["c1"]), batch(2, ["c1"]), batch(3, [], "hash-1", true)], "hash-1"), null);
   assert.equal(detectCodingDeadEnd([batch(1, ["c1"]), batch(2, ["c1"]), batch(3, [], "hash-1", false)], "hash-1"), null);
+});
+
+test("failureStreak counts the latest outcomes that are the same failure", () => {
+  const outcome = (keys, contractHash = "hash-1", passed = false) => ({ contractHash, passed, failedChecks: keys.map(key => ({ key, label: key })) });
+  assert.equal(BATCH_REPEATED_FAILURE_LIMIT, 2);
+  assert.equal(failureStreak([]), 0);
+  assert.equal(failureStreak([outcome(["c1"])]), 1);
+  assert.equal(failureStreak([outcome(["c2", "c1"]), outcome(["c1", "c2"])]), 2);
+  assert.equal(failureStreak([outcome(["c1", "c2"]), outcome(["c2"])]), 1, "A different set of failed checks starts again");
+  assert.equal(failureStreak([outcome(["c1"]), outcome([], "hash-1", true), outcome(["c1"])]), 1, "A pass in between breaks the streak");
+  assert.equal(failureStreak([outcome(["c1"]), outcome(["c1"], "hash-2")]), 1, "The same check under another contract is another failure");
+  assert.equal(failureStreak([outcome(["c1"]), outcome(["c1"]), outcome([])]), 0, "The latest outcome failed no check");
+  // A contract check is known by its id, any other by what it checks.
+  assert.deepEqual(failedChecks([
+    { passed: true, checkId: "c1", check: { kind: "file_exists", target: "a.txt", description: "A exists" } },
+    { passed: false, checkId: "c2", check: { kind: "file_contains", target: "a.txt", description: "A says hello" } },
+    { passed: false, check: { kind: "file_exists", target: ".", description: "Stable artifact evidence" } },
+  ]), [{ key: "c2", label: "c2 A says hello" }, { key: "file_exists:.:Stable artifact evidence", label: "Stable artifact evidence" }]);
+  assert.deepEqual(failedChecks(undefined), []);
 });
 
 async function setupBudgetCoding(workerHandler) {
