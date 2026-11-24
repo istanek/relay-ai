@@ -46,6 +46,26 @@ export function prepareVerificationPlan(conversationId: string, root: string, ru
 }
 export type VerificationPlan = ReturnType<typeof prepareVerificationPlan>;
 
+/**
+ * Digest of everything a verification's result depends on: the contract, each deliverable as it is now (a missing one
+ * counts as missing), the project checks with their inputs, and what the source checks have to go on. It is saved
+ * with the verification (Verification.inputs). The same digest later means that running the checks again would
+ * repeat the result; it never turns a failed result into a passed one.
+ */
+export async function verificationInputsDigest(plan: VerificationPlan, conversationId: string, root: string, runId?: string, signal?: AbortSignal): Promise<string> {
+  const files = plan.paths.map(path => {
+    try { return artifactManifest([path], root)[0]; }
+    catch { return { path, missingOrUnreadable: true }; }
+  });
+  const checks = plan.contract ? activeChecks(plan.contract) : [];
+  const sources: unknown[] = checks.some(check => check.kind === "source_url" || check.kind === "source_read")
+    ? listMessages(conversationId).filter(row => row.name === "fetch_page" && row.state === "done").map(row => row.content) : [];
+  // Rereading an unrelated source must not look like a change: a source_read check counts by its own result.
+  for (const check of checks) if (check.kind === "source_read") sources.push(await sourceReadEvidence(check, root, runId, signal));
+  return createHash("sha256").update(JSON.stringify({ contract: plan.contractHash, files, projectChecks: plan.projectChecks.checks,
+    projectInputs: plan.projectChecks.inputs, sources })).digest("hex");
+}
+
 /** Raw input manifests and process bookkeeping stay in the persisted receipt;
  * a bounded derived version identifies the inputs. Keep every check, actual
  * command, nonempty output and error so the agent can repair failures. */
@@ -269,10 +289,13 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
       detail: gone ? `${gone} was written earlier in this task and no longer exists. Create it again, or, if it was removed or renamed on purpose, `
         + "record that with a file_absent check (revise_checks)." : String(error) });
   }
+  // What this result depends on. Inputs that cannot be read leave it out, and the result is then never taken for current.
+  let inputs: string | undefined;
+  try { inputs = await verificationInputsDigest(plan, conversationId, root, runId, signal); } catch { /* No digest. */ }
   if (signal?.aborted) return stopped();
   const checksPassed = results.every(result => result.passed), acceptanceCoverage = taskAcceptanceCoverage(conversationId, results, projectCoverageResults(project.results, projectPlan));
   const verification: Verification = { passed: checksPassed && (!acceptanceCoverage || acceptanceCoverage.complete), checksPassed,
-    ...(acceptanceCoverage ? { acceptanceCoverage } : {}), results, checkedAt: Date.now(), contractHash, artifacts,
+    ...(acceptanceCoverage ? { acceptanceCoverage } : {}), results, checkedAt: Date.now(), contractHash, artifacts, ...(inputs ? { inputs } : {}),
     ...(plan.projectChecks.inputs.length || project.notes.length ? { projectChecks: { notes: project.notes, configFiles: plan.projectChecks.inputs } } : {}) };
   try { retainVerificationEvidence(conversationId, root, verification); }
   catch (error) { verification.passed = false; verification.checksPassed = false; verification.results.push({ check: { kind: "file_exists", target: ".", description: "Retain evidence" }, passed: false, detail: String(error), evidence: {} }); }

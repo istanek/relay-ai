@@ -1,11 +1,9 @@
 import { createHash } from "node:crypto";
-import { addMessage, appendRuntimeNote, getAgentState, getRun, listMessages, nextRequestIndex, saveJevSkip } from "../storage/db";
+import { addMessage, appendRuntimeNote, getAgentState, getRun, nextRequestIndex, saveJevSkip } from "../storage/db";
 import { codingReviewState } from "../team/codingOrchestration";
 import { codingTask } from "../team/codingOrchestrationState";
-import { artifactManifest, hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
-import { prepareVerificationPlan, verificationForModel } from "../review/verification";
-import { projectCheckInputsCurrent } from "../review/projectChecks";
-import { sourceReadEvidence } from "../review/sourceReadEvidence";
+import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
+import { prepareVerificationPlan, verificationForModel, verificationInputsDigest } from "../review/verification";
 import { invalidCheckerReason } from "../review/verificationFailure";
 import type { ReviewCorrection, ReviewRevision } from "./answerRevision";
 import { isPendingHandoffReply } from "../team/handoffContinuation";
@@ -25,7 +23,6 @@ import { quiesceRunResources } from "./runResources";
 import { finalReviewEvidence } from "../review/finalReviewEvidence";
 import { operationsForRun } from "../tools/toolOperations";
 import { usableRequests } from "../team/taskCoordinator";
-import { activeChecks } from "../harness/contract";
 import { evaluateCompletion, type CompletionSnapshot } from "../harness/completion";
 import { closeRun, endRun, roomForAnotherRound, roundAndTimeLeft, type HandoffGuard, type LoopVerdict, type RecoveryCounters, type RunContext, type RunLedger,
   type Speaker } from "./runLoopState";
@@ -44,8 +41,6 @@ export type FinalAnswerRound = { round: number; storedId: string; content: strin
   /** A closing summary: judged on current recorded evidence only; no new checks, reviews or recovery rounds. */
   recordedOnly?: boolean };
 const inspectedVerifications = new WeakMap<RunContext, Set<string>>();
-/** Input fingerprint of the latest failed verification in this run, including missing deliverables. */
-const lastFailedVerification = new WeakMap<RunContext, { checkedAt: number; fingerprint: string }>();
 
 /** Cooperatively return control after a bounded implementation slice. This does
  * not stop the parent or spend a fresh task allowance, and never grants success.
@@ -105,8 +100,8 @@ export async function runInspectedCodingVerification(deps: VerificationDeps, bat
 /** Explicit passing verification (or coverage-only gap, which only the owner can fix)
  * is the batch's handback boundary. When checks fail, the worker keeps its tools to fix
  * in-batch defects and re-verify (audit D2), or answers in prose to hand out-of-batch or
- * wrong-check failures back to the parent. Recording the failed input fingerprint avoids
- * re-running identical checks when the worker immediately answers to hand back. */
+ * wrong-check failures back to the parent. An answer given at once runs nothing again: the
+ * saved result carries the digest of its inputs, and they have not changed (verificationInputs). */
 export async function closeVerifiedWorkerBatch(deps: VerificationDeps, outcome: RecordedToolOutcome | undefined, signal = deps.ctx.signal): Promise<void> {
   const { ctx, verdict } = deps;
   if (executionRole() !== "implementation" || !ctx.runId || !outcome || outcome.state === "stopped"
@@ -117,12 +112,7 @@ export async function closeVerifiedWorkerBatch(deps: VerificationDeps, outcome: 
     || outcome.result.passed !== saved.passed || !Array.isArray(outcome.result.results)
     || !outcome.result.results.length || saved.checkedAt < (getRun(ctx.runId)?.started ?? Infinity)) return;
   const coverageGapOnly = saved.checksPassed === true && saved.acceptanceCoverage?.complete === false;
-  if (!saved.passed && !coverageGapOnly) {
-    const inputs = await verificationInputs(ctx, signal);
-    ctx.signal?.throwIfAborted();
-    lastFailedVerification.set(ctx, { checkedAt: saved.checkedAt, fingerprint: inputs.fingerprint });
-    return;
-  }
+  if (!saved.passed && !coverageGapOnly) return;
   const current = !saved.passed || await verificationWithSourcesIsCurrent(ctx.conversationId, ctx.root, signal);
   ctx.signal?.throwIfAborted();
   if (!current || signal?.aborted || hasQueuedMessages(ctx.runId)) return;
@@ -135,33 +125,20 @@ export async function closeVerifiedWorkerBatch(deps: VerificationDeps, outcome: 
   log("info", "run.guard", { runId: ctx.runId, guard: "worker-verification-boundary", receipt: outcome.messageId, passed: saved.passed });
 }
 
-/** A failed result never proves success. These hashes only prevent retrying unchanged inputs automatically. */
+/**
+ * The inputs as they are now, and whether this run's saved verification failed on exactly these (`currentFailure`):
+ * then running the checks again would only repeat the failure. One comparison answers that, of the digest each
+ * verification is saved with (verificationInputsDigest). It can keep a failed check from being repeated and never
+ * grants acceptance.
+ */
 async function verificationInputs(ctx: RunContext, signal = ctx.signal) {
   try {
     const plan = prepareVerificationPlan(ctx.conversationId, ctx.root, ctx.runId);
-    const files = plan.paths.map(path => {
-      try { return artifactManifest([path], ctx.root)[0]; }
-      catch { return { path, missingOrUnreadable: true }; }
-    });
-    const checks = plan.contract ? activeChecks(plan.contract) : [];
-    const sourceChecks = checks.some(check => check.kind === "source_url" || check.kind === "source_read");
-    const sources: unknown[] = sourceChecks ? listMessages(ctx.conversationId).filter(row => row.name === "fetch_page" && row.state === "done").map(row => row.content) : [];
-    // Rereading an unrelated source must not restart the same failed checks: use the source checks' actual results.
-    for (const check of checks) if (check.kind === "source_read") sources.push(await sourceReadEvidence(check, ctx.root, ctx.runId, signal));
-    const fingerprint = createHash("sha256").update(JSON.stringify({ contract: plan.contractHash, files,
-      projectChecks: plan.projectChecks.checks, projectInputs: plan.projectChecks.inputs, sources })).digest("hex");
+    const fingerprint = await verificationInputsDigest(plan, ctx.conversationId, ctx.root, ctx.runId, signal);
     const verification = getAgentState(ctx.conversationId).verification;
     const started = ctx.runId ? getRun(ctx.runId)?.started : undefined;
-    const recorded = lastFailedVerification.get(ctx);
-    const sameFailedFingerprint = Boolean(recorded && verification && recorded.checkedAt === verification.checkedAt
-      && recorded.fingerprint === fingerprint);
-    const recordedInputsCurrent = Boolean(verification && started !== undefined && verification.checkedAt >= started
-      && verification.contractHash === plan.contractHash
-      && (sameFailedFingerprint || (verification.artifacts
-        && JSON.stringify(files) === JSON.stringify(verification.artifacts)
-        && (!verification.projectChecks || projectCheckInputsCurrent(verification.projectChecks.configFiles, ctx.root)))));
-    // File identity can suppress a duplicate failed check, never grant acceptance.
-    const currentFailure = recordedInputsCurrent && !verification!.passed && (!sourceChecks || sameFailedFingerprint);
+    const currentFailure = Boolean(verification && !verification.passed && started !== undefined && verification.checkedAt >= started
+      && verification.inputs === fingerprint);
     return { fingerprint, currentFailure };
   } catch { signal?.throwIfAborted(); return { fingerprint: "unreadable-inputs", currentFailure: false }; }
 }
@@ -305,7 +282,7 @@ export async function evaluateFinalAnswer(deps: CompletionDeps, round: FinalAnsw
     ctx.signal?.throwIfAborted();
     const snapshot = await completionSnapshot(deps, round);
     // It just ran on exactly these inputs, so its result stands: running it again would only repeat it.
-    // (A failed run is never "fresh", and a deliverable that does not exist yet keeps the input comparison unequal.)
+    // (A failed run is never "fresh", and a result whose inputs could not be read is saved without their digest.)
     const ran = getAgentState(ctx.conversationId).verification?.checkedAt !== before;
     if (ran) snapshot.inputsUnchangedSinceVerification = true;
     decision = evaluateCompletion(snapshot);

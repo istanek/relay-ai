@@ -340,3 +340,20 @@ test("ordinary owner keeps repair and revise_checks coverage feedback; consultat
   await assert.rejects(asWorker(() => executeTool("verify_task", {}, f.context)), /read and search/);
   assert.deepEqual(getAgentState(f.conversation.id).verification, saved, "Denied consultation cannot alter verification evidence");
 });
+
+// A saved result carries the digest of what it ran on, so "would running it again repeat it?" has one answer for
+// every role. A deliverable that did not exist used to keep that answer at "no": each answer of an owner that could
+// not finish ran the same failing checks again.
+test("an answer after a failed verification runs nothing again while a missing deliverable stays missing", async () => {
+  const f = fixture({ missingFile: true });
+  const provider = await providerFor((body, response, count) => {
+    if (count === 1) return reply(response, { calls: [{ name: "write_file", args: { path: "label.txt", content: "New label" } }] });
+    if (count === 2) return reply(response, { calls: [{ name: "verify_task", args: {} }] });
+    reply(response, { content: "label.txt is updated. future.txt cannot be produced here, so that requirement stays unfinished." });
+  });
+  const outcome = await runChat(f.conversation.id, () => {}, { runId: f.entry.run.id, workspace: f.root, endpoint: "test", model: "main-model", bot: f.main });
+  assert.equal(outcome.status, "needs_review"); assert.match(outcome.reason, /Failed checks/);
+  assert.ok(provider.requests.length > 3, "The owner is told what is missing before the run ends");
+  assert.equal(listMessages(f.conversation.id).filter(row => row.name === "verify_task").length, 1, "Unchanged inputs are not verified again");
+  assert.equal(typeof getAgentState(f.conversation.id).verification.inputs, "string", "The saved result says what it ran on");
+});

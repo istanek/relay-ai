@@ -279,6 +279,8 @@ export type TaskContract = import("./harness/contract").TaskContract;
 /** checkId: the contract check this result belongs to; absent for project and artifact checks the harness adds. */
 export type CheckResult = { checkId?: string; check: AcceptanceCheck; passed: boolean; detail: string; evidence: unknown };
 export type Verification = { passed: boolean; results: CheckResult[]; checkedAt: number; contractHash?: string; artifacts?: { path: string; sha256: string; bytes: number }[];
+  /** Digest of what the checks ran on (verificationInputsDigest, lib/review/verification.ts). Equal later: a rerun would repeat the result. */
+  inputs?: string;
   /** Stop after a settled check retains its unsuccessful receipt, never freshness or completion. */
   cancelled?: true;
   /** checksPassed: every executed check passed. acceptanceCoverage: which requirements those results prove. */
