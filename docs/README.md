@@ -70,6 +70,9 @@ section gives their dates.
 
 **The harness**, newest first:
 
+- [LIVE-RUN-2026-11-20.md](reports/LIVE-RUN-2026-11-20.md): two tasks on the 2.7.0 builds with a real model; the
+  hole in the contract tools' answers that the first found and 2.7.0 closed, and the seven findings of the second
+  that were left for 2.8.0, with the place in the code and a proposed direction for each.
 - [UI-CHECKS-2026-11-12.md](reports/UI-CHECKS-2026-11-12.md): the first group run of the UI checks since
   2026-10-10, before the 2.6.0 release: 25 of 63 failed, the defects of the application behind them and the checks
   that had gone stale, with the commit behind each; then the checks that take a release stage, and what was observed
