@@ -143,7 +143,11 @@ a fixed limit of one batch plus `maxRepairs` (0 to 2) repairs, counted over the 
 it. A batch whose model never answered did no work and is not counted (`repairAttempts`). Across consecutive settled
 work batches under the same contract (`codingDeadEndState`, `lib/harness/codingDeadEnd.ts`), failing on the exact same
 set of checks twice attaches a warning to the handback, and three times stops further worker dispatches until the
-coordinator revises the checks (`revise_checks`) or new user guidance arrives.
+coordinator revises the checks (`revise_checks`) or new user guidance arrives. A batch counts by the coordinator's
+verification of it when there is one, else by the worker's own. The coordinator's result is saved for the latest
+batch that did work at the moment `verify_task` saves it, with the digest of the contract it ran under
+(`recordCoordinatorVerification`, `lib/review/codingVerification.ts`): its saved verification is cleared at every
+dispatch and handback, and a later verification of the same batch replaces the earlier one.
 
 When the latest batches failed only because the worker's model did not answer (`workerModelUnavailable`: HTTP 429
 or 5xx, a failed connection, no output), dispatch waits before it starts the next one: 30 seconds, doubling, at most
@@ -302,7 +306,9 @@ already been pointed out `SAME_BLOCK_LIMIT` (2) times, or no round, time or requ
   worker receipt gives an unknown count, not zero.
 - **Tables.** `coding_routes` (the team of a routed chat), `coding_tasks` (the pinned team of a task),
   `coding_workers` (worker run, task, dispatching run, ordinal), `coding_worker_budgets` (the reserve of each
-  dispatch) and `coding_verification_plans` (the project checks pinned at each handback).
+  dispatch), `coding_verification_plans` (the project checks pinned at each handback) and
+  `coding_batch_verifications` (what the coordinator's `verify_task` found for each batch: the contract digest,
+  whether it passed and which checks failed).
 - **After a crash.** A run whose process died is marked `interrupted` when the database is next opened
   (`recoverInterruptedRuns`, `lib/storage/db.ts`). A worker is started only by `dispatch_coding_worker`, so nothing
   restarts one by itself; Continue resumes the task with its pinned team and the budget it has left.

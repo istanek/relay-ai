@@ -9,8 +9,8 @@ import { quiesceRunResources } from "../agent/runResources";
 import { artifactManifest, artifactPaths, contractDigest, verificationIsCurrent, verificationWithSourcesIsCurrent,
   type ArtifactManifest } from "../review/artifactVerification";
 import { isContinuePrompt } from "../agent/continuePrompt";
-import { detectCodingDeadEnd, failedChecks, type BatchVerificationOutcome, type CodingDeadEnd } from "../harness/codingDeadEnd";
-import type { CheckResult } from "../types";
+import { DEAD_END_WARNING_STREAK, detectCodingDeadEnd, failedChecks, type BatchVerificationOutcome, type CodingDeadEnd } from "../harness/codingDeadEnd";
+import { coordinatorVerification } from "../review/codingVerification";
 import { uniqueArtifactPaths } from "../review/artifactPaths";
 import { codingChildren, codingConnectionHash, codingContractRequirement, codingStore, codingTask, repairAttempts,
   workerModelUnavailable } from "./codingOrchestrationState";
@@ -69,59 +69,31 @@ async function waitForWorkerModel(children: EndedBatch[], context: ToolContext) 
   });
 }
 
-type VerificationRow = { passed?: boolean; cancelled?: boolean; results?: CheckResult[] };
-
-function parsedToolJson<T>(content: string): T | null {
-  try {
-    const parsed = JSON.parse(splitHandle(content).content);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as T : null;
-  } catch { return null; }
+/**
+ * How a batch ended: by the coordinator's verification of it when there is one (saved with the contract it ran under,
+ * lib/review/codingVerification.ts), else by the worker's own saved verification, else unknown.
+ */
+function batchOutcome(batch: CodingChildren[number]): BatchVerificationOutcome {
+  const own = getAgentState(batch.conversation_id).verification;
+  const outcome = coordinatorVerification(batch.id) ?? (own && !own.cancelled && own.results.length
+    ? { contractHash: own.contractHash || contractDigest(batch.conversation_id), passed: own.passed, failedChecks: failedChecks(own.results) } : null);
+  return { ordinal: batch.ordinal, ...(outcome ?? { contractHash: contractDigest(batch.conversation_id), passed: false, failedChecks: [] }) };
 }
 
 /**
- * Cross-batch dead-end detection across settled work batches after the latest
- * non-Continue user guidance. Prefers the coordinator's post-batch verify_task
- * when present and falls back to the worker's own recorded verification.
+ * The dead end of a coding task, if it is in one: counted over the batches that did work since the user last said
+ * something new (a new message starts the count again, Continue does not), each by its saved outcome (batchOutcome).
  */
 export function codingDeadEndState(parentId: string): CodingDeadEnd | null {
   const parent = getRun(parentId);
   if (!parent) return null;
   const work = repairAttempts(codingChildren(parentId)).filter(child => Boolean(child.ended));
-  if (work.length < 2) return null;
-  const parentRows = listMessages(parent.conversation_id);
-  const latestGuidance = parentRows
+  if (work.length < DEAD_END_WARNING_STREAK) return null;
+  const latestGuidance = listMessages(parent.conversation_id)
     .filter(row => row.role === "user" && !isContinuePrompt(row.content))
     .reduce((max, row) => Math.max(max, row.created), 0);
   const recent = work.filter(child => child.started >= latestGuidance);
-  if (recent.length < 2) return null;
-  const currentHash = contractDigest(parent.conversation_id);
-  const parentVerifyRows = parentRows
-    .filter(row => row.role === "tool" && row.name === "verify_task")
-    .map(row => ({ created: row.created, data: parsedToolJson<VerificationRow>(row.content) }))
-    .filter((entry): entry is { created: number; data: VerificationRow } =>
-      Boolean(entry.data && Array.isArray(entry.data.results) && !entry.data.cancelled));
-  const latestParentVerification = getAgentState(parent.conversation_id).verification;
-  const reviseRows = parentRows.filter(row => row.role === "tool" && row.name === "revise_checks" && row.state === "done");
-  const outcomes: BatchVerificationOutcome[] = recent.map((child, index) => {
-    const nextStart = recent[index + 1]?.started ?? Infinity;
-    const postParent = parentVerifyRows.filter(row => row.created >= child.ended! && row.created < nextStart).at(-1);
-    const childHash = contractDigest(child.conversation_id);
-    if (postParent) {
-      const revisedAfterChild = reviseRows.some(row => row.created >= child.ended! && row.created <= postParent.created);
-      const hash = index === recent.length - 1 && latestParentVerification?.contractHash
-        ? latestParentVerification.contractHash
-        : revisedAfterChild ? (recent[index + 1] ? contractDigest(recent[index + 1].conversation_id) : currentHash) : childHash;
-      return { ordinal: child.ordinal, contractHash: hash, passed: Boolean(postParent.data.passed),
-        failedChecks: failedChecks(postParent.data.results) };
-    }
-    const childVerify = getAgentState(child.conversation_id).verification;
-    if (childVerify && !childVerify.cancelled && childVerify.results.length) {
-      return { ordinal: child.ordinal, contractHash: childVerify.contractHash || childHash,
-        passed: childVerify.passed, failedChecks: failedChecks(childVerify.results) };
-    }
-    return { ordinal: child.ordinal, contractHash: childHash, passed: false, failedChecks: [] };
-  });
-  return detectCodingDeadEnd(outcomes, currentHash);
+  return detectCodingDeadEnd(recent.map(batchOutcome), contractDigest(parent.conversation_id));
 }
 
 /**

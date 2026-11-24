@@ -14,7 +14,7 @@ import { sameSourceDocument } from "./sourceUrlIdentity";
 import { NO_ACCEPTANCE_CHECKS, notStarted } from "../tools/failures";
 import { htmlVersionEvidence, htmlVerificationTarget, HTML_VERSION_COMMAND_BLOCKER } from "./htmlVersionVerification";
 import { codingTask } from "../team/codingOrchestrationState";
-import { coordinatorProjectChecks } from "./codingVerification";
+import { coordinatorProjectChecks, recordCoordinatorVerification } from "./codingVerification";
 import { artifactScopeAcknowledged, unresolvedArtifactScope } from "./artifactRegistry";
 import { uniqueArtifactPaths } from "./artifactPaths";
 import { browserAssertion, HELD_BEFORE_STEPS, htmlVerifier, type HtmlRuntimeResult } from "./browserAcceptance";
@@ -300,6 +300,7 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
   try { retainVerificationEvidence(conversationId, root, verification); }
   catch (error) { verification.passed = false; verification.checksPassed = false; verification.results.push({ check: { kind: "file_exists", target: ".", description: "Retain evidence" }, passed: false, detail: String(error), evidence: {} }); }
   saveVerification(conversationId, verification);
+  recordCoordinatorVerification(runId, verification);
   return verification;
 }
 

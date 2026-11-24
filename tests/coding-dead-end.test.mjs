@@ -10,7 +10,8 @@ import {
   failedChecks,
   failureStreak,
 } from "../lib/harness/codingDeadEnd.ts";
-import { addMessage, closeDb, createConversation, finishRun, getRun, saveVerification, setSetting } from "../lib/storage/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, saveVerification, setSetting } from "../lib/storage/db.ts";
+import { coordinatorVerification } from "../lib/review/codingVerification.ts";
 import { getBot } from "../lib/team/bots.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { codingChildren, pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } from "../lib/team/codingOrchestrationState.ts";
@@ -189,9 +190,9 @@ test("coding orchestration warns on batch 2, stops batch 4 on a dead end, and un
   assert.equal(codingDeadEndState(s.entry.run.id), null);
 });
 
-// In a real run the coordinator reads the worker's files and runs verify_task after every batch, and the run loop
-// stores each result as JSON in a tool row. Those rows are the batch's outcome; the test above never has them and
-// counts the workers' own results instead.
+// In a real run the coordinator reads the worker's files and runs verify_task after every batch. Its result is
+// saved as the batch's outcome (lib/review/codingVerification.ts); the test above never verifies as the coordinator
+// and counts the workers' own results instead. Tool rows are recorded here as the run loop records them.
 test("a coordinator that reviews every batch is warned and stopped by its own verify_task results", async () => {
   let attempt = 0, call = 0;
   const s = await setupBudgetCoding((_body, response) => {
@@ -229,4 +230,81 @@ test("a coordinator that reviews every batch is warned and stopped by its own ve
   const stopped = await reviewed();
   assert.equal(stopped?.level, "stopped"); assert.equal(stopped?.streak, 3);
   await assert.rejects(dispatchCodingWorker(task, s.context), /Dead end detected: the same checks failed in 3 consecutive coding batches/);
+});
+
+// A batch's outcome carries the contract its verification ran under. That contract used to be inferred from the
+// order of the coordinator's tool rows, and a check revised both before and after the coordinator's verify_task
+// put batch 1 under the contract of batch 2: the same failure was then counted across a revised contract.
+test("checks revised before and after the coordinator's verification start the count again", async () => {
+  let attempt = 0, call = 0;
+  const s = await setupBudgetCoding((_body, response) => {
+    attempt++;
+    if (attempt % 2 === 1) return reply(response, { calls: [{ name: "write_file", args: { path: "out.txt", content: `still wrong ${attempt}\n` } }] });
+    return reply(response, { content: "Attempted update; check still fails." });
+  });
+  const asCoordinator = async (name, args) => {
+    const { result } = await executeTool(name, args, s.context);
+    addMessage(s.conv.id, "tool", JSON.stringify(result), { name, toolCallId: `call_${++call}`, runId: s.entry.run.id, state: result.error ? "error" : "done" });
+    return result;
+  };
+  const failing = async () => {
+    await asCoordinator("read_file", { path: "out.txt" });
+    return (await asCoordinator("verify_task", {})).results.filter(item => !item.passed).map(item => item.checkId);
+  };
+  const task = { title: "Update out.txt", prompt: "Make out.txt contain TARGET." };
+  // A second check of the same requirement: the one that is revised, while c1 keeps failing.
+  assert.equal((await asCoordinator("revise_checks", { checks: [{ requirement: "r1", kind: "file_exists", target: "out.txt", description: "Output exists" }] })).saved, true);
+
+  await dispatchCodingWorker(task, s.context);
+  await asCoordinator("read_file", { path: "out.txt" });
+  assert.equal((await asCoordinator("revise_checks", { checks: [{ check: "c2", reason: "Existence says too little about the output.",
+    kind: "file_contains", target: "out.txt", expected: "still", description: "Output has text" }] })).saved, true);
+  assert.deepEqual(await failing(), ["c1"]);
+  assert.equal((await asCoordinator("revise_checks", { checks: [{ check: "c3", reason: "The wording of the output is not part of the task.",
+    kind: "file_exists", target: "out.txt", description: "Output is present" }] })).saved, true);
+
+  const second = await dispatchCodingWorker(task, s.context);
+  assert.equal(second.result.deadEnd, undefined, "Batch 1 was verified under the contract before the second revision");
+  assert.deepEqual(await failing(), ["c1"]);
+  assert.equal(codingDeadEndState(s.entry.run.id), null);
+
+  const third = await dispatchCodingWorker(task, s.context);
+  assert.equal(third.result.deadEnd?.level, "warning", "Two batches under the same contract");
+  assert.equal(third.result.deadEnd?.streak, 2);
+});
+
+test("the coordinator's verification is saved for the latest batch that did work, with the contract it ran under", async () => {
+  let attempt = 0, call = 0;
+  const s = await setupBudgetCoding((_body, response) => {
+    attempt++;
+    if (attempt % 2 === 1) return reply(response, { calls: [{ name: "write_file", args: { path: "out.txt", content: `still wrong ${attempt}\n` } }] });
+    return reply(response, { content: "Attempted update; check still fails." });
+  });
+  const verifyAsCoordinator = async () => {
+    const read = (await executeTool("read_file", { path: "out.txt" }, s.context)).result;
+    addMessage(s.conv.id, "tool", JSON.stringify(read), { name: "read_file", toolCallId: `call_${++call}`, runId: s.entry.run.id, state: "done" });
+    assert.equal((await executeTool("verify_task", {}, s.context)).result.passed, false);
+    return getAgentState(s.conv.id).verification;
+  };
+  const saved = () => db().prepare("SELECT COUNT(*) AS rows FROM coding_batch_verifications").get().rows;
+  const task = { title: "Update out.txt", prompt: "Make out.txt contain TARGET." };
+
+  // Before any batch has ended, a verification is nobody's outcome: the first batch does not inherit it.
+  assert.equal((await executeTool("verify_task", {}, s.context)).result.passed, false);
+
+  await dispatchCodingWorker(task, s.context);
+  const first = codingChildren(s.entry.run.id).at(-1);
+  assert.equal(coordinatorVerification(first.id), null, "Neither the earlier check nor the worker's own result is the coordinator's verification of this batch");
+  const verification = await verifyAsCoordinator();
+  assert.deepEqual(coordinatorVerification(first.id),
+    { contractHash: verification.contractHash, passed: false, failedChecks: [{ key: "c1", label: "c1 Output contains TARGET" }] });
+
+  // A batch whose model never answered did no work: what the coordinator verifies after it is still the first batch's work.
+  await dispatchCodingWorker(task, s.context);
+  const second = codingChildren(s.entry.run.id).at(-1);
+  db().prepare("UPDATE runs SET status='failed', error=? WHERE id=?").run("The model connection returned 503.", second.id);
+  await verifyAsCoordinator();
+  assert.equal(coordinatorVerification(second.id), null);
+  assert.equal(saved(), 1, "The later verification replaced the first batch's outcome");
+  assert.equal(codingDeadEndState(s.entry.run.id), null, "One batch that did work is no streak");
 });

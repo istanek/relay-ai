@@ -78,7 +78,9 @@ rights; none of this is a sandbox.
 **In a coding task** the coordinator does not discover project checks when it verifies. When a worker's run has
 ended and its receipt is built, `pinWorkerProjectChecks` (`lib/review/codingVerification.ts`) stores the plan for
 that worker's deliverables in `coding_verification_plans`, and the coordinator's `verify_task` runs the plan of the
-latest worker (`coordinatorProjectChecks`). Before the first handback there are no project checks. See
+latest worker (`coordinatorProjectChecks`). Before the first handback there are no project checks. What the
+coordinator's `verify_task` finds is saved as the outcome of the latest batch that did work
+(`recordCoordinatorVerification`, table `coding_batch_verifications`); the dead-end rule counts batches by it. See
 [CODING-ORCHESTRATION.md](CODING-ORCHESTRATION.md).
 
 ## The command preflight on Windows
