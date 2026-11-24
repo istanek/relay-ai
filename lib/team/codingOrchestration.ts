@@ -12,7 +12,8 @@ import { isContinuePrompt } from "../agent/continuePrompt";
 import { detectCodingDeadEnd, failedChecks, type BatchVerificationOutcome, type CodingDeadEnd } from "../harness/codingDeadEnd";
 import type { CheckResult } from "../types";
 import { uniqueArtifactPaths } from "../review/artifactPaths";
-import { codingChildren, codingConnectionHash, codingContractRequirement, codingStore, codingTask } from "./codingOrchestrationState";
+import { codingChildren, codingConnectionHash, codingContractRequirement, codingStore, codingTask, repairAttempts,
+  workerModelUnavailable } from "./codingOrchestrationState";
 import { markTaskAction, taskContext } from "./taskCoordinator";
 import { taskTransaction } from "../storage/taskSchema";
 import { splitHandle } from "../prompt/observations";
@@ -32,11 +33,8 @@ import { sourceReadCoverage } from "../review/sourceReadCoverage";
 import { codingAssignment } from "./codingAssignment";
 import { GATE_REASONS, type GateReason } from "./codingReviewReasons";
 
-/** A worker batch that ended because its model did not answer (HTTP 5xx/429, a connection that failed or dropped, no output). */
-export function workerModelUnavailable(run: { status: string; error?: string | null }): boolean {
-  return run.status === "failed"
-    && /returned (?:429|5\d\d)\b|fetch failed|ECONNRE(?:SET|FUSED)|Could not reach the model connection|stopped producing output|produced no output/i.test(run.error ?? "");
-}
+// Which batches did work is a fact about a task's batches (codingOrchestrationState.ts); callers of this module keep reading it here.
+export { repairAttempts, workerModelUnavailable };
 
 const MAX_UNAVAILABLE_BATCHES = 6;
 type EndedBatch = { id: string; status: string; error?: string | null; ended?: number | null };
@@ -55,10 +53,6 @@ export function workerModelWait(children: EndedBatch[], now = Date.now()): { str
   const waitMs = Math.max(0, Math.min(300_000, 30_000 * 2 ** Math.min(streak - 1, 8)) - (now - (children.at(-1)!.ended ?? now)));
   return { streak, waitMs, giveUp: streak >= MAX_UNAVAILABLE_BATCHES && waitMs > 0 };
 }
-
-/** Batches that count against the repair limit: one whose model never answered did no work, so it is not an attempt. */
-export const repairAttempts = <Batch extends { status: string; error?: string | null }>(children: readonly Batch[]) =>
-  children.filter(child => !workerModelUnavailable(child));
 
 /** How many batches a task may run: the first and its repairs. No fixed number when the shared budget decides. */
 const batchLimit = (config: { repairPolicy?: "budget"; maxRepairs: number }) => (config.repairPolicy === "budget" ? Infinity : 1 + config.maxRepairs);

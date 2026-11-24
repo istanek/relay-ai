@@ -113,6 +113,14 @@ export function codingChildren(runId: string) {
   const task = codingTask(runId); if (!task) return [];
   return codingStore().prepare("SELECT r.*,w.ordinal FROM coding_workers w JOIN runs r ON r.id=w.run_id WHERE w.task_id=? ORDER BY w.ordinal").all(task.taskId) as (NonNullable<ReturnType<typeof getRun>> & { ordinal: number })[];
 }
+/** A worker batch that ended because its model did not answer (HTTP 5xx/429, a connection that failed or dropped, no output). */
+export function workerModelUnavailable(run: { status: string; error?: string | null }): boolean {
+  return run.status === "failed"
+    && /returned (?:429|5\d\d)\b|fetch failed|ECONNRE(?:SET|FUSED)|Could not reach the model connection|stopped producing output|produced no output/i.test(run.error ?? "");
+}
+/** Batches that count against the repair limit: one whose model never answered did no work, so it is not an attempt. */
+export const repairAttempts = <Batch extends { status: string; error?: string | null }>(children: readonly Batch[]) =>
+  children.filter(child => !workerModelUnavailable(child));
 export function codingParentRun(childRunId: string): string | undefined {
   return (codingStore().prepare("SELECT parent_run_id FROM coding_workers WHERE run_id=?").get(childRunId) as { parent_run_id: string } | undefined)?.parent_run_id;
 }
