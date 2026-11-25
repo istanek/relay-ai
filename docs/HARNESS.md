@@ -218,8 +218,11 @@ page's controls (`PAGE_INTERACTIONS`: `click`, `fill`, `select`, `focus`, `press
 `no_horizontal_overflow` after a `viewport` step, or `webgl_rendered` with `animated: true`. The reason: behavior means
 that something happens when the thing is used, and a file's text, or what a page shows when it opens, cannot show
 that. A `reload` alone loads the page again and shows what it shows when it opens; after a click or a key press, it
-shows that the result stays. The contract tools and the "needs a check" detail name the steps from the same list
-(`PAGE_STEPS_IN_WORDS`).
+shows that the result stays. The contract tools and the "needs a check" detail say this in one sentence
+(`behaviorProofInWords` in `lib/harness/checks.ts`): it names the steps from the same list, and leaves the command
+out for a contract that takes none. That is a coding task's contract (`contractTakesCommands` in
+`lib/team/codingOrchestrationState.ts`), whether its coordinator or one of its workers reads the status. Told "a
+command or a project test", a coordinator wrote a command check and was refused (live run of 2026-11-25).
 
 **Already true before the steps.** When a check has a step that uses the page's controls (`usesPageControls`, the
 same list) and its assertion reads the page (`comparableBeforeSteps`), the verifier also looks at the page before

@@ -38,6 +38,10 @@ The source is ahead of 2.7.0 by the changes below. A change made after a release
   ran on. An answer given after a failed `verify_task` used to run the same checks again whenever a required file
   did not exist yet or the task had source checks; now it does not, for every role
   ([HARNESS.md](../HARNESS.md), "Currency").
+- **A coding coordinator is not pointed at a check it cannot write.** What a requirement still needs is said in
+  the checks its contract takes: for a coding task the sentence no longer offers a command. In a live run the
+  coordinator wrote the command check it was offered and lost a round to the refusal
+  ([HARNESS.md](../HARNESS.md), "What can prove a requirement").
 
 ## Published releases
 

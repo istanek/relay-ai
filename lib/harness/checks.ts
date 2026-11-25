@@ -138,7 +138,15 @@ export function checkProves(kind: RequirementKind, spec: CheckSpec): boolean {
 }
 
 /** The steps that use a page, as the contract tools name them to the model: "click, fill, select, focus or press". */
-export const PAGE_STEPS_IN_WORDS = `${PAGE_INTERACTIONS.slice(0, -1).join(", ")} or ${PAGE_INTERACTIONS.at(-1)}`;
+const PAGE_STEPS_IN_WORDS = `${PAGE_INTERACTIONS.slice(0, -1).join(", ")} or ${PAGE_INTERACTIONS.at(-1)}`;
+
+/**
+ * The checks that prove a behavior, as the contract tools and a requirement's status name them to the model. A role
+ * without command checks is not told about them: told "a command", a coding coordinator wrote one and was refused
+ * (audit 2026-11-11, A12, for the tools; live run of 2026-11-25 for the status).
+ */
+export const behaviorProofInWords = (policy: Pick<CheckPolicy, "allowCommands">) =>
+  `a browser check with a ${PAGE_STEPS_IN_WORDS} step, ${policy.allowCommands ? "a command or a project test" : "or a project test"}`;
 
 /**
  * A browser check exercises the page when it uses the page's controls, or when its assertion is about the page running:

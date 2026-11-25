@@ -5,7 +5,7 @@ import { recordedTaskPlan, taskContext, TASK_WORKING_NOTES_CHARS } from "../team
 import { finalReviewEvidence } from "../review/finalReviewEvidence";
 import { verificationIsCurrent } from "../review/artifactVerification";
 import { codingReviewState } from "../team/codingOrchestration";
-import { codingIntakeInstruction, codingTask } from "../team/codingOrchestrationState";
+import { codingIntakeInstruction, codingTask, contractTakesCommands } from "../team/codingOrchestrationState";
 import type { TaskContract } from "../types";
 import { recordedCommandOutcomes } from "../team/codingWorkerEvidence";
 import { isSha256, pathKey } from "../agent/runProgress";
@@ -290,9 +290,9 @@ export function runEvidenceContract(conversationId: string, runId: string) {
  * invalidates its old check receipt. This is registration state, not a verdict:
  * linked checks still need execution and current evidence. Keep unresolved late
  * requirements inline instead of repeating the first already-covered ones. */
-function coverageRegistration(contract: TaskContract | null) {
+function coverageRegistration(contract: TaskContract | null, runId: string) {
   if (!contract) return undefined;
-  const missing = contractStatus(contract, null).requirements.filter(item => item.needsCheck)
+  const missing = contractStatus(contract, null, { allowCommands: contractTakesCommands(runId) }).requirements.filter(item => item.needsCheck)
     .map(item => ({ requirement: item.id, text: item.text.slice(0, 300), needs: item.detail }));
   return missing.length ? { missingCheckLinks: missing.slice(0, 3), omitted: Math.max(0, missing.length - 3) } : undefined;
 }
@@ -323,7 +323,7 @@ export function runEvidenceIndex(conversationId: string, runId: string) {
     objective: (contract?.objective || context?.objective || "").slice(0, 240),
     contractVersion: context?.contractVersion ?? 0,
     contract: contract ? { requirements: contract.requirements.length, checks: activeChecks(contract).length,
-      frozen: context?.actionsStarted === true, query: `contract:${runId}`, registration: coverageRegistration(contract) } : null,
+      frozen: context?.actionsStarted === true, query: `contract:${runId}`, registration: coverageRegistration(contract, runId) } : null,
     workers: { total: workers.length, active: workers.filter(worker => worker.status === "running").length,
       implementation: workers.filter(worker => worker.role === "implementation").length,
       consultation: workers.filter(worker => worker.role === "consultation").length,
@@ -567,7 +567,7 @@ function renderRequiredRunEvidence(conversationId: string, runId: string | undef
     .get(conversationId, sourceRunId) as { id: string } | undefined : undefined;
   const latestFailure = db().prepare("SELECT id,name FROM messages WHERE conversation_id=? AND run_id=? AND role='tool' AND state='error' ORDER BY created DESC,rowid DESC LIMIT 1")
     .get(conversationId, runId) as { id: string; name: string } | undefined;
-  const registration = coverageRegistration(contract);
+  const registration = coverageRegistration(contract, runId);
   // Reuse the same provenance-bound observation as the full checkpoint. The
   // brief branch previously discarded successful verification for workers and
   // owners without final reviewers, leaving only recall instructions. This is

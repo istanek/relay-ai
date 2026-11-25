@@ -394,3 +394,27 @@ test('a requirement no check can prove says so in a field; a status saved withou
     assert.deepEqual(flags(readContractStatus(JSON.parse(JSON.stringify(saved)))), [['r1', true], ['r2', undefined]]);
   assert.deepEqual(statusForModel(status).requirements, [sentenceOnly, status.requirements[1]], 'a model reads the sentence, not the field');
 });
+
+// Live run of 2026-11-25: told "a command or a project test", a coding coordinator wrote a command check, which its
+// contract does not take, and lost a round to the refusal. The tools' descriptions already left the command out for
+// that role (audit 2026-11-11, A12); the sentence of a requirement did not.
+test('what a requirement still needs is said in the checks its contract takes', () => {
+  const name = 'Existing project test: invoice';
+  const contract = define({ objective: 'Page', requirements: [
+    { requirement: 'Pause works', kind: 'behavior', checks: [{ kind: 'file_exists', target: page }] },
+    { requirement: 'Totals are correct', kind: 'behavior', projectChecks: [name],
+      checks: [{ kind: 'browser', target: page, assertion: 'visible', selector: '#total', steps: [{ action: 'click', selector: '#add' }] }] },
+  ] }, null, { ...owner, knownProjectChecks: [name] }).contract;
+  const sentences = policy => contractStatus(contract, { checks: { c1: { passed: true, detail: 'exists' }, c2: { passed: true, detail: 'visible' } }, projectChecks: {} }, policy)
+    .requirements.map(item => item.detail);
+  const withCommands = [
+    'needs a check that uses it (a browser check with a click, fill, select, focus or press step, a command or a project test); add one with revise_checks',
+    `${name} did not run in the last verification: the project no longer has it, or it was left out. Link a project check that runs, or add a command check, with revise_checks`,
+  ];
+  assert.deepEqual(sentences({ allowCommands: true }), withCommands);
+  assert.deepEqual(sentences(undefined), withCommands, 'without a policy the sentences name every kind of check');
+  assert.deepEqual(sentences({ allowCommands: false }), [
+    'needs a check that uses it (a browser check with a click, fill, select, focus or press step, or a project test); add one with revise_checks',
+    `${name} did not run in the last verification: the project no longer has it, or it was left out. Link a project check that runs with revise_checks`,
+  ]);
+});

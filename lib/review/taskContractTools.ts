@@ -9,11 +9,11 @@
 import { BROWSER_ASSERTIONS, BROWSER_LIMITS, BROWSER_STEP_ACTIONS, MAX_STEP_WAIT_MS, PRESS_KEYS } from "../../electron/browser-acceptance-contract.js";
 import { getAgentState, getRun, listMessages, saveContract } from "../storage/db";
 import { bots, getBot } from "../team/bots";
-import { CHECK_KINDS, CHECK_LIMITS, PAGE_STEPS_IN_WORDS, REQUIREMENT_KINDS, type CheckSpec } from "../harness/checks";
+import { behaviorProofInWords, CHECK_KINDS, CHECK_LIMITS, REQUIREMENT_KINDS, type CheckSpec } from "../harness/checks";
 import { activeChecks, CONTRACT_LIMITS, ContractError, contractForModel, contractStatus, defineContract, reviseChecks, type ContractUpdate, type DefineInput, type Rejection,
   type ReviseInput, type TaskContract } from "../harness/contract";
 import { pathDigest } from "./pathDigest";
-import { codingChildren, codingTask } from "../team/codingOrchestrationState";
+import { codingChildren, codingTask, contractTakesCommands } from "../team/codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
 import { planProjectChecks } from "./projectChecks";
 import { recordTaskContract, savedTaskContract, taskContext } from "../team/taskCoordinator";
@@ -71,9 +71,9 @@ export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[
     { type: "function", function: { name: "set_task_contract",
       description: "Record what the user asked for and how each part will be checked, before changing anything. "
         + "requirements: the user's request in short items (behavior = a program or page that must work when run; artifact = a file or its content, including its length or wording; "
-        + `source = cited web sources), each with checks that prove it. A behavior is proven only by a check that uses it: a browser check with a ${PAGE_STEPS_IN_WORDS} step, `
+        + "source = cited web sources), each with checks that prove it. "
         // A role without command checks is not told about them (audit 2026-11-11, A12): the coding coordinator has none.
-        + `${allowCommands ? "a command or a project test" : "or a project test"}. `
+        + `A behavior is proven only by a check that uses it: ${behaviorProofInWords({ allowCommands })}. `
         + "Negative wishes use negative checks (file_not_contains, absent). A teammate review the user asked for goes in reviews now. "
         + (allowCommands ? "A command check may run a script you write: keep that script in the workspace, it is part of the check. " : "")
         + "After work starts the requirements are fixed; use revise_checks to add or correct checks.",
@@ -134,7 +134,7 @@ export async function runContractTool(name: string, args: Record<string, unknown
   const projectNames = referencesProjectChecks(args) ? knownProjectChecks(context, coding, [...(previous?.checks ?? []), ...contractInputChecks(name, args)]) : undefined;
   const ctx = {
     runId: context.runId ?? "",
-    policy: { allowCommands: !coding, isFolder: (target: string) => isFolder(target, context.root),
+    policy: { allowCommands: contractTakesCommands(context.runId), isFolder: (target: string) => isFolder(target, context.root),
       insideWorkspace: (target: string) => { try { resolveInside(target, context.root); return true; } catch { return false; } } },
     frozen: workStarted(context),
     ...(projectNames ? { knownProjectChecks: projectNames } : {}),
@@ -157,7 +157,7 @@ export async function runContractTool(name: string, args: Record<string, unknown
   const recorded = update.changed ? context.runId ? recordTaskContract(context.runId, contract, revisions, context.bot?.id) : saveContract(context.conversationId, contract) : undefined;
   if (update.changed) context.emit?.({ type: "contract", contract });
 
-  const status = contractStatus(contract, null);
+  const status = contractStatus(contract, null, ctx.policy);
   const needsChecks = status.requirements.filter(item => item.needsCheck);
   const overlap = update.overlaps?.length
     ? ` ${update.overlaps.map(item => `${item.added} asserts the same as ${item.existing} after other steps`).join("; ")}: both stay active, so if the older one is outdated, replace it instead.` : "";

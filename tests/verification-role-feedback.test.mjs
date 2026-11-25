@@ -429,3 +429,35 @@ test("an answer after a failed verification runs nothing again while a missing d
   assert.equal(listMessages(f.conversation.id).filter(row => row.name === "verify_task").length, 1, "Unchanged inputs are not verified again");
   assert.equal(typeof getAgentState(f.conversation.id).verification.inputs, "string", "The saved result says what it ran on");
 });
+
+// Live run of 2026-11-25: told "a command or a project test", a coding coordinator wrote a command check, which its
+// contract does not take, and lost a round to the refusal. The worker reads the same contract and hands the sentence back.
+test("what a requirement still needs is said in the checks its contract takes: a coding task is not offered a command", async () => {
+  const f = fixture(), seen = { worker: [], coordinator: [] }; let workerRequests = 0, coordinatorRequests = 0;
+  const behavior = defineContract({ objective: "Complete both independent batches", requirements: [
+    { requirement: "The label can be changed", kind: "behavior", checks: [{ kind: "file_contains", target: "label.txt", expected: "New label", description: "Label text" }] },
+  ] }, null, { runId: f.entry.run.id, policy: { allowCommands: true }, frozen: false }).contract;
+  recordTaskContract(f.entry.run.id, behavior);
+  const needs = body => latestVerification(body).acceptanceCoverage.requirements[0].detail;
+  await providerFor((body, response) => {
+    if (body.model === "worker-model") {
+      if (++workerRequests === 1) return reply(response, { calls: [{ name: "write_file", args: { path: "label.txt", content: "New label" } }, { name: "verify_task", args: {} }] });
+      seen.worker.push(needs(body));
+      return reply(response, { content: "label.txt holds the new label. The requirement still needs a check from the owner." });
+    }
+    coordinatorRequests++;
+    if (coordinatorRequests === 1) return reply(response, { calls: [{ name: "dispatch_coding_worker", args: { title: "Update the label", prompt: "Set label.txt to New label." } }] });
+    if (coordinatorRequests === 2) return reply(response, { calls: [{ name: "read_file", args: { path: "label.txt" } }] });
+    if (coordinatorRequests === 3) return reply(response, { calls: [{ name: "verify_task", args: {} }] });
+    seen.coordinator.push(needs(body));
+    reply(response, { content: "The label is updated. No check uses the page, so the requirement is not proven." });
+  });
+  saveCodingOrchestrationConfig({ orchestratorBotId: "spark", workerBotId: "coder", maxRepairs: 1 });
+  pinCodingConfig(f.entry.run.id, prepareCodingConfig());
+  const outcome = await runChat(f.conversation.id, () => {}, { runId: f.entry.run.id, workspace: f.root, endpoint: "test", model: "main-model", bot: f.main });
+  assert.equal(outcome.status, "needs_review", outcome.reason);
+  const sentence = "needs a check that uses it (a browser check with a click, fill, select, focus or press step, or a project test); add one with revise_checks";
+  assert.equal(seen.worker[0], sentence, "the worker hands back what the coordinator can act on");
+  assert.equal(seen.coordinator[0], sentence);
+  assert.ok(outcome.reason.includes(`Not yet proven: r1 (${sentence})`), outcome.reason);
+});

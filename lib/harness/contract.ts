@@ -15,7 +15,7 @@
  *     active check for it passed.
  */
 import { createHash } from "node:crypto";
-import { checkProblems, checkProves, normalizeCheck, PAGE_STEPS_IN_WORDS, REQUIREMENT_KINDS, SPEC_FIELDS, type CheckPolicy, type CheckSpec,
+import { behaviorProofInWords, checkProblems, checkProves, normalizeCheck, REQUIREMENT_KINDS, SPEC_FIELDS, type CheckPolicy, type CheckSpec,
   type RequirementKind } from "./checks";
 
 export type { CheckSpec, RequirementKind } from "./checks";
@@ -296,15 +296,19 @@ const projectCheckRunsBehavior = (name: string) => /^Existing project test: /.te
 /** How the sentence of a requirement that needs a check opens. A saved status without `needsCheck` says it only this way. */
 const NEEDS = "needs ";
 
-export function contractStatus(contract: TaskContract, outcomes: Outcomes | null): ContractStatus {
-  const requirements = contract.requirements.map(requirement => requirementStatus(contract, requirement, outcomes));
+/** What the contract's owner may write. The sentence of a requirement that needs a check names only those checks. */
+type StatusPolicy = Pick<CheckPolicy, "allowCommands">;
+
+/** `policy` is the contract owner's; without it the sentences name every kind of check. */
+export function contractStatus(contract: TaskContract, outcomes: Outcomes | null, policy: StatusPolicy = { allowCommands: true }): ContractStatus {
+  const requirements = contract.requirements.map(requirement => requirementStatus(contract, requirement, outcomes, policy));
   const revisions = contract.checks
     .filter(check => check.revisedAfterFreeze && check.replaces)
     .map(check => ({ check: check.id, replaces: check.replaces!, reason: check.reason ?? "" }));
   return { requirements, complete: requirements.every(item => item.state === "covered"), revisions };
 }
 
-function requirementStatus(contract: TaskContract, requirement: Requirement, outcomes: Outcomes | null): RequirementStatus {
+function requirementStatus(contract: TaskContract, requirement: Requirement, outcomes: Outcomes | null, policy: StatusPolicy): RequirementStatus {
   const base = { id: requirement.id, text: requirement.text, kind: requirement.kind };
   const checks = checksOf(contract, requirement.id);
   const projects = requirement.projectChecks ?? [];
@@ -313,7 +317,7 @@ function requirementStatus(contract: TaskContract, requirement: Requirement, out
     ...projects.filter(name => requirement.kind === "artifact" || (requirement.kind === "behavior" && projectCheckRunsBehavior(name))),
   ];
   if (!provers.length) {
-    const need = requirement.kind === "behavior" ? `a check that uses it (a browser check with a ${PAGE_STEPS_IN_WORDS} step, a command or a project test)`
+    const need = requirement.kind === "behavior" ? `a check that uses it (${behaviorProofInWords(policy)})`
       : requirement.kind === "source" ? "a source_url or source_read check" : "a check";
     return { ...base, state: "unverified", detail: `${NEEDS}${need}; add one with revise_checks`, needsCheck: true };
   }
@@ -329,7 +333,7 @@ function requirementStatus(contract: TaskContract, requirement: Requirement, out
   // "Run verify_task" for one that is gone sent the model round in circles (audit 2026-11-11).
   const gone = missing.filter(item => projects.includes(item.id));
   if (gone.length) return { ...base, state: "unverified", detail: `${gone.map(item => item.id).join(", ")} did not run in the last verification: `
-    + "the project no longer has it, or it was left out. Link a project check that runs, or add a command check, with revise_checks" };
+    + `the project no longer has it, or it was left out. Link a project check that runs${policy.allowCommands ? ", or add a command check," : ""} with revise_checks` };
   if (missing.length) return { ...base, state: "unverified", detail: `no result yet for ${missing.map(item => item.id).join(", ")}; run verify_task` };
   // A behavior is proven by a check whose steps made it true. One that held before every step that uses the page would
   // pass on a page whose controls do nothing: it stays a passed check, and does not prove the behavior (live run of

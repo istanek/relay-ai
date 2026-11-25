@@ -293,7 +293,8 @@ export async function verifyTask(conversationId: string, root: string, signal?: 
   let inputs: string | undefined;
   try { inputs = await verificationInputsDigest(plan, conversationId, root, runId, signal); } catch { /* No digest. */ }
   if (signal?.aborted) return stopped();
-  const checksPassed = results.every(result => result.passed), acceptanceCoverage = taskAcceptanceCoverage(conversationId, results, projectCoverageResults(project.results, projectPlan));
+  const checksPassed = results.every(result => result.passed);
+  const acceptanceCoverage = taskAcceptanceCoverage(conversationId, results, projectCoverageResults(project.results, projectPlan), runId);
   const verification: Verification = { passed: checksPassed && (!acceptanceCoverage || acceptanceCoverage.complete), checksPassed,
     ...(acceptanceCoverage ? { acceptanceCoverage } : {}), results, checkedAt: Date.now(), contractHash, artifacts, ...(inputs ? { inputs } : {}),
     ...(plan.projectChecks.inputs.length || project.notes.length ? { projectChecks: { notes: project.notes, configFiles: plan.projectChecks.inputs } } : {}) };

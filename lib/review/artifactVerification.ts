@@ -7,7 +7,7 @@ import { splitHandle } from "../prompt/observations";
 import { resolveInside } from "../tools/workspace";
 import type { CheckResult, Verification } from "../types";
 import { isCodeArtifact, planProjectChecks, projectCheckInputsCurrent, type ProjectCheckPlan } from "./projectChecks";
-import { codingArtifactPaths, codingTask } from "../team/codingOrchestrationState";
+import { codingArtifactPaths, codingTask, contractTakesCommands } from "../team/codingOrchestrationState";
 import { activeChecks, contractDigest as digestContract, contractStatus, type Outcomes } from "../harness/contract";
 import { coordinatorProjectChecks } from "./codingVerification";
 import { artifactPathKey, deliverableArtifactPaths, registeredArtifacts, unresolvedArtifactScope } from "./artifactRegistry";
@@ -36,10 +36,13 @@ function checkOutcomes(results: readonly CheckResult[], projectResults: readonly
   return { checks, projectChecks };
 }
 
-/** Which requirements the results prove. Undefined when the conversation has no contract. */
-export function taskAcceptanceCoverage(conversationId: string, results: readonly CheckResult[], projectResults: readonly CheckResult[] = []) {
+/**
+ * Which requirements the results prove. Undefined when the conversation has no contract. `runId` is the run that
+ * verifies: what a requirement still needs is said in the checks its contract takes.
+ */
+export function taskAcceptanceCoverage(conversationId: string, results: readonly CheckResult[], projectResults: readonly CheckResult[], runId?: string) {
   const contract = getAgentState(conversationId).contract;
-  return contract ? contractStatus(contract, checkOutcomes(results, projectResults)) : undefined;
+  return contract ? contractStatus(contract, checkOutcomes(results, projectResults), { allowCommands: contractTakesCommands(runId) }) : undefined;
 }
 
 /** Only checks selected by the harness's trusted current project plan qualify;
@@ -128,7 +131,7 @@ function verificationSnapshotIsCurrent(conversationId: string, root: string): bo
     }
     // Recompute from criteria and actual results: neither a pre-upgrade pass nor
     // a stored coverage badge can silently bypass current completion evidence.
-    const coverage = taskAcceptanceCoverage(conversationId, verification.results, projectResults);
+    const coverage = taskAcceptanceCoverage(conversationId, verification.results, projectResults, runId);
     if (coverage && !coverage.complete) return false;
     return JSON.stringify(artifactManifest(verification.artifacts.map(file => file.path), root)) === JSON.stringify(verification.artifacts);
   }

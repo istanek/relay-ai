@@ -124,6 +124,13 @@ export const repairAttempts = <Batch extends { status: string; error?: string | 
 export function codingParentRun(childRunId: string): string | undefined {
   return (codingStore().prepare("SELECT parent_run_id FROM coding_workers WHERE run_id=?").get(childRunId) as { parent_run_id: string } | undefined)?.parent_run_id;
 }
+/**
+ * Whether the contract a run works under takes command checks. A coding task's does not: its coordinator proves the
+ * work with file, browser and project checks, and its workers read the same contract.
+ */
+export function contractTakesCommands(runId?: string): boolean {
+  return !runId || !codingTask(codingParentRun(runId) ?? runId);
+}
 /** Current intake facts for the ordinary checkpoint and bounded progress
  * correction. No new workflow state, implicit contract or automatic dispatch. */
 export function codingIntakeInstruction(runId?: string): string {
