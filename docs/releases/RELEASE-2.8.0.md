@@ -1,34 +1,29 @@
 # Relay AI 2.8.0
 
-This release follows the live tests of 2.7.0: twelve coding tasks given to a coordinator and a coding worker on
-local models. A worker now repairs what its own verification finds, a task that keeps failing the same checks
-stops, a browser check can set a slider, and a check that changes something and returns it counts as proof. The
-coordinator writes the checks of a new page after it has read the page, and a requirement recorded with the wrong
-kind can be corrected. One test task (three sliders that share 100 points, with a bar, a Reset button and saved
-values) took 11 minutes and three worker batches on 2.7.0 and under 5 minutes and one batch on a build of this
-release, with the same coordinator model; each figure is one run.
+Relay AI 2.8.0 is about coding tasks that a coordinator hands to a coding worker. The worker now repairs what its
+own verification finds instead of handing every failure back, a task that keeps failing the same checks stops
+instead of starting another worker, and a wrong check is corrected before any code is changed for it. A browser
+check can set a slider, a date or a colour, a check that changes something and returns it counts as proof, and a
+requirement recorded with the wrong kind can be corrected.
 
 ## Coding tasks
 
 - **A coding worker repairs what its own check finds.** A failed `verify_task` no longer ends the worker's batch.
-  The worker fixes what belongs to its batch and verifies again; before, every failure went back to the coordinator
-  and cost a review and a new batch. The batch ends when the checks pass, when the same checks fail twice in a row,
-  or when the worker answers.
+  The worker fixes what belongs to its batch and verifies again; in 2.7.0 every failure went back to the
+  coordinator and cost a review and a new batch. The batch ends when the checks pass, when the same checks fail
+  twice in a row, or when the worker answers.
 - **A coding task that keeps failing the same checks stops.** When two batches in a row end with the same checks
   failing, the coordinator is warned; after three, no further worker starts until a check is corrected or you write
   something new. Continue does not start the count again.
-- **A wrong check is settled by the coordinator, before code changes.** A check is the coordinator's work and can
-  be wrong. When a check and the assignment or your request disagree, the worker hands both back instead of
-  choosing, and the coordinator corrects the check before it sends out the next batch. In a live run the
-  coordinator had named its wrong checks, dispatched first, and the worker rewrote a correct page to pass them.
+- **A wrong check is corrected before code changes.** A check is the coordinator's work and can be wrong. When a
+  check and the assignment or your request disagree, the worker hands both back instead of choosing, and the
+  coordinator corrects the check before it sends out the next batch, so that a correct page is not rewritten to
+  pass a wrong check.
 - **A page's checks are written once the page exists.** The coordinator records what you asked for before it sends
-  the work out, and writes its browser checks of a new page after the worker has returned and it has read the page.
-  Before, it wrote them first and invented the page's ids and structure for them: in a live run the worker spent
-  its whole batch on checks that were themselves wrong, and a page with every item struck through passed, because
-  the coordinator had asked for an element a check could find. The checks are not right more often this way; the
-  wrong ones no longer reach the worker or shape the page. A page that already exists is read first, and its checks
-  may still come before the work. This is an instruction to the coordinator's model, not a rule the application
-  enforces: in the last two test runs the coordinator followed it in one and not in the other.
+  the work out, and writes its browser checks of a new page after the worker has returned and it has read the page,
+  with the selectors that are in it. In 2.7.0 it wrote them first and had to invent the page's ids and structure.
+  A page that already exists is read first, and its checks may still come before the work. This is part of the
+  coordinator's instructions, not a rule the application enforces: how closely it is followed depends on the model.
 - **A failed verification is not repeated on unchanged work.** Each verification is saved with a digest of what it
   ran on, so an answer given after a failed `verify_task` no longer runs the same checks again.
 
@@ -36,7 +31,7 @@ release, with the same coordinator model; each figure is one run.
 
 - **A round trip proves a behavior.** The verifier looks at the page before each step that uses its controls, not
   only at the fresh page. A check that changes something and returns it ("press End, click Reset, read 50") now
-  counts as proof that the last step works; before, it was set aside as already true before its steps. A state
+  counts as proof that the last step works; in 2.7.0 it was set aside as already true before its steps. A state
   that only a reload brings back, and a value that no step changes, still do not count.
 - **A check fills a slider, a date and a colour.** `fill` in a browser check takes the same fields as the browser
   tool's `fill`: the value of a range, date or colour input is set in one move and the page receives the `input`
@@ -46,28 +41,11 @@ release, with the same coordinator model; each figure is one run.
   a file is written ("the total is computed, not written as a constant"), could never be proven: nothing done with
   the page shows it, and a check of the file did not count for a behavior. The agent now corrects such a
   requirement to an artifact with a reason. The requirement's text stays fixed, and Run details lists the
-  correction under "Corrected requirement kinds". In three live runs the agent got around the old rule by changing
-  the page.
+  correction under "Corrected requirement kinds".
 - **A coding coordinator is not pointed at a check it cannot write.** What a requirement still needs is said in the
   checks its contract takes: for a coding task the sentence no longer offers a command.
 - **The browser tool says when it set a value.** After `fill` on a slider, a date or a colour the reply reads
   "Set e1 (slider: Design) to '60'" instead of "Typed 2 characters into e1".
-
-## What the tests did not solve
-
-Every one of the twelve runs completed with all requirements covered. Three of the finished pages were wrong all
-the same, in ways no check saw: a page the worker rewrote to pass wrong checks and a list whose items were all
-struck through (the causes of both are addressed above), and a stopwatch that numbers its laps twice. A passing
-verification proves the recorded checks, not the page. Known and left as they are:
-
-- A requirement about what a page shows when it opens ("starts at 0.0") is often recorded as a behavior and then
-  costs the coordinator one to three extra rounds.
-- No check reads a style or a size, so "struck through", "side by side" and "widths match" are covered by a class,
-  a count or a screenshot.
-- The final answer sometimes states a little more than the checks read.
-
-The runs, the numbers and what was proposed and dropped are in
-[the report of the live runs](../reports/LIVE-RUNS-2026-11-25.md).
 
 ## For developers
 
@@ -92,12 +70,14 @@ The runs, the numbers and what was proposed and dropped are in
 - The role flag that said a worker does not repair is gone from `lib/team/workerPolicy.ts`; what each role may call
   is unchanged.
 - [HARNESS.md](../HARNESS.md) describes every rule above with the file and symbol that holds it;
-  [ARCHITECTURE.md](../ARCHITECTURE.md), sections 5 and 6, has the module map.
+  [ARCHITECTURE.md](../ARCHITECTURE.md), sections 5 and 6, has the module map. The runs these changes were measured
+  on, and what is left open, are in [the report of the live runs](../reports/LIVE-RUNS-2026-11-25.md).
 
 ## Models and platforms
 
 Model quality still matters: these rules make the outcome of a run honest, they do not make every model able to
-finish every long task.
+finish every long task. A passing verification proves the recorded checks. A browser check reads whether an element
+is there and visible, its text, a form value or a count; it does not read a style or a size.
 
 This release provides Windows installers for x64 (Intel/AMD) and ARM64. The ARM64 installer is cross-built and
 checked for its architecture on the x64 build machine; running it on a Windows ARM computer remains the test that
