@@ -153,10 +153,12 @@ Known debt: some evidence rules still name the tools whose results they read (se
   |---|---|
   | Route selection | `automaticTaskRoute` (`lib/team/taskRouting.ts`) through `/api/bots/suggest`; candidates checked by `automaticCodingConfig` and bound by `bindCodingRoute` (`lib/team/codingRouting.ts`); read back with `lib/team/codingRouteContext.ts`. `lib/team/codingIntent.ts` answers only explicit `checkCoding` requests. |
   | Applying the route to a message | `app/api/chat/route.ts` with `lib/team/codingRequest.ts`; the pinned team in `lib/team/codingOrchestrationState.ts` |
+  | The coordinator's instruction | `codingInstruction` in `lib/team/codingOrchestrationState.ts`: the one place that says when the parts of the contract are written (requirements before dispatch, a page's browser checks once the page exists) |
   | Worker dispatch and evidence | `lib/team/codingOrchestration.ts`, `lib/team/codingAssignment.ts`, `lib/team/codingWorkerEvidence.ts` |
+  | Repeated failure | `lib/harness/codingDeadEnd.ts`: across batches through `codingDeadEndState` (`lib/team/codingOrchestration.ts`), inside one batch through `closeVerifiedWorkerBatch` (`lib/agent/runLoopCompletion.ts`) |
   | Roles and limits | `lib/team/workerPolicy.ts` (what each role may call), `lib/team/codingCapabilities.ts` (what the coordinator may call), both from each tool's entry in `lib/tools/toolRegistry.ts` |
   | Contract and checks | `lib/harness/contract.ts`, `lib/harness/checks.ts`, through `lib/review/taskContractTools.ts`; no command checks for a coordinator |
-  | Verification | `lib/review/verification.ts`; project checks pinned at worker handback (`pinWorkerProjectChecks`, `lib/review/codingVerification.ts`) |
+  | Verification | `lib/review/verification.ts`; project checks pinned at worker handback (`pinWorkerProjectChecks`) and the coordinator's result of each batch saved with its contract digest (`recordCoordinatorVerification`, table `coding_batch_verifications`), both in `lib/review/codingVerification.ts` |
   | Review gate before verification | `codingReviewState` in `lib/team/codingOrchestration.ts` |
   | Completion | `lib/agent/runLoopCompletion.ts` and `lib/harness/completion.ts`; a worker hands back, only the coordinator completes |
   | Shared request budget | `lib/team/taskCoordinator.ts` |
@@ -177,6 +179,8 @@ loop, a small API, and a header that explains every outcome. Another harness can
   command, a project test, or a page-runtime assertion), never by what a page shows when it opens, also after a
   reload. The steps that use a page are one list (`PAGE_INTERACTIONS` in `electron/browser-acceptance-contract.js`),
   shared with the verifier, which looks at the page before each of them to tell whether a step made an assertion true.
+  The fields a `fill` step takes are one list as well (`FILL_INPUT_TYPES` in the same module), handed to the verifier
+  and to the browser tool, so a check fills what the tool fills.
 - **`contract.ts`: requirements and a check ledger.** `set_task_contract` records the user's request as requirements
   (artifact, behavior, source), each with checks. Once work starts the requirements are fixed. Checks are never
   deleted: `revise_checks` adds checks or replaces a wrong one with a stated reason, and the old one stays visible as
@@ -185,8 +189,8 @@ loop, a small API, and a header that explains every outcome. Another harness can
   `reviews` at once and must be current before the task ends.
 - **`completion.ts`: one decision per final answer.** `evaluateCompletion(snapshot)` returns `completed`, `verify`
   (run verification now), `blocked` with concrete actions, or `stop` (nothing the agent does can change the outcome;
-  the run ends as needs-review). Roles: owner, coding worker (hands back instead of repairing), consultant,
-  specialist (finished when its files exist).
+  the run ends as needs-review). Roles: owner, coding worker (its answer is a handback; what its own `verify_task`
+  finds it repairs with its tools before it answers), consultant, specialist (finished when its files exist).
 - **`codingDeadEnd.ts`: the same checks failing again and again.** `failureStreak` counts how many of the latest
   verification outcomes in a row failed the exact same set of checks under the same contract. `detectCodingDeadEnd`
   applies it to the work batches of a coding task: it warns after two and stops further coding worker dispatches
@@ -212,7 +216,10 @@ the roles, the run loop and its recoveries, completion, verification, the coding
 record, with measurements and the live runs behind each rule, is
 [reports/HARNESS-ARCHITECTURE-2026-11-10.md](reports/HARNESS-ARCHITECTURE-2026-11-10.md) (Czech, with an English
 abstract); the audit of the result and its open items is
-[reports/HARNESS-AUDIT-EN-2026-11-11.md](reports/HARNESS-AUDIT-EN-2026-11-11.md).
+[reports/HARNESS-AUDIT-EN-2026-11-11.md](reports/HARNESS-AUDIT-EN-2026-11-11.md). The live runs behind the rules
+added in 2.8.0, with what each change measured and what was proposed and dropped, are in
+[reports/LIVE-RUN-2026-11-20.md](reports/LIVE-RUN-2026-11-20.md) and
+[reports/LIVE-RUNS-2026-11-25.md](reports/LIVE-RUNS-2026-11-25.md).
 
 ## 7. Data and persistence
 

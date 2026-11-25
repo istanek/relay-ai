@@ -9,56 +9,7 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-The source is ahead of 2.7.0 by the changes below. A change made after a release is listed here until the next one.
-
-- **A round trip proves a behavior.** The verifier looks at the page before each step that uses its controls, not
-  only at the fresh page. A check that changes something and returns it ("press End, click Reset, read 50") now
-  counts as proof that the last step works; before, it was set aside as already true before its steps. A state
-  that only a reload brings back, and a value that no step changes, still do not count
-  ([HARNESS.md](../HARNESS.md), "Already true before the steps").
-- **A check fills a slider, a date and a colour.** `fill` in a browser check now takes the same fields as the
-  browser tool's `fill`: the value of a range, date or colour input is set in one move and the page receives the
-  `input` and `change` events. Before, such a step was refused and the check had to press keys instead, which is a
-  different interaction: three presses of an arrow are three moves, not one move of 3
-  ([HARNESS.md](../HARNESS.md), section 4, the steps).
-- **A wrong check is settled by the coordinator, before code changes.** After a failed verification the coordinator
-  is told to replace a check that is itself wrong before it dispatches the next batch, and the worker's assignment
-  says that a check can be wrong too: when a check and the assignment or the user's request disagree, the worker
-  hands both back. In a live run the coordinator named its wrong checks, dispatched first, and the worker rewrote a
-  correct page to pass them ([HARNESS.md](../HARNESS.md), section 10, "Assignment").
-- **A coding worker repairs what its own check finds.** A failed `verify_task` no longer ends the worker's batch.
-  The worker fixes what belongs to its batch and verifies again; before, every failure went back to the coordinator
-  and cost a review and a new batch. The batch ends when the checks pass, when the same checks fail twice in a row,
-  or when the worker answers ([CODING-ORCHESTRATION.md](../CODING-ORCHESTRATION.md), "A batch ends").
-- **A coding task that keeps failing the same checks stops.** When two batches in a row end with the same checks
-  failing, the coordinator is warned; after three, no further worker starts until a check is corrected or the user
-  writes something new. Continue does not start the count again ([HARNESS.md](../HARNESS.md), "Repair limit and
-  dead-end detection").
-- **A failed verification is not repeated on unchanged work.** Each verification is saved with a digest of what it
-  ran on. An answer given after a failed `verify_task` used to run the same checks again whenever a required file
-  did not exist yet or the task had source checks; now it does not, for every role
-  ([HARNESS.md](../HARNESS.md), "Currency").
-- **A coding coordinator is not pointed at a check it cannot write.** What a requirement still needs is said in
-  the checks its contract takes: for a coding task the sentence no longer offers a command. In a live run the
-  coordinator wrote the command check it was offered and lost a round to the refusal
-  ([HARNESS.md](../HARNESS.md), "What can prove a requirement").
-- **A requirement's kind can be corrected.** A requirement the agent recorded as a behavior, but which is about
-  how a file is written ("the total is computed, not written as a constant"), could never be proven: nothing done
-  with the page shows it, and a check of the file did not count for a behavior. The agent now corrects such a
-  requirement to an artifact with a reason; the requirement's text stays fixed, and the correction is shown with the
-  result. In three live runs the agent got around the old rule, the last time by adding an attribute to the page
-  ([HARNESS.md](../HARNESS.md), section 3, `revise_checks`).
-- **A page's checks are written once the page exists.** The coordinator of a coding task records what you asked
-  for before it sends the work out, and writes its browser checks of a new page after the worker has returned and
-  it has read the page. Before, it wrote them first and invented the page's ids and structure for them: in a live
-  run the worker spent its whole batch on checks that were themselves wrong, and a page with every item struck
-  through passed, because the coordinator had asked for an element a check could find. The checks are not right
-  more often this way; the wrong ones no longer reach the worker or shape the page. A page that already exists is
-  read first, and its checks may still come before the work ([HARNESS.md](../HARNESS.md), section 10, "When the
-  checks are written").
-- **The browser tool says when it set a value.** After `fill` on a slider, a date or a colour the reply reads
-  "Set e1 (slider: Design) to '60'" instead of "Typed 2 characters into e1": the value is set in one move, and a
-  reply about typing read as if the slider had not moved ([BROWSER.md](../BROWSER.md), "Typing").
+Nothing: the source is at 2.8.0. A change made after a release is listed here until the next one.
 
 ## Published releases
 
@@ -67,6 +18,7 @@ a date only when its note states one.
 
 | Version | Date | What it was about | Documents |
 | --- | --- | --- | --- |
+| 2.8.0 | 2026-11-25 | After the live tests of 2.7.0, twelve coding tasks on local models: a coding worker repairs what its own verification finds, a task that keeps failing the same checks stops, a browser check sets a slider and a round trip counts as proof, a requirement's kind can be corrected, and the coordinator writes the checks of a new page after it has read the page. | [notes](RELEASE-2.8.0.md), [tester guide](TESTING-2.8.0.md) |
 | 2.7.0 | 2026-11-19 | After the live test of 2.6.0: browser checks press the navigation keys, one list for correcting checks, a notice for a request a broken connection cut off, and Linux vLLM context presets. Underneath, one registry of tool permissions, one place for how a run ends, and contract limits defined once. | [notes](RELEASE-2.7.0.md), [tester guide](TESTING-2.7.0.md) |
 | 2.6.0 | 2026-11-12 | The harness rebuilt around a contract: fixed requirements, a ledger of checks that can be corrected with a reason, one completion decision, and a closing answer at a limit instead of a failed run. Specialists that write assigned files, several browser actions per call, and the source organized into folders with its documentation. | [notes](RELEASE-2.6.0.md), [tester guide](TESTING-2.6.0.md) |
 | 2.5.0, repair update | 2026-11-09 | Replacement packages under the same version: a continued task keeps the user's instructions through compaction and delegation, development servers run as managed background commands, Linux vLLM shows startup progress and keeps diagnostics, and macOS ARM64 packages are added. | [notes](RELEASE-2.5.0-REPAIR-2026-11-09.md) |

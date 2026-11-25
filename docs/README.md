@@ -22,8 +22,8 @@ reports open with an English abstract.
 - [../tests/README.md](../tests/README.md) and [../scripts/README.md](../scripts/README.md): how the test suite is
   organized and what each development script is for.
 
-The current release is **2.7.0**: [release notes](releases/RELEASE-2.7.0.md) and
-[tester guide](releases/TESTING-2.7.0.md). [releases/README.md](releases/README.md) lists every release.
+The current release is **2.8.0**: [release notes](releases/RELEASE-2.8.0.md) and
+[tester guide](releases/TESTING-2.8.0.md). [releases/README.md](releases/README.md) lists every release.
 
 ## Living documents
 
@@ -70,6 +70,9 @@ section gives their dates.
 
 **The harness**, newest first:
 
+- [LIVE-RUNS-2026-11-25.md](reports/LIVE-RUNS-2026-11-25.md): twelve coding tasks on the four builds between 2.7.0
+  and 2.8.0 with real local models; what each run showed and the change it led to, what writing a page's checks
+  after the page measured, what was proposed and dropped, and what is left.
 - [LIVE-RUN-2026-11-20.md](reports/LIVE-RUN-2026-11-20.md): two tasks on the 2.7.0 builds with a real model; the
   hole in the contract tools' answers that the first found and 2.7.0 closed, and the seven findings of the second
   that were left for 2.8.0, with the place in the code and a proposed direction for each.

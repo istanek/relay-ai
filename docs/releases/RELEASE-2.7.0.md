@@ -67,6 +67,9 @@ counts. macOS and Linux ARM64 packages are built separately and are added to the
 checked on their own platforms; until then the latest packages for those platforms are 2.6.0. Windows installers
 are unsigned.
 
+Added after publication, as the GitHub release records: the macOS Apple Silicon package on 2026-11-20, built from the
+unchanged `v2.7.0` source. It has its checksums among the release's assets.
+
 ## Installation and feedback
 
 Close Relay AI, choose x64 for Intel/AMD Windows or ARM64 for Windows on ARM, and keep the existing installation
