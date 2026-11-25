@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { displayUrl, urlScope } from "../../electron/browser-policy.js";
 import { keyLabel, parseKey } from "../../electron/browser-page.js";
-import { cssSelectorProblem } from "../../electron/browser-acceptance-contract.js";
+import { cssSelectorProblem, FILL_INPUT_TYPES } from "../../electron/browser-acceptance-contract.js";
 import { browserStepSchema, SEQUENCE_ACTION } from "./browserSchema";
 import { validate } from "../harness/arguments";
 import { saveBrowserScreenshot } from "../tools/artifacts";
@@ -658,7 +658,8 @@ function sequence(done: Finding[], planned: Args[]): Finding {
 
 // ---- Actions and the requests they cause ---------------------------------------------------------------------
 
-type Target = { ref?: string; role: string; name: string };
+/** set: fill sets this field's value at once instead of typing it (FILL_INPUT_TYPES.set): a slider, a date, a colour. */
+type Target = { ref?: string; role: string; name: string; set?: true };
 const described = (target: Target) => `${target.ref ? `${target.ref} ` : ""}(${target.role}${target.name ? `: ${cut(target.name, 60)}` : ""})`;
 /** A key's target worth naming: a listed element, or a field main found in a frame or a closed shadow root (no ref); not the page itself. */
 const keyTarget = (target: Target) => Boolean(target.ref) || (target.role !== "document" && Boolean(target.name));
@@ -675,7 +676,10 @@ function actionPhrase(action: Interaction["action"], target: Target, key?: strin
 function actedHead(args: Args, target: Target, keyName?: string): string {
   switch (args.action) {
     case "click": return `Clicked ${described(target)}`;
-    case "fill": return `Typed ${plural([...(args.value ?? "")].length, "character")} into ${described(target)}${keyName ? ` and pressed ${keyName}` : ""}`;
+    // A slider, a date or a colour is set, not typed. "Typed 2 characters into e1 (slider: Design 50)" read as a tool that
+    // had not moved the slider, and a page's own defect was taken for a test artifact (live run of 2026-11-25).
+    case "fill": return (target.set ? `Set ${described(target)} to '${cut(args.value ?? "", 60)}'`
+      : `Typed ${plural([...(args.value ?? "")].length, "character")} into ${described(target)}`) + (keyName ? ` and pressed ${keyName}` : "");
     case "select": return `Chose '${cut(args.value ?? "", 60)}' in ${described(target)}`;
     case "focus": return `Focused ${described(target)}`;
     default: return `Pressed ${keyName}${keyTarget(target) ? ` on ${described(target)}` : ""}`;
@@ -688,8 +692,9 @@ const elementOf = (args: Args): Pick<BrowserRequest, "ref" | "selector"> => (arg
 /** The target's words when main described no element: what the call named it by. */
 const namedTarget = (args: Args): Target => ({ ref: args.ref ?? args.selector, role: "element", name: "" });
 /** An action's target in words: the element main described, else what the call named it by. */
+const setsValue = (element: ElementFacts) => element.tag === "input" && FILL_INPUT_TYPES.set.includes(element.type ?? "");
 const targetOf = (element: ElementFacts | undefined, args: Args): Target =>
-  element ? { ref: element.ref, role: element.role, name: element.name } : namedTarget(args);
+  element ? { ref: element.ref, role: element.role, name: element.name, ...(setsValue(element) ? { set: true as const } : {}) } : namedTarget(args);
 /**
  * What became of a request the action caused (identical ones in one batch count once), as the reply tells the model;
  * `asked` when the user approved it, not when it went in Auto mode.

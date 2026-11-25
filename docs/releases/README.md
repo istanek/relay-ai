@@ -42,6 +42,9 @@ The source is ahead of 2.7.0 by the changes below. A change made after a release
   the checks its contract takes: for a coding task the sentence no longer offers a command. In a live run the
   coordinator wrote the command check it was offered and lost a round to the refusal
   ([HARNESS.md](../HARNESS.md), "What can prove a requirement").
+- **The browser tool says when it set a value.** After `fill` on a slider, a date or a colour the reply reads
+  "Set e1 (slider: Design) to '60'" instead of "Typed 2 characters into e1": the value is set in one move, and a
+  reply about typing read as if the slider had not moved ([BROWSER.md](../BROWSER.md), "Typing").
 
 ## Published releases
 

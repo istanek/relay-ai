@@ -31,7 +31,12 @@ afterEach(async () => {
 const pages = () => ({ "form.html": { title: "Form", text: "Form\nNothing saved",
   elements: [el("e1", "textbox", "Name", { tag: "input", type: "text", value: "", editable: true, css: "#name" }),
     el("e2", "combobox", "Size", { tag: "select", css: "#size", options: ["small", "large"] }), el("e3", "button", "Save", { css: "#save" })],
-  effects: { e3: session => { session.page.text = "Form\nSaved"; } } } });
+  effects: { e3: session => { session.page.text = "Form\nSaved"; } } },
+// Fields whose value fill sets at once, beside one that takes typing.
+"planner.html": { title: "Planner", text: "Planner",
+  elements: [el("e1", "slider", "Design", { tag: "input", type: "range", value: "50", css: "#design" }),
+    el("e2", "date input", "Due", { tag: "input", type: "date", value: "", css: "#due" }),
+    el("e3", "textbox", "Owner", { tag: "input", type: "text", value: "", editable: true, css: "#owner" })] } });
 
 function setup() {
   const temp = tempWorkspace(); cleanups.push(() => temp.cleanup());
@@ -39,7 +44,7 @@ function setup() {
   const narrow = { viewport: { width: 390, height: 844 }, scroll: { x: 0, y: 0, width: 390, height: 1400 }, elements: [], total: 0, text: "Form", textTruncated: false, moduleScripts: 0 };
   const browser = installFakeBrowser({ pages: pages(), intercept: (request, _session, answer) => request.action === "viewport" ? answer({ page: narrow }) : undefined });
   cleanups.push(() => browser.uninstall());
-  writeFileSync(join(temp.path, "form.html"), "<p>form</p>");
+  for (const name of Object.keys(pages())) writeFileSync(join(temp.path, name), "<p>page</p>");
   const conversation = createConversation("Steps"), entry = beginRun(conversation.id, temp.path, "test", "test-model");
   cleanups.push(() => { finishRun(entry.run.id, "stopped"); entry.dispose(); });
   const context = { conversationId: conversation.id, workspace: temp.path, emit: () => {}, endpoint: "test", model: "test-model", runId: entry.run.id, signal: entry.controller.signal };
@@ -152,4 +157,18 @@ test("fill takes the same fields in a check and in the browser tool", () => {
   for (const source of ["electron/browser-page.js", "electron/html-verifier-probe.js"]) {
     assert.doesNotMatch(readFileSync(source, "utf8"), /"search", "email"|"datetime-local", "month"/, `${source} keeps no copy of the lists`);
   }
+});
+
+// A slider, a date or a colour is set at once, and the reply says so. "Typed 2 characters into e1 (slider: Design 50)"
+// read as a tool that had typed and not moved the slider: a worker took the page's own defect (its handler ignored
+// the move) for a test artifact and went on with the keyboard (live run of 2026-11-25).
+test("the reply to fill says what was done: typed where the field takes typing, set where the value is set at once", async () => {
+  const { browser, browse } = setup();
+  await browse({ action: "open", url: "planner.html" });
+  assert.match((await browse({ action: "fill", ref: "e1", value: "60" })).result.summary, /^Set e1 \(slider: Design\) to '60'/);
+  assert.match((await browse({ action: "fill", ref: "e2", value: "2026-09-30", key: "Tab" })).result.summary, /^Set e2 \(date input: Due\) to '2026-09-30' and pressed Tab/);
+  assert.match((await browse({ action: "fill", ref: "e3", value: "Ada" })).result.summary, /^Typed 3 characters into e3 \(textbox: Owner\)/);
+  assert.deepEqual(browser.acted.map(call => [call.action, call.ref, call.value]), [["fill", "e1", "60"], ["fill", "e2", "2026-09-30"], ["fill", "e3", "Ada"]]);
+  const { result } = await browse({ steps: [{ action: "fill", selector: "#design", value: "70" }, { action: "fill", selector: "#owner", value: "Bo" }] });
+  assert.deepEqual(result.steps.map(line => line.replace(/ in [\d.]+ s.*$| · .*$/, "")), ["1. Set e1 (slider: Design) to '70'", "2. Typed 2 characters into e3 (textbox: Owner)"]);
 });

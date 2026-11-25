@@ -269,7 +269,13 @@ globalThis.__sparkChatStopBrowser = stop; // before-quit, main window closed: cl
   `<select>` and `select` on anything else are refused, each naming the other,
   as in a browser check. Selects and date, time, month, week, colour and range
   inputs get their value set directly with `input` and `change` events,
-  because offscreen pages cannot open native popups.
+  because offscreen pages cannot open native popups. The reply's first words
+  say which of the two happened (`actedHead` in
+  `lib/integrations/browserTool.ts`): `Typed 3 characters into e3 (textbox:
+  Owner)`, or `Set e1 (slider: Design) to '60'` for a date, time, month, week,
+  colour or range input (`FILL_INPUT_TYPES.set`). A slider answered with
+  "Typed 2 characters" read as a tool that had not moved it (live run of
+  2026-11-25).
   - Typing never sends a form; only a key does. A line break typed into a
     single-line input (text, search, email, URL, phone, password, number) is
     refused: a line feed inserted there submits the form as Enter does
