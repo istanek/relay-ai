@@ -281,9 +281,11 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   Only your submitted message and attachments enter a new chat; earlier history is not copied.
 - **Coding cooperation** opens implementation work in the selected coder's chat. The saved main
   orchestrator, or Spark by default, plans, sends work to the coder, reads the resulting source
-  and runs its own checks. Worker prose and live code appear alongside that review. A coding
-  follow-up keeps the same team and chat, even after an intervening explanation. Each bot keeps
-  its existing model and connection; a cloud main bot can review a local worker's code.
+  and runs its own checks. It records what you asked for before the coder starts and writes its
+  checks of a new page after it has read that page. Worker prose and live code appear alongside
+  that review. A coding follow-up keeps the same team and chat, even after an intervening
+  explanation. Each bot keeps its existing model and connection; a cloud main bot can review a
+  local worker's code.
   Workers run one at a time with the same action approvals. The main bot can request repairs
   within the shared request/time budgets; there is no separate fixed repair count for new
   automatic tasks. Continue preserves the task's remaining budget and any older repair cap.

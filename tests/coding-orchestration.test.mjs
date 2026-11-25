@@ -10,7 +10,7 @@ import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { executeRun } from "../lib/agent/execution.ts";
 import { availableTools, executeTool } from "../lib/tools/tools.ts";
 import { asWorker, asCodingWorker, CODING_WORKER_BATCH_TURNS } from "../lib/team/workerPolicy.ts";
-import { codingArtifactPaths, codingChildren, codingStore, codingTask, codingOrchestrationConfig, prepareCodingConfig, pinCodingConfig, saveCodingOrchestrationConfig } from "../lib/team/codingOrchestrationState.ts";
+import { codingArtifactPaths, codingChildren, codingInstruction, codingStore, codingTask, codingOrchestrationConfig, prepareCodingConfig, pinCodingConfig, saveCodingOrchestrationConfig } from "../lib/team/codingOrchestrationState.ts";
 import { declareRunArtifacts, recordRunArtifacts, registeredArtifacts } from "../lib/review/artifactRegistry.ts";
 import { dispatchCodingWorker, codingReviewGap, codingReviewState } from "../lib/team/codingOrchestration.ts";
 import { listFileChanges, trackedFileMutation } from "../lib/tools/fileChanges.ts";
@@ -196,6 +196,19 @@ test('intake checkpoints identify contract then dispatch, without premature owne
   for (const brief of [false, true]) assert.match(requiredRunEvidence(p.conv.id, p.entry.run.id, brief), /Next action: dispatch_coding_worker/);
   const plain = parent(s, { pin: false, checks: false });
   assert.doesNotMatch(requiredRunEvidence(plain.conv.id, plain.entry.run.id, true), /Coding intake/);
+});
+
+// When the parts of a coding contract are written is said in one place, the coordinator's instruction. The contract
+// tools take a check at any time, so nothing else holds the order (owner decision of 2026-11-25).
+test("the coordinator is told to record the requirements before dispatch and a page's browser checks once the page exists", async () => {
+  const s = await setup(), p = parent(s, { checks: false });
+  const instruction = codingInstruction(p.entry.run.id);
+  assert.match(instruction, /Define the original contract BEFORE dispatch: the requirements, with structured file_exists\/file_contains output paths and source_url criteria/);
+  assert.match(instruction, /Write the browser checks of a page once it exists: for a page the worker creates, after its handback, when you have read the source/);
+  assert.match(instruction, /for a page already in the workspace, read it first and they may come before dispatch/);
+  assert.doesNotMatch(instruction, /browser assertions and source_url criteria BEFORE dispatch/, "Browser checks are no longer asked for before the page exists");
+  const plain = parent(s, { pin: false, checks: false });
+  assert.equal(codingInstruction(plain.entry.run.id), "", "A run that is not a coding task gets no such instruction");
 });
 
 for (const hasProject of [true, false]) test(`a coding behavior requirement links only discovered project checks, without executing them or weakening the requirement (project ${hasProject})`, async () => {

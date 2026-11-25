@@ -48,6 +48,14 @@ The source is ahead of 2.7.0 by the changes below. A change made after a release
   requirement to an artifact with a reason; the requirement's text stays fixed, and the correction is shown with the
   result. In three live runs the agent got around the old rule, the last time by adding an attribute to the page
   ([HARNESS.md](../HARNESS.md), section 3, `revise_checks`).
+- **A page's checks are written once the page exists.** The coordinator of a coding task records what you asked
+  for before it sends the work out, and writes its browser checks of a new page after the worker has returned and
+  it has read the page. Before, it wrote them first and invented the page's ids and structure for them: in a live
+  run the worker spent its whole batch on checks that were themselves wrong, and a page with every item struck
+  through passed, because the coordinator had asked for an element a check could find. The checks are not right
+  more often this way; the wrong ones no longer reach the worker or shape the page. A page that already exists is
+  read first, and its checks may still come before the work ([HARNESS.md](../HARNESS.md), section 10, "When the
+  checks are written").
 - **The browser tool says when it set a value.** After `fill` on a slider, a date or a colour the reply reads
   "Set e1 (slider: Design) to '60'" instead of "Typed 2 characters into e1": the value is set in one move, and a
   reply about typing read as if the slider had not moved ([BROWSER.md](../BROWSER.md), "Typing").

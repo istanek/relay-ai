@@ -195,12 +195,15 @@ While the worker runs, the coordinator's run waits inside the tool call. A worke
 
 ## Workflow and evidence
 
-1. The coordinator inspects the workspace and records the contract (`set_task_contract`): the requirements and,
-   for each, file, browser, source or project checks.
+1. The coordinator inspects the workspace and records the contract (`set_task_contract`): the requirements and
+   the checks that can be said before the work exists (output files, sources, project checks). The browser checks
+   of a page that is already in the workspace can be written now, after reading it.
 2. It dispatches a batch: one behavior, or a few directly related modules.
 3. The worker implements, tests with its own tools and hands back.
 4. The coordinator reads the source the handback names, views the images it names and looks at the recorded
-   evidence.
+   evidence. It writes the browser checks of a page the worker created (`revise_checks`), with the selectors that
+   are in it. Why they are not written first is in [HARNESS.md](HARNESS.md), section 10, "When the checks are
+   written".
 5. `verify_task` runs the contract's active checks, the harness's own artifact checks and the project checks pinned
    at the handback ([CODING-VERIFICATION.md](CODING-VERIFICATION.md)).
 6. The coordinator dispatches the next batch or a repair with concrete findings, or gives the final answer.
