@@ -6,7 +6,9 @@
  *
  * The model of integrity is simple:
  *  1. Requirements are the user's request in the agent's words. Once work has started ("frozen"), their text
- *     and kind never change. Only a new user message can change what is being asked.
+ *     never changes. Only a new user message can change what is being asked. A requirement's kind says how it is
+ *     proven, and one correction of it exists (KIND_CORRECTION): recorded as a behavior, but about a file or its
+ *     content, it becomes an artifact, with a stated reason. The kind it had stays next to it, like a replaced check.
  *  2. Checks are the agent's tests of those requirements. They are a ledger: checks can be added at any time,
  *     and a wrong check can be replaced with a stated reason. Nothing is ever deleted; a replaced check stays
  *     as "superseded" next to its replacement, so every change of a test is visible.
@@ -27,7 +29,22 @@ export type Requirement = {
   kind: RequirementKind;
   /** Names of project checks (discovered build/test commands) that prove this requirement. */
   projectChecks?: string[];
+  /** On a requirement whose kind was corrected: the kind it was recorded with, and why that was wrong. */
+  corrected?: KindCorrection;
 };
+
+/** The kind a requirement was recorded with before its correction, and the reason given for the correction. */
+export type KindCorrection = { from: RequirementKind; reason: string };
+
+/**
+ * The one correction of a requirement's kind. "The total is computed, not written as a constant" recorded as a
+ * behavior can never be proven: the total is 100 in every state, so no step makes a check of it false first, and a
+ * check of the source proves only an artifact. In three live runs the model got around it: it changed the page's
+ * visible text (2026-11-20), covered the requirement with a check that read another element (2026-11-24), and had a
+ * worker add an attribute nobody asked for, after two extra batches (2026-11-25). The other direction and the other
+ * kinds would change what is asked, not how it is proven.
+ */
+export const KIND_CORRECTION = { from: "behavior", to: "artifact" } as const satisfies { from: RequirementKind; to: RequirementKind };
 
 export type ContractCheck = CheckSpec & {
   /** Always set: the model's label, or one derived from the check. */
@@ -75,11 +92,13 @@ export type DefineInput = {
 /**
  * revise_checks input. Requirements and checks are referenced by id ("r2", "c5"); exact requirement text also works.
  * Each item of `checks` is a check: one that names a requirement is added to it, one that names a check and the reason
- * replaces that check (it stays with that check's requirement).
+ * replaces that check (it stays with that check's requirement). Each item of `kinds` corrects one requirement's kind.
  */
 export type RevisedCheck = CheckSpec & { requirement?: string; check?: string; reason?: string };
+export type RevisedKind = { requirement?: string; kind?: RequirementKind; reason?: string };
 export type ReviseInput = {
   checks?: RevisedCheck[];
+  kinds?: RevisedKind[];
   projectChecks?: { requirement: string; names: string[] }[];
   reviews?: ReviewObligation[];
 };
@@ -110,8 +129,8 @@ export class ContractError extends Error {}
  * requirement's text and a reference to one; projectCheckNames, the project checks one requirement names.
  */
 export const CONTRACT_LIMITS = { objective: 1000, requirements: 64, requirement: 300, checksPerRequirement: 32, projectCheckNames: 16,
-  projectCheckName: 300, reviseItems: 32, projectCheckLinks: 16, checkId: 20, reason: 1500, reviews: 12, reviewer: 100, reviewPaths: 32,
-  path: 512 } as const;
+  projectCheckName: 300, reviseItems: 32, kindCorrections: 16, projectCheckLinks: 16, checkId: 20, reason: 1500, reviews: 12, reviewer: 100,
+  reviewPaths: 32, path: 512 } as const;
 /** Checks in force. Replacing a check keeps this number, so a full contract can still be corrected. */
 const MAX_CHECKS = 200;
 /** The whole ledger, replaced checks included: a storage bound, far above what a task reaches. */
@@ -158,8 +177,10 @@ export function defineContract(input: DefineInput, previous: TaskContract | null
 
 /** Same requirements after work started: keep everything, add the checks that are new. Different ones: refuse. */
 function redefineFrozen(input: DefineInput, texts: string[], previous: TaskContract, ctx: ContractContext): ContractUpdate {
+  // A requirement whose kind was corrected is the same requirement under either kind: the correction stands.
+  const sameKind = (requirement: Requirement, kind: RequirementKind) => requirement.kind === kind || requirement.corrected?.from === kind;
   const sameRequirements = texts.length === previous.requirements.length
-    && previous.requirements.every((requirement, index) => requirement.text === texts[index] && requirement.kind === input.requirements[index].kind);
+    && previous.requirements.every((requirement, index) => requirement.text === texts[index] && sameKind(requirement, input.requirements[index].kind));
   if (!sameRequirements || input.objective.trim() !== previous.objective) {
     throw new ContractError("Work has started, so the requirements are fixed (only a new user message can change them). "
       + "To add or fix checks, call revise_checks with the requirement or check ids shown in the task state.");
@@ -169,12 +190,17 @@ function redefineFrozen(input: DefineInput, texts: string[], previous: TaskContr
   return reviseChecks({ checks, projectChecks, reviews: input.reviews }, previous, ctx);
 }
 
-/** revise_checks: add checks, replace wrong ones with a reason, link project checks, add reviews. */
+/** revise_checks: add checks, replace wrong ones with a reason, correct a requirement's kind, link project checks, add reviews. */
 export function reviseChecks(input: ReviseInput, previous: TaskContract | null, ctx: ContractContext): ContractUpdate {
   if (!previous) throw new ContractError("There is no task contract yet. Define it first with set_task_contract.");
   const contract = structuredClone(previous);
   const rejected: Rejection[] = [];
   const overlaps: Overlap[] = [];
+
+  for (const [index, item] of (input?.kinds ?? []).entries()) {
+    const problems = correctKind(contract, item ?? {});
+    if (problems.length) rejected.push({ at: `kinds[${index}]`, problems });
+  }
 
   // In the order given: a check added earlier in the call can be the replacement of one named later.
   for (const [index, item] of (input?.checks ?? []).entries()) {
@@ -194,6 +220,22 @@ export function reviseChecks(input: ReviseInput, previous: TaskContract | null, 
   contract.reviews = mergeReviews(contract.reviews, input?.reviews ?? [], rejected);
   if (overLimit(contract)) throw new ContractError(`At most ${MAX_CHECKS} active checks. Replace a check instead of adding one.`);
   return { contract, rejected, changed: contractDigest(previous) !== contractDigest(contract), ...(overlaps.length ? { overlaps } : {}) };
+}
+
+/** A requirement's kind corrected (KIND_CORRECTION), with the reason; the problems that kept the kind it has, if any. */
+function correctKind(contract: TaskContract, item: RevisedKind): string[] {
+  const { from, to } = KIND_CORRECTION;
+  const requirement = findRequirement(contract, item.requirement);
+  if (!requirement) return [unknownRequirement(contract, item.requirement)];
+  if (item.kind !== to) return [`a requirement's kind is corrected only from ${from} to ${to}; ${requirement.id} stays ${requirement.kind}`];
+  // Correcting what is already corrected is a no-op, not a new version: retries must not look like progress.
+  if (requirement.kind === to) return [];
+  if (requirement.kind !== from) return [`only a requirement recorded as ${from} is corrected to ${to}; ${requirement.id} is ${requirement.kind}`];
+  const reason = typeof item.reason === "string" ? item.reason.trim() : "";
+  if (reason.length < 10) return [`say in reason why nothing done with the page or program could show ${requirement.id} (at least a short sentence)`];
+  requirement.corrected = { from, reason: reason.slice(0, CONTRACT_LIMITS.reason) };
+  requirement.kind = to;
+  return [];
 }
 
 /** A new check for a requirement; the problems that kept it out, if any. */
@@ -274,6 +316,8 @@ export type RequirementStatus = {
   detail: string;
   /** No active check can prove the requirement: it needs a check, not another verification. Absent otherwise. */
   needsCheck?: true;
+  /** The requirement's kind was corrected: the kind it was recorded with and the reason. Always shown with the result. */
+  corrected?: KindCorrection;
 };
 
 /** A check that replaced another after work started, and the reason given for it. */
@@ -309,7 +353,7 @@ export function contractStatus(contract: TaskContract, outcomes: Outcomes | null
 }
 
 function requirementStatus(contract: TaskContract, requirement: Requirement, outcomes: Outcomes | null, policy: StatusPolicy): RequirementStatus {
-  const base = { id: requirement.id, text: requirement.text, kind: requirement.kind };
+  const base = { id: requirement.id, text: requirement.text, kind: requirement.kind, ...(requirement.corrected ? { corrected: requirement.corrected } : {}) };
   const checks = checksOf(contract, requirement.id);
   const projects = requirement.projectChecks ?? [];
   const provers = [
@@ -364,7 +408,8 @@ export function contractForModel(contract: TaskContract, status?: ContractStatus
   const lines = [`Objective: ${contract.objective}`];
   for (const requirement of contract.requirements) {
     const state = status?.requirements.find(item => item.id === requirement.id);
-    lines.push(`${requirement.id} [${requirement.kind}${state ? `, ${state.state}` : ""}] ${requirement.text}${state && state.state !== "covered" ? ` — ${state.detail}` : ""}`);
+    const kind = `${requirement.kind}${requirement.corrected ? `, was ${requirement.corrected.from}` : ""}`;
+    lines.push(`${requirement.id} [${kind}${state ? `, ${state.state}` : ""}] ${requirement.text}${state && state.state !== "covered" ? ` — ${state.detail}` : ""}`);
     for (const check of checksOf(contract, requirement.id)) {
       lines.push(`  ${check.id} ${check.description}${check.replaces ? ` (replaces ${check.replaces})` : ""}`);
     }
@@ -375,17 +420,24 @@ export function contractForModel(contract: TaskContract, status?: ContractStatus
 }
 
 /**
- * A status as a model reads it. The sentence of a requirement already says that it needs a check, so the field code
- * reads stays out, and the status in a verify_task result keeps its five fields.
+ * A status as a model reads it. The sentence of a requirement already says that it needs a check, and the model gave
+ * the reason of a corrected kind itself, so the fields code and people read stay out: the status in a verify_task
+ * result keeps its five fields, and a reason of up to 1,500 characters is not repeated with every verification.
  */
 export function statusForModel(status: ContractStatus): ContractStatus {
   if (!Array.isArray(status.requirements)) return status;
   return { ...status, requirements: status.requirements.map(item => {
-    if (!item?.needsCheck) return item;
-    const { needsCheck: _said, ...shown } = item;
+    if (!item?.needsCheck && !item?.corrected) return item;
+    const { needsCheck: _said, corrected: _recorded, ...shown } = item;
     return shown;
   }) };
 }
+
+/** A requirement whose kind was corrected, as a result and the task's record list it next to the replaced checks. */
+export type CorrectedKind = { requirement: string; from: RequirementKind; to: RequirementKind; reason: string };
+/** Reads requirements or their statuses: both carry the id, the kind in force and the correction. */
+export const correctedKinds = (rows: readonly Pick<Requirement, "id" | "kind" | "corrected">[] | null | undefined): CorrectedKind[] =>
+  (rows ?? []).flatMap(row => row.corrected ? [{ requirement: row.id, from: row.corrected.from, to: row.kind, reason: row.corrected.reason }] : []);
 
 /**
  * Reads a stored contract of any age. Contracts saved before version 2 had numbered "acceptance" items, a flat
@@ -456,9 +508,17 @@ export function readContractStatus(value: unknown): ContractStatus | null {
       state: state === "covered" || state === "failed" ? state : "unverified",
       detail,
       ...(row.needsCheck === true || detail.startsWith(NEEDS) ? { needsCheck: true as const } : {}),
+      ...(readCorrection(row.corrected) ?? {}),
     };
   });
   return { requirements, complete: stored.complete === true, revisions: Array.isArray(stored.revisions) ? stored.revisions : [] };
+}
+
+/** A stored correction of a kind, as the field of the row it belongs to; nothing for a row without a well-formed one. */
+function readCorrection(value: unknown): { corrected: KindCorrection } | null {
+  const stored = (value ?? {}) as Record<string, unknown>;
+  if (!REQUIREMENT_KINDS.includes(stored.from as RequirementKind)) return null;
+  return { corrected: { from: stored.from as RequirementKind, reason: String(stored.reason ?? "") } };
 }
 
 function newCheck(contract: TaskContract, spec: CheckSpec, requirement: string, ctx: ContractContext): ContractCheck {

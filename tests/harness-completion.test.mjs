@@ -135,3 +135,18 @@ test('a list inside a sentence is joined without the full stop of each item', ()
   assert.equal(listed(['one', 'two. ', 'three...']), 'one; two; three');
   assert.equal(listed([]), '');
 });
+
+// Owner decision of 2026-11-25: a corrected kind changes how a requirement is proven, so the user sees it with the result.
+test('requirement kinds corrected along the way are reported with a completed result, after the replaced checks', () => {
+  const reason = 'The total is 100 in every state; how the line is written is in the source.';
+  const verification = { fresh: true, passed: true, failures: [], requirements: { complete: true,
+    revisions: [{ check: 'c7', replaces: 'c3', reason: 'The sites are a select, not cards.' }],
+    requirements: [{ id: 'r2', text: 'Three sites', kind: 'artifact', state: 'covered', detail: '1 check passed' },
+      { id: 'r3', text: 'The total is computed', kind: 'artifact', state: 'covered', detail: '2 checks passed', corrected: { from: 'behavior', reason } }] } };
+  assert.deepEqual(evaluateCompletion(snapshot({ verification })), { outcome: 'completed', notes: [
+    'Checks replaced during the task: c7 replaced c3 (The sites are a select, not cards.).',
+    `Requirement kinds corrected during the task: r3 from behavior to artifact (${reason}).`,
+  ] });
+  verification.requirements.revisions = [];
+  assert.deepEqual(evaluateCompletion(snapshot({ verification })).notes, [`Requirement kinds corrected during the task: r3 from behavior to artifact (${reason}).`]);
+});

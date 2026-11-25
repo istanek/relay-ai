@@ -13,7 +13,7 @@
  * the unfinished state keeps changing). `state` names that state: the reason, and for a review that went stale the
  * review it follows, because that sentence reads the same after every review.
  */
-import { readContractStatus, type ContractStatus } from "./contract";
+import { correctedKinds, readContractStatus, type ContractStatus } from "./contract";
 import { listed } from "./wording";
 
 /**
@@ -144,10 +144,13 @@ function failedVerification(verification: NonNullable<CompletionSnapshot["verifi
   return { reason: parts.join(" ") || "The verification did not pass.", actions };
 }
 
-/** What the user must see with a completed result, such as checks the agent replaced along the way. */
+/** What the user must see with a completed result: the checks the agent replaced along the way, and the requirement kinds it corrected. */
 function completionNotes(s: CompletionSnapshot): string[] {
-  const revisions = s.verification?.requirements?.revisions ?? [];
-  return revisions.length
-    ? [`Checks replaced during the task: ${revisions.map(item => `${item.check} replaced ${item.replaces} (${item.reason})`).join("; ")}.`]
-    : [];
+  const revisions = s.verification?.requirements?.revisions ?? [], kinds = correctedKinds(s.verification?.requirements?.requirements);
+  const replaced = revisions.map(item => `${item.check} replaced ${item.replaces} (${item.reason})`).join("; ");
+  const corrected = kinds.map(item => `${item.requirement} from ${item.from} to ${item.to} (${item.reason})`).join("; ");
+  return [
+    ...(replaced ? [`Checks replaced during the task: ${replaced}.`] : []),
+    ...(corrected ? [`Requirement kinds corrected during the task: ${corrected}.`] : []),
+  ];
 }

@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from "node:crypto";
-import { readContract, readContractStatus } from "../harness/contract";
+import { correctedKinds, readContract, readContractStatus } from "../harness/contract";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync, unlinkSync } from "node:fs";
 import { isAbsolute, basename, extname, dirname, relative } from "node:path";
 import { db, getConversation, getRun, getSetting, setSetting, listMessages, listAttachments } from "../storage/db";
@@ -133,7 +133,10 @@ export function exportObsidian(input: { kind: "chat" | "report" | "file"; conver
     if (coverage) parts.push("## Requirement checks\n\n"
       + `${coverage.requirements.filter(requirement => requirement.state === "covered").length}/${coverage.requirements.length} requirements have passing checks. ${coverage.complete ? "" : "Requirement coverage is incomplete."}\n\n`
       + coverage.requirements.map(requirement => `- ${requirement.state === "covered" ? "Passed" : requirement.state === "failed" ? "Failed" : "Unverified"}: ${safeText(requirement.text)} — ${safeText(requirement.detail)}`).join("\n")
-      + (coverage.revisions.length ? "\n\nChecks replaced during the task:\n" + coverage.revisions.map(item => `- ${item.check} replaced ${item.replaces}: ${safeText(item.reason)}`).join("\n") : ""));
+      + (coverage.revisions.length ? "\n\nChecks replaced during the task:\n" + coverage.revisions.map(item => `- ${item.check} replaced ${item.replaces}: ${safeText(item.reason)}`).join("\n") : "")
+      + (correctedKinds(coverage.requirements).length ? "\n\nRequirement kinds corrected during the task:\n"
+        + correctedKinds(coverage.requirements).map(item => `- ${item.requirement} from ${item.from} to ${item.to}: ${safeText(item.reason)}`)
+          .join("\n") : ""));
     if (review) parts.push(`## Semantic review\n\n${review.label}\n\n${review.detail}${receipt?.semanticReview?.status === "unavailable" ? `\n\n${receipt.semanticReview.detail}` : ""}`);
     if (receipt?.changes.length) parts.push("## Changed files\n\n" + receipt.changes.map(change => `- ${safeText(change.path)} · SHA-256 ${change.sha256}`).join("\n"));
     if (receipt?.sources.length) parts.push("## Sources\n\n" + receipt.sources.filter(source => /^https?:\/\//i.test(source.url)).map(source => `- ${source.url}`).join("\n"));

@@ -8,7 +8,7 @@ import { verifyTask, verificationForModel } from '../lib/review/verification.ts'
 import { artifactManifest, contractDigest, verificationIsCurrent } from '../lib/review/artifactVerification.ts';
 import { codingStore, pinCodingConfig, prepareCodingConfig } from '../lib/team/codingOrchestrationState.ts';
 import { coordinatorProjectChecks, pinWorkerProjectChecks } from '../lib/review/codingVerification.ts';
-import { recordTaskContract, markTaskAction, taskContext } from '../lib/team/taskCoordinator.ts';
+import { recordTaskContract, markTaskAction, taskContext, taskEvents } from '../lib/team/taskCoordinator.ts';
 import { executeTool } from '../lib/tools/tools.ts';
 import { runChat } from '../lib/agent/llm.ts';
 import { defineContract } from '../lib/harness/contract.ts';
@@ -204,5 +204,46 @@ test('greenfield implementation creates real tests before linking them as behavi
   assert.deepEqual(state.contract.requirements.map(item => [item.text, item.kind]), before.requirements.map(item => [item.text, item.kind]));
   assert.deepEqual(state.contract.requirements[0].projectChecks, ['Existing project test: .']);
   assert.deepEqual(state.contract.checks, before.checks);
+  assert.equal(taskContext(f.entry.run.id).contractVersion, 2);
+});
+
+// Owner decision of 2026-11-25. A requirement about how a file is written, recorded as a behavior, could not be proven
+// by anything: no step changes what it says, and a check of the file proves an artifact only. In the live run of that
+// day it cost four minutes of ten, two extra batches and an attribute added to the page for the verifier's sake.
+test('a requirement recorded as a behavior that is about a file is corrected with revise_checks, proven by its file check, and the correction stays on record', async () => {
+  const f = setup();
+  writeFileSync(join(f.temp.path, 'report.txt'), 'total = design + build + test');
+  const text = 'The total is computed from the three values, not written as a constant';
+  await executeTool('set_task_contract', { objective: 'Write the report', requirements: [
+    { requirement: text, kind: 'behavior', checks: [{ kind: 'file_contains', target: 'report.txt', expected: 'design + build + test', description: 'The total is a sum' }] }] }, f.context);
+  markTaskAction(f.entry.run.id);
+  const before = (await executeTool('verify_task', {}, f.context)).result;
+  assert.equal(before.passed, false); assert.equal(before.checksPassed, true);
+  assert.ok(before.acceptanceCoverage.requirements[0].detail.startsWith('needs a check that uses it'), before.acceptanceCoverage.requirements[0].detail);
+
+  const reason = 'The total is the same in every state, so nothing done with the report could show how the line is written.';
+  const corrected = await executeTool('revise_checks', { kinds: [{ requirement: 'r1', kind: 'artifact', reason }] }, f.context);
+  assert.equal(corrected.result.saved, true); assert.equal(corrected.result.notSaved, undefined);
+  assert.equal(corrected.result.note, 'Saved. Run verify_task once the work is ready; it runs every active check.');
+  assert.equal(corrected.detail, '1 requirements, 1 checks; 1 kind corrected');
+  assert.ok(corrected.result.contract.includes(`r1 [artifact, was behavior] ${text}`), corrected.result.contract);
+  assert.equal(taskContext(f.entry.run.id).contractVersion, 2);
+
+  const after = (await executeTool('verify_task', {}, f.context)).result;
+  assert.equal(after.passed, true);
+  // The model gave the reason itself; a verification does not send it back.
+  assert.deepEqual(after.acceptanceCoverage.requirements, [{ id: 'r1', text, kind: 'artifact', state: 'covered', detail: '1 check passed' }]);
+  // The record keeps it: in the contract, in the saved verification the receipt shows, and in the task's events.
+  const state = getAgentState(f.chat.id);
+  assert.deepEqual(state.contract.requirements, [{ id: 'r1', text, kind: 'artifact', corrected: { from: 'behavior', reason } }]);
+  assert.deepEqual(state.verification.acceptanceCoverage.requirements[0].corrected, { from: 'behavior', reason });
+  const event = taskEvents(f.entry.run.id).find(row => row.type === 'kinds_corrected');
+  assert.deepEqual(JSON.parse(event.payload).kinds, [{ requirement: 'r1', from: 'behavior', to: 'artifact', reason }]);
+
+  // What is asked stays fixed: the text cannot change, and no other correction of a kind exists.
+  await assert.rejects(executeTool('set_task_contract', { objective: 'Write the report', requirements: [{ requirement: 'The total is shown', kind: 'artifact' }] }, f.context),
+    error => error.message.includes('requirements are fixed'));
+  await assert.rejects(executeTool('revise_checks', { kinds: [{ requirement: 'r1', kind: 'behavior', reason }] }, f.context),
+    error => error.message.includes('revise_checks.kinds[].kind must be one of artifact; received "behavior".'));
   assert.equal(taskContext(f.entry.run.id).contractVersion, 2);
 });

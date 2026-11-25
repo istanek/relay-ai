@@ -74,9 +74,25 @@ test("a call saved in part still names the requirement that no saved check can p
 test("a call in the shape of add and replace, copied from an earlier run, is told the one list it takes", async () => {
   const { context } = setup();
   await executeTool("set_task_contract", { objective: "Keep the notes", requirements }, context);
+  // The tool takes kinds since the owner decision of 2026-11-25 (a requirement's kind can be corrected), so the list names it.
   for (const old of ["add", "replace"])
     await assert.rejects(executeTool("revise_checks", { [old]: [{ requirement: "r1", kind: "file_exists", target: "notes.md" }] }, context),
-      new RegExp(`revise_checks\\.${old} is unknown\\. Allowed: checks, projectChecks, reviews\\.`));
+      new RegExp(`revise_checks\\.${old} is unknown\\. Allowed: checks, kinds, projectChecks, reviews\\.`));
+});
+
+// Owner decision of 2026-11-25. The one correction of a kind is said where the model writes the call, in the words
+// set_task_contract uses for the kinds, and the schema offers the one value it can take.
+test("revise_checks says which kind can be corrected, to what, and that a behavior that can be used stays one", () => {
+  for (const allowCommands of [true, false]) {
+    const tool = contractToolDefinitions(allowCommands).find(item => item.function.name === "revise_checks").function;
+    assert.ok(tool.description.endsWith("kinds: a requirement recorded as behavior that is about a file or its content, which nothing done with the page or program could "
+      + "show (a value that is computed, not written as a constant), is corrected to artifact with the reason; the correction stays visible in the result. "
+      + "A behavior that can be used stays a behavior."), tool.description);
+    const kinds = tool.parameters.properties.kinds;
+    assert.deepEqual(kinds.items.properties.kind.enum, ["artifact"]);
+    assert.deepEqual(kinds.items.required, ["requirement", "kind", "reason"]);
+    assert.deepEqual(Object.keys(tool.parameters.properties), ["checks", "kinds", "projectChecks", "reviews"]);
+  }
 });
 
 test("a role without command checks is not told about them", () => {

@@ -327,7 +327,7 @@ of a task still uses Jev as described under Selection.
 
 A passing verification proves the recorded checks against the recorded files. It does not prove that the checks are
 sufficient or that every requirement is met in substance; that is why the coordinator reads the source, and why a
-check replaced during the task is shown with the result. Shell commands and project test runners run with the
+check replaced during the task, and a requirement whose kind was corrected, is shown with the result. Shell commands and project test runners run with the
 user's rights and are not sandboxed, so a worker can change files the harness did not record; expected outputs
 belong in the contract. A worker may edit a test file as part of its work, which is one more reason the coordinator
 reads what changed.

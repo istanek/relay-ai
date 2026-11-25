@@ -349,7 +349,10 @@ checks in **Run details > Verification limits**. Passing checks supports the res
 guarantee all requested behavior. A behavior, such as "clicking Add puts the item in the cart", is
 proven only by a check that uses the page, a command or a project test, and a browser check that was
 already true before every one of its clicks and typing does not count. One that changes something and
-then returns it, such as a Reset button, does. A coding orchestrator must inspect the
+then returns it, such as a Reset button, does. A requirement about how a file is written, such as "the
+total is computed, not typed in as a number", cannot be shown by using the page; the agent can record
+that with a reason, a check of the file then proves it, and **Run details** lists the change under
+**Corrected requirement kinds**. A coding orchestrator must inspect the
 resulting files and run fresh checks itself before completion, even when the worker reports success.
 
 ### The web

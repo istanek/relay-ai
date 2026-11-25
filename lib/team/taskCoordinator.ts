@@ -3,7 +3,7 @@ import { appendTaskEvent, taskTransaction } from "../storage/taskSchema";
 import { harnessSettings } from "../storage/harnessSettings";
 import type { PlanStep, TaskContract } from "../types";
 import { assertRunMayAct } from "../agent/runLifecycle";
-import { contractDigest, readContract, type Revision } from "../harness/contract";
+import { contractDigest, readContract, type CorrectedKind, type Revision } from "../harness/contract";
 import { FILE_WRITERS } from "../tools/toolRegistry";
 
 type Binding = { run_id: string; task_id: string; work_key: string; attempt_no: number; previous_run_id: string | null; parent_run_id: string | null; resume_bound: number; state: string };
@@ -242,8 +242,8 @@ export function savedTaskContract(runId?: string): TaskContract | null {
 /**
  * Records a contract version. Only the task's active owner may do it; workers return findings instead.
  * What may change is decided by lib/harness/contract.ts before this is called; a contract that did not change
- * is not a new version, so retries never look like progress. `revisions` are the checks this version replaced after
- * work started; they are recorded with it and shown with the result.
+ * is not a new version, so retries never look like progress. `changes` are what this version revised: the checks it
+ * replaced after work started and the requirement kinds it corrected. They are recorded with it and shown with the result.
  *
  * The active owner is the task's own root run in the task's chat, acting for the bot that owns the task.
  * `actingBotId` is the bot that speaks in the run now. The owner is who acts, not whose chat it is: a coding task is
@@ -252,7 +252,9 @@ export function savedTaskContract(runId?: string): TaskContract | null {
  * (recordTaskHandoff). Compared with the chat's bot, a coordinator in a colleague's chat could never record its
  * contract, and no worker would start. A call that names no bot is judged by the chat's bot.
  */
-export function recordTaskContract(runId: string | undefined, contract: TaskContract, revisions: Revision[] = [], actingBotId?: string) {
+export function recordTaskContract(runId: string | undefined, contract: TaskContract, changes: { revisions?: Revision[]; kinds?: CorrectedKind[] } = {},
+  actingBotId?: string) {
+  const revisions = changes.revisions ?? [], kinds = changes.kinds ?? [];
   const context = taskContext(runId);
   if (!context || !runId) return;
   return taskTransaction(db(), () => {
@@ -269,8 +271,9 @@ export function recordTaskContract(runId: string | undefined, contract: TaskCont
     const version = owner.contract_version + 1;
     db().prepare("INSERT INTO task_contracts VALUES (?,?,?,?,?,?)").run(context.taskId, version, hash, JSON.stringify(contract), runId, Date.now());
     db().prepare("UPDATE agent_tasks SET contract_version=? WHERE id=?").run(version, context.taskId);
-    appendTaskEvent(db(), context.taskId, runId, revisions.length ? "checks_revised" : "contract_recorded",
-      { version, digest: hash, ...(owner.contract_version ? { previousVersion: owner.contract_version } : {}), ...(revisions.length ? { revisions } : {}) });
+    appendTaskEvent(db(), context.taskId, runId, revisions.length ? "checks_revised" : kinds.length ? "kinds_corrected" : "contract_recorded",
+      { version, digest: hash, ...(owner.contract_version ? { previousVersion: owner.contract_version } : {}), ...(revisions.length ? { revisions } : {}),
+        ...(kinds.length ? { kinds } : {}) });
     saveContract(run.conversation_id, contract);
     return { version, unchanged: false };
   });

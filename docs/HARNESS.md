@@ -14,7 +14,7 @@ Storage, file hashing and check execution are passed in by the caller, so anothe
 | Module | Holds | Entry points |
 |---|---|---|
 | `lib/harness/checks.ts` | The check vocabulary: the kinds, whether a check is well formed, which kind of requirement it can prove | `CHECK_KINDS`, `checkProblems`, `checkProves`, `normalizeCheck` |
-| `lib/harness/contract.ts` | The task contract: requirements, the check ledger, review obligations, and the status of each requirement given check results | `defineContract`, `reviseChecks`, `contractStatus`, `activeChecks`, `contractDigest`, `contractForModel`, `readContract` |
+| `lib/harness/contract.ts` | The task contract: requirements, the check ledger, review obligations, and the status of each requirement given check results | `defineContract`, `reviseChecks`, `KIND_CORRECTION`, `contractStatus`, `correctedKinds`, `activeChecks`, `contractDigest`, `contractForModel`, `readContract` |
 | `lib/harness/completion.ts` | The one decision about a final answer | `evaluateCompletion(snapshot)` |
 | `lib/harness/codingDeadEnd.ts` | The same checks failing again and again: across the batches of a coding task, and inside one batch | `detectCodingDeadEnd`, `DEAD_END_WARNING_STREAK`, `DEAD_END_STOP_STREAK`, `failureStreak`, `failedChecks`, `BATCH_REPEATED_FAILURE_LIMIT` |
 | `lib/harness/tokenBudget.ts` | Token counting, per-model calibration, the input budget of a request, compaction thresholds | `countMessages`, `TokenCalibration`, `contextBudget`, `shouldCompact` |
@@ -72,9 +72,11 @@ A contract (`TaskContract` in `lib/harness/contract.ts`) has an `objective`, `re
 user asked for, each an artifact, a behavior or a source), `checks` (`c1`, `c2`, …: the agent's tests, each for one
 requirement) and `reviews` (teammates the user asked to review, and the files they read). Its integrity rules:
 
-1. Requirements are the user's request in the agent's words. Once work has started, their text and kind do not change.
+1. Requirements are the user's request in the agent's words. Once work has started, their text does not change.
    Only a new user message changes what is asked: `POST` in `app/api/chat/route.ts` clears the conversation's contract
-   for a message that is not a continuation, and that run starts a new task.
+   for a message that is not a continuation, and that run starts a new task. A requirement's kind says how it is
+   proven, and one correction of it exists: from behavior to artifact, with a reason (`kinds` of `revise_checks`,
+   below). The kind it had stays on the requirement.
 2. Checks are a ledger: added at any time, replaced with a stated reason, never deleted. Every decision reads active
    checks only (`activeChecks`), and whether a check passes is computed by running it.
 3. A requirement is **covered** only when at least one active check can prove it (section 4) and every active check
@@ -98,10 +100,11 @@ are never reused. Before work starts, a call defines or fully redefines the cont
 `invalidatesVerification` is admitted (its `execution` in `lib/tools/toolRegistry.ts`: file writes, commands, MCP calls, image
 generation, window control) or a coding worker is dispatched. From then on `set_task_contract` with the same objective
 and requirements keeps everything and adds the checks that are new (`redefineFrozen`); with different requirements it
-is refused with a pointer to `revise_checks`. A replacement made after that point is marked `revisedAfterFreeze` and
+is refused with a pointer to `revise_checks`. A requirement whose kind was corrected is the same requirement under
+the kind it has and under the kind it had. A replacement made after that point is marked `revisedAfterFreeze` and
 is always shown with the result (`ContractStatus.revisions`).
 
-**`revise_checks`** (`reviseChecks`) takes three lists that refer to requirements and checks by id. Each item of
+**`revise_checks`** (`reviseChecks`) takes four lists that refer to requirements and checks by id. Each item of
 `checks` is one check, taken in the order given; the check's fields appear once in the tool's schema, which keeps the
 coordinator's tool definitions about 600 tokens smaller than two lists would:
 
@@ -109,6 +112,7 @@ coordinator's tool definitions about 600 tokens smaller than two lists would:
 |---|---|
 | `checks`, an item with `requirement` | A new check for that requirement. A check equal in every field to an active one (`sameSpec`) is a no-op. One that asserts the same thing as an active check after different steps (`sameSubject`) is added, and the answer says that both stay active and the older one should be replaced if it is outdated |
 | `checks`, an item with `check` and `reason` | Replaces that check: a reason of at least 10 characters, and the new check. The old check must be active and the new one must differ. A superseded one answers with the check now in force for it (`inForce`: the active end of its replacements) and both ways on: replace that check, or add a check to the requirement. One wrong check is often corrected into two, both sent as its replacement, and the second is the one refused. It stays with the old check's requirement; naming another requirement as well is refused. The old check becomes `superseded` with `supersededBy`; the new one records `replaces` and `reason`. When an identical active check already exists for that requirement, it becomes the replacement, so no scenario runs twice. An item with neither field is refused |
+| `kinds` | Corrects a requirement's kind: `requirement`, `kind` and a `reason` of at least 10 characters. One correction exists (`KIND_CORRECTION`): a requirement recorded as a **behavior** becomes an **artifact**. The schema offers `artifact` only; the other direction and a source requirement are refused, and correcting an artifact is a no-op. The requirement keeps its text and gains `corrected: { from, reason }`; the contract gets a new version and the task an event (`kinds_corrected`). It is for a requirement that is about a file or its content, which nothing done with the page or program could show: "the total is computed, not written as a constant" is 100 in every state, so a browser check of it is true before its steps, and a check of the source proves an artifact only. In three live runs the model got around that: it changed the page's visible text (2026-11-20), covered the requirement with a check that read another element (2026-11-24), and had a worker add an attribute nobody asked for, after two extra batches (2026-11-25). The harness records the reason and does not judge it; the correction is always shown with the result (below) |
 | `projectChecks` | Links project checks the harness discovered (section 9) to a requirement by name. A name the workspace does not have is refused with the list of available ones. Only a project *test* proves a behavior requirement; a build or typecheck proves an artifact only (`projectCheckRunsBehavior`) |
 | `reviews` | Adds review obligations. A reviewer must be a teammate of the owner, the owner must have `delegate_tasks`, and the paths must be exact files inside the workspace (`mergeReviews`, `dropInvalidReviews`) |
 
@@ -118,8 +122,8 @@ spelled, inherits the first baseline, so replacing a check after an edit cannot 
 
 **Limits.** 64 requirements of up to 300 characters; 200 active checks (`MAX_CHECKS`; a replacement keeps the
 number, so a full contract can still be corrected); 2,000 ledger entries including superseded ones (`MAX_LEDGER`);
-12 reviewers with 1 to 32 paths each. One call carries up to 32 checks per requirement, or 32 items of
-`revise_checks`. Each bound is defined once, where it is enforced: `CONTRACT_LIMITS` (`lib/harness/contract.ts`),
+12 reviewers with 1 to 32 paths each. One call carries up to 32 checks per requirement, or 32 checks and 16 kind
+corrections of `revise_checks`. Each bound is defined once, where it is enforced: `CONTRACT_LIMITS` (`lib/harness/contract.ts`),
 `CHECK_LIMITS` (`lib/harness/checks.ts`) and `BROWSER_LIMITS` (`electron/browser-acceptance-contract.js`); the tool
 schemas (`contractToolDefinitions`) read them, and the argument validator enforces the schema.
 
@@ -132,6 +136,13 @@ named requirements still need a check that can prove them; "Saved in part", with
 The two notes with refused changes share one sentence (correct them and send them again), and "Saved in part" does
 not name `verify_task`: the next step is the correction. An input that saves nothing (`ContractError`: for instance
 changed requirements after work started, or a limit exceeded) fails the call with its message and "Nothing was saved."
+
+**Where a corrected kind is shown.** The contract listing marks the requirement (`r3 [artifact, was behavior]`). The
+requirement's row of a saved status carries `corrected` (`RequirementStatus`), which a completed run turns into a note
+beside the replaced checks ("Requirement kinds corrected during the task: r3 from behavior to artifact (reason)",
+`completionNotes` in `lib/harness/completion.ts`), Run details lists under the requirements, and the Obsidian report
+repeats (`correctedKinds`, one reader for all three). The status a model reads leaves the field out
+(`statusForModel`): the model gave the reason itself, and it is not sent back with every verification.
 
 ## 4. The check vocabulary
 
@@ -235,7 +246,10 @@ assertion held at every look and passes after the steps, the result stays a pass
 check does not prove a **behavior** requirement (`requirementStatus`): when every check that could prove one held
 before its steps, the requirement stays unverified and "needs a check whose steps make it true", naming the checks to
 replace. For any other requirement it is a fact for the task owner, not a gate. A value that no step changes (a total
-that is the same in every state) is true at every look, so it cannot be proven this way.
+that is the same in every state) is true at every look, so it cannot be proven this way. When such a requirement is
+about how a file is written, its owner corrects its kind to artifact with a reason (`kinds` of `revise_checks`,
+section 3), and a check of the file proves it. The "needs a check" sentences do not point there: the tool's
+description does, so that a behavior that is merely hard to prove is not invited to become an artifact.
 
 ## 5. Roles
 
@@ -442,7 +456,7 @@ flowchart TD
 
 | Outcome | Meaning | What the loop does |
 |---|---|---|
-| `completed` | The work is verified, or needs no verification, and every requested review is current | Shows the notes (checks replaced during the task), optionally asks Jev (section 12), ends the run |
+| `completed` | The work is verified, or needs no verification, and every requested review is current | Shows the notes (checks replaced and requirement kinds corrected during the task), optionally asks Jev (section 12), ends the run |
 | `verify` | Verification is due | Runs `verify_task` itself, recorded as a tool call, and decides again on the result. If it still cannot reach a result, the decision becomes `blocked` with what `verify_task` reported |
 | `blocked` | Something is missing that the agent can still fix; `actions` is never empty | `handleBlocked` |
 | `stop` | Nothing the agent does can change the outcome now: an unknown action outcome, a process that has not stopped, a checker that could not run, a coding worker's handback, any unfinished state in a closing turn | Ends the run as `needs_review` with the reason |
@@ -709,6 +723,7 @@ abstract). Where they differ from the code, the code is right. What a reader of 
 |---|---|
 | Check strength is not judged | A check proves what it asserts and nothing more. The "already true before the steps" note exists only for browser checks with steps that use the page's controls; it keeps such a check from proving a behavior and is advice otherwise. A weak check of another kind passes without comment |
 | `source_read` proves behavior | `checkProves` accepts it for behavior and artifact requirements as well as source ones. Whether it should is an open decision |
+| A corrected kind is not judged | `kinds` of `revise_checks` turns a behavior requirement into an artifact for any reason of 10 characters or more. A behavior that is merely hard to prove can be corrected too, and then passes on a check of a file. What limits it: one direction, the model is told that a behavior that can be used stays one, and the correction with its reason is shown with every result. Whether a model uses it where it should, and only there, is not established: it was added after the live run of 2026-11-25 and has not run with a model since. The "needs a check" sentences do not mention it |
 | The dead-end rule counts failed checks, not progress | `failureStreak` compares which checks failed after each batch (and after each `verify_task` inside one), not the files or what the checks saw. A task whose checks can pass only after several batches is warned after the second and stopped after the third although the work moved. The texts therefore say what was counted ("the same checks failed in N consecutive batches"), the warning tells the coordinator that the next batch has to change what fails, and reporting to the user is named before `revise_checks`, which is otherwise the cheapest way to be allowed another batch. Whether the rule should also look at the files or at what a check saw is an open decision |
 | The blocked-answer counter | It is keyed by the reason text for the whole run (`handleBlocked`). Kept on purpose: counting only repeats without new evidence would loosen the guard against endless repair loops |
 | Review currency reads recorded writes only | A teammate review goes stale when `write_file`, `edit_file` or `generate_image` changed a reviewed file afterwards (`lastChange` in `lib/review/finalReviewEvidence.ts`); a file rewritten by a command does not make it stale |

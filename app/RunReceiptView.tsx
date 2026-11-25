@@ -1,6 +1,6 @@
 "use client";
 import WorkerResults from "./WorkerResults";
-import { readContract, readContractStatus } from "@/lib/harness/contract";
+import { correctedKinds, readContract, readContractStatus } from "@/lib/harness/contract";
 import TaskOversight from "./TaskOversight";
 import StageAttachments from "./StageAttachments";
 import ReleaseWorkspace from "./ReleaseWorkspace";
@@ -103,6 +103,9 @@ export default memo(function RunReceiptView({ run, stats, error, steps, stages =
       <ul>{contract.requirements.map(requirement => <li key={requirement.id}>{requirement.text}</li>)}</ul>
       {contract.checks.some(check => check.state === "superseded") && <p>Replaced checks: {contract.checks.filter(check => check.replaces)
         .map(check => `${check.id} replaced ${check.replaces}: ${check.reason ?? ""}`).join("; ")}</p>}
+      {/* The kind says how a requirement is proven. A corrected one is shown with the kind it had and the agent's reason. */}
+      {correctedKinds(contract.requirements).length > 0 && <p>Corrected requirement kinds: {correctedKinds(contract.requirements)
+        .map(item => `${item.requirement} from ${item.from} to ${item.to}: ${item.reason}`).join("; ")}</p>}
     </div>}
     {receipt.changes.length > 0 && <ul>{receipt.changes.map((change, index) => <li key={index}><code>{change.path}</code> · SHA-256 {change.sha256.slice(0, 12)}</li>)}</ul>}
     {/* Receipts written before lib/storage/receipts.ts skipped a failed call's error row hold entries without a command. */}

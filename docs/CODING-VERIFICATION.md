@@ -151,6 +151,13 @@ and a replacement made after work started is listed with the result (`Checks rep
 tool's own description tells the model never to replace a correct check to hide a defect. A coding worker has no
 contract tool and reports a wrong check in its handback.
 
+**A requirement of the wrong kind.** A requirement's text is fixed; its kind, which says how it is proven, can be
+corrected once in one direction. A requirement recorded as a behavior that is about a file or its content ("the
+total is computed, not written as a constant") can never be proven as one: nothing done with the page shows it, and
+a check of the file proves an artifact only. The owner corrects it to artifact with `kinds` of `revise_checks` and a
+reason, and the correction is listed with the result (`Requirement kinds corrected during the task: ...`). The
+harness records the reason and does not judge it ([HARNESS.md](HARNESS.md), section 3).
+
 **A checker that could not start.** `invalidCheckerReason` (`lib/review/verificationFailure.ts`) recognises two
 cases in a failed command check: the preflight refused it, or the shell could not find the command itself (a plain
 command line, `CommandNotFoundException`, and the same command name at the start of the diagnostic). An error

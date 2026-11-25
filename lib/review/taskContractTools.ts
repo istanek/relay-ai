@@ -1,7 +1,8 @@
 /**
  * The two contract tools the model uses, connected to this app's storage:
  *  - set_task_contract: what the user asked for (requirements) and the checks that prove each one;
- *  - revise_checks: add checks, replace a wrong check with a reason, link project checks, add reviewers.
+ *  - revise_checks: add checks, replace a wrong check with a reason, correct a requirement's kind, link project checks,
+ *    add reviewers.
  *
  * The rules live in lib/harness/contract.ts and lib/harness/checks.ts. This file only gathers what those pure
  * modules need (the saved contract, whether work has started, the role, the workspace) and saves the result.
@@ -10,8 +11,8 @@ import { BROWSER_ASSERTIONS, BROWSER_LIMITS, BROWSER_STEP_ACTIONS, MAX_STEP_WAIT
 import { getAgentState, getRun, listMessages, saveContract } from "../storage/db";
 import { bots, getBot } from "../team/bots";
 import { behaviorProofInWords, CHECK_KINDS, CHECK_LIMITS, REQUIREMENT_KINDS, type CheckSpec } from "../harness/checks";
-import { activeChecks, CONTRACT_LIMITS, ContractError, contractForModel, contractStatus, defineContract, reviseChecks, type ContractUpdate, type DefineInput, type Rejection,
-  type ReviseInput, type TaskContract } from "../harness/contract";
+import { activeChecks, CONTRACT_LIMITS, ContractError, contractForModel, contractStatus, correctedKinds, defineContract, KIND_CORRECTION, reviseChecks,
+  type ContractUpdate, type DefineInput, type Rejection, type ReviseInput, type TaskContract } from "../harness/contract";
 import { pathDigest } from "./pathDigest";
 import { codingChildren, codingTask, contractTakesCommands } from "../team/codingOrchestrationState";
 import { coordinatorProjectChecks } from "./codingVerification";
@@ -92,13 +93,22 @@ export function contractToolDefinitions(allowCommands: boolean): ToolDefinition[
       description: "Change the checks of the saved task contract, using the ids from the task state. checks: each item is either a new check "
         + "for a requirement, or replaces a check that is itself wrong (bad selector or expectation), with the reason; "
         + "the old check stays visible as replaced. "
-        + "Never replace a correct check to hide a real defect: fix the work instead.",
+        + "Never replace a correct check to hide a real defect: fix the work instead. "
+        // The one correction of a kind (KIND_CORRECTION in lib/harness/contract.ts), in the words set_task_contract uses for the kinds.
+        + `kinds: a requirement recorded as ${KIND_CORRECTION.from} that is about a file or its content, which nothing done with the page or program could `
+        + `show (a value that is computed, not written as a constant), is corrected to ${KIND_CORRECTION.to} with the reason; the correction stays `
+        + `visible in the result. A ${KIND_CORRECTION.from} that can be used stays a ${KIND_CORRECTION.from}.`,
       parameters: { type: "object", properties: {
         checks: { type: "array", maxItems: CONTRACT_LIMITS.reviseItems, items: { type: "object", properties: {
           requirement: text("New check: the requirement id it proves, e.g. r2.", CONTRACT_LIMITS.requirement),
           check: text("Replacement: id of the wrong check, e.g. c3.", CONTRACT_LIMITS.checkId),
           reason: text("Replacement: why the old check was wrong.", CONTRACT_LIMITS.reason),
           ...check.properties }, required: ["kind", "target"] } },
+        kinds: { type: "array", maxItems: CONTRACT_LIMITS.kindCorrections, items: { type: "object", properties: {
+          requirement: text("Requirement id, e.g. r3.", CONTRACT_LIMITS.requirement),
+          kind: { type: "string", enum: [KIND_CORRECTION.to] },
+          reason: text("Why nothing done with the page or program could show it.", CONTRACT_LIMITS.reason) },
+        required: ["requirement", "kind", "reason"] } },
         projectChecks: { type: "array", maxItems: CONTRACT_LIMITS.projectCheckLinks, items: { type: "object", properties: {
           requirement: text("Requirement id.", CONTRACT_LIMITS.requirement),
           names: { type: "array", maxItems: CONTRACT_LIMITS.projectCheckNames, items: { type: "string", maxLength: CONTRACT_LIMITS.projectCheckName } } },
@@ -154,7 +164,11 @@ export async function runContractTool(name: string, args: Record<string, unknown
   const replacedBefore = (check: TaskContract["checks"][number]) => previous?.checks.some(old => old.id === check.id && old.replaces === check.replaces);
   const revisions = contract.checks.filter(check => check.revisedAfterFreeze && check.replaces && !replacedBefore(check))
     .map(check => ({ check: check.id, replaces: check.replaces!, reason: check.reason ?? "" }));
-  const recorded = update.changed ? context.runId ? recordTaskContract(context.runId, contract, revisions, context.bot?.id) : saveContract(context.conversationId, contract) : undefined;
+  // Kinds corrected in this call: a requirement keeps its id, so the one before it is the same row of the saved contract.
+  const kinds = correctedKinds(contract.requirements.filter(requirement => !previous?.requirements.find(old => old.id === requirement.id)?.corrected));
+  const recorded = update.changed
+    ? context.runId ? recordTaskContract(context.runId, contract, { revisions, kinds }, context.bot?.id) : saveContract(context.conversationId, contract)
+    : undefined;
   if (update.changed) context.emit?.({ type: "contract", contract });
 
   const status = contractStatus(contract, null, ctx.policy);
@@ -179,7 +193,8 @@ export async function runContractTool(name: string, args: Record<string, unknown
       note,
     },
     detail: `${contract.requirements.length} requirements, ${activeChecks(contract).length} checks`
-      + (revisions.length ? `; ${revisions.length} replaced` : "") + (rejected.length ? `; ${rejected.length} not saved` : ""),
+      + (revisions.length ? `; ${revisions.length} replaced` : "") + (kinds.length ? `; ${kinds.length} kind${kinds.length === 1 ? "" : "s"} corrected` : "")
+      + (rejected.length ? `; ${rejected.length} not saved` : ""),
   };
 }
 
