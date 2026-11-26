@@ -81,15 +81,24 @@ is there and visible, its text, a form value or a count; it does not read a styl
 
 This release provides Windows installers for x64 (Intel/AMD) and ARM64. The ARM64 installer is cross-built and
 checked for its architecture on the x64 build machine; running it on a Windows ARM computer remains the test that
-counts. macOS and Linux ARM64 packages are built separately and are added to the release once they have been
-checked on their own platforms; until then the latest packages are 2.7.0 for macOS on Apple Silicon and 2.6.0 for
-Linux ARM64. Windows installers are unsigned.
+counts. macOS packages are built separately and are added to the release once they have been checked there; until
+then the latest package is 2.7.0 for macOS on Apple Silicon. Windows installers are unsigned.
+
+Linux ARM64 packages (AppImage and tar.gz) are attached, built and checked on Linux ARM64. They contain one fix
+that follows the `v2.8.0` tag: on Linux with Wayland, **Screenshot** and **Share screen** stopped with "Listing
+windows took too long", because Electron never finishes listing windows and screens together there. The desktop's
+own dialog (xdg-desktop-portal) now chooses the screen or window; Relay lists that choice as **Chosen in the system
+picker**, and selecting it starts the capture. Checked on Hyprland. Windows, macOS and Linux on X11 are unchanged.
+See [Screen sharing in the Linux guide](../LINUX-PREVIEW.md#screen-sharing). Linux packages are unsigned.
 
 ## Installation and feedback
 
 Close Relay AI, choose x64 for Intel/AMD Windows or ARM64 for Windows on ARM, and keep the existing installation
 folder. The installer does not remove the application profile, chats, bot settings or workspace. Verify **2.8.0**
 in Settings > About after launching.
+
+On Linux, close Relay AI, make the AppImage executable and start it in place of the previous one; the profile,
+chats, bot settings and workspace stay where they are.
 
 Use the [tester guide](TESTING-2.8.0.md). When reporting a failure, include the full exported run record from Run
 details, the model and provider of each bot, the Windows architecture and the expected versus actual result.

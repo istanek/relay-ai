@@ -70,6 +70,18 @@ The Linux window has no native frame. The app draws its own title bar with minim
 On Hyprland, which has no minimized state, minimize hides the window and maximize toggles fullscreen; the tray icon or
 starting the app again brings the window back. Windows and macOS keep their native frames.
 
+## Screen sharing
+
+On Wayland, **Screenshot** and **Share screen** go through the desktop portal (xdg-desktop-portal with PipeWire; on
+Hyprland, xdg-desktop-portal-hyprland). The portal's own dialog chooses the screen, window or region; Relay then
+lists that one choice as **Chosen in the system picker**, and selecting it starts the capture without a second
+dialog. **Refresh windows** opens the dialog again. Relay waits up to three minutes for an answer, and does not
+reopen the dialog by itself when its window regains focus (`usesSystemPicker` and `createScreenPicker` in
+`electron/screen-sharing.js`). Electron cannot list windows and screens together on Wayland: that listing never
+returns, which is why releases up to the `v2.8.0` tag stopped with "Listing windows took too long". Native window
+control is not available on Linux; sharing is read-only. On X11 the app lists windows and monitors itself, as on
+Windows.
+
 ## Desktop credentials
 
 Saved keys are encrypted with the operating system's secret store, so the graphical session needs a working one:
@@ -197,8 +209,9 @@ Three more scripts drive the managed vLLM and the model library with a real GPU 
 controls) and `scripts/check-linux-connection-persistence.mjs` (keyring, saved connections and restart, with dummy
 credentials and no model).
 
-These checks cover what they name. Long agent runs, delegation, screen sharing through the desktop portal and
-Linux x64 need their own runs, reported with their measured results in a dated report.
+These checks cover what they name. Long agent runs, delegation and Linux x64 need their own runs, reported with
+their measured results in a dated report. Screen sharing through the desktop portal needs a person to answer the
+portal dialog, so no script checks it; it was checked by hand on Hyprland ARM64 on 26 November 2026.
 
 ## References
 
