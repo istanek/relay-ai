@@ -3,7 +3,7 @@ import { windowControls } from "./window-controls.js";
 import { desktopMenu, screenSources } from "./desktop-platform.js";
 import { createWindowCatalog } from "./window-catalog.js";
 import { createMonitorCaptureGuard } from "./monitor-capture.js";
-import { createScreenPicker } from "./screen-sharing.js";
+import { createScreenPicker, usesSystemPicker } from "./screen-sharing.js";
 import { createWindowInput } from "./window-input.js";
 import { createChromeTabBridge } from "./chrome-tab-bridge.js";
 import { createChromeTabTrustStore } from "./chrome-tab-trust.js";
@@ -424,7 +424,8 @@ function createWindow(url) {
   }
   if (trusted) {
     const captureGuard = createMonitorCaptureGuard(window);
-    const picker = createScreenPicker({ windowCatalog: process.platform === 'win32' ? createWindowCatalog() : undefined, getSources: options => screenSources({ platform: process.platform, getStatus: kind => systemPreferences.getMediaAccessStatus(kind), getSources: opts => desktopCapturer.getSources(opts) }, options), contents: window.webContents,
+    const picker = createScreenPicker({ windowCatalog: process.platform === 'win32' ? createWindowCatalog() : undefined,
+      systemPicker: usesSystemPicker({ ozonePlatform: app.commandLine.getSwitchValue('ozone-platform') }), getSources: options => screenSources({ platform: process.platform, getStatus: kind => systemPreferences.getMediaAccessStatus(kind), getSources: opts => desktopCapturer.getSources(opts) }, options), contents: window.webContents,
       origin: new URL(url).origin, path: portable ? '/portable' : '/', onStop: () => { captureGuard.reset(); globalThis.__sparkScreenStop?.(); } });
     screenPicker = picker;
     // Load only when Chrome sharing is requested. A damaged optional trust file

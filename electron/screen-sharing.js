@@ -1,10 +1,25 @@
+/**
+ * Whether the desktop's own picker (xdg-desktop-portal ScreenCast) chooses the source. On Linux Wayland, listing
+ * 'window' and 'screen' together never resolves in Electron 44 (measured on Hyprland, 26 November 2026), while a
+ * 'screen' listing opens the portal picker once, which offers screens and windows alike, and returns the one chosen.
+ */
+export function usesSystemPicker({ platform = process.platform, ozonePlatform = '', sessionType = process.env.XDG_SESSION_TYPE } = {}) {
+  return platform === 'linux' && (ozonePlatform || sessionType || '').toLowerCase() === 'wayland';
+}
+// The person answers the portal dialog while listing runs, so the budget is human time, not native enumeration time.
+const SYSTEM_PICKER_TIMEOUT_MS = 180_000;
+
 /** Metadata-only enumeration. Pixels come exclusively from the explicitly selected stream. */
-export function createScreenPicker({ getSources, contents, origin, path = '/portable', now = Date.now, onStop = () => {}, sourceTimeoutMs = 10_000, windowCatalog }) {
+export function createScreenPicker({ getSources, contents, origin, path = '/portable', now = Date.now, onStop = () => {}, sourceTimeoutMs, windowCatalog, systemPicker = false }) {
+  sourceTimeoutMs ??= systemPicker ? SYSTEM_PICKER_TIMEOUT_MS : 10_000;
+  const types = systemPicker ? ['screen'] : ['window', 'screen'];
+  const timeoutMessage = systemPicker ? 'The system screen picker was not answered in time. Choose Refresh windows to open it again.'
+    : 'Listing windows took too long. Restore the window, then choose Refresh windows.';
   let sources = [], selected = null, granted = null, expires = 0, active = false, revision = 0;
   const valid = () => { try { const url = new URL(contents.getURL()); return !contents.isDestroyed() && url.origin === origin && url.pathname === path; } catch { return false; } };
   const reset = () => { revision++; selected = null; granted = null; sources = []; active = false; windowCatalog?.reset(); onStop(); };
   return {
-    reset,
+    reset, systemPicker,
     active: () => active && valid(),
     target: () => active && valid() ? granted : null,
     async availability() {
@@ -30,8 +45,8 @@ export function createScreenPicker({ getSources, contents, origin, path = '/port
       let listed;
       try {
         listed = await Promise.race([
-          getSources({ types: ['window', 'screen'], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false }),
-          new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Listing windows took too long. Restore the window, then choose Refresh windows.')), sourceTimeoutMs); }),
+          getSources({ types, thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false }),
+          new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(timeoutMessage)), sourceTimeoutMs); }),
         ]);
       } finally { clearTimeout(timer); }
       if (ticket !== revision || !valid()) throw new Error('Screen selection was cancelled.');
@@ -40,7 +55,8 @@ export function createScreenPicker({ getSources, contents, origin, path = '/port
         catch { /* Optional app labels/restore choices must not hide valid Electron sources. */ }
         if (ticket !== revision || !valid()) throw new Error('Screen selection was cancelled.');
       }
-      sources = listed.map(({ id, name }) => ({ id, name: name.slice(0, 240) }));
+      // The portal names its single source after the type requested, even when a window was chosen in its dialog.
+      sources = listed.map(({ id, name }) => ({ id, name: systemPicker ? 'Chosen in the system picker' : name.slice(0, 240) }));
       expires = now() + 60_000;
       return sources;
     },

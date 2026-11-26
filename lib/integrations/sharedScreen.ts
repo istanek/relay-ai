@@ -4,7 +4,7 @@ import { attachmentImageEvidence } from "../tools/imageEvidence";
 import { log } from "../platform/log";
 import { destructiveCommand } from "../security/commandSafety";
 
-export type ScreenPicker = { availability?(): Promise<{ available: boolean; reason?: string }>; restorableWindows?(): { token: string; name: string; application: string }[]; restore?(token: string): Promise<unknown>; sources(): Promise<{ id: string; name: string }[]>; select(id: string): void | Promise<void>; reset(): void; active(): boolean; target?(): { id: string; name: string } | null; monitorExcludesApp?: boolean };
+export type ScreenPicker = { availability?(): Promise<{ available: boolean; reason?: string }>; restorableWindows?(): { token: string; name: string; application: string }[]; restore?(token: string): Promise<unknown>; sources(): Promise<{ id: string; name: string }[]>; select(id: string): void | Promise<void>; reset(): void; active(): boolean; target?(): { id: string; name: string } | null; monitorExcludesApp?: boolean; systemPicker?: boolean };
 export type ScreenAction = { action: "scroll" | "click" | "type" | "fill" | "key"; frame_id: string; x?: number; y?: number; steps?: number; text?: string; key?: string };
 export type ScreenInputApproval = "each_action" | "session";
 type InputBridge = { nativeAvailable?: boolean; inspect(sourceId: string, signal?: AbortSignal): Promise<Record<string, unknown>>; execute(target: Record<string, unknown>, action: ScreenAction, signal: AbortSignal): Promise<unknown>; restoreFocus?(target: Record<string, unknown>, signal: AbortSignal): Promise<boolean | void> };

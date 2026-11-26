@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createScreenPicker } from '../electron/screen-sharing.js';
+import { createScreenPicker, usesSystemPicker } from '../electron/screen-sharing.js';
 
 function fixture(getSources, options = {}) {
   const contents = { mainFrame: {}, getURL: () => 'http://localhost:3210/', isDestroyed: () => false };
@@ -16,6 +16,25 @@ test('picker lists every genuine native source without thumbnails or invented ca
   });
   assert.deepEqual(await picker.sources(), sources.map(({ id, name }) => ({ id, name })));
   assert.throws(() => picker.select('window:minimized-or-protected'), /available window/);
+});
+
+test('Linux Wayland uses the portal picker: screen-only listing, human-time budget, chosen source grants capture', async () => {
+  assert.equal(usesSystemPicker({ platform: 'linux', ozonePlatform: 'wayland' }), true);
+  assert.equal(usesSystemPicker({ platform: 'linux', ozonePlatform: '', sessionType: 'wayland' }), true);
+  assert.equal(usesSystemPicker({ platform: 'linux', ozonePlatform: 'x11', sessionType: 'wayland' }), false);
+  assert.equal(usesSystemPicker({ platform: 'win32', ozonePlatform: '', sessionType: 'wayland' }), false);
+  let now = 0;
+  const { picker, contents, handle } = fixture(async options => {
+    assert.deepEqual(options, { types: ['screen'], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false });
+    now += 60_000; // the person takes a minute in the portal dialog
+    return [{ id: 'screen:1:0:s', name: 'Entire screen' }];
+  }, { systemPicker: true, now: () => now });
+  assert.equal(picker.systemPicker, true);
+  assert.deepEqual(await picker.sources(), [{ id: 'screen:1:0:s', name: 'Chosen in the system picker' }]);
+  picker.select('screen:1:0:s'); assert.equal(picker.pendingFor(contents), true);
+  assert.deepEqual(handle(), { video: { id: 'screen:1:0:s', name: 'Chosen in the system picker' } });
+  const slow = fixture(() => new Promise(() => {}), { systemPicker: true, sourceTimeoutMs: 10 });
+  await assert.rejects(slow.picker.sources(), /system screen picker was not answered in time/);
 });
 
 test('refresh disarms an old selection before enumeration resolves or fails', async () => {
