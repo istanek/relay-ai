@@ -9,7 +9,14 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 2.8.0. A change made after a release is listed here until the next one.
+The source is ahead of 2.8.0 by the changes below. A change made after a release is listed here until the next one.
+
+- **A scheduled task calls its MCP server without waiting for you.** In Auto mode a scheduled run no longer pauses
+  before a call to an MCP server because it has already read a result. Before, a task that works through an MCP
+  server stopped at its second call on every run, waited 15 minutes for an answer nobody was there to give, and the
+  schedule paused itself after three such runs. Commands and installs in a scheduled run still ask after it has
+  read the web or an MCP result, and a chat that holds Gmail, Drive or Calendar content still asks before every
+  MCP call ([AUTONOMY.md](../AUTONOMY.md), section 5).
 
 ## Published releases
 

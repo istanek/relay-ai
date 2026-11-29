@@ -26,6 +26,13 @@ import { toolNames, toolSpec } from "./toolRegistry";
  *   Chrome tab or an MCP result - the run itself or any other run of its task. Nobody is watching a scheduled run,
  *   and its answer is the only place a surprise would show.
  *
+ * Owner's decision of 2026-11-29: in a scheduled run, mcp_call is no longer one of the calls held after outside
+ * content. A task whose work is an MCP server reads a result with its first call, so the rule held its second call
+ * every day, with nobody there to answer, and the schedule paused itself after three such runs. The server is one the
+ * user added and enabled in Settings, Auto mode is the user's choice that calls to it run, and Settings, the README
+ * and FEATURES.md already said that a scheduled run asks before commands and installs. An MCP result still counts as
+ * outside content for those, and in a chat with Google content every mcp_call still asks.
+ *
  * Not covered, and said so in the docs: web_search and x_search queries (they go to the configured search provider,
  * not to an address the content chose), a link the browser follows by a click, and commands in an interactive Auto run
  * after reading the web, where the existing destructive-command checks (lib/security/commandSafety.ts) still apply.
@@ -94,6 +101,8 @@ export function untrustedContentRisk(tool: string, args: Record<string, unknown>
   }
   if (!runsCode(tool) && !commands.length) return null;
   if (google) return { kind: "untrusted-content", match: GOOGLE, reason: `This chat holds ${GOOGLE}, which can contain instructions written by someone else.` };
+  // A scheduled run's call to an enabled MCP server follows the approval mode, like an interactive run's (see above).
+  if (tool === "mcp_call" && !commands.length) return null;
   const source = unattendedRun(context.runId) ? untrustedResultInRun(context.runId) : null;
   return source ? { kind: "untrusted-content", match: `${source} result`, reason: "This scheduled run has read outside content that can contain instructions written by someone else, and nobody is watching it." } : null;
 }
