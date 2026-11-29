@@ -17,6 +17,13 @@ The source is ahead of 2.8.0 by the changes below. A change made after a release
   schedule paused itself after three such runs. Commands and installs in a scheduled run still ask after it has
   read the web or an MCP result, and a chat that holds Gmail, Drive or Calendar content still asks before every
   MCP call ([AUTONOMY.md](../AUTONOMY.md), section 5).
+- **A scheduled task keeps one chat.** Every run of a task, **Run now** included, continues in the chat of its last
+  run instead of opening a new one, so a daily task no longer adds a chat to the list each day. The bot has its
+  earlier runs there, summarised as in any long chat. A new chat is opened when you deleted the last one or gave
+  the task another bot, and a run that is due while someone is working in that chat waits for it. Because the
+  earlier runs are in the chat, a web page or MCP result one of them read counts for the next: commands and
+  installs ask from the start of a run, not only after its own first read ([AUTONOMY.md](../AUTONOMY.md),
+  sections 5 and 6).
 
 ## Published releases
 

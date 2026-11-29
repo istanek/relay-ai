@@ -599,6 +599,9 @@ a repeating interval, or on a cron schedule with a timezone. A task's workspace 
 you create it, so later settings changes do not redirect it. Three failures in a row pause a task
 until you resume it. History for each task shows its last 20 runs.
 
+A task keeps one chat: every run, **Run now** included, continues in it instead of opening a new
+one, and the bot sees its earlier runs there. If you delete that chat, the next run opens a new one.
+
 ---
 
 ## The optional reviewer
