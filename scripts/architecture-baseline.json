@@ -5,7 +5,7 @@
     "functionsOver100Lines": 59,
     "functionsOver200Lines": 18,
     "longestFunctionLines": 1634,
-    "linesOver160Chars": 4078,
+    "linesOver160Chars": 4071,
     "dbFanIn": 137,
     "sqlModulesOutsideDataLayer": 86,
     "largestImportCycle": 161,
@@ -14,11 +14,11 @@
     "brokenDocLinks": 0
   },
   "details": {
-    "sourceFiles": 518,
+    "sourceFiles": 519,
     "libFolders": {
       "lib (root)": 1,
       "lib/agent": 33,
-      "lib/client": 24,
+      "lib/client": 25,
       "lib/harness": 7,
       "lib/integrations": 39,
       "lib/memory": 8,
@@ -34,7 +34,7 @@
     "longestFunctions": [
       "1634 lines  Home  app/page.tsx:247",
       "688 lines  runChatWithAccounts  lib/agent/llm.ts:110",
-      "632 lines  ScreenShare  app/ScreenShare.tsx:49",
+      "636 lines  ScreenShare  app/ScreenShare.tsx:49",
       "414 lines  performTool  lib/tools/tools.ts:608",
       "413 lines  pageAgent  electron/browser-page.js:20",
       "409 lines  AgentSettings  app/AgentSettings.tsx:66",
