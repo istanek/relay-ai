@@ -107,9 +107,21 @@ export function selectModelFiles(manifest: HubManifest, format: ModelFormat, fil
   if (parts.length !== total || new Set(parts.map(f => Number(f.path.match(/-(\d+)-of-/)![1]))).size !== total || parts.some(f => { const n = Number(f.path.match(/-(\d+)-of-/)![1]); return n < 1 || n > total; })) throw new Error("The GGUF shard set is incomplete.");
   return parts.sort((a,b) => a.path.localeCompare(b.path));
 }
+/**
+ * The image projector that goes with a GGUF download, or why none does. A projector the repository has is left out
+ * when it cannot be paired with the chosen weights with certainty (selectImageProjector refuses,
+ * lib/models/modelVision.ts): the weights are a complete text model without it, the review says why, and Prepare image
+ * support on the installed model gives the same reason. Until 2026-11-30 the refusal left the compatibility check
+ * without a result, so a repository with a GGUF the pairing did not know could not be downloaded at all (owner's
+ * report: unsloth/Inkling-2-Mini-GGUF, whose dspark drafter counted as a second model).
+ */
+function downloadProjector(manifest: HubManifest, format: ModelFormat, file?: string): { projector?: HubFile; withheld?: string } {
+  if (format !== "gguf") return {};
+  try { return { projector: selectImageProjector(manifest.files, file) }; }
+  catch (error) { return { withheld: (error as Error).message }; }
+}
 function preparedModelFiles(manifest: HubManifest, format: ModelFormat, file?: string): HubFile[] {
-  const weights = selectModelFiles(manifest, format, file);
-  const projector = format === "gguf" ? selectImageProjector(manifest.files, file) : undefined;
+  const weights = selectModelFiles(manifest, format, file), { projector } = downloadProjector(manifest, format, file);
   return projector ? [...weights, projector] : weights;
 }
 const memoryHeaders = new Map<string, ModelMemoryMetadata>();
@@ -137,11 +149,11 @@ async function downloadAssessment(manifest: HubManifest, format: ModelFormat, fi
   const context = format === 'safetensors' && usesVllm() ? vllmSettings().contextTokens : requestedWindow(localWindowSetting()).tokens;
   const fit = assessModelFit({ hardware: hardware || await modelHardware(modelHome(), refresh), weightBytes: selected.filter(f => /\.(gguf|safetensors)$/i.test(f.path)).reduce((sum, f) => sum + f.bytes, 0), downloadBytes: selected.reduce((sum, f) => sum + f.bytes, 0), metadata,
     contextTokens: context, customRuntime: !!process.env.LLAMA_EXTRA_ARGS?.trim(), cpuOnly: process.env.LLAMA_NGL === "0" });
-  const projector = format === "gguf" ? selectImageProjector(manifest.files, file) : undefined;
+  const { projector, withheld } = downloadProjector(manifest, format, file);
   if (projector) {
     fit.imageComponent = { file: projector.path, bytes: projector.bytes };
     fit.reasons.push("Includes the image projector. Image encoding adds runtime memory beyond these file sizes; support is confirmed only after the server loads it.");
-  }
+  } else if (withheld) fit.imageWithheld = withheld;
   signal?.throwIfAborted();
   if (format === "gguf") for (const candidate of manifest.files.filter(f => isModelWeightFile(f.path) && Number(f.path.match(/-(\d+)-of-\d+\.gguf$/i)?.[1] || 1) === 1)) {
     try { const bytes = preparedModelFiles(manifest, format, candidate.path).reduce((sum, f) => sum + f.bytes, 0); if (bytes < fit.weightBytes && bytes > 0) fit.alternatives.push({ file: candidate.path, bytes }); } catch { /* Incomplete shards are not alternatives. */ }

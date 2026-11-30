@@ -21,6 +21,8 @@ export type ModelFit = {
   title: string; reasons: string[]; suggestions: string[];
   hardware: HardwareSnapshot; downloadBytes: number; weightBytes: number;
   imageComponent?: { file: string; bytes: number };
+  /** Why the repository's image projector does not go with this download (lib/models/modelLibrary.ts downloadProjector). */
+  imageWithheld?: string;
   contextTokens: number; kvBytes: number | null; overheadBytes: number; estimatedBytes: number | null;
   memoryBudget: number | null; memoryLabel: string; diskEnough: boolean | null;
   alternatives: { file: string; bytes: number }[];

@@ -135,6 +135,40 @@ test("named Nemotron projectors pair with NVFP4 weights and exclude correction/d
   assert.throws(() => selectImageProjector(files.map(file => file.path === `mmproj-${family}-BF16.gguf` ? { ...file, sha256: undefined } : file), selected), /checksum/);
 });
 
+// File layout read from unsloth/Inkling-2-Mini-GGUF at 8078d149286eec7193795413b9e0643da6d11fa1 (owner's report of
+// 2026-11-30: its compatibility check gave no result and nothing could be downloaded). Bytes here are mock payloads.
+test("a DSpark drafter beside the weights is no second model: the Inkling repository pairs its projector", async () => {
+  setup(); const h = await hub();
+  const family = "Inkling-2-Mini", selected = `${family}-UD-Q8_K_XL.gguf`, drafter = Buffer.from("drafter");
+  const drafters = [`dspark-${family}-Q8_0.gguf`, `dspark-${family}-Q8_0_Old.gguf`, `dspark/dspark-${family}-BF16.gguf`];
+  h.state.files = new Map([
+    ...["UD-IQ1_M", "UD-Q4_K_M", "UD-Q8_K_XL"].map(quant => [`${family}-${quant}.gguf`, weight]), ...drafters.map(path => [path, drafter]),
+    [`Mainline_Support/${family}-UD-Q8_K_XL.gguf_file`, weight], ["imatrix_unsloth.gguf_file", Buffer.from("imatrix")],
+    ["mmproj-BF16.gguf", Buffer.from("GGUF alternative projector")], ["mmproj-F16.gguf", pixels], ["mmproj-F32.gguf", Buffer.from("GGUF larger projector")],
+  ]);
+  for (const path of drafters) assert.equal(isModelWeightFile(path), false, path);
+  const fit = await checkModelDownload("owner/model", revision, "gguf", selected);
+  assert.deepEqual(fit.imageComponent, { file: "mmproj-F16.gguf", bytes: pixels.length });
+  assert.equal(fit.imageWithheld, undefined); assert.equal(fit.downloadBytes, weight.length + pixels.length);
+  assert.ok(fit.alternatives.every(item => !item.file.includes("dspark")), "a drafter is not offered as a smaller variant");
+});
+
+test("a projector that cannot be paired does not stop the download: the weights come without it and the review says why", async () => {
+  setup(); const h = await hub(), selected = "Model-Q4_K_M.gguf";
+  h.state.files = new Map([[selected, weight], ["helper-Model-Q8_0.gguf", Buffer.from("a companion of a kind not known here")], ["mmproj-F16.gguf", pixels]]);
+  const fit = await checkModelDownload("owner/model", revision, "gguf", selected);
+  assert.equal(fit.imageComponent, undefined); assert.match(fit.imageWithheld, /different model families/);
+  assert.equal(fit.downloadBytes, weight.length);
+  const job = await startModelDownload("owner/model", revision, "gguf", selected, { autoSetup: false });
+  const done = await settled(job.id); assert.equal(done.status, "completed", done.error);
+  const metadata = JSON.parse(readFileSync(join(done.destination, "spark-model.json"), "utf8"));
+  assert.deepEqual(metadata.files, [selected]); assert.equal(metadata.imageProjector, undefined);
+  assert.ok(h.requests.every(url => !url.includes("mmproj")), "the projector was not fetched");
+  // Asked for image support later, the installed model gives the same reason and stays a text model.
+  await assert.rejects(checkModelImageSupport(join(done.destination, selected)), /different model families/);
+  assert.equal(modelImageSupport(join(done.destination, selected), modelHome()).status, "unprepared");
+});
+
 test("existing snapshot adds only the missing component, reuses verified files, and repairs a missing component", async () => {
   setup(); const h = await hub(), s = snapshot(), before = readFileSync(s.file);
   assert.equal(modelImageSupport(s.file, modelHome()).status, "unprepared");

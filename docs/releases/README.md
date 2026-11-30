@@ -30,6 +30,12 @@ The source is ahead of 2.8.0 by the changes below. A change made after a release
   finds any of them. An earlier run's chat is listed again while something is running in it, and all of a task's
   chats are when you delete the task. After an update, the earlier chats of tasks you already have leave the list
   the same way ([AUTONOMY.md](../AUTONOMY.md), section 6).
+- **A repository with extra GGUF files downloads again.** A model repository that ships a file the image pairing
+  did not know, such as the DSpark drafter of `unsloth/Inkling-2-Mini-GGUF`, ended its compatibility check with
+  "different model families" and could not be downloaded at all. A DSpark drafter is now known as a companion
+  file, like an MTP drafter, and is no longer offered as a model. For any other repository whose image component
+  cannot be paired with certainty, the model downloads for text and the review says why under **No image component
+  selected** ([MODEL-COMPATIBILITY.md](../MODEL-COMPATIBILITY.md)).
 - **Editing an MCP server shows less.** The editor of a saved server shows its name, the **Enabled for agent**
   switch and the keys it needs. Transport, executable, arguments, working directory and the complete environment
   are under **Connection details**, folded until you open them; a server you are adding starts with them open.

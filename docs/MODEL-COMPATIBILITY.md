@@ -103,10 +103,13 @@ negative result before creating a job or preparing a runtime.
 ## Images with a local GGUF model
 
 The GGUF selector lists model weights, excluding image components, importance
-matrices and MTP helper files. For a matching image component, **Image component
-included** shows its filename, size and the total download including the weights.
-An ambiguous pairing blocks preparation rather than choosing an arbitrary file.
-**No image component selected** does not claim that a model supports images.
+matrices, MTP and DSpark drafters and correction components. For a matching image
+component, **Image component included** shows its filename, size and the total
+download including the weights. An ambiguous pairing leaves the image component
+out rather than choosing an arbitrary file: the model downloads for text, **No
+image component selected** says why, and **Prepare image support** on the
+installed model gives the same reason. Without a reason, **No image component
+selected** does not claim that a model supports images.
 
 Previously downloaded models from a pinned Hugging Face repository can offer
 **Prepare image support** in the model's **Details** under **Installed** (the row's

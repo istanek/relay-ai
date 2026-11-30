@@ -337,7 +337,8 @@ export default function ModelLibrary({ onDownloaded, disabled = false, view = "g
               {gguf && assessment && <div className={styles.downloadPackage} role="note" aria-label="Image support in download">
                 <strong>{assessment.imageComponent ? "Image component included" : "No image component selected"}</strong>
                 {assessment.imageComponent ? <><p>{assessment.imageComponent.file} · {sizes(assessment.imageComponent.bytes)}</p><p>Total download: {sizes(assessment.downloadBytes)} including model weights and the image component.</p><small>After loading, the running server confirms whether images are supported.</small></>
-                  : <p>Image input has not been verified for this download.</p>}
+                  : <p>{assessment.imageWithheld ? `The model downloads for text. ${assessment.imageWithheld}`
+                    : "Image input has not been verified for this download."}</p>}
               </div>}
               {!managedVllm && <label className="sp-files-only"><input type="checkbox" checked={filesOnly} onChange={event => { setFit(null); setRiskAccepted(""); setFilesOnly(event.target.checked); }} />Download files only — I will manage the server separately</label>}
               {assessment?.status === "not-recommended" && assessment.diskEnough !== false && <label className="sp-files-only"><input type="checkbox" checked={riskAccepted === fitKey} onChange={event => setRiskAccepted(event.target.checked ? fitKey : "")} />I understand this model is not recommended here. Download anyway (for another computer or manual configuration).</label>}
