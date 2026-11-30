@@ -410,3 +410,17 @@ test("main model can delegate and then synthesize worker evidence in its normal 
   const { entry } = parent(temp.path); const result = await executeRun(entry);
   assert.equal(result.run.status, "completed"); assert.match(result.answer, /Synthesized/); assert.equal(delegatedRuns(entry.run.id).length, 1);
 });
+
+// Owner's decision of 2026-11-30 (lib/tools/untrustedContent.ts): the exemption from the scheduled-run rule is the user's.
+test("only the task editor's own true lets a task run commands unattended; an edit that does not say so turns it off", async () => {
+  await setup();
+  assert.equal(task().unattended_commands, 0, "off unless asked for");
+  for (const value of [1, "true", "1", {}, null]) assert.equal(task({ unattended_commands: value }).unattended_commands, 0, `${JSON.stringify(value)} is not the checkbox`);
+  const request = body => new Request("http://localhost/api/tasks", { method: "POST", headers: { origin: "http://localhost", "content-type": "application/json" }, body: JSON.stringify(body) });
+  const draft = { name: "Site refresh", prompt: "Refresh the site and push it.", model: "test-model", endpoint: "test", next_run: Date.now() + 3600000, interval_minutes: 60 };
+  const created = await (await POST(request({ action: "create", ...draft, unattended_commands: true }))).json();
+  const saved = created.tasks.find(item => item.name === "Site refresh");
+  assert.equal(saved.unattended_commands, 1, "the editor's checkbox");
+  const edited = await (await POST(request({ action: "update", id: saved.id, ...draft, next_run: saved.next_run, prompt: "Refresh the site." }))).json();
+  assert.equal(edited.tasks.find(item => item.id === saved.id).unattended_commands, 0, "a new wording without the checkbox is not exempt");
+});

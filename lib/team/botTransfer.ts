@@ -162,7 +162,7 @@ export async function importBotBundle(token: string, signal?: AbortSignal) {
       ...(bot.endpoint ? mappedModel(options, bot.endpoint, bot.model) : {}) }));
     setSetting("bot_profiles", JSON.stringify([...profiles.filter(bot => !mappedBots.some(b => b.id === bot.id)), ...mappedBots]));
     const insert = db().prepare(`INSERT INTO scheduled_tasks (id,bot_id,name,prompt,workspace,endpoint,model,enabled,next_run,interval_minutes,cron,timezone,created) VALUES (?,?,?,?,?,?,?,0,?,?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET bot_id=excluded.bot_id,name=excluded.name,prompt=excluded.prompt,workspace=excluded.workspace,endpoint=excluded.endpoint,model=excluded.model,enabled=0,next_run=excluded.next_run,interval_minutes=excluded.interval_minutes,cron=excluded.cron,timezone=excluded.timezone,run_requested=0,last_error=''`);
+      ON CONFLICT(id) DO UPDATE SET bot_id=excluded.bot_id,name=excluded.name,prompt=excluded.prompt,workspace=excluded.workspace,endpoint=excluded.endpoint,model=excluded.model,enabled=0,next_run=excluded.next_run,interval_minutes=excluded.interval_minutes,cron=excluded.cron,timezone=excluded.timezone,run_requested=0,last_error='',unattended_commands=0`);
     for (const task of bundle.tasks) {
       const model = mappedModel(options, task.endpoint, task.model), workspace = options.workspaces.find(w => w.from === task.workspace)?.to || task.workspace;
       insert.run(options.mode === "copy" ? randomUUID() : task.id, botIds.get(task.bot_id)!, task.name, task.prompt, workspace, model.endpoint, model.model, task.next_run, task.interval_minutes, task.cron, task.timezone, Date.now());

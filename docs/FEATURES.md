@@ -516,6 +516,14 @@ commands and installs too. The card says why it paused. A scheduled task waits 1
 answer to any approval card; unanswered, it stops without the action, so your other scheduled tasks
 are not held up.
 
+A task whose job is to run commands after it has read something, such as rebuilding a site and
+pushing it, would stop there every time. For such a task turn on **Run commands without waiting for
+me** in its editor: its runs then follow your approval mode, as a chat you start yourself does. Only
+you can turn it on, a task a bot scheduled or one you imported starts without it, and the editor
+says what you give up: what the task reads can contain someone else's instructions, and nobody is
+watching a scheduled run. Commands that always ask, and a chat with Gmail, Drive or Calendar
+content, still wait for you.
+
 An ordinary approval card offers **Approve once**, **Approve and stop asking** and **Reject and stop**.
 Actions requiring individual consent, including Fixer repair commands, do not offer **Approve and stop asking**.
 "Approve and stop asking" switches to Auto from the card itself, without opening settings and

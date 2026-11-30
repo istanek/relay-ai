@@ -221,6 +221,17 @@ enabled, and it follows the approval mode as in an interactive run: Auto sends i
 rule held it too, so a task that works through an MCP server stopped at its second call on every occurrence. What
 the server returns still counts as outside content for the commands and installs above.
 
+A task can be exempted from this rule (owner's decision, 2026-11-30): **Run commands without waiting for me** in the
+task editor, off by default (`scheduled_tasks.unattended_commands`). The runs of such a task, and their workers, are
+then treated as a run the user started: after outside content, commands and installs follow the approval mode, so
+Auto runs them and Ask shows its card. It exists for a task whose work after its reads is commands, such as one that
+rebuilds a site and pushes it; without it that task stops at its first command on every occurrence. Only the user
+sets it: `schedule_task` has no such argument, a task a bot scheduled starts without it, and an import neither brings
+it nor keeps it on a task it replaces. An edit saves what the editor's checkbox says. What the exemption gives up is
+the reason for the rule: a page or MCP result the task reads can ask for a command, and in Auto it runs with nobody
+watching. The Google rules above, the commands that ask in Auto mode as well (section 4) and the 15 minutes a card
+waits are unchanged.
+
 A consultation or a specialist is refused instead of asked and told to hand the address back to its parent. A coding
 worker's request is shown in the coordinator's chat. Rejecting stops the run, as for any other action.
 
@@ -279,8 +290,9 @@ model's time that every short completion has (`completeText`; [ARCHITECTURE.md](
 
 **Unattended runs.** A scheduled run is told that nobody will answer questions or approve actions and that it should
 state its assumptions and cover the time since the previous run (`scheduledRunInstruction`). Approvals still apply:
-a card waits 15 minutes, then the run stops, so that one unanswered question does not hold every other task. A
-recurring run does not add lessons to the bot's memory.
+a card waits 15 minutes, then the run stops, so that one unanswered question does not hold every other task. After
+outside content a scheduled run asks before commands and installs even in Auto mode, unless the task is exempted in
+its editor (section 5). A recurring run does not add lessons to the bot's memory.
 
 **Failures.** A run that ends `completed` or `needs_review` delivered an answer. Any other end counts as a failure: a
 one-time task pauses at once, a recurring one after three failures in a row (`SCHEDULE_FAILURE_LIMIT`), and the
@@ -293,8 +305,8 @@ folder; changing only the instructions keeps the next occurrence. Deleting a tas
 task definitions as one JSON file and imports such a file (`lib/team/botTransfer.ts`). API keys, connection addresses,
 chats, memory and workspace files are not in it, and known credentials found in the text are redacted. The import
 first reports what is missing on this computer (connections, models, folders, skills, MCP servers) without running
-a task or a model request beyond listing models. Every imported task arrives paused, and the approval mode of the
-receiving computer is kept.
+a task or a model request beyond listing models. Every imported task arrives paused and without the exemption of
+section 5, and the approval mode of the receiving computer is kept.
 
 ## 7. Limits and Stop
 

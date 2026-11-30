@@ -175,7 +175,8 @@ and publishing installers is described in [docs/RELEASING.md](docs/RELEASING.md)
 - **Always asked.** Auto mode still stops for a command that ends other processes, deletes outside the working
   folder, powers the computer down, changes disks or the registry, rewrites Git history or reaches for the saved
   keys. Changes to operating-system scheduled tasks and services ask individually in both modes. In a chat that
-  holds Google content, and in a scheduled run that has read the web, commands and installs ask as well.
+  holds Google content, and in a scheduled run that has read the web, commands and installs ask as well, unless you
+  exempted that task in its editor.
 - **Logs.** `logs/spark-chat.log` in the profile records run, tool, provider and scheduler events as JSON lines,
   and never prompts, message content, credentials or response bodies.
 - **Conditions.** Scheduled tasks run only while the app is open and the computer is awake. Provider usage,

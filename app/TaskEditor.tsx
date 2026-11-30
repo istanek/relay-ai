@@ -21,6 +21,7 @@ export default function TaskEditor({ task, bot, endpoints, choice, workspace, on
   const [timezone, setTimezone] = useState(task?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const [model, setModel] = useState(task?.model || bot.model || choice?.model || ""), [endpoint, setEndpoint] = useState(task?.endpoint || bot.endpoint || choice?.endpoint || endpoints[0]?.id || "");
   const [busy, setBusy] = useState(false), [preview, setPreview] = useState<number[]>([]), [previewError, setPreviewError] = useState("");
+  const [unattended, setUnattended] = useState(Boolean(task?.unattended_commands));
   const reviewDraft: TaskReviewDraft = { bot_id: bot.id, name, prompt, endpoint, model, workspace: task?.workspace || workspace || "",
     schedule: { kind: kind as TaskReviewDraft["schedule"]["kind"], start: date, interval, cron, timezone } };
   useEffect(() => {
@@ -44,7 +45,7 @@ export default function TaskEditor({ task, bot, endpoints, choice, workspace, on
     event.preventDefault(); setBusy(true);
     try { await onSave({ action: task ? "update" : "create", id: task?.id, bot_id: bot.id, name, prompt, model, endpoint,
       next_run: task && date === localDate(task.next_run) ? task.next_run : new Date(date).getTime(), interval_minutes: kind === "interval" ? interval : 0,
-      cron: kind === "cron" ? cron : "", timezone }); } finally { setBusy(false); }
+      cron: kind === "cron" ? cron : "", timezone, unattended_commands: unattended }); } finally { setBusy(false); }
   }}>
     <h2>{task ? `Edit ${task.name}` : `New task for ${bot.name}`}</h2>
     <label>Task name<input required maxLength={100} value={name} onChange={event => setName(event.target.value)} placeholder="Morning research brief" /></label>
@@ -60,6 +61,22 @@ export default function TaskEditor({ task, bot, endpoints, choice, workspace, on
       {!!preview.length && <p aria-label="Next scheduled times">Next: {preview.map(time => new Date(time).toLocaleString(undefined, { timeZone: timezone, timeZoneName: "short" })).join(" · ")}</p>}
     </div>}
     <div className="sp-task-fields"><label>Connection<select aria-label="Connection" required value={endpoint} onChange={event => { setEndpoint(event.target.value); setModel(endpoints.find(item => item.id === event.target.value)?.models[0] || ""); }}>{endpoint && !endpoints.some(item => item.id === endpoint) && <option value={endpoint}>{endpoint} (unavailable)</option>}{endpoints.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}</select></label><label>Model<input required list="task-models" value={model} onChange={event => setModel(event.target.value)} /><datalist id="task-models">{(endpoints.find(item => item.id === endpoint)?.models || []).map(item => <option key={item} value={item} />)}</datalist></label></div>
+    <div className="sp-task-unattended">
+      <label className="sp-bot-check">
+        <input type="checkbox" checked={unattended} onChange={event => setUnattended(event.target.checked)} />
+        Run commands without waiting for me, even after reading the web or an MCP server
+      </label>
+      <p className="sp-modal-note">
+        Off: once a run of this task has read a web page, search results or an MCP result, each command or installation
+        waits 15 minutes for your approval and then the run stops. On: they follow your approval mode, as in a chat you
+        start yourself, so in Auto they run.
+      </p>
+      {unattended && <p role="note" className="sp-modal-warn">
+        What the task reads can contain instructions written by someone else, and nobody is watching a scheduled run. Turn
+        this on only for a task whose sources you trust. Commands that always ask, and a chat that holds Gmail, Drive or
+        Calendar content, still wait for you.
+      </p>}
+    </div>
     <p className="sp-modal-note">Workspace: {task?.workspace || workspace || "Current workspace"}. This folder and model are saved with the task. {task && "Saving keeps its paused or scheduled state."}</p>
     <div className="sp-task-actions"><button type="submit" disabled={busy || !model || !endpoint || (kind === "cron" && !preview.length)}>{busy ? "Saving…" : task ? "Save changes" : "Create task"}</button><button type="button" disabled={busy} onClick={onCancel}>Cancel</button></div>
   </form>;

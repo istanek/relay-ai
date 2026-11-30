@@ -299,6 +299,8 @@ export function db(): DatabaseSync {
   // Recurring schedules pause after three failed runs in a row, not after the first (1.0.6).
   addColumn(handle, "scheduled_tasks", "consecutive_failures", "INTEGER NOT NULL DEFAULT 0");
   addColumn(handle, "scheduled_tasks", "bot_id", "TEXT NOT NULL DEFAULT 'spark'");
+  // The user's switch in the task editor: this task's runs are not held after outside content (lib/tools/untrustedContent.ts).
+  addColumn(handle, "scheduled_tasks", "unattended_commands", "INTEGER NOT NULL DEFAULT 0");
   addColumn(handle, "conversations", "bot_id", "TEXT NOT NULL DEFAULT 'spark'");
   addColumn(handle, "messages", "bot_snapshot", "TEXT NOT NULL DEFAULT ''");
   addColumn(handle, "runs", "bot_snapshot", "TEXT NOT NULL DEFAULT ''");

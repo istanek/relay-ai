@@ -36,7 +36,10 @@ function taskInput(input: Record<string, unknown>) {
   if (typeof next !== "number" || !Number.isSafeInteger(next) || (!cron && (next < Date.now() - 60000 || next > Date.now() + 366 * 86400000))) throw new Error("Choose a start time within the next year.");
   if (typeof interval !== "number" || !Number.isInteger(interval) || (interval !== 0 && (interval < 5 || interval > 525600))) throw new Error("Repeat interval must be zero (once), or 5 to 525600 minutes.");
   if (cron && interval) throw new Error("Choose either cron or an interval, not both.");
-  return { name, prompt, model, endpoint: endpoint.id, next, interval, cron, timezone, botId };
+  // Only the literal true of the task editor's checkbox turns it on: a task a bot schedules (lib/team/agentScheduling.ts)
+  // passes named fields and never this one.
+  const unattended = input.unattended_commands === true ? 1 : 0;
+  return { name, prompt, model, endpoint: endpoint.id, next, interval, cron, timezone, botId, unattended };
 }
 export function createTask(input: Record<string, unknown>) {
   if (scheduledTasks().length >= 100) throw new Error("The task library is full. Remove a task first.");
@@ -44,8 +47,9 @@ export function createTask(input: Record<string, unknown>) {
   // Capture the selected workspace now; later settings changes must not redirect a task.
   const workspace = ensureWorkspace(workspaceRoot());
   const id = newId();
-  db().prepare(`INSERT INTO scheduled_tasks (id,name,prompt,workspace,endpoint,model,next_run,interval_minutes,created,cron,timezone,bot_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(id, value.name, value.prompt, workspace, value.endpoint, value.model, value.next, value.interval, Date.now(), value.cron, value.timezone, value.botId);
+  db().prepare(`INSERT INTO scheduled_tasks (id,name,prompt,workspace,endpoint,model,next_run,interval_minutes,created,cron,timezone,bot_id,unattended_commands)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(id, value.name, value.prompt, workspace, value.endpoint, value.model, value.next, value.interval, Date.now(), value.cron, value.timezone, value.botId, value.unattended);
   pinGoogleTaskAccounts(id, value.botId);
   return scheduledTasks().find(task => task.id === id)!;
 }
@@ -58,8 +62,9 @@ export function updateTask(id: string, input: Record<string, unknown>) {
     // An unchanged past start time is valid when only editing instructions.
     const value = taskInput({ ...input, next_run: input.next_run === task.next_run ? Math.max(Date.now(), task.next_run) : input.next_run });
     const sameTiming = value.cron === task.cron && value.timezone === task.timezone && value.interval === task.interval_minutes && (value.cron || input.next_run === task.next_run);
-    db().prepare(`UPDATE scheduled_tasks SET name=?,prompt=?,endpoint=?,model=?,next_run=?,interval_minutes=?,cron=?,timezone=?,bot_id=? WHERE id=?`)
-      .run(value.name, value.prompt, value.endpoint, value.model, sameTiming ? task.next_run : value.next, value.interval, value.cron, value.timezone, value.botId, id);
+    db().prepare(`UPDATE scheduled_tasks SET name=?,prompt=?,endpoint=?,model=?,next_run=?,interval_minutes=?,cron=?,timezone=?,bot_id=?,unattended_commands=?
+      WHERE id=?`)
+      .run(value.name, value.prompt, value.endpoint, value.model, sameTiming ? task.next_run : value.next, value.interval, value.cron, value.timezone, value.botId, value.unattended, id);
     pinGoogleTaskAccounts(id, value.botId);
     db().exec("COMMIT");
   } catch (error) { db().exec("ROLLBACK"); throw error; }

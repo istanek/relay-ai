@@ -17,6 +17,13 @@ The source is ahead of 2.8.0 by the changes below. A change made after a release
   schedule paused itself after three such runs. Commands and installs in a scheduled run still ask after it has
   read the web or an MCP result, and a chat that holds Gmail, Drive or Calendar content still asks before every
   MCP call ([AUTONOMY.md](../AUTONOMY.md), section 5).
+- **A scheduled task can run its commands without waiting for you.** A scheduled run that has read the web or an MCP
+  result asks before every command and installation, in Auto mode too, and stops after 15 minutes without an
+  answer. A task whose work is commands, such as one that rebuilds a site and pushes it, therefore stopped on every
+  run. Its editor now has **Run commands without waiting for me**: with it the task's runs follow your approval mode
+  as a chat you start yourself does. It is off by default, only you can turn it on (not a bot, and not an imported
+  file), and the editor says what it gives up. Commands that always ask and chats with Gmail, Drive or Calendar
+  content still ask ([AUTONOMY.md](../AUTONOMY.md), section 5).
 - **A scheduled task keeps one chat.** Every run of a task, **Run now** included, continues in the chat of its last
   run instead of opening a new one, so a daily task no longer adds a chat to the list each day. Each run starts
   from a short summary of the earlier ones rather than their full text, which stays in the chat. A new chat is

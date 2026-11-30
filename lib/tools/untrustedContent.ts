@@ -33,6 +33,15 @@ import { toolNames, toolSpec } from "./toolRegistry";
  * and FEATURES.md already said that a scheduled run asks before commands and installs. An MCP result still counts as
  * outside content for those, and in a chat with Google content every mcp_call still asks.
  *
+ * Owner's decision of 2026-11-30: a task can be exempted from the scheduled-run rule. The rest of that task's work is
+ * commands (it writes a site and pushes it with git after reading its MCP server and the web), so with the rule it
+ * stopped at its first command every day, as it had at its second MCP call. The exemption is one switch on the task
+ * (scheduled_tasks.unattended_commands), off by default, which only the user sets, in the task editor: a task a bot
+ * schedules never has it, and an import clears it. With it the task's runs and their workers are treated as a run
+ * the user started: commands and installs follow the approval mode after outside content. Everything else stays: the
+ * Google rules above, the commands that ask in Auto mode as well (lib/security/commandSafety.ts), and the 15 minutes
+ * an unanswered card waits in a scheduled run.
+ *
  * Not covered, and said so in the docs: web_search and x_search queries (they go to the configured search provider,
  * not to an address the content chose), a link the browser follows by a click, and commands in an interactive Auto run
  * after reading the web, where the existing destructive-command checks (lib/security/commandSafety.ts) still apply.
@@ -53,14 +62,24 @@ function webTargets(tool: string, args: Record<string, unknown>): URL[] {
   });
 }
 
-/** The run, or the run its delegated or coding worker belongs to, was started by a schedule rather than a person. */
-export function unattendedRun(runId?: string): boolean {
+/**
+ * The schedule that started the run, or the run its delegated or coding worker belongs to; null for a run a person
+ * started. exempt: the user's switch on that task (scheduled_tasks.unattended_commands). A task that is gone has none.
+ */
+function startingSchedule(runId?: string): { exempt: boolean } | null {
+  const scheduled = "SELECT t.unattended_commands AS exempt FROM scheduled_task_runs s LEFT JOIN scheduled_tasks t ON t.id=s.task_id WHERE s.run_id=?";
   let id = runId;
   for (let depth = 0; id && depth < 8; depth++) {
-    if (db().prepare("SELECT 1 FROM scheduled_task_runs WHERE run_id=?").get(id)) return true;
+    const row = db().prepare(scheduled).get(id) as { exempt: number | null } | undefined;
+    if (row) return { exempt: row.exempt === 1 };
     id = (db().prepare("SELECT parent_run_id FROM delegated_runs WHERE run_id=?").get(id) as { parent_run_id: string } | undefined)?.parent_run_id;
   }
-  return false;
+  return null;
+}
+
+/** The run, or the run its delegated or coding worker belongs to, was started by a schedule rather than a person. */
+export function unattendedRun(runId?: string): boolean {
+  return startingSchedule(runId) !== null;
 }
 
 /**
@@ -108,6 +127,8 @@ export function untrustedContentRisk(tool: string, args: Record<string, unknown>
   if (google) return { kind: "untrusted-content", match: GOOGLE, reason: `This chat holds ${GOOGLE}, which can contain instructions written by someone else.` };
   // A scheduled run's call to an enabled MCP server follows the approval mode, like an interactive run's (see above).
   if (tool === "mcp_call" && !commands.length) return null;
-  const source = unattendedRun(context.runId) ? untrustedResultInRun(context.runId) : null;
+  const schedule = startingSchedule(context.runId);
+  // The user's switch on the task: its runs are not held after outside content, like a run the user started.
+  const source = schedule && !schedule.exempt ? untrustedResultInRun(context.runId) : null;
   return source ? { kind: "untrusted-content", match: `${source} result`, reason: "This scheduled run has read outside content that can contain instructions written by someone else, and nobody is watching it." } : null;
 }

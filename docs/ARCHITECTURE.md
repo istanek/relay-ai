@@ -124,8 +124,8 @@ edited or regenerated. Continue resumes an unfinished task from its recorded evi
   (`lib/tools/untrustedContent.ts`). In a chat that holds Gmail, Drive or Calendar content: `fetch_page` or a browser
   `open` of an address whose host the user's own message does not name, every `mcp_call`, and every call that runs a
   command. In a scheduled run that has read outside text (the `UNTRUSTED_RESULT_TOOLS`): every call that runs a
-  command. An interactive run that only read the web is not paused; the destructive-command checks still apply to
-  it. [AUTONOMY.md](AUTONOMY.md) has the full rule.
+  command, unless the user exempted its task in the task editor. An interactive run that only read the web is not
+  paused; the destructive-command checks still apply to it. [AUTONOMY.md](AUTONOMY.md) has the full rule.
 - **Approvals.** `approveCodingAction` (`lib/tools/toolApprovals.ts`) asks in Ask mode for the tools whose entry says
   `asksFirst` (file writes, commands, MCP calls, installs, bot changes); Auto mode runs them but still asks for
   anything beyond the task (`lib/security/commandSafety.ts`, `lib/tools/toolApprovalPolicy.ts`).

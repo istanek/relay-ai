@@ -120,3 +120,14 @@ test("delegated workers cannot schedule, and the catalog, label and timing texts
   assert.deepEqual([describeTiming(0, "", "UTC"), describeTiming(45, "", "UTC"), describeTiming(60, "", "UTC"), describeTiming(180, "", "UTC"), describeTiming(1440, "", "UTC"), describeTiming(4320, "", "UTC"), describeTiming(0, "*/5 * * * *", "UTC")],
     ["Once", "Every 45 minutes", "Every hour", "Every 3 hours", "Every day", "Every 3 days", "Cron */5 * * * * (UTC)"]);
 });
+
+// Owner's decision of 2026-11-30 (lib/tools/untrustedContent.ts): only the user exempts a task, in its editor.
+test("a schedule a bot creates cannot run commands unattended: the tool has no such argument and the task is created without it", async () => {
+  const { entry, conv, context } = setup();
+  await assert.rejects(executeTool("schedule_task", { ...hourly, unattended_commands: true }, context), /unattended_commands is unknown/);
+  assert.equal(pendingApprovals(conv.id).length, 0); assert.equal(scheduledTasks().length, 0);
+  const action = executeTool("schedule_task", hourly, context);
+  const approval = await pending(conv.id);
+  decideApproval(approval.id, entry.run.id, true); await action;
+  assert.equal(scheduledTasks()[0].unattended_commands, 0);
+});

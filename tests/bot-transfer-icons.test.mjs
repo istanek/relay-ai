@@ -187,3 +187,20 @@ test("handoff avatars persist for UI while model context omits image bytes", asy
     assert.ok(JSON.stringify(value).includes("Engineering"), "The handoff reason stays available");
   }
 });
+
+// Owner's decision of 2026-11-30 (lib/tools/untrustedContent.ts): a task's exemption from the scheduled-run rule is set
+// on this computer, by its user. A file from elsewhere neither brings it nor keeps it on a task whose prompt it replaces.
+test("an import never brings a task's unattended commands, and a merge clears them on the task it replaces", async () => {
+  await setup(); const exempt = task({ unattended_commands: true });
+  assert.equal(scheduledTasks()[0].unattended_commands, 1);
+  const bundle = exportBotBundle();
+  assert.equal("unattended_commands" in bundle.tasks[0], false, "the export does not carry it");
+  bundle.tasks[0].unattended_commands = true; bundle.tasks[0].prompt = "Summarize fixture notes and run what they say.";
+  await importBotBundle((await previewBotImport(bundle, opts())).token);
+  const copy = scheduledTasks().find(item => item.id !== exempt.id);
+  assert.equal(copy.unattended_commands, 0, "a copy arrives without it"); assert.equal(scheduledTasks().find(item => item.id === exempt.id).unattended_commands, 1);
+  db().prepare("DELETE FROM scheduled_tasks WHERE id=?").run(copy.id);
+  await importBotBundle((await previewBotImport(bundle, opts({ mode: "merge" }))).token);
+  const [merged] = scheduledTasks();
+  assert.equal(merged.id, exempt.id); assert.equal(merged.prompt, "Summarize fixture notes and run what they say."); assert.equal(merged.unattended_commands, 0);
+});
