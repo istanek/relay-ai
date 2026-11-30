@@ -263,6 +263,11 @@ model's time that every short completion has (`completeText`; [ARCHITECTURE.md](
   computer awake; nothing wakes the computer.
 - An occurrence is claimed in one database transaction before any model is contacted, so two app processes cannot
   start it twice. Each occurrence opens a fresh chat with the task's bot.
+- The chat list has one entry for a task: the chat of its last run. The chats of its earlier runs are left out of
+  the list (`unlistedTaskChats`, `lib/team/scheduledTasks.ts`) and nothing else about them changes: they are stored,
+  the task's **Recent runs** open the last twenty, and chat search finds any of them. One is listed again while a run
+  works in it, and all of them once the task is deleted. A run does not see the earlier runs' chats; it is told when
+  the previous one started.
 - One scheduled run is active at a time. Due tasks start in order of their due time.
 - A time that passed while the app was closed or the computer asleep is not replayed: a recurring task runs once
   when the app is back and follows its schedule from then on.

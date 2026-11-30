@@ -20,6 +20,23 @@ export function scheduledTasks(): ScheduledTask[] {
 export function taskHistory(id: string) {
   return db().prepare(`SELECT r.* FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id WHERE t.task_id=? ORDER BY r.started DESC LIMIT 20`).all(id);
 }
+/**
+ * The chats the chat list leaves out (app/api/conversations/route.ts): those of a task's earlier runs. Every occurrence
+ * opens a chat of its own, and the list has one entry for the task, the chat of its last run (scheduled_tasks.last_run),
+ * however often the task has run. Owner's decision of 2026-11-30: until then each of them stayed in the list, one more
+ * for each day of a daily task.
+ *
+ * Only the list changes. An earlier run's chat is stored and opens like any chat: from the task's Recent runs
+ * (taskHistory, the last twenty), from chat search (any of them), and it is listed again while a run is working in it,
+ * so that nothing runs out of sight. A deleted task has no rows here, so its chats are ordinary chats again.
+ */
+export function unlistedTaskChats(): Set<string> {
+  const rows = db().prepare(`SELECT DISTINCT r.conversation_id FROM scheduled_task_runs s JOIN scheduled_tasks t ON t.id=s.task_id
+    JOIN runs r ON r.id=s.run_id LEFT JOIN runs last ON last.id=t.last_run
+    WHERE (last.conversation_id IS NULL OR r.conversation_id<>last.conversation_id)
+      AND NOT EXISTS (SELECT 1 FROM runs working WHERE working.conversation_id=r.conversation_id AND working.status='running')`).all();
+  return new Set((rows as { conversation_id: string }[]).map(row => row.conversation_id));
+}
 function taskInput(input: Record<string, unknown>) {
   const text = (key: string, max: number) => {
     const value = input[key];

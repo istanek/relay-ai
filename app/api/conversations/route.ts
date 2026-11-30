@@ -9,6 +9,7 @@ import { isPortableFixer } from "@/lib/integrations/portableFixer";
 import { searchConversations } from "@/lib/storage/conversationSearch";
 import { codingActivities } from "@/lib/team/codingActivity";
 import { attemptActivities } from "@/lib/agent/attemptActivity";
+import { unlistedTaskChats } from "@/lib/team/scheduledTasks";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,12 +28,15 @@ export async function GET(request?: Request) {
   // Coding attempts are already shown inside their task and in Open coding details.
   // Keep their records and detail routes, but do not duplicate each attempt as another sidebar chat.
   const codingChildren = new Set((codingStore().prepare("SELECT r.conversation_id FROM coding_workers w JOIN runs r ON r.id=w.run_id").all() as { conversation_id: string }[]).map(row => row.conversation_id));
+  // A scheduled task has one entry, the chat of its last run; its earlier runs' chats open from the task's Recent runs.
+  const earlierTaskRuns = unlistedTaskChats();
   const latest = new Map((db().prepare(`SELECT r.id, r.conversation_id, r.status, r.ended FROM conversations c JOIN runs r ON r.rowid = (
     SELECT recent.rowid FROM runs recent WHERE recent.conversation_id = c.id ORDER BY (recent.status='running') DESC, recent.started DESC, recent.rowid DESC LIMIT 1
   )`).all() as { id: string; conversation_id: string; status: RunStatus; ended: number | null }[]).map(run => [run.conversation_id, run]));
   const activities = attemptActivities([...latest.values()].map(run => run.id));
   const coding = codingActivities([...latest.values()].map(run => run.id), activities);
-  return Response.json({ conversations: listConversations().filter(conversation => !codingChildren.has(conversation.id)).map(conversation => ({ ...conversation,
+  const listed = listConversations().filter(conversation => !codingChildren.has(conversation.id) && !earlierTaskRuns.has(conversation.id));
+  return Response.json({ conversations: listed.map(conversation => ({ ...conversation,
     activity: activities.get(latest.get(conversation.id)?.id ?? ""), running: activities.get(latest.get(conversation.id)?.id ?? "")?.running ?? false,
     lastRunStatus: latest.get(conversation.id)?.status, lastRunEnded: latest.get(conversation.id)?.ended ?? null,
     lastRunId: latest.get(conversation.id)?.id, awaitingApproval: (activities.get(latest.get(conversation.id)?.id ?? "")?.pendingApprovals ?? 0) > 0,

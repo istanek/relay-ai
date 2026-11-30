@@ -24,6 +24,12 @@ The source is ahead of 2.8.0 by the changes below. A change made after a release
   as a chat you start yourself does. It is off by default, only you can turn it on (not a bot, and not an imported
   file), and the editor says what it gives up. Commands that always ask and chats with Gmail, Drive or Calendar
   content still ask ([AUTONOMY.md](../AUTONOMY.md), section 5).
+- **A scheduled task has one entry in the chat list.** Every run of a task still opens a chat of its own, and the
+  list now shows only the chat of the task's last run, so a daily task no longer adds an entry each day. The chats
+  of earlier runs are kept: **Recent runs** on the task's card in **Tasks** opens the last 20, and **Search chats**
+  finds any of them. An earlier run's chat is listed again while something is running in it, and all of a task's
+  chats are when you delete the task. After an update, the earlier chats of tasks you already have leave the list
+  the same way ([AUTONOMY.md](../AUTONOMY.md), section 6).
 - **Editing an MCP server shows less.** The editor of a saved server shows its name, the **Enabled for agent**
   switch and the keys it needs. Transport, executable, arguments, working directory and the complete environment
   are under **Connection details**, folded until you open them; a server you are adding starts with them open.

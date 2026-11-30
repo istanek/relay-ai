@@ -612,6 +612,11 @@ a repeating interval, or on a cron schedule with a timezone. A task's workspace 
 you create it, so later settings changes do not redirect it. Three failures in a row pause a task
 until you resume it. History for each task shows its last 20 runs.
 
+Every run opens a chat of its own, and the chat list shows one of them for a task: the chat of its
+last run. The chats of earlier runs open from **Recent runs** on the task's card, and **Search
+chats** finds any of them. An earlier run's chat is in the list again while something is running in
+it, and all of a task's chats are when you delete the task.
+
 ---
 
 ## The optional reviewer

@@ -14,6 +14,7 @@ import { pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { POST } from "../app/api/tasks/route.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
+import { GET as chatList } from "../app/api/conversations/route.ts";
 
 const initial = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -65,6 +66,30 @@ test("Run now executes a paused recurring task once without resuming its schedul
   tickTasks(); await settleTasks(); tickTasks(Date.now() + 3600000); await settleTasks();
   assert.equal(provider.requests.length, 1); assert.equal(scheduledTasks()[0].enabled, 0);
   assert.equal(taskHistory(scheduled.id).length, 1);
+});
+
+// Owner's decision of 2026-11-30: a daily task added a chat to the list every day. Every run keeps a chat of its own;
+// what changed is the list, which has one entry for the task (lib/team/scheduledTasks.ts unlistedTaskChats).
+test("the chat list has one entry for a task, the chat of its last run; the earlier chats stay stored", async () => {
+  await setup(); const scheduled = task({ interval_minutes: 5 }), own = createConversation("A chat of the user's");
+  const listed = async () => (await (await chatList()).json()).conversations.map(chat => chat.id).sort();
+  for (let occurrence = 0, due = Date.now(); occurrence < 3; occurrence++, due += 3600000) { tickTasks(due); await settleTasks(); }
+  const chats = taskHistory(scheduled.id).map(run => run.conversation_id), last = getRun(scheduledTasks()[0].last_run).conversation_id;
+  assert.equal(new Set(chats).size, 3, "every occurrence opened a chat of its own");
+  const [first, second] = chats.filter(id => id !== last);
+  assert.deepEqual(await listed(), [own.id, last].sort(), "the list has the last run's chat and the user's own");
+  assert.ok(getConversation(first) && listMessages(first).some(row => row.content === "Finished fixture work."), "an earlier run's chat is stored whole");
+  assert.equal(listConversations().length, 4, "only the list route leaves them out");
+
+  const entry = beginRun(first, getRun(scheduledTasks()[0].last_run).workspace, "test", "test-model");
+  assert.deepEqual(await listed(), [own.id, last, first].sort(), "a chat with a working run is listed: nothing runs out of sight");
+  stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); entry.dispose();
+  assert.deepEqual(await listed(), [own.id, last].sort());
+
+  deleteConversation(last);
+  assert.deepEqual(await listed(), [own.id], "deleting the task's entry does not bring an older one back");
+  changeTask(scheduled.id, "delete");
+  assert.deepEqual(await listed(), [own.id, first, second].sort(), "a deleted task's chats are ordinary chats again");
 });
 
 test("queued manual runs persist across reopening, preserve timing and can be cancelled", async () => {
