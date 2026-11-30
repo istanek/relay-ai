@@ -128,3 +128,28 @@ test('repeated bounded projections of a large attached document retain explicit 
   const earlier = render(1600, new Set([row.id]));
   assert.ok(earlier.includes(row.id)); assert.ok(!earlier.includes(correction.id));
 });
+
+// A scheduled task's occurrences share one chat (lib/team/scheduledTasks.ts taskChat, 2026-11-29), and each brings the
+// task's prompt again. Projected with the omitted human rows, a daily task's prompt came back once per earlier day.
+test("of a scheduled task's prompts in its chat only the newest is human context; what the user wrote there stays", () => {
+  const f = fixture();
+  db().prepare("INSERT INTO scheduled_tasks (id,name,prompt,workspace,endpoint,model,next_run,created) VALUES ('daily','Daily','Refresh',?,'test','fixture',0,0)").run(f.temp.path);
+  const occurrence = text => {
+    const id = f.run(); db().prepare('INSERT INTO scheduled_task_runs VALUES (?,?)').run('daily', id);
+    return { id, row: addMessage(f.chat.id, 'user', text, { runId: id }) };
+  };
+  const first = occurrence('Refresh the site.');
+  const steering = addMessage(f.chat.id, 'user', 'Keep the footer as it is.', { runId: first.id });
+  finishRun(first.id, 'completed');
+  const manual = f.run(), asked = addMessage(f.chat.id, 'user', 'From now on add an archive page too.', { runId: manual });
+  finishRun(manual, 'completed');
+  const second = occurrence('Refresh the site and its archive.');
+  const human = humanConversationContext(f.chat.id, second.id);
+  assert.deepEqual(human.messages.map(row => row.messageId), [steering.id, asked.id, second.row.id], 'the first occurrence\'s prompt is gone, a message typed during it is not');
+  assert.deepEqual(human.messages.map(row => row.order), [1, 2, 3]);
+  assert.doesNotMatch(human.references, /^Refresh the site\.$/m);
+  finishRun(second.id, 'completed');
+  const followUp = f.run(), more = addMessage(f.chat.id, 'user', 'Continue with the archive.', { runId: followUp });
+  assert.deepEqual(humanConversationContext(f.chat.id, followUp).messages.map(row => row.messageId), [steering.id, asked.id, second.row.id, more.id],
+    'a follow-up in the chat still has the newest occurrence\'s prompt');
+});

@@ -56,6 +56,9 @@ export type TurnConfig = {
   outputReserve?: number;
   /** A run's first request: history compacted for a smaller window than this one is restored when it fits. */
   restoreHistory?: boolean;
+  /** The first request of a scheduled task's occurrence: the earlier runs of the chat its occurrences share are set aside
+   * behind the compacted memory, whatever room the window has (lib/prompt/assembly.ts planContextWithMemory). */
+  setAside?: boolean;
   /** A cap below the connection's Reasoning choice: output recovery and closing answers ("low"), auxiliary text ("off"). */
   reasoningEffort?: ReasoningFloor;
   /** The run's Reasoning choice, resolved when it starts and again for a handoff recipient (lib/models/modelReasoning.ts);

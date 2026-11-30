@@ -600,7 +600,9 @@ you create it, so later settings changes do not redirect it. Three failures in a
 until you resume it. History for each task shows its last 20 runs.
 
 A task keeps one chat: every run, **Run now** included, continues in it instead of opening a new
-one, and the bot sees its earlier runs there. If you delete that chat, the next run opens a new one.
+one. Each run starts from a short summary of the earlier ones, not from their full text, so a daily
+task does not get slower and more expensive with every day; the earlier runs stay in the chat for
+you to read and for the bot to look up. If you delete that chat, the next run opens a new one.
 
 ---
 

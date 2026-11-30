@@ -605,7 +605,7 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
   // History compacted for a smaller window (or before this version, which kept no record) comes back whole at a run's
   // first request when it fits well below the threshold: a larger model, or a raised window, gets the whole history. It is
   // processed again from its start, so no earlier run's turn keeps its reasoning (lib/prompt/reasoningEcho.ts).
-  if (cfg.restoreHistory && (state.compaction ? state.compaction.limit < limit : omittedKeys.size > 0)) {
+  if (cfg.restoreHistory && !cfg.setAside && (state.compaction ? state.compaction.limit < limit : omittedKeys.size > 0)) {
     const whole = echo && echoAt(newestMessageId(conversationId), []), full = messageUnits(conversationId, count, cfg.runContext, "full", whole, workspace);
     if (count.messages(wire(full)) <= COMPACTION.target * budget) { units = full; omittedKeys = new Set(); memory = ""; task = ""; restore = true; echo = whole; }
   }
@@ -743,7 +743,14 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
   // lib/harness/tokenBudget.ts): compact() left half of the room below it to append into. Only a step at this window counts.
   const record = state.compaction;
   const previous = !restore && record !== null && record.limit === limit ? record : null;
-  if (!shouldCompact(before, budget, previous) && before - margin <= ceiling) return plan;
+  // A scheduled task's occurrences share one chat (lib/team/scheduledTasks.ts taskChat), and each is a request of its
+  // own: its first request (cfg.setAside) takes a step that omits the chat's earlier runs, the units before its own
+  // block, however much room the window has. They go behind the compacted memory like any omitted unit, so the
+  // occurrence starts from a summary of them and history_recall still has them. Without it a daily task sent every
+  // earlier day again with each request, until the window was full (1M tokens: a week of runs before the first step).
+  const ownBlock = (list: Unit[]) => cfg.setAside ? Math.max(0, list.findIndex(unit => unit.block === "current")) : 0;
+  const earlierRuns = (list: Unit[]) => list.slice(0, ownBlock(list)).filter(unit => !kept(unit));
+  if (!earlierRuns(selected).length && !shouldCompact(before, budget, previous) && before - margin <= ceiling) return plan;
 
   // One compaction step, down to COMPACTION.target of the budget: it packs the oldest observations and omits the oldest units,
   // never an indispensable one. A rebuilt memory gets up to MEMORY_RESERVE_TOKENS. The same target in the plan for the
@@ -797,6 +804,8 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
       fresh.push(unit); base = count.messages(wire(work));
     }
   };
+  for (const unit of earlierRuns(work)) { work.splice(work.indexOf(unit), 1); fresh.push(unit); }
+  if (fresh.length) base = count.messages(wire(work));
   step(() => base + allowance() > goal);
   // A response limit below the one the budget reserves (a caller's own max_tokens) can leave less room: go on until it fits.
   step(() => base - margin > ceiling);
