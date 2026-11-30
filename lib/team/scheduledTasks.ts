@@ -1,8 +1,7 @@
 import { backupDatabaseIfDue, resumeBackupRemoval } from "../storage/dbBackup";
 import { drainQueuedContinuations, stopQueuedContinuations } from "../agent/queuedContinuations";
-import { addMessage, createConversation, db, getConversation, getRun, newId, recoverInterruptedRuns } from "../storage/db";
-import { saveContract, savePlan, saveVerification } from "../storage/db";
-import { activeRun, beginRun, stopRun } from "../agent/runs";
+import { addMessage, createConversation, db, getRun, newId, recoverInterruptedRuns } from "../storage/db";
+import { beginRun, stopRun } from "../agent/runs";
 import { executeRun } from "../agent/execution";
 import { resolveEndpoint } from "../models/provider";
 import { ensureWorkspace, workspaceRoot } from "../tools/workspace";
@@ -91,17 +90,6 @@ export function changeTask(id: string, action: "pause" | "resume" | "run" | "sto
   } catch (error) { db().exec("ROLLBACK"); throw error; }
 }
 
-/**
- * The chat a task's occurrences share: the one its last run is in, while that chat exists and still belongs to the
- * task's bot (a handoff gives a chat to another bot, and an edit can give the task another one). Owner's decision of
- * 2026-11-29: until then every occurrence opened a chat of its own, one more in the list for each day of a daily task.
- */
-function taskChat(task: ScheduledTask) {
-  const last = task.last_run ? getRun(task.last_run) : null;
-  const chat = last ? getConversation(last.conversation_id) : null;
-  return chat && chat.bot_id === getBot(task.bot_id).id ? chat : null;
-}
-
 /** SQLite's write transaction makes claims atomic across server instances.
  * Persist the occurrence and next date before contacting any model. */
 function claimTask(id: string, now: number) {
@@ -114,18 +102,11 @@ function claimTask(id: string, now: number) {
     if (db().prepare("SELECT 1 FROM scheduled_tasks t JOIN runs r ON r.id=t.active_run WHERE r.status='running'").get()) { db().exec("COMMIT"); return null; }
     const endpoint = resolveEndpoint(task.endpoint);
     if (localModelChanging(endpoint.baseUrl)) { db().exec("COMMIT"); return null; }
-    const chat = taskChat(task);
-    // A run is working in the task's chat (a follow-up the user sent there, or its Continue): a chat has one run at a
-    // time, so the occurrence waits for it and stays due, rather than open a second chat.
-    if (chat && activeRun(chat.id)) { db().exec("COMMIT"); return null; }
-    const conversation = chat ?? createConversation(`Task: ${task.name}`, getBot(task.bot_id).id);
+    const conversation = createConversation(`Task: ${task.name}`, getBot(task.bot_id).id);
     bindGoogleTaskConversation(task.id, conversation.id);
     // The run is told when the previous occurrence started, so it can cover the period since then.
     const previous = db().prepare("SELECT r.started FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id WHERE t.task_id=? ORDER BY r.started DESC LIMIT 1").get(task.id) as { started: number } | undefined;
     entry = beginRun(conversation.id, ensureWorkspace(task.workspace), task.endpoint, task.model);
-    // As for any new request in an existing chat (app/api/chat/route.ts): the previous occurrence's contract, plan and
-    // verification are about its work, not this one's.
-    if (chat) { saveContract(conversation.id, null); savePlan(conversation.id, []); saveVerification(conversation.id, null); }
     addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });
     const recurring = Boolean(task.cron || task.interval_minutes);
     const next = recurring && task.enabled && task.next_run <= now ? task.cron ? nextCron(task.cron, task.timezone, now) : now + task.interval_minutes * 60000 : task.next_run;
@@ -133,7 +114,7 @@ function claimTask(id: string, now: number) {
     db().prepare("UPDATE scheduled_tasks SET active_run=?,last_run=?,last_error='',next_run=?,enabled=?,run_requested=0 WHERE id=?")
       .run(entry.run.id, entry.run.id, next, recurring ? task.enabled : 0, task.id);
     db().exec("COMMIT");
-    log("info", "task.claimed", { taskId: task.id, runId: entry.run.id, conversationId: conversation.id, sameChat: Boolean(chat), botId: task.bot_id, endpoint: task.endpoint, model: task.model });
+    log("info", "task.claimed", { taskId: task.id, runId: entry.run.id, conversationId: conversation.id, botId: task.bot_id, endpoint: task.endpoint, model: task.model });
     const info: ScheduledRunInfo = { name: task.name, recurring, intervalMinutes: task.interval_minutes, cron: task.cron, timezone: task.timezone, startedAt: entry.run.started, previousRunAt: previous?.started ?? null };
     return { entry, info };
   } catch (error) {

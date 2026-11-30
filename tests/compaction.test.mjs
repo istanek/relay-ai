@@ -359,37 +359,3 @@ test("a handoff to a smaller window takes one compaction step at the recipient's
   const next = await prepareMessages(conversation.id, 3, small, root);
   assert.equal(next.shape.compacted, false); assert.deepEqual(next.messages, after.messages);
 });
-
-// A scheduled task's occurrences share one chat (lib/team/scheduledTasks.ts taskChat). Owner's decision of 2026-11-30:
-// each starts from a memory of the earlier ones. The step is the ordinary one, taken for another reason than a full window.
-test("a scheduled occurrence's first request sets the chat's earlier runs aside whatever the window; its later requests append", async () => {
-  const root = setup();
-  const conversation = createConversation("Daily logs");
-  addMessage(conversation.id, "user", "Inspect the logs.", { runId: "day-1" });
-  for (let index = 1; index <= 4; index++) round(conversation.id, index);
-  addMessage(conversation.id, "assistant", "Day one: nothing unusual in four logs.", { runId: "day-1" });
-  const prompt = addMessage(conversation.id, "user", "Inspect the logs.", { runId: "day-2" });
-  const cfg = { endpoint: resolveEndpoint("test"), model: "fixture", contextTokens: 262144, maxTokens: 4096, outputReserve: 16384, temperature: 0, enableThinking: false, skipAuxiliaryReduction: true,
-    runContext: { runId: "day-2", block: "Scheduled run of day two." } };
-  const whole = await prepareMessages(conversation.id, 1, { ...cfg, restoreHistory: true }, root);
-  assert.equal(whole.shape.compacted, false, "a run that is not an occurrence's start has the whole chat: the window is far from full");
-  assert.equal(whole.messages.filter(message => message.role === "tool").length, 4);
-  const start = await prepareMessages(conversation.id, 2, { ...cfg, restoreHistory: true, setAside: true }, root);
-  assert.ok(start.shape.compacted && isCompactedMemory(start.messages[1]), "the earlier run is behind the memory");
-  assert.equal(start.messages.some(message => message.role === "tool" || message.role === "assistant"), false);
-  assert.match(start.messages[1].content, /Day one: nothing unusual in four logs\./, "the memory quotes what the earlier run said");
-  assert.equal(start.messages.filter(message => message.content === "Inspect the logs.").length, 1, "the occurrence's own request is whole");
-  assert.ok(start.messages.some(message => String(message.content).includes("Scheduled run of day two.")));
-  const state = getAgentState(conversation.id);
-  assert.equal(state.omittedIds.includes(prompt.id), false); assert.equal(state.omittedIds.length, 10, "the first request, four call and result pairs and the answer");
-  assert.equal(state.compaction.atRequest, 2);
-  const again = await prepareMessages(conversation.id, 3, { ...cfg, restoreHistory: true, setAside: true }, root);
-  assert.equal(again.shape.compacted, false, "a first request prepared again finds nothing left to set aside");
-  assert.deepEqual(again.messages, start.messages);
-  addMessage(conversation.id, "assistant", "", { runId: "day-2", toolCalls: JSON.stringify([call("d2", "read_file")]) });
-  addMessage(conversation.id, "tool", JSON.stringify({ path: "d2.log", text: "ok" }), { runId: "day-2", toolCallId: "d2", name: "read_file" });
-  const later = await prepareMessages(conversation.id, 4, cfg, root);
-  assert.equal(later.shape.compacted, false);
-  assert.deepEqual(later.messages.slice(0, start.messages.length - 1), start.messages.slice(0, -1), "the run's next request extends its first");
-  assert.equal(listMessages(conversation.id).length, 13, "setting aside never rewrites or drops stored rows");
-});

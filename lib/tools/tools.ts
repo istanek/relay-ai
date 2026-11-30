@@ -114,7 +114,7 @@ export const tools: ToolDefinition[] = [
   define("google_list_accounts", "List Google accounts and read services available to the current bot. Use returned account IDs for Gmail, Drive and Calendar tools. No credentials are returned.", {}),
   ...googleToolDefinitions,
   define("handoff_to_bot", "Transfer to an allowed teammate after user confirmation. Success means approval complete: recipient must act now using shared context. Declined: retain responsibility, no retry this run. ONLY call in this round. Existing permissions/limits remain; max four approved handoffs/run. For read-only consultation use delegate_tasks.", { bot_id: { ...str("Exact allowed bot ID from the team roster."), maxLength: 100 }, reason: { ...str("Why this teammate should take over, in the user's language."), maxLength: 500 } }, ["bot_id", "reason"]),
-  define("schedule_task", "Schedule runs on owner's model after user confirmation; shown in that bot's Tasks. Own unless user names teammate. Never substitute files/plans/notes. Report first due time.", {
+  define("schedule_task", "Schedule fresh chats on owner's model after user confirmation; shown in that bot's Tasks. Own unless user names teammate. Never substitute files/plans/notes. Report first due time.", {
     name: { ...str("Task name."), maxLength: 100 },
     prompt: { ...str("Self-contained instructions in the user's language."), maxLength: 20000 },
     every_minutes: integer("Minutes between runs; first after this interval unless start_at.", 5, 525600),

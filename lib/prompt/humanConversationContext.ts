@@ -32,14 +32,7 @@ export function humanConversationContext(conversationId: string, runId?: string)
   if (db().prepare("SELECT 1 FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE r.conversation_id=? LIMIT 1").get(owner)) return empty();
   // Do not load assistant thoughts, tool transcripts or image pixels just to
   // recover human instructions. Their existing histories are separate evidence.
-  const stored = db().prepare("SELECT id,run_id,content FROM messages WHERE conversation_id=? AND role='user' ORDER BY rowid").all(owner) as { id: string; run_id: string; content: string }[];
-  // A scheduled task's occurrences share one chat (lib/team/scheduledTasks.ts taskChat), and each run's first user row is
-  // the task's prompt again. Only the newest of them is the request: the earlier ones are the same text, or a wording
-  // an edit of the task has replaced. What the user wrote in that chat themselves stays.
-  const occurrences = db().prepare("SELECT t.run_id FROM scheduled_task_runs t JOIN runs r ON r.id=t.run_id WHERE r.conversation_id=?").all(owner);
-  const scheduled = new Set((occurrences as { run_id: string }[]).map(row => row.run_id));
-  const prompts = stored.filter((row, index) => scheduled.has(row.run_id) && stored.findIndex(other => other.run_id === row.run_id) === index);
-  const rows = stored.filter(row => !prompts.slice(0, -1).includes(row));
+  const rows = db().prepare("SELECT id,run_id,content FROM messages WHERE conversation_id=? AND role='user' ORDER BY rowid").all(owner) as { id: string; run_id: string; content: string }[];
   const attachments = db().prepare("SELECT a.message_id,a.name,a.kind,a.workspace_path,CASE WHEN a.kind='document' THEN a.text ELSE '' END AS text FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.conversation_id=? AND m.role='user' ORDER BY a.rowid")
     .all(owner) as { message_id: string; name: string; kind: string; workspace_path: string; text: string }[];
   const messages = rows.map((row, index) => ({ messageId: row.id, runId: row.run_id, order: index + 1, content: row.content,

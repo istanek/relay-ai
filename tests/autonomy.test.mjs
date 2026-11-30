@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { existsSync, writeFileSync } from "node:fs";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
-import { addMessage, closeDb, createConversation, db, finishRun, getAgentState, getRun, getConversation, deleteConversation, listMessages, listConversations, saveContract, savePlan } from "../lib/storage/db.ts";
-import { bots } from "../lib/team/bots.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getRun, getConversation, deleteConversation, listMessages, listConversations } from "../lib/storage/db.ts";
 import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { executeRun, NO_SUMMARY, runAnswer } from "../lib/agent/execution.ts";
 import { delegateTasks, delegatedRuns } from "../lib/team/delegation.ts";
@@ -66,77 +65,6 @@ test("Run now executes a paused recurring task once without resuming its schedul
   tickTasks(); await settleTasks(); tickTasks(Date.now() + 3600000); await settleTasks();
   assert.equal(provider.requests.length, 1); assert.equal(scheduledTasks()[0].enabled, 0);
   assert.equal(taskHistory(scheduled.id).length, 1);
-});
-
-// Owner's decision of 2026-11-29: every occurrence used to open its own chat, one more in the list for each day of a daily task.
-test("a task's occurrences share one chat; each is a new request there, without the previous one's contract and plan", async () => {
-  const { provider } = await setup(); const scheduled = task({ interval_minutes: 5 });
-  tickTasks(); await settleTasks();
-  const [first] = taskHistory(scheduled.id);
-  saveContract(first.conversation_id, { objective: "Yesterday's digest", scope: [], constraints: [], acceptance: [], checks: [], decisions: [], risks: [], proposedBy: "agent", runId: first.id });
-  savePlan(first.conversation_id, [{ step: "Yesterday's step", status: "completed" }]);
-  tickTasks(Date.now() + 3600000); await settleTasks();
-  const [second] = taskHistory(scheduled.id);
-  assert.equal(taskHistory(scheduled.id).length, 2); assert.equal(second.status, "completed");
-  assert.equal(second.conversation_id, first.conversation_id, "the second occurrence continues in the first one's chat");
-  assert.equal(listConversations().length, 1);
-  assert.deepEqual(listMessages(first.conversation_id).filter(row => row.role === "user").map(row => row.run_id), [first.id, second.id], "the prompt is the new run's own request");
-  const state = getAgentState(first.conversation_id);
-  assert.notEqual(state.contract?.objective, "Yesterday's digest"); assert.equal(state.plan.some(step => step.step === "Yesterday's step"), false);
-  // Owner's decision of 2026-11-30: the model gets the earlier occurrences as a memory, not as their rows (the next test).
-  assert.match(JSON.stringify(provider.requests.at(-1).messages), /Finished fixture work\./, "the model is told what the earlier occurrence answered");
-  changeTask(scheduled.id, "run"); tickTasks(); await settleTasks();
-  assert.equal(taskHistory(scheduled.id).length, 3, "Run now continues there too"); assert.equal(listConversations().length, 1);
-});
-
-// Owner's decision of 2026-11-30. With every earlier day sent again in each request, a daily task's run grew by a day's
-// transcript every day until the window was full: at a 1M-token window, about a week of runs before the first step.
-test("an occurrence starts from a memory of its task's earlier runs, not from their rows; the chat keeps every row", async () => {
-  const digest = day => `Day ${day} digest: ` + `story ${day} about a console launch, checked against two sources; `.repeat(120);
-  const { provider } = await setup((_body, response, index) => reply(response, { content: digest(index) }));
-  const scheduled = task({ interval_minutes: 5 }), hour = 3600000;
-  tickTasks(); await settleTasks(); tickTasks(Date.now() + hour); await settleTasks(); tickTasks(Date.now() + 2 * hour); await settleTasks();
-  assert.equal(provider.requests.length, 3); assert.equal(listConversations().length, 1);
-  const [first, second, third] = provider.requests.map(request => request.messages);
-  const prompts = messages => messages.filter(message => message.content === "Write a brief fixture result." || String(message.content).startsWith("Human conversation instructions"));
-  const stories = (messages, day) => JSON.stringify(messages).split(`story ${day} about`).length - 1;
-  for (const messages of [second, third]) {
-    assert.equal(messages.some(message => message.role === "assistant"), false, "no earlier turn is sent as a turn");
-    assert.equal(prompts(messages).length, 1, "the task's prompt is the request once: the earlier occurrences' copies are not told again as instructions");
-    assert.equal(messages.filter(message => String(message.content).includes("<conversation_memory>")).length, 1);
-  }
-  assert.ok(stories(second, 1) > 0 && stories(second, 1) < 30, `the first day is an excerpt in the memory: ${stories(second, 1)} of 120 stories`);
-  assert.ok(stories(third, 2) > 0 && stories(third, 2) < 30, `so is the second day for the third: ${stories(third, 2)} of 120 stories`);
-  const size = messages => JSON.stringify(messages.filter(message => message.role !== "system")).length;
-  assert.ok(size(third) < size(first) + 8000, `the third request is not two days longer than the first: ${size(first)} and ${size(third)} characters`);
-  const [last] = taskHistory(scheduled.id), rows = listMessages(last.conversation_id);
-  assert.deepEqual(rows.map(row => row.role), ["user", "assistant", "user", "assistant", "user", "assistant"], "nothing is removed from the chat");
-  assert.ok(getAgentState(last.conversation_id).omittedIds.includes(rows[0].id) && !getAgentState(last.conversation_id).omittedIds.includes(rows[4].id));
-});
-
-test("an occurrence waits while its task's chat is busy, and opens a new chat when the last one is gone or another bot's", async () => {
-  const { temp } = await setup(); const scheduled = task({ interval_minutes: 5 });
-  tickTasks(); await settleTasks();
-  const [first] = taskHistory(scheduled.id), hour = 3600000;
-  // A follow-up the user sent in the task's chat is still working when the next occurrence is due.
-  const followUp = beginRun(first.conversation_id, temp.path, "test", "test-model");
-  tickTasks(Date.now() + hour); await settleTasks();
-  assert.equal(taskHistory(scheduled.id).length, 1, "a chat has one run at a time"); assert.equal(listConversations().length, 1);
-  assert.equal(scheduledTasks()[0].enabled, 1, "waiting is not a failure");
-  finishRun(followUp.run.id, "completed"); followUp.dispose();
-  tickTasks(Date.now() + hour); await settleTasks();
-  assert.equal(taskHistory(scheduled.id)[0].conversation_id, first.conversation_id, "the occurrence was still due and ran in the same chat");
-  const other = bots().find(bot => bot.id !== scheduled.bot_id);
-  db().prepare("UPDATE scheduled_tasks SET bot_id=? WHERE id=?").run(other.id, scheduled.id);
-  tickTasks(Date.now() + 2 * hour); await settleTasks();
-  const moved = taskHistory(scheduled.id)[0];
-  assert.notEqual(moved.conversation_id, first.conversation_id, "another bot's task does not continue in this bot's chat");
-  assert.equal(getConversation(moved.conversation_id).bot_id, other.id);
-  deleteConversation(moved.conversation_id);
-  tickTasks(Date.now() + 3 * hour); await settleTasks();
-  const reopened = taskHistory(scheduled.id)[0];
-  assert.equal(reopened.status, "completed"); assert.ok(getConversation(reopened.conversation_id));
-  assert.equal([moved.conversation_id, first.conversation_id].includes(reopened.conversation_id), false, "a deleted chat is replaced by a new one, not by an older one");
 });
 
 test("queued manual runs persist across reopening, preserve timing and can be cancelled", async () => {

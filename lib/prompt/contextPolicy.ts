@@ -7,8 +7,6 @@
  * and the memory in agent_state) and is rewritten only by a compaction step. When a request's estimate passes
  * COMPACTION.trigger of its input budget, one step packs the oldest observations, then omits the oldest history, down
  * to COMPACTION.target; the requests after it only append until the trigger is passed again (lib/prompt/assembly.ts).
- * One step is taken for another reason than the trigger: the first request of a scheduled task's occurrence omits the
- * earlier runs of the chat its occurrences share (TurnConfig.setAside), so every occurrence starts from their memory.
  */
 import { BYTES_PER_TOKEN, contextBudget, countMessages, countTools, textTokens, TokenCalibration, type CalibrationState, type ContextBudget,
   type RawCount, type ResponseRole } from "../harness/tokenBudget";

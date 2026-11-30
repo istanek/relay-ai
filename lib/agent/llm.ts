@@ -333,9 +333,6 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     let assumed = lastOmitted;
     // Only a run's first request may restore history compacted for a smaller window: a restore rewrites the prefix.
     cfg.restoreHistory = first;
-    // A scheduled task's occurrence is a request of its own in the chat its occurrences share (lib/team/scheduledTasks.ts
-    // taskChat): it starts from the memory of the earlier runs there, not from their rows.
-    cfg.setAside = first && Boolean(options.scheduled);
     for (let pass = 1; ; pass += 1) {
       // Plan against the actual draft: its runtime note can itself cross the
       // compaction threshold. Summaries must exist before packed views are

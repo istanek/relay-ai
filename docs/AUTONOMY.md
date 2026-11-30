@@ -212,9 +212,8 @@ Such a chat also cannot save memory notes or change the user's profile.
 **In a scheduled run and its workers**, once any of them has received a result from `fetch_page`, `browser`,
 `read_chrome_tab`, `mcp_call`, `web_search` or `x_search` (`UNTRUSTED_RESULT_TOOLS`): everything that runs a command
 or installs, as listed above. A result that ended in an error counts, since the error text is the page's or the
-server's. So does a result an earlier run left in the task's chat, which every occurrence of the task shares
-(section 6): the memory of the earlier runs, which quotes or summarises their results, is in the run's first
-request. Nobody watches a scheduled run.
+server's. So does a result an earlier run left in the scheduled run's own chat: it is in the run's history from its
+first request. Nobody watches a scheduled run.
 
 An `mcp_call` is not held in a scheduled run (owner's decision, 2026-11-29). It goes to a server the user added and
 enabled, and it follows the approval mode as in an interactive run: Auto sends it, Ask shows a card. Until then the
@@ -264,22 +263,7 @@ model's time that every short completion has (`completeText`; [ARCHITECTURE.md](
 - The server owns the schedule: a timer checks every five seconds (`tickTasks`). The app must be running and the
   computer awake; nothing wakes the computer.
 - An occurrence is claimed in one database transaction before any model is contacted, so two app processes cannot
-  start it twice.
-- A task's occurrences share one chat (`taskChat`; owner's decision, 2026-11-29: until then each occurrence opened
-  its own). The first occurrence opens it, and each later one, **Run now** included, adds the task's prompt to it as
-  a new request. The contract, plan and verification of the previous occurrence are cleared first, as for any new
-  request in a chat. A new chat is opened when the last one was deleted or no longer belongs to the task's bot (a
-  handoff, or an edit that gave the task another bot). While another run is working in the task's chat, the
-  occurrence stays due and starts when that run ends.
-- An occurrence starts from a memory of the chat's earlier runs, not from their rows (owner's decision, 2026-11-30).
-  Its first request takes a compaction step that omits every unit before its own run block, however much room the
-  window has (`setAside`, `planContextWithMemory` in `lib/prompt/assembly.ts`). The memory is the one every
-  compaction step writes: a summary by the reducer model when one is set, otherwise excerpts of what was said, the
-  newest first. The rows stay in the chat and `history_recall` reads them. Sent whole, a daily task's requests grew
-  by a day's transcript every day until the window was full. Of the task's prompts in the chat only the newest is
-  told as the user's request (`humanConversationContext`); what the user wrote there stays. An earlier history
-  smaller than the memory's own envelope is left as it is, since a step never leaves a larger prompt than it found.
-  A run the user starts in that chat (a follow-up, **Continue**) has the chat as stored, like any other chat.
+  start it twice. Each occurrence opens a fresh chat with the task's bot.
 - One scheduled run is active at a time. Due tasks start in order of their due time.
 - A time that passed while the app was closed or the computer asleep is not replayed: a recurring task runs once
   when the app is back and follows its schedule from then on.
@@ -299,7 +283,7 @@ one-time task pauses at once, a recurring one after three failures in a row (`SC
 desktop shell notifies the user. **Resume schedule** clears the count.
 
 **Editing.** A task that is running or queued must be stopped first. An edit keeps the task's identity, history and
-folder; changing only the instructions keeps the next occurrence. Deleting a task keeps the chat of its runs.
+folder; changing only the instructions keeps the next occurrence. Deleting a task keeps the chats of its runs.
 
 **Moving bots and tasks to another computer.** **Settings → Bots & tasks transfer** exports the bot profiles and the
 task definitions as one JSON file and imports such a file (`lib/team/botTransfer.ts`). API keys, connection addresses,
