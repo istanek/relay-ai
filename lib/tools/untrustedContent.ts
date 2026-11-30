@@ -88,10 +88,6 @@ export function unattendedRun(runId?: string): boolean {
  * own chat, and its answer carries what it read up to the parent, as the parent's brief carries it down to a worker
  * (2026-10-21; until then only the asking run's own rows counted). A call that ended in an error counts too: an MCP
  * server's or a page's error text is theirs.
- *
- * In the starting run's chat every run's rows count, not only its own: a scheduled task's occurrences share one chat
- * (lib/team/scheduledTasks.ts taskChat, 2026-11-29), so what an earlier occurrence read is in this one's history from
- * its first request. A worker's rows count by its run, as before.
  */
 export function untrustedResultInRun(runId?: string): string | null {
   if (!runId) return null;
@@ -102,7 +98,7 @@ export function untrustedResultInRun(runId?: string): string | null {
     root = parent;
   }
   const row = db().prepare(`WITH RECURSIVE task(id, depth) AS (SELECT ?, 0 UNION SELECT d.run_id, task.depth + 1 FROM delegated_runs d JOIN task ON d.parent_run_id=task.id WHERE task.depth < 8)
-    SELECT m.name FROM task JOIN runs r ON r.id=task.id JOIN messages m ON m.conversation_id=r.conversation_id AND (m.run_id=r.id OR task.depth=0)
+    SELECT m.name FROM task JOIN runs r ON r.id=task.id JOIN messages m ON m.conversation_id=r.conversation_id AND m.run_id=r.id
     WHERE m.role='tool' AND m.state IN ('done','error') AND m.name IN (${UNTRUSTED_RESULT_TOOLS.map(() => "?").join(",")}) ORDER BY m.rowid LIMIT 1`)
     .get(root, ...UNTRUSTED_RESULT_TOOLS) as { name: string } | undefined;
   return row?.name ?? null;

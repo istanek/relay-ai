@@ -212,8 +212,7 @@ Such a chat also cannot save memory notes or change the user's profile.
 **In a scheduled run and its workers**, once any of them has received a result from `fetch_page`, `browser`,
 `read_chrome_tab`, `mcp_call`, `web_search` or `x_search` (`UNTRUSTED_RESULT_TOOLS`): everything that runs a command
 or installs, as listed above. A result that ended in an error counts, since the error text is the page's or the
-server's. So does a result an earlier run left in the scheduled run's own chat: it is in the run's history from its
-first request. Nobody watches a scheduled run.
+server's. Nobody watches a scheduled run.
 
 An `mcp_call` is not held in a scheduled run (owner's decision, 2026-11-29). It goes to a server the user added and
 enabled, and it follows the approval mode as in an interactive run: Auto sends it, Ask shows a card. Until then the
