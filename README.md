@@ -19,7 +19,7 @@ release.
 | Windows x64 (Intel/AMD) | Installer | Unsigned. Desktop checks ran on this platform. |
 | Windows ARM64 | Installer | Unsigned. Cross-built and checked for its target architecture; native validation of this package is outstanding. |
 | macOS (Apple Silicon, Intel) | Built separately | Packages are built on macOS and added to the release once checked there; until then the latest are 2.7.0 for Apple Silicon and 2.4.0 for Intel. Ad-hoc signed, not notarized by Apple: [macOS guide](docs/MACOS-PREVIEW.md). |
-| Linux ARM64 | Built separately | Packages are built on Linux ARM64 and added to the release once checked there; until then the latest are 2.6.0. vLLM, Python, CUDA and model weights are set up separately: [Linux guide](docs/LINUX-PREVIEW.md). |
+| Linux ARM64 | AppImage, tar.gz | Built and checked on Linux ARM64 (Hyprland, Wayland), with the fix for screen capture on Wayland that follows the `v2.8.0` tag. Unsigned. vLLM, Python, CUDA and model weights are set up separately: [Linux guide](docs/LINUX-PREVIEW.md). |
 | Linux x64 | None | Not built or tested. |
 
 Packages, checksums and package manifests are published on the project's GitLab releases and on the

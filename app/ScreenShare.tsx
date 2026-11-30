@@ -67,6 +67,8 @@ export default forwardRef<ScreenShareHandle, {
   const [codeCopied, setCodeCopied] = useState(false);
   const [forgetConfirm, setForgetConfirm] = useState(false);
   const [monitorExcludesApp, setMonitorExcludesApp] = useState(false);
+  // Linux Wayland: the desktop portal's own dialog chooses the screen or window (electron/screen-sharing.js).
+  const [systemPicker, setSystemPicker] = useState(false);
   const [control, setControl] = useState(false);
   const [inputApproval, setInputApproval] = useState<InputApproval>("each_action");
   // The server keeps typing and Enter in a terminal window, and Enter in an editor with a terminal panel, on per-action
@@ -200,7 +202,7 @@ export default forwardRef<ScreenShareHandle, {
     setPicker(mode); setPending(true); setSources([]); setRestorable([]); setSourceError(""); setFilter("");
     let nativeReady = false;
     try {
-      const capability = await request<ChromeCapabilities & { supportsImages?: boolean | null; windowControlSupported?: boolean; monitorExcludesApp?: boolean }>({ action: mode === "chrome" ? "chromeCapabilities" : "capabilities", ...(mode === "chrome" ? {} : model) });
+      const capability = await request<ChromeCapabilities & { supportsImages?: boolean | null; windowControlSupported?: boolean; monitorExcludesApp?: boolean; systemPicker?: boolean }>({ action: mode === "chrome" ? "chromeCapabilities" : "capabilities", ...(mode === "chrome" ? {} : model) });
       if (!mounted.current || revision.current !== ticket) return;
       if (capability.chromeExtension) setExtensionOutdated(capability.chromeExtension.outdated ? { expected: capability.chromeExtension.expected, running: capability.chromeExtension.running } : null);
       setCanShareChrome(capability.chromeTabSupported === true);
@@ -211,6 +213,7 @@ export default forwardRef<ScreenShareHandle, {
       setModelSupportsImages(capability.supportsImages ?? undefined);
       setCanControlWindow(capability.windowControlSupported === true);
       setMonitorExcludesApp(capability.monitorExcludesApp === true);
+      setSystemPicker(capability.systemPicker === true);
       if (capability.supportsImages === false) { setPicker(null); onError("This model cannot read images. Choose a vision model before sharing."); return; }
       nativeReady = true;
       const data = await request<SourceList>({ action: "sources" });
@@ -249,12 +252,13 @@ export default forwardRef<ScreenShareHandle, {
 
   // The user may restore/maximize a window outside Relay while this list is open.
   // Refresh metadata on return; never restart an active capture or clear a filter.
+  // Not with the system picker: closing its dialog returns focus here, and a refresh would open the dialog again.
   useEffect(() => {
-    if (picker !== "snapshot" && picker !== "live" || pending || chromePair) return;
+    if (picker !== "snapshot" && picker !== "live" || pending || chromePair || systemPicker) return;
     const refreshOnReturn = () => { if (document.visibilityState === "visible") void refreshSources(); };
     window.addEventListener("focus", refreshOnReturn);
     return () => window.removeEventListener("focus", refreshOnReturn);
-  }, [picker, pending, chromePair, refreshSources]);
+  }, [picker, pending, chromePair, systemPicker, refreshSources]);
 
   const restoreWindow = async (token: string) => {
     if (picker !== "snapshot" && picker !== "live" || pending || pickerOperation.current) return;
@@ -670,9 +674,9 @@ export default forwardRef<ScreenShareHandle, {
       <input autoFocus aria-label="Find a window" placeholder="Find a window or monitor…" value={filter} onChange={event => setFilter(event.target.value)} />
       <button type="button" disabled={pending} onClick={() => void refreshSources()}>Refresh windows</button>
       {sourceError && <p className="rs-screen-note" role="alert">{sourceError}</p>}
-      <p className="rs-screen-note">Missing a window? Restore it from the taskbar, then refresh. Browsers may appear under the page title. Protected windows may be excluded from sharing.</p>
+      <p className="rs-screen-note">{systemPicker ? "Your desktop asks which screen or window to share in its own dialog. Choose there, then select it below. Refresh windows opens that dialog again." : "Missing a window? Restore it from the taskbar, then refresh. Browsers may appear under the page title. Protected windows may be excluded from sharing."}</p>
       <p className="rs-screen-note">Keep the shared window restored. You can switch back to this app; minimizing the shared window may interrupt its images.</p>
-      <div className="rs-screen-sources">{pending ? <p role="status">Preparing screen sharing…</p> : visibleSources.map(source => <button key={source.id} type="button" onClick={() => void choose(source)}><span>{source.id.startsWith("screen:") ? "Monitor" : "Window"}</span>{source.name}</button>)}{!pending && !visibleSources.length && !visibleRestorable.length && <p>{query ? "No matching windows or monitors." : "No windows are available. Restore the window and try again."}</p>}</div>
+      <div className="rs-screen-sources">{pending ? <p role="status">Preparing screen sharing…</p> : visibleSources.map(source => <button key={source.id} type="button" onClick={() => void choose(source)}><span>{systemPicker ? "Screen or window" : source.id.startsWith("screen:") ? "Monitor" : "Window"}</span>{source.name}</button>)}{!pending && !visibleSources.length && !visibleRestorable.length && <p>{query ? "No matching windows or monitors." : systemPicker ? "Nothing was chosen in the system dialog. Choose Refresh windows to open it again." : "No windows are available. Restore the window and try again."}</p>}</div>
       {!pending && visibleRestorable.length > 0 && <section className="rs-screen-sources" aria-label="Minimized windows"><h3 className="rs-screen-note">Minimized windows</h3><p className="rs-screen-note">These windows were minimized when the list was refreshed. Restore one, or refresh if it is already open. Then select it above to share.</p>{visibleRestorable.map(item => <button key={item.token} type="button" onClick={() => void restoreWindow(item.token)}><span>Restore {item.application}</span>{item.name}</button>)}</section>}
       </>}
     </section></div>}
