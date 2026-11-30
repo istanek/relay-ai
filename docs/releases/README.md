@@ -9,7 +9,12 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 2.8.0. A change made after a release is listed here until the next one.
+The source is ahead of 2.8.0 by the changes below. A change made after a release is listed here until the next one.
+
+- **Editing an MCP server shows less.** The editor of a saved server shows its name, the **Enabled for agent**
+  switch and the keys it needs. Transport, executable, arguments, working directory and the complete environment
+  are under **Connection details**, folded until you open them; a server you are adding starts with them open.
+  Nothing about what is saved or how a server connects changed.
 
 ## Published releases
 

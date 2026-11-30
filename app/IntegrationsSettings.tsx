@@ -11,12 +11,21 @@ type Skill = { id: string; name: string; description: string; path: string; enab
 type Data = { servers: Server[]; skills: Skill[]; skillsHome: string; canBrowse: boolean };
 // lib/security/secretValues.ts: where a saved key stands in a server's URL or arguments; the key itself never reaches this page.
 const SAVED_KEY = /saved-secret-[0-9a-f]{8}/, SAVED_KEY_NOTE = "saved-secret-… stands for a key saved for this server. Leave it where it is to keep the key, or type the key over it to replace it.";
+/** What a saved server connects with, in one line: its command as the form shows it, or its address. */
+function connectionLine(server: Server, args: string) {
+  let shown: unknown = []; try { shown = JSON.parse(args); } catch { /* The line then shows the command alone. */ }
+  const text = server.transport === "stdio" ? [server.command, ...(Array.isArray(shown) ? shown.map(String) : [])].join(" ").trim() : server.url;
+  return text.length > 72 ? `${text.slice(0, 71)}…` : text;
+}
 const emptyServer = (): Server => ({ id: `mcp_${Date.now().toString(36)}`, name: "", enabled: true, transport: "http", url: "", command: "", args: [], cwd: "" });
 
 export default function IntegrationsSettings({ section }: { section: "mcp" | "skills" }) {
   const [data, setData] = useState<Data | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false), [notice, setNotice] = useState("");
   const [server, setServer] = useState<Server | null>(null), [args, setArgs] = useState("[]"), [env, setEnv] = useState(""), [token, setToken] = useState(""), [removeToken, setRemoveToken] = useState(false);
   const [requiredValues, setRequiredValues] = useState<Record<string, string>>({}), [publicValues, setPublicValues] = useState<Record<string, string>>({});
+  // What a saved server connects with rarely changes, so its editor shows the name, the switch and the keys, and keeps
+  // the rest folded. A server being added has nothing to fold yet.
+  const [connection, setConnection] = useState(true);
   const [path, setPath] = useState(""), [content, setContent] = useState(""), [mode, setMode] = useState("folder"), [preview, setPreview] = useState<{ id: string; file: string; content: string } | null>(null);
   const [expandedSkills, setExpandedSkills] = useState<string[]>([]), [removingSkill, setRemovingSkill] = useState<string | null>(null);
   const [showSkillImport, setShowSkillImport] = useState(false);
@@ -30,7 +39,10 @@ export default function IntegrationsSettings({ section }: { section: "mcp" | "sk
     } catch (error) { setError((error as Error).message); return null; } finally { setBusy(false); }
   }
   // Credentials start blank and a blank keeps them; a setting starts at its value, which is the point of showing it.
-  function edit(item: Server) { setServer(item); setArgs(JSON.stringify(item.args)); setEnv(""); setToken(""); setRequiredValues({}); setPublicValues({ ...item.publicEnvValues }); setRemoveToken(false); setNotice(""); }
+  function edit(item: Server) {
+    setServer(item); setArgs(JSON.stringify(item.args)); setEnv(""); setToken(""); setRequiredValues({}); setPublicValues({ ...item.publicEnvValues }); setRemoveToken(false); setNotice("");
+    setConnection(!data?.servers.some(saved => saved.id === item.id));
+  }
   async function showSkill(id: string, file = "SKILL.md") { const result = await action({ action: "read-skill", id, file }); if (result) setPreview({ id, file, content: result.content }); }
   async function toggleSkill(skill: Skill, enabled: boolean) {
     setData(current => current && ({ ...current, skills: current.skills.map(item => item.id === skill.id ? { ...item, enabled } : item) }));
@@ -41,7 +53,7 @@ export default function IntegrationsSettings({ section }: { section: "mcp" | "sk
     try {
       const value = await action({ action: "save-mcp", server: { ...server, args: JSON.parse(args), ...(env.trim() ? { env: JSON.parse(env) } : {}), envPatch: { ...publicValues, ...requiredValues }, token, removeToken } });
       if (value) { setServer(null); setToken(""); setEnv(""); setRequiredValues({}); setPublicValues({}); setNotice("Server saved. Connect to check its tools."); }
-    } catch { setError("Arguments must be a JSON array; environment must be a JSON object."); }
+    } catch { setConnection(true); setError("Arguments must be a JSON array; environment must be a JSON object."); }
   }
   return <fieldset className="sp-integration-settings" disabled={busy}>
     {error && <p role="alert" className="sp-modal-warn">{error}</p>}{notice && <p role="status" className="sp-modal-note">{notice}</p>}
@@ -64,18 +76,23 @@ export default function IntegrationsSettings({ section }: { section: "mcp" | "sk
       {server && <div className="sp-integration-card sp-agent-fields">
         <label className="sp-agent-field"><span>Server name</span><input value={server.name} onChange={event => setServer({ ...server, name: event.target.value })} /></label>
         <label className="sp-agent-field"><span>Enabled for agent</span><input type="checkbox" checked={server.enabled} onChange={event => setServer({ ...server, enabled: event.target.checked })} /></label>
-        <label className="sp-agent-field"><span>Transport</span><select aria-label="Transport" value={server.transport} onChange={event => setServer({ ...server, transport: event.target.value as Server["transport"] })}><option value="http">Streamable HTTP</option><option value="stdio">Local process (stdio)</option><option value="sse">Legacy SSE</option></select></label>
-        {server.transport === "stdio" ? <>
-          <label className="sp-agent-field"><span>Executable</span><input placeholder="node, npx.cmd, uvx, or an absolute executable path" value={server.command} onChange={event => setServer({ ...server, command: event.target.value })} /></label>
-          <label className="sp-agent-field"><span>Arguments (JSON array)</span><input value={args} onChange={event => setArgs(event.target.value)} /></label>
-          <label className="sp-agent-field"><span>Working directory (optional)</span><input value={server.cwd} onChange={event => setServer({ ...server, cwd: event.target.value })} /></label>
-          <label className="sp-agent-field"><span>Environment (JSON object; blank keeps saved values)</span><textarea spellCheck={false} autoComplete="off" value={env} placeholder={server.envNames?.length ? `Saved: ${server.envNames.join(", ")}` : '{"API_KEY":"…"}'} onChange={event => setEnv(event.target.value)} /></label>
-          <p className="sp-modal-note">Only add a server you trust. Connecting launches its executable. It runs with your account's permissions. Put keys in Environment, which the desktop app stores encrypted. A key in the arguments after a flag such as --api-key or --token, in NAME_KEY=… or in an Authorization header is kept the same way. One inside a plain URL argument is not recognised and stays plain text: for a remote server, add its URL as Streamable HTTP instead.</p>
-          {SAVED_KEY.test(args) && <p className="sp-modal-note">{SAVED_KEY_NOTE}</p>}
-        </> : <>
-          <label className="sp-agent-field"><span>Authentication</span><select aria-label="MCP authentication" value={server.authentication || "none"} onChange={event => setServer({ ...server, authentication: event.target.value as Server["authentication"] })}><option value="none">No required authentication</option><option value="bearer">Bearer token</option><option value="oauth">OAuth sign-in</option></select></label>
-          <label className="sp-agent-field"><span>MCP URL</span><input placeholder="https://server.example/mcp" value={server.url} onChange={event => setServer({ ...server, url: event.target.value })} /></label>
-          {SAVED_KEY.test(server.url) && <p className="sp-modal-note">{SAVED_KEY_NOTE}</p>}
+        <details className="sp-advanced" open={connection} onToggle={event => setConnection(event.currentTarget.open)}>
+          <summary>Connection details{!connection && connectionLine(server, args) ? `: ${connectionLine(server, args)}` : ""}</summary>
+          <label className="sp-agent-field"><span>Transport</span><select aria-label="Transport" value={server.transport} onChange={event => setServer({ ...server, transport: event.target.value as Server["transport"] })}><option value="http">Streamable HTTP</option><option value="stdio">Local process (stdio)</option><option value="sse">Legacy SSE</option></select></label>
+          {server.transport === "stdio" ? <>
+            <label className="sp-agent-field"><span>Executable</span><input placeholder="node, npx.cmd, uvx, or an absolute executable path" value={server.command} onChange={event => setServer({ ...server, command: event.target.value })} /></label>
+            <label className="sp-agent-field"><span>Arguments (JSON array)</span><input value={args} onChange={event => setArgs(event.target.value)} /></label>
+            <label className="sp-agent-field"><span>Working directory (optional)</span><input value={server.cwd} onChange={event => setServer({ ...server, cwd: event.target.value })} /></label>
+            <label className="sp-agent-field"><span>Environment (JSON object; typing here replaces every saved value, blank keeps them)</span><textarea spellCheck={false} autoComplete="off" value={env} placeholder={server.envNames?.length ? `Saved: ${server.envNames.join(", ")}` : '{"API_KEY":"…"}'} onChange={event => setEnv(event.target.value)} /></label>
+            <p className="sp-modal-note">Only add a server you trust. Connecting launches its executable. It runs with your account's permissions. Put keys in Environment, which the desktop app stores encrypted. A key in the arguments after a flag such as --api-key or --token, in NAME_KEY=… or in an Authorization header is kept the same way. One inside a plain URL argument is not recognised and stays plain text: for a remote server, add its URL as Streamable HTTP instead.</p>
+            {SAVED_KEY.test(args) && <p className="sp-modal-note">{SAVED_KEY_NOTE}</p>}
+          </> : <>
+            <label className="sp-agent-field"><span>Authentication</span><select aria-label="MCP authentication" value={server.authentication || "none"} onChange={event => setServer({ ...server, authentication: event.target.value as Server["authentication"] })}><option value="none">No required authentication</option><option value="bearer">Bearer token</option><option value="oauth">OAuth sign-in</option></select></label>
+            <label className="sp-agent-field"><span>MCP URL</span><input placeholder="https://server.example/mcp" value={server.url} onChange={event => setServer({ ...server, url: event.target.value })} /></label>
+            {SAVED_KEY.test(server.url) && <p className="sp-modal-note">{SAVED_KEY_NOTE}</p>}
+          </>}
+        </details>
+        {server.transport !== "stdio" && <>
           <label className="sp-agent-field"><span>Bearer token</span><input type="password" autoComplete="new-password" value={token} placeholder={server.tokenConfigured ? "Saved · enter to replace" : "Optional"} onChange={event => setToken(event.target.value)} /></label>
           {server.tokenConfigured && <label className="sp-agent-field"><span>Remove saved token</span><input type="checkbox" checked={removeToken} onChange={event => setRemoveToken(event.target.checked)} /></label>}
         </>}
