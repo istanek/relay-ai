@@ -8,7 +8,9 @@ import { listModels } from "../lib/models/modelDiscovery.ts";
 
 const cleanups = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); delete globalThis.sparkNetworkReset; });
-const DISPATCHER = Symbol.for("undici.globalDispatcher.1");
+// Before undici 8 the agent fetch uses is under .1. From undici 8 (Node 26) it is under .2, and .1 holds a wrapper around it
+// for callers of the older handler API.
+const DISPATCHER = Symbol.for("undici.globalDispatcher.1"), CURRENT = Symbol.for("undici.globalDispatcher.2");
 // undici returns a socket to its pool shortly after the body ends; back-to-back requests would open a second connection anyway.
 const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 /** A keep-alive server that counts TCP connections; `stall` makes it stop answering on connections opened before the switch. */
@@ -32,11 +34,17 @@ test("resetNetwork swaps the process-wide fetch dispatcher so the next request o
   await (await fetch(`${fake.url}/v1/models`)).json(); await settle();
   await (await fetch(`${fake.url}/v1/models`)).json(); await settle();
   assert.equal(fake.connections(), 1, "keep-alive reuses the pooled socket");
-  const before = globalThis[DISPATCHER];
+  const before = globalThis[DISPATCHER], beforeCurrent = globalThis[CURRENT];
   assert.ok(before, "Node created its global dispatcher on the first fetch");
   assert.equal(resetNetwork("test", 1_000_000), true);
   assert.notEqual(globalThis[DISPATCHER], before, "a new dispatcher replaces the old one");
-  if (Symbol.for("undici.globalDispatcher.2") in globalThis) assert.equal(globalThis[Symbol.for("undici.globalDispatcher.2")], globalThis[DISPATCHER]);
+  // This said that .2, where a Node has it, holds the same object as .1. On Node 26 it does not (the comment at DISPATCHER), and
+  // the reset failed there. Now both keys are new and relate as they did: one object under both, or an agent and its wrapper.
+  if (CURRENT in globalThis) {
+    assert.notEqual(globalThis[CURRENT], beforeCurrent, "the agent fetch uses is new too");
+    assert.equal(globalThis[CURRENT] === globalThis[DISPATCHER], beforeCurrent === before, "the two keys relate as they did before");
+    assert.equal(globalThis[DISPATCHER].constructor, before.constructor, "a wrapper is replaced by a wrapper");
+  }
   await (await fetch(`${fake.url}/v1/models`)).json();
   assert.equal(fake.connections(), 2, "the request after the reset opened a fresh connection");
   assert.equal(resetNetwork("again", 1_005_000), false, "a second reset within 10 s is skipped");
@@ -60,10 +68,12 @@ test("after a reset the model catalog no longer waits on a socket that went sile
 
 test("the wake watchdog resets once for a clock gap and ignores ordinary ticks", () => {
   let clock = 5_000_000, resets = 0;
-  const original = globalThis[DISPATCHER];
+  // The fake stood in under .1 alone, and only .1 was put back. On Node 26 a reset then replaced and closed the real agent
+  // under .2 and left .1 wrapping the closed one. It now stands in under every key this Node has, and each gets its own back.
+  const keys = [DISPATCHER, CURRENT].filter(key => key === DISPATCHER || key in globalThis), originals = keys.map(key => globalThis[key]);
   class Fake { constructor() { resets++; } close() { return Promise.resolve(); } }
-  globalThis[DISPATCHER] = new Fake(); resets = 0;
-  cleanups.push(() => { globalThis[DISPATCHER] = original; });
+  const fake = new Fake(); for (const key of keys) globalThis[key] = fake; resets = 0;
+  cleanups.push(() => keys.forEach((key, index) => { globalThis[key] = originals[index]; }));
   const tick = startWakeWatchdog({ now: () => clock, schedule: () => ({ unref() {} }) });
   clock += 5_000; tick(); assert.equal(resets, 0, "a normal 5 s tick does not reset");
   clock += 10 * 60_000; tick(); assert.equal(resets, 1, "a 10-minute gap (sleep) resets once");

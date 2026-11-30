@@ -12,8 +12,13 @@ import { log } from "./log";
  * every new request opens a fresh connection. It works for every remote
  * endpoint, web search and Jev alike.
  */
-const GLOBAL_DISPATCHER = [Symbol.for("undici.globalDispatcher.1"), Symbol.for("undici.globalDispatcher.2")];
-type Dispatcher = { constructor: new () => Dispatcher; close?: () => Promise<void> };
+
+/**
+ * Where undici keeps that dispatcher. Before undici 8 the agent fetch uses is under `.1`. From undici 8 (Node 26)
+ * it is under `.2`, and `.1` holds a wrapper around it for callers of the older handler API.
+ */
+const LEGACY_DISPATCHER = Symbol.for("undici.globalDispatcher.1"), DISPATCHER = Symbol.for("undici.globalDispatcher.2");
+type Dispatcher = { constructor: new (wrapped?: Dispatcher) => Dispatcher; close?: () => Promise<void> };
 const shared = globalThis as typeof globalThis & { sparkNetworkReset?: { last: number }; sparkOllamaDiscovery?: { time: number }; __sparkChatNetworkReset?: (reason: string) => boolean };
 const DEBOUNCE_MS = 10_000;
 
@@ -22,11 +27,16 @@ export function resetNetwork(reason: string, now = Date.now()): boolean {
   const state = shared.sparkNetworkReset ??= { last: 0 };
   if (now - state.last < DEBOUNCE_MS) return false;
   const store = globalThis as unknown as Record<symbol, Dispatcher | undefined>;
-  const old = store[GLOBAL_DISPATCHER[0]];
+  const legacy = store[LEGACY_DISPATCHER], old = store[DISPATCHER] ?? legacy;
   if (!old) return false;
-  let next: Dispatcher;
-  try { next = new old.constructor(); } catch (error) { log("warn", "network.reset_failed", { reason, message: String(error).slice(0, 200) }); return false; }
-  for (const key of GLOBAL_DISPATCHER) if (key === GLOBAL_DISPATCHER[0] || key in store) store[key] = next;
+  let next: Dispatcher, wrapper: Dispatcher | undefined;
+  try {
+    next = new old.constructor();
+    // A wrapper is built again around the new agent: the old one fails every request once the agent it wraps is closed.
+    if (legacy && legacy !== old) wrapper = new legacy.constructor(next);
+  } catch (error) { log("warn", "network.reset_failed", { reason, message: String(error).slice(0, 200) }); return false; }
+  if (DISPATCHER in store) store[DISPATCHER] = next;
+  if (legacy) store[LEGACY_DISPATCHER] = wrapper ?? next;
   state.last = now;
   // Graceful: a stream that survived the sleep may finish; nothing new reuses a pre-sleep socket.
   old.close?.().catch(() => {});
