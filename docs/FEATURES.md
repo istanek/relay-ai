@@ -443,6 +443,11 @@ Install a skill (a packaged set of instructions) or connect an MCP server, and i
 available to the bots you give them to. The agent can install these itself when you ask it to,
 from documentation it has actually read; in Ask mode it shows you the installation first.
 
+**Editing a server** in Settings > Accounts and MCP shows its name, the **Enabled for agent** switch
+and the keys it needs. How it connects (the command or address, its arguments and the complete set
+of environment variables) is under **Connection details**, folded for a saved server and open while
+you add one.
+
 **Servers that sign in with OAuth** (most hosted ones) show **Sign in** in Settings > Accounts and
 MCP. It opens the server's own sign-in page in your browser; when you approve, the app registers
 itself with the server and keeps the tokens encrypted on this computer, renewing them as they expire.

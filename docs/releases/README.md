@@ -31,6 +31,10 @@ The source is ahead of 2.8.0 by the changes below. A change made after a release
   in that chat waits for it. Because the earlier runs are in the chat, a web page or MCP result one of them read
   counts for the next: commands and installs ask from the start of a run, not only after its own first read
   ([AUTONOMY.md](../AUTONOMY.md), sections 5 and 6).
+- **Editing an MCP server shows less.** The editor of a saved server shows its name, the **Enabled for agent**
+  switch and the keys it needs. Transport, executable, arguments, working directory and the complete environment
+  are under **Connection details**, folded until you open them; a server you are adding starts with them open.
+  Nothing about what is saved or how a server connects changed.
 
 ## Published releases
 
