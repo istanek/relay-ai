@@ -7,6 +7,8 @@ import { ensureLocalModelConnection } from '../lib/models/localModelConnection.t
 import { readConfig } from '../lib/models/provider.ts';
 import { tempWorkspace } from './helpers.mjs';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { vllmEnvironmentProblem, vllmEnvironmentSummary } from '../lib/client/vllmEnvironment.ts';
 
 const initial = { ...process.env }; let temp;
 afterEach(() => {
@@ -64,4 +66,40 @@ test('vLLM registration preserves existing endpoints and is idempotent', () => {
   assert.deepEqual(readConfig().endpoints[0], previous);
   assert.equal(ensureLocalModelConnection(added.baseUrl, 'vllm').id, added.id);
   assert.equal(readConfig().endpoints.length, 2);
+});
+test('Advanced folds the environment and server details and opens them for what saving and loading reject', () => {
+  process.env.SPARK_CHAT_DB = ':memory:'; temp = tempWorkspace();
+  const defaults = vllmSettings(), python = process.execPath;
+  const set = { ...defaults, python, cudaHome: '/usr/local/cuda-13.2', cCompiler: '/usr/bin/gcc-15', cxxCompiler: '/usr/bin/g++-15' };
+  assert.equal(vllmEnvironmentSummary(defaults), 'Python executable not set · port 8000');
+  assert.equal(vllmEnvironmentSummary(set), `Python ${python} · CUDA /usr/local/cuda-13.2 · gcc-15 and g++-15 · port 8000`);
+  // Nothing to load with: the block is what the user has to open first.
+  assert.equal(vllmEnvironmentProblem(defaults), 'Python executable not set');
+  assert.equal(vllmEnvironmentProblem(set), '');
+  // The messages the settings themselves produce for a wrong path, compiler pair, port or batch size.
+  const rejected = [{ python: 'relative/python' }, { python: join(temp.path, 'missing-python') }, { python: temp.path }, { cudaHome: 'cuda' }, { cudaHome: join(temp.path, 'missing-cuda') },
+    { cCompiler: '/usr/bin/gcc-15', cxxCompiler: '' }, { cCompiler: join(temp.path, 'gcc'), cxxCompiler: join(temp.path, 'g++') }, { cacheDirectory: '' }, { port: 80 }, { batchTokens: 1 }];
+  for (const changes of rejected) {
+    let message = '';
+    try { saveVllmSettings({ ...defaults, python, ...changes }); } catch (error) { message = error.message; }
+    assert.ok(message, `expected ${JSON.stringify(changes)} to be rejected`);
+    assert.equal(vllmEnvironmentProblem(set, ['', message]), message.slice(0, 300), message);
+  }
+  // What a load reports about the environment (lib/models/vllmRuntime.ts).
+  for (const message of ['vLLM runtime could not start: vLLM is not installed in this Python environment', 'Port 8000 is already in use. Stop that external server before loading a managed model.',
+    'vLLM stopped (exit 1). CUDA rejected the host compiler: unsupported GNU version! gcc versions later than 14 are not supported! Choose a supported C and C++ compiler in Advanced. ']) {
+    assert.equal(vllmEnvironmentProblem(set, [null, message]), message);
+  }
+  // Memory and model problems are not the environment's: the block stays as the user left it.
+  for (const message of ['GPU memory fraction must be between 0.10 and 0.95.', 'Context window must be between 8192 and 1000000.', 'Concurrent sequences must be between 1 and 16.',
+    'vLLM stopped (exit 1). torch.OutOfMemoryError: CUDA out of memory.', 'Refresh models before loading.', 'Wait for running agents to finish before changing the local model.']) {
+    assert.equal(vllmEnvironmentProblem(set, [message]), '', message);
+  }
+  // The page: memory and startup stay in view, the paths and server details are inside the folded block.
+  const page = readFileSync(new URL('../app/VllmLocalModels.tsx', import.meta.url), 'utf8');
+  const advanced = page.slice(page.indexOf('id="vllm-advanced"'), page.indexOf('<ModelLibrary managedVllm'));
+  const [visible, folded] = [advanced.slice(0, advanced.indexOf('<details')), advanced.slice(advanced.indexOf('<details'), advanced.indexOf('</details>'))];
+  const edits = text => [...text.matchAll(/change\(["'](\w+)["']/g)].map(match => match[1]).sort();
+  assert.deepEqual(edits(visible), ['autoRestore', 'contextTokens', 'gpuMemoryUtilization', 'maxSequences']);
+  assert.deepEqual(edits(folded), ['batchTokens', 'cCompiler', 'cacheDirectory', 'cudaHome', 'cxxCompiler', 'disableAutotune', 'port', 'python']);
 });

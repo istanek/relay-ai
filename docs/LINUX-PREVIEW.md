@@ -100,12 +100,16 @@ On Linux, **Settings > Local models** manages a vLLM server (`lib/models/vllmRun
 or replace Python, CUDA or vLLM: it starts and stops the vLLM that an existing Python environment provides. GGUF
 files and llama.cpp are the Windows and macOS path and are not accepted here.
 
-**Advanced** holds the launch settings (`lib/models/vllmSettings.ts`): the Python executable of the vLLM
-environment, an optional CUDA directory, an optional C and C++ compiler pair, the model cache directory, the
-loopback port, the context window, the GPU memory fraction, concurrent sequences, batch tokens, whether FlashInfer
-autotuning is disabled, and whether the last model is loaded when the app starts. The settings are validated when
-saved and apply to the next Load. They cannot be changed while a managed model is running or an agent task is
-running.
+**Advanced** holds the launch settings (`lib/models/vllmSettings.ts`) in two levels. In view are the ones that
+change with the model: the context window, the GPU memory fraction, concurrent sequences, and whether the last
+model is loaded when the app starts. The block **Environment and server details** folds the ones a working
+installation sets once: the Python executable of the vLLM environment, an optional CUDA directory, an optional C
+and C++ compiler pair, the model cache directory, the loopback port, batch tokens, and whether FlashInfer
+autotuning is disabled. While closed, the block shows the Python executable, the CUDA directory, the compilers and
+the port in one line. It opens by itself when the Python executable is not set, or when saving or loading reports
+a problem with one of its settings (`lib/client/vllmEnvironment.ts`); after that it stays as the user leaves it.
+The settings are validated when saved and apply to the next Load. They cannot be changed while a managed model is
+running or an agent task is running.
 
 **Installed** lists the saved model entries and the complete Safetensors checkpoints in the model library, each
 with **Load** (or **Reload**); a saved entry also has **Remove entry**, which keeps the downloaded files. The status
@@ -153,7 +157,7 @@ A vLLM server you start yourself keeps working through **Settings > Connections 
 outside the app and disables Load; use it in chat, or stop it in its own launcher before loading a managed model.
 
 If CUDA rejects the system compiler while vLLM compiles a GPU kernel, set a compiler pair your CUDA toolkit
-supports in Advanced. The two paths become `CC`, `CXX` and `NVCC_CCBIN` of the vLLM process only; the system
+supports in Advanced, under **Environment and server details**. The two paths become `CC`, `CXX` and `NVCC_CCBIN` of the vLLM process only; the system
 compiler and CUDA's own compatibility checks are untouched. The C++ standard library headers must be compatible
 too, so choose a complete toolchain, not a compiler alone. When the server log contains an
 "unsupported GNU/clang version" line, the failure message names it and points to this setting.

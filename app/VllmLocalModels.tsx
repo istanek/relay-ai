@@ -5,6 +5,7 @@ import type { VllmModel, VllmSettings } from "@/lib/models/vllmTypes";
 import styles from "./VllmLocalModels.module.css";
 import ModelLibrary from "./ModelLibrary";
 import { vllmStartupProgress } from "@/lib/client/vllmStartupProgress";
+import { vllmEnvironmentProblem, vllmEnvironmentSummary } from "@/lib/client/vllmEnvironment";
 
 const tabs: [LocalView, string][] = [["installed", "Installed"], ["get", "Get models"], ["advanced", "Advanced"]];
 const contextPresets = [8192, 16384, 32768, 65536, 131072, 262144];
@@ -21,6 +22,11 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
   const loading = Boolean(server?.loading || (busy && busy !== "stop"));
   const locked = Boolean(running || changing || server?.ours || saving);
   const showCustomContext = customContext || Boolean(config && !contextPresets.includes(config.contextTokens));
+  // Advanced folds the environment paths and server details. A new problem with one of them opens the block; after
+  // that it stays as the user leaves it, so it neither closes while a path is being typed nor reopens on every poll.
+  const environmentProblem = config ? vllmEnvironmentProblem(config, [error, failure]) : "";
+  const [environmentOpen, setEnvironmentOpen] = useState(false), [environmentSeen, setEnvironmentSeen] = useState("");
+  if (environmentProblem !== environmentSeen) { setEnvironmentSeen(environmentProblem); if (environmentProblem) setEnvironmentOpen(true); }
   useEffect(() => {
     const controller = new AbortController(); let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
@@ -143,25 +149,43 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
       </details>
     </section>
     <section role="tabpanel" id="vllm-advanced" aria-labelledby="vllm-tab-advanced" hidden={current !== "advanced"}>
-      <h3>vLLM runtime and memory</h3><p>Settings are saved on this device and apply on the next Load. Stop the managed model before editing them.</p>
+      <h3>vLLM memory and startup</h3><p>Settings are saved on this device and apply on the next Load. Stop the managed model before editing them.</p>
       {config && <fieldset disabled={locked} className={styles.fields}>
-        <label>Python executable<input value={config.python} onChange={e => change("python", e.target.value)} placeholder="/home/user/vllm-env/bin/python" /></label>
-        <p>Use an existing Python environment with vLLM installed for this GPU. Relay starts and stops it; it does not replace your CUDA or Python installation.</p>
-        <label>CUDA directory (optional)<input value={config.cudaHome} onChange={e => change("cudaHome", e.target.value)} /></label>
-        <label>C compiler (optional)<input value={config.cCompiler} onChange={e => change('cCompiler', e.target.value)} placeholder="/usr/bin/gcc-15" /></label>
-        <label>C++ compiler (optional)<input value={config.cxxCompiler} onChange={e => change('cxxCompiler', e.target.value)} placeholder="/usr/bin/g++-15" /></label>
-        <p>Choose an installed compiler pair supported by your CUDA toolkit if the system compiler is too new. These paths apply only to Relay's vLLM process; leaving both empty uses system defaults.</p>
-        <label>Model cache directory<input value={config.cacheDirectory} onChange={e => change("cacheDirectory", e.target.value)} /></label>
         <div className={styles.grid}>
-          <label>Port<input type="number" min={1024} max={65535} value={config.port} onChange={e => change("port", Number(e.target.value))} /></label>
           <label>Context window<input type="number" min={8192} max={1000000} step={1024} value={config.contextTokens} onChange={e => change("contextTokens", Number(e.target.value))} /></label>
           <label>GPU memory fraction<input type="number" min={.1} max={.95} step={.05} value={config.gpuMemoryUtilization} onChange={e => change("gpuMemoryUtilization", Number(e.target.value))} /></label>
           <label>Concurrent sequences<input type="number" min={1} max={16} value={config.maxSequences} onChange={e => change("maxSequences", Number(e.target.value))} /></label>
-          <label>Batch tokens<input type="number" min={256} max={65536} step={256} value={config.batchTokens} onChange={e => change("batchTokens", Number(e.target.value))} /></label>
         </div>
         <p>A larger context and more concurrent sequences need more memory. On unified-memory devices, leave room for the desktop and other applications. These settings do not guarantee that a model will fit.</p>
-        <label className={styles.check}><input type="checkbox" checked={config.disableAutotune} onChange={e => change("disableAutotune", e.target.checked)} />Disable FlashInfer autotuning for faster startup</label>
         <label className={styles.check}><input type="checkbox" checked={config.autoRestore} onChange={e => change("autoRestore", e.target.checked)} />Load the last model when Relay starts</label>
+        <details className={styles.environment} open={environmentOpen} onToggle={event => setEnvironmentOpen(event.currentTarget.open)}>
+          <summary>Environment and server details<small>{vllmEnvironmentSummary(config)}</small></summary>
+          <div className={styles.stack}>
+            <p>Set once for this device: where vLLM, CUDA and the compilers are, and how the server listens. This block opens by itself when one
+              of these is missing or rejected.</p>
+            <label>Python executable
+              <input value={config.python} onChange={e => change("python", e.target.value)} placeholder="/home/user/vllm-env/bin/python" /></label>
+            <p>Use an existing Python environment with vLLM installed for this GPU. Relay starts and stops it; it does not replace your CUDA or
+              Python installation.</p>
+            <label>CUDA directory (optional)<input value={config.cudaHome} onChange={e => change("cudaHome", e.target.value)} /></label>
+            <label>C compiler (optional)
+              <input value={config.cCompiler} onChange={e => change('cCompiler', e.target.value)} placeholder="/usr/bin/gcc-15" /></label>
+            <label>C++ compiler (optional)
+              <input value={config.cxxCompiler} onChange={e => change('cxxCompiler', e.target.value)} placeholder="/usr/bin/g++-15" /></label>
+            <p>Choose an installed compiler pair supported by your CUDA toolkit if the system compiler is too new. These paths apply only to
+              Relay's vLLM process; leaving both empty uses system defaults.</p>
+            <label>Model cache directory<input value={config.cacheDirectory} onChange={e => change("cacheDirectory", e.target.value)} /></label>
+            <div className={styles.grid}>
+              <label>Port<input type="number" min={1024} max={65535} value={config.port} onChange={e => change("port", Number(e.target.value))} /></label>
+              <label>Batch tokens
+                <input type="number" min={256} max={65536} step={256} value={config.batchTokens}
+                  onChange={e => change("batchTokens", Number(e.target.value))} /></label>
+            </div>
+            <label className={styles.check}>
+              <input type="checkbox" checked={config.disableAutotune} onChange={e => change("disableAutotune", e.target.checked)} />
+              Disable FlashInfer autotuning for faster startup</label>
+          </div>
+        </details>
         <button disabled={!dirty} onClick={() => void save(config)}>{saving ? "Saving…" : "Save vLLM settings"}</button>
       </fieldset>}
     </section>

@@ -69,6 +69,9 @@ try {
     for (const theme of ['light', 'dark']) {
       assert.equal((await api('/api/ui-preferences', { theme }, 'PATCH')).status, 200);
       await page.reload(); await localPage(); await page.getByRole('tab', { name: 'Advanced', exact: true }).click();
+      // A configured environment stays folded: its fields are read after the block is opened.
+      const block = page.locator('details', { hasText: 'Environment and server details' });
+      assert.equal(await block.evaluate(element => element.open), false); await block.locator('summary').click();
       const field = page.getByLabel('Python executable', { exact: true }); await field.waitFor();
       assert.equal(await field.inputValue(), settings.python);
       await field.scrollIntoViewIfNeeded();

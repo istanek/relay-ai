@@ -9,7 +9,13 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-Nothing: the source is at 2.8.0. A change made after a release is listed here until the next one.
+A change made after a release is listed here until the next one.
+
+- **Linux, Settings > Local models > Advanced:** the page shows the context window, the GPU memory fraction,
+  concurrent sequences and the startup choice. The Python executable, the CUDA directory, the compilers, the model
+  cache directory, the port, batch tokens and the FlashInfer switch are folded into **Environment and server
+  details**, which opens by itself when the Python executable is not set or one of its settings is rejected. What
+  is stored and how vLLM is started did not change.
 
 ## Published releases
 
