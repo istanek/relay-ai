@@ -12,6 +12,8 @@ import { readConfig } from "../lib/models/provider.ts";
 import { GET as readModels, POST as loadModel, DELETE as stopModel } from "../app/api/local-models/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
 import { ggufModel, laguna, llama, qwen3next } from "./ggufFixture.mjs";
+// The llama.cpp server lifecycle: every test in this file takes llamaOnly and is skipped on Linux, where the runtime is vLLM.
+import { llamaOnly } from "./llamaRuntime.mjs";
 import { localWindowFacts } from "../lib/models/localWindowFacts.ts";
 import { describeLocalWindow } from "../lib/models/localWindow.ts";
 import { knownBudget } from "../lib/models/reasoning.ts";
@@ -104,7 +106,7 @@ function setup({ autoRestore = true } = {}) {
   return h;
 }
 
-test("successful load survives app shutdown and is restored once with a usable connection", async () => {
+test("successful load survives app shutdown and is restored once with a usable connection", llamaOnly, async () => {
   const h = setup();
   const loaded = await local.loadLocalModel(h.first);
   assert.equal(loaded.model, "qwen-fixture"); assert.equal(loaded.error, null);
@@ -127,7 +129,7 @@ const startupRequest = (autoRestore, extra = {}, origin = "http://localhost") =>
   method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ action: "startup", autoRestore, ...extra }),
 });
 
-test("a missing startup preference keeps the remembered local model unloaded", async () => {
+test("a missing startup preference keeps the remembered local model unloaded", llamaOnly, async () => {
   const h = setup({ autoRestore: null }); setSetting("models.lastLoadedFile", h.first);
   assert.equal(local.localModelAutoRestore(), false);
   await local.restoreLocalModel();
@@ -138,7 +140,7 @@ test("a missing startup preference keeps the remembered local model unloaded", a
   assert.equal(local.localModelAutoRestore(), false, "Explicit Load never opts in to loading on app startup.");
 });
 
-test("disabled startup persists, never scans or launches, and still permits explicit Load", async () => {
+test("disabled startup persists, never scans or launches, and still permits explicit Load", llamaOnly, async () => {
   const h = setup();
   assert.equal(local.localModelAutoRestore(), true, "This fixture explicitly opted in to automatic restoration.");
   setSetting("models.lastLoadedFile", h.first);
@@ -165,7 +167,7 @@ test("disabled startup persists, never scans or launches, and still permits expl
   assert.equal(getSetting("models.lastLoadedFile"), h.first);
 });
 
-test("startup preference reads and validation do not probe models or alter the remembered file", async () => {
+test("startup preference reads and validation do not probe models or alter the remembered file", llamaOnly, async () => {
   const h = setup(); setSetting("models.lastLoadedFile", h.first);
   const initial = await readModels(new Request("http://localhost/api/local-models?preferences=1"));
   assert.deepEqual(await initial.json(), { autoRestore: true });
@@ -183,7 +185,7 @@ test("startup preference reads and validation do not probe models or alter the r
   assert.equal((await status.json()).autoRestore, false);
 });
 
-test("changing startup loading leaves the running model alone and takes effect next startup", async () => {
+test("changing startup loading leaves the running model alone and takes effect next startup", llamaOnly, async () => {
   const h = setup(); await local.loadLocalModel(h.first);
   await loadModel(startupRequest(false));
   assert.equal(h.children[0].alive, true); assert.equal(h.kills.length, 0);
@@ -197,7 +199,7 @@ test("changing startup loading leaves the running model alone and takes effect n
   assert.equal(h.children.length, 2); assert.equal(h.children[1].alive, true);
 });
 
-test("explicit Stop clears the remembered model even after its process already exited", async () => {
+test("explicit Stop clears the remembered model even after its process already exited", llamaOnly, async () => {
   const h = setup();
   await local.loadLocalModel(h.first);
   await local.stopLocalServer();
@@ -215,7 +217,7 @@ test("explicit Stop clears the remembered model even after its process already e
   assert.ok(!getSetting("models.lastLoadedFile"));
 });
 
-test("startup restoration leaves a foreign service alone and does not keep retrying", async () => {
+test("startup restoration leaves a foreign service alone and does not keep retrying", llamaOnly, async () => {
   const h = setup();
   setSetting("models.lastLoadedFile", h.first); h.foreign = "user-managed-model";
   await local.restoreLocalModel();
@@ -227,7 +229,7 @@ test("startup restoration leaves a foreign service alone and does not keep retry
   assert.equal(getSetting("models.lastLoadedFile"), h.first);
 });
 
-test("startup restoration reports missing files and runtimes without downloading or spawning", async () => {
+test("startup restoration reports missing files and runtimes without downloading or spawning", llamaOnly, async () => {
   const h = setup();
   setSetting("models.lastLoadedFile", join(temp.path, "removed.gguf"));
   await local.restoreLocalModel();
@@ -244,7 +246,7 @@ test("startup restoration reports missing files and runtimes without downloading
   assert.equal(h.nativeCommands.length, 0);
 });
 
-test("HTTP 503 is an occupied port, not a ready model or permission to replace the service", async () => {
+test("HTTP 503 is an occupied port, not a ready model or permission to replace the service", llamaOnly, async () => {
   const h = setup(); h.foreign = "user-managed-model"; h.status = 503;
   const status = await local.localServerState();
   assert.equal(status.running, false); assert.equal(status.model, null); assert.equal(status.ours, false);
@@ -252,7 +254,7 @@ test("HTTP 503 is an occupied port, not a ready model or permission to replace t
   assert.equal(h.children.length, 0); assert.equal(h.kills.length, 0);
 });
 
-test("a crash after readiness records stderr and the exit reason across an app restart", async () => {
+test("a crash after readiness records stderr and the exit reason across an app restart", llamaOnly, async () => {
   const h = setup();
   await local.loadLocalModel(h.first);
   const child = h.children[0];
@@ -270,7 +272,7 @@ test("a crash after readiness records stderr and the exit reason across an app r
   assert.equal(h.children.length, 1);
 });
 
-test("late exit and error callbacks from an old process cannot erase a replacement model", async () => {
+test("late exit and error callbacks from an old process cannot erase a replacement model", llamaOnly, async () => {
   const h = setup();
   await local.loadLocalModel(h.first);
   const old = h.children[0];
@@ -285,7 +287,7 @@ test("late exit and error callbacks from an old process cannot erase a replaceme
   assert.ok(!getSetting("models.lastError"));
 });
 
-test("a child exiting during the readiness probe cannot be recorded as a successful load", async () => {
+test("a child exiting during the readiness probe cannot be recorded as a successful load", llamaOnly, async () => {
   const h = setup();
   h.afterProbe = child => { h.afterProbe = undefined; h.exit(child, null, "SIGTERM"); };
   const failed = await local.loadLocalModel(h.first);
@@ -295,7 +297,7 @@ test("a child exiting during the readiness probe cannot be recorded as a success
   assert.equal(h.children.length, 1);
 });
 
-test("reload waits for the previous process to terminate before starting its replacement", async () => {
+test("reload waits for the previous process to terminate before starting its replacement", llamaOnly, async () => {
   const h = setup(); process.env.LLAMA_STOP_TIMEOUT_MS = "500";
   await local.loadLocalModel(h.first);
   h.autoExit = false;
@@ -313,7 +315,7 @@ test("reload waits for the previous process to terminate before starting its rep
   assert.equal(loaded.error, null);
 });
 
-test("a process that refuses to stop prevents a competing replacement from starting", async () => {
+test("a process that refuses to stop prevents a competing replacement from starting", llamaOnly, async () => {
   const h = setup();
   await local.loadLocalModel(h.first);
   h.autoExit = false;
@@ -322,7 +324,7 @@ test("a process that refuses to stop prevents a competing replacement from start
   assert.equal(getSetting("models.lastLoadedFile"), h.first);
 });
 
-test("an HTTP error during loading is not readiness or a new remembered model", async () => {
+test("an HTTP error during loading is not readiness or a new remembered model", llamaOnly, async () => {
   const h = setup();
   await local.loadLocalModel(h.first);
   await local.shutdownLocalModel();
@@ -347,7 +349,7 @@ function pauseProbe(h, afterSpawn = false) {
   return { waiting, release };
 }
 
-test("Stop cancels a Load request already waiting for model readiness without recording a crash", async () => {
+test("Stop cancels a Load request already waiting for model readiness without recording a crash", llamaOnly, async () => {
   const h = setup(), gate = pauseProbe(h, true);
   const request = new Request("http://localhost/api/local-models", { method: "POST",
     headers: { "content-type": "application/json", origin: "http://localhost" }, body: JSON.stringify({ file: h.first }) });
@@ -363,7 +365,7 @@ test("Stop cancels a Load request already waiting for model readiness without re
   assert.ok(!getSetting("models.lastLoadedFile")); assert.ok(!getSetting("models.lastError"));
 });
 
-test("Stop during the initial port probe cancels the pending Load before it can spawn", async () => {
+test("Stop during the initial port probe cancels the pending Load before it can spawn", llamaOnly, async () => {
   const h = setup(), gate = pauseProbe(h);
   const pending = local.loadLocalModel(h.first).then(value => ({ value }), error => ({ error }));
   await gate.waiting;
@@ -374,7 +376,7 @@ test("Stop during the initial port probe cancels the pending Load before it can 
   assert.ok(!getSetting("models.lastLoadedFile")); assert.ok(!getSetting("models.lastError"));
 });
 
-test("Stop while Reload is waiting for the old process prevents a replacement launch", async () => {
+test("Stop while Reload is waiting for the old process prevents a replacement launch", llamaOnly, async () => {
   const h = setup(); process.env.LLAMA_STOP_TIMEOUT_MS = "500";
   await local.loadLocalModel(h.first); h.autoExit = false;
   const pending = local.loadLocalModel(h.second).then(value => ({ value }), error => ({ error }));
@@ -391,7 +393,7 @@ test("Stop while Reload is waiting for the old process prevents a replacement la
   assert.ok(!getSetting("models.lastLoadedFile")); assert.ok(!getSetting("models.lastError"));
 });
 
-test("quitting during startup restoration preserves the last successful selection without a crash diagnostic", async () => {
+test("quitting during startup restoration preserves the last successful selection without a crash diagnostic", llamaOnly, async () => {
   const h = setup();
   await local.loadLocalModel(h.first);
   await local.shutdownLocalModel();
@@ -409,7 +411,7 @@ test("quitting during startup restoration preserves the last successful selectio
   assert.ok(!getSetting("models.lastError"), "Normal app shutdown must not be logged as a failed restoration.");
 });
 
-test("Stop during timeout cleanup prevents the older Load from restoring a failure diagnostic", async () => {
+test("Stop during timeout cleanup prevents the older Load from restoring a failure diagnostic", llamaOnly, async () => {
   const h = setup(); process.env.LLAMA_STOP_TIMEOUT_MS = "500";
   h.ready = false; h.autoExit = false;
   const cleanupStarted = new Promise(resolve => { h.onKill = resolve; });
@@ -434,7 +436,7 @@ const localConnection = (extra = {}) => Object.assign(process.env, { LLM_ENDPOIN
 const logged = event => readFileSync(join(process.env.SPARK_LOG_DIR, "spark-chat.log"), "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(entry => entry.event === event);
 const modelFile = (name, header) => { const file = join(process.env.SPARK_AGENT_HOME, "models", name); writeFileSync(file, ggufModel(header)); return file; };
 
-test("the launch window: the Agent setting, the local connection's window (even above it), LLAMA_MAX_CTX only until one is saved, never above the trained context", async () => {
+test("the launch window: the Agent setting, the local connection's window (even above it), LLAMA_MAX_CTX only until one is saved, never above the trained context", llamaOnly, async () => {
   const h = setup(); process.env.SPARK_LOG_DIR = join(temp.path, "logs");
   const shortModel = modelFile("short-fixture.gguf", llama(8192));
   const started = async (file = h.first) => { await local.loadLocalModel(file); return Number(arg(h.children.at(-1), "--ctx-size")); };
@@ -452,7 +454,7 @@ test("the launch window: the Agent setting, the local connection's window (even 
   assert.ok(h.children.every(child => !child.args.includes("--checkpoint-min-step")));
 });
 
-test("hybrid and sliding-window models start with --checkpoint-min-step 1024 when the build lists it; --help runs once per build and a user's value is kept", async () => {
+test("hybrid and sliding-window models start with --checkpoint-min-step 1024 when the build lists it; --help runs once per build and a user's value is kept", llamaOnly, async () => {
   const h = setup(); h.help = HELP; process.env.SPARK_LOG_DIR = join(temp.path, "logs");
   const hybrid = modelFile("coder-fixture.gguf", qwen3next()), swa = modelFile("laguna-fixture.gguf", laguna()), plain = modelFile("plain-fixture.gguf", llama(32768));
   await local.loadLocalModel(hybrid); assert.equal(arg(h.children.at(-1), "--checkpoint-min-step"), "1024");
@@ -470,7 +472,7 @@ test("hybrid and sliding-window models start with --checkpoint-min-step 1024 whe
 // b10360's own lines for the checkpoint count, its default wrapped onto the next line.
 const HELP_B10360 = HELP + "-ctxcp, --ctx-checkpoints, --swa-checkpoints N\n                                        max number of context checkpoints to create per slot (default:\n"
   + "                                        32)[(more info)](https://github.com/ggml-org/llama.cpp/pull/15293)\n                                        (env: LLAMA_ARG_CTX_CHECKPOINTS)\n";
-test("hybrid and sliding-window models keep at most 8 prompt checkpoints per slot when the build lists the flag; a user's count is theirs and logged", async () => {
+test("hybrid and sliding-window models keep at most 8 prompt checkpoints per slot when the build lists the flag; a user's count is theirs and logged", llamaOnly, async () => {
   const h = setup(); h.help = HELP_B10360; process.env.SPARK_LOG_DIR = join(temp.path, "logs");
   const hybrid = modelFile("coder-fixture.gguf", qwen3next()), swa = modelFile("laguna-fixture.gguf", laguna()), plain = modelFile("plain-fixture.gguf", llama(32768));
   await local.loadLocalModel(hybrid); assert.equal(arg(h.children.at(-1), "--ctx-checkpoints"), "8");
@@ -489,7 +491,7 @@ test("hybrid and sliding-window models keep at most 8 prompt checkpoints per slo
     [["hybrid", 1024, 8], ["sliding-window", 1024, 8], [null, null, null], ["hybrid", 1024, 16], ["hybrid", 1024, 2], ["hybrid", 1024, 4]]);
 });
 
-test("a build that names only --swa-checkpoints gets that spelling; one that names neither keeps its own count", async () => {
+test("a build that names only --swa-checkpoints gets that spelling; one that names neither keeps its own count", llamaOnly, async () => {
   const h = setup(); h.help = HELP + "--swa-checkpoints N                     max number of SWA checkpoints per slot (default: 3)\n"; process.env.SPARK_LOG_DIR = join(temp.path, "logs");
   await local.loadLocalModel(modelFile("coder-fixture.gguf", qwen3next()));
   assert.equal(arg(h.children.at(-1), "--swa-checkpoints"), "8"); assert.equal(arg(h.children.at(-1), "--ctx-checkpoints"), undefined);
@@ -499,14 +501,14 @@ test("a build that names only --swa-checkpoints gets that spelling; one that nam
   assert.deepEqual(logged("local_model.spawned").map(entry => entry.ctxCheckpoints), [8, null], "unknown: the build's count is not named");
 });
 
-test("an older llama-server whose --help lacks the flag starts a hybrid model without it", async () => {
+test("an older llama-server whose --help lacks the flag starts a hybrid model without it", llamaOnly, async () => {
   const h = setup(); h.help = "-c,    --ctx-size N\n--swa-full\n";
   const loaded = await local.loadLocalModel(modelFile("coder-fixture.gguf", qwen3next()));
   assert.equal(loaded.error, null); assert.equal(arg(h.children.at(-1), "--checkpoint-min-step"), undefined);
   assert.deepEqual(h.helpCalls, [process.execPath]);
 });
 
-test("the window facts read the running server's n_ctx and slots, the model's trained context and a memory estimate, without asking the server again", async () => {
+test("the window facts read the running server's n_ctx and slots, the model's trained context and a memory estimate, without asking the server again", llamaOnly, async () => {
   const h = setup(); h.help = HELP_B10360; h.props = { default_generation_settings: { n_ctx: 32768 }, total_slots: 4 };
   process.env.SPARK_LOG_DIR = join(temp.path, "logs"); process.env.LLM_CONTEXT_TOKENS = "262144"; process.env.LLAMA_MAX_CTX = "32768";
   localConnection();
@@ -532,7 +534,7 @@ test("the window facts read the running server's n_ctx and slots, the model's tr
   assert.deepEqual([stopped.launched, stopped.reported, stopped.model], [null, null, null], "after Stop nothing is running or remembered");
 });
 
-test("loading a model reads whether its llama-server caps thinking per request, and loading one on another build reads it again", async () => {
+test("loading a model reads whether its llama-server caps thinking per request, and loading one on another build reads it again", llamaOnly, async () => {
   const h = setup(); h.props = { build_info: "b10360-48d22e295", default_generation_settings: { n_ctx: 32768 } };
   assert.equal((await local.loadLocalModel(h.first)).error, null);
   assert.equal(knownBudget(localUrl), true, "a run whose /props probe then gets no answer in time still sends Low's budget");

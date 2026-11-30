@@ -13,6 +13,7 @@ import { modelHome, hubManifest, startModelDownload, listDownloads, searchHubMod
 import { GET, POST as loadModel } from "../app/api/local-models/route.ts";
 import { POST as libraryAction } from "../app/api/model-library/route.ts";
 import { fakeProvider, tempWorkspace } from "./helpers.mjs";
+import { llamaOnly } from "./llamaRuntime.mjs";
 const initial={...process.env}, cleanups=[];
 afterEach(async()=>{for(const cleanup of cleanups.splice(0).reverse())await cleanup();closeDb();delete globalThis.sparkChatLlama;delete globalThis.sparkModelDownloads;for(const key of Object.keys(process.env))if(!(key in initial))delete process.env[key];Object.assign(process.env,initial);});
 async function setup() {
@@ -25,7 +26,8 @@ function snapshot(folder=join(modelHome(),"nvidia","example-NVFP4","a".repeat(12
   writeFileSync(join(folder,"spark-model.json"),JSON.stringify({format:"safetensors",repo:"nvidia/example-NVFP4",revision:"a".repeat(40),files,...extras}));return folder;
 }
 const request=body=>new Request("http://localhost/api/model-library",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
-test("offline inventory lists a complete older Safetensors snapshot alongside GGUF, not shards or transfer journals",async()=>{
+// llamaOnly: on Linux GET and POST /api/local-models answer with the vLLM inventory, which lists no GGUF and loads Safetensors.
+test("offline inventory lists a complete older Safetensors snapshot alongside GGUF, not shards or transfer journals",llamaOnly,async()=>{
   await setup();const folder=snapshot(),gguf=join(modelHome(),"small.gguf");writeFileSync(gguf,ggufModel());snapshot(join(modelHome(),".downloads","unfinished"));
   mkdirSync(join(modelHome(),".downloads"),{recursive:true});writeFileSync(join(modelHome(),".downloads","stale.json"),JSON.stringify({status:"completed",destination:"missing-folder"}));
   const models=listOfflineModels();assert.equal(models.length,2);const saved=models.find(m=>m.format==="safetensors");assert.equal(saved.file,folder);assert.equal(saved.name,"nvidia/example-NVFP4");assert.equal(saved.quantization,"NVFP4");assert.equal(saved.availability,"external-server");assert.equal(saved.deleteDirectory,folder);assert.match(saved.reason,/llama.cpp server loads GGUF only/);
