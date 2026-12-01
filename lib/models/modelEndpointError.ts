@@ -27,6 +27,15 @@ export function requestNotReceived(status: number, body: string): boolean {
   return /\bincomplete request body\b/i.test(rejection(body).message);
 }
 
+/**
+ * What the server said in a rejection, for the log: its error message without the rest of the body, on one line, cut to
+ * 200 characters. The log keeps no response body, since one can echo the request (lib/platform/log.ts). The server's
+ * own message is the exception: without it a rejection could only be explained by sending the request again (2026-12-01:
+ * HTTP 500 from a chat template, and the router keeps no body either). It is the start of what the run's banner shows
+ * when the rejection ends the run, and the log masks credentials in it as in every field.
+ */
+export const rejectionWords = (body: string): string => rejection(body).message.replace(/\s+/g, " ").trim().slice(0, 200);
+
 /** The error of a rejection's body as OpenAI-compatible servers write it: its message and its code or type. A plain-text body is read as it is. */
 function rejection(body: string): { message: string; code: string } {
   try {

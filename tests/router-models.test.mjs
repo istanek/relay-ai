@@ -1,15 +1,19 @@
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { acquireInference, inferenceAdmissionSnapshot, inferencePolicy } from '../lib/models/inferenceAdmission.ts';
 import { isModelRouter, noteServerProps } from '../lib/models/serverRole.ts';
 import { clearModelContextCache, modelContext } from '../lib/models/modelContext.ts';
 import { modelOffered } from '../lib/models/modelAvailability.ts';
+import { rejectionWords } from '../lib/models/modelEndpointError.ts';
 import { knownTemplate } from '../lib/models/reasoning.ts';
 import { streamTurn } from '../lib/models/provider.ts';
 import { closeDb } from '../lib/storage/db.ts';
 import { QWEN38_TEMPLATE } from './fixtures/chat-templates.mjs';
+import { tempWorkspace } from './helpers.mjs';
 
 // The llama.cpp port of NVIDIA PAIR as it answered on 2026-12-01: one port, a model on this machine and one on another.
 const CAP = 'bottlecapai/ThinkingCap-Qwen3.8-27B-GGUF:Q4_K_M', NEMOTRON = 'nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB:Q4_K_M';
@@ -187,4 +191,25 @@ test('a router with one model serves only that model; a llama-server with one mo
   const single = await router({ list: one, routerProps: { model_alias: NEMOTRON, chat_template: 'fixture', default_generation_settings: { n_ctx: 65536 } } });
   assert.equal((await modelOffered(single.endpoint, 'digest-model')).offered, true);
   assert.equal(isModelRouter(single.baseUrl), false);
+});
+
+test('the log of a rejected request keeps the server\'s own error message, cut short, and never the body', async () => {
+  assert.equal(rejectionWords('{"error":{"code":500,"message":"Jinja Exception: System message must be at the beginning.","type":"server_error"}}'),
+    'Jinja Exception: System message must be at the beginning.');
+  assert.equal(rejectionWords('{"error":"no available node advertises the requested model"}'), 'no available node advertises the requested model');
+  assert.equal(rejectionWords('<html>\n  <body>\n    502 Bad Gateway\n  </body>\n</html>'), '<html> <body> 502 Bad Gateway </body> </html>');
+  // A gateway that echoes the request after its message: only the first 200 characters are kept.
+  const echoed = rejectionWords(JSON.stringify({ error: { message: `Invalid request. ${'x'.repeat(190)} Received messages: the user's whole prompt` } }));
+  assert.equal(echoed.length, 200);
+  assert.doesNotMatch(echoed, /whole prompt/);
+
+  const temp = tempWorkspace(); cleanup.push(() => temp.cleanup());
+  process.env.SPARK_LOG_DIR = join(temp.path, 'logs');
+  delete process.env.SPARK_LOG_LEVEL;
+  const pair = await router({ chat: strict });
+  assert.equal((await streamTurn(noted, turn(pair.endpoint, NEMOTRON), callbacks)).content, 'ok');
+  const rejected = readFileSync(join(temp.path, 'logs', 'spark-chat.log'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
+    .filter(row => row.event === 'provider.rejected');
+  assert.deepEqual(rejected.map(row => [row.status, row.kind, row.said]), [[500, 'system-first', 'Jinja Exception: System message must be at the beginning.']]);
+  assert.equal(JSON.stringify(rejected).includes('Policy.'), false, 'nothing of the request');
 });

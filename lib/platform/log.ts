@@ -7,7 +7,9 @@ import { maskKnownSecrets } from "../security/secretValues";
  * Electron on Windows has no stdout, so this is the only durable trace of what
  * a run, the scheduler or a local model did. Rules: never log prompts, message
  * content, credentials or response bodies; a log call must never throw or slow
- * the caller noticeably. Tests use an in-memory database and get no file
+ * the caller noticeably. Of a model request the server rejected, the log keeps
+ * the server's own error message, cut to 200 characters (rejectionWords in
+ * lib/models/modelEndpointError.ts). Tests use an in-memory database and get no file
  * unless SPARK_LOG_DIR points somewhere. SPARK_LOG_LEVEL selects the threshold.
  */
 export type LogLevel = "debug" | "info" | "warn" | "error";

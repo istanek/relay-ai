@@ -20,7 +20,7 @@ import { InterruptedModelStreamError, readUntilDisconnected } from "./interrupte
 import { firstByteMs, watchModelStream } from "./modelStreamWatchdog";
 import { modelDeadline, withInferenceObserver } from "./inferenceAdmission";
 import { providerRetry, resend, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
-import { ModelEndpointError, modelNotOffered, requestNotReceived } from "./modelEndpointError";
+import { ModelEndpointError, modelNotOffered, rejectionWords, requestNotReceived } from "./modelEndpointError";
 import { listedAsleep, markModelAwake, notOfferedFrom, routedEndpoint } from "./modelAvailability";
 import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
 import type { PastReasoning } from "./modelContext";
@@ -220,9 +220,9 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     // Before the optional fields for the same reason: a gateway that echoes the request names them as well.
     const temperatureOffender = !effortOffender && body.temperature !== undefined && TEMPERATURE_REJECTED.test(text.toLowerCase());
     const offender = effortOffender || temperatureOffender ? undefined : optional.find(field => known[field.key] && (!field.sent || body[field.sent] !== undefined) && field.rejected.test(text.toLowerCase()));
-    // The body can echo request fields, so the log keeps a classification, never the text.
+    // The body can echo request fields: the log keeps a classification and the server's own message cut short, never the body.
     log("warn", "provider.rejected", { endpoint: cfg.endpoint.id, model: cfg.model, status: response.status, bytes: text.length,
-      kind: modelNotOffered(response.status, text) ? "model-not-offered" : grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : temperatureOffender ? "temperature" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : requestNotReceived(response.status, text) ? "request-not-received" : "other") });
+      said: rejectionWords(detail), kind: modelNotOffered(response.status, text) ? "model-not-offered" : grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : temperatureOffender ? "temperature" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : requestNotReceived(response.status, text) ? "request-not-received" : "other") });
     if (hasImageInput(messages) && isImageInputRejection(text)) throw new ImageInputUnsupportedError(cfg);
     // An explicit sampler-init rejection has generated no text/tool call. Retry
     // once with representable schema bounds; never disable tools or validation.
