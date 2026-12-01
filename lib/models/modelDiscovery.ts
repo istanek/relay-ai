@@ -9,6 +9,11 @@ import { providerHeaders } from "./providerProtocol";
  * whole of the server half.
  */
 export async function listModels(endpoint: Endpoint, timeoutMs = 4000): Promise<EndpointModels> {
+  return listAddress(endpoint, timeoutMs);
+}
+
+/** What the server at the connection's address lists. */
+async function listAddress(endpoint: Endpoint, timeoutMs: number): Promise<EndpointModels> {
   const base: Omit<EndpointModels, "models" | "error"> = {
     id: endpoint.id,
     label: endpoint.label,

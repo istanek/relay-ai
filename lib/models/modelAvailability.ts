@@ -67,11 +67,18 @@ async function requestListing(endpoint: Endpoint): Promise<ListedModel[] | null>
 
 /**
  * The models a connection lists, or null when that could not be read in time (unreachable, an error status, a list
- * that is not one): the callers then do not judge, and the request goes out as it did before. Callers that ask at the
- * same time share one request, which is not tied to any one caller's signal: a run that stops must not fail the others.
+ * that is not one): the callers then do not judge, and the request goes out as it did before.
  */
 export async function connectionModels(endpoint: Endpoint, signal?: AbortSignal, now = Date.now()): Promise<ListedModel[] | null> {
   if (endpoint.type === "anthropic") return null;
+  return addressModels(endpoint, signal, now);
+}
+
+/**
+ * What the server at the connection's address lists. Callers that ask at the same time share one request, which is not
+ * tied to any one caller's signal: a run that stops must not fail the others.
+ */
+async function addressModels(endpoint: Endpoint, signal?: AbortSignal, now = Date.now()): Promise<ListedModel[] | null> {
   signal?.throwIfAborted();
   const all = cache(), key = listingKey(endpoint), known = all.listed.get(key);
   if (known && now < known.until) return known.models;
