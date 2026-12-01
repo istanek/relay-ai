@@ -5,7 +5,7 @@ import { verificationScope } from "./verificationScope";
 import { codingGateReason } from "../team/codingReviewReasons";
 import type { CodingPhase } from "../harness/completion";
 import { listed } from "../harness/wording";
-import { requestNotReceived } from "../models/modelEndpointError";
+import { modelNotOffered, requestNotReceived } from "../models/modelEndpointError";
 /** Fixer imports it from here; the one definition is lib/agent/continuePrompt.ts. */
 export { CONTINUE_PROMPT };
 
@@ -441,9 +441,16 @@ export function continuePrompt(run?: AgentRun): string {
  */
 export function failureNotice(reason: string, connections = "Settings → Connections"): { title: string; message: string; canContinue: boolean } {
   const connection = (label?: string) => label ? `The model connection “${label}”` : "The model connection";
+  // A model the connection does not offer is a setting, not an outage: Continue asks which model or connection to use.
+  const notOffered = /Model "([^"]*)" is not offered by the connection "([^"]+)"/.exec(reason);
+  const choose = "Continue lets you choose a model or a connection that does; the task's criteria, usage and history stay.";
+  if (notOffered) return { title: "Model not offered", canContinue: true,
+    message: `The model connection “${notOffered[2]}” does not offer “${notOffered[1]}”, so nothing was sent. ${choose}` };
   const http = /Model endpoint(?: "([^"]+)")? returned (\d{3})\b/.exec(reason);
   if (http) {
     const status = Number(http[2]), named = connection(http[1]);
+    const notListed = modelNotOffered(status, reason.slice(http.index + http[0].length));
+    if (notListed) return { title: "Model not offered", canContinue: true, message: `${named} does not offer this model, so it answered ${status} at once. ${choose}` };
     if (status === 401 || status === 403) return { title: "Model connection refused", message: `${named} rejected its API key. Replace the key in ${connections}, then start the task again.`, canContinue: false };
     if (status === 404) return { title: "Model not found", message: `${named} does not serve this model. Choose another model, or check the model ID in ${connections}.`, canContinue: false };
     if (status === 429 || status >= 500) return { title: "Model server error", message: `${named} answered ${status}${status === 429 ? ", busy or over its quota" : ""}. Continue once it is available again.`, canContinue: true };

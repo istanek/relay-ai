@@ -11,6 +11,25 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 The source is ahead of 2.8.0 by the changes below. A change made after a release is listed here until the next one.
 
+- **A model its connection does not offer is said so, before anything is sent.** A connection to a router that
+  serves each model on a port of its own, such as NVIDIA PAIR, answered a task whose model lives on another port with
+  HTTP 502 at once; the app retried twice and said to continue once the server was available again. Now a server on
+  this computer or network is asked what it offers before a run and before **Continue task**: when the model is not in
+  its list, nothing is sent, the message names the model, the connection and what it does offer, and Continue lets
+  you pick one of those models or another connection that offers the model. The task's criteria, usage and history
+  stay, and the bot's own setting is not changed. A rejection that says the model is unknown is no longer retried on
+  any connection. A model ID you typed into the connection is never refused, nor is a server whose list cannot be
+  read, a hosted service, or a llama.cpp server with a single model.
+- **A connection test warns about models the server no longer offers.** After **Test connection**, and after you
+  leave a changed **Base URL**, the result names the default model and the bots set to that connection whose model
+  is missing from the server's list, and shows the context each listed model really gets: the smallest of the Agent
+  setting, the connection's **Server context cap** and the window the server loaded the model with.
+- **A model's own window limits the run.** A llama.cpp model's loaded window (`meta.n_ctx` in the server's model
+  list) now counts, so a model loaded with 65,536 tokens is no longer run with the 1,000,000 of the Agent setting.
+- **A model that is waking up is waited for.** A router that puts a model to sleep after idle time needs 45 to 80
+  seconds for the next request. The task shows **Loading the model…** meanwhile, the wait for a first byte is at
+  least 180 seconds (`LLM_FIRST_BYTE_SECONDS`), and it counts neither as a failure nor as a retry.
+
 - **A scheduled task calls its MCP server without waiting for you.** In Auto mode a scheduled run no longer pauses
   before a call to an MCP server because it has already read a result. Before, a task that works through an MCP
   server stopped at its second call on every run, waited 15 minutes for an answer nobody was there to give, and the

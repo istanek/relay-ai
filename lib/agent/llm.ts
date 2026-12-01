@@ -9,6 +9,11 @@ import { codingInstruction, codingIntakeInstruction } from "../team/codingOrches
 import { log } from "../platform/log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "../models/provider";
 import { modelContext, reportedContextLimit } from "../models/modelContext";
+import { assertLocalModelOffered } from "../models/modelAvailability";
+
+/** The stage a request shows while a router loads a model it had put to sleep (lib/models/provider.ts onModelLoading). */
+const MODEL_LOADING_DETAIL = "The model server put this model to sleep after idle time and loads it for this request. "
+  + "The first answer can take up to two minutes; this is not a failure.";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "../prompt/promptHead";
 import { recallTaskMemory } from "../memory/memoryRecall";
 import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "../prompt/runContext";
@@ -221,7 +226,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     if (asksBrief()) void askBrief().then(afterBrief, () => {}); else afterBrief(false);
   }
   const discoveryStarted = performance.now();
-  const capacity = await modelContext(initialEndpoint, initialModel, contextLimit(initialEndpoint), options.signal);
+  // A connection that does not offer the model gets nothing sent: every start, Continue included, ends here with the
+  // words that say what to change (lib/models/modelAvailability.ts assertLocalModelOffered). Beside discovery, so a run starts no later.
+  const [, capacity] = await Promise.all([assertLocalModelOffered(initialEndpoint, initialModel, options.signal),
+    modelContext(initialEndpoint, initialModel, contextLimit(initialEndpoint), options.signal)]);
   const discoveryMs = performance.now() - discoveryStarted;
   Object.assign(cfg, capacity, { contextTokens: capacity.limit, maxTokens: effectiveOutputTokens(settings.maxTokens, capacity.limit, capacity.maxOutputTokens) });
   const budget: OutputBudget = { outputCeiling: cfg.maxTokens, recoveringOutput: false, resumedFromCutoff: false };
@@ -530,6 +538,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           icon: "chart", state: waiting ? "active" : step.signal?.aborted ? "stopped" : "done",
           detail: waiting ? "Another request is using this model server. This task will continue automatically; Stop cancels the wait."
             : step.signal?.aborted ? "Stopped before this request was sent to the model." : "The queued request has started." }),
+        onModelLoading: (loading: boolean) => emit({ type: "stage", id: `model_loading_${stored.id}`,
+          label: loading ? "Loading the model…" : step.signal?.aborted ? "Model load cancelled" : "Model loaded",
+          icon: "chart", state: loading ? "active" : step.signal?.aborted ? "stopped" : "done",
+          detail: loading ? MODEL_LOADING_DETAIL : step.signal?.aborted ? "Stopped before the model answered." : "The model answered." }),
         onRetryWait: (retry: ProviderRetry | null) => emit({ type: "stage", id: `provider_wait_${stored.id}`,
           label: "Waiting for model server", icon: "chart", state: retry ? "active" : step.signal?.aborted ? "stopped" : "done",
           ...(retry ? { detail: `The model server returned HTTP ${retry.status}. Retrying in ${Math.ceil(retry.delayMs / 1000)} s.` } : {}) }),

@@ -6,6 +6,7 @@ import type { ModelThinking } from "./reasoningMenu";
 import { isLocalServerUrl } from "./localModelConnection";
 import { providerWords } from "./modelEndpointError";
 import { isLocalHost } from "./localHost";
+import { clearModelListings, listedContext } from "./modelAvailability";
 
 /** A llama.cpp chat template that renders a past turn's reasoning: "run" at least in the current tool loop, "all" also
  * across user messages (lib/prompt/reasoningEcho.ts). */
@@ -86,7 +87,7 @@ async function probe(endpoint: Endpoint, model: string, timeoutMs: number, calle
   return { complete: complete(), facts: { kind: "openai", systemFirst: typeof props?.chat_template === "string" && Boolean(props.chat_template), ...(pastReasoning ? { pastReasoning } : {}),
     ...(template ? { template } : {}), templateRead: definite(propsReply), ...(typeof props?.build_info === "string" ? { build: props.build_info } : {}),
     supportsImages: typeof props?.modalities?.vision === "boolean" && (!props.model_alias || props.model_alias === model) ? props.modalities.vision : undefined,
-    served: positive(props?.default_generation_settings?.n_ctx), listed: positive(entry?.context_length) ?? positive(entry?.max_model_len) ?? positive(entry?.meta?.n_ctx_train) } };
+    served: positive(props?.default_generation_settings?.n_ctx), listed: listedContext(entry) } };
 }
 
 /**
@@ -136,6 +137,7 @@ const factCache = () => shared.sparkModelFacts ??= { generation: 0, facts: new M
 export function clearModelContextCache(): void {
   const cache = factCache();
   cache.generation += 1; cache.facts.clear(); cache.pending.clear();
+  clearModelListings();
 }
 function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;

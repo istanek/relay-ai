@@ -1245,6 +1245,21 @@ html[data-window-controls="true"] .pf-shell { margin-top: 36px; height: calc(100
   color: #8e3a30;
 }
 
+/* Continue after a connection that does not offer the task's model: the models and connections that can take it over. */
+.sp-model-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 0 10px;
+  font-size: 12.5px;
+}
+
+.sp-model-choice p {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--sp-faint);
+}
+
 /* --- what it can reach ---------------------------------------------------- */
 
 /*

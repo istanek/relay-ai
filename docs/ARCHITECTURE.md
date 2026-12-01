@@ -242,6 +242,14 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
 - **Requests.** `streamTurn` routes to `lib/models/anthropicChat.ts`, `lib/models/ollamaChat.ts` or the OpenAI-compatible path in
   `lib/models/provider.ts`, with retries (`lib/models/providerRetry.ts`), a stream watchdog and per-server quirk fallbacks (system
   message order, reasoning fields, grammar).
+- **Model availability** (`lib/models/modelAvailability.ts`). A connection's `/models` is kept for 30 seconds and says
+  what the connection offers, the window each model was loaded with and whether a router put it to sleep. Before a run
+  and before Continue, a server on this machine or network must list the model (`assertLocalModelOffered`, called by `app/api/chat/route.ts` and `lib/agent/llm.ts`); nothing is sent otherwise,
+  and Continue offers the models the connection lists and the other connections that list the model
+  (`app/ModelChoicePanel.tsx`). Not judged: the connection's own Model ID, a list that cannot be read, a hosted
+  gateway, and a llama.cpp server with one model, which serves it under any name. A rejection that says the model is
+  not offered (`modelNotOffered` in `lib/models/modelEndpointError.ts`) is never retried. A model listed as sleeping
+  shows "Loading the model…" while its first byte is awaited (`firstByteMs` in `lib/models/modelStreamWatchdog.ts`).
 - **Inference admission** (`lib/models/inferenceAdmission.ts`). A loopback model server answers one request at a time:
   every model request to it waits for a slot (`acquireInference`, called by `taskModelFetch`) and holds it until its
   response has been read to the end or cancelled. `LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS` (1 to 8) sets another
@@ -287,7 +295,7 @@ in its root. The modules to open first in each area:
 | `lib/team/` | Bots, routing, delegation, coding orchestration, the task ledger, schedules | `bots.ts`, `defaultBots.ts` (generated), `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
 | `lib/tools/` | The tool catalog, execution, approvals and the general tools | `tools.ts`, `toolRegistry.ts`, `toolExecutionPolicy.ts`, `toolMetadata.ts`, `toolApprovals.ts`, `toolApprovalPolicy.ts`, `toolOperations.ts`, `onDemandTools.ts`, `untrustedContent.ts`, `workspace.ts`, `backgroundCommands.ts`, `pageFetch.ts`, `search.ts`, `xSearch.ts`, `imageGeneration.ts`, `skills.ts` |
 | `lib/prompt/` | What is sent to the model: prompt text, history assembly, attachments | `prompts.ts`, `promptHead.ts`, `runContext.ts`, `assembly.ts` (history assembly, compaction), `contextPolicy.ts`, `runEvidenceContext.ts`, `responseLanguage.ts` |
-| `lib/models/` | Model connections, providers and local runtimes | `provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
+| `lib/models/` | Model connections, providers and local runtimes | `provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelAvailability.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
 | `lib/memory/` | What the agent remembers between runs | `agentMemory.ts`, `memoryRecall.ts`, `learning.ts`, `learnedProcedures.ts`, `runLearning.ts`, `projectKnowledge.ts` |
 | `lib/integrations/` | The built-in browser, the user's Chrome, Google Workspace, MCP, screen sharing, speech, the portable Fixer | `browserTool.ts`, `browserSchema.ts`, `browserPolicy.ts`, `chromeTab.ts`, `googleWorkspace*.ts`, `mcp*.ts`, `obsidian.ts`, `sharedScreen.ts`, `speech*.ts`, `transcribe.ts`, `portable*.ts` |
 | `lib/storage/` | Persistence: the database, schemas, backups, settings, receipts | `db.ts`, `taskSchema.ts`, `dbBackup.ts`, `deletionOutbox.ts`, `undoableDelete.ts`, `harnessSettings.ts`, `uiPreferences.ts`, `receipts.ts`, `runExport.ts` |
