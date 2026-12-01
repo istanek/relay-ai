@@ -1,7 +1,8 @@
 import { listMessages, newestMessageId, saveReasoningFrom, type MessageRow } from "../storage/db";
 import { readConfig, type TurnConfig } from "../models/provider";
 import type { AgentRun } from "../types";
-import { isLocalHost, type PastReasoning } from "../models/modelContext";
+import type { PastReasoning } from "../models/modelContext";
+import { isLocalHost } from "../models/localHost";
 import { reasoningFor } from "../models/reasoning";
 import { llamaBaseUrl } from "../models/localModelConnection";
 import { ownServerGeneration } from "../models/localModels";
