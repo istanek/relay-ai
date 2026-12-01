@@ -78,6 +78,22 @@ What to look for:
 - **Context.** The test result shows each model's effective context; a llama.cpp model loaded with a small window
   shows that window, not the Agent setting.
 
+## Two models of a router at the same time
+
+Needs a llama.cpp router with two models, such as the llama.cpp port (8080) of NVIDIA PAIR. Restart Relay AI first.
+
+1. In one chat, ask the first model for something long, such as a 600-word text.
+2. While it writes, open another chat and send a short message to the second model.
+3. While the first chat still writes, send a second message to the first model from a third chat.
+
+What to look for:
+
+- **Both write at once.** The second chat answers while the first is still writing, and its activity does not show
+  **Waiting for model slot**.
+- **One model takes turns.** The third chat shows **Waiting for model slot** until the first chat has finished.
+- **No rejected first request.** The first message to a Qwen3.8 or ThinkingCap model after the restart answers
+  without a retry; in PAIR's job list it is not preceded by an HTTP 500.
+
 ## A model that was put to sleep
 
 Needs a router that unloads idle models, such as llama.cpp under NVIDIA PAIR after five idle minutes. Leave a model
