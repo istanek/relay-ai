@@ -2,6 +2,7 @@
 import { RECOMMENDED_OUTPUT_TOKENS } from "@/lib/agent/outputBudget";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ConnectionSettings, EndpointModels, HarnessSettings } from "@/lib/types";
+import { effectiveContext } from "@/lib/client/effectiveContext";
 import ContextSelect from "./ContextSelect";
 import AgentProfile from "./AgentProfile";
 import IntegrationsSettings from "./IntegrationsSettings";
@@ -42,11 +43,17 @@ const presets: Record<string, Pick<Connection, "label" | "baseUrl" | "type" | "m
 
 const ollamaSearchTest = "$ollama-search";
 
-function ConnectionAdvancedOptions({ connection, onChange }: { connection: Connection; onChange: (patch: Partial<Connection>) => void }) {
+type AdvancedOptionsProps = { connection: Connection; onChange: (patch: Partial<Connection>) => void; onUrlChanged?: () => void };
+function ConnectionAdvancedOptions({ connection, onChange, onUrlChanged }: AdvancedOptionsProps) {
+  // The address the field showed when it got focus: leaving it with another address checks what the new server offers.
+  const urlOnFocus = useRef(connection.baseUrl);
   // An empty URL opens the editor initially; typing must not toggle the panel or take focus away.
   const [open, setOpen] = useState(() => !connection.baseUrl);
   return <details className="sp-advanced" open={open} onToggle={event => setOpen(event.currentTarget.open)}><summary>Advanced options</summary>
-    <label className="sp-agent-field"><span>Base URL</span><input type="url" placeholder="https://server.example/v1" value={connection.baseUrl} onChange={event => onChange({ baseUrl: event.target.value })} /></label>
+    <label className="sp-agent-field"><span>Base URL</span><input type="url" placeholder="https://server.example/v1" value={connection.baseUrl}
+      onFocus={() => { urlOnFocus.current = connection.baseUrl; }}
+      onBlur={() => { if (connection.baseUrl.trim() && connection.baseUrl !== urlOnFocus.current) onUrlChanged?.(); }}
+      onChange={event => onChange({ baseUrl: event.target.value })} /></label>
     <label className="sp-agent-field"><span>Model ID (optional)</span><input value={connection.model} placeholder="Auto-discover available models" onChange={event => onChange({ model: event.target.value })} /></label>
     <p className="sp-modal-note">A manual model ID stays available even if the server does not list it.</p>
   </details>;
@@ -244,9 +251,19 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
     const controller = new AbortController(); testController.current = controller;
     setTesting(endpoint.id); setTestResults(current => ({ ...current, [endpoint.id]: "Checking model list…" }));
     try {
-      const response = await fetch("/api/agent-settings/test", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(endpoint), signal: controller.signal });
+      // The default model is the first connection's; the route adds the bots set to this connection.
+      const defaultModel = connections?.endpoints[0]?.id === endpoint.id ? connections.defaultModel : "";
+      const wanted = defaultModel ? [{ name: "the default model", model: defaultModel }] : [];
+      const response = await fetch("/api/agent-settings/test", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...endpoint, wanted }), signal: controller.signal });
       const data = await response.json();
-      if (!controller.signal.aborted && testController.current === controller) setTestResults(current => ({ ...current, [endpoint.id]: data.error || `Connected · ${data.models.length} models available` }));
+      const missing: { name: string; model: string }[] = data.missing ?? [], contexts: Record<string, number> = data.contexts ?? {};
+      const effective = (tokens: number) => effectiveContext(settings?.contextTokens, endpoint.contextTokens, tokens).toLocaleString("en-US");
+      const shown = Object.entries(contexts).slice(0, 4).map(([id, tokens]) => `${id.split("/").pop()}: ${effective(tokens)}`);
+      const named = missing.map(item => `“${item.model}” (${item.name})`).join(", ");
+      const text = data.error || [`Connected · ${data.models.length} models available`, shown.length ? `effective context ${shown.join(", ")} tokens` : "",
+        missing.length ? `Warning: ${named} ${missing.length === 1 ? "is" : "are"} not offered by this connection` : ""].filter(Boolean).join(" · ");
+      if (!controller.signal.aborted && testController.current === controller) setTestResults(current => ({ ...current, [endpoint.id]: text }));
     } catch (error) { if (!controller.signal.aborted) setTestResults(current => ({ ...current, [endpoint.id]: (error as Error).message })); }
     finally { if (!controller.signal.aborted) setTesting(""); }
   };
@@ -373,7 +390,8 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
                 <label className="sp-agent-field"><span>Reasoning</span><select aria-label="Reasoning" value={endpoint.type === "anthropic" ? "off" : endpoint.reasoning || "auto"} disabled={endpoint.type === "anthropic"} onChange={event => updateConnection(endpoint.id, { reasoning: event.target.value as ReasoningChoice })}>
                   {reasoning.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
                 <p className="sp-modal-note">{endpoint.type === "anthropic" ? ANTHROPIC_REASONING_NOTE : reasoning.note}</p>
-                <ConnectionAdvancedOptions connection={endpoint} onChange={patch => updateConnection(endpoint.id, patch)} />
+                <ConnectionAdvancedOptions connection={endpoint} onChange={patch => updateConnection(endpoint.id, patch)}
+                  onUrlChanged={() => void testConnection(endpoint)} />
                 <div className="sp-connection-test"><button type="button" disabled={Boolean(testing)} onClick={() => void testConnection(endpoint)}>{testing === endpoint.id ? "Checking…" : "Test connection"}</button><span role="status">{testResults[endpoint.id]}</span>
                   <button type="button" className="sp-settings-link" disabled={connections.endpoints.length === 1} onClick={() => setConnections({ ...connections, endpoints: connections.endpoints.filter(item => item.id !== endpoint.id), xSearchEndpoint: connections.xSearchEndpoint === endpoint.id ? "" : connections.xSearchEndpoint, imageEndpoint: connections.imageEndpoint === endpoint.id ? "" : connections.imageEndpoint })}>Remove connection</button>
                 </div>

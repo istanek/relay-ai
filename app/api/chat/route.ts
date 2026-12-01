@@ -5,6 +5,8 @@ import { activeRun, beginRun } from "@/lib/agent/runs";
 import { ensureWorkspace, workspaceRoot } from "@/lib/tools/workspace";
 import type { Attachment, StreamEvent } from "@/lib/types";
 import { localModelChanging } from "@/lib/models/localModels";
+import { assertLocalModelOffered, connectionsOffering } from "@/lib/models/modelAvailability";
+import { ModelNotOfferedError } from "@/lib/models/modelEndpointError";
 import { executeRun } from "@/lib/agent/execution";
 import { getBot } from "@/lib/team/bots";
 import { assertBotRoutingConversation, keepRunWithCurrentBot } from "@/lib/team/botRouting";
@@ -43,7 +45,8 @@ export async function POST(request: Request) {
   const conversation = getConversation(conversationId);
   if (!conversation) return Response.json({ error: "No such conversation." }, { status: 404 });
   if (isPortableFixer() && (conversation.bot_id !== portableBot().id || body.codingTask === true
-    || body.endpoint !== undefined && body.endpoint !== "portable" || body.model !== undefined && body.model !== portableBot().model)) {
+    || body.endpoint !== undefined && body.endpoint !== "portable" || body.model !== undefined && body.model !== portableBot().model
+    || body.continueModel !== undefined || body.continueEndpoint !== undefined)) {
     return Response.json({ error: "Portable Fixer uses its own bot and configured connection." }, { status: 400 });
   }
   if (body?.keepCurrentBot !== undefined && typeof body.keepCurrentBot !== "boolean") return Response.json({ error: "Choose whether to keep the current bot." }, { status: 400 });
@@ -74,6 +77,7 @@ export async function POST(request: Request) {
     intentId = commandId(body.commandId); queuedIds = queuedCommandIds(body.queuedMessageIds);
     intentHash = commandDigest({ conversationId, content, attachments, queuedIds, ...(queueSourceRunId ? { queueSourceRunId } : {}), resume,
       ...(selectedWorker ? { codingWorkerBotId: selectedWorker } : {}),
+      ...(resume && body.continueModel ? { continueModel: String(body.continueModel), continueEndpoint: body.continueEndpoint ?? null } : {}),
       model: body.model ?? null, endpoint: body.endpoint ?? null, keepCurrentBot: body.keepCurrentBot === true, codingTask: body.codingTask === true, codingMode: body.codingMode ?? null });
     const saved = existingCommand(intentId, conversationId, "chat", intentHash);
     if (saved) return Response.json({ ...commandProjection(saved), duplicate: true });
@@ -109,10 +113,15 @@ export async function POST(request: Request) {
     let bot;
     try { bot = getBot(approvedOwner || conversation.bot_id); }
     catch (error) { if (approvedOwner) throw new Error("The bot responsible for this task no longer exists. Restore that bot or start a new task with a chosen bot; Continue cannot silently choose a replacement."); throw error; }
-    model = bot.model || String(body?.model || readConfig().defaultModel);
+    // Continue after "Model not offered": the model or connection the user chose for this run only. Nothing saved on the bot or the task changes.
+    const chosenModel = resume && typeof body.continueModel === "string" ? body.continueModel.trim() : "";
+    const chosen = chosenModel ? { model: chosenModel, endpoint: typeof body.continueEndpoint === "string" ? body.continueEndpoint : undefined } : null;
+    model = chosen?.model || bot.model || String(body?.model || readConfig().defaultModel);
     if (!model) throw new Error("Choose a model.");
-    endpoint = resolveEndpoint(bot.endpoint || body?.endpoint);
+    endpoint = resolveEndpoint(chosen?.endpoint || bot.endpoint || body?.endpoint);
     if (localModelChanging(endpoint.baseUrl)) throw new Error("The local model is loading. Wait for it to finish, or select another server.");
+    // The connection must offer the model before anything is stored or sent (lib/models/modelAvailability.ts).
+    await assertLocalModelOffered(endpoint, model, request.signal);
     const pinned = coding && !continuingCoding ? prepareCodingConfig(coding, { endpoint: endpoint.id, model }, body.codingMode === "automatic" || codingRoute(conversationId)?.automatic === 2) : null;
     if (coding) assertGoogleConversationAccess(conversationId, coding.workerBotId);
     const workspace = ensureWorkspace(isPortableFixer() ? workspaceRoot() : previous?.workspace || workspaceRoot());
@@ -140,6 +149,12 @@ export async function POST(request: Request) {
     if (reservation.entry) { finishRun(reservation.entry.run.id, "failed", String(error)); reservation.entry.dispose(); }
     const accepted = getUserCommand(intentId);
     if (accepted?.conversation_id === conversationId && accepted.payload_hash === intentHash) return Response.json({ ...commandProjection(accepted), duplicate: true });
+    if (error instanceof ModelNotOfferedError) {
+      // The choices for Continue: the models this connection does offer, and the other connections that offer this one.
+      const alternatives = await connectionsOffering(readConfig().endpoints, error.model, endpoint.id, request.signal).catch(() => []);
+      return Response.json({ code: "model_not_offered", error: error.message, endpoint: endpoint.id, model: error.model, available: error.available, alternatives },
+        { status: 409 });
+    }
     return Response.json({ ...(error instanceof CommandConflict ? { code: error.code } : {}), error: error instanceof Error ? error.message : String(error) }, { status: error instanceof CommandConflict ? 409 : 400 });
   }
   if (!entry) return Response.json({ error: "The request was not accepted." }, { status: 500 });

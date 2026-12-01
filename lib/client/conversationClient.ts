@@ -7,9 +7,12 @@ export function chatCommand(body: Record<string, unknown> & { conversationId: st
 }
 export class ChatCommandRejected extends Error {
   readonly status: number; readonly code: string;
+  /** The rest of the refusal's body: "model_not_offered" carries the model, the connection, what it offers and who else offers the model. */
+  readonly details: Record<string, unknown>;
   constructor(status: number, body: { error?: unknown; code?: unknown }) {
     super(typeof body.error === "string" ? body.error : `Request failed (${status}).`);
     this.name = "ChatCommandRejected"; this.status = status; this.code = typeof body.code === "string" ? body.code : "";
+    this.details = body as Record<string, unknown>;
   }
 }
 export type CommandAcceptance = { accepted: true; commandId: string; conversationId: string; runId: string; status: string };

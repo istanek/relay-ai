@@ -17,10 +17,11 @@ import { isTaskBudgetError } from "../team/taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
 import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";
-import { watchModelStream } from "./modelStreamWatchdog";
+import { firstByteMs, watchModelStream } from "./modelStreamWatchdog";
 import { modelDeadline, withInferenceObserver } from "./inferenceAdmission";
 import { providerRetry, resend, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
-import { ModelEndpointError, requestNotReceived } from "./modelEndpointError";
+import { ModelEndpointError, modelNotOffered, requestNotReceived } from "./modelEndpointError";
+import { listedAsleep, markModelAwake, notOfferedFrom } from "./modelAvailability";
 import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
 import type { PastReasoning } from "./modelContext";
 import type { TemplateReasoning } from "./templateReasoning";
@@ -211,7 +212,7 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     const offender = effortOffender || temperatureOffender ? undefined : optional.find(field => known[field.key] && (!field.sent || body[field.sent] !== undefined) && field.rejected.test(text.toLowerCase()));
     // The body can echo request fields, so the log keeps a classification, never the text.
     log("warn", "provider.rejected", { endpoint: cfg.endpoint.id, model: cfg.model, status: response.status, bytes: text.length,
-      kind: grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : temperatureOffender ? "temperature" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : requestNotReceived(response.status, text) ? "request-not-received" : "other") });
+      kind: modelNotOffered(response.status, text) ? "model-not-offered" : grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : temperatureOffender ? "temperature" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : requestNotReceived(response.status, text) ? "request-not-received" : "other") });
     if (hasImageInput(messages) && isImageInputRejection(text)) throw new ImageInputUnsupportedError(cfg);
     // An explicit sampler-init rejection has generated no text/tool call. Retry
     // once with representable schema bounds; never disable tools or validation.
@@ -267,6 +268,8 @@ export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (te
   onRetryWait?: ProviderRetryObserver;
   /** Waiting for local inference capacity is not a stalled model stream. */
   onQueueWait?: (waiting: boolean) => void;
+  /** The connection lists the model as asleep: its first byte comes after it has loaded. Not a failure and not a retry. */
+  onModelLoading?: (loading: boolean) => void;
   /** Internal transport policy override for controlled runtime probes. Not a task budget. */
   semanticIdleMs?: number };
 export const offeredTools = (options: StreamCallbacks): ToolDefinition[] | undefined => options.useTools === false ? undefined : options.tools;
@@ -296,7 +299,16 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
  * here; an error the loop body throws, such as an error event from the provider, passes through unchanged.
  */
 async function streamCompatible(messages: Message[], cfg: TurnConfig, options: StreamCallbacks, telemetry: TurnTelemetry): Promise<TurnResult> {
-  const response = await request(cfg, messages, true, options.signal, offeredTools(options), telemetry, options.onRetryWait);
+  // A router that put the model to sleep loads it on this request; say so while the first byte is awaited.
+  const asleep = await listedAsleep(cfg.endpoint, cfg.model, options.signal);
+  if (asleep) options.onModelLoading?.(true);
+  let response: Response;
+  try {
+    response = await request(cfg, messages, true, options.signal, offeredTools(options), telemetry, options.onRetryWait);
+    if (asleep) markModelAwake(cfg.endpoint, cfg.model);
+  // A model the connection does not offer was not retried (providerRetry); the error says what the connection does offer.
+  } catch (error) { throw await notOfferedFrom(error, cfg.endpoint, cfg.model, options.signal); }
+  finally { if (asleep) options.onModelLoading?.(false); }
   const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "", telemetry };
   const partials = new Map<number, ToolCall>();
   for await (const payload of readUntilDisconnected(sseData(response.body!, options.signal), options.signal,
@@ -352,7 +364,9 @@ const COMPLETION_MS = 60_000;
 
 export async function completeText(endpoint: Endpoint, model: string, system: string, input: string, signal?: AbortSignal, maxTokens = 800,
   options: { allowTruncated?: boolean; truncatedNote?: string } = {}): Promise<string> {
-  const deadline = modelDeadline(COMPLETION_MS, signal);
+  // A model its router put to sleep loads for this request first: it gets the first-byte allowance, not a minute.
+  const asleep = endpoint.type !== "anthropic" && await listedAsleep(endpoint, model, signal);
+  const deadline = modelDeadline(asleep ? Math.max(COMPLETION_MS, firstByteMs()) : COMPLETION_MS, signal);
   try { return await deadline.run(() => completion(endpoint, model, system, input, deadline.signal, maxTokens, options)); }
   finally { deadline.dispose(); }
 }

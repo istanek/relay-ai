@@ -1,5 +1,6 @@
 import { wait } from "../platform/limits";
 import { log } from "../platform/log";
+import { modelNotOffered } from "./modelEndpointError";
 
 export type ProviderRetry = { status: number; retry: number; delayMs: number; source: "retry-after" | "rate-window" | "backoff" };
 export type ProviderRetryObserver = (retry: ProviderRetry | null) => void;
@@ -26,7 +27,8 @@ function exhaustedQuota(body: string): boolean {
 /** Stateless policy shared by adapters which already retry rejected requests.
  * Only HTTP errors before an accepted response stream reach this function. */
 export function providerRetry(status: number, retry: number, retryAfter: string | null, body: string, now = Date.now()): ProviderRetry | undefined {
-  if (retry < 1 || retry > 2 || status === 429 && exhaustedQuota(body)) return;
+  // A model the connection does not offer (a router's 502 with no node for it) stays so: a setting, not an outage.
+  if (retry < 1 || retry > 2 || status === 429 && exhaustedQuota(body) || modelNotOffered(status, body)) return;
   const advertised = retryAfterMilliseconds(retryAfter, now);
   if (advertised !== undefined && !Number.isSafeInteger(now + advertised)) return;
   return { status, retry, delayMs: advertised ?? (status === 429 ? 60000 * retry : 300 * retry),

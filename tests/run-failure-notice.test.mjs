@@ -15,7 +15,10 @@ test("a refused key names the connection and hides Continue; a missing model too
     message: "The model connection “NVIDIA Inference” rejected its API key. Replace the key in Settings → Connections, then start the task again." });
   assert.equal(runNotice(failed("Model endpoint returned 403. Forbidden")).canContinue, false, "messages written before the connection was named still read");
   assert.match(runNotice(failed("Model endpoint returned 403. Forbidden")).message, /^The model connection rejected its API key/);
-  assert.deepEqual([failureNotice('Model endpoint "Cloud" returned 404. model not found').title, failureNotice('Model endpoint "Cloud" returned 404.').canContinue], ["Model not found", false]);
+  // A 404 that says nothing stays a missing model that Continue would meet again. One that says the model is unknown to the
+  // connection is the owner's decision of 2026-12-01: a setting to correct, where Continue asks for another model or connection.
+  assert.deepEqual([failureNotice('Model endpoint "Cloud" returned 404.').title, failureNotice('Model endpoint "Cloud" returned 404.').canContinue], ["Model not found", false]);
+  assert.deepEqual([failureNotice('Model endpoint "Cloud" returned 404. model not found').title, failureNotice('Model endpoint "Cloud" returned 404. model not found').canContinue], ["Model not offered", true]);
 });
 
 test("an unreachable server, a busy one and a dropped stream say so and keep Continue", () => {

@@ -29,3 +29,37 @@ export function requestNotReceived(status: number, body: string): boolean {
   catch { /* A plain-text error is read as it is. */ }
   return /\bincomplete request body\b/i.test(message);
 }
+
+/**
+ * The connection does not offer the model the run asked for. A gateway that routes by model ID (NVIDIA PAIR answers
+ * HTTP 502 "no available node advertises the requested model", Ollama's native lookup 404) says so at once, and the
+ * answer does not change until the model or the connection does: it is a setting to correct, not an outage to retry
+ * (run mx4hp8kfvop0hl, 2026-12-01: two retries, no token, and a banner that said to continue once the server was
+ * available again). `available`: the IDs the connection lists, when that list could be read.
+ */
+export class ModelNotOfferedError extends ModelEndpointError {
+  readonly model: string; readonly available: string[];
+  constructor(endpoint: { label: string; baseUrl: string }, model: string, available: string[], options?: ErrorOptions) {
+    const more = available.length > 12 ? `, and ${available.length - 12} more` : "";
+    const list = available.length ? ` Available: ${available.slice(0, 12).join(", ")}${more}.` : "";
+    const text = `Model "${model}" is not offered by the connection "${endpoint.label}" (${endpoint.baseUrl}).${list}`;
+    super(text, text, options);
+    this.model = model; this.available = available;
+  }
+}
+
+/**
+ * A rejection that names the model as unknown to the connection: the 502 of a router with no node for it, a 404 and the
+ * codes and words OpenAI-compatible servers use. A 502 or 503 without these words is an outage, which retries.
+ */
+export function modelNotOffered(status: number, body: string): boolean {
+  if (![400, 404, 422, 502].includes(status)) return false;
+  let message = body, code = "";
+  try {
+    const error = JSON.parse(body)?.error;
+    message = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : body;
+    code = typeof error?.code === "string" ? error.code : typeof error?.type === "string" ? error.type : "";
+  } catch { /* A plain-text error is read as it is. */ }
+  return code === "model_not_found" || /\bno available node advertises the requested model\b/i.test(message)
+    || /\bmodel_not_found\b/i.test(message) || /\bmodel\b[^\n]{0,120}\b(?:not found|does not exist|is not available)\b/i.test(message);
+}

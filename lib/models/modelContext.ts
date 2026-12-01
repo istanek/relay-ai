@@ -5,6 +5,8 @@ import { templateReasoning, type TemplateReasoning } from "./templateReasoning";
 import type { ModelThinking } from "./reasoningMenu";
 import { isLocalServerUrl } from "./localModelConnection";
 import { providerWords } from "./modelEndpointError";
+import { isLocalHost } from "./localHost";
+import { clearModelListings, listedContext } from "./modelAvailability";
 
 /** A llama.cpp chat template that renders a past turn's reasoning: "run" at least in the current tool loop, "all" also
  * across user messages (lib/prompt/reasoningEcho.ts). */
@@ -21,18 +23,6 @@ export const rendersReasoning = (template: unknown): boolean => typeof template 
 export const REASONING_PROBE_MARK = "spark-reasoning-probe-4d1c";
 export const reasoningProbe = { messages: [{ role: "system", content: "Probe." }, { role: "user", content: "First question." },
   { role: "assistant", content: "First answer.", reasoning_content: REASONING_PROBE_MARK }, { role: "user", content: "Second question." }], chat_template_kwargs: { enable_thinking: true } };
-
-/** Loopback, private and link-local addresses and LAN names: a server on this machine or network. */
-export function isLocalHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (host.includes(":")) return host === "::1" || /^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host);
-  const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return a === 127 || a === 10 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
-  }
-  return !host.includes(".") || /\.(?:localhost|local|lan|internal|home\.arpa)$/.test(host);
-}
 
 /** What the probes found, before the Agent's window is applied. */
 type Facts =
@@ -97,7 +87,7 @@ async function probe(endpoint: Endpoint, model: string, timeoutMs: number, calle
   return { complete: complete(), facts: { kind: "openai", systemFirst: typeof props?.chat_template === "string" && Boolean(props.chat_template), ...(pastReasoning ? { pastReasoning } : {}),
     ...(template ? { template } : {}), templateRead: definite(propsReply), ...(typeof props?.build_info === "string" ? { build: props.build_info } : {}),
     supportsImages: typeof props?.modalities?.vision === "boolean" && (!props.model_alias || props.model_alias === model) ? props.modalities.vision : undefined,
-    served: positive(props?.default_generation_settings?.n_ctx), listed: positive(entry?.context_length) ?? positive(entry?.max_model_len) ?? positive(entry?.meta?.n_ctx_train) } };
+    served: positive(props?.default_generation_settings?.n_ctx), listed: listedContext(entry) } };
 }
 
 /**
@@ -147,6 +137,7 @@ const factCache = () => shared.sparkModelFacts ??= { generation: 0, facts: new M
 export function clearModelContextCache(): void {
   const cache = factCache();
   cache.generation += 1; cache.facts.clear(); cache.pending.clear();
+  clearModelListings();
 }
 function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;

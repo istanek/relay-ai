@@ -10,6 +10,7 @@ import { keepIfEqual } from "@/lib/platform/deepEqual";
 import { chatViewReducer, EMPTY_CHAT_VIEW, type ContextInfo } from "@/lib/client/chatView";
 import { needsRoutingConfirmation, routingDecisionGate, type RoutingDecision } from "@/lib/client/routingConfirmation";
 import { isTaskContinuationRequest } from "@/lib/agent/taskContinuationRequest";
+import { ModelChoicePanel, useModelChoice } from "./ModelChoicePanel";
 import RoutingConfirmation, { type RoutingProposal } from "./RoutingConfirmation";
 import RoutingProgress from "./RoutingProgress";
 import { createRunStopIntents, requestRunStop } from "@/lib/client/runStop";
@@ -304,7 +305,7 @@ export default function Home() {
     [composerKey]: { ...current[composerKey], text: current[composerKey]?.text ?? "", attachments: typeof value === "function" ? value(current[composerKey]?.attachments ?? []) : value } })), [composerKey]);
   const [uploading, setUploading] = useState(false);
   const uploadsInFlight = useRef(0);
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null), modelChoice = useModelChoice(), choiceActions = modelChoice.actions;
   /** How far taking a deleted chat out of the backups is, which the server does after the deletion (lib/storage/dbBackup.ts). */
   const [backupNote, setBackupNote] = useState<string | null>(null);
   const cleanupWatcher = useRef(createDeletionCleanupWatcher()).current;
@@ -1124,7 +1125,7 @@ export default function Home() {
       ...(orchestrated ? { codingTask: true, codingMode: "automatic" } : {}),
       ...(addingTeam ? { codingWorkerBotId: codingPair!.workerBotId } : {}),
       ...(automaticallySelected && !orchestrated ? { keepCurrentBot: true } : {}),
-      message: { content: question, attachments }, endpoint: selectedModel.endpoint, model: selectedModel.model, ...(queuedMessageIds.length ? { queuedMessageIds } : {}) });
+      message: { content: question, attachments }, endpoint: selectedModel.endpoint, model: selectedModel.model, ...(queuedMessageIds.length ? { queuedMessageIds } : {}), ...choiceActions.take(resuming) });
     commandInbox.remember(command);
     submittedCommand.current = command;
     try {
@@ -1135,7 +1136,7 @@ export default function Home() {
       if (caught instanceof ChatCommandRejected) {
         commandInbox.finish(command, caught.code === "command_cancelled", () => restoreCommandDraft(command));
         rejectedBeforeRun = true;
-        setUploadError(caught.message);
+        setUploadError(caught.message); choiceActions.refused(caught, resuming, question);
         dispatch({ type: "turnNotStarted", turnId });
       } else {
         setUploadError("The connection was interrupted. Checking the saved task; no new task will be started.");
@@ -1164,7 +1165,7 @@ export default function Home() {
         }
       } catch { /* Last rendered data is still available. */ }
     }
-  }, [activeId, activeBot, activeBotId, bots, botSaving, choice, endpoints, uploading, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, running, setDraft, setPending, updateQueue, jumpToLatest, setActiveId, showAutomaticReview, hostedCoding, conversationCoding, canLeaveEditor, composerKey, composers, stopIntents, view.transport, commandInbox, queueInbox, turns.length]);
+  }, [choiceActions, activeId, activeBot, activeBotId, bots, botSaving, choice, endpoints, uploading, conversationLoading, delegation, historicalBotView, draft, loadConversations, pending, running, setDraft, setPending, updateQueue, jumpToLatest, setActiveId, showAutomaticReview, hostedCoding, conversationCoding, canLeaveEditor, composerKey, composers, stopIntents, view.transport, commandInbox, queueInbox, turns.length]);
 
   // Stable handlers for the memoised turns. Continue always sends with the latest `send`, which changes per keystroke.
   const sendRef = useRef(send);
@@ -1717,7 +1718,7 @@ export default function Home() {
                 {(pending.length > 0 || uploading || uploadError || draftWarning || backupNote || view.transport === "reconnecting") && <div className="sp-staged">
                   {view.transport === "reconnecting" && <p className="sp-staged-note" role="status">Reconnecting to the saved task…</p>}
                   <AttachmentChips items={pending} onRemove={id => setPending(current => current.filter(item => item.id !== id))} />
-                  {uploading && <p className="sp-staged-note">Reading…</p>}{backupNote && <p className="sp-staged-note" role="status">{backupNote}</p>}{(draftWarning || uploadError) && <p className="sp-staged-error" role="alert">{draftWarning || uploadError}</p>}
+                  {uploading && <p className="sp-staged-note">Reading…</p>}{backupNote && <p className="sp-staged-note" role="status">{backupNote}</p>}{(draftWarning || uploadError) && <p className="sp-staged-error" role="alert">{draftWarning || uploadError}</p>}<ModelChoicePanel choice={modelChoice} connections={endpoints} hidden={running} onContinue={continueTask} />
                 </div>}
                 {editingHere && <div className="sp-editing-note" role="status"><span>Editing your last message. Sending it replaces that message and its answer.</span><button type="button" onClick={() => { if (draft === editing?.text) setDraft(""); setEditing(null); }}>Cancel edit</button></div>}
                 {queued.length > 0 && <div className="sp-queued" role="list" aria-label="Queued messages">

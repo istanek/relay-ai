@@ -1,0 +1,203 @@
+import { ModelEndpointError, ModelNotOfferedError, modelNotOffered } from "./modelEndpointError";
+import { isLocalHost } from "./localHost";
+
+/**
+ * The connection fields this module reads, declared here rather than imported from ./provider, which imports this module:
+ * a leaf keeps it out of the import cycle the architecture ratchet counts (tests/architecture-budget.test.mjs).
+ */
+type Endpoint = { id: string; label: string; baseUrl: string; type: string; apiKey: string; model?: string };
+
+/** One entry of a connection's /models: the context its server loaded it with and whether it is asleep (llama.cpp under NVIDIA PAIR). */
+export type ListedModel = { id: string; context?: number; sleeping?: boolean };
+const positive = (value: unknown): number | undefined => typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
+
+/**
+ * The window a /models entry reports. TensorFold and vLLM say context_length or max_model_len; llama.cpp says the window
+ * it loaded in meta.n_ctx, and only n_ctx_train, what the model was trained for, when it does not. The loaded one is the
+ * limit: a Qwen3.8 loaded at 65,536 tokens was run with the 1,000,000 of the agent setting (run mx4hp8kfvop0hl).
+ */
+export function listedContext(entry: unknown): number | undefined {
+  const item = entry as { context_length?: unknown; max_model_len?: unknown; meta?: { n_ctx?: unknown; n_ctx_train?: unknown } } | null;
+  return positive(item?.context_length) ?? positive(item?.max_model_len) ?? positive(item?.meta?.n_ctx) ?? positive(item?.meta?.n_ctx_train);
+}
+
+/** A llama.cpp router that put the model to sleep after its idle time lists status.value "sleeping"; its next request loads it. */
+export function isListedSleeping(entry: unknown): boolean {
+  const status = (entry as { status?: { value?: unknown } | string } | null)?.status;
+  return (typeof status === "string" ? status : status?.value) === "sleeping";
+}
+
+export function parseListedModels(data: unknown): ListedModel[] {
+  const entries = (data as { data?: unknown } | null)?.data;
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap(entry => {
+    const id = typeof entry?.id === "string" ? entry.id : "";
+    if (!id) return [];
+    const context = listedContext(entry);
+    return [{ id, ...(context ? { context } : {}), ...(isListedSleeping(entry) ? { sleeping: true } : {}) }];
+  });
+}
+
+/** What a connection offers, kept briefly: every run, Continue and worker would otherwise ask again. */
+export const LISTING_CACHE_MS = 30_000;
+/** servesLoaded: what servesLoadedModel found, asked once for as long as the list is kept. */
+type Listing = { until: number; models: ListedModel[] | null; servesLoaded?: boolean };
+type ListingCache = { generation: number; listed: Map<string, Listing>; pending: Map<string, Promise<ListedModel[] | null>> };
+const shared = globalThis as typeof globalThis & { sparkModelListings?: ListingCache };
+const cache = () => shared.sparkModelListings ??= { generation: 0, listed: new Map(), pending: new Map() };
+const listings = () => cache().listed;
+const listingKey = (endpoint: Endpoint) => `${endpoint.baseUrl}|${endpoint.apiKey.length}`;
+/** Saving connections, or a changed address, forgets what was listed, and what a request still under way will answer. */
+export function clearModelListings(): void {
+  const all = cache();
+  all.generation += 1; all.listed.clear(); all.pending.clear();
+}
+
+/** One request for a connection's list; never rejects. */
+async function requestListing(endpoint: Endpoint): Promise<ListedModel[] | null> {
+  try {
+    // An OpenAI-compatible or Ollama connection, so the header lib/models/providerProtocol.ts providerHeaders sends them.
+    const response = await fetch(`${endpoint.baseUrl}/models`, { headers: { authorization: `Bearer ${endpoint.apiKey}` }, redirect: "error",
+      signal: AbortSignal.timeout(3000) });
+    if (!response.ok) { await response.body?.cancel().catch(() => {}); return null; }
+    const parsed = parseListedModels(await response.json().catch(() => null));
+    return parsed.length ? parsed : null;
+  } catch { return null; }
+}
+
+/**
+ * The models a connection lists, or null when that could not be read in time (unreachable, an error status, a list
+ * that is not one): the callers then do not judge, and the request goes out as it did before. Callers that ask at the
+ * same time share one request, which is not tied to any one caller's signal: a run that stops must not fail the others.
+ */
+export async function connectionModels(endpoint: Endpoint, signal?: AbortSignal, now = Date.now()): Promise<ListedModel[] | null> {
+  if (endpoint.type === "anthropic") return null;
+  signal?.throwIfAborted();
+  const all = cache(), key = listingKey(endpoint), known = all.listed.get(key);
+  if (known && now < known.until) return known.models;
+  let pending = all.pending.get(key);
+  if (!pending) {
+    const generation = all.generation;
+    const started: Promise<ListedModel[] | null> = requestListing(endpoint).then(models => {
+      if (generation === all.generation) all.listed.set(key, { until: Date.now() + LISTING_CACHE_MS, models });
+      return models;
+    }).finally(() => { if (all.pending.get(key) === started) all.pending.delete(key); });
+    all.pending.set(key, pending = started);
+  }
+  if (!signal) return pending;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+/** A request woke the model: what was listed for the next half minute no longer says it sleeps. */
+export function markModelAwake(endpoint: Endpoint, model: string): void {
+  for (const item of listings().get(listingKey(endpoint))?.models ?? []) if (sameModel(item.id, model)) delete item.sleeping;
+}
+
+/** Ollama lists a model with its tag; a bare name means :latest. */
+const sameModel = (listed: string, wanted: string) => listed === wanted || listed === `${wanted}:latest`;
+
+/**
+ * Whether the connection offers the model, judged from its list. Not judged, so offered: a manual Model ID of the
+ * connection ("A manual model ID stays available even if the server does not list it"), a list that could not be read,
+ * an Anthropic connection, and a llama.cpp server with one model (servesLoadedModel).
+ */
+export async function modelOffered(endpoint: Endpoint, model: string, signal?: AbortSignal):
+  Promise<{ offered: boolean; available: string[]; listed?: ListedModel }> {
+  if (model === endpoint.model) return { offered: true, available: [] };
+  const models = await connectionModels(endpoint, signal);
+  if (!models) return { offered: true, available: [] };
+  const listed = models.find(item => sameModel(item.id, model));
+  if (!listed && models.length === 1 && await servesLoadedModel(endpoint, signal)) return { offered: true, available: [] };
+  return { offered: Boolean(listed), available: models.map(item => item.id), ...(listed ? { listed } : {}) };
+}
+
+/**
+ * A llama.cpp server started with one model answers a request for any model ID with the model it loaded, and lists that
+ * one under the name it was started with. It is told apart from a router with a single model by its /props, which only
+ * the server itself answers; a router (NVIDIA PAIR's TensorFold port, vLLM) rejects an unknown ID, and that rejection is
+ * read when it comes (modelNotOffered).
+ */
+async function servesLoadedModel(endpoint: Endpoint, signal?: AbortSignal): Promise<boolean> {
+  const entry = listings().get(listingKey(endpoint));
+  if (entry?.servesLoaded !== undefined) return entry.servesLoaded;
+  const answered = await propsAnswered(endpoint, signal);
+  if (entry) entry.servesLoaded = answered;
+  return answered;
+}
+async function propsAnswered(endpoint: Endpoint, signal?: AbortSignal): Promise<boolean> {
+  try {
+    const response = await fetch(`${endpoint.baseUrl.replace(/\/v1$/, "")}/props`, { headers: { authorization: `Bearer ${endpoint.apiKey}` }, redirect: "error",
+      signal: AbortSignal.any([AbortSignal.timeout(2000), ...(signal ? [signal] : [])]) });
+    await response.body?.cancel().catch(() => {});
+    return response.ok;
+  } catch { signal?.throwIfAborted(); return false; }
+}
+
+/** The error for a rejection that said the model is not offered (modelNotOffered), with what the connection does list. */
+export async function notOfferedError(endpoint: Endpoint, model: string, signal?: AbortSignal): Promise<ModelNotOfferedError> {
+  const listed = await connectionModels(endpoint, signal).catch(() => null);
+  return new ModelNotOfferedError(endpoint, model, listed?.map(item => item.id) ?? []);
+}
+
+/**
+ * A rejection of the model endpoint ("Model endpoint "X" returned 502. ...", lib/models/provider.ts) that said the model is
+ * not offered, as ModelNotOfferedError; any other error unchanged.
+ */
+export async function notOfferedFrom(error: unknown, endpoint: Endpoint, model: string, signal?: AbortSignal): Promise<unknown> {
+  if (!(error instanceof ModelEndpointError) || error instanceof ModelNotOfferedError) return error;
+  const status = Number(/ returned (\d{3})\./.exec(error.message)?.[1]);
+  return status && modelNotOffered(status, error.detail) ? notOfferedError(endpoint, model, signal) : error;
+}
+
+/** The model's entry in the connection's list: its window and whether it sleeps. The connection's own Model ID is looked up like any other. */
+export async function listedModel(endpoint: Endpoint, model: string, signal?: AbortSignal): Promise<ListedModel | undefined> {
+  return (await connectionModels(endpoint, signal))?.find(item => sameModel(item.id, model));
+}
+
+/** Throws ModelNotOfferedError before anything is sent. */
+export async function assertModelOffered(endpoint: Endpoint, model: string, signal?: AbortSignal): Promise<void> {
+  const result = await modelOffered(endpoint, model, signal);
+  if (!result.offered) throw new ModelNotOfferedError(endpoint, model, result.available);
+}
+
+/**
+ * The check before a run or Continue sends anything, for a server on this machine or network: a router there (NVIDIA
+ * PAIR) lists exactly what it routes. A hosted gateway also accepts aliases and routing suffixes its /models does not
+ * list, so there the rejection is read when it comes (modelNotOffered) and nothing is refused beforehand.
+ */
+export async function assertLocalModelOffered(endpoint: Endpoint, model: string, signal?: AbortSignal): Promise<void> {
+  if (isLocalHost(new URL(endpoint.baseUrl).hostname)) await assertModelOffered(endpoint, model, signal);
+}
+
+/**
+ * Whether a router on this machine or network lists the model as asleep, so that its next request waits for it to load
+ * (lib/models/provider.ts). A hosted service is not asked: its list is large and says nothing of the kind.
+ */
+export async function listedAsleep(endpoint: Endpoint, model: string, signal?: AbortSignal): Promise<boolean> {
+  if (endpoint.type === "anthropic" || !isLocalHost(new URL(endpoint.baseUrl).hostname)) return false;
+  return listedModel(endpoint, model, signal).then(listed => listed?.sleeping === true, () => false);
+}
+
+/** The other connections that offer the model, for Continue to propose. */
+type Offering = { id: string; label: string; baseUrl: string };
+export async function connectionsOffering(endpoints: Endpoint[], model: string, except: string, signal?: AbortSignal): Promise<Offering[]> {
+  const others = endpoints.filter(endpoint => endpoint.id !== except && endpoint.type !== "anthropic");
+  const found = await Promise.all(others.map(async endpoint => {
+    const models = await connectionModels(endpoint, signal).catch(() => null);
+    return models?.some(item => sameModel(item.id, model)) ? { id: endpoint.id, label: endpoint.label, baseUrl: endpoint.baseUrl } : null;
+  }));
+  return found.filter((item): item is Offering => item !== null);
+}
+
+/**
+ * The models a connection or a bot is set to that the connection's list does not contain, for the warning after the address
+ * changed or the test succeeded. The connection's own Model ID is manual and is never warned about.
+ */
+export function missingModels(listed: string[], wanted: { name: string; model: string }[], manual = ""): { name: string; model: string }[] {
+  if (!listed.length) return [];
+  return wanted.filter(item => item.model && item.model !== manual && !listed.some(id => sameModel(id, item.model)));
+}
