@@ -21,14 +21,19 @@ import { firstByteMs, watchModelStream } from "./modelStreamWatchdog";
 import { modelDeadline, withInferenceObserver } from "./inferenceAdmission";
 import { providerRetry, resend, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
 import { ModelEndpointError, modelNotOffered, requestNotReceived } from "./modelEndpointError";
-import { listedAsleep, markModelAwake, notOfferedFrom } from "./modelAvailability";
+import { listedAsleep, markModelAwake, notOfferedFrom, routedEndpoint } from "./modelAvailability";
 import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
 import type { PastReasoning } from "./modelContext";
 import type { TemplateReasoning } from "./templateReasoning";
 import { isReasoningChoice, reasoningFields, reasoningFor, reasoningLabel, withoutEffort, type ModelReasoningChoice, type ReasoningChoice, type ReasoningFloor, type ReasoningSource, type ThinkingLevels } from "./reasoning";
 
 export type EndpointType = "ollama" | "openai" | "anthropic";
-export type Endpoint = { id: string; label: string; baseUrl: string; type: EndpointType; apiKey: string; model?: string; reasoning?: ReasoningChoice };
+/**
+ * extraUrls: the further addresses of a router with its models on several ports; a request goes to the one that lists
+ * its model (lib/models/modelAvailability.ts routedEndpoint).
+ */
+export type Endpoint = { id: string; label: string; baseUrl: string; extraUrls?: string[]; type: EndpointType; apiKey: string; model?: string;
+  reasoning?: ReasoningChoice };
 export type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 /**
@@ -76,6 +81,11 @@ export const envKey = (id: string, suffix: string) => `LLM_${id.toUpperCase().re
 
 // Blank, unknown or Auto leaves the field out; readers treat a missing choice as Auto.
 const reasoningChoice = (value?: string): { reasoning?: ReasoningChoice } => isReasoningChoice(value) && value !== "auto" ? { reasoning: value } : {};
+// LLM_<ID>_EXTRA_URLS: the further addresses, separated by spaces (lib/models/connections.ts writes them).
+function extraUrls(value?: string): { extraUrls?: string[] } {
+  const urls = (value ?? "").split(/\s+/).map(url => url.replace(/\/$/, "")).filter(Boolean);
+  return urls.length ? { extraUrls: urls } : {};
+}
 export function readConfig() {
   const settings = harnessSettings();
   if (isPortableFixer()) {
@@ -90,7 +100,7 @@ export function readConfig() {
     type: (process.env[envKey(id, "TYPE")] as EndpointType) ?? "openai",
     apiKey: process.env[envKey(id, "KEY")] || "not-needed",
     model: process.env[envKey(id, "MODEL")] || "",
-    ...reasoningChoice(process.env[envKey(id, "REASONING")]),
+    ...reasoningChoice(process.env[envKey(id, "REASONING")]), ...extraUrls(process.env[envKey(id, "EXTRA_URLS")]),
   })).filter(endpoint => endpoint.baseUrl) : [{
     id: "default", label: "Model", baseUrl: (process.env.LLM_BASE_URL ?? "http://127.0.0.1:11434/v1").replace(/\/$/, ""),
     type: (process.env.LLM_TYPE as EndpointType) ?? "ollama", apiKey: process.env.LLM_API_KEY || "not-needed",
@@ -362,8 +372,10 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
 /** The model's time for one short completion; waiting for a local model that answers another request does not count. */
 const COMPLETION_MS = 60_000;
 
-export async function completeText(endpoint: Endpoint, model: string, system: string, input: string, signal?: AbortSignal, maxTokens = 800,
+export async function completeText(connection: Endpoint, model: string, system: string, input: string, signal?: AbortSignal, maxTokens = 800,
   options: { allowTruncated?: boolean; truncatedNote?: string } = {}): Promise<string> {
+  // A connection with several addresses answers at the one that lists the model.
+  const endpoint = await routedEndpoint(connection, model, signal);
   // A model its router put to sleep loads for this request first: it gets the first-byte allowance, not a minute.
   const asleep = endpoint.type !== "anthropic" && await listedAsleep(endpoint, model, signal);
   const deadline = modelDeadline(asleep ? Math.max(COMPLETION_MS, firstByteMs()) : COMPLETION_MS, signal);

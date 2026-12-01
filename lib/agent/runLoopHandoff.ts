@@ -4,6 +4,7 @@ import { assertGoogleConversationAccess, setGoogleActiveBot } from "../integrati
 import { localModelChanging } from "../models/localModels";
 import { assertImageInputSupported, hasImageInput } from "../models/imageInput";
 import { modelContext } from "../models/modelContext";
+import { routedEndpoint } from "../models/modelAvailability";
 import { outputReserveFor } from "../prompt/assembly";
 import { contextLimit, resolveEndpoint, type Message, type TurnConfig } from "../models/provider";
 import { recordTaskHandoff } from "../team/taskCoordinator";
@@ -45,7 +46,9 @@ export function createHandoffCallback(deps: HandoffDeps, round: HandoffRound): (
     if (!getBot(speaker.bot.id).teammates.includes(id)) throw new Error("This bot is no longer an allowed teammate. Check the team settings.");
     assertGoogleConversationAccess(ctx.conversationId, speaker.bot.id);
     assertGoogleConversationAccess(ctx.conversationId, target.id);
-    const nextEndpoint = resolveEndpoint(target.endpoint || speaker.endpoint.id), nextModel = target.model || speaker.model;
+    // A connection with several addresses answers at the one that lists the teammate's model.
+    const nextModel = target.model || speaker.model;
+    const nextEndpoint = await routedEndpoint(resolveEndpoint(target.endpoint || speaker.endpoint.id), nextModel, ctx.signal);
     if (localModelChanging(nextEndpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
     if (hasImageInput(round.messages)) {
       const capabilities = await modelContext(nextEndpoint, nextModel, contextLimit(nextEndpoint), ctx.signal);

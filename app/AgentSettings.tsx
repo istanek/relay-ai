@@ -25,7 +25,7 @@ import type { ReasoningChoice } from "@/lib/models/reasoning";
 import { ANTHROPIC_REASONING_NOTE, connectionReasoningOptions } from "@/lib/models/reasoningMenu";
 
 type Connection = ConnectionSettings["endpoints"][number];
-const presets: Record<string, Pick<Connection, "label" | "baseUrl" | "type" | "model">> = {
+const presets: Record<string, Pick<Connection, "label" | "baseUrl" | "type" | "model" | "extraUrls">> = {
   openai: { label: "OpenAI API", baseUrl: "https://api.openai.com/v1", type: "openai", model: "" },
   anthropic: { label: "Anthropic Claude API", baseUrl: "https://api.anthropic.com/v1", type: "anthropic", model: "" },
   openrouter: { label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", type: "openai", model: "" },
@@ -37,23 +37,32 @@ const presets: Record<string, Pick<Connection, "label" | "baseUrl" | "type" | "m
   local: { label: "Local Ollama", baseUrl: "http://127.0.0.1:11434/v1", type: "ollama", model: "" },
   cloud: { label: "Ollama Cloud", baseUrl: "https://ollama.com/v1", type: "ollama", model: "" },
   nvidia: { label: "NVIDIA Inference", baseUrl: "https://inference-api.nvidia.com/v1", type: "openai", model: "xai/xai/grok-4.6" },
+  // NVIDIA PAIR gives each engine a port of its own: TensorFold on 8090, llama.cpp on 8080. One connection lists both.
+  pair: { label: "NVIDIA PAIR", baseUrl: "http://127.0.0.1:8090/v1", extraUrls: ["http://127.0.0.1:8080/v1"], type: "openai", model: "" },
   xai: { label: "xAI / Grok API", baseUrl: "https://api.x.ai/v1", type: "openai", model: "grok-4.6" },
   custom: { label: "Custom server", baseUrl: "", type: "openai", model: "" },
 };
 
 const ollamaSearchTest = "$ollama-search";
+/** Every address a connection draft names, blank entries of the field being typed left out. */
+const connectionAddresses = (connection: Connection) => [connection.baseUrl, ...(connection.extraUrls ?? [])].map(url => url.trim()).filter(Boolean).join(" ");
 
 type AdvancedOptionsProps = { connection: Connection; onChange: (patch: Partial<Connection>) => void; onUrlChanged?: () => void };
 function ConnectionAdvancedOptions({ connection, onChange, onUrlChanged }: AdvancedOptionsProps) {
-  // The address the field showed when it got focus: leaving it with another address checks what the new server offers.
-  const urlOnFocus = useRef(connection.baseUrl);
+  // The addresses the fields showed when one got focus: leaving it with another address checks what the new server offers.
+  const addresses = connectionAddresses(connection), urlOnFocus = useRef(addresses);
+  const focus = () => { urlOnFocus.current = addresses; };
+  const blur = () => { if (connection.baseUrl.trim() && addresses !== urlOnFocus.current) onUrlChanged?.(); };
   // An empty URL opens the editor initially; typing must not toggle the panel or take focus away.
   const [open, setOpen] = useState(() => !connection.baseUrl);
   return <details className="sp-advanced" open={open} onToggle={event => setOpen(event.currentTarget.open)}><summary>Advanced options</summary>
     <label className="sp-agent-field"><span>Base URL</span><input type="url" placeholder="https://server.example/v1" value={connection.baseUrl}
-      onFocus={() => { urlOnFocus.current = connection.baseUrl; }}
-      onBlur={() => { if (connection.baseUrl.trim() && connection.baseUrl !== urlOnFocus.current) onUrlChanged?.(); }}
-      onChange={event => onChange({ baseUrl: event.target.value })} /></label>
+      onFocus={focus} onBlur={blur} onChange={event => onChange({ baseUrl: event.target.value })} /></label>
+    {connection.type !== "anthropic" && <><label className="sp-agent-field"><span>Further server URLs (optional)</span>
+      <input placeholder="Separate several with spaces" value={(connection.extraUrls ?? []).join(" ")} onFocus={focus} onBlur={blur}
+        onChange={event => onChange({ extraUrls: event.target.value ? event.target.value.split(" ") : undefined })} /></label>
+    <p className="sp-modal-note">For a router that serves its models on several ports, such as NVIDIA PAIR. The models of every address are
+      listed together and each request goes to the address that lists its model; an address that does not answer is skipped.</p></>}
     <label className="sp-agent-field"><span>Model ID (optional)</span><input value={connection.model} placeholder="Auto-discover available models" onChange={event => onChange({ model: event.target.value })} /></label>
     <p className="sp-modal-note">A manual model ID stays available even if the server does not list it.</p>
   </details>;
@@ -261,7 +270,9 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
       const effective = (tokens: number) => effectiveContext(settings?.contextTokens, endpoint.contextTokens, tokens).toLocaleString("en-US");
       const shown = Object.entries(contexts).slice(0, 4).map(([id, tokens]) => `${id.split("/").pop()}: ${effective(tokens)}`);
       const named = missing.map(item => `“${item.model}” (${item.name})`).join(", ");
+      const skipped: string[] = data.skipped ?? [];
       const text = data.error || [`Connected · ${data.models.length} models available`, shown.length ? `effective context ${shown.join(", ")} tokens` : "",
+        skipped.length ? `no answer from ${skipped.join(", ")}` : "",
         missing.length ? `Warning: ${named} ${missing.length === 1 ? "is" : "are"} not offered by this connection` : ""].filter(Boolean).join(" · ");
       if (!controller.signal.aborted && testController.current === controller) setTestResults(current => ({ ...current, [endpoint.id]: text }));
     } catch (error) { if (!controller.signal.aborted) setTestResults(current => ({ ...current, [endpoint.id]: (error as Error).message })); }
@@ -358,6 +369,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
             const reasoning = connectionReasoningOptions({ type: endpoint.type, localServer: endpoint.localServer, thinking: discovered?.thinking }, endpoint.reasoning);
             let address = endpoint.baseUrl, local = false;
             try { const url = new URL(address); address = url.host; local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname); } catch { /* A new connection can have no URL yet. */ }
+            const further = (endpoint.extraUrls ?? []).filter(url => url.trim()).length; if (address && further) address += ` + ${further} more`;
             const service = endpoint.localServer ? "llama.cpp" : endpoint.type === "ollama" ? "Ollama" : endpoint.type === "anthropic" ? "Anthropic" : "OpenAI-compatible";
             return <section className={`sp-connection-card${expanded ? " is-expanded" : ""}`} key={endpoint.id} aria-label={endpoint.label}>
               <button type="button" className="sp-connection-heading" aria-expanded={expanded} aria-controls={`connection-${endpoint.id}`} onClick={() => setExpandedConnection(expanded ? null : endpoint.id)}>
@@ -367,7 +379,7 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
                 <span className="sp-connection-badges">{selectedConnectionId === endpoint.id && <span className="sp-selected-badge">Selected</span>}<span className="sp-connection-health">{(() => {
                   // A selected or manually entered model is not evidence of availability.
                   const saved = savedDraft?.connections.endpoints.find(item => item.id === endpoint.id);
-                  const changed = !saved || saved.baseUrl !== endpoint.baseUrl || saved.type !== endpoint.type || saved.model !== endpoint.model || Boolean(endpoint.apiKey || endpoint.removeKey);
+                  const changed = !saved || connectionAddresses(saved) !== connectionAddresses(endpoint) || saved.type !== endpoint.type || saved.model !== endpoint.model || Boolean(endpoint.apiKey || endpoint.removeKey);
                   if (testing === endpoint.id) return "Checking";
                   if (testResults[endpoint.id]?.startsWith("Connected")) return "Available";
                   if (testResults[endpoint.id]) return "Test failed";

@@ -6,7 +6,7 @@ import type { ModelThinking } from "./reasoningMenu";
 import { isLocalServerUrl } from "./localModelConnection";
 import { providerWords } from "./modelEndpointError";
 import { isLocalHost } from "./localHost";
-import { clearModelListings, listedContext } from "./modelAvailability";
+import { clearModelListings, listedContext, modelsByAddress, routedEndpoint } from "./modelAvailability";
 
 /** A llama.cpp chat template that renders a past turn's reasoning: "run" at least in the current tool loop, "all" also
  * across user messages (lib/prompt/reasoningEcho.ts). */
@@ -156,8 +156,10 @@ function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> 
  * 30 seconds; a cloud one gets 5 s and 10 minutes. When it does not answer in time, the last
  * complete answers are used.
  */
-export async function modelContext(endpoint: Endpoint, model: string, requested: number, signal?: AbortSignal): Promise<ModelContext> {
+export async function modelContext(connection: Endpoint, model: string, requested: number, signal?: AbortSignal): Promise<ModelContext> {
   signal?.throwIfAborted();
+  // A connection with several addresses is asked at the one that lists the model.
+  const endpoint = connection.extraUrls?.length ? await routedEndpoint(connection, model, signal) : connection;
   const host = new URL(endpoint.baseUrl).hostname, network = isLocalHost(host);
   if (network && isLoopback(host)) return fromFacts(endpoint, model, (await probe(endpoint, model, 2000, signal)).facts, requested);
   const cache = factCache(), key = `${endpoint.type}|${endpoint.baseUrl}|${model}`, known = cache.facts.get(key);
@@ -186,6 +188,15 @@ export async function modelContext(endpoint: Endpoint, model: string, requested:
 export async function menuThinking(endpoint: Endpoint, models: string[]): Promise<Record<string, ModelThinking> | undefined> {
   const facts: Record<string, ModelThinking> = {};
   if (endpoint.type === "anthropic") return undefined;
+  // Several addresses: each is asked about the models it lists, as a run of one of them would ask it.
+  if (endpoint.extraUrls?.length) {
+    const parts = await Promise.all((await modelsByAddress(endpoint)).map(({ url, models: listed }) => {
+      const served = models.filter(model => listed?.some(item => item.id === model));
+      return served.length ? menuThinking({ ...endpoint, baseUrl: url, extraUrls: undefined }, served) : undefined;
+    }));
+    for (const part of parts) Object.assign(facts, part);
+    return Object.keys(facts).length ? facts : undefined;
+  }
   if (isOllamaEndpoint(endpoint)) {
     for (const model of models) { const levels = knownThinking(endpoint, model) ?? fallbackThinking(model); if (levels) facts[model] = { levels }; }
   } else if (!hostedProtocol(endpoint)) {

@@ -1,5 +1,6 @@
 import { encryptPortableConnection, validatePortableConnection } from "./portableConnection";
 import { envKey, readConfig, type Endpoint } from "../models/provider";
+import { routedEndpoint } from "../models/modelAvailability";
 import { isSecretMarker, savedKeyUnopened } from "../security/secretStore";
 
 /** Shared by the connection-file download and the complete desktop export. */
@@ -24,7 +25,8 @@ export function validPortableExportSelection(body: Record<string, unknown>): bod
 export async function createPortableExportProfile(selection: PortableExportSelection) {
   const endpoints = readConfig().endpoints.filter(endpoint => endpoint.id === selection.endpointId);
   if (endpoints.length !== 1 || !availablePortableKey(endpoints[0])) throw new Error("Saved connection unavailable.");
-  const endpoint = endpoints[0];
+  // A portable connection has one address: of a connection with several, the one that lists the chosen model.
+  const endpoint = await routedEndpoint(endpoints[0], selection.model.trim());
   const connection = validatePortableConnection({ baseUrl: endpoint.baseUrl, type: endpoint.type,
     label: endpoint.label, model: selection.model.trim() });
   const vault = await encryptPortableConnection({ ...connection, apiKey: endpoint.apiKey }, selection.password);

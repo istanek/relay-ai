@@ -48,6 +48,21 @@ function baseUrl(value: unknown): string {
   return raw.replace(/\/+$/, "");
 }
 
+/** At most this many further addresses: a router's ports, not a list of servers. */
+const MAX_EXTRA_URLS = 4;
+/** The further addresses of a draft: blank lines dropped, each a server URL, none repeated. */
+function extraUrls(value: unknown, type: unknown, first: string): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new Error("Further server URLs must be a list.");
+  const urls = [...new Set(value.filter(item => typeof item !== "string" || item.trim()).map(baseUrl))].filter(url => url !== first);
+  if (urls.length && type === "anthropic") throw new Error("Further server URLs need an Ollama or OpenAI-compatible connection.");
+  if (urls.length > MAX_EXTRA_URLS) throw new Error(`A connection takes up to ${MAX_EXTRA_URLS} further server URLs.`);
+  // LLM_<ID>_EXTRA_URLS separates them with spaces (lib/models/provider.ts).
+  if (urls.some(url => /\s/.test(url))) throw new Error("A server URL cannot contain spaces.");
+  return urls;
+}
+const origins = (urls: string[]) => urls.map(url => new URL(url).origin);
+
 export function resolveConnectionDraft(value: unknown): Endpoint & { contextTokens: number | null; reasoning: ReasoningChoice } {
   if (!value || typeof value !== "object") throw new Error("Invalid model connection.");
   const draft = value as Record<string, unknown>;
@@ -56,13 +71,18 @@ export function resolveConnectionDraft(value: unknown): Endpoint & { contextToke
   const label = configText(draft.label, "Connection name", 100);
   if (!label) throw new Error("Give each connection a name.");
   if (!["openai", "ollama", "anthropic"].includes(String(draft.type))) throw new Error("Choose Ollama, Anthropic or an OpenAI-compatible server.");
-  const url = baseUrl(draft.baseUrl);
+  const url = baseUrl(draft.baseUrl), extra = extraUrls(draft.extraUrls, draft.type, url);
   const previous = readConfig().endpoints.find(endpoint => endpoint.id === id);
   const key = draft.apiKey === undefined ? "" : validateApiKey(draft.apiKey);
   if (key && draft.removeKey === true) throw new Error("Choose either replacing or removing the key.");
   // A saved key this start could not open (lib/security/secretStore.ts) is kept by a save, so it must not follow the connection to another server either.
   const unopened = savedKeyUnopened(envKey(id, "KEY"));
-  if (previous && (hasKey(previous.apiKey) || unopened) && new URL(previous.baseUrl).origin !== new URL(url).origin && !key && draft.removeKey !== true) {
+  // The key goes to every address of the connection, so a further address on another server is a changed address too.
+  const moved = (from: Endpoint) => {
+    const known = origins([from.baseUrl, ...(from.extraUrls ?? [])]);
+    return origins([url, ...extra]).some(origin => !known.includes(origin));
+  };
+  if (previous && (hasKey(previous.apiKey) || unopened) && moved(previous) && !key && draft.removeKey !== true) {
     throw new Error(unopened ? "The server address changed, and this connection's saved key could not be opened at this start. Enter the key again, or change the address after a start that opens it."
       : "The server address changed. Enter the key again or remove it before using the new server.");
   }
@@ -72,7 +92,7 @@ export function resolveConnectionDraft(value: unknown): Endpoint & { contextToke
   if (!isReasoningChoice(reasoning)) throw new Error("Choose a reasoning level: Auto, Off, Low, Medium, High or Max.");
   // Claude runs without extended thinking in this app, so its setting is always Auto.
   return { id, label, baseUrl: url, type: draft.type as Endpoint["type"], contextTokens: contextTokens as number | null, reasoning: draft.type === "anthropic" ? "auto" : reasoning,
-    model: configText(draft.model ?? "", "Model ID"),
+    model: configText(draft.model ?? "", "Model ID"), ...(extra.length ? { extraUrls: extra } : {}),
     apiKey: draft.removeKey === true ? "" : key || (hasKey(previous?.apiKey) ? previous!.apiKey : "") };
 }
 
@@ -98,7 +118,7 @@ export function connectionConfigValues(value: unknown, cleared?: Set<string>): R
   // Clear removed entries too, so old secrets cannot reappear through a fallback file.
   for (const previous of readConfig().endpoints) {
     if (endpoints.some(endpoint => endpoint.id === previous.id)) continue;
-    for (const suffix of ["URL", "TYPE", "LABEL", "KEY", "CONTEXT_TOKENS", "MODEL", "REASONING"]) values[envKey(previous.id, suffix)] = "";
+    for (const suffix of ["URL", "EXTRA_URLS", "TYPE", "LABEL", "KEY", "CONTEXT_TOKENS", "MODEL", "REASONING"]) values[envKey(previous.id, suffix)] = "";
     removed.add(envKey(previous.id, "KEY"));
   }
   endpoints.forEach((endpoint, index) => { if ((draft.endpoints[index] as { removeKey?: unknown }).removeKey === true) removed.add(envKey(endpoint.id, "KEY")); });
@@ -111,7 +131,7 @@ export function connectionConfigValues(value: unknown, cleared?: Set<string>): R
   for (const endpoint of endpoints) {
     Object.assign(values, { [envKey(endpoint.id, "URL")]: endpoint.baseUrl, [envKey(endpoint.id, "LABEL")]: endpoint.label,
       [envKey(endpoint.id, "TYPE")]: endpoint.type, [envKey(endpoint.id, "KEY")]: endpoint.apiKey,
-      [envKey(endpoint.id, "MODEL")]: endpoint.model || "",
+      [envKey(endpoint.id, "MODEL")]: endpoint.model || "", [envKey(endpoint.id, "EXTRA_URLS")]: (endpoint.extraUrls ?? []).join(" "),
       [envKey(endpoint.id, "CONTEXT_TOKENS")]: endpoint.contextTokens === null ? "" : String(endpoint.contextTokens),
       [envKey(endpoint.id, "REASONING")]: endpoint.reasoning === "auto" ? "" : endpoint.reasoning });
   }

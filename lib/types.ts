@@ -182,6 +182,8 @@ export type ConnectionSettings = {
   endpoints: { id: string; label: string; baseUrl: string; type: "ollama" | "openai" | "anthropic"; model: string; contextTokens: number | null; keyConfigured: boolean; apiKey?: string; removeKey?: boolean;
     /** Blank or missing means Auto. */
     reasoning?: ReasoningChoice;
+    /** The further addresses of a router that serves its models on several ports (lib/models/modelAvailability.ts connectionUrls). */
+    extraUrls?: string[];
     /** The connection to the llama-server this app starts: its context field sets that server's window. */
     localServer?: boolean;
     /** contextTokens is LLAMA_MAX_CTX from config.env, shown until a window is saved on the connection. */
@@ -334,6 +336,8 @@ export type EndpointModels = {
   baseUrl: string;
   models: string[];
   error: string | null;
+  /** Addresses of a connection with several that listed nothing while another one did (lib/models/modelDiscovery.ts). */
+  skipped?: string[];
   /** The connection's Reasoning choice; absent means Auto (a network-discovered Ollama server has no setting). */
   reasoning?: ReasoningChoice;
   /** The connection to the llama-server this app starts. */

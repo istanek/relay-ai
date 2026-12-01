@@ -9,6 +9,18 @@ import { providerHeaders } from "./providerProtocol";
  * whole of the server half.
  */
 export async function listModels(endpoint: Endpoint, timeoutMs = 4000): Promise<EndpointModels> {
+  if (!endpoint.extraUrls?.length || endpoint.type === "anthropic") return listAddress(endpoint, timeoutMs);
+  // A router with its models on several ports (NVIDIA PAIR): one list of what every address serves. An address that
+  // does not answer is left out while another one lists models, since a port whose engine is switched off is no fault
+  // of the connection; `skipped` names it for the connection test.
+  const results = await Promise.all([endpoint.baseUrl, ...endpoint.extraUrls].map(baseUrl => listAddress({ ...endpoint, baseUrl }, timeoutMs)));
+  const models = [...new Set(results.flatMap(result => result.models))];
+  const skipped = models.length ? results.filter(result => !result.models.length).map(result => result.baseUrl) : [];
+  return { ...results[0], models, error: models.length ? null : results[0].error, ...(skipped.length ? { skipped } : {}) };
+}
+
+/** What the server at the connection's address lists. */
+async function listAddress(endpoint: Endpoint, timeoutMs: number): Promise<EndpointModels> {
   const base: Omit<EndpointModels, "models" | "error"> = {
     id: endpoint.id,
     label: endpoint.label,
