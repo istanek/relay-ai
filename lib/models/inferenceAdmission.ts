@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { TurnTelemetry } from "./turnTelemetry";
+import { loopbackName, serverId } from "./serverRole";
 
 type Observer = { onQueueWait?: (waiting: boolean) => void; telemetry?: TurnTelemetry };
 type Ticket = { limit: number; start: () => void };
@@ -55,12 +56,10 @@ export function modelDeadline(ms: number, caller?: AbortSignal) {
 export function inferencePolicy(input: string | URL, endpoint: string): { key: string; limit: number } | null {
   const url = new URL(input);
   if (!['http:', 'https:'].includes(url.protocol)) return null;
-  const local = /^(?:localhost|127\.0\.0\.1|\[::1\])$/i.test(url.hostname);
   const setting = process.env[`LLM_${endpoint.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_MAX_CONCURRENT_REQUESTS`];
   const configured = setting !== undefined && /^[1-8]$/.test(setting.trim()) ? Number(setting) : null;
-  if (!local && configured === null) return null;
-  return { key: `${url.protocol}//${local ? 'loopback' : url.hostname.toLowerCase()}:${url.port || (url.protocol === 'https:' ? '443' : '80')}`,
-    limit: configured ?? 1 };
+  if (!loopbackName(url.hostname) && configured === null) return null;
+  return { key: serverId(url), limit: configured ?? 1 };
 }
 
 function pump(key: string, lane: Lane) {

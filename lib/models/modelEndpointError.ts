@@ -24,10 +24,16 @@ export const providerWords = (error: unknown): string => error instanceof ModelE
 export function requestNotReceived(status: number, body: string): boolean {
   if (status === 408) return true;
   if (status !== 400) return false;
-  let message = body;
-  try { const error = JSON.parse(body)?.error; message = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : body; }
-  catch { /* A plain-text error is read as it is. */ }
-  return /\bincomplete request body\b/i.test(message);
+  return /\bincomplete request body\b/i.test(rejection(body).message);
+}
+
+/** The error of a rejection's body as OpenAI-compatible servers write it: its message and its code or type. A plain-text body is read as it is. */
+function rejection(body: string): { message: string; code: string } {
+  try {
+    const error = JSON.parse(body)?.error;
+    return { message: typeof error === "string" ? error : typeof error?.message === "string" ? error.message : body,
+      code: typeof error?.code === "string" ? error.code : typeof error?.type === "string" ? error.type : "" };
+  } catch { return { message: body, code: "" }; }
 }
 
 /**
@@ -54,12 +60,7 @@ export class ModelNotOfferedError extends ModelEndpointError {
  */
 export function modelNotOffered(status: number, body: string): boolean {
   if (![400, 404, 422, 502].includes(status)) return false;
-  let message = body, code = "";
-  try {
-    const error = JSON.parse(body)?.error;
-    message = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : body;
-    code = typeof error?.code === "string" ? error.code : typeof error?.type === "string" ? error.type : "";
-  } catch { /* A plain-text error is read as it is. */ }
+  const { message, code } = rejection(body);
   return code === "model_not_found" || /\bno available node advertises the requested model\b/i.test(message)
     || /\bmodel_not_found\b/i.test(message) || /\bmodel\b[^\n]{0,120}\b(?:not found|does not exist|is not available)\b/i.test(message);
 }
