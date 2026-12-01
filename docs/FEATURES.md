@@ -573,6 +573,12 @@ do: the app has already sent it twice), and what to do about it, with the raw er
 **Continue** sits in that banner, and is left out where it would only meet the same refused key or
 missing setting again.
 
+A model that its connection does not offer is refused before anything is sent: a server on this
+computer or network is asked what it lists before a run and before **Continue**, and the banner
+**Model not offered** names the model, the connection and what it does offer. **Continue** then lets
+you pick one of those models, or another connection that offers the model, for that run; the bot's
+own setting stays. A model its router has put to sleep shows **Loading the model…** while it loads.
+
 **Edit and resend** (the pencil under your latest message) and **Regenerate** (under the latest
 answer) take that exchange out of the chat — the message, the answer and its run record — and send
 the text again, edited or as it was, so neither a typo nor a poor answer stays in the context of
@@ -689,6 +695,11 @@ Point the app at whatever you have:
   recent runs at each reasoning level.
 - **Ollama**, local or on your network, with bounded LAN discovery.
 - **Any OpenAI-compatible endpoint**, and Anthropic's API.
+- **A router with several ports**, such as NVIDIA PAIR, as one connection: **Add connection →
+  NVIDIA PAIR**, or **Further server URLs** under a connection's **Advanced options**. The model
+  menu lists the models of every address together, and each request goes to the address that lists
+  its model. **Test connection** warns when the default model or a bot's model is missing from the
+  server's list, and shows the context each listed model really gets.
 - **Remote models over Tailscale** — open **Settings → Connections → Tailscale**
   to read the local client's status and choose a device. Pick Ollama, llama.cpp,
   vLLM, LM Studio or an OpenAI-compatible server, adjust its URL/port, test the

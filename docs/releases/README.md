@@ -9,68 +9,7 @@ the old name. All notes are in English except the 1.0.4-rc.1 note, which is in C
 
 ## Unreleased
 
-The source is ahead of 2.8.0 by the changes below. A change made after a release is listed here until the next one.
-
-- **A model its connection does not offer is said so, before anything is sent.** A connection to a router that
-  serves each model on a port of its own, such as NVIDIA PAIR, answered a task whose model lives on another port with
-  HTTP 502 at once; the app retried twice and said to continue once the server was available again. Now a server on
-  this computer or network is asked what it offers before a run and before **Continue task**: when the model is not in
-  its list, nothing is sent, the message names the model, the connection and what it does offer, and Continue lets
-  you pick one of those models or another connection that offers the model. The task's criteria, usage and history
-  stay, and the bot's own setting is not changed. A rejection that says the model is unknown is no longer retried on
-  any connection. A model ID you typed into the connection is never refused, nor is a server whose list cannot be
-  read, a hosted service, or a llama.cpp server with a single model.
-- **A connection test warns about models the server no longer offers.** After **Test connection**, and after you
-  leave a changed **Base URL**, the result names the default model and the bots set to that connection whose model
-  is missing from the server's list, and shows the context each listed model really gets: the smallest of the Agent
-  setting, the connection's **Server context cap** and the window the server loaded the model with.
-- **A model's own window limits the run.** A llama.cpp model's loaded window (`meta.n_ctx` in the server's model
-  list) now counts, so a model loaded with 65,536 tokens is no longer run with the 1,000,000 of the Agent setting.
-- **A model that is waking up is waited for.** A router that puts a model to sleep after idle time needs 45 to 80
-  seconds for the next request. The task shows **Loading the model…** meanwhile, the wait for a first byte is at
-  least 180 seconds (`LLM_FIRST_BYTE_SECONDS`), and it counts neither as a failure nor as a retry.
-- **One connection for a router with several ports.** NVIDIA PAIR serves each engine on a port of its own, so its
-  models needed one connection per port, or a changed Base URL each time. A connection now takes **Further server
-  URLs** (Settings > Connections > Advanced options): the model menu lists the models of every address together,
-  and each request goes to the address that lists its model. An address that does not answer is skipped, and
-  **Test connection** names it. **Add connection** has an **NVIDIA PAIR** entry with its TensorFold and llama.cpp
-  ports filled in. A saved API key is sent to every address of its connection, so adding an address on another
-  server asks for the key again.
-
-- **A scheduled task calls its MCP server without waiting for you.** In Auto mode a scheduled run no longer pauses
-  before a call to an MCP server because it has already read a result. Before, a task that works through an MCP
-  server stopped at its second call on every run, waited 15 minutes for an answer nobody was there to give, and the
-  schedule paused itself after three such runs. Commands and installs in a scheduled run still ask after it has
-  read the web or an MCP result, and a chat that holds Gmail, Drive or Calendar content still asks before every
-  MCP call ([AUTONOMY.md](../AUTONOMY.md), section 5).
-- **A scheduled task can run its commands without waiting for you.** A scheduled run that has read the web or an MCP
-  result asks before every command and installation, in Auto mode too, and stops after 15 minutes without an
-  answer. A task whose work is commands, such as one that rebuilds a site and pushes it, therefore stopped on every
-  run. Its editor now has **Run commands without waiting for me**: with it the task's runs follow your approval mode
-  as a chat you start yourself does. It is off by default, only you can turn it on (not a bot, and not an imported
-  file), and the editor says what it gives up. Commands that always ask and chats with Gmail, Drive or Calendar
-  content still ask ([AUTONOMY.md](../AUTONOMY.md), section 5).
-- **A scheduled task has one entry in the chat list.** Every run of a task still opens a chat of its own, and the
-  list now shows only the chat of the task's last run, so a daily task no longer adds an entry each day. The chats
-  of earlier runs are kept: **Recent runs** on the task's card in **Tasks** opens the last 20, and **Search chats**
-  finds any of them. An earlier run's chat is listed again while something is running in it, and all of a task's
-  chats are when you delete the task. After an update, the earlier chats of tasks you already have leave the list
-  the same way ([AUTONOMY.md](../AUTONOMY.md), section 6).
-- **A repository with extra GGUF files downloads again.** A model repository that ships a file the image pairing
-  did not know, such as the DSpark drafter of `unsloth/Inkling-2-Mini-GGUF`, ended its compatibility check with
-  "different model families" and could not be downloaded at all. A DSpark drafter is now known as a companion
-  file, like an MTP drafter, and is no longer offered as a model. For any other repository whose image component
-  cannot be paired with certainty, the model downloads for text and the review says why under **No image component
-  selected** ([MODEL-COMPATIBILITY.md](../MODEL-COMPATIBILITY.md)).
-- **Editing an MCP server shows less.** The editor of a saved server shows its name, the **Enabled for agent**
-  switch and the keys it needs. Transport, executable, arguments, working directory and the complete environment
-  are under **Connection details**, folded until you open them; a server you are adding starts with them open.
-  Nothing about what is saved or how a server connects changed.
-- **Linux, Settings > Local models > Advanced:** the page shows the context window, the GPU memory fraction,
-  concurrent sequences and the startup choice. The Python executable, the CUDA directory, the compilers, the model
-  cache directory, the port, batch tokens and the FlashInfer switch are folded into **Environment and server
-  details**, which opens by itself when the Python executable is not set or one of its settings is rejected. What
-  is stored and how vLLM is started did not change.
+Nothing: the source is at 2.9.0. A change made after a release is listed here until the next one.
 
 ## Published releases
 
@@ -79,6 +18,7 @@ a date only when its note states one.
 
 | Version | Date | What it was about | Documents |
 | --- | --- | --- | --- |
+| 2.9.0 | 2026-12-01 | Scheduled tasks that run without you: calls to an MCP server and, by the user's switch on the task, commands no longer wait for an answer, and a task has one entry in the chat list. Model connections that say what they offer: a model its connection does not serve is refused before anything is sent, Continue offers one that is served, a router with several ports is one connection, and a model that is waking up is waited for. | [notes](RELEASE-2.9.0.md), [tester guide](TESTING-2.9.0.md) |
 | 2.8.0 | 2026-11-25 | Coding tasks: a coding worker repairs what its own verification finds, a task that keeps failing the same checks stops, a wrong check is corrected before code changes, and the checks of a new page are written once the page exists. Checks: `fill` sets a slider, a date and a colour, a round trip counts as proof, and a requirement's kind can be corrected. | [notes](RELEASE-2.8.0.md), [tester guide](TESTING-2.8.0.md) |
 | 2.7.0 | 2026-11-19 | After the live test of 2.6.0: browser checks press the navigation keys, one list for correcting checks, a notice for a request a broken connection cut off, and Linux vLLM context presets. Underneath, one registry of tool permissions, one place for how a run ends, and contract limits defined once. | [notes](RELEASE-2.7.0.md), [tester guide](TESTING-2.7.0.md) |
 | 2.6.0 | 2026-11-12 | The harness rebuilt around a contract: fixed requirements, a ledger of checks that can be corrected with a reason, one completion decision, and a closing answer at a limit instead of a failed run. Specialists that write assigned files, several browser actions per call, and the source organized into folders with its documentation. | [notes](RELEASE-2.6.0.md), [tester guide](TESTING-2.6.0.md) |
