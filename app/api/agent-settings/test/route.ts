@@ -21,6 +21,8 @@ export async function POST(request: Request) {
     const users = bots().filter(bot => bot.endpoint === endpoint.id && bot.model).map(bot => ({ name: `bot ${bot.name}`, model: bot.model! }));
     const missing = missingModels(result.models, [...named, ...users], endpoint.model);
     const contexts = Object.fromEntries((listing ?? []).filter(item => item.context).map(item => [item.id, item.context!]));
-    return Response.json({ models: result.models, error: result.error, missing, contexts }, { headers: { "cache-control": "no-store" } });
+    // skipped: addresses of a connection with several that listed nothing while another one did.
+    const answer = { models: result.models, error: result.error, missing, contexts, skipped: result.skipped ?? [] };
+    return Response.json(answer, { headers: { "cache-control": "no-store" } });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Connection test failed." }, { status: 400 }); }
 }

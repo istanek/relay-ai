@@ -29,6 +29,13 @@ The source is ahead of 2.8.0 by the changes below. A change made after a release
 - **A model that is waking up is waited for.** A router that puts a model to sleep after idle time needs 45 to 80
   seconds for the next request. The task shows **Loading the model…** meanwhile, the wait for a first byte is at
   least 180 seconds (`LLM_FIRST_BYTE_SECONDS`), and it counts neither as a failure nor as a retry.
+- **One connection for a router with several ports.** NVIDIA PAIR serves each engine on a port of its own, so its
+  models needed one connection per port, or a changed Base URL each time. A connection now takes **Further server
+  URLs** (Settings > Connections > Advanced options): the model menu lists the models of every address together,
+  and each request goes to the address that lists its model. An address that does not answer is skipped, and
+  **Test connection** names it. **Add connection** has an **NVIDIA PAIR** entry with its TensorFold and llama.cpp
+  ports filled in. A saved API key is sent to every address of its connection, so adding an address on another
+  server asks for the key again.
 
 - **A scheduled task calls its MCP server without waiting for you.** In Auto mode a scheduled run no longer pauses
   before a call to an MCP server because it has already read a result. Before, a task that works through an MCP

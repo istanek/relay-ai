@@ -250,6 +250,15 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   gateway, and a llama.cpp server with one model, which serves it under any name. A rejection that says the model is
   not offered (`modelNotOffered` in `lib/models/modelEndpointError.ts`) is never retried. A model listed as sleeping
   shows "Loading the model…" while its first byte is awaited (`firstByteMs` in `lib/models/modelStreamWatchdog.ts`).
+  A connection can name further addresses (`extraUrls`, saved as `LLM_<ID>_EXTRA_URLS`) for a router that serves its
+  models on several ports, such as NVIDIA PAIR. Its list is what every address lists (`connectionModels`, and
+  `listModels` in `lib/models/modelDiscovery.ts` for the model menu; an address that does not answer is left out), and
+  each request goes to the address that lists its model: `routedEndpoint` returns the connection at that address, and
+  is applied where a run starts (`lib/agent/llm.ts`), at a handoff, in `completeText` and in `modelContext`, so the
+  window, the template and the quirks are those of the server that answers. A model no address lists is refused as
+  above, unless an address could not be read. The connection's key goes to every address, so a further address on
+  another server needs the key entered again, as a changed Base URL does (`lib/models/connections.ts`). X Search,
+  image generation and the local-server checks use the Base URL alone.
 - **Inference admission** (`lib/models/inferenceAdmission.ts`). A loopback model server answers one request at a time:
   every model request to it waits for a slot (`acquireInference`, called by `taskModelFetch`) and holds it until its
   response has been read to the end or cancelled. `LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS` (1 to 8) sets another

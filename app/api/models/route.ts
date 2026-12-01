@@ -4,6 +4,7 @@ import { discoverOllama } from "@/lib/models/ollamaDiscovery";
 import { savedModelChoice } from "@/lib/models/modelChoice";
 import { localServerConnection } from "@/lib/models/localModelConnection";
 import { menuThinking } from "@/lib/models/modelContext";
+import { connectionUrls } from "@/lib/models/modelAvailability";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export async function GET(request?: Request) {
@@ -20,7 +21,7 @@ export async function GET(request?: Request) {
     return { ...result, ...(endpoint.reasoning ? { reasoning: endpoint.reasoning } : {}), ...(endpoint.id === localServer ? { localServer: true } : {}), ...legacy, ...(thinking ? { thinking } : {}) };
   })), discoverOllama(Boolean(request && new URL(request.url).searchParams.get("refresh") === "1"))]);
   const origin = (url: string) => new URL(url.replace("localhost", "127.0.0.1")).origin;
-  const network = discovered.filter(item => !endpoints.some(endpoint => origin(endpoint.baseUrl) === origin(item.baseUrl))).map(item => ({ ...item, ...legacy }));
+  const network = discovered.filter(item => !endpoints.some(endpoint => connectionUrls(endpoint).some(url => origin(url) === origin(item.baseUrl)))).map(item => ({ ...item, ...legacy }));
   const local = (item: typeof listed[number]) => item.type === "openai" && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(item.baseUrl).hostname);
   return Response.json({ endpoints: [...listed.filter(local), ...listed.filter(item => !local(item) && item.type === "ollama" && new URL(item.baseUrl).protocol === "http:"), ...network,
     ...listed.filter(item => !local(item) && !(item.type === "ollama" && new URL(item.baseUrl).protocol === "http:"))], defaultModel, savedChoice: savedModelChoice() }, { headers: { "cache-control": "no-store" } });

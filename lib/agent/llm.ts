@@ -9,7 +9,7 @@ import { codingInstruction, codingIntakeInstruction } from "../team/codingOrches
 import { log } from "../platform/log";
 import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, type TurnConfig, type TurnResult } from "../models/provider";
 import { modelContext, reportedContextLimit } from "../models/modelContext";
-import { assertLocalModelOffered } from "../models/modelAvailability";
+import { assertLocalModelOffered, routedEndpoint } from "../models/modelAvailability";
 
 /** The stage a request shows while a router loads a model it had put to sleep (lib/models/provider.ts onModelLoading). */
 const MODEL_LOADING_DETAIL = "The model server put this model to sleep after idle time and loads it for this request. "
@@ -115,9 +115,11 @@ export async function runChat(conversationId: string, emit: Emit, options: ChatO
 async function runChatWithAccounts(conversationId: string, emit: Emit, options: ChatOptions): Promise<RunOutcome> {
   const settings = readConfig();
   const maxRounds = attemptToolRounds(settings.maxRounds, taskRequestAllowance(options.runId)?.usableRequests, options.maxRounds);
-  const initialEndpoint = resolveEndpoint(options.endpoint);
+  const connection = resolveEndpoint(options.endpoint);
   const initialModel = options.model || settings.defaultModel;
   if (!initialModel) throw new Error("Choose a model before starting the agent.");
+  // A connection with several addresses runs at the one that lists the model (lib/models/modelAvailability.ts routedEndpoint).
+  const initialEndpoint = connection.extraUrls?.length ? await routedEndpoint(connection, initialModel, options.signal) : connection;
   const root = options.workspace ?? workspaceRoot();
   // Append-only prompts (lib/prompt/runContext.ts): the head is the same for every request of the conversation and bot, the
   // facts fixed for this run are its context block before its first row, and facts that change are notes appended to
