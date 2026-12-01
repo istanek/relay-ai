@@ -261,8 +261,14 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   image generation and the local-server checks use the Base URL alone.
 - **Inference admission** (`lib/models/inferenceAdmission.ts`). A loopback model server answers one request at a time:
   every model request to it waits for a slot (`acquireInference`, called by `taskModelFetch`) and holds it until its
-  response has been read to the end or cancelled. `LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS` (1 to 8) sets another
-  limit for a connection, a remote one included. A wait for a slot is not the model being slow, so nothing that times
+  response has been read to the end or cancelled. A llama.cpp router is the exception: its `/props` says
+  `"role":"router"` (llama-server with several models, the llama.cpp port of NVIDIA PAIR), each of its models runs in a
+  server of its own behind the one port, and each model has its own lane, so one model still answers one request at a
+  time and bots on different models do not wait for each other. `lib/models/serverRole.ts` keeps what a server said it
+  is, written by whoever reads its `/props`: discovery before every run (`lib/models/modelContext.ts`) and the model
+  menu; until then its requests share the server's lane.
+  `LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS` (1 to 8) sets another limit for a connection, a remote one included; at
+  a router it counts for each model. A wait for a slot is not the model being slow, so nothing that times
   the model counts it: not the stream's idle watchdog, and not an allowance of the model's time, `modelDeadline`, which
   runs only outside such waits. Task routing has 25 s of it (`TASK_ROUTING_TIMEOUT_MS`), every short completion 60 s
   (`completeText` in `lib/models/provider.ts`: titles, summaries, lessons, memory recall, the task review). A caller's

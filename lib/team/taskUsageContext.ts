@@ -28,7 +28,7 @@ export function taskUsageRunId() { return usageContext.getStore()?.runId; }
  * No prompt, credentials or response body are copied into this ledger. */
 export async function taskModelFetch(request: Pick<TaskUsage, "purpose" | "endpoint" | "model">, input: string | URL, init: RequestInit, onDispatch?: () => void): Promise<Response> {
   init.signal?.throwIfAborted();
-  const release = await acquireInference(input, request.endpoint, init.signal);
+  const release = await acquireInference(input, request.endpoint, init.signal, request.model);
   const current = usageContext.getStore();
   let requestId: string | undefined, routingId: string | undefined;
   try {

@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { TurnTelemetry } from "./turnTelemetry";
-import { loopbackName, serverId } from "./serverRole";
+import { isModelRouter, loopbackName, serverId } from "./serverRole";
 
 type Observer = { onQueueWait?: (waiting: boolean) => void; telemetry?: TurnTelemetry };
 type Ticket = { limit: number; start: () => void };
@@ -52,14 +52,21 @@ export function modelDeadline(ms: number, caller?: AbortSignal) {
 
 /** Loopback model servers are serial by default. Remote servers are unchanged
  * unless explicitly configured. Aliases, models and API paths on one server
- * share its lane. No DNS lookup, credentials, URL path or prompt is retained. */
-export function inferencePolicy(input: string | URL, endpoint: string): { key: string; limit: number } | null {
+ * share its lane. No DNS lookup, credentials, URL path or prompt is retained.
+ *
+ * A llama.cpp router is several servers behind one port, one for each model (lib/models/serverRole.ts), so each of its
+ * models has a lane and the limit counts per model: one model still answers one request at a time, and two bots on
+ * different models no longer wait for each other. Under NVIDIA PAIR a chat on one model waited 254 s for another
+ * chat's answer from a model on another machine (2026-12-01). Until the server's /props has been read (before every
+ * run, and by the model menu) it is not known to be a router and its requests share the server's lane, as before. */
+export function inferencePolicy(input: string | URL, endpoint: string, model?: string): { key: string; limit: number } | null {
   const url = new URL(input);
   if (!['http:', 'https:'].includes(url.protocol)) return null;
   const setting = process.env[`LLM_${endpoint.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_MAX_CONCURRENT_REQUESTS`];
   const configured = setting !== undefined && /^[1-8]$/.test(setting.trim()) ? Number(setting) : null;
   if (!loopbackName(url.hostname) && configured === null) return null;
-  return { key: serverId(url), limit: configured ?? 1 };
+  const server = serverId(url);
+  return { key: model && isModelRouter(url) ? `${server} ${model}` : server, limit: configured ?? 1 };
 }
 
 function pump(key: string, lane: Lane) {
@@ -79,9 +86,10 @@ export function inferenceAdmissionSnapshot() {
     limit: Math.min(...[...lane.active, ...lane.waiting].map(ticket => ticket.limit)) }));
 }
 
-export async function acquireInference(input: string | URL, endpoint: string, signal?: AbortSignal | null): Promise<(() => void) | null> {
+/** `model`: the model the request is for, which names its lane at a router (inferencePolicy). */
+export async function acquireInference(input: string | URL, endpoint: string, signal?: AbortSignal | null, model?: string): Promise<(() => void) | null> {
   signal?.throwIfAborted();
-  const policy = inferencePolicy(input, endpoint);
+  const policy = inferencePolicy(input, endpoint, model);
   if (!policy) return null;
   const { key, limit } = policy, observer = runtime.observer.getStore();
   const lane = runtime.lanes.get(key) ?? { active: new Set<Ticket>(), waiting: [] };

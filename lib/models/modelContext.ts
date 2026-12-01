@@ -7,6 +7,7 @@ import { isLocalServerUrl } from "./localModelConnection";
 import { providerWords } from "./modelEndpointError";
 import { isLocalHost } from "./localHost";
 import { clearModelListings, listedContext, modelsByAddress, routedEndpoint } from "./modelAvailability";
+import { noteServerProps } from "./serverRole";
 
 /** A llama.cpp chat template that renders a past turn's reasoning: "run" at least in the current tool loop, "all" also
  * across user messages (lib/prompt/reasoningEcho.ts). */
@@ -76,6 +77,8 @@ async function probe(endpoint: Endpoint, model: string, timeoutMs: number, calle
     return { facts, complete: complete() };
   }
   const [propsReply, models] = await Promise.all([hostedProtocol(endpoint) ? null : answer(`${root}/props`), read(`${endpoint.baseUrl}/models`)]);
+  // Whether the server is a llama.cpp router, for the lanes its requests wait in (lib/models/inferenceAdmission.ts).
+  if (definite(propsReply)) noteServerProps(endpoint.baseUrl, propsReply!.data);
   const props = propsReply?.data ?? null, template = templateReasoning(props?.chat_template);
   const entry = models?.data?.find?.((item: { id: string }) => item.id === model);
   // Only a local template that renders reasoning is asked; a server without /apply-template (older builds) gets "run".
@@ -207,7 +210,8 @@ export async function menuThinking(endpoint: Endpoint, models: string[]): Promis
         const props = response.ok ? await response.json() : null;
         if (!response.ok) await response.body?.cancel().catch(() => {});
         // As discovery reads it: an answer or a server without /props says what this build does; a 5xx says nothing.
-        if (response.ok || response.status === 404 || response.status === 405) rememberBuild(endpoint.baseUrl, props?.build_info);
+        const certain = response.ok || response.status === 404 || response.status === 405;
+        if (certain) { rememberBuild(endpoint.baseUrl, props?.build_info); noteServerProps(endpoint.baseUrl, props); }
         const template = templateReasoning(props?.chat_template);
         const served = typeof props?.model_alias === "string" && models.includes(props.model_alias) ? props.model_alias : models.length === 1 ? models[0] : undefined;
         if (template && served) rememberTemplate(endpoint, served, template);
