@@ -18,6 +18,7 @@ import { listLocalModels, loadLocalModel, localServerState, stopLocalServer } fr
 import { listOfflineModels } from "../lib/models/offlineModels.ts";
 import { POST } from "../app/api/model-library/route.ts";
 import { tempWorkspace, fakeProvider } from "./helpers.mjs";
+import { llamaOnly } from "./llamaRuntime.mjs";
 
 const initial = { ...process.env }, cleanups = [], revision = "a".repeat(40), GiB = 1024 ** 3;
 const hash = body => createHash("sha256").update(body).digest("hex");
@@ -292,7 +293,8 @@ test("active runs block the preparation endpoint before any remote request", asy
   const response = await POST(request({ action: "prepare-image-support", file: s.file })); assert.equal(response.status, 400); assert.match((await response.json()).error, /background agents/); assert.equal(h.requests.length, 0);
 });
 
-test("launch passes the verified projector as one absolute argument and reports only live vision capability", async () => {
+// llamaOnly: --mmproj and /props vision are the llama.cpp launch; on Linux the server state is vLLM's.
+test("launch passes the verified projector as one absolute argument and reports only live vision capability", llamaOnly, async () => {
   setup(); const s = snapshot({ imageProjector: descriptor("mmproj-F16.gguf"), files: ["model.gguf", "mmproj-F16.gguf"] }); writeFileSync(join(s.directory, "mmproj-F16.gguf"), pixels);
   const children = [], kills = []; let vision = false;
   mock.method(process, "kill", (pid, signal) => { const child = children.find(item => item.pid === pid); assert.ok(child, "Only mock processes may be addressed"); if (!child.alive) throw new Error("offline"); if (signal !== 0) { child.alive = false; kills.push(pid); } return true; });
@@ -310,7 +312,8 @@ test("launch passes the verified projector as one absolute argument and reports 
   await assert.rejects(loadLocalModel(s.file), /integrity/); assert.equal(kills.length, 0, "A broken projector must not stop a working model"); assert.equal(children.length, 1);
 });
 
-test("Stop aborts projector verification before any process launch or endpoint request", async () => {
+// llamaOnly: on Linux Stop reaches vLLM and never aborts the llama.cpp preflight this test waits for.
+test("Stop aborts projector verification before any process launch or endpoint request", llamaOnly, async () => {
   setup(); const s = snapshot({ imageProjector: descriptor("mmproj-F16.gguf"), files: ["model.gguf", "mmproj-F16.gguf"] }); writeFileSync(join(s.directory, "mmproj-F16.gguf"), pixels);
   let started; const hashing = new Promise(resolve => { started = resolve; });
   mock.method(fs, "createReadStream", (_path, options) => (async function* () {

@@ -23,6 +23,7 @@ const { prepareMessages, requestWindow } = await import("../lib/prompt/assembly.
 const { resolveEndpoint } = await import("../lib/models/provider.ts");
 const { getBot } = await import("../lib/team/bots.ts");
 const { stopLocalServer } = await import("../lib/models/localModels.ts");
+const { llamaOnly } = await import("./llamaRuntime.mjs");
 const { REASONING_PROBE_MARK, modelContext } = await import("../lib/models/modelContext.ts");
 const { ECHO_EARLIER_BYTES, ECHO_STEP_SHARE, ECHO_TURN_BYTES, echoAtRunStart, echoedTurns, reasoningEcho } = await import("../lib/prompt/reasoningEcho.ts");
 const { POST: chat } = await import("../app/api/chat/route.ts");
@@ -395,7 +396,8 @@ test("history compacted at a smaller window comes back whole without earlier run
   assert.deepEqual(reasoned(next.messages).map(text => text.slice(0, 18)), ["REASONING-MARK-99:"]);
 });
 
-test("a cold start the app sees, its own local server started after the conversation's last run on it, drops earlier runs' reasoning", async () => {
+// llamaOnly: the model reload below goes through stopLocalServer, which on Linux stops vLLM and leaves the llama.cpp generation alone.
+test("a cold start the app sees, its own local server started after the conversation's last run on it, drops earlier runs' reasoning", llamaOnly, async () => {
   useProvider("http://127.0.0.1:1/v1", { SPARK_REASONING_ECHO: "all" });
   const conv = createConversation("Cold starts"), cfg = config();          // local: http://127.0.0.1:8080, the app's own port by default
   addMessage(conv.id, "user", "First"); const first = addMessage(conv.id, "assistant", "Done", { reasoning: "thought" });

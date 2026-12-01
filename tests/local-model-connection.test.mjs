@@ -12,6 +12,7 @@ import { readConfig, resolveEndpoint } from "../lib/models/provider.ts";
 import { POST as loadModel } from "../app/api/local-models/route.ts";
 import { GET as modelCatalog } from "../app/api/models/route.ts";
 import { tempWorkspace, useProvider } from "./helpers.mjs";
+import { llamaOnly } from "./llamaRuntime.mjs";
 
 const initial = { ...process.env };
 let temp;
@@ -102,7 +103,8 @@ test("a full connection list or unwritable config reports how to connect without
   assert.equal(process.env.LLM_LOCAL_LLAMA_URL, undefined);
 });
 
-test("loading a GGUF registers it in the picker catalog and resolves the selected endpoint; failed loads do not", async () => {
+// llamaOnly: on Linux POST /api/local-models loads through vLLM, which takes no GGUF.
+test("loading a GGUF registers it in the picker catalog and resolves the selected endpoint; failed loads do not", llamaOnly, async () => {
   const config = setup(), modelFolder = join(process.env.SPARK_AGENT_HOME,"models");
   mkdirSync(modelFolder,{recursive:true});
   const file = join(modelFolder,"local-fixture.gguf"); writeFileSync(file,ggufModel());
