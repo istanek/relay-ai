@@ -247,7 +247,8 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   and before Continue, a server on this machine or network must list the model (`assertLocalModelOffered`, called by `app/api/chat/route.ts` and `lib/agent/llm.ts`); nothing is sent otherwise,
   and Continue offers the models the connection lists and the other connections that list the model
   (`app/ModelChoicePanel.tsx`). Not judged: the connection's own Model ID, a list that cannot be read, a hosted
-  gateway, and a llama.cpp server with one model, which serves it under any name. A rejection that says the model is
+  gateway, and a llama.cpp server with one model, which serves it under any name (its `/props` answers and does not
+  say `"role":"router"`; a router with one model serves only that one). A rejection that says the model is
   not offered (`modelNotOffered` in `lib/models/modelEndpointError.ts`) is never retried. A model listed as sleeping
   shows "Loading the model…" while its first byte is awaited (`firstByteMs` in `lib/models/modelStreamWatchdog.ts`).
   A connection can name further addresses (`extraUrls`, saved as `LLM_<ID>_EXTRA_URLS`) for a router that serves its
@@ -265,8 +266,9 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   `"role":"router"` (llama-server with several models, the llama.cpp port of NVIDIA PAIR), each of its models runs in a
   server of its own behind the one port, and each model has its own lane, so one model still answers one request at a
   time and bots on different models do not wait for each other. `lib/models/serverRole.ts` keeps what a server said it
-  is, written by whoever reads its `/props`: discovery before every run (`lib/models/modelContext.ts`) and the model
-  menu; until then its requests share the server's lane.
+  is, written by whoever reads its `/props`: discovery before every run (`lib/models/modelContext.ts`), the model menu
+  and the check of a server with one model (`lib/models/modelAvailability.ts`); until then its requests share the
+  server's lane.
   `LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS` (1 to 8) sets another limit for a connection, a remote one included; at
   a router it counts for each model. A wait for a slot is not the model being slow, so nothing that times
   the model counts it: not the stream's idle watchdog, and not an allowance of the model's time, `modelDeadline`, which

@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { acquireInference, inferenceAdmissionSnapshot, inferencePolicy } from '../lib/models/inferenceAdmission.ts';
 import { isModelRouter, noteServerProps } from '../lib/models/serverRole.ts';
 import { clearModelContextCache, modelContext } from '../lib/models/modelContext.ts';
+import { modelOffered } from '../lib/models/modelAvailability.ts';
 import { knownTemplate } from '../lib/models/reasoning.ts';
 import { streamTurn } from '../lib/models/provider.ts';
 import { closeDb } from '../lib/storage/db.ts';
@@ -175,4 +176,15 @@ test('a router that does not answer for the model this time leaves what its temp
   delete pair.props[CAP];
   await modelContext(pair.endpoint, CAP, 1_000_000);
   assert.equal(knownTemplate(pair.endpoint, CAP), undefined);
+});
+
+test('a router with one model serves only that model; a llama-server with one model serves any model ID', async () => {
+  const one = { data: [LIST.data[1]] };
+  // Both answer /props. The router says what it is, and rejects a model it does not list.
+  const pair = await router({ list: one });
+  assert.deepEqual(await modelOffered(pair.endpoint, 'digest-model'), { offered: false, available: [NEMOTRON] });
+  assert.equal(isModelRouter(pair.baseUrl), true, 'and its lanes are per model from here on');
+  const single = await router({ list: one, routerProps: { model_alias: NEMOTRON, chat_template: 'fixture', default_generation_settings: { n_ctx: 65536 } } });
+  assert.equal((await modelOffered(single.endpoint, 'digest-model')).offered, true);
+  assert.equal(isModelRouter(single.baseUrl), false);
 });
