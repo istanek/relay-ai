@@ -5,8 +5,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { acquireInference, inferenceAdmissionSnapshot, inferencePolicy } from '../lib/models/inferenceAdmission.ts';
 import { isModelRouter, noteServerProps } from '../lib/models/serverRole.ts';
 import { clearModelContextCache, modelContext } from '../lib/models/modelContext.ts';
+import { knownTemplate } from '../lib/models/reasoning.ts';
 import { streamTurn } from '../lib/models/provider.ts';
 import { closeDb } from '../lib/storage/db.ts';
+import { QWEN38_TEMPLATE } from './fixtures/chat-templates.mjs';
 
 // The llama.cpp port of NVIDIA PAIR as it answered on 2026-12-01: one port, a model on this machine and one on another.
 const CAP = 'bottlecapai/ThinkingCap-Qwen3.8-27B-GGUF:Q4_K_M', NEMOTRON = 'nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB:Q4_K_M';
@@ -36,6 +38,7 @@ async function router({ props = {}, list = LIST, routerProps = ROUTER_PROPS, cha
       const model = url.searchParams.get('model');
       seen.props.push(model);
       if (model === null) return json(200, routerProps);
+      if (props[model] === 'busy') return json(503, { error: { code: 503, message: 'Loading model', type: 'unavailable_error' } });
       return props[model] ? json(200, props[model]) : json(400, { error: { code: 400, message: `model '${model}' not found`, type: 'invalid_request_error' } });
     }
     let text = '';
@@ -51,8 +54,20 @@ async function router({ props = {}, list = LIST, routerProps = ROUTER_PROPS, cha
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
   cleanup.push(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }), () => noteServerProps(baseUrl, null));
-  return { seen, baseUrl, endpoint: { id: 'pair', label: 'NVIDIA PAIR', baseUrl, type: 'openai', apiKey: 'not-needed' } };
+  return { seen, props, baseUrl, endpoint: { id: 'pair', label: 'NVIDIA PAIR', baseUrl, type: 'openai', apiKey: 'not-needed' } };
 }
+// What /props?model=<ThinkingCap> answered while the model slept, of the keys discovery reads.
+const CAP_PROPS = { default_generation_settings: { n_ctx: 185600 }, total_slots: 4, model_alias: CAP, modalities: { vision: true, audio: false },
+  chat_template: QWEN38_TEMPLATE, build_info: 'b11146-7fe450e19', is_sleeping: true };
+/** ThinkingCap's template raises on a system message that is not the first, and llama-server answers HTTP 500 with these 337 bytes' words. */
+const strict = (body, response) => {
+  if (body.messages.slice(1).some(item => item.role === 'system')) {
+    response.writeHead(500, { 'content-type': 'application/json' });
+    return response.end(JSON.stringify({ error: { code: 500, message: 'Jinja Exception: System message must be at the beginning.', type: 'server_error' } }));
+  }
+  open(response, 'ok'); close(response);
+};
+const noted = [{ role: 'system', content: 'Policy.' }, { role: 'user', content: 'Hi.' }, { role: 'system', content: 'Note: the time is 18:25.' }];
 const turn = (endpoint, model, facts = {}) => ({ endpoint, model, maxTokens: 64, temperature: 0, enableThinking: false, ...facts });
 const callbacks = { onDelta() {}, onThinking() {}, useTools: false };
 const message = [{ role: 'user', content: 'Say ok.' }];
@@ -116,4 +131,48 @@ test('two chats on different models of a router answer at the same time once a r
   await until(() => held.length === 1);
   close(held.shift());
   assert.equal((await next).content, 'cap');
+});
+
+test('a router is asked for the model\'s own /props, so its template, window and image input are known before the first request', async () => {
+  const pair = await router({ props: { [CAP]: CAP_PROPS }, chat: strict });
+  const facts = await modelContext(pair.endpoint, CAP, 1_000_000);
+  assert.deepEqual(pair.seen.props, [null, CAP], 'the router\'s /props, then the model\'s');
+  assert.equal(facts.limit, 185600, 'the window the model is loaded with, not the agent setting');
+  assert.equal(facts.systemMessagesFirst, true);
+  assert.equal(facts.supportsImages, true);
+  assert.deepEqual(facts.template, { switch: 'on', effort: { values: ['low', 'medium', 'xhigh'] }, thinks: true });
+  assert.deepEqual(knownTemplate(pair.endpoint, CAP), facts.template, 'the model menu shows this model\'s levels');
+  // The router's /apply-template loads a sleeping model before it answers, so it is not asked.
+  assert.equal(pair.seen.templates, 0);
+  assert.equal(facts.pastReasoning, 'run');
+  // The first request already has the system messages first: no HTTP 500 after the model has loaded, and nothing sent twice.
+  assert.equal((await streamTurn(noted, turn(pair.endpoint, CAP, facts), callbacks)).content, 'ok');
+  assert.equal(pair.seen.chats.length, 1);
+  assert.deepEqual(pair.seen.chats[0].messages.map(item => item.role), ['system', 'user']);
+  assert.match(pair.seen.chats[0].messages[0].content, /Policy\.[\s\S]*Note: the time is 18:25\./);
+});
+
+test('a model the router does not answer /props for keeps what the router and the list say, and its rejection still teaches the order', async () => {
+  // NVIDIA PAIR answers HTTP 400 "model not found" to /props?model= for the model on this machine, though it lists and serves it.
+  const pair = await router({ props: { [CAP]: CAP_PROPS }, chat: strict });
+  const facts = await modelContext(pair.endpoint, NEMOTRON, 1_000_000);
+  assert.deepEqual(pair.seen.props, [null, NEMOTRON]);
+  assert.equal(facts.limit, 65536, 'the window its list entry names');
+  assert.deepEqual([facts.systemMessagesFirst, facts.supportsImages, facts.template, facts.pastReasoning], [false, undefined, undefined, undefined]);
+  assert.equal((await streamTurn(noted, turn(pair.endpoint, NEMOTRON, facts), callbacks)).content, 'ok');
+  assert.deepEqual(pair.seen.chats.map(body => body.messages.map(item => item.role)), [['system', 'user', 'system'], ['system', 'user']]);
+});
+
+test('a router that does not answer for the model this time leaves what its template was known to be', async () => {
+  const pair = await router({ props: { [CAP]: CAP_PROPS } });
+  await modelContext(pair.endpoint, CAP, 1_000_000);
+  pair.props[CAP] = 'busy';
+  const later = await modelContext(pair.endpoint, CAP, 1_000_000);
+  assert.equal(later.limit, 185600, 'the list still names the window');
+  assert.equal(later.template, undefined);
+  assert.deepEqual(knownTemplate(pair.endpoint, CAP), { switch: 'on', effort: { values: ['low', 'medium', 'xhigh'] }, thinks: true });
+  // "Not found" is an answer: the model has no template the router can name, and nothing stale is kept.
+  delete pair.props[CAP];
+  await modelContext(pair.endpoint, CAP, 1_000_000);
+  assert.equal(knownTemplate(pair.endpoint, CAP), undefined);
 });

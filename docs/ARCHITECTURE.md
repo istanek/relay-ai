@@ -275,7 +275,11 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   own signal (Stop, a wall-clock deadline) still ends a request while it waits.
 - **Capacity.** The context window is the smaller of the agent setting and what the model or server reports
   (`contextLimit` in `lib/models/provider.ts`, `lib/models/localWindow*.ts` for local servers); reasoning levels in
-  `lib/models/reasoning*.ts`.
+  `lib/models/reasoning*.ts`. Discovery before a run (`modelContext` in `lib/models/modelContext.ts`) reads a llama.cpp
+  server's `/props` for the chat template (system messages first, what thinking the template takes), the window and
+  image input. A router's `/props` has none of them, so the model's own `/props?model=<ID>` is read, which a sleeping
+  model answers without loading; a model the router does not answer for there keeps what the router and the list say,
+  and learns the message order from the server's rejection (`leadingSystemEndpoints` in `lib/models/provider.ts`).
 - **Local models.** `lib/models/localModels.ts` manages the bundled llama.cpp server: model files, launch, the server
   context window (the local connection's setting overrides the agent setting), restore at start.
   `lib/models/nativeRuntime.ts` and `lib/models/vllm*.ts` cover other local runtimes; `lib/models/modelFit.ts` estimates memory.
