@@ -247,6 +247,18 @@ export function recordedLevel(request: ReasoningRequest): string {
 export const recordedLevelFor = (cfg: TurnConfig): string => recordedLevel(reasoningRequest(cfg));
 
 /** A server that rejected reasoning_effort for this model gets the same request without it. */
+/**
+ * Off for a template that fails when thinking is switched off and no effort is named. Inkling 2's template then looks up
+ * an empty effort, and llama-server answers HTTP 500 "Unexpected reasoning effort . Supported types are ." (NVIDIA PAIR,
+ * 2026-12-02: every title, lesson and task-routing question to that model). The switch stays off, and the lowest effort
+ * the template names goes with it: "low" when its template was not read, the word such templates share.
+ */
+export function offWithEffort(wire: ReasoningWire, cfg: Pick<TurnConfig, "endpoint" | "model" | "template">): ReasoningWire {
+  if (wire.kind !== "template" || wire.enable || wire.effort) return wire;
+  const template = cfg.template ?? knownTemplate(cfg.endpoint, cfg.model);
+  return { ...wire, effort: template?.effort?.values.find(value => EFFORT_RANK[value] > 0) ?? "low" };
+}
+
 export function withoutEffort(wire: ReasoningWire): ReasoningWire {
   if (wire.kind === "effort") return { kind: "default" };
   if (wire.kind === "template" && wire.effort) return { kind: "template", enable: wire.enable, ...(wire.budget !== undefined ? { budget: wire.budget } : {}) };

@@ -25,7 +25,7 @@ import { listedAsleep, markModelAwake, notOfferedFrom, routedEndpoint } from "./
 import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
 import type { PastReasoning } from "./modelContext";
 import type { TemplateReasoning } from "./templateReasoning";
-import { isReasoningChoice, reasoningFields, reasoningFor, reasoningLabel, withoutEffort, type ModelReasoningChoice, type ReasoningChoice, type ReasoningFloor, type ReasoningSource, type ThinkingLevels } from "./reasoning";
+import { isReasoningChoice, reasoningFields, reasoningFor, reasoningLabel, offWithEffort, withoutEffort, type ModelReasoningChoice, type ReasoningChoice, type ReasoningFloor, type ReasoningSource, type ThinkingLevels } from "./reasoning";
 
 export type EndpointType = "ollama" | "openai" | "anthropic";
 /**
@@ -144,6 +144,8 @@ const optional = [
 // One gateway serves models that accept an effort level and models that reject it, so this fallback is per model.
 const effortRejected = new Set<string>();
 const EFFORT_REJECTED = /reasoning[_ .-]?effort/;
+// Models whose template rejected thinking switched off without an effort: Off goes out with the lowest one (offWithEffort).
+const offNeedsEffort = new Set<string>();
 const modelKey = (url: string, model: string) => `${url}|${model}`;
 const effortKey = (cfg: TurnConfig) => modelKey(cfg.endpoint.baseUrl, cfg.model);
 // Newer Anthropic models behind the NVIDIA litellm gateway answer 400 "`temperature` is deprecated for this model"
@@ -163,7 +165,7 @@ function quirksFor(url: string, model: string): Quirks {
 export const backendQuirks = (url: string, model: string) => ({ ...quirksFor(url, model) });
 
 /** What a rejection said, as `request` read it; `grammar`: the tool grammar, with a reduced schema still to try. */
-type Rejection = { status: number; grammar: boolean; systemFirst: boolean; effort: boolean; temperature: boolean; optional?: keyof Quirks };
+type Rejection = { status: number; grammar: boolean; systemFirst: boolean; effort: boolean; thinkingOff: boolean; temperature: boolean; optional?: keyof Quirks };
 /**
  * Remembers what a rejection teaches about the request shape this model or server takes, and names the fallback when
  * the request is worth sending again in that shape. Only before a stream or an action starts, and never for a generic
@@ -181,6 +183,9 @@ function learnedShape(cfg: TurnConfig, known: Quirks, rejection: Rejection): str
   }
   // A chat template that fails on an effort it does not name (Qwen3.8) makes llama-server answer 500.
   if (template && rejection.effort) { effortRejected.add(effortKey(cfg)); return "reasoningEffort"; }
+  // A template that takes Off only together with an effort it names (Inkling 2) fails on the switch alone: once more with
+  // the lowest effort. Should that be rejected too, the case above takes the effort away again and the error stands.
+  if (template && rejection.thinkingOff) { offNeedsEffort.add(effortKey(cfg)); return "thinkingOff"; }
   if (field && rejection.temperature) { temperatureRejected.add(effortKey(cfg)); return "temperature"; }
   if (field && rejection.optional) { known[rejection.optional] = false; return rejection.optional; }
   return undefined;
@@ -204,7 +209,8 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
   for (let attempt = 0; attempt < optional.length + 7; attempt += 1) {
     signal?.throwIfAborted();
     const projected = Boolean(compatibleTools?.changed) && llamaServer();
-    const effortless = effortRejected.has(effortKey(cfg)) ? withoutEffort(resolved) : resolved;
+    const effortless = effortRejected.has(effortKey(cfg)) ? withoutEffort(resolved)
+      : offNeedsEffort.has(effortKey(cfg)) ? offWithEffort(resolved, cfg) : resolved;
     // A server that rejected the thinking budget gets the request without it, and the log says so.
     const reasoning = known.thinkingBudget || effortless.kind !== "template" ? effortless : { ...effortless, budget: undefined };
     const body: Record<string, unknown> = {
@@ -241,14 +247,18 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     const systemFirstRejected = /system message must be at the beginning/i.test(text);
     // An error naming reasoning_effort is about that field, even when it also echoes the template fields.
     const effortOffender = body.reasoning_effort !== undefined && EFFORT_REJECTED.test(text.toLowerCase());
+    // The same complaint when no effort was sent and thinking was switched off: the template wants one with Off.
+    const offOffender = body.reasoning_effort === undefined && EFFORT_REJECTED.test(text.toLowerCase()) && !offNeedsEffort.has(effortKey(cfg))
+      && (body.chat_template_kwargs as { enable_thinking?: unknown } | undefined)?.enable_thinking === false;
     // Before the optional fields for the same reason: a gateway that echoes the request names them as well.
-    const temperatureOffender = !effortOffender && body.temperature !== undefined && TEMPERATURE_REJECTED.test(text.toLowerCase());
-    const offender = effortOffender || temperatureOffender ? undefined : optional.find(field => known[field.key] && (!field.sent || body[field.sent] !== undefined) && field.rejected.test(text.toLowerCase()));
+    const temperatureOffender = !effortOffender && !offOffender && body.temperature !== undefined && TEMPERATURE_REJECTED.test(text.toLowerCase());
+    const offender = effortOffender || offOffender || temperatureOffender ? undefined
+      : optional.find(field => known[field.key] && (!field.sent || body[field.sent] !== undefined) && field.rejected.test(text.toLowerCase()));
     // The body can echo request fields: the log keeps a classification and the server's own message cut short, never the body.
     log("warn", "provider.rejected", { endpoint: cfg.endpoint.id, model: cfg.model, status: response.status, bytes: text.length,
-      said: rejectionWords(detail), kind: modelNotOffered(response.status, text) ? "model-not-offered" : grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : temperatureOffender ? "temperature" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : requestNotReceived(response.status, text) ? "request-not-received" : "other") });
+      said: rejectionWords(detail), kind: modelNotOffered(response.status, text) ? "model-not-offered" : grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : offOffender ? "thinkingOff" : temperatureOffender ? "temperature" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : requestNotReceived(response.status, text) ? "request-not-received" : "other") });
     if (hasImageInput(messages) && isImageInputRejection(text)) throw new ImageInputUnsupportedError(cfg);
-    const fallback = learnedShape(cfg, known, { status: response.status, systemFirst: systemFirstRejected, effort: effortOffender,
+    const fallback = learnedShape(cfg, known, { status: response.status, systemFirst: systemFirstRejected, effort: effortOffender, thinkingOff: offOffender,
       grammar: grammarRejected && !hosted && !ollama && Boolean(compatibleTools?.changed) && !projected,
       temperature: temperatureOffender, optional: offender?.key });
     if (fallback) { log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: fallback }); continue; }
