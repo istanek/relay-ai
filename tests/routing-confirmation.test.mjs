@@ -10,6 +10,13 @@ test("a different assigned bot requires a user choice", () => {
 test("a task already assigned to the selected bot needs no transfer confirmation", () => {
   for (const id of ["spark", "mia", "einstein"]) assert.equal(needsRoutingConfirmation(id, id), false);
 });
+test("a coding team that another bot leads asks in the coder's own chat too", () => {
+  // Owner's request of 2026-12-02: a coding task given to Mia started under Spark, the coordinator, without a question.
+  assert.equal(needsRoutingConfirmation("mia", "mia", "spark"), true, "Mia writes either way; Spark would plan first and review");
+  assert.equal(needsRoutingConfirmation("spark", "mia", "spark"), true, "the coordinator's own chat asks as before");
+  assert.equal(needsRoutingConfirmation("einstein", "mia", "spark"), true);
+  assert.equal(needsRoutingConfirmation("mia", "mia", undefined), false, "no team: the request is simply Mia's");
+});
 test("a suggestion waits for a person and settles once even after double click or navigation", async () => {
   for (const choice of ["transfer", "stay", "cancel"]) {
     const controller = new AbortController(), gate = routingDecisionGate(controller.signal);

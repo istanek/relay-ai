@@ -230,15 +230,26 @@ try {
   assert.equal(await dialog().count(), 0, "An already accepted identical coding team does not prompt again.");
   proof.coding = { sourceOwnedChat: true, orchestratorModel: true, reviewerModelVisible: true, sameTeamContinuesWithoutPrompt: true };
 
+  // The coder's own chat: the bot stays the same, but the coordinator would lead, so the user chooses (2026-12-02; until
+  // then such a request started under the coordinator without a question).
   await fresh(mia);
-  const sameWorkerPrompt = "Create another application from this ordinary Mia chat.", sameWorkerCreated = created.length;
-  await textbox().fill(sameWorkerPrompt); await sendButton().click();
-  request = await finished(7); assertSubmission(request, spark, suggestions.at(-1).ticket, sameWorkerPrompt);
-  assert.equal(await dialog().count(), 0, "An appropriate bot already selected by the user does not require a transfer dialog.");
+  const alone = await propose("Create another application from this ordinary Mia chat."); await showModels(mia, mia, spark);
+  assert.match(await dialog().innerText(), /Spark plans the work, Mia writes it and Spark reviews and verifies it/);
+  assert.equal(await dialog().getByText("Writes the code", { exact: true }).count(), 1, "The coder is shown once, not as current bot and teammate.");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; }); await capture("coder-own-chat-dark.png");
+  await dialog().getByRole("button", { name: "Mia writes it alone", exact: true }).click();
+  request = await finished(7); assertSubmission(request, mia, alone.ticket, alone.prompt);
+  assert.equal(request.keepCurrentBot, true); assert.equal(request.codingTask, undefined); assert.equal(created.at(-1).codingTask, undefined);
+  assert.equal(created.at(-1).bot_id, mia.id); assert.equal(await activeBot(mia).isVisible(), true);
+
+  await fresh(mia);
+  const reviewed = await propose("Create a reviewed application from this ordinary Mia chat."), sameWorkerCreated = created.length;
+  await dialog().getByRole("button", { name: "Mia writes it, Spark reviews", exact: true }).click();
+  request = await finished(8); assertSubmission(request, spark, reviewed.ticket, reviewed.prompt);
   assert.equal(request.codingTask, true); assert.equal(request.codingMode, "automatic");
-  assert.equal(created.length, sameWorkerCreated + 1); assert.equal(created.at(-1).bot_id, mia.id);
+  assert.equal(created.length, sameWorkerCreated + 1); assert.equal(created.at(-1).bot_id, mia.id); assert.equal(created.at(-1).codingWorkerBotId, mia.id);
   assert.equal(await activeBot(mia).isVisible(), true);
-  proof.sameWorker = { noTransferConfirmation: true, workerRemainsSelected: true, orchestratorStillReviews: true };
+  proof.sameWorker = { asksWhoLeads: true, aloneKeepsOwnModel: true, workerRemainsSelected: true, reviewerLeadsWhenChosen: true };
 
   await fresh(spark); proposal = "specialist";
   const reload = await propose("Research this after I confirm.");
@@ -267,12 +278,12 @@ try {
   proof.navigation = { staleSuggestionCannotMoveOrSubmit: true, newDraftPreserved: true, modelPickerDisabledDuringRouting: true };
 
   proposal = "none";
-  await sendButton().click(); request = await finished(8);
+  await sendButton().click(); request = await finished(9);
   assert.equal(request.model, spark.model); assert.equal(request.codingTask, undefined);
   proof.stayDecision = { noConfirmationRequired: true };
   assert.deepEqual(errors, []); assert.deepEqual(providerErrors, []);
   writeFileSync(join(output, "proof.json"), JSON.stringify({ ...proof, darkLightAndNarrow: true, sent: sent.length, created: created.length, errors }, null, 2));
-  console.log("PASS: routing confirmation before mutations, cancel/stay/accept, exact models and attachments, coding reviewer, no redundant same-worker confirmation, same-team continuation, duplicate guard and stale navigation/reload. Isolated mocked UI; no inference.");
+  console.log("PASS: routing confirmation before mutations, cancel/stay/accept, exact models and attachments, coding reviewer, the coder's own chat choosing alone or reviewed, same-team continuation, duplicate guard and stale navigation/reload. Isolated mocked UI; no inference.");
 } catch (error) {
   if (page && !page.isClosed()) { console.error((await page.locator("body").innerText()).slice(-6000)); await capture("failure.png").catch(() => {}); }
   throw error;

@@ -60,7 +60,8 @@ application profile; the workspace is stored separately. Uninstalling preserves 
    model and connection. **Transfer to** the bot should open a new chat with the same message and
    attachments; **Stay with** the current bot should keep the request where it is; closing the
    dialog should keep the draft without starting work. A request that already suits the
-   selected bot should start without a dialog.
+   selected bot should start without a dialog. A coding request in the chat of the bot that is
+   to write the code should ask whether that bot writes it alone or the coordinator reviews it.
 8. With X Search configured in **Settings → Jev, X & search**, test a broad X news request.
    Inspect cited sources, request duration and provider search counts. An exhausted allowance
    should lead to a useful answer with gaps identified rather than an endless series of
