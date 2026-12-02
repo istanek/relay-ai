@@ -7,20 +7,24 @@ import { providerHeaders } from "./providerProtocol";
  * timeout - and then took `data.data[0].id` and threw the rest away, because
  * one endpoint serving one model was all it needed. Keeping the list is the
  * whole of the server half.
+ *
+ * `seen`: called with what each address answered to /models, for a caller that reads more of that answer than the
+ * names. The connection test reads each model's window from it; asking the server a second time for that sent two
+ * requests for one press of Test connection.
  */
-export async function listModels(endpoint: Endpoint, timeoutMs = 4000): Promise<EndpointModels> {
-  if (!endpoint.extraUrls?.length || endpoint.type === "anthropic") return listAddress(endpoint, timeoutMs);
+export async function listModels(endpoint: Endpoint, timeoutMs = 4000, seen?: (list: unknown) => void): Promise<EndpointModels> {
+  if (!endpoint.extraUrls?.length || endpoint.type === "anthropic") return listAddress(endpoint, timeoutMs, seen);
   // A router with its models on several ports (NVIDIA PAIR): one list of what every address serves. An address that
   // does not answer is left out while another one lists models, since a port whose engine is switched off is no fault
   // of the connection; `skipped` names it for the connection test.
-  const results = await Promise.all([endpoint.baseUrl, ...endpoint.extraUrls].map(baseUrl => listAddress({ ...endpoint, baseUrl }, timeoutMs)));
+  const results = await Promise.all([endpoint.baseUrl, ...endpoint.extraUrls].map(baseUrl => listAddress({ ...endpoint, baseUrl }, timeoutMs, seen)));
   const models = [...new Set(results.flatMap(result => result.models))];
   const skipped = models.length ? results.filter(result => !result.models.length).map(result => result.baseUrl) : [];
   return { ...results[0], models, error: models.length ? null : results[0].error, ...(skipped.length ? { skipped } : {}) };
 }
 
 /** What the server at the connection's address lists. */
-async function listAddress(endpoint: Endpoint, timeoutMs: number): Promise<EndpointModels> {
+async function listAddress(endpoint: Endpoint, timeoutMs: number, seen?: (list: unknown) => void): Promise<EndpointModels> {
   const base: Omit<EndpointModels, "models" | "error"> = {
     id: endpoint.id,
     label: endpoint.label,
@@ -55,6 +59,7 @@ async function listAddress(endpoint: Endpoint, timeoutMs: number): Promise<Endpo
 
     if (response.ok) {
       const data = await response.json().catch(() => null);
+      seen?.(data);
       const models = Array.isArray(data?.data)
         ? data.data.map((entry: { id?: string }) => String(entry?.id ?? "")).filter(Boolean)
         : [];
