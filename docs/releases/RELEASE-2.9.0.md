@@ -156,8 +156,13 @@ to finish every long task. The check before sending reads the server's own list,
 This release provides Windows installers for ARM64 and x64 (Intel/AMD), built on a Windows ARM64 computer. The
 desktop checks ran on the ARM64 build. The x64 installer is cross-built and checked for its architecture there;
 running it on an Intel/AMD computer remains the test that counts. macOS and Linux packages are built separately, on
-those systems, and are added to the release once they have been checked there; until then the latest packages are
-2.7.0 for macOS on Apple Silicon and 2.8.0 for Linux ARM64. Windows installers are unsigned.
+those systems, and are added to the release once they have been checked there; until then the latest package is
+2.7.0 for macOS on Apple Silicon. Windows installers are unsigned.
+
+Linux ARM64 packages (AppImage and tar.gz) are attached, built from the `v2.9.0` tag and checked on Linux ARM64
+(Hyprland, Wayland): package audit, the packaged-app check and the AppImage restart check. Linux packages are
+unsigned. On Linux, close Relay AI, make the AppImage executable and start it in place of the previous one; the
+profile, chats, bot settings and workspace stay where they are.
 
 ## Installation and feedback
 
@@ -167,3 +172,4 @@ in Settings > About after launching.
 
 Use the [tester guide](TESTING-2.9.0.md). When reporting a failure, include the full exported run record from Run
 details, the model and provider of each bot, the Windows architecture and the expected versus actual result.
+
