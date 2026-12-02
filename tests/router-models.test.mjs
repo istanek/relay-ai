@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { acquireInference, inferenceAdmissionSnapshot, inferencePolicy } from '../lib/models/inferenceAdmission.ts';
 import { isModelRouter, noteServerProps } from '../lib/models/serverRole.ts';
 import { clearModelContextCache, modelContext } from '../lib/models/modelContext.ts';
-import { modelOffered } from '../lib/models/modelAvailability.ts';
+import { listedContext, modelOffered } from '../lib/models/modelAvailability.ts';
 import { rejectionWords } from '../lib/models/modelEndpointError.ts';
 import { knownTemplate } from '../lib/models/reasoning.ts';
 import { streamTurn } from '../lib/models/provider.ts';
@@ -212,4 +212,59 @@ test('the log of a rejected request keeps the server\'s own error message, cut s
     .filter(row => row.event === 'provider.rejected');
   assert.deepEqual(rejected.map(row => [row.status, row.kind, row.said]), [[500, 'system-first', 'Jinja Exception: System message must be at the beginning.']]);
   assert.equal(JSON.stringify(rejected).includes('Policy.'), false, 'nothing of the request');
+});
+
+test('a model the router has not loaded takes its window from the launch arguments, or from what it last reported', async () => {
+  // NVIDIA PAIR after a start: status "unloaded", meta null, and the arguments the model will be started with.
+  const launch = (...extra) => ({ value: 'unloaded', args: ['C:\pair\llama-server.exe', '--host', '127.0.0.1', '--port', '0', '--sleep-idle-seconds', '300', ...extra] });
+  assert.equal(listedContext({ id: 'm', status: launch('--ctx-size', '131072'), meta: null }), 131072);
+  assert.equal(listedContext({ id: 'm', status: launch('-c', '8192') }), 8192);
+  assert.equal(listedContext({ id: 'm', status: launch('--ctx-size', '131072'), meta: { n_ctx: 65536 } }), 65536, 'what the loaded model reports wins');
+  assert.equal(listedContext({ id: 'm', status: launch('--ctx-size', '131072', '--parallel', '4') }), undefined, 'several slots may each get a share');
+  assert.equal(listedContext({ id: 'm', status: launch('--ctx-size', '131072', '-np', '1') }), 131072);
+  assert.equal(listedContext({ id: 'm', status: launch('--ctx-size', '0') }), undefined, '0 means the model\'s own');
+  assert.equal(listedContext({ id: 'm', status: launch() }), undefined);
+  assert.equal(listedContext({ id: 'm', status: 'unloaded' }), undefined);
+
+  const INKLING = 'DavidAU/Inkling-2-Mini-26B:Q4_K_M';
+  const list = { data: [{ id: INKLING, status: launch('--ctx-size', '131072'), meta: null }, LIST.data[0]] };
+  const pair = await router({ list, props: { [CAP]: CAP_PROPS } });
+  assert.equal((await modelContext(pair.endpoint, INKLING, 1_000_000)).limit, 131072, 'not the agent setting');
+  assert.equal((await modelContext(pair.endpoint, CAP, 1_000_000)).limit, 185600);
+  // The router then unloads the other model: no meta, no --ctx-size (its window is automatic), and /props?model= is busy.
+  list.data[1] = { id: CAP, status: launch(), meta: null };
+  pair.props[CAP] = 'busy';
+  assert.equal((await modelContext(pair.endpoint, CAP, 1_000_000)).limit, 185600, 'the window it last reported');
+  assert.equal((await modelContext(pair.endpoint, CAP, 100_000)).limit, 100_000, 'never more than was asked for');
+  // Saving connections forgets it, and a model that never reported one has only the setting.
+  clearModelContextCache();
+  assert.equal((await modelContext(pair.endpoint, CAP, 1_000_000)).limit, 1_000_000);
+});
+
+test('the window a model runs with counts before the one its list declares, and an unstarted model is not asked for its /props', async () => {
+  // NVIDIA PAIR, 2026-12-02, a model on this machine: context_length is what it was trained for, meta.n_ctx what it runs with.
+  const args = ['C:\pair\llama-server.exe', '--port', '52157', '--sleep-idle-seconds', '300', '--ctx-size', '131072'];
+  assert.equal(listedContext({ id: 'm', context_length: 1048576, status: { value: 'loaded', args }, meta: { n_ctx: 131072, n_ctx_train: 1048576 } }), 131072);
+  assert.equal(listedContext({ id: 'm', context_length: 1048576, status: { value: 'unloaded', args }, meta: null }), 131072, 'not loaded yet: the launch argument');
+  assert.equal(listedContext({ id: 'm', context_length: 32768, meta: { n_ctx: 131072 } }), 32768, 'whichever is smaller');
+  // TensorFold and vLLM say only what the model takes; a llama.cpp entry without a loaded window says what it was trained for.
+  assert.equal(listedContext({ id: 'm', context_length: 1048576, max_model_len: 1048576 }), 1048576);
+  assert.equal(listedContext({ id: 'm', meta: { n_ctx_train: 262144 } }), 262144);
+
+  const LOCAL = 'lmstudio-community/Inkling-2-Mini-GGUF:Q4_K_M';
+  const list = { data: [{ id: LOCAL, context_length: 1048576, status: { value: 'unloaded', args }, meta: null }, LIST.data[0], LIST.data[1]] };
+  const pair = await router({ list, props: { [CAP]: CAP_PROPS, [LOCAL]: CAP_PROPS } });
+  // Asking the router about a model it has not started makes it load the model: two at once, on that day.
+  const unstarted = await modelContext(pair.endpoint, LOCAL, 1_000_000);
+  assert.deepEqual(pair.seen.props, [null], 'only the router itself was asked');
+  assert.deepEqual([unstarted.limit, unstarted.systemMessagesFirst, unstarted.template], [131072, false, undefined]);
+  // A model that sleeps, and one that is loaded, are asked as before: their server runs and answers without loading.
+  await modelContext(pair.endpoint, CAP, 1_000_000);
+  await modelContext(pair.endpoint, NEMOTRON, 1_000_000);
+  assert.deepEqual(pair.seen.props, [null, null, CAP, null, NEMOTRON]);
+  // What the template of a model was known to be stays while it is not started.
+  list.data[1] = { id: CAP, status: { value: 'loading' }, meta: null };
+  const starting = await modelContext(pair.endpoint, CAP, 1_000_000);
+  assert.equal(pair.seen.props.filter(model => model === CAP).length, 1);
+  assert.deepEqual([starting.limit, Boolean(knownTemplate(pair.endpoint, CAP))], [185600, true]);
 });

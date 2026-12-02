@@ -8,7 +8,8 @@ import { artifactFromRun, findActiveRun, previewTarget, snapshotPreview, toTurns
   type Turn } from "@/lib/client/chatTurns";
 import { keepIfEqual } from "@/lib/platform/deepEqual";
 import { chatViewReducer, EMPTY_CHAT_VIEW, type ContextInfo } from "@/lib/client/chatView";
-import { needsRoutingConfirmation, routingDecisionGate, type RoutingDecision } from "@/lib/client/routingConfirmation";
+import { needsRoutingConfirmation, routingDecisionGate, ROUTING_WAIT_MS, type RoutingDecision } from "@/lib/client/routingConfirmation";
+import RoutingStatus from "./RoutingStatus";
 import { isTaskContinuationRequest } from "@/lib/agent/taskContinuationRequest";
 import { ModelChoicePanel, useModelChoice } from "./ModelChoicePanel";
 import RoutingConfirmation, { type RoutingProposal } from "./RoutingConfirmation";
@@ -948,7 +949,7 @@ export default function Home() {
       const controller = new AbortController(), navigation = navigationRef.current;
       const routingModel = activeBot.endpoint && activeBot.model ? { endpoint: activeBot.endpoint, model: activeBot.model } : choice;
       routingRequest.current = controller; dispatch({ type: "routingStarted" });
-      const timeout = setTimeout(() => controller.abort(), 30000);
+      const timeout = setTimeout(() => controller.abort(), ROUTING_WAIT_MS);
       try {
         const response = await fetch("/api/bots/suggest", { method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
           body: JSON.stringify({ botId: activeBotId, message: question, ...(routingModel ?? {}), hasImages: attachments.some(item => item.kind === "image"), ...(activeId ? { conversationId: activeId } : {}) }) });
@@ -1757,7 +1758,7 @@ export default function Home() {
               {shownCodingTeam && <div className="sp-coding-mode" role="status"><span>{shownCodingWorker} writes code · {shownCodingReviewer} reviews</span></div>}
               {routingChecking && <RoutingProgress onCancel={cancelRouting} />}
               {codingRoutingNotice && <p className="sp-coding-routing-notice" role="status">{codingRoutingNotice}</p>}
-              <div className="sp-composer-meta"><span>{routingChecking ? <span role="status">Choosing who handles this task…</span> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line · C dictates (Esc leaves the box)"}</span><ApprovalMode /><span>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
+              <div className="sp-composer-meta"><span>{routingChecking ? <RoutingStatus /> : running ? "Enter queues for the next step · Ctrl+Enter sends now · ■ stops" : "Enter to send · Shift+Enter for a new line · C dictates (Esc leaves the box)"}</span><ApprovalMode /><span>{contextInfo && `Context ≈ ${Math.round(100 * contextInfo.estimatedTokens / contextInfo.limit)}% · `}Local chat history</span></div>
             </div>}
           </div>
           </ResizableReviewLayout>

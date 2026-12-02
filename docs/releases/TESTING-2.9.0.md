@@ -107,6 +107,15 @@ counter.html".
 - **Closing the dialog** keeps your draft and starts nothing.
 - A second request in a chat that already has its team is not asked again.
 
+## A model whose template cannot simply switch thinking off
+
+Needs a model whose chat template takes thinking switched off only with a reasoning effort, such as Inkling 2 under
+llama.cpp. Send it a first message in a new chat.
+
+- The chat gets a title, and the choice of who handles the task is made (no "Task routing with the selected model
+  was unavailable" under the message).
+- The log has one `provider.rejected` with `"kind":"thinkingOff"` for the model and none after it.
+
 ## A model that was put to sleep
 
 Needs a router that unloads idle models, such as llama.cpp under NVIDIA PAIR after five idle minutes. Leave a model
@@ -114,6 +123,11 @@ idle until the router lists it as sleeping, then send a message.
 
 - The task shows **Loading the model…** until the first output arrives, which can take 45 to 80 seconds.
 - The run does not fail, shows no retry notice and answers as usual.
+- Send a request to build something while the model sleeps: the composer shows **Choosing who handles this task…**,
+  after a few seconds with "its model is still loading or busy", and then decides as it does for an awake model. It
+  does not give up after half a minute and leave the task with the current bot.
+- A model the router has not started at all (after the router itself was restarted) behaves the same, and the
+  run counts with the window the router will start it with, not with the Agent setting.
 
 ## A model repository with extra files
 

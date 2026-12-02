@@ -17,7 +17,7 @@ import { isTaskBudgetError } from "../team/taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
 import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";
-import { firstByteMs, watchModelStream } from "./modelStreamWatchdog";
+import { firstByteMs, promptChars, watchModelStream } from "./modelStreamWatchdog";
 import { modelDeadline, withInferenceObserver } from "./inferenceAdmission";
 import { providerRetry, resend, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
 import { ModelEndpointError, modelNotOffered, rejectionWords, requestNotReceived } from "./modelEndpointError";
@@ -25,7 +25,7 @@ import { listedAsleep, markModelAwake, notOfferedFrom, routedEndpoint } from "./
 import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
 import type { PastReasoning } from "./modelContext";
 import type { TemplateReasoning } from "./templateReasoning";
-import { isReasoningChoice, reasoningFields, reasoningFor, reasoningLabel, withoutEffort, type ModelReasoningChoice, type ReasoningChoice, type ReasoningFloor, type ReasoningSource, type ThinkingLevels } from "./reasoning";
+import { isReasoningChoice, reasoningFields, reasoningFor, reasoningLabel, offWithEffort, withoutEffort, type ModelReasoningChoice, type ReasoningChoice, type ReasoningFloor, type ReasoningSource, type ThinkingLevels } from "./reasoning";
 
 export type EndpointType = "ollama" | "openai" | "anthropic";
 /**
@@ -144,6 +144,8 @@ const optional = [
 // One gateway serves models that accept an effort level and models that reject it, so this fallback is per model.
 const effortRejected = new Set<string>();
 const EFFORT_REJECTED = /reasoning[_ .-]?effort/;
+// Models whose template rejected thinking switched off without an effort: Off goes out with the lowest one (offWithEffort).
+const offNeedsEffort = new Set<string>();
 const modelKey = (url: string, model: string) => `${url}|${model}`;
 const effortKey = (cfg: TurnConfig) => modelKey(cfg.endpoint.baseUrl, cfg.model);
 // Newer Anthropic models behind the NVIDIA litellm gateway answer 400 "`temperature` is deprecated for this model"
@@ -161,6 +163,33 @@ function quirksFor(url: string, model: string): Quirks {
   return value;
 }
 export const backendQuirks = (url: string, model: string) => ({ ...quirksFor(url, model) });
+
+/** What a rejection said, as `request` read it; `grammar`: the tool grammar, with a reduced schema still to try. */
+type Rejection = { status: number; grammar: boolean; systemFirst: boolean; effort: boolean; thinkingOff: boolean; temperature: boolean; optional?: keyof Quirks };
+/**
+ * Remembers what a rejection teaches about the request shape this model or server takes, and names the fallback when
+ * the request is worth sending again in that shape. Only before a stream or an action starts, and never for a generic
+ * 500: each case is the server's explicit word about one field.
+ */
+function learnedShape(cfg: TurnConfig, known: Quirks, rejection: Rejection): string | undefined {
+  const template = [400, 422, 500].includes(rejection.status), field = rejection.status === 400 || rejection.status === 422;
+  // An explicit sampler-init rejection has generated no text/tool call. Retry once with representable schema bounds;
+  // never disable tools or validation.
+  if (rejection.status === 400 && rejection.grammar) { llamaGrammarEndpoints.add(cfg.endpoint.baseUrl); return "llama-grammar"; }
+  // Some gateways hide llama.cpp metadata. Retry only its explicit template rejection.
+  if (template && rejection.systemFirst && !cfg.systemMessagesFirst && !leadingSystemEndpoints.has(cfg.endpoint.baseUrl)) {
+    leadingSystemEndpoints.add(cfg.endpoint.baseUrl);
+    return "system-first";
+  }
+  // A chat template that fails on an effort it does not name (Qwen3.8) makes llama-server answer 500.
+  if (template && rejection.effort) { effortRejected.add(effortKey(cfg)); return "reasoningEffort"; }
+  // A template that takes Off only together with an effort it names (Inkling 2) fails on the switch alone: once more with
+  // the lowest effort. Should that be rejected too, the case above takes the effort away again and the error stands.
+  if (template && rejection.thinkingOff) { offNeedsEffort.add(effortKey(cfg)); return "thinkingOff"; }
+  if (field && rejection.temperature) { temperatureRejected.add(effortKey(cfg)); return "temperature"; }
+  if (field && rejection.optional) { known[rejection.optional] = false; return rejection.optional; }
+  return undefined;
+}
 
 /** Retry only before a response stream starts, so completed actions are never replayed: a busy or failing gateway
  * twice, and once a request the server says it did not receive whole, of which it processed nothing (providerRetry.ts).
@@ -180,7 +209,8 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
   for (let attempt = 0; attempt < optional.length + 7; attempt += 1) {
     signal?.throwIfAborted();
     const projected = Boolean(compatibleTools?.changed) && llamaServer();
-    const effortless = effortRejected.has(effortKey(cfg)) ? withoutEffort(resolved) : resolved;
+    const effortless = effortRejected.has(effortKey(cfg)) ? withoutEffort(resolved)
+      : offNeedsEffort.has(effortKey(cfg)) ? offWithEffort(resolved, cfg) : resolved;
     // A server that rejected the thinking budget gets the request without it, and the log says so.
     const reasoning = known.thinkingBudget || effortless.kind !== "template" ? effortless : { ...effortless, budget: undefined };
     const body: Record<string, unknown> = {
@@ -217,43 +247,21 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     const systemFirstRejected = /system message must be at the beginning/i.test(text);
     // An error naming reasoning_effort is about that field, even when it also echoes the template fields.
     const effortOffender = body.reasoning_effort !== undefined && EFFORT_REJECTED.test(text.toLowerCase());
+    // The same complaint when no effort was sent and thinking was switched off: the template wants one with Off.
+    const offOffender = body.reasoning_effort === undefined && EFFORT_REJECTED.test(text.toLowerCase()) && !offNeedsEffort.has(effortKey(cfg))
+      && (body.chat_template_kwargs as { enable_thinking?: unknown } | undefined)?.enable_thinking === false;
     // Before the optional fields for the same reason: a gateway that echoes the request names them as well.
-    const temperatureOffender = !effortOffender && body.temperature !== undefined && TEMPERATURE_REJECTED.test(text.toLowerCase());
-    const offender = effortOffender || temperatureOffender ? undefined : optional.find(field => known[field.key] && (!field.sent || body[field.sent] !== undefined) && field.rejected.test(text.toLowerCase()));
+    const temperatureOffender = !effortOffender && !offOffender && body.temperature !== undefined && TEMPERATURE_REJECTED.test(text.toLowerCase());
+    const offender = effortOffender || offOffender || temperatureOffender ? undefined
+      : optional.find(field => known[field.key] && (!field.sent || body[field.sent] !== undefined) && field.rejected.test(text.toLowerCase()));
     // The body can echo request fields: the log keeps a classification and the server's own message cut short, never the body.
     log("warn", "provider.rejected", { endpoint: cfg.endpoint.id, model: cfg.model, status: response.status, bytes: text.length,
-      said: rejectionWords(detail), kind: modelNotOffered(response.status, text) ? "model-not-offered" : grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : temperatureOffender ? "temperature" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : requestNotReceived(response.status, text) ? "request-not-received" : "other") });
+      said: rejectionWords(detail), kind: modelNotOffered(response.status, text) ? "model-not-offered" : grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : offOffender ? "thinkingOff" : temperatureOffender ? "temperature" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : requestNotReceived(response.status, text) ? "request-not-received" : "other") });
     if (hasImageInput(messages) && isImageInputRejection(text)) throw new ImageInputUnsupportedError(cfg);
-    // An explicit sampler-init rejection has generated no text/tool call. Retry
-    // once with representable schema bounds; never disable tools or validation.
-    if (!hosted && !ollama && response.status === 400 && compatibleTools?.changed && !projected && grammarRejected) {
-      llamaGrammarEndpoints.add(cfg.endpoint.baseUrl);
-      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "llama-grammar" });
-      continue;
-    }
-    // Some gateways hide llama.cpp metadata. Retry only its explicit template
-    // rejection, before any stream or action starts; never retry generic 500s.
-    if ([400, 422, 500].includes(response.status) && !cfg.systemMessagesFirst && !leadingSystemEndpoints.has(cfg.endpoint.baseUrl) && systemFirstRejected) {
-      leadingSystemEndpoints.add(cfg.endpoint.baseUrl);
-      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "system-first" });
-      continue;
-    }
-    // A chat template that fails on an effort it does not name (Qwen3.8) makes llama-server answer 500.
-    if ([400, 422, 500].includes(response.status) && effortOffender) {
-      effortRejected.add(effortKey(cfg));
-      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "reasoningEffort" });
-      continue;
-    }
-    if ((response.status === 400 || response.status === 422) && temperatureOffender) {
-      temperatureRejected.add(effortKey(cfg));
-      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "temperature" });
-      continue;
-    }
-    if ((response.status === 400 || response.status === 422) && offender) {
-      known[offender.key] = false;
-      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: offender.key });
-      continue;
-    }
+    const fallback = learnedShape(cfg, known, { status: response.status, systemFirst: systemFirstRejected, effort: effortOffender, thinkingOff: offOffender,
+      grammar: grammarRejected && !hosted && !ollama && Boolean(compatibleTools?.changed) && !projected,
+      temperature: temperatureOffender, optional: offender?.key });
+    if (fallback) { log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: fallback }); continue; }
     const again = !resent && requestNotReceived(response.status, text);
     const retry = again ? resend(response.status) : [429, 502, 503, 504].includes(response.status) && retries < 2
       ? providerRetry(response.status, retries + 1, response.headers.get("retry-after"), text) : undefined;
@@ -280,6 +288,9 @@ export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (te
   onQueueWait?: (waiting: boolean) => void;
   /** The connection lists the model as asleep: its first byte comes after it has loaded. Not a failure and not a retry. */
   onModelLoading?: (loading: boolean) => void;
+  /** The server took the request and has been silent past the usual limit: the model is still reading a long prompt, and
+   * is waited for as long as a prompt of that size may take (lib/models/modelStreamWatchdog.ts promptReadingMs). */
+  onPromptReading?: (reading: boolean) => void;
   /** Internal transport policy override for controlled runtime probes. Not a task budget. */
   semanticIdleMs?: number };
 export const offeredTools = (options: StreamCallbacks): ToolDefinition[] | undefined => options.useTools === false ? undefined : options.tools;
@@ -290,7 +301,8 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
   assertImageInputSupported(messages, cfg);
   const activity = runActivity(taskUsageRunId())?.model();
   const telemetry = options.telemetry ?? newTurnTelemetry();
-  const watchdog = watchModelStream({ ...options, telemetry }, () => activity?.output()), watched = watchdog.callbacks;
+  const watchdog = watchModelStream({ ...options, telemetry }, () => activity?.output(), promptChars(messages, offeredTools(options)));
+  const watched = watchdog.callbacks;
   try {
     return await withInferenceObserver({ telemetry, onQueueWait: watched.onQueueWait }, async () => {
       if (cfg.endpoint.type === "anthropic") return await streamAnthropic(messages, cfg, watched);

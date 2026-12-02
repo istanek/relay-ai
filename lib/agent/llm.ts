@@ -11,9 +11,12 @@ import { completeText, contextLimit, readConfig, resolveEndpoint, streamTurn, ty
 import { modelContext, reportedContextLimit } from "../models/modelContext";
 import { assertLocalModelOffered, routedEndpoint } from "../models/modelAvailability";
 
-/** The stage a request shows while a router loads a model it had put to sleep (lib/models/provider.ts onModelLoading). */
-const MODEL_LOADING_DETAIL = "The model server put this model to sleep after idle time and loads it for this request. "
+/** The stage a request shows while a router loads a model it had put to sleep or not started (lib/models/provider.ts onModelLoading). */
+const MODEL_LOADING_DETAIL = "The model server loads this model for this request: it put it to sleep after idle time, or has not started it yet. "
   + "The first answer can take up to two minutes; this is not a failure.";
+/** The stage a request shows once the model has read its prompt for longer than the usual silence limit (onPromptReading). */
+const PROMPT_READING_DETAIL = "The model server took this request and has not written anything yet: the model is still reading a long prompt. "
+  + "It is waited for as long as a prompt of this size can take on slow hardware; Stop cancels the wait.";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "../prompt/promptHead";
 import { recallTaskMemory } from "../memory/memoryRecall";
 import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "../prompt/runContext";
@@ -544,6 +547,10 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           label: loading ? "Loading the model…" : step.signal?.aborted ? "Model load cancelled" : "Model loaded",
           icon: "chart", state: loading ? "active" : step.signal?.aborted ? "stopped" : "done",
           detail: loading ? MODEL_LOADING_DETAIL : step.signal?.aborted ? "Stopped before the model answered." : "The model answered." }),
+        onPromptReading: (reading: boolean) => emit({ type: "stage", id: `prompt_reading_${stored.id}`,
+          label: reading ? "Reading a long prompt…" : step.signal?.aborted ? "Prompt reading cancelled" : "Prompt read",
+          icon: "chart", state: reading ? "active" : step.signal?.aborted ? "stopped" : "done",
+          detail: reading ? PROMPT_READING_DETAIL : step.signal?.aborted ? "Stopped before the model answered." : "The wait for this request has ended." }),
         onRetryWait: (retry: ProviderRetry | null) => emit({ type: "stage", id: `provider_wait_${stored.id}`,
           label: "Waiting for model server", icon: "chart", state: retry ? "active" : step.signal?.aborted ? "stopped" : "done",
           ...(retry ? { detail: `The model server returned HTTP ${retry.status}. Retrying in ${Math.ceil(retry.delayMs / 1000)} s.` } : {}) }),

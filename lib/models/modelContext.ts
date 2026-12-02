@@ -6,7 +6,7 @@ import type { ModelThinking } from "./reasoningMenu";
 import { isLocalServerUrl } from "./localModelConnection";
 import { providerWords } from "./modelEndpointError";
 import { isLocalHost } from "./localHost";
-import { clearModelListings, listedContext, modelsByAddress, routedEndpoint } from "./modelAvailability";
+import { clearModelListings, isListedUnstarted, listedContext, modelsByAddress, routedEndpoint } from "./modelAvailability";
 import { isRouterProps, noteServerProps } from "./serverRole";
 
 /** A llama.cpp chat template that renders a past turn's reasoning: "run" at least in the current tool loop, "all" also
@@ -31,7 +31,8 @@ type Facts =
   | { kind: "ollama"; showed: boolean; limits: number[]; supportsImages?: boolean; thinking?: ThinkingLevels; native: boolean; supportsThinking: boolean; running?: number }
   /** template: parsed from /props; templateRead: /props answered for certain (a template, or none), so it replaces what was known,
    * as does build: its build_info, which says whether the server caps thinking per request (lib/models/reasoning.ts capsThinking). */
-  | { kind: "openai"; served?: number; listed?: number; supportsImages?: boolean; systemFirst: boolean; pastReasoning?: PastReasoning; template?: TemplateReasoning; templateRead: boolean; build?: string };
+  /** router: the server is a llama.cpp router, whose list names no window for a model it has unloaded (fromFacts). */
+  | { kind: "openai"; router?: boolean; served?: number; listed?: number; supportsImages?: boolean; systemFirst: boolean; pastReasoning?: PastReasoning; template?: TemplateReasoning; templateRead: boolean; build?: string };
 type Probe = { facts: Facts; complete: boolean };
 /** definite: an answer that will not change on a retry: the data, or a status that says the server has no such thing. */
 type Reply = { ok: boolean; status: number; data: any; definite: boolean } | null;
@@ -84,13 +85,16 @@ async function probe(endpoint: Endpoint, model: string, timeoutMs: number, calle
   // A router answers /props for itself, with no template and no window. The model's own are in /props?model=<ID>, which a
   // sleeping model answers without loading (NVIDIA PAIR, 2026-12-01: 99 ms, is_sleeping true). Without them the first
   // request to a model whose template wants its system messages first came back as HTTP 500, after the model had loaded,
-  // and was sent again. A router that does not know the model there answers 400 (PAIR for a model on this machine): that
-  // model keeps what the router and the list say, as before.
+  // and was sent again. A router that does not know the model there answers 400: that model keeps what the router and
+  // the list say, as before. A model the router has not started is not asked at all. The question makes the router
+  // load it, this probe does not wait that long (PAIR, 2026-12-02: 2 s spent and nothing learned), and the run's own
+  // request loads the model anyway; what its template was known to be stays.
   const router = isRouterProps(serverReply?.data);
-  const propsReply = router ? await answer(`${root}/props?model=${encodeURIComponent(model)}`, undefined, [400, 404, 405]) : serverReply;
+  const entry = models?.data?.find?.((item: { id: string }) => item.id === model);
+  const ask = router && !isListedUnstarted(entry);
+  const propsReply = !router ? serverReply : ask ? await answer(`${root}/props?model=${encodeURIComponent(model)}`, undefined, [400, 404, 405]) : null;
   const own = router && Boolean(propsReply?.ok);
   const props = propsReply?.data ?? serverReply?.data ?? null, template = templateReasoning(props?.chat_template);
-  const entry = models?.data?.find?.((item: { id: string }) => item.id === model);
   // Only a local template that renders reasoning is asked; a server without /apply-template (older builds) gets "run". So
   // does a router's model: its /apply-template loads a sleeping model before it answers (PAIR: 8 s), longer than this
   // probe waits, so the answer would change with the model's sleep.
@@ -104,7 +108,7 @@ async function probe(endpoint: Endpoint, model: string, timeoutMs: number, calle
     // An answer about the model itself, or a single server's about the model it names.
     supportsImages: typeof props?.modalities?.vision === "boolean" && (own || !props.model_alias || props.model_alias === model)
       ? props.modalities.vision : undefined,
-    served: positive(props?.default_generation_settings?.n_ctx), listed: listedContext(entry) } };
+    served: positive(props?.default_generation_settings?.n_ctx), listed: listedContext(entry), ...(router ? { router } : {}) } };
 }
 
 /**
@@ -120,7 +124,14 @@ function fromFacts(endpoint: Endpoint, model: string, facts: Facts, requested: n
   if (facts.kind === "openai") {
     // A server that did not answer this time keeps what an earlier answer told about its template and build.
     if (facts.templateRead) { rememberTemplate(endpoint, model, facts.template); rememberBuild(endpoint.baseUrl, facts.build); }
-    return { systemMessagesFirst: facts.systemFirst, supportsImages: facts.supportsImages, limit: Math.min(requested, facts.served ?? requested, facts.listed ?? requested),
+    // A router lists no window for a model it has unloaded and cannot be asked for one (NVIDIA PAIR: meta null, no
+    // --ctx-size for a model with an automatic window), so a run took the agent setting, 1,000,000, for a model loaded with
+    // 185,600 (2026-12-01 18:25). The window the model last reported is nearer; one reloaded smaller still says so in a
+    // context rejection, which the run handles.
+    const reported = Math.min(facts.served ?? Infinity, facts.listed ?? Infinity), windows = lastWindows(), key = `${endpoint.baseUrl}|${model}`;
+    if (Number.isFinite(reported)) windows.set(key, reported);
+    const window = Number.isFinite(reported) ? reported : facts.router ? windows.get(key) : undefined;
+    return { systemMessagesFirst: facts.systemFirst, supportsImages: facts.supportsImages, limit: Math.min(requested, window ?? requested),
       ...(facts.pastReasoning ? { pastReasoning: facts.pastReasoning } : {}), ...(facts.template ? { template: facts.template } : {}), ...(sendsBudget(endpoint) ? { thinkingBudget: true } : {}) };
   }
   if (facts.showed) rememberThinking(endpoint, model, facts.thinking);
@@ -147,13 +158,15 @@ const isLoopback = (hostname: string) => {
 };
 /** `complete`: the value came from a complete probe. A failed probe is retried after a minute, not on every run. */
 type Entry = { value: Facts; until: number; complete: boolean };
-type FactCache = { generation: number; facts: Map<string, Entry>; pending: Map<string, Promise<Facts>> };
+/** windows: the window each OpenAI-compatible model last reported, by address and model. */
+type FactCache = { generation: number; facts: Map<string, Entry>; pending: Map<string, Promise<Facts>>; windows?: Map<string, number> };
 const shared = globalThis as typeof globalThis & { sparkModelFacts?: FactCache };
-const factCache = () => shared.sparkModelFacts ??= { generation: 0, facts: new Map(), pending: new Map() };
+const factCache = (): FactCache => shared.sparkModelFacts ??= { generation: 0, facts: new Map(), pending: new Map() };
+const lastWindows = () => factCache().windows ??= new Map<string, number>();
 /** Saving connections forgets every cached answer, including probes still in flight. */
 export function clearModelContextCache(): void {
   const cache = factCache();
-  cache.generation += 1; cache.facts.clear(); cache.pending.clear();
+  cache.generation += 1; cache.facts.clear(); cache.pending.clear(); cache.windows?.clear();
   clearModelListings();
 }
 function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {

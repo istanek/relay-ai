@@ -267,7 +267,9 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
 - **Automatic task routing** uses one short Jev decision over the permitted bots' descriptions
   and bounded role instructions; when Jev is off or does not answer, the model the chat is using
   decides instead. A local model that is still answering another chat is waited for: the decision
-  has 25 seconds of the model's own time, not of the queue. It compares the requested topic,
+  has 25 seconds of the model's own time, not of the queue. A model that must load first, because
+  its router put it to sleep or has not started it, is waited for as well, for up to three minutes,
+  and the composer says that the model is still loading or busy. It compares the requested topic,
   depth, deliverable and evidence needs, so quick news and deep technical research can reach
   different specialists.
   Before switching to a different bot, a confirmation shows the current and suggested bots'
@@ -579,7 +581,9 @@ A model that its connection does not offer is refused before anything is sent: a
 computer or network is asked what it lists before a run and before **Continue**, and the banner
 **Model not offered** names the model, the connection and what it does offer. **Continue** then lets
 you pick one of those models, or another connection that offers the model, for that run; the bot's
-own setting stays. A model its router has put to sleep shows **Loading the model…** while it loads.
+own setting stays. A model its router has put to sleep, or has not started yet, shows **Loading the model…** while it loads.
+A model that is still reading a long prompt after five minutes shows **Reading a long prompt…** and
+is waited for, up to half an hour for the longest prompts, instead of being cut off and asked again.
 
 **Edit and resend** (the pencil under your latest message) and **Regenerate** (under the latest
 answer) take that exchange out of the chat — the message, the answer and its run record — and send

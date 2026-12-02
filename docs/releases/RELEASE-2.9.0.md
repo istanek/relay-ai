@@ -59,10 +59,24 @@ also asks who leads it in the chat of the bot that is to write the code.
   missing from the server's list, and shows the context each listed model really gets: the smallest of the Agent
   setting, the connection's **Server context cap** and the window the server loaded the model with.
 - **A model's own window limits the run.** A llama.cpp model's loaded window now counts, so a model loaded with
-  65,536 tokens is no longer run with the 1,000,000 of the Agent setting.
-- **A model that is waking up is waited for.** A router that puts a model to sleep after idle time needs 45 to 80
-  seconds for the next request. The task shows **Loading the model…** meanwhile, the wait for a first byte is at
-  least 180 seconds, and it counts neither as a failure nor as a retry.
+  65,536 tokens is no longer run with the 1,000,000 of the Agent setting. A model its router has not loaded yet
+  takes the window from the arguments the router will start it with (`--ctx-size`), or the one it last reported,
+  and where a router's list names both the window a model runs with and a larger one it was trained for, the one
+  it runs with counts.
+- **A model that must load is waited for.** A router that puts a model to sleep after idle time, or has not started
+  it yet, needs 45 to 80 seconds for the next request. The task shows **Loading the model…** meanwhile, the wait for
+  a first byte is at least 180 seconds, and it counts neither as a failure nor as a retry. Titles, lessons and the
+  choice of who handles a task wait for such a model too: before, that choice gave up after 25 seconds and the
+  task stayed with the current bot, while the same task in a chat whose model was awake got its coding team.
+- **A long prompt is read to the end.** A model reads its whole prompt before it writes. A request that was silent
+  for five minutes was cut off and sent again, however long its prompt; on slow hardware, or in a bad moment, a
+  prompt of 40,000 tokens takes longer than that. Once the server has taken a request, it is now waited for as long
+  as a prompt of its size takes at 150 characters a second, at most half an hour, and the task shows **Reading a
+  long prompt…**. A stream that started and then stopped still has five minutes, and Stop ends any wait.
+- **Thinking off for a template that needs an effort with it.** Titles, lessons, summaries and the choice of who
+  handles a task switch thinking off. A chat template that takes that only together with a reasoning effort it
+  names (Inkling 2) answered every such request with HTTP 500. The request is now sent again with the lowest
+  effort, and the model is remembered, so the next one is right the first time.
 
 ## Coding with a team
 
@@ -112,6 +126,15 @@ also asks who leads it in the chat of the bot that is to write the code.
   no longer taken for a single llama-server, which serves any model ID.
 - **The log of a rejected request.** `provider.rejected` carries `said`, the server's own error message cut to 200
   characters (`rejectionWords` in `lib/models/modelEndpointError.ts`); the body is still not logged.
+- **Request shapes learned from rejections** are one function, `learnedShape` in `lib/models/provider.ts`; the new
+  case is `thinkingOff` (`offWithEffort` in `lib/models/reasoning.ts`).
+- **Models that must load.** `isListedSleeping` counts `sleeping`, `unloaded` and `loading`; `routingAllowance`
+  (`lib/team/currentModelRouting.ts`) gives task routing the first-byte allowance for such a model, and the
+  composer waits `ROUTING_WAIT_MS` (four minutes) for the answer. `listedContext` reads `--ctx-size` from a
+  router's launch arguments, and `modelContext` keeps the window a router's model last reported.
+- **Long prompts.** `promptReadingMs` and `promptChars` in `lib/models/modelStreamWatchdog.ts`;
+  `StreamCallbacks.onPromptReading` carries the stage. Model requests use `patientDispatcher`
+  (`lib/platform/networkReset.ts`), whose header and body limits are 35 minutes instead of undici's five.
 - **Scheduled runs and approvals.** `untrustedContentRisk` (`lib/tools/untrustedContent.ts`) decides what a
   scheduled run asks about after outside content; the task's own switch is the column
   `scheduled_tasks.unattended_commands`, added when the database is opened, and only the task editor sets it.
