@@ -5,7 +5,7 @@ import { LONGEST_PROMPT_READING_MS, MODEL_SEMANTIC_IDLE_MS, promptChars, promptR
 import { markDispatch, markHeaders, newTurnTelemetry } from '../lib/models/turnTelemetry.ts';
 
 // The worker's request of 2026-12-01 18:28: 135,184 characters (39,510 tokens), cut off after 300 s without a token.
-const LONG = 135_184, MINUTE = 60_000;
+const LONG = 135_184;
 
 /** A watchdog under mocked timers. `headers`: the server answered with headers after that many ms (never: undefined). */
 function watch(t, { chars = LONG, headers, options = {} } = {}) {
