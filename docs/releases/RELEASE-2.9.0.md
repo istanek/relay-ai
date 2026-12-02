@@ -4,7 +4,7 @@ Relay AI 2.9.0 is about two things. Scheduled tasks run without you: a task that
 through commands no longer stops and waits for an answer nobody is there to give, and a task has one entry in the
 chat list instead of one per run. Model connections say what they offer: a model its connection does not serve is
 refused before anything is sent, Continue lets you pick one that is served, and a router that serves its models on
-several ports, such as NVIDIA PAIR, is one connection.
+several ports, such as NVIDIA PAIR, is one connection whose models answer at the same time.
 
 ## Scheduled tasks
 
@@ -43,6 +43,16 @@ several ports, such as NVIDIA PAIR, is one connection.
   **Test connection** names it. **Add connection** has an **NVIDIA PAIR** entry with its TensorFold and llama.cpp
   ports filled in. A saved API key is sent to every address of its connection, so adding an address on another
   server asks for the key again.
+- **The models of a llama.cpp router answer at the same time.** A model server on this computer answers one request
+  at a time, and every other request waits for its slot. That was also true of a llama.cpp router (llama-server with
+  several models, the llama.cpp port of NVIDIA PAIR), where each model runs in a server of its own, on this computer
+  or another one: a chat on one model could wait minutes for another chat's answer from a different model. Each
+  model of such a router now has its own slot, so bots, tasks and chats on different models no longer wait for each
+  other. One model still answers one request at a time, and every other local server works as before.
+- **A router's model is known before its first request.** The app asks a llama.cpp router for the model's own chat
+  template, window and image input, which a sleeping model answers without loading. A model whose template wants its
+  system messages first, such as Qwen3.8 and ThinkingCap, no longer has its first request after every start of the
+  app rejected with HTTP 500 and sent again, and it gets the thinking levels its template takes.
 - **A connection test warns about models the server no longer offers.** After **Test connection**, and after you
   leave a changed address, the result names the default model and the bots set to that connection whose model is
   missing from the server's list, and shows the context each listed model really gets: the smallest of the Agent
@@ -85,6 +95,13 @@ several ports, such as NVIDIA PAIR, is one connection.
   X Search, image generation and the checks about the app's own llama-server use the Base URL alone.
 - **Waiting for a model.** `firstByteMs` in `lib/models/modelStreamWatchdog.ts`, set by `LLM_FIRST_BYTE_SECONDS`;
   `StreamCallbacks.onModelLoading` carries the stage to the run.
+- **Routers.** `lib/models/serverRole.ts` keeps which servers answered `"role":"router"` to `/props`, written where
+  `/props` is already read. `inferencePolicy` (`lib/models/inferenceAdmission.ts`) gives each model of a router a
+  lane, and `LLM_<ID>_MAX_CONCURRENT_REQUESTS` counts per model there. `modelContext` reads `/props?model=<ID>` at a
+  router; a model the router does not answer for keeps what the router and the list say. A router with one model is
+  no longer taken for a single llama-server, which serves any model ID.
+- **The log of a rejected request.** `provider.rejected` carries `said`, the server's own error message cut to 200
+  characters (`rejectionWords` in `lib/models/modelEndpointError.ts`); the body is still not logged.
 - **Scheduled runs and approvals.** `untrustedContentRisk` (`lib/tools/untrustedContent.ts`) decides what a
   scheduled run asks about after outside content; the task's own switch is the column
   `scheduled_tasks.unattended_commands`, added when the database is opened, and only the task editor sets it.

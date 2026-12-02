@@ -700,6 +700,12 @@ Point the app at whatever you have:
   menu lists the models of every address together, and each request goes to the address that lists
   its model. **Test connection** warns when the default model or a bot's model is missing from the
   server's list, and shows the context each listed model really gets.
+- **Several models behind one llama.cpp port.** A model server on this computer answers one
+  request at a time, and the activity shows **Waiting for model slot** meanwhile. A llama.cpp
+  router (llama-server with several models, the llama.cpp port of NVIDIA PAIR) runs each model in
+  a server of its own, so each of its models has its own slot: bots and chats on different models
+  answer at the same time, and one model still takes its requests in turn. The app also asks such
+  a router for each model's own chat template, window and image input.
 - **Remote models over Tailscale** — open **Settings → Connections → Tailscale**
   to read the local client's status and choose a device. Pick Ollama, llama.cpp,
   vLLM, LM Studio or an OpenAI-compatible server, adjust its URL/port, test the

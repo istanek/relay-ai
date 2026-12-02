@@ -7,6 +7,7 @@ import { isLocalServerUrl } from "./localModelConnection";
 import { providerWords } from "./modelEndpointError";
 import { isLocalHost } from "./localHost";
 import { clearModelListings, listedContext, modelsByAddress, routedEndpoint } from "./modelAvailability";
+import { isRouterProps, noteServerProps } from "./serverRole";
 
 /** A llama.cpp chat template that renders a past turn's reasoning: "run" at least in the current tool loop, "all" also
  * across user messages (lib/prompt/reasoningEcho.ts). */
@@ -32,7 +33,8 @@ type Facts =
    * as does build: its build_info, which says whether the server caps thinking per request (lib/models/reasoning.ts capsThinking). */
   | { kind: "openai"; served?: number; listed?: number; supportsImages?: boolean; systemFirst: boolean; pastReasoning?: PastReasoning; template?: TemplateReasoning; templateRead: boolean; build?: string };
 type Probe = { facts: Facts; complete: boolean };
-type Reply = { ok: boolean; status: number; data: any } | null;
+/** definite: an answer that will not change on a retry: the data, or a status that says the server has no such thing. */
+type Reply = { ok: boolean; status: number; data: any; definite: boolean } | null;
 
 /**
  * One discovery pass; each request gets `timeoutMs`, and a caller's signal stops them all.
@@ -43,19 +45,20 @@ async function probe(endpoint: Endpoint, model: string, timeoutMs: number, calle
   const headers = providerHeaders(endpoint);
   const root = endpoint.baseUrl.replace(/\/v1$/, "");
   const replies: Reply[] = [];
-  const answer = async (url: string, body?: unknown): Promise<Reply> => {
+  const answer = async (url: string, body?: unknown, absent = [404, 405]): Promise<Reply> => {
     let reply: Reply = null;
     try {
       const response = await fetch(url, { method: body ? "POST" : "GET", redirect: "error", headers: { ...headers, ...(body ? { "content-type": "application/json" } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(caller ? [caller] : [])]) });
-      reply = { ok: response.ok, status: response.status, data: response.ok ? await response.json() : null };
+      const data = response.ok ? await response.json() : null;
+      reply = { ok: response.ok, status: response.status, data, definite: response.ok || absent.includes(response.status) };
       if (!response.ok) await response.body?.cancel().catch(() => {});
     } catch { caller?.throwIfAborted(); }
     replies.push(reply);
     return reply;
   };
   const read = async (url: string, body?: unknown) => (await answer(url, body))?.data ?? null;
-  const definite = (reply: Reply) => Boolean(reply && (reply.ok || reply.status === 404 || reply.status === 405));
+  const definite = (reply: Reply) => Boolean(reply?.definite);
   const complete = () => replies.every(definite);
   if (endpoint.type === "anthropic") {
     const data = await read(`${endpoint.baseUrl}/models/${encodeURIComponent(model)}`);
@@ -75,18 +78,32 @@ async function probe(endpoint: Endpoint, model: string, timeoutMs: number, calle
     }
     return { facts, complete: complete() };
   }
-  const [propsReply, models] = await Promise.all([hostedProtocol(endpoint) ? null : answer(`${root}/props`), read(`${endpoint.baseUrl}/models`)]);
-  const props = propsReply?.data ?? null, template = templateReasoning(props?.chat_template);
+  const [serverReply, models] = await Promise.all([hostedProtocol(endpoint) ? null : answer(`${root}/props`), read(`${endpoint.baseUrl}/models`)]);
+  // Whether the server is a llama.cpp router, for the lanes its requests wait in (lib/models/inferenceAdmission.ts).
+  if (definite(serverReply)) noteServerProps(endpoint.baseUrl, serverReply!.data);
+  // A router answers /props for itself, with no template and no window. The model's own are in /props?model=<ID>, which a
+  // sleeping model answers without loading (NVIDIA PAIR, 2026-12-01: 99 ms, is_sleeping true). Without them the first
+  // request to a model whose template wants its system messages first came back as HTTP 500, after the model had loaded,
+  // and was sent again. A router that does not know the model there answers 400 (PAIR for a model on this machine): that
+  // model keeps what the router and the list say, as before.
+  const router = isRouterProps(serverReply?.data);
+  const propsReply = router ? await answer(`${root}/props?model=${encodeURIComponent(model)}`, undefined, [400, 404, 405]) : serverReply;
+  const own = router && Boolean(propsReply?.ok);
+  const props = propsReply?.data ?? serverReply?.data ?? null, template = templateReasoning(props?.chat_template);
   const entry = models?.data?.find?.((item: { id: string }) => item.id === model);
-  // Only a local template that renders reasoning is asked; a server without /apply-template (older builds) gets "run".
+  // Only a local template that renders reasoning is asked; a server without /apply-template (older builds) gets "run". So
+  // does a router's model: its /apply-template loads a sleeping model before it answers (PAIR: 8 s), longer than this
+  // probe waits, so the answer would change with the model's sleep.
   let pastReasoning: PastReasoning | undefined;
   if (!hostedProtocol(endpoint) && isLocalHost(new URL(root).hostname) && rendersReasoning(props?.chat_template)) {
-    const rendered = await read(`${root}/apply-template`, reasoningProbe);
+    const rendered = router ? null : await read(`${root}/apply-template`, reasoningProbe);
     pastReasoning = typeof rendered?.prompt === "string" && rendered.prompt.includes(REASONING_PROBE_MARK) ? "all" : "run";
   }
   return { complete: complete(), facts: { kind: "openai", systemFirst: typeof props?.chat_template === "string" && Boolean(props.chat_template), ...(pastReasoning ? { pastReasoning } : {}),
     ...(template ? { template } : {}), templateRead: definite(propsReply), ...(typeof props?.build_info === "string" ? { build: props.build_info } : {}),
-    supportsImages: typeof props?.modalities?.vision === "boolean" && (!props.model_alias || props.model_alias === model) ? props.modalities.vision : undefined,
+    // An answer about the model itself, or a single server's about the model it names.
+    supportsImages: typeof props?.modalities?.vision === "boolean" && (own || !props.model_alias || props.model_alias === model)
+      ? props.modalities.vision : undefined,
     served: positive(props?.default_generation_settings?.n_ctx), listed: listedContext(entry) } };
 }
 
@@ -207,7 +224,8 @@ export async function menuThinking(endpoint: Endpoint, models: string[]): Promis
         const props = response.ok ? await response.json() : null;
         if (!response.ok) await response.body?.cancel().catch(() => {});
         // As discovery reads it: an answer or a server without /props says what this build does; a 5xx says nothing.
-        if (response.ok || response.status === 404 || response.status === 405) rememberBuild(endpoint.baseUrl, props?.build_info);
+        const certain = response.ok || response.status === 404 || response.status === 405;
+        if (certain) { rememberBuild(endpoint.baseUrl, props?.build_info); noteServerProps(endpoint.baseUrl, props); }
         const template = templateReasoning(props?.chat_template);
         const served = typeof props?.model_alias === "string" && models.includes(props.model_alias) ? props.model_alias : models.length === 1 ? models[0] : undefined;
         if (template && served) rememberTemplate(endpoint, served, template);

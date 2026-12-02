@@ -1,5 +1,6 @@
 import { ModelEndpointError, ModelNotOfferedError, modelNotOffered } from "./modelEndpointError";
 import { isLocalHost } from "./localHost";
+import { isRouterProps, noteServerProps } from "./serverRole";
 
 /**
  * The connection fields this module reads, declared here rather than imported from ./provider, which imports this module:
@@ -167,22 +168,26 @@ async function unjudged(endpoint: Endpoint, models: ListedModel[], signal?: Abor
 /**
  * A llama.cpp server started with one model answers a request for any model ID with the model it loaded, and lists that
  * one under the name it was started with. It is told apart from a router with a single model by its /props, which only
- * the server itself answers; a router (NVIDIA PAIR's TensorFold port, vLLM) rejects an unknown ID, and that rejection is
- * read when it comes (modelNotOffered).
+ * a llama.cpp server answers, and which says "role":"router" when that server is a router of its own models (the
+ * llama.cpp port of NVIDIA PAIR with one model installed). A router (also PAIR's TensorFold port, vLLM) rejects an
+ * unknown ID, and that rejection is read when it comes (modelNotOffered).
  */
 async function servesLoadedModel(endpoint: Endpoint, signal?: AbortSignal): Promise<boolean> {
   const entry = listings().get(listingKey(endpoint));
   if (entry?.servesLoaded !== undefined) return entry.servesLoaded;
-  const answered = await propsAnswered(endpoint, signal);
+  const answered = await ownModelProps(endpoint, signal);
   if (entry) entry.servesLoaded = answered;
   return answered;
 }
-async function propsAnswered(endpoint: Endpoint, signal?: AbortSignal): Promise<boolean> {
+/** Whether /props is a server's answer about the one model it loaded, and not a router's about itself. */
+async function ownModelProps(endpoint: Endpoint, signal?: AbortSignal): Promise<boolean> {
   try {
     const response = await fetch(`${endpoint.baseUrl.replace(/\/v1$/, "")}/props`, { headers: { authorization: `Bearer ${endpoint.apiKey}` }, redirect: "error",
       signal: AbortSignal.any([AbortSignal.timeout(2000), ...(signal ? [signal] : [])]) });
-    await response.body?.cancel().catch(() => {});
-    return response.ok;
+    const props: unknown = response.ok ? await response.json().catch(() => null) : null;
+    if (!response.ok) await response.body?.cancel().catch(() => {});
+    if (response.ok || response.status === 404 || response.status === 405) noteServerProps(endpoint.baseUrl, props);
+    return response.ok && !isRouterProps(props);
   } catch { signal?.throwIfAborted(); return false; }
 }
 
