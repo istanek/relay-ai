@@ -94,6 +94,19 @@ What to look for:
 - **No rejected first request.** The first message to a Qwen3.8 or ThinkingCap model after the restart answers
   without a retry; in PAIR's job list it is not preceded by an HTTP 500.
 
+## A coding request in the coder's own chat
+
+Needs two bots that can write code, one of them the main orchestrator (Spark unless you changed it), on models that
+answer. Open a new chat with the other bot and ask it to build something small, such as "Make a counter page in
+counter.html".
+
+- **A dialog asks first.** It names the bot you chose as the one that writes the code and the orchestrator as the
+  one that reviews it, each with its model and connection. Nothing runs while it is open.
+- **… writes it alone** starts the request with the bot you chose and its own model; no coding team appears.
+- **… writes it, … reviews** starts the team: the orchestrator answers first, then hands the work to the coder.
+- **Closing the dialog** keeps your draft and starts nothing.
+- A second request in a chat that already has its team is not asked again.
+
 ## A model that was put to sleep
 
 Needs a router that unloads idle models, such as llama.cpp under NVIDIA PAIR after five idle minutes. Leave a model

@@ -273,8 +273,10 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   Before switching to a different bot, a confirmation shows the current and suggested bots'
   models and connections (plus the reviewer for coding). **Transfer** opens the suggested bot;
   **Stay** keeps this request with the current bot and its model. Cancel or Escape preserves the
-  draft and attachments. A request suited to the already selected bot proceeds without a dialog,
-  including coding in the coder's own chat; its normal independent review still applies.
+  draft and attachments. A request suited to the already selected bot proceeds without a dialog.
+  A coding request in the coder's own chat asks too, because the main orchestrator would lead it:
+  **… writes it alone** keeps the request with that bot and its model, and **… writes it, … reviews**
+  lets the orchestrator plan the work, hand it to the coder and review the result.
   Unclear requests and unavailable routing retain the current chat. If that chat already
   has a coding team, it keeps its reviewer; uncertainty does not silently make the coder work alone.
   A clear request for a direct answer stays with the selected bot.

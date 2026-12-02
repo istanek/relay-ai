@@ -26,11 +26,14 @@ export default function RoutingConfirmation({ proposal, onDecide }: {
   </div>;
   // The bots' own names, as each user named them; a coding proposal has a reviewer, a plain transfer does not.
   const current = proposal.current.bot.name, target = proposal.target.bot.name, reviewer = proposal.reviewer?.bot.name;
+  // In the chat of the bot that is to write the code, the choice is only whether the reviewer leads and checks its work.
+  const ownChat = Boolean(reviewer) && proposal.target.bot.id === proposal.current.bot.id;
   const text = reviewer ? {
     label: "Choose who writes the code", title: "Who writes the code?",
-    description: `${current} writes it alone, or ${target} writes it and ${reviewer} reviews and verifies it. `
+    description: (ownChat ? `${current} writes it alone, or ${reviewer} plans the work, ${current} writes it and ${reviewer} reviews and verifies it. `
+      : `${current} writes it alone, or ${target} writes it and ${reviewer} reviews and verifies it. `)
       + `Either way, other teammates can still help with images, texts and reviews. The chat stays with ${current}.`,
-    stay: `${current} writes it`, transfer: `${target} writes it, ${reviewer} reviews`, targetRole: "Coding teammate",
+    stay: ownChat ? `${current} writes it alone` : `${current} writes it`, transfer: `${target} writes it, ${reviewer} reviews`, targetRole: "Coding teammate",
   } : {
     label: "Confirm task transfer", title: `Pass this task to ${target}?`, description: "Jev recommends this teammate for your request.",
     stay: `Stay with ${current}`, transfer: `Transfer to ${target}`, targetRole: "Suggested bot",
@@ -43,7 +46,8 @@ export default function RoutingConfirmation({ proposal, onDecide }: {
       </button></header>
     <p id="routing-confirmation-description">{text.description}</p>
     {proposal.existingContext && <p>The coordinator keeps this conversation and uses its context to brief the coding teammate.</p>}
-    <div className={styles.options}>{participant(proposal.current, "Current bot")}{participant(proposal.target, text.targetRole)}</div>
+    {ownChat ? <div>{participant(proposal.current, "Writes the code")}</div>
+      : <div className={styles.options}>{participant(proposal.current, "Current bot")}{participant(proposal.target, text.targetRole)}</div>}
     {proposal.reviewer && <div className={styles.reviewer}>{participant(proposal.reviewer, "Reviews the code")}</div>}
     <footer><button type="button" onClick={() => onDecide("stay")}>{text.stay}</button>
       <button type="button" className={styles.transfer} onClick={() => onDecide("transfer")}>{text.transfer}</button></footer>

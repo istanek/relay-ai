@@ -4,7 +4,8 @@ Relay AI 2.9.0 is about two things. Scheduled tasks run without you: a task that
 through commands no longer stops and waits for an answer nobody is there to give, and a task has one entry in the
 chat list instead of one per run. Model connections say what they offer: a model its connection does not serve is
 refused before anything is sent, Continue lets you pick one that is served, and a router that serves its models on
-several ports, such as NVIDIA PAIR, is one connection whose models answer at the same time.
+several ports, such as NVIDIA PAIR, is one connection whose models answer at the same time. A coding request now
+also asks who leads it in the chat of the bot that is to write the code.
 
 ## Scheduled tasks
 
@@ -62,6 +63,15 @@ several ports, such as NVIDIA PAIR, is one connection whose models answer at the
 - **A model that is waking up is waited for.** A router that puts a model to sleep after idle time needs 45 to 80
   seconds for the next request. The task shows **Loading the model…** meanwhile, the wait for a first byte is at
   least 180 seconds, and it counts neither as a failure nor as a retry.
+
+## Coding with a team
+
+- **A coding request asks who leads it, in the coder's own chat too.** A request to build software starts a coding
+  team: the main orchestrator plans the work, the chosen bot writes the code and the orchestrator reviews it. In the
+  orchestrator's chat, and when another bot was the better coder, a dialog asked first. In the chat of the bot that
+  is to write the code it did not, so a task given to one bot started under the orchestrator and its model without a
+  question. That chat now asks as well: **… writes it alone** keeps the request with the bot you chose, and
+  **… writes it, … reviews** starts the team. A chat that already has its team is not asked again.
 
 ## Settings and the model library
 

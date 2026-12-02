@@ -18,7 +18,10 @@ In code and messages the coordinator is also called the orchestrator, the main b
 Before the composer sends a new request it asks `POST /api/bots/suggest`. The route calls `automaticTaskRoute`
 (`lib/team/taskRouting.ts`), which answers with one of three results: stay with the current bot, suggest a non-coding
 specialist, or a coding pair `{ orchestratorBotId, workerBotId }`. It starts nothing and grants nothing; the user
-confirms a transfer in the UI.
+confirms a transfer in the UI. A coding pair is confirmed whenever a bot other than the chat's own would write the code
+or lead it (`needsRoutingConfirmation` in `lib/client/routingConfirmation.ts`): in the chat of the bot chosen as
+worker the dialog offers that bot writing alone, which sends the request with `keepCurrentBot`, or the pair, where the
+coordinator plans first and reviews. A chat that already has this team is not asked again.
 
 **Who can be chosen.** A bot is offered as coding worker only when `automaticCodingConfig`
 (`lib/team/codingRouting.ts`) accepts the pair:

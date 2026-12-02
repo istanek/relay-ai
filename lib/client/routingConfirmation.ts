@@ -1,8 +1,13 @@
 export type RoutingDecision = "transfer" | "stay" | "cancel";
 
-/** Confirm only a change of assigned bot; work already in the right bot's chat proceeds normally. */
-export function needsRoutingConfirmation(currentBotId: string, targetBotId: string): boolean {
-  return targetBotId !== currentBotId;
+/**
+ * Confirm a change of assigned bot, and a coding team that another bot would lead (`leadBotId`, its coordinator). In the
+ * chat of the bot that is to write the code the assigned bot stays the same, but the coordinator would plan first and
+ * review afterwards, on its own model: the user asked one bot and another one starts. So that chat asks too, whether
+ * its bot writes alone or with the reviewer. Other work already in the right bot's chat proceeds normally.
+ */
+export function needsRoutingConfirmation(currentBotId: string, targetBotId: string, leadBotId?: string): boolean {
+  return targetBotId !== currentBotId || (leadBotId !== undefined && leadBotId !== currentBotId);
 }
 
 /** One user decision for one send. Navigation cancels it; neither a timer nor a second click can approve it. */

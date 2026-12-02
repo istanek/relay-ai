@@ -978,7 +978,7 @@ export default function Home() {
       dispatch({ type: "routingFinished", offer: null });
       const continuingTeam = Boolean(activeId && codingPair && conversationCoding?.workerBotId === codingPair.workerBotId
         && conversationCoding?.orchestratorBotId === codingPair.orchestratorBotId);
-      if (needsRoutingConfirmation(activeBotId, targetBot.id) && !continuingTeam) {
+      if (needsRoutingConfirmation(activeBotId, targetBot.id, codingPair?.orchestratorBotId) && !continuingTeam) {
         const participant = (bot: BotProfile) => {
           const model = bot.endpoint && bot.model ? { endpoint: bot.endpoint, model: bot.model } : choice;
           return { bot, model: model?.model ?? "", connection: endpoints?.find(endpoint => endpoint.id === model?.endpoint)?.label ?? model?.endpoint ?? "" };
