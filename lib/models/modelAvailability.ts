@@ -23,10 +23,23 @@ const positive = (value: unknown): number | undefined => typeof value === "numbe
  * The window a /models entry reports. TensorFold and vLLM say context_length or max_model_len; llama.cpp says the window
  * it loaded in meta.n_ctx, and only n_ctx_train, what the model was trained for, when it does not. The loaded one is the
  * limit: a Qwen3.8 loaded at 65,536 tokens was run with the 1,000,000 of the agent setting (run mx4hp8kfvop0hl).
+ * A llama.cpp router lists no meta for a model it has not loaded (NVIDIA PAIR after a start: meta null), but it does list
+ * the arguments it will start the model with, and --ctx-size among them is the window the model then reports (PAIR,
+ * 2026-12-02: --ctx-size 131072, n_ctx 131072 once loaded).
  */
 export function listedContext(entry: unknown): number | undefined {
-  const item = entry as { context_length?: unknown; max_model_len?: unknown; meta?: { n_ctx?: unknown; n_ctx_train?: unknown } } | null;
-  return positive(item?.context_length) ?? positive(item?.max_model_len) ?? positive(item?.meta?.n_ctx) ?? positive(item?.meta?.n_ctx_train);
+  const item = entry as { context_length?: unknown; max_model_len?: unknown; meta?: { n_ctx?: unknown; n_ctx_train?: unknown };
+    status?: { args?: unknown } } | null;
+  return positive(item?.context_length) ?? positive(item?.max_model_len) ?? positive(item?.meta?.n_ctx) ?? positive(item?.meta?.n_ctx_train)
+    ?? launchContext(item?.status?.args);
+}
+
+/** --ctx-size (-c) of a model server's launch arguments. Not when it starts with several slots: each may get a share of it. */
+function launchContext(args: unknown): number | undefined {
+  if (!Array.isArray(args) || !args.every(item => typeof item === "string")) return undefined;
+  const value = (...names: string[]) => { const at = args.findIndex(item => names.includes(item)); return at < 0 ? undefined : Number(args[at + 1]); };
+  const slots = value("--parallel", "-np");
+  return slots !== undefined && slots !== 1 ? undefined : positive(value("--ctx-size", "-c"));
 }
 
 /** A llama.cpp router that put the model to sleep after its idle time lists status.value "sleeping"; its next request loads it. */
