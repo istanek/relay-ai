@@ -162,6 +162,30 @@ function quirksFor(url: string, model: string): Quirks {
 }
 export const backendQuirks = (url: string, model: string) => ({ ...quirksFor(url, model) });
 
+/** What a rejection said, as `request` read it; `grammar`: the tool grammar, with a reduced schema still to try. */
+type Rejection = { status: number; grammar: boolean; systemFirst: boolean; effort: boolean; temperature: boolean; optional?: keyof Quirks };
+/**
+ * Remembers what a rejection teaches about the request shape this model or server takes, and names the fallback when
+ * the request is worth sending again in that shape. Only before a stream or an action starts, and never for a generic
+ * 500: each case is the server's explicit word about one field.
+ */
+function learnedShape(cfg: TurnConfig, known: Quirks, rejection: Rejection): string | undefined {
+  const template = [400, 422, 500].includes(rejection.status), field = rejection.status === 400 || rejection.status === 422;
+  // An explicit sampler-init rejection has generated no text/tool call. Retry once with representable schema bounds;
+  // never disable tools or validation.
+  if (rejection.status === 400 && rejection.grammar) { llamaGrammarEndpoints.add(cfg.endpoint.baseUrl); return "llama-grammar"; }
+  // Some gateways hide llama.cpp metadata. Retry only its explicit template rejection.
+  if (template && rejection.systemFirst && !cfg.systemMessagesFirst && !leadingSystemEndpoints.has(cfg.endpoint.baseUrl)) {
+    leadingSystemEndpoints.add(cfg.endpoint.baseUrl);
+    return "system-first";
+  }
+  // A chat template that fails on an effort it does not name (Qwen3.8) makes llama-server answer 500.
+  if (template && rejection.effort) { effortRejected.add(effortKey(cfg)); return "reasoningEffort"; }
+  if (field && rejection.temperature) { temperatureRejected.add(effortKey(cfg)); return "temperature"; }
+  if (field && rejection.optional) { known[rejection.optional] = false; return rejection.optional; }
+  return undefined;
+}
+
 /** Retry only before a response stream starts, so completed actions are never replayed: a busy or failing gateway
  * twice, and once a request the server says it did not receive whole, of which it processed nothing (providerRetry.ts).
  * The caller supplies the tool catalog; this module never reaches into it. */
@@ -224,36 +248,10 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
     log("warn", "provider.rejected", { endpoint: cfg.endpoint.id, model: cfg.model, status: response.status, bytes: text.length,
       said: rejectionWords(detail), kind: modelNotOffered(response.status, text) ? "model-not-offered" : grammarRejected ? "llama-grammar" : systemFirstRejected ? "system-first" : effortOffender ? "reasoningEffort" : temperatureOffender ? "temperature" : offender?.key ?? (hasImageInput(messages) && isImageInputRejection(text) ? "image-input" : requestNotReceived(response.status, text) ? "request-not-received" : "other") });
     if (hasImageInput(messages) && isImageInputRejection(text)) throw new ImageInputUnsupportedError(cfg);
-    // An explicit sampler-init rejection has generated no text/tool call. Retry
-    // once with representable schema bounds; never disable tools or validation.
-    if (!hosted && !ollama && response.status === 400 && compatibleTools?.changed && !projected && grammarRejected) {
-      llamaGrammarEndpoints.add(cfg.endpoint.baseUrl);
-      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "llama-grammar" });
-      continue;
-    }
-    // Some gateways hide llama.cpp metadata. Retry only its explicit template
-    // rejection, before any stream or action starts; never retry generic 500s.
-    if ([400, 422, 500].includes(response.status) && !cfg.systemMessagesFirst && !leadingSystemEndpoints.has(cfg.endpoint.baseUrl) && systemFirstRejected) {
-      leadingSystemEndpoints.add(cfg.endpoint.baseUrl);
-      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "system-first" });
-      continue;
-    }
-    // A chat template that fails on an effort it does not name (Qwen3.8) makes llama-server answer 500.
-    if ([400, 422, 500].includes(response.status) && effortOffender) {
-      effortRejected.add(effortKey(cfg));
-      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "reasoningEffort" });
-      continue;
-    }
-    if ((response.status === 400 || response.status === 422) && temperatureOffender) {
-      temperatureRejected.add(effortKey(cfg));
-      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: "temperature" });
-      continue;
-    }
-    if ((response.status === 400 || response.status === 422) && offender) {
-      known[offender.key] = false;
-      log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: offender.key });
-      continue;
-    }
+    const fallback = learnedShape(cfg, known, { status: response.status, systemFirst: systemFirstRejected, effort: effortOffender,
+      grammar: grammarRejected && !hosted && !ollama && Boolean(compatibleTools?.changed) && !projected,
+      temperature: temperatureOffender, optional: offender?.key });
+    if (fallback) { log("info", "provider.fallback", { endpoint: cfg.endpoint.id, model: cfg.model, kind: fallback }); continue; }
     const again = !resent && requestNotReceived(response.status, text);
     const retry = again ? resend(response.status) : [429, 502, 503, 504].includes(response.status) && retries < 2
       ? providerRetry(response.status, retries + 1, response.headers.get("retry-after"), text) : undefined;
