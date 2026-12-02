@@ -22,8 +22,8 @@ release.
 | Linux ARM64 | AppImage, tar.gz | Built from the `v2.9.0` tag and checked on Linux ARM64 (Hyprland, Wayland). Unsigned. vLLM, Python, CUDA and model weights are set up separately: [Linux guide](docs/LINUX-PREVIEW.md). |
 | Linux x64 | None | Not built or tested. |
 
-Packages, checksums and package manifests are published on the project's GitLab releases; the latest
-[GitHub release](https://github.com/istanek/relay-ai/releases/tag/v2.8.0) is that of tag `v2.8.0`.
+Packages, checksums and package manifests are published on the project's GitLab releases and on the
+[GitHub release](https://github.com/istanek/relay-ai/releases/tag/v2.9.0) of tag `v2.9.0`.
 
 ## Install and first start
 
