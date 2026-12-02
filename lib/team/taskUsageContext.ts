@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { reserveTaskRound, settleTaskUsage, taskContext, type TaskUsage } from "./taskCoordinator";
 import { reserveRoutingModelRequest, settleRoutingModelRequest } from "./routingModelUsage";
 import { acquireInference, admittedResponse } from "../models/inferenceAdmission";
+import { patientDispatcher } from "../platform/networkReset";
 
 type UsageContext = { runId: string; purpose?: string; allowCompleted?: boolean; reserveClosing?: boolean };
 type UsageRuntime = { context: AsyncLocalStorage<UsageContext>; responses: WeakMap<Response, string>; routingResponses?: WeakMap<Response, string> };
@@ -38,7 +39,9 @@ export async function taskModelFetch(request: Pick<TaskUsage, "purpose" | "endpo
       request: { ...request, purpose: current.purpose || request.purpose } }) : undefined;
     routingId = !current ? reserveRoutingModelRequest(request) : undefined;
     onDispatch?.();
-    const raw = await fetch(input, init);
+    // The transport's five-minute limits must not end a request the app still waits for (patientDispatcher).
+    const dispatcher = patientDispatcher();
+    const raw = await fetch(input, dispatcher ? { ...init, dispatcher } as RequestInit : init);
     const response = release ? admittedResponse(raw, release, init.signal) : raw;
     if (routingId) {
       routingResponses.set(response, routingId);
