@@ -42,10 +42,14 @@ function launchContext(args: unknown): number | undefined {
   return slots !== undefined && slots !== 1 ? undefined : positive(value("--ctx-size", "-c"));
 }
 
-/** A llama.cpp router that put the model to sleep after its idle time lists status.value "sleeping"; its next request loads it. */
+/**
+ * Whether the model must load before it answers. A llama.cpp router lists status.value "sleeping" for a model it put to
+ * sleep after its idle time, "unloaded" for one it has not started (NVIDIA PAIR after a start, or after it made room for
+ * another model) and "loading" while it starts: in each case the next request waits for the model, a minute or more.
+ */
 export function isListedSleeping(entry: unknown): boolean {
-  const status = (entry as { status?: { value?: unknown } | string } | null)?.status;
-  return (typeof status === "string" ? status : status?.value) === "sleeping";
+  const status = (entry as { status?: { value?: unknown } | string } | null)?.status, value = typeof status === "string" ? status : status?.value;
+  return value === "sleeping" || value === "unloaded" || value === "loading";
 }
 
 export function parseListedModels(data: unknown): ListedModel[] {

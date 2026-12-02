@@ -44,7 +44,8 @@ to a teammate whose role fits better, or start a coding team (a coordinator plus
 - **The decision costs a request.** With Jev's **Routing and request checks** on, it is one Jev choice question
   (`judgeStart`). When Jev gives no answer (it is off, unreachable or skipped), the model the chat is using classifies
   the request instead (`currentModelRoute`, `lib/team/currentModelRouting.ts`). Both share one allowance of the models'
-  own time, `TASK_ROUTING_TIMEOUT_MS` (25 seconds; [ARCHITECTURE.md](ARCHITECTURE.md), section 8). An answer from Jev
+  own time, `TASK_ROUTING_TIMEOUT_MS` (25 seconds, or the first-byte allowance for a model that must load before it
+  answers; [ARCHITECTURE.md](ARCHITECTURE.md), section 8). An answer from Jev
   that is uncertain is not retried with the model.
 - **When it is used.** A Jev choice counts only with a probability of at least 0.85 and a confidence of at least
   0.75 (`MIN_PROBABILITY`, `MIN_CONFIDENCE`); the model must mark its own choice as clear. Anything else, including a

@@ -65,7 +65,9 @@ name, description and role instructions (masked, shortened to fit), up to four r
   tools and with at most two HTTP requests. `clear: false`, `unclear` or any other shape keeps the current bot.
 
 The whole decision has `TASK_ROUTING_TIMEOUT_MS` (25 s), an allowance of the models' own time
-([ARCHITECTURE.md](ARCHITECTURE.md), section 8). The thresholds are product policy, not measured accuracy.
+([ARCHITECTURE.md](ARCHITECTURE.md), section 8). A model its router lists as sleeping, unloaded or loading answers
+only after it has loaded, so its decision has the first-byte allowance instead (`routingAllowance`, 180 s by
+default); with 25 s such a chat always kept its bot while a chat whose model was awake got its team. The thresholds are product policy, not measured accuracy.
 After the answer the candidates are computed again; if the team or its permissions changed meanwhile, the request
 stays. Each decision is logged as `routing.task_decision` (choice, probability, confidence, timings, no prompt text)
 and stored for measurement ([JEV-OUTCOME-MEASUREMENT.md](JEV-OUTCOME-MEASUREMENT.md)).

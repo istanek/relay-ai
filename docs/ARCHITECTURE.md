@@ -249,8 +249,9 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   (`app/ModelChoicePanel.tsx`). Not judged: the connection's own Model ID, a list that cannot be read, a hosted
   gateway, and a llama.cpp server with one model, which serves it under any name (its `/props` answers and does not
   say `"role":"router"`; a router with one model serves only that one). A rejection that says the model is
-  not offered (`modelNotOffered` in `lib/models/modelEndpointError.ts`) is never retried. A model listed as sleeping
-  shows "Loading the model…" while its first byte is awaited (`firstByteMs` in `lib/models/modelStreamWatchdog.ts`).
+  not offered (`modelNotOffered` in `lib/models/modelEndpointError.ts`) is never retried. A model that must load before
+  it answers (listed as sleeping, unloaded or loading: `isListedSleeping`) shows "Loading the model…" while its first
+  byte is awaited (`firstByteMs` in `lib/models/modelStreamWatchdog.ts`).
   A connection can name further addresses (`extraUrls`, saved as `LLM_<ID>_EXTRA_URLS`) for a router that serves its
   models on several ports, such as NVIDIA PAIR. Its list is what every address lists (`connectionModels`, and
   `listModels` in `lib/models/modelDiscovery.ts` for the model menu; an address that does not answer is left out), and
@@ -273,8 +274,10 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   a router it counts for each model. A wait for a slot is not the model being slow, so nothing that times
   the model counts it: not the stream's idle watchdog, and not an allowance of the model's time, `modelDeadline`, which
   runs only outside such waits. Task routing has 25 s of it (`TASK_ROUTING_TIMEOUT_MS`), every short completion 60 s
-  (`completeText` in `lib/models/provider.ts`: titles, summaries, lessons, memory recall, the task review). A caller's
-  own signal (Stop, a wall-clock deadline) still ends a request while it waits.
+  (`completeText` in `lib/models/provider.ts`: titles, summaries, lessons, memory recall, the task review). A model
+  that must load first gets the first-byte allowance instead, in both (`routingAllowance` in
+  `lib/team/currentModelRouting.ts`), and the composer waits for the routing answer for up to four minutes
+  (`ROUTING_WAIT_MS`). A caller's own signal (Stop, a wall-clock deadline) still ends a request while it waits.
 - **Capacity.** The context window is the smaller of the agent setting and what the model or server reports
   (`contextLimit` in `lib/models/provider.ts`, `lib/models/localWindow*.ts` for local servers); reasoning levels in
   `lib/models/reasoning*.ts`. Discovery before a run (`modelContext` in `lib/models/modelContext.ts`) reads a llama.cpp

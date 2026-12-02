@@ -8,7 +8,7 @@ import { log } from "../platform/log";
 import { choiceSignals, clearChoice } from "../review/jevDecisionPolicy";
 import { hasSelectedSharedScreen } from "../integrations/sharedScreen";
 import { chromeReadRequested } from "../integrations/chromeAuto";
-import { currentModelRoute, TASK_ROUTING_TIMEOUT_MS } from "./currentModelRouting";
+import { currentModelRoute, routingAllowance } from "./currentModelRouting";
 import { modelDeadline } from "../models/inferenceAdmission";
 import { jevEnabled } from "../storage/harnessSettings";
 import { currentJevUsageBatch } from "../review/jevUsage";
@@ -73,7 +73,9 @@ function roleExcerpt(text: string, bytes: number) {
 /** One description-driven decision. Code checks access before and after the network; no task is started here. */
 export async function automaticTaskRoute(input: BotRoutingRequest, signal?: AbortSignal): Promise<AutomaticTaskRoute> {
   // The allowance is the models' time: a wait for a local model that answers another chat pauses it (modelDeadline).
-  const started = performance.now(), deadline = modelDeadline(TASK_ROUTING_TIMEOUT_MS, signal), decisionSignal = deadline.signal;
+  // More for a model that must load before it answers (routingAllowance).
+  const allowance = await routingAllowance(input, signal);
+  const started = performance.now(), deadline = modelDeadline(allowance, signal), decisionSignal = deadline.signal;
   const elapsed = () => Math.round(performance.now() - started);
   let jevMs = 0, currentModelMs = 0;
   let jevStatus = "not_requested", currentModelStatus = "not_requested";
@@ -88,7 +90,7 @@ export async function automaticTaskRoute(input: BotRoutingRequest, signal?: Abor
       decision: result.coding ? "coding" : result.suggestion ? "specialist" : "stay", reason });
     // Record only decision metadata. Prompts, descriptions, history and credentials never enter this event.
     log("info", "routing.task_decision", { version: 5, conversationId: input.conversationId, botId: input.botId, ...judgment,
-      totalMs: elapsed(), queuedMs: deadline.queuedMs(), timeoutMs: TASK_ROUTING_TIMEOUT_MS, jevMs, jevStatus, currentModelMs, currentModelStatus,
+      totalMs: elapsed(), queuedMs: deadline.queuedMs(), timeoutMs: allowance, jevMs, jevStatus, currentModelMs, currentModelStatus,
       decision: result.coding ? "coding" : result.suggestion ? "specialist" : "stay", reason,
       ...(result.coding ? result.coding : {}), ...(result.suggestion ? { targetBotId: result.suggestion.bot.id } : {}) });
     return result;
@@ -205,7 +207,7 @@ export async function automaticTaskRoute(input: BotRoutingRequest, signal?: Abor
   if (decisionSignal.aborted) return signal?.aborted ? finish(stay(), "cancelled") : timedOut();
   const useJev = jevEnabled("start"), jevStarted = performance.now();
   log("info", "routing.task_started", { version: 5, conversationId: input.conversationId, botId: input.botId,
-    jevEnabled: useJev, timeoutMs: TASK_ROUTING_TIMEOUT_MS });
+    jevEnabled: useJev, timeoutMs: allowance });
   const answers = await deadline.run(() => judgeStart({ ...judgeInput, questions: { task_route: routeQuestion } }));
   jevMs = Math.round(performance.now() - jevStarted);
   jevStatus = !useJev ? "disabled" : answers?.task_route ? "answered" : "unavailable_or_skipped";
@@ -224,7 +226,7 @@ export async function automaticTaskRoute(input: BotRoutingRequest, signal?: Abor
     // Jev is optional. Its absence does not remove the coordinator's ability to choose a team using the
     // connection the user already selected for this request. A negative/uncertain Jev answer is never retried.
     log("info", "routing.task_phase", { version: 5, conversationId: input.conversationId, botId: input.botId,
-      source: "current_model", jevStatus, jevMs, elapsedMs: elapsed(), remainingMs: Math.max(0, TASK_ROUTING_TIMEOUT_MS - elapsed() + deadline.queuedMs()) });
+      source: "current_model", jevStatus, jevMs, elapsedMs: elapsed(), remainingMs: Math.max(0, allowance - elapsed() + deadline.queuedMs()) });
     const modelStarted = performance.now();
     const decision = await deadline.run(() => currentModelRoute(input, { ...state, user_request: mask(input.message),
       recent_conversation_context: context.map(row => ({ ...row, text: mask(row.text) })) }, routeQuestion, decisionSignal));
