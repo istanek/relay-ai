@@ -582,6 +582,8 @@ computer or network is asked what it lists before a run and before **Continue**,
 **Model not offered** names the model, the connection and what it does offer. **Continue** then lets
 you pick one of those models, or another connection that offers the model, for that run; the bot's
 own setting stays. A model its router has put to sleep, or has not started yet, shows **Loading the model…** while it loads.
+A model that is still reading a long prompt after five minutes shows **Reading a long prompt…** and
+is waited for, up to half an hour for the longest prompts, instead of being cut off and asked again.
 
 **Edit and resend** (the pencil under your latest message) and **Regenerate** (under the latest
 answer) take that exchange out of the chat — the message, the answer and its run record — and send

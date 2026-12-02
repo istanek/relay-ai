@@ -17,7 +17,7 @@ import { isTaskBudgetError } from "../team/taskCoordinator";
 import { assertImageInputSupported, hasImageInput, ImageInputUnsupportedError, isImageInputRejection } from "./imageInput";
 import { llamaToolSchema } from "./llamaToolSchema";
 import { InterruptedModelStreamError, readUntilDisconnected } from "./interruptedStream";
-import { firstByteMs, watchModelStream } from "./modelStreamWatchdog";
+import { firstByteMs, promptChars, watchModelStream } from "./modelStreamWatchdog";
 import { modelDeadline, withInferenceObserver } from "./inferenceAdmission";
 import { providerRetry, resend, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
 import { ModelEndpointError, modelNotOffered, rejectionWords, requestNotReceived } from "./modelEndpointError";
@@ -288,6 +288,9 @@ export type StreamCallbacks = { onDelta: (text: string) => void; onThinking: (te
   onQueueWait?: (waiting: boolean) => void;
   /** The connection lists the model as asleep: its first byte comes after it has loaded. Not a failure and not a retry. */
   onModelLoading?: (loading: boolean) => void;
+  /** The server took the request and has been silent past the usual limit: the model is still reading a long prompt, and
+   * is waited for as long as a prompt of that size may take (lib/models/modelStreamWatchdog.ts promptReadingMs). */
+  onPromptReading?: (reading: boolean) => void;
   /** Internal transport policy override for controlled runtime probes. Not a task budget. */
   semanticIdleMs?: number };
 export const offeredTools = (options: StreamCallbacks): ToolDefinition[] | undefined => options.useTools === false ? undefined : options.tools;
@@ -298,7 +301,8 @@ export async function streamTurn(messages: Message[], cfg: TurnConfig, options: 
   assertImageInputSupported(messages, cfg);
   const activity = runActivity(taskUsageRunId())?.model();
   const telemetry = options.telemetry ?? newTurnTelemetry();
-  const watchdog = watchModelStream({ ...options, telemetry }, () => activity?.output()), watched = watchdog.callbacks;
+  const watchdog = watchModelStream({ ...options, telemetry }, () => activity?.output(), promptChars(messages, offeredTools(options)));
+  const watched = watchdog.callbacks;
   try {
     return await withInferenceObserver({ telemetry, onQueueWait: watched.onQueueWait }, async () => {
       if (cfg.endpoint.type === "anthropic") return await streamAnthropic(messages, cfg, watched);

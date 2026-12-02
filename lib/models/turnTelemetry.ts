@@ -83,6 +83,8 @@ export function markHeaders(t: TurnTelemetry): void {
   const mark = marks.get(t);
   if (mark?.dispatch !== undefined && !mark.ended) mark.headers = mark.now();
 }
+/** Whether the attempt under way has its response headers: the server has taken the request (lib/models/modelStreamWatchdog.ts). */
+export const hasHeaders = (t: TurnTelemetry): boolean => marks.get(t)?.headers !== undefined;
 /** Only the first delta of each kind is timed; later calls cost one comparison. Thinking deltas are counted, and while a
  * budget can cut the thought, the end of its text is kept to recognise the closing message. */
 export function markToken(t: TurnTelemetry, kind: "reasoning" | "content" | "tool", text?: string): void {

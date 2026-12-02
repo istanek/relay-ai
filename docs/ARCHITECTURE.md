@@ -241,7 +241,12 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   three types: `openai` (any OpenAI-compatible server, including llama.cpp and vLLM), `ollama` and `anthropic`.
 - **Requests.** `streamTurn` routes to `lib/models/anthropicChat.ts`, `lib/models/ollamaChat.ts` or the OpenAI-compatible path in
   `lib/models/provider.ts`, with retries (`lib/models/providerRetry.ts`), a stream watchdog and per-server quirk fallbacks (system
-  message order, reasoning fields, grammar).
+  message order, reasoning fields, grammar). The watchdog (`lib/models/modelStreamWatchdog.ts`) ends a stream that
+  has been silent for five minutes. Before the first output it waits longer in two cases: for a model that must load,
+  the first-byte allowance; and for a request the server has taken (its response headers arrived), as long as a prompt
+  of that size takes to read at 150 characters a second, at most half an hour (`promptReadingMs`), with the stage
+  "Reading a long prompt…". Model requests go out on a dispatcher whose own header and body limits lie above all of
+  that (`patientDispatcher` in `lib/platform/networkReset.ts`); undici's default would end them after five minutes.
 - **Model availability** (`lib/models/modelAvailability.ts`). A connection's `/models` is kept for 30 seconds and says
   what the connection offers, the window each model was loaded with and whether a router put it to sleep. Before a run
   and before Continue, a server on this machine or network must list the model (`assertLocalModelOffered`, called by `app/api/chat/route.ts` and `lib/agent/llm.ts`); nothing is sent otherwise,
