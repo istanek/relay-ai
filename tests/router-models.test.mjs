@@ -240,3 +240,31 @@ test('a model the router has not loaded takes its window from the launch argumen
   clearModelContextCache();
   assert.equal((await modelContext(pair.endpoint, CAP, 1_000_000)).limit, 1_000_000);
 });
+
+test('the window a model runs with counts before the one its list declares, and an unstarted model is not asked for its /props', async () => {
+  // NVIDIA PAIR, 2026-12-02, a model on this machine: context_length is what it was trained for, meta.n_ctx what it runs with.
+  const args = ['C:\pair\llama-server.exe', '--port', '52157', '--sleep-idle-seconds', '300', '--ctx-size', '131072'];
+  assert.equal(listedContext({ id: 'm', context_length: 1048576, status: { value: 'loaded', args }, meta: { n_ctx: 131072, n_ctx_train: 1048576 } }), 131072);
+  assert.equal(listedContext({ id: 'm', context_length: 1048576, status: { value: 'unloaded', args }, meta: null }), 131072, 'not loaded yet: the launch argument');
+  assert.equal(listedContext({ id: 'm', context_length: 32768, meta: { n_ctx: 131072 } }), 32768, 'whichever is smaller');
+  // TensorFold and vLLM say only what the model takes; a llama.cpp entry without a loaded window says what it was trained for.
+  assert.equal(listedContext({ id: 'm', context_length: 1048576, max_model_len: 1048576 }), 1048576);
+  assert.equal(listedContext({ id: 'm', meta: { n_ctx_train: 262144 } }), 262144);
+
+  const LOCAL = 'lmstudio-community/Inkling-2-Mini-GGUF:Q4_K_M';
+  const list = { data: [{ id: LOCAL, context_length: 1048576, status: { value: 'unloaded', args }, meta: null }, LIST.data[0], LIST.data[1]] };
+  const pair = await router({ list, props: { [CAP]: CAP_PROPS, [LOCAL]: CAP_PROPS } });
+  // Asking the router about a model it has not started makes it load the model: two at once, on that day.
+  const unstarted = await modelContext(pair.endpoint, LOCAL, 1_000_000);
+  assert.deepEqual(pair.seen.props, [null], 'only the router itself was asked');
+  assert.deepEqual([unstarted.limit, unstarted.systemMessagesFirst, unstarted.template], [131072, false, undefined]);
+  // A model that sleeps, and one that is loaded, are asked as before: their server runs and answers without loading.
+  await modelContext(pair.endpoint, CAP, 1_000_000);
+  await modelContext(pair.endpoint, NEMOTRON, 1_000_000);
+  assert.deepEqual(pair.seen.props, [null, null, CAP, null, NEMOTRON]);
+  // What the template of a model was known to be stays while it is not started.
+  list.data[1] = { id: CAP, status: { value: 'loading' }, meta: null };
+  const starting = await modelContext(pair.endpoint, CAP, 1_000_000);
+  assert.equal(pair.seen.props.filter(model => model === CAP).length, 1);
+  assert.deepEqual([starting.limit, Boolean(knownTemplate(pair.endpoint, CAP))], [185600, true]);
+});

@@ -6,7 +6,7 @@ import type { ModelThinking } from "./reasoningMenu";
 import { isLocalServerUrl } from "./localModelConnection";
 import { providerWords } from "./modelEndpointError";
 import { isLocalHost } from "./localHost";
-import { clearModelListings, listedContext, modelsByAddress, routedEndpoint } from "./modelAvailability";
+import { clearModelListings, isListedUnstarted, listedContext, modelsByAddress, routedEndpoint } from "./modelAvailability";
 import { isRouterProps, noteServerProps } from "./serverRole";
 
 /** A llama.cpp chat template that renders a past turn's reasoning: "run" at least in the current tool loop, "all" also
@@ -85,13 +85,16 @@ async function probe(endpoint: Endpoint, model: string, timeoutMs: number, calle
   // A router answers /props for itself, with no template and no window. The model's own are in /props?model=<ID>, which a
   // sleeping model answers without loading (NVIDIA PAIR, 2026-12-01: 99 ms, is_sleeping true). Without them the first
   // request to a model whose template wants its system messages first came back as HTTP 500, after the model had loaded,
-  // and was sent again. A router that does not know the model there answers 400 (PAIR for a model on this machine): that
-  // model keeps what the router and the list say, as before.
+  // and was sent again. A router that does not know the model there answers 400: that model keeps what the router and
+  // the list say, as before. A model the router has not started is not asked at all. The question makes the router
+  // load it, this probe does not wait that long (PAIR, 2026-12-02: 2 s spent and nothing learned), and the run's own
+  // request loads the model anyway; what its template was known to be stays.
   const router = isRouterProps(serverReply?.data);
-  const propsReply = router ? await answer(`${root}/props?model=${encodeURIComponent(model)}`, undefined, [400, 404, 405]) : serverReply;
+  const entry = models?.data?.find?.((item: { id: string }) => item.id === model);
+  const ask = router && !isListedUnstarted(entry);
+  const propsReply = !router ? serverReply : ask ? await answer(`${root}/props?model=${encodeURIComponent(model)}`, undefined, [400, 404, 405]) : null;
   const own = router && Boolean(propsReply?.ok);
   const props = propsReply?.data ?? serverReply?.data ?? null, template = templateReasoning(props?.chat_template);
-  const entry = models?.data?.find?.((item: { id: string }) => item.id === model);
   // Only a local template that renders reasoning is asked; a server without /apply-template (older builds) gets "run". So
   // does a router's model: its /apply-template loads a sleeping model before it answers (PAIR: 8 s), longer than this
   // probe waits, so the answer would change with the model's sleep.
