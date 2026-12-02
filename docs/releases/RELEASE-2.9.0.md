@@ -60,7 +60,9 @@ also asks who leads it in the chat of the bot that is to write the code.
   setting, the connection's **Server context cap** and the window the server loaded the model with.
 - **A model's own window limits the run.** A llama.cpp model's loaded window now counts, so a model loaded with
   65,536 tokens is no longer run with the 1,000,000 of the Agent setting. A model its router has not loaded yet
-  takes the window from the arguments the router will start it with (`--ctx-size`), or the one it last reported.
+  takes the window from the arguments the router will start it with (`--ctx-size`), or the one it last reported,
+  and where a router's list names both the window a model runs with and a larger one it was trained for, the one
+  it runs with counts.
 - **A model that must load is waited for.** A router that puts a model to sleep after idle time, or has not started
   it yet, needs 45 to 80 seconds for the next request. The task shows **Loading the model…** meanwhile, the wait for
   a first byte is at least 180 seconds, and it counts neither as a failure nor as a retry. Titles, lessons and the

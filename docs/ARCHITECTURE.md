@@ -290,6 +290,10 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   image input. A router's `/props` has none of them, so the model's own `/props?model=<ID>` is read, which a sleeping
   model answers without loading; a model the router does not answer for there keeps what the router and the list say,
   and learns the message order from the server's rejection (`leadingSystemEndpoints` in `lib/models/provider.ts`).
+  A model the router has not started (listed as unloaded or loading) is not asked: the question would make the router
+  load it. Its window is the `--ctx-size` of the launch arguments the list names, else the one it last reported
+  (`listedContext` in `lib/models/modelAvailability.ts`, `fromFacts`). Where a list names both the window a model
+  runs with and a larger one it was trained for, the one it runs with is the limit.
 - **Local models.** `lib/models/localModels.ts` manages the bundled llama.cpp server: model files, launch, the server
   context window (the local connection's setting overrides the agent setting), restore at start.
   `lib/models/nativeRuntime.ts` and `lib/models/vllm*.ts` cover other local runtimes; `lib/models/modelFit.ts` estimates memory.
