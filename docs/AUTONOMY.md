@@ -310,6 +310,9 @@ The limits are in **Settings → Agent → Advanced settings** and in `harnessSe
 - Every model request is reserved against the task before it is sent (`reserveTaskRound`,
   `lib/team/taskCoordinator.ts`), so parallel workers cannot spend the same request. Continue does not reset the
   allowance.
+- A run knows its limits from its first request: its run context states the working time of the attempt and the part
+  kept for the closing answer, and the task's request allowance (`runTime` in `lib/prompt/runContext.ts`,
+  `taskRecoveryInstruction` in `lib/team/taskCoordinator.ts`). A note tells the requests left once five or fewer remain.
 - A run keeps what it needs to finish in words: the last request of the allowance, and the last fifth of its time
   (at most a minute), are reserved for a closing answer without tools that says what was done and what was not
   (`lib/agent/runBudget.ts`, `lib/agent/llm.ts`). The same closing answer follows when a run keeps repeating calls

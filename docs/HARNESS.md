@@ -340,10 +340,21 @@ while the run streams. The prefix of a run call's id tells it from a model's res
 **Why the prompt head is byte-stable.** llama.cpp and cloud prompt caches reuse only the prefix a request shares with
 the previous one, so prompts are append-only (`lib/prompt/runContext.ts`). The head (system prompt, persona, tool
 catalog, a frozen memory snapshot from `lib/prompt/promptHead.ts`) is kept the same for every request of a
-conversation and bot. What is fixed for one run (clock, task state, contract, plan) is a run context block, stored
-once and rendered before the run's first row. What changes during the run (requests left, a progress correction, a
-smaller response limit) is a note appended to the last rendered row, written only when a value changes. Changing
-prompt text or a tool description therefore changes every cached prefix.
+conversation and bot. What is fixed for one run (clock, the run's own facts, task state, contract, plan) is a run
+context block, stored once and rendered before the run's first row. What changes during the run (requests left, a
+progress correction, a smaller response limit, the run's model or window) is a note appended to the last rendered
+row, written only when a value changes. Changing prompt text or a tool description therefore changes every cached
+prefix.
+
+**What a run is told about itself.** The run's own facts are two sentences of the block
+(`runIdentity` and `runTime` in `lib/prompt/runContext.ts`): the model that answers, its connection and the context
+window it works in; and the working time of the attempt with the part the loop keeps for the closing answer. A run
+without a time limit is told no time. With them a bot can say truthfully which model it is, and it knows how long
+the attempt may take before the first round, not only when the closing turn arrives. The request allowance is in the
+task state beside them; the response budget is in the head. The identity sentence is also a note fact: after an
+approved handoff, or when a server reports a smaller window than it listed, one note says that it changed and states
+the new one. The time is told once, as it stood when the block was written. Workers get the same two sentences for
+their own run.
 
 **Budgets** (settings in `lib/storage/harnessSettings.ts`). The shared allowance belongs to the task: every attempt
 and every child run draws from it, and Continue does not reset it. A request's input is planned by `contextBudget`:
