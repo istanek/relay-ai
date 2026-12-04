@@ -12,6 +12,7 @@ import { beginJevRequest, finishJevRequest, withJevUsageBatch, currentJevUsageBa
 import { withRoutingUsageBatch, bindRoutingUsageToRun } from '../lib/review/jevRoutingUsage.ts';
 import { recordRoutingDecision } from '../lib/review/jevDecisionTelemetry.ts';
 import { measuredUsage, recordedRunOutcome, readJevOutcomeReport } from '../lib/review/jevOutcomeEvaluation.ts';
+import { contractDigest, defineContract } from '../lib/harness/contract.ts';
 import { tempWorkspace, useProvider } from './helpers.mjs';
 import { automaticTaskRoute } from '../lib/team/taskRouting.ts';
 
@@ -93,4 +94,29 @@ test('actual Node CLI reads the isolated SQLite file and evaluates stale shadow 
  const source=join(temp.path,'shadow.json');writeFileSync(source,JSON.stringify({decisionSet:{id:'d',revision:'v1',created:1,expires:2,cancelled:false,candidates:[],baselineCandidateId:'a'},proposal:{decisionId:'d',revision:'v1',candidateId:'a',reason:'workflow_fit'}}));
  const shadow=spawnSync(node,['scripts/jev-outcomes-report.mjs','--shadow',source,'--out',out],{cwd:process.cwd(),encoding:'utf8',windowsHide:true,timeout:20000,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});
  assert.equal(shadow.status,0,shadow.stderr);assert.equal(JSON.parse(readFileSync(out,'utf8')).reason,'stale_decision');
+});
+
+// Found 2026-12-03 with the team benchmark: every run of a current build counted as unverified. A verification is saved
+// with contractDigest (lib/harness/contract.ts), and the evaluation compared it with a hash of the whole saved contract,
+// which matched only receipts from before the check ledger. The fixtures above still cover those.
+test('a verification saved under the check ledger is recognized by the contract digest, and a replaced check is not a declared one', () => {
+  const contract = defineContract({ objective: 'Fixture objective', requirements: [{ requirement: 'The file has the text', kind: 'artifact',
+    checks: [{ kind: 'file_contains', target: 'a.txt', expected: 'x', description: 'Has x' }] }] }, null, { runId: 'first-run', policy: { allowCommands: false }, frozen: false }).contract;
+  const saved = stored => ({ status: 'completed', contract: stored, failures: [], operations: [],
+    verification: { passed: true, checkedAt: 150, contractHash: contractDigest(stored), results: stored.checks.filter(check => check.state === 'active').map(check => ({ check, passed: true })) } });
+  const run = { status: 'completed', started: 100, ended: 200 };
+  const outcome = recordedRunOutcome({ ...run, receipt: saved(contract) });
+  assert.equal(outcome.contractBound, true); assert.equal(outcome.declaredChecks, 1); assert.equal(outcome.verification, 'passed_declared_checks');
+  assert.equal(outcome.recordedVerifiedCompletion, true);
+
+  const ledger = { ...contract, checks: [{ ...contract.checks[0], id: 'c0', state: 'superseded', target: 'old.txt' }, ...contract.checks] };
+  const revised = recordedRunOutcome({ ...run, receipt: saved(ledger) });
+  assert.equal(revised.declaredChecks, 1, 'the replaced check stays in the ledger and is not run'); assert.equal(revised.recordedVerifiedCompletion, true);
+
+  const continued = saved(contract); continued.contract = { ...contract, runId: 'a-later-run' };
+  assert.equal(recordedRunOutcome({ ...run, receipt: continued }).contractBound, true, 'the digest does not count run ids');
+  const changed = saved(contract); changed.contract = { ...contract, objective: 'Changed after verification' };
+  assert.equal(recordedRunOutcome({ ...run, receipt: changed }).recordedVerifiedCompletion, false, 'a verification of another contract proves nothing about this one');
+  const uncovered = saved(contract); uncovered.verification.results = [];
+  assert.equal(recordedRunOutcome({ ...run, receipt: uncovered }).recordedVerifiedCompletion, false);
 });
