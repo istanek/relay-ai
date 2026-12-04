@@ -49,7 +49,7 @@ The current release is **2.9.0**: [release notes](releases/RELEASE-2.9.0.md) and
 | [PORTABLE-FIXER.md](PORTABLE-FIXER.md) | The portable Fixer app on a USB drive. |
 | [LINUX-PREVIEW.md](LINUX-PREVIEW.md), [MACOS-PREVIEW.md](MACOS-PREVIEW.md) | Building and running on Linux and macOS. |
 | [WINDOWS-ARM64-RUNNER.md](WINDOWS-ARM64-RUNNER.md) | The Windows ARM64 CI runner. |
-| [AGENT-BENCHMARK.md](AGENT-BENCHMARK.md) | The small agent benchmark (`npm run test:harness`). |
+| [AGENT-BENCHMARK.md](AGENT-BENCHMARK.md) | The small agent benchmark: task, reliability (`npm run test:harness`) and team suites. |
 
 [images/](images/) holds the pictures the documents use: the component diagram shown in the root README, a
 development snapshot of 5 November 2026 with [notes on reading it](images/relay-ai-architecture-spectre-en.md), and

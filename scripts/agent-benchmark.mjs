@@ -7,20 +7,27 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import { benchmarkCases } from "../tests/fixtures/agent-benchmark.mjs";
 import { harnessCases } from "../tests/fixtures/harness-regression.mjs";
+import { teamCases } from "../tests/fixtures/team-benchmark.mjs";
 import { benchmarkConfig, benchmarkEnvironment, summarizeBenchmark } from "./agent-benchmark-core.mjs";
 import { benchmarkJUnit, benchmarkFailureMarkdown } from "./agent-benchmark-report.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), ".."), args = process.argv.slice(2);
 if (args.includes("--help")) {
-  console.log("node scripts/agent-benchmark.mjs [--suite tasks | reliability] [--mock | --real] [--only id,id] [--repeat 1..5] [--seconds 10..300] [--rounds 2..24] [--out directory]\nReliability uses authored mock scenarios only. --real measures task fixtures through an explicitly selected provider. See docs/AGENT-BENCHMARK.md.");
+  console.log("node scripts/agent-benchmark.mjs [--suite tasks | reliability | team] [--mock | --real] [--only id,id] [--repeat 1..5] [--seconds 10..300] [--rounds 2..24] [--out directory]\nReliability uses authored mock scenarios only. --real measures task or team fixtures through an explicitly selected provider. See docs/AGENT-BENCHMARK.md.");
   process.exit(0);
 }
 let config;
 try { config = benchmarkConfig(args, process.env); } catch (error) { console.error(error.message); process.exit(2); }
-const cases = config.suite === "reliability" ? harnessCases : benchmarkCases;
+// A suite's fixtures are what its fingerprint covers: the cases, and the driver where the driver holds expectations.
+const suite = {
+  tasks: { cases: benchmarkCases, worker: "agent-benchmark-worker.mjs", folder: "", fixtures: ["tests/fixtures/agent-benchmark.mjs"] },
+  reliability: { cases: harnessCases, worker: "harness-regression-worker.mjs", folder: "reliability", fixtures: ["tests/fixtures/harness-regression.mjs", "scripts/harness-regression-worker.mjs"] },
+  team: { cases: teamCases, worker: "team-benchmark-worker.mjs", folder: "team", fixtures: ["tests/fixtures/team-benchmark.mjs", "scripts/team-benchmark-worker.mjs", "scripts/team-outcomes-core.mjs"] },
+}[config.suite];
+const cases = suite.cases;
 const selected = cases.filter(item => !config.only.length || config.only.includes(item.id));
 if (!selected.length || config.only.some(id => !selected.some(item => item.id === id))) { console.error("Unknown benchmark case. Available: " + cases.map(item => item.id).join(", ")); process.exit(2); }
-const out = resolve(config.out || join(root, "tests/.tmp/agent-benchmark", config.suite === "reliability" ? "reliability" : ""));
+const out = resolve(config.out || join(root, "tests/.tmp/agent-benchmark", suite.folder));
 mkdirSync(out, { recursive: true });
 console.log(`${config.suite} ${config.mode} benchmark: ${selected.length} cases × ${config.repeat}; ${config.mode === "mock" ? "scripted harness checks, not model-quality or real-latency evidence" : "real provider calls explicitly enabled; generated commands run with this user's OS permissions"}.`);
 const results = [];
@@ -29,8 +36,7 @@ for (let attempt = 1; attempt <= config.repeat; attempt++) for (const scenario o
   const started = performance.now();
   try {
     const outcome = await new Promise(accept => {
-      const worker = config.suite === "reliability" ? "harness-regression-worker.mjs" : "agent-benchmark-worker.mjs";
-      const child = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "--import", pathToFileURL(join(root, "tests/register.mjs")).href, join(root, "scripts", worker), scenario.id],
+      const child = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "--import", pathToFileURL(join(root, "tests/register.mjs")).href, join(root, "scripts", suite.worker), scenario.id],
         { cwd: profile, windowsHide: true, env: benchmarkEnvironment(process.env, profile, config), stdio: "ignore" });
       let timedOut = false;
       const timer = setTimeout(() => {
@@ -61,9 +67,7 @@ for (let attempt = 1; attempt <= config.repeat; attempt++) for (const scenario o
 }
 const revision = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout?.trim() || "unknown";
 const dirty = Boolean(spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).stdout?.trim());
-const fixtureFiles = config.suite === "reliability"
-  ? ["tests/fixtures/harness-regression.mjs", "scripts/harness-regression-worker.mjs"]
-  : ["tests/fixtures/agent-benchmark.mjs"];
+const fixtureFiles = suite.fixtures;
 const fixtureHash = createHash("sha256");
 for (const [index, path] of fixtureFiles.entries()) {
   if (index) fixtureHash.update("\0");
@@ -80,6 +84,10 @@ if (config.suite === "reliability") {
   report.limits.sharedRequestsPerTask = 80;
   report.usage = "Reliability fixtures measure control flow and artifacts only; model quality, token cost and real provider latency are not evaluated.";
 }
+if (config.suite === "team") {
+  report.limits.sharedRequestsPerTask = 80;
+  if (config.mode === "real") report.interpretation = "Small authored team tasks, not held-out accuracy: whether an owner gets bounded work done through its teammates, and at what cost in requests and time, under this harness.";
+}
 writeFileSync(join(out, "results.json"), JSON.stringify(report, null, 2) + "\n");
 const lines = ["# Agent benchmark", "", `Suite: ${report.suite}. Mode: ${report.mode}. Revision: ${revision}${dirty ? " (working tree modified)" : ""}.`,
   `Host: ${report.host.platform}/${report.host.arch}, Node ${report.host.node}.`, report.interpretation, "",
@@ -87,6 +95,9 @@ const lines = ["# Agent benchmark", "", `Suite: ${report.suite}. Mode: ${report.
   `Wall time: ${report.summary.wallMs} ms. Reported ledger tokens: ${report.summary.reportedPromptTokens} input / ${report.summary.reportedCompletionTokens} output. Unknown-usage requests: ${report.summary.requestsWithUnknownUsage}; cases with no usage record: ${report.summary.casesWithoutUsage}.`, report.usage, "",
   "| case | attempt | outcome | run statuses | ms | app verification |", "| --- | --- | --- | --- | --- | --- |",
   ...results.map(row => `| ${row.id} | ${row.attempt} | ${row.passed ? "pass" : "fail"} | ${row.turns.map(turn => turn.status).join(", ") || row.failure} | ${row.wallMs} | ${row.turns.map(turn => turn.verification === null ? "not run" : turn.verification.passed ? "passed" : "failed").join(", ")} |`)];
+// Who did what in each team case: one line per recorded run, the owner's first.
+if (config.suite === "team") lines.push("", "## Runs of each case", "", "| case | attempt | bot | role | ended as | requests | ms |", "| --- | --- | --- | --- | --- | --- | --- |",
+  ...results.flatMap(row => (row.team ?? []).map(run => `| ${row.id} | ${row.attempt} | ${run.bot} | ${run.role} | ${run.status} | ${run.requests} | ${run.elapsedMs ?? "unknown"} |`)));
 writeFileSync(join(out, "report.md"), [...lines, ...benchmarkFailureMarkdown(results)].join("\n") + "\n");
 writeFileSync(join(out, "junit.xml"), benchmarkJUnit(report));
 console.log(`Report: ${join(out, "report.md")}`);
