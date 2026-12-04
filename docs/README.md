@@ -39,6 +39,7 @@ The current release is **2.9.0**: [release notes](releases/RELEASE-2.9.0.md) and
 | [RUN-HEALTH.md](RUN-HEALTH.md) | Spectre: run diagnostics, the independent observer process, activity versus evidence, and its limits. |
 | [JEV-EVIDENCE-WORKFLOW.md](JEV-EVIDENCE-WORKFLOW.md) | What Jev is sent, how its verdict routes a run, the recovery flow, and when it is not asked. |
 | [JEV-OUTCOME-MEASUREMENT.md](JEV-OUTCOME-MEASUREMENT.md) | The layer that records Jev's decisions and their outcomes. |
+| [TEAM-OUTCOMES.md](TEAM-OUTCOMES.md) | The read-only report of how each bot and model did, by role and kind of task. |
 | [MODEL-COMPATIBILITY.md](MODEL-COMPATIBILITY.md) | Hardware fit checks, GGUF/runtime pairing, image projectors. |
 | [THINKING-BUDGET.md](THINKING-BUDGET.md) | Reasoning levels as per-request thinking budgets on local llama.cpp. |
 | [SHARED-PROJECT-KNOWLEDGE.md](SHARED-PROJECT-KNOWLEDGE.md) | User-managed knowledge shared by all bots. |
