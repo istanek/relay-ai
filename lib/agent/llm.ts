@@ -27,6 +27,7 @@ import type { Emit, RunStats, RunStatus } from "../types";
 import { OUTPUT_RECOVERY_HINT, OutputLimitError, effectiveOutputTokens, limitToTell, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, statedOutputTokens } from "./outputBudget";
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
 import { isWorker } from "../team/workerPolicy";
+import { teamCard } from "../team/teamCard";
 import type { ScheduledRunInfo } from "../team/taskTypes";
 import { scheduledRunInstruction } from "../prompt/prompts";
 import { conversationTitle } from "./chatTitles";
@@ -153,6 +154,15 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   // What the run is told about itself (lib/prompt/runContext.ts runIdentity). The run block states it; a note states it
   // again when an approved handoff brings another model or the server reports a smaller window than it listed.
   const selfLine = () => runIdentity(speaker.model, speaker.endpoint.label, cfg.contextTokens);
+  // What an owner is told about its teammates' models (lib/team/teamCard.ts): in the run block, and in a note when an
+  // approved handoff brings another bot. Read once for each speaker, so a model that loads meanwhile makes no note.
+  let team = "", teamOf = "";
+  const teamKey = () => `${speaker.bot.id}|${speaker.endpoint.id}|${speaker.model}`;
+  const readTeam = async () => {
+    const key = teamKey();
+    team = isWorker() ? "" : await teamCard(speaker.bot, roster, speaker, { resolve: resolveEndpoint, windowLimit: contextLimit }, options.signal);
+    teamOf = key;
+  };
   // Local recall is immediate. Opt-in semantic selection overlaps model discovery and has its own short deadline.
   // Always handle the promise even if discovery/Stop exits before the first provider round.
   const memoryRecall = recallTaskMemory({ root, botId: speaker.bot.id, conversationId, runId: options.runId,
@@ -299,7 +309,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const told = visibleTold(statements, omitted);
     const config = preparedConfig(requestIndex, pressure);
     const now: NoteState = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progressInstruction().trim(), repair: verdict.repairNote,
-      handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(), self: selfLine() };
+      handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(), self: selfLine(), team };
     let facts = runtimeNote(told, now);
     // Facts that would leave the response less than 128 tokens wait for a later round; the note tells only the limit.
     // A withdrawn answer is still told, briefly, when the full reason does not fit: the repair round needs it.
@@ -464,17 +474,20 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     // Consultations have no mutable conversation contract. Resolve the existing
     // task binding so all requirements reach them without copying owner state.
     const runContract = isWorker() && options.runId ? runEvidenceContract(conversationId, options.runId)?.contract ?? null : existingContract;
+    // After discovery, whose reading of the connection's list this one reuses.
+    await readTeam();
+    options.signal?.throwIfAborted();
     blockParts = { runId: options.runId, contractVersion: taskContext(options.runId)?.contractVersion, startJudgment, runStart, jevReview: jevRunInstruction(options.runId), taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
       contract: runContract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",
       recovery: options.resume ? recoveryInstruction(conversationId, options.runId) : "", handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(),
       outputRecovery: budget.resumedFromCutoff ? OUTPUT_RECOVERY_HINT : "",
       // The time is the attempt's as it stands now, told once; the identity line is also a note fact (baseline.self).
-      self: [selfLine(), runTime(options.remainingMs?.(), summaryReserveMs)].filter(Boolean).join(" ") };
+      self: [selfLine(), runTime(options.remainingMs?.(), summaryReserveMs)].filter(Boolean).join(" "), team };
     // A limit an earlier run's note or block stated may still be in the prompt, after the head: the block states the current one.
     const earlierLimit = rowsAtStart.some(row => row.runtime_note?.includes(LIMIT_NOTE_PREFIX))
       || [...runContextBlocks(conversationId)].some(([runId, block]) => runId !== options.runId && block.includes(LIMIT_NOTE_PREFIX));
     baseline = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progressInstruction().trim(), handoffReference: blockParts.handoffReference,
-      limit: earlierLimit ? Infinity : undefined, self: selfLine() };
+      limit: earlierLimit ? Infinity : undefined, self: selfLine(), team };
     firstNote = baseline.correction;
     setBlock(null);
     statements = [{ told: { ...baseline } }];
@@ -484,6 +497,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const judgedClosing = () => recordedClosing(verdict) || verdict.closingCause === "limit";
     for (let round = 0; round <= maxRounds; round += 1) {
       options.signal?.throwIfAborted();
+      // An approved handoff in the previous round brought another bot: its teammates' card, for this request's note.
+      if (teamOf !== teamKey()) { await readTeam(); options.signal?.throwIfAborted(); }
       checkpointCodingWorker(ctx, verdict, round);
       if (summaryTimeReached()) closeForLimit(verdict, SUMMARY_TIME_REASON);
       const shared = taskRequestAllowance(options.runId);
