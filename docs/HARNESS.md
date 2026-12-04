@@ -349,7 +349,7 @@ prefix.
 **What a run is told about itself.** The run's own facts are two sentences of the block
 (`runIdentity` and `runTime` in `lib/prompt/runContext.ts`): the model that answers, its connection and the context
 window it works in; and the working time of the attempt with the part the loop keeps for the closing answer. A run
-without a time limit is told no time. With them a bot can say truthfully which model it is, and it knows how long
+without a time limit is told that it has none. With them a bot can say truthfully which model it is, and it knows how long
 the attempt may take before the first round, not only when the closing turn arrives. The request allowance is in the
 task state beside them; the response budget is in the head. The identity sentence is also a note fact: after an
 approved handoff, or when a server reports a smaller window than it listed, one note says that it changed and states

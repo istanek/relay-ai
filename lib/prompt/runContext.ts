@@ -47,11 +47,16 @@ export function runIdentity(model: string, connection: string, contextTokens?: n
 
 const span = (ms: number) => ms >= 120000 ? `${Math.round(ms / 60000)} minutes` : `${Math.max(2, Math.round(ms / 1000))} seconds`;
 /**
- * The working time of this attempt, as it stood when the run block was written; "" for a run without a time limit. Told
- * once: the limit itself is enforced by the run's timer (lib/agent/runs.ts), and the closing answer at its end by the
- * loop. closingReserveMs: the part the loop keeps for that answer (summaryReserveMs in lib/agent/llm.ts).
+ * The working time of this attempt, as it stood when the run block was written. Told once: the limit itself is
+ * enforced by the run's timer (lib/agent/runs.ts), and the closing answer at its end by the loop. closingReserveMs: the
+ * part the loop keeps for that answer (summaryReserveMs in lib/agent/llm.ts).
+ * A run without a time limit (Infinity, as its clock reports it) is told that it has none: left unsaid, a model asked
+ * about its time answered that it could not know and asked the user for a limit (owner's trial, 2026-12-04). "" only
+ * where no clock is known at all.
  */
+export const NO_TIME_LIMIT = "This attempt has no time limit.";
 export function runTime(remainingMs: number | undefined, closingReserveMs: number): string {
+  if (remainingMs === Infinity) return NO_TIME_LIMIT;
   if (remainingMs === undefined || !Number.isFinite(remainingMs) || remainingMs <= 0) return "";
   const reserve = Number.isFinite(closingReserveMs) && closingReserveMs > 0 && closingReserveMs < remainingMs
     ? `; the last ${span(closingReserveMs)} are kept for a closing answer without tools` : "";

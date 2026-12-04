@@ -12,7 +12,7 @@ import { executeRun } from "../lib/agent/execution.ts";
 import { delegateTasks } from "../lib/team/delegation.ts";
 import { decideApproval, pendingApprovals } from "../lib/tools/toolApprovals.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
-import { IDENTITY_CHANGED, NOTE_LABEL, RUN_CONTEXT_LABEL, runClock, runContextBlock, runIdentity, runTime, runtimeNote, sameTold, visibleTold } from "../lib/prompt/runContext.ts";
+import { IDENTITY_CHANGED, NO_TIME_LIMIT, NOTE_LABEL, RUN_CONTEXT_LABEL, runClock, runContextBlock, runIdentity, runTime, runtimeNote, sameTold, visibleTold } from "../lib/prompt/runContext.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];
@@ -55,7 +55,9 @@ test("the identity line names the model, its connection and the window; the time
   assert.equal(runTime(900000, 60000), "This attempt has about 15 minutes of working time; the last 60 seconds are kept for a closing answer without tools.");
   assert.equal(runTime(59800, 11960), "This attempt has about 60 seconds of working time; the last 12 seconds are kept for a closing answer without tools.");
   assert.equal(runTime(600000, 0), "This attempt has about 10 minutes of working time.");
-  for (const none of [undefined, Infinity, 0, -5, NaN]) assert.equal(runTime(none, 60000), "", `no time limit (${none}) is not stated`);
+  assert.equal(runTime(Infinity, 60000), NO_TIME_LIMIT, "a run without a limit is told so, or it cannot say what its time is");
+  assert.equal(NO_TIME_LIMIT, "This attempt has no time limit.");
+  for (const unknown of [undefined, 0, -5, NaN]) assert.equal(runTime(unknown, 60000), "", `an unknown or spent clock (${unknown}) is not stated`);
 });
 
 test("the run block states the run's own facts right after the clock, and a block without them is as before", () => {
@@ -97,13 +99,15 @@ test("a run's first request tells the model which model it is, its window and it
   assert.ok(later[1].includes(TEST_IDENTITY) && later[1] !== block, "the new run states its own facts");
 });
 
-test("a run without a time limit is told its model and window, and no time", async () => {
+// The first version said nothing about time here. In the owner's trial (2026-12-04, no time limit set) the bot then
+// answered that it had no way to know its time and asked to be told a limit.
+test("a run without a time limit is told its model and window, and that it has no time limit", async () => {
   const { provider, start } = await fixture((_body, response) => reply(response, { content: "Done." }), { AGENT_MAX_RUN_SECONDS: "0" });
   saveHarnessSettings({ ...harnessSettings(), maxRunSeconds: 0 });
   assert.equal((await executeRun(start("Say done."))).run.status, "completed");
   const [block] = runBlocks(streamed(provider)[0]);
-  assert.ok(block.includes(TEST_IDENTITY), block);
-  assert.doesNotMatch(block, /This attempt has/);
+  assert.ok(block.includes(`${TEST_IDENTITY} ${NO_TIME_LIMIT}`), block);
+  assert.doesNotMatch(block, /of working time/);
 });
 
 test("after an approved handoff the recipient is told once that the model changed; the sender's block stays as it was sent", async () => {
