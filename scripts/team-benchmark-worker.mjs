@@ -15,7 +15,8 @@ const TEAMMATES = ["researcher", "coder", "reviewer"];
 const OWNER_TOOLS = ["list_files", "read_file", "search_files", "write_file", "edit_file", "run_command", "set_task_contract", "revise_checks", "verify_task", "update_plan",
   "delegate_tasks", "dispatch_coding_worker"];
 // A role narrows this further: a consultant only reads, a specialist writes its assigned files, a coding worker implements.
-const TEAMMATE_TOOLS = ["list_files", "read_file", "search_files", "write_file", "edit_file", "run_command", "verify_task"];
+// update_plan keeps a teammate's notes, and with it a delegated teammate also reads the team board (lib/team/teamBoard.ts).
+const TEAMMATE_TOOLS = ["list_files", "read_file", "search_files", "write_file", "edit_file", "run_command", "verify_task", "update_plan"];
 const slashes = value => String(value ?? "").replaceAll("\\", "/").replace(/^\.\//, "");
 const under = (path, roots) => roots.some(root => path === root || path.startsWith(root.endsWith("/") ? root : root + "/"));
 let provider, database, phase = "setup";
@@ -50,6 +51,7 @@ try {
   const { beginRun } = await import("../lib/agent/runs.ts");
   const { executeRun } = await import("../lib/agent/execution.ts");
   const { saveBot, getBot } = await import("../lib/team/bots.ts");
+  const { boardSources } = await import("../lib/team/teamBoard.ts");
   const { harnessSettings, saveHarnessSettings } = await import("../lib/storage/harnessSettings.ts");
   const { pinCodingConfig, prepareCodingConfig, saveCodingOrchestrationConfig } = await import("../lib/team/codingOrchestrationState.ts");
   for (const id of TEAMMATES) saveBot({ ...getBot(id), handoffs: false, teammates: [], endpoint: "bench", model, tools: TEAMMATE_TOOLS,
@@ -81,10 +83,17 @@ try {
       .map(item => { try { return { name: item.function.name, path: slashes(JSON.parse(item.function.arguments).path) }; } catch { return { name: item?.function?.name ?? "", path: "" }; } });
     const written = new Set(children.flatMap(row => { try { return JSON.parse(database.getRun(row.runId).receipt || "{}").changes ?? []; } catch { return []; } }).map(change => slashes(change.path)));
     const delivered = database.db().prepare(`SELECT count(*) AS count FROM run_context_events WHERE kind='result' AND run_id IN (${owners.map(() => "?").join(",") || "''"})`).get(...owners.map(row => row.runId)).count;
+    // What the teammates read, as the team board lists it: a source read by two of them was read once too often.
+    const readBy = new Map();
+    for (const row of children) for (const source of Object.values(boardSources(database.taskWorkerRows(row.runId))).flat()) readBy.set(source, (readBy.get(source) ?? 0) + 1);
+    const childIds = children.map(row => row.runId);
+    const boardReads = database.db().prepare(`SELECT count(DISTINCT delivery_id) AS count FROM run_context_events
+      WHERE kind='retrieved' AND source_message_id IS NULL AND run_id IN (${childIds.map(() => "?").join(",") || "''"})`).get(...childIds).count;
     const facts = { workers: children.length, workersCompleted: children.filter(row => row.status === "completed").length, workerBots: new Set(children.map(row => row.botId)).size,
       consultations: children.filter(row => row.role === "consultation").length, specialists: children.filter(row => row.role === "specialist").length,
       implementations: children.filter(row => row.role === "implementation").length, workerFiles: children.reduce((sum, row) => sum + row.filesWritten, 0),
       batchesVerified: children.filter(row => row.batchVerified === true).length, resultsDelivered: Number(delivered),
+      boardReads: Number(boardReads), repeatedReads: [...readBy.values()].reduce((sum, count) => sum + count - 1, 0),
       // Read from the saved receipt the way the outcome report reads a profile, not from the run's own claim.
       ownerVerified: owners.at(-1)?.verified === true,
       assignedFilesByWorker: (scenario.assigned ?? []).filter(path => written.has(path)).length,
