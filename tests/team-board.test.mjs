@@ -12,7 +12,10 @@ import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSett
 import { clearModelContextCache } from "../lib/models/modelContext.ts";
 import { availableTools, executeTool, tools } from "../lib/tools/tools.ts";
 import { toolSpec } from "../lib/tools/toolRegistry.ts";
-import { UNTRUSTED_RESULT_TOOLS } from "../lib/tools/untrustedContent.ts";
+import { UNTRUSTED_RESULT_TOOLS, untrustedResultInRun } from "../lib/tools/untrustedContent.ts";
+import { asCodingWorker, asSpecialist, asWorker } from "../lib/team/workerPolicy.ts";
+import { getBot, saveBot } from "../lib/team/bots.ts";
+import { recordGoogleSource } from "../lib/integrations/googleWorkspacePolicy.ts";
 import { BOARD_TOOL, boardMate, boardSources, teamBoard } from "../lib/team/teamBoard.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
@@ -192,4 +195,60 @@ test("the board's result is outside text, and an owner is neither offered the to
   const { conversation, entry } = owner();
   await assert.rejects(executeTool(BOARD_TOOL, {}, { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal }),
     /shows a delegated teammate the others on its task/);
+});
+
+test("a consultant and a specialist are offered the board; a coding worker, a bot with computer access and an owner are not", async () => {
+  await fixture();
+  const offered = (bot, as = asWorker) => as(() => names(availableTools(bot))).includes(BOARD_TOOL);
+  assert.ok(offered(undefined), "a consultant");
+  assert.ok(offered(undefined, work => asSpecialist(["copy/note.md"], work)), "a specialist");
+  assert.ok(!offered(undefined, asCodingWorker), "a coding worker has its coordinator's batch and reads no one else's");
+  assert.ok(!offered({ computerAccess: { commands: "disabled", readFolders: [] }, handoffs: false, teammates: [] }), "a protected profile is refused, as a teammate too");
+  assert.ok(!names(availableTools()).includes(BOARD_TOOL), "an owner is still not offered it");
+  // A saved toolset predates the tool: the one that keeps notes with update_plan reads the board, another does not.
+  assert.ok(offered({ tools: ["read_file", "update_plan"], handoffs: false, teammates: [] }));
+  assert.ok(!offered({ tools: ["read_file", "fetch_page"], handoffs: false, teammates: [] }), "the user's list still narrows what the bot sees");
+});
+
+test("a teammate reads on the board what an earlier one noted, and the read counts as outside text for its task", async () => {
+  const { temp, provider, owner } = await fixture({
+    researcher: { calls: [call("read_file", { path: "sources/a.txt" }), plan("sources/a.txt: product A keeps its logs for 30 days.")], answer: "A: 30 days." },
+    coder: { calls: [call(BOARD_TOOL, {})], answer: "From Scout's notes on the board: A keeps its logs for 30 days." },
+  });
+  mkdirSync(join(temp.path, "sources"));
+  writeFileSync(join(temp.path, "sources", "a.txt"), "Product A keeps its logs for 30 days.\n");
+  // A saved toolset without the tool's name: it follows update_plan.
+  saveBot({ ...getBot("coder"), tools: ["read_file", "update_plan"] });
+  const task = owner();
+  const [scout] = await task.delegate([{ bot_id: "researcher", title: "Retention in note A", prompt: "Read sources/a.txt and keep the days in your notes." }]);
+  assert.equal(untrustedResultInRun(task.entry.run.id), null, "nothing in the task has read outside text so far");
+  const [forge] = await task.delegate([{ bot_id: "coder", title: "Report the days", prompt: "Report how long product A keeps its logs. Look at the team board before you read anything." }]);
+  assert.deepEqual([scout.status, forge.status], ["completed", "completed"], `${scout.error} ${forge.error}`);
+  assert.equal(forge.answer, "From Scout's notes on the board: A keeps its logs for 30 days.");
+
+  const requests = provider.requests.filter(body => body.stream && speaker(body) === "coder");
+  assert.ok(requests[0].tools.map(tool => tool.function.name).includes(BOARD_TOOL), "the teammate's catalog has the board");
+  const delivered = JSON.parse(requests[1].messages.findLast(message => message.role === "tool").content);
+  assert.deepEqual(delivered.teammates.map(item => [item.run_id, item.teammate, item.task, item.status, item.notes, item.files, item.answer]),
+    [[scout.runId, "Scout (researcher)", "Retention in note A", "finished", "sources/a.txt: product A keeps its logs for 30 days.", ["sources/a.txt"], "A: 30 days."]]);
+  assert.ok(!JSON.stringify(delivered).includes("Work on this with your teammates."), "the owner's chat is not on the board");
+  assert.ok(!JSON.stringify(delivered).includes("keep the days in your notes"), "nor is the brief the owner gave a teammate");
+  assert.equal(untrustedResultInRun(task.entry.run.id), BOARD_TOOL, "a teammate's text can repeat a page, so the read counts like one");
+  assert.deepEqual(taskWorkerRows(forge.runId).filter(item => item.role === "tool").map(item => item.name), [BOARD_TOOL], "it read the board and no file");
+});
+
+test("a teammate whose chat holds Google content is withheld from the board another teammate reads", async () => {
+  const { provider, owner } = await fixture({
+    researcher: { calls: [plan("The invoice in the mailbox is for 1,200 EUR.")], answer: "The invoice is for 1,200 EUR." },
+    coder: { calls: [call(BOARD_TOOL, {})], answer: "The board shows nobody." },
+  });
+  const task = owner();
+  const [scout] = await task.delegate([{ bot_id: "researcher", title: "Read the invoice", prompt: "Note the amount." }]);
+  recordGoogleSource(scout.conversationId, "account-1", "gmail");
+  const [forge] = await task.delegate([{ bot_id: "coder", title: "Report the amount", prompt: "Look at the team board." }]);
+  assert.equal(forge.status, "completed", forge.error);
+  const delivered = JSON.parse(provider.requests.filter(body => body.stream && speaker(body) === "coder")[1].messages.findLast(message => message.role === "tool").content);
+  assert.deepEqual(delivered.teammates, []);
+  assert.equal(delivered.withheld.teammates, 1);
+  assert.ok(!JSON.stringify(delivered).includes("1,200"), "that content reaches a teammate only through the owner");
 });

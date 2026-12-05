@@ -64,7 +64,7 @@ import { botIdentity, type BotHandoff, type BotProfile } from "../team/botTypes"
 import { generateBotIcon } from "../team/botIconGeneration";
 import { toolsInGroups } from "./toolMetadata";
 import { codingChildren, codingConversation, codingTask } from "../team/codingOrchestrationState";
-import { BOARD_TOOL, boardMate, teamBoard } from "../team/teamBoard";
+import { BOARD_TOOL, boardMate, impliedBoardTool, teamBoard } from "../team/teamBoard";
 import { browserToolDefinition } from "../integrations/browserSchema";
 import { structured, validate } from "../harness/arguments";
 
@@ -331,7 +331,7 @@ export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "te
   if (name === BOARD_TOOL && !isWorker()) return false;
   if (name === "dispatch_coding_worker") return Boolean(coding);
   if (coding && !codingCoordinatorToolAllowed(name)) return false;
-  if (bot?.tools && !bot.tools.includes(name) && !impliedContractTool(bot.tools, name)) return false;
+  if (bot?.tools && !bot.tools.includes(name) && !impliedContractTool(bot.tools, name) && !impliedBoardTool(bot.tools, name)) return false;
   // Rare and deliberate, and a definition travels with every request: these join the catalog only once a
   // conversation has asked for them, and then stay for the rest of it. See lib/tools/onDemandTools.ts.
   if (ON_DEMAND_NAMES.has(name)) return onDemand.has(name);
@@ -463,7 +463,7 @@ function admitCall(name: string, args: Record<string, unknown>, context: ToolCon
   assertSpecialistWrite(name, args, context.workspace ?? workspaceRoot());
   const parentCoding = codingTask(context.runId);
   if (parentCoding && !codingCoordinatorToolAllowed(name)) throw notStarted(new Error("The coding coordinator cannot execute implementation, arbitrary shell or MCP/setup actions. Use dispatch_coding_worker for implementation and verify_task for pinned verification; no action was started."));
-  if (context.bot?.tools && !context.bot.tools.includes(name) && !impliedContractTool(context.bot.tools, name) && !(name === "dispatch_coding_worker" && codingTask(context.runId))) throw new Error(`${context.bot.name}'s toolset does not include ${name}. Use the tools offered; the user can extend this bot's tools in Bot settings.`);
+  if (context.bot?.tools && !context.bot.tools.includes(name) && !impliedContractTool(context.bot.tools, name) && !impliedBoardTool(context.bot.tools, name) && !(name === "dispatch_coding_worker" && codingTask(context.runId))) throw new Error(`${context.bot.name}'s toolset does not include ${name}. Use the tools offered; the user can extend this bot's tools in Bot settings.`);
   assertGoogleConversationAccess(context.conversationId, context.bot?.id);
   return { computerAccess, parentCoding };
 }

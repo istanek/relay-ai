@@ -163,3 +163,10 @@ export function teamBoard(mates: readonly BoardMate[], runId?: string) {
     ...hidden,
   };
 }
+
+/**
+ * A bot whose saved toolset names update_plan also gets the board as a delegated teammate: its notes are what the board
+ * shows, and saved toolsets predate the tool (as revise_checks follows set_task_contract, lib/review/taskContractTools.ts).
+ */
+export const impliedBoardTool = (tools: readonly string[] | undefined, name: string) =>
+  name === BOARD_TOOL && Boolean(tools?.includes("update_plan"));
