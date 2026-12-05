@@ -340,8 +340,8 @@ while the run streams. The prefix of a run call's id tells it from a model's res
 **Why the prompt head is byte-stable.** llama.cpp and cloud prompt caches reuse only the prefix a request shares with
 the previous one, so prompts are append-only (`lib/prompt/runContext.ts`). The head (system prompt, persona, tool
 catalog, a frozen memory snapshot from `lib/prompt/promptHead.ts`) is kept the same for every request of a
-conversation and bot. What is fixed for one run (clock, the run's own facts, an owner's teammates' models, task
-state, contract, plan) is a run context block, stored once and rendered before the run's first row. What changes
+conversation and bot. What is fixed for one run (clock, the run's own facts, an owner's teammates' models, for a
+delegated run who else works on the task, task state, contract, plan) is a run context block, stored once and rendered before the run's first row. What changes
 during the run (requests left, a progress correction, a smaller response limit, the run's model or window, the
 teammates after a handoff) is a note appended to the last rendered row, written only when a value changes. Changing prompt text or a tool description therefore changes every cached
 prefix.
@@ -374,6 +374,16 @@ are said to share a queue only when they are the same model; whether a server is
 `/props` was read. The card is read once for each speaker, so a model that loads during the run makes no note. After
 an approved handoff one note states the recipient's own teammates, or that the listed ones no longer apply. A
 delegated run cannot delegate and gets no card; neither does a protected profile.
+
+**What a delegated run is told about the others.** A teammate used to know its own brief and nothing of the runs
+beside it. Its block now lists the other delegated runs of the task, one line each: the teammate, the title the
+owner gave its task and whether it is working, finished or stopped (`teamRoster` in `lib/team/teamBoard.ts`). Every
+teammate of a batch is recorded before the first of them starts, so the list is complete for the batch; workers of
+earlier batches and attempts are on it as finished. It carries titles, never another teammate's brief, and at most
+the latest nine runs. A run that is offered `team_board` is told in one more line that the board shows what each has
+noted and read so far and the answer of one that finished ([AUTONOMY.md](AUTONOMY.md), section 3). The list is told
+once: how a teammate stands later is what the board answers. An owner, a coding worker and a run that is alone on
+its task get none.
 
 **Budgets** (settings in `lib/storage/harnessSettings.ts`). The shared allowance belongs to the task: every attempt
 and every child run draws from it, and Continue does not reset it. A request's input is planned by `contextBudget`:

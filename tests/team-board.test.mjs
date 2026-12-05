@@ -5,7 +5,8 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { addMessage, closeDb, createConversation, finishRun, getRun, taskWorkerRows, taskWorkerRuns } from "../lib/storage/db.ts";
+import { addMessage, closeDb, createConversation, db, finishRun, getRun, taskWorkerRows, taskWorkerRuns } from "../lib/storage/db.ts";
+import { executeRun } from "../lib/agent/execution.ts";
 import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { delegateTasks } from "../lib/team/delegation.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
@@ -16,7 +17,8 @@ import { UNTRUSTED_RESULT_TOOLS, untrustedResultInRun } from "../lib/tools/untru
 import { asCodingWorker, asSpecialist, asWorker } from "../lib/team/workerPolicy.ts";
 import { getBot, saveBot } from "../lib/team/bots.ts";
 import { recordGoogleSource } from "../lib/integrations/googleWorkspacePolicy.ts";
-import { BOARD_TOOL, boardMate, boardSources, teamBoard } from "../lib/team/teamBoard.ts";
+import { BOARD_TOOL, ROSTER_LABEL, boardMate, boardSources, teamBoard, teamRoster } from "../lib/team/teamBoard.ts";
+import { RUN_CONTEXT_LABEL, runClock, runContextBlock } from "../lib/prompt/runContext.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];
@@ -251,4 +253,69 @@ test("a teammate whose chat holds Google content is withheld from the board anot
   assert.deepEqual(delivered.teammates, []);
   assert.equal(delivered.withheld.teammates, 1);
   assert.ok(!JSON.stringify(delivered).includes("1,200"), "that content reaches a teammate only through the owner");
+});
+
+const BOARD_LINE = `${BOARD_TOOL} shows what each has noted and read so far, and the answer of one that finished.`;
+/** The run context block of a request: the app's envelope before the run's first row. */
+const runBlock = body => body.messages.map(message => String(message.content)).find(text => text.startsWith(RUN_CONTEXT_LABEL)) ?? "";
+
+test("the roster names who else works on the task and how each stands; it mentions the board only to a run that can read it", () => {
+  const mates = [{ bot: { id: "coder", name: "Forge" }, title: 'Compare "A" and B', status: "running" }, { bot: { id: "reviewer", name: "Sage" }, title: "Retention in note C", status: "completed" },
+    { bot: { id: "researcher", name: "Scout" }, title: "Earlier try", status: "failed" }];
+  assert.equal(teamRoster(mates, true), [ROSTER_LABEL, '- Forge (coder): "Compare \\"A\\" and B", working.', '- Sage (reviewer): "Retention in note C", finished.',
+    '- Scout (researcher): "Earlier try", stopped.', BOARD_LINE].join("\n"));
+  assert.equal(teamRoster(mates, false), teamRoster(mates, true).replace(`\n${BOARD_LINE}`, ""));
+  assert.equal(teamRoster([], true), "", "alone on the task, a run is told nothing");
+  const many = Array.from({ length: 11 }, (_, index) => ({ bot: { id: "coder", name: "Forge" }, title: `Task ${index}`, status: "completed" }));
+  const lines = teamRoster(many, false).split("\n");
+  assert.equal(lines.length, 11, "the label, the latest nine and the count of the rest");
+  assert.equal(lines[1], '- Forge (coder): "Task 2", finished.');
+  assert.equal(lines.at(-1), "2 earlier ones are not listed.");
+});
+
+test("the run block states the others after the run's own facts and before the task state", () => {
+  const base = { runStart: new Date("2026-12-05T08:00:00Z"), taskState: "Server-owned task state.", memoryChanges: "", contract: null, plan: [], scheduled: "", recovery: "",
+    handoffReference: "", outputRecovery: "", firstRoundNote: "", startJudgment: "" };
+  const others = teamRoster([{ bot: { id: "coder", name: "Forge" }, title: "Read note B", status: "running" }], true);
+  assert.equal(runContextBlock({ ...base, self: "You are running as the model \"m\".", others }),
+    [runClock(base.runStart), "You are running as the model \"m\".", others, "Server-owned task state."].join("\n\n"));
+  assert.equal(runContextBlock({ ...base, others: "" }), runContextBlock(base), "a block without others is as before");
+});
+
+test("each teammate of a batch is told what the others were asked; a later one also sees who finished; an owner's block has no roster", async () => {
+  const { provider, owner } = await fixture({ researcher: { answer: "A: 30 days." }, coder: { answer: "B: 7 days." }, reviewer: { answer: "Both checked." } });
+  // A teammate whose saved toolset does not keep notes cannot read the board, and is not told of it.
+  saveBot({ ...getBot("reviewer"), tools: ["read_file"] });
+  const task = owner();
+  const batch = await task.delegate([{ bot_id: "researcher", title: "Retention in note A", prompt: "Report the days of A." },
+    { bot_id: "coder", title: "Retention in note B", prompt: "Report the days of B." }]);
+  assert.deepEqual(batch.map(item => item.status), ["completed", "completed"], JSON.stringify(batch.map(item => item.error)));
+  const [later] = await task.delegate([{ bot_id: "reviewer", title: "Check both", prompt: "Check the two answers." }]);
+  assert.equal(later.status, "completed", later.error);
+  const first = bot => runBlock(provider.requests.find(body => body.stream && speaker(body) === bot));
+
+  assert.ok(first("researcher").includes(`\n\n${ROSTER_LABEL}\n- Forge (coder): "Retention in note B", working.\n${BOARD_LINE}\n\n`), first("researcher"));
+  assert.ok(first("coder").includes(`\n\n${ROSTER_LABEL}\n- Scout (researcher): "Retention in note A", working.\n${BOARD_LINE}\n\n`), first("coder"));
+  assert.ok(first("reviewer").includes(`\n\n${ROSTER_LABEL}\n- Scout (researcher): "Retention in note A", finished.\n- Forge (coder): "Retention in note B", finished.\n\n`), first("reviewer"));
+  assert.ok(!first("reviewer").includes(BOARD_TOOL), "no word of a tool the run is not offered");
+  assert.ok(!first("researcher").includes("Report the days of B."), "a title, never another teammate's brief");
+
+  // A coding worker has its coordinator's batch: the same place in the task, run under that role, is told of no one else.
+  const under = async (role, title) => {
+    const conversation = createConversation(`Worker: ${title}`, "reviewer");
+    const entry = beginRun(conversation.id, task.entry.run.workspace, "test", "test-model", undefined, { parentRunId: task.entry.run.id });
+    db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, task.entry.run.id, title);
+    addMessage(conversation.id, "user", `Work on ${title}.`, { runId: entry.run.id });
+    const outcome = await role(() => executeRun(entry));
+    assert.equal(outcome.run.status, "completed", outcome.run.error);
+    return runBlock(provider.requests.findLast(body => body.stream && body.messages.some(message => String(message.content).includes(`Work on ${title}.`))));
+  };
+  assert.ok((await under(asWorker, "a consultation")).includes(ROSTER_LABEL));
+  const coding = await under(asCodingWorker, "a coding batch");
+  assert.ok(coding.includes("You are running as the model") && !coding.includes(ROSTER_LABEL), coding);
+
+  const alone = owner("A task with one teammate");
+  await alone.delegate([{ bot_id: "researcher", title: "Only one", prompt: "Say hello." }]);
+  const single = runBlock(provider.requests.findLast(body => body.stream && speaker(body) === "researcher"));
+  assert.ok(single.includes("You are running as the model") && !single.includes(ROSTER_LABEL), single);
 });
