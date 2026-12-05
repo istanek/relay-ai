@@ -120,6 +120,10 @@ const ENTRIES: Record<string, Entry> = {
     coordinator: true, outsideText: "never", runsCode: false },
   schedule_task: { group: "team", label: "Scheduling a task", icon: "list", execution: WRITE, asksFirst: false, coordinator: true,
     outsideText: "never", runsCode: false },
+  // What the other delegated runs of a task noted, read and answered (lib/team/teamBoard.ts). Their text is another
+  // agent's and can repeat a page: outside text. No role is named here yet, so no run is offered it.
+  team_board: { group: "team", label: "Reading the team board", icon: "list", execution: READ, asksFirst: false, outsideText: "always",
+    runsCode: false, rewindSafe: true },
   create_bot: { group: "team", label: "Creating a bot", icon: "spark", execution: WRITE, stopAsking: true, coordinator: true,
     outsideText: "never", runsCode: false },
   update_bot: { group: "team", label: "Changing a bot", execution: WRITE, stopAsking: true, coordinator: true, outsideText: "never",

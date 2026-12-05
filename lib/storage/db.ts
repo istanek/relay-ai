@@ -895,6 +895,29 @@ export function listRuns(conversationId: string): AgentRun[] {
   return (db().prepare("SELECT * FROM runs WHERE conversation_id = ? ORDER BY rowid").all(conversationId) as AgentRun[]).map(row => withoutBlock(row)!);
 }
 
+/**
+ * The other delegated runs of the task that `runId` works on, oldest first: the teammates a team board shows to it
+ * (lib/team/teamBoard.ts). A task is its owner's attempts and every worker below them (task_attempts), so a worker of
+ * an earlier attempt is one of them. Only delegated runs are returned, never an owner's attempt: its chat is the user's.
+ */
+export type TaskWorkerRun = { id: string; conversation_id: string; status: RunStatus; bot_snapshot: string; title: string };
+export function taskWorkerRuns(runId: string): TaskWorkerRun[] {
+  return db().prepare(`SELECT r.id, r.conversation_id, r.status, r.bot_snapshot, d.title
+    FROM task_attempts mine JOIN task_attempts other ON other.task_id = mine.task_id AND other.run_id <> mine.run_id
+    JOIN delegated_runs d ON d.run_id = other.run_id JOIN runs r ON r.id = other.run_id
+    WHERE mine.run_id = ? ORDER BY r.started, r.rowid`).all(runId) as TaskWorkerRun[];
+}
+
+/**
+ * A run's rows as the team board reads them: its calls, which of them finished, its saved plan and its responses. The
+ * text of every other tool result is left in the database: a page or a file a teammate read is not what the board shows.
+ */
+export type TaskWorkerRow = Pick<MessageRow, "run_id" | "role" | "content" | "tool_calls" | "tool_call_id" | "name" | "state">;
+export function taskWorkerRows(runId: string): TaskWorkerRow[] {
+  return db().prepare(`SELECT run_id, role, CASE WHEN role = 'tool' AND name <> 'update_plan' THEN '' ELSE content END AS content,
+    tool_calls, tool_call_id, name, state FROM messages WHERE run_id = ? ORDER BY rowid`).all(runId) as TaskWorkerRow[];
+}
+
 /** Stored once per run, before its first model request; later requests and runs render the same bytes. */
 export function saveRunContextBlock(runId: string, block: string) {
   db().prepare("UPDATE runs SET context_block = ? WHERE id = ?").run(block, runId);

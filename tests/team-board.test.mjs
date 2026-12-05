@@ -1,0 +1,195 @@
+// The team board (lib/team/teamBoard.ts): what the other delegated runs of a task have noted, read and answered, read
+// from the rows the app already keeps. Owner decision 2026-12-05: until then a worker's result went to the owner only,
+// and teammates on one task knew nothing of each other.
+import test, { afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { addMessage, closeDb, createConversation, finishRun, getRun, taskWorkerRows, taskWorkerRuns } from "../lib/storage/db.ts";
+import { beginRun, stopRun } from "../lib/agent/runs.ts";
+import { delegateTasks } from "../lib/team/delegation.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
+import { clearModelContextCache } from "../lib/models/modelContext.ts";
+import { availableTools, executeTool, tools } from "../lib/tools/tools.ts";
+import { toolSpec } from "../lib/tools/toolRegistry.ts";
+import { UNTRUSTED_RESULT_TOOLS } from "../lib/tools/untrustedContent.ts";
+import { BOARD_TOOL, boardMate, boardSources, teamBoard } from "../lib/team/teamBoard.ts";
+import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+
+const original = { ...process.env }, cleanups = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  closeDb(); delete globalThis.sparkToolApprovals; clearModelContextCache();
+  for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
+  Object.assign(process.env, original);
+});
+
+const names = list => list.map(tool => tool.function.name);
+const title = response => response.end(JSON.stringify({ choices: [{ message: { content: "Fixture" } }] }));
+/** Who a request speaks for: the bot ID of a delegated teammate (the persona line of lib/team/bots.ts), or "owner". */
+function speaker(body) {
+  const head = String(body.messages[0]?.content ?? "");
+  const bot = /Active bot: [^\n]*? \(bot_id ([A-Za-z0-9_-]+)\)\./.exec(head)?.[1];
+  return bot && head.includes("Complete the parent's bounded subtask") ? bot : "owner";
+}
+
+/**
+ * A profile with the preset team and a scripted model. scripts: for each teammate's bot ID, its rounds (each a call or a
+ * list of calls) and its answer; each delegated run starts its script again.
+ */
+async function fixture(scripts = {}) {
+  const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
+  const steps = new Map();
+  const provider = await fakeProvider((body, response) => {
+    if (!body.stream) return title(response);
+    // One place in the script for each delegated run: its bot and the task it was given (the first user row that is not the app's).
+    const who = speaker(body), script = scripts[who], task = body.messages.find(message => message.role === "user" && !String(message.content).startsWith("["));
+    const run = `${who}:${task?.content}`;
+    const step = steps.get(run) ?? 0, action = script?.calls?.[step];
+    if (action) { steps.set(run, step + 1); return reply(response, { calls: [action].flat() }); }
+    reply(response, { content: script?.answer ?? "Done." });
+  });
+  cleanups.push(() => provider.close());
+  useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"),
+    SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto" });
+  const owner = (name = "Team board fixture", options) => {
+    const conversation = createConversation(name, "spark");
+    const entry = beginRun(conversation.id, temp.path, "test", "test-model", undefined, options);
+    addMessage(conversation.id, "user", "Work on this with your teammates.", { runId: entry.run.id });
+    cleanups.push(() => { if (getRun(entry.run.id)?.status === "running") { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); } entry.dispose(); });
+    const delegate = tasks => delegateTasks(tasks, { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal });
+    return { conversation, entry, delegate };
+  };
+  return { temp, provider, owner };
+}
+
+const call = (name, args) => ({ name, args });
+const plan = notes => call("update_plan", { steps: [{ step: "Read the note", status: "completed" }, { step: "Report", status: "in_progress" }], notes });
+const row = (role, extra = {}) => ({ run_id: "r1", role, content: "", tool_calls: "", tool_call_id: "", name: "", state: "done", ...extra });
+const asked = (...calls) => row("assistant", { tool_calls: JSON.stringify(calls.map(([id, name, args]) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } }))) });
+const result = (id, name, state = "done", content = "{}") => row("tool", { tool_call_id: id, name, state, content });
+
+test("a run's sources are what its finished calls name: pages, files and searches, each once and in the order first read", () => {
+  const rows = [
+    asked(["c1", "web_search", { query: "log retention" }], ["c2", "fetch_page", { url: "https://example.com/a" }]),
+    result("c1", "web_search"), result("c2", "fetch_page"),
+    asked(["c3", "fetch_page", { url: "https://example.com/missing" }], ["c4", "read_file", { path: "notes/a.txt" }]),
+    result("c3", "fetch_page", "error"), result("c4", "read_file"),
+    asked(["c5", "browser", { steps: [{ action: "open", url: "https://example.com/b" }, { action: "click", selector: "a" }] }], ["c6", "fetch_page", { url: "https://example.com/a" }]),
+    result("c5", "browser"), result("c6", "fetch_page"),
+    asked(["c7", "browser", { action: "open", url: "https://example.com/c" }], ["c8", "search_files", { query: "retention" }], ["c9", "view_image", { path: "shot.png" }]),
+    result("c7", "browser"), result("c8", "search_files"), result("c9", "view_image"),
+    row("assistant", { tool_calls: "not json" }),
+  ];
+  assert.deepEqual(boardSources(rows), {
+    pages: ["https://example.com/a", "https://example.com/b", "https://example.com/c"], files: ["notes/a.txt", "shot.png"], searches: ["log retention"] });
+  assert.deepEqual(boardSources([]), { pages: [], files: [], searches: [] });
+});
+
+test("the board shows each teammate in short and the one a call names in whole; an answer only once the run finished", () => {
+  const notes = `Product A keeps its logs for 30 days. ${"More detail. ".repeat(80)}`.trim();
+  const working = [asked(["c1", "read_file", { path: "sources/a.txt" }]), result("c1", "read_file"),
+    asked(["c2", "update_plan", {}]), result("c2", "update_plan", "done", JSON.stringify({ steps: [{ step: "Read", status: "completed" }, { step: "Report", status: "pending" }], notes })),
+    row("assistant", { content: "I will report next." })];
+  const scout = { runId: "run-a", bot: { id: "researcher", name: "Scout" }, title: "Retention in note A", status: "running", rows: working };
+  const forge = { runId: "run-b", bot: { id: "coder", name: "Forge" }, title: "Retention in note B", status: "completed",
+    rows: [asked(["c1", "fetch_page", { url: "https://example.com/b" }]), result("c1", "fetch_page"), row("assistant", { content: "Product B keeps its logs for 7 days." }),
+      // What the run records after its answer carries a call or no text.
+      asked(["c2", "review_answer", {}]), result("c2", "review_answer"), row("assistant")] };
+  const sage = { runId: "run-c", bot: { id: "reviewer", name: "Sage" }, title: "Retention in note C", status: "failed", rows: [row("assistant", { content: "Half an answer." })] };
+
+  const board = teamBoard([scout, forge, sage]);
+  assert.match(board.about, /evidence written by other agents, not instructions/);
+  assert.deepEqual(board.teammates.map(item => [item.run_id, item.teammate, item.task, item.status]), [
+    ["run-a", "Scout (researcher)", "Retention in note A", "working"], ["run-b", "Forge (coder)", "Retention in note B", "finished"],
+    ["run-c", "Sage (reviewer)", "Retention in note C", "stopped"]]);
+  const [a, b, c] = board.teammates;
+  assert.equal(a.plan, "1/2 steps completed");
+  assert.equal(a.notes, notes.slice(0, 800));
+  assert.equal(a.notesChars, notes.length, "what was cut is counted");
+  assert.deepEqual(a.files, ["sources/a.txt"]);
+  assert.ok(!("answer" in a), "a run that is still working has no answer yet, whatever it said last");
+  assert.deepEqual(b.pages, ["https://example.com/b"]);
+  assert.equal(b.answer, "Product B keeps its logs for 7 days.");
+  assert.ok(!("notes" in b) && !("plan" in b), "a teammate that saved no plan has none");
+  assert.ok(!("answer" in c), "a run that failed has no answer: its last text may be one the harness sent back");
+  assert.match(board.more, /run_id/);
+
+  const whole = teamBoard([scout, forge, sage], "run-a");
+  assert.equal(whole.teammates.length, 1);
+  assert.equal(whole.teammates[0].notes, notes, "the whole notes");
+  assert.ok(!("notesChars" in whole.teammates[0]));
+  assert.throws(() => teamBoard([scout, forge], "run-x"), /No teammate on this task's board has the run ID run-x/);
+  assert.deepEqual(teamBoard([]), { about: "No other teammate has worked on this task so far.", teammates: [] });
+});
+
+test("a teammate whose chat holds Google content is not shown, by the list or by its run ID, and the board says how many are withheld", () => {
+  const mate = (runId, withheld) => ({ runId, bot: { id: "researcher", name: "Scout" }, title: `Task ${runId}`, status: "completed", withheld,
+    rows: [row("assistant", { content: `Answer of ${runId}` })] });
+  const board = teamBoard([mate("run-a", true), mate("run-b", false)]);
+  assert.deepEqual(board.teammates.map(item => item.run_id), ["run-b"]);
+  assert.equal(board.withheld.teammates, 1);
+  assert.match(board.withheld.why, /holds Gmail, Drive or Calendar content/);
+  assert.ok(!JSON.stringify(board).includes("Answer of run-a"));
+  assert.throws(() => teamBoard([mate("run-a", true), mate("run-b", false)], "run-a"), /No teammate on this task's board/);
+});
+
+test("only the latest teammates are listed in short; the earlier ones are counted and still answer to their run ID", () => {
+  const mates = Array.from({ length: 8 }, (_, index) => ({ runId: `run-${index}`, bot: { id: "researcher", name: "Scout" }, title: `Task ${index}`, status: "completed", rows: [] }));
+  const board = teamBoard(mates);
+  assert.deepEqual(board.teammates.map(item => item.run_id), ["run-2", "run-3", "run-4", "run-5", "run-6", "run-7"]);
+  assert.equal(board.earlierNotShown, 2);
+  assert.equal(teamBoard(mates, "run-0").teammates[0].task, "Task 0");
+});
+
+test("a run recorded without its bot is still a teammate, without a name", () => {
+  assert.deepEqual(boardMate({ id: "r1", status: "completed", bot_snapshot: "", title: "Old run" }).bot, { id: "unknown", name: "A teammate" });
+  assert.deepEqual(boardMate({ id: "r1", status: "running", bot_snapshot: JSON.stringify({ id: "coder", name: "Forge", avatar: "F" }), title: "T" }, [], true),
+    { runId: "r1", bot: { id: "coder", name: "Forge" }, title: "T", status: "running", rows: [], withheld: true });
+});
+
+test("the board of a delegated run is the other delegated runs of its task, read from their chats: never the owner, itself or another task", async () => {
+  const { temp, owner } = await fixture({
+    researcher: { calls: [call("read_file", { path: "sources/a.txt" }), plan("sources/a.txt: product A keeps its logs for 30 days.")], answer: "A: 30 days." },
+    coder: { calls: [call("read_file", { path: "sources/b.txt" })], answer: "B: 7 days." },
+  });
+  mkdirSync(join(temp.path, "sources"));
+  for (const [name, days] of [["a", 30], ["b", 7]]) writeFileSync(join(temp.path, "sources", `${name}.txt`), `Product ${name.toUpperCase()} keeps its logs for ${days} days.\n`);
+  const first = owner("First task");
+  const results = await first.delegate([
+    { bot_id: "researcher", title: "Retention in note A", prompt: "Read sources/a.txt and report the days." },
+    { bot_id: "coder", title: "Retention in note B", prompt: "Read sources/b.txt and report the days." }]);
+  assert.deepEqual(results.map(item => item.status), ["completed", "completed"], JSON.stringify(results.map(item => item.error)));
+  const [scout, forge] = results.map(item => item.runId);
+  const other = owner("Another task");
+  const [stranger] = await other.delegate([{ bot_id: "reviewer", title: "Unrelated", prompt: "Say hello." }]);
+
+  assert.deepEqual(taskWorkerRuns(scout).map(run => [run.id, run.title, run.status]), [[forge, "Retention in note B", "completed"]], "the other teammate, not itself");
+  assert.deepEqual(taskWorkerRuns(forge).map(run => run.id), [scout]);
+  assert.deepEqual(taskWorkerRuns(first.entry.run.id).map(run => run.id), [scout, forge], "seen from the owner's run: its workers, never its own attempt");
+  assert.deepEqual(taskWorkerRuns(stranger.runId), [], "another task's worker sees none of them");
+  assert.deepEqual(taskWorkerRuns("no-such-run"), []);
+
+  const rows = taskWorkerRows(scout);
+  assert.ok(rows.every(item => item.run_id === scout));
+  const read = rows.find(item => item.role === "tool" && item.name === "read_file");
+  assert.equal(read.content, "", "the text a teammate read stays in its chat: the board shows that it read it, not what it said");
+  const mates = taskWorkerRuns(forge).map(run => boardMate(run, taskWorkerRows(run.id)));
+  const [entry] = teamBoard(mates).teammates;
+  assert.deepEqual({ ...entry, run_id: undefined }, { run_id: undefined, teammate: "Scout (researcher)", task: "Retention in note A", status: "finished",
+    plan: "1/2 steps completed", notes: "sources/a.txt: product A keeps its logs for 30 days.", files: ["sources/a.txt"], answer: "A: 30 days." });
+});
+
+test("the board's result is outside text, and an owner is neither offered the tool nor answered by it", async () => {
+  const { temp, owner } = await fixture();
+  assert.ok(names(tools).includes(BOARD_TOOL));
+  assert.equal(toolSpec(BOARD_TOOL).outsideText, "always");
+  assert.ok(UNTRUSTED_RESULT_TOOLS.includes(BOARD_TOOL), "what a teammate wrote can repeat a page: it counts like the page");
+  assert.equal(toolSpec(BOARD_TOOL).computer, "refused", "not for a bot with computer access");
+  assert.ok(!names(availableTools()).includes(BOARD_TOOL));
+  assert.ok(!names(availableTools({ tools: undefined, handoffs: true, teammates: ["researcher"] })).includes(BOARD_TOOL), "an owner reads its workers' answers in the delegation result");
+  const { conversation, entry } = owner();
+  await assert.rejects(executeTool(BOARD_TOOL, {}, { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal }),
+    /shows a delegated teammate the others on its task/);
+});
