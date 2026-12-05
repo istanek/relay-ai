@@ -5,7 +5,7 @@
     "functionsOver100Lines": 59,
     "functionsOver200Lines": 18,
     "longestFunctionLines": 1634,
-    "linesOver160Chars": 4067,
+    "linesOver160Chars": 4065,
     "dbFanIn": 137,
     "sqlModulesOutsideDataLayer": 86,
     "largestImportCycle": 161,
@@ -349,7 +349,7 @@
       "lib/tools/tools.ts:727 ../integrations/browserTool"
     ],
     "toolNameLists": [
-      "lib/agent/runContextEvents.ts:7 (3 tools)",
+      "lib/agent/runContextEvents.ts:8 (3 tools)",
       "lib/agent/runProgress.ts:436 (3 tools)",
       "lib/integrations/googleObservation.ts:5 (3 tools)",
       "lib/memory/learnedProcedures.ts:51 (6 tools)",

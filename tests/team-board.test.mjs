@@ -9,10 +9,12 @@ import { addMessage, closeDb, createConversation, db, finishRun, getRun, taskWor
 import { executeRun } from "../lib/agent/execution.ts";
 import { beginRun, stopRun } from "../lib/agent/runs.ts";
 import { delegateTasks } from "../lib/team/delegation.ts";
+import { recordRunContext } from "../lib/agent/runContextEvents.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { clearModelContextCache } from "../lib/models/modelContext.ts";
 import { availableTools, executeTool, tools } from "../lib/tools/tools.ts";
 import { toolSpec } from "../lib/tools/toolRegistry.ts";
+import { teamActivitySnapshot } from "../lib/team/teamActivitySnapshot.ts";
 import { UNTRUSTED_RESULT_TOOLS, untrustedResultInRun } from "../lib/tools/untrustedContent.ts";
 import { asCodingWorker, asSpecialist, asWorker } from "../lib/team/workerPolicy.ts";
 import { getBot, saveBot } from "../lib/team/bots.ts";
@@ -58,9 +60,10 @@ async function fixture(scripts = {}) {
   useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"),
     SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
   saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto" });
-  const owner = (name = "Team board fixture", options) => {
-    const conversation = createConversation(name, "spark");
-    const entry = beginRun(conversation.id, temp.path, "test", "test-model", undefined, options);
+  // continued: the chat of an earlier attempt, for another attempt at the same task (Continue).
+  const owner = (name = "Team board fixture", continued) => {
+    const conversation = continued ?? createConversation(name, "spark");
+    const entry = beginRun(conversation.id, temp.path, "test", "test-model", undefined, continued ? { resume: true } : undefined);
     addMessage(conversation.id, "user", "Work on this with your teammates.", { runId: entry.run.id });
     cleanups.push(() => { if (getRun(entry.run.id)?.status === "running") { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); } entry.dispose(); });
     const delegate = tasks => delegateTasks(tasks, { conversationId: conversation.id, runId: entry.run.id, workspace: temp.path, signal: entry.controller.signal });
@@ -318,4 +321,44 @@ test("each teammate of a batch is told what the others were asked; a later one a
   await alone.delegate([{ bot_id: "researcher", title: "Only one", prompt: "Say hello." }]);
   const single = runBlock(provider.requests.findLast(body => body.stream && speaker(body) === "researcher"));
   assert.ok(single.includes("You are running as the model") && !single.includes(ROSTER_LABEL), single);
+});
+
+test("the Team panel draws a line from the teammate whose notes were read to the one that read them", async () => {
+  const { owner } = await fixture({
+    researcher: { calls: [plan("Product A keeps its logs for 30 days.")], answer: "A: 30 days." },
+    coder: { calls: [call(BOARD_TOOL, {})], answer: "From the board: 30 days." },
+    reviewer: { calls: [call(BOARD_TOOL, {})], answer: "From the board: 30 days." },
+  });
+  const task = owner();
+  const [scout] = await task.delegate([{ bot_id: "researcher", title: "Retention in note A", prompt: "Note the days." }]);
+  const [forge] = await task.delegate([{ bot_id: "coder", title: "Report the days", prompt: "Look at the team board." }]);
+  assert.deepEqual([scout.status, forge.status], ["completed", "completed"], `${scout.error} ${forge.error}`);
+  const snapshot = teamActivitySnapshot(task.entry.run.id);
+  const lines = snapshot.edges.filter(edge => edge.kind === "context").map(edge => [edge.from, edge.to, edge.label]);
+  assert.deepEqual(lines, [[scout.runId, forge.runId, "Notes read"]], "the owner delegated both and neither result was recorded as delivered by a tool row here");
+  assert.equal(snapshot.nodes.filter(node => node.state === "source").length, 0, "both are cards of this attempt already");
+
+  // After Continue the panel shows the new attempt; a worker of the earlier one that was read is a source card.
+  finishRun(task.entry.run.id, "stopped"); task.entry.dispose();
+  const again = owner("", task.conversation);
+  const [sage] = await again.delegate([{ bot_id: "reviewer", title: "Check the days", prompt: "Look at the team board." }]);
+  assert.equal(sage.status, "completed", sage.error);
+  const later = teamActivitySnapshot(again.entry.run.id);
+  const sources = later.nodes.filter(node => node.state === "source");
+  assert.deepEqual(sources.map(node => [node.bot.name, node.role, node.status]).sort(), [["Forge", "Earlier in this task", "Notes read"], ["Scout", "Earlier in this task", "Notes read"]]);
+  assert.ok(sources.every(node => /shown on the team board/.test(node.detail)));
+  assert.deepEqual(later.edges.filter(edge => edge.kind === "context").map(edge => [edge.to, edge.label]), [[sage.runId, "Notes read"], [sage.runId, "Notes read"]]);
+});
+
+test("a line is recorded only for a run ID that is a teammate of the task, whatever a board result names", async () => {
+  const { owner } = await fixture({ researcher: { answer: "Done." }, coder: { answer: "Done." } });
+  const task = owner(), other = owner("Another task");
+  const [scout, forge] = await task.delegate([{ bot_id: "researcher", title: "One", prompt: "Say done." }, { bot_id: "coder", title: "Two", prompt: "Say done." }]);
+  const [stranger] = await other.delegate([{ bot_id: "researcher", title: "Three", prompt: "Say done." }]);
+  const delivery = addMessage(scout.conversationId, "tool", "{}", { toolCallId: "c1", name: BOARD_TOOL, runId: scout.runId, state: "done" });
+  // Another task's worker, the reader itself, the owner's run, something that is no ID, and one real teammate.
+  recordRunContext(scout.runId, delivery.id, BOARD_TOOL,
+    { teammates: [{ run_id: stranger.runId }, { run_id: scout.runId }, { run_id: task.entry.run.id }, { run_id: 7 }, { run_id: forge.runId }] });
+  assert.deepEqual(teamActivitySnapshot(task.entry.run.id).edges.filter(edge => edge.kind === "context").map(edge => [edge.from, edge.to, edge.label]),
+    [[forge.runId, scout.runId, "Notes read"]]);
 });

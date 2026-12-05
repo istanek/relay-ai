@@ -53,6 +53,10 @@ recorded runs are unchanged, and it does not claim that a later run resumed an e
   is running.
 - `delegate_tasks` and `dispatch_coding_worker`: the returned run IDs, checked against the recorded parent relation,
   labelled **Result delivered**. A child that completed without its result being delivered creates no such line.
+- `team_board`: the teammates whose entries the board showed to a delegated run, each checked against the recorded
+  task, labelled **Notes read**. It is the one line that does not pass through the owner. A worker of an earlier
+  attempt whose entry was read appears as a source card, **Earlier in this task**. As with a retrieved excerpt, the
+  line says that the entry was delivered, not that the reader used it.
 
 The table stores identifiers and timestamps, not prompts, answers or source text, and its foreign keys remove a
 record when the run or message it points to is deleted. Runs recorded before these events existed show their
@@ -68,6 +72,7 @@ Under the map, a footer shows the stage of the whole task: Intake, Assign, Work,
 
 - `tests/team-collaboration.test.mjs`: the snapshot, its edges, stages, approval and Stop, and context records.
 - `tests/team-activity-presentation.test.mjs`: the grouping into one card per bot.
+- `tests/team-board.test.mjs`: the line for notes read from the team board.
 - `tests/chat-view.test.mjs`: the panel state (opening on Team, binding the run ID, previews, the editor lock).
 - `tests/run-loop-dispatch.test.mjs`: a real `session_search` call records only the permitted, delivered source.
 
