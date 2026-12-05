@@ -96,6 +96,9 @@ many batches a run may send. A delegated run cannot delegate.
 | Runs commands, calls MCP tools, changes memory | no | no |
 | Runs alongside others | yes | no: specialists take turns |
 
+- The owner knows what it delegates to: its run context names each teammate's model and connection, says which model
+  must load first or is not offered, and which teammates wait for one model and therefore answer one after another
+  (`teamCard`, `lib/team/teamCard.ts`). The limit of three counts runs, not models.
 - The tool sets are `consultTools` and `specialistTools`. The role is applied when the catalog is built
   (`availableTools`) and again when a tool is dispatched (`executeTool`), so a call outside the set is refused whatever
   the model was told. A specialist's write to any other path is refused by `assertSpecialistWrite`.

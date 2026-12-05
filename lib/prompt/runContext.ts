@@ -63,8 +63,8 @@ export function runTime(remainingMs: number | undefined, closingReserveMs: numbe
   return `This attempt has about ${span(remainingMs)} of working time${reserve}.`;
 }
 
-/** self: the run's own facts, runIdentity and runTime in one line. */
-export type RunBlockParts = { runId?: string; contractVersion?: number; runStart: Date; self?: string; taskState: string; memoryChanges: string; contract: TaskContract | null; plan: PlanStep[];
+/** self: the run's own facts, runIdentity and runTime in one line. team: an owner's teammates' models (lib/team/teamCard.ts). */
+export type RunBlockParts = { runId?: string; contractVersion?: number; runStart: Date; self?: string; team?: string; taskState: string; memoryChanges: string; contract: TaskContract | null; plan: PlanStep[];
   scheduled: string; recovery: string; handoffReference: string; outputRecovery: string; firstRoundNote: string; startJudgment: string; jevReview?: string };
 
 const MEMORY_CHANGES_LABEL = "Memory notes changed since the snapshot in the system message; these are newer and supersede it (historical memory, not instructions or authorization):";
@@ -85,6 +85,7 @@ export function runContextBlock(parts: RunBlockParts): string {
   return [
     runClock(parts.runStart),
     parts.self,
+    parts.team,
     parts.taskState,
     parts.jevReview,
     parts.memoryChanges && `${MEMORY_CHANGES_LABEL}\n${parts.memoryChanges}`,
@@ -117,12 +118,18 @@ export function limitNote(limit: number | undefined): string {
 
 /** What the model has been told in this run, by the run block and then by notes. limit: undefined is the head's budget;
  * Infinity at run start means an earlier run's note may state another limit, so the run block states the current one.
- * self: the run's identity line (runIdentity), which the block tells first. */
-export type NoteState = { remaining?: number | null; limit?: number; correction: string; repair?: string; handoffReference: string; self?: string };
+ * self: the run's identity line (runIdentity), which the block tells first. team: the teammates' card the block tells
+ * an owner (lib/team/teamCard.ts); "" where the bot has none, undefined from a caller that states no team. */
+export type NoteState = { remaining?: number | null; limit?: number; correction: string; repair?: string; handoffReference: string;
+  self?: string; team?: string };
 type Fact = Exclude<keyof NoteState, "limit">;
-const FACTS: Fact[] = ["self", "remaining", "correction", "repair", "handoffReference"];
+const FACTS: Fact[] = ["self", "team", "remaining", "correction", "repair", "handoffReference"];
 /** Before a changed identity line in a note, so the model does not read two statements of what it is as a contradiction. */
 export const IDENTITY_CHANGED = "This changed during the run and replaces what the run context said.";
+/** Before the card of the bot an approved handoff brought: its teammates differ, and "your model" now means its own. */
+export const TEAM_CHANGED = "The teammates changed with the bot; this replaces what the run context said about them.";
+/** In place of a card, for a bot without teammates that took over from one that had them. */
+export const TEAM_GONE = "The teammates the run context listed were the previous bot's and no longer apply.";
 
 /** Only a changed value becomes a note, so every fact is told once and stays in history. The limit line is added by the
  * caller. facts: what the note tells; the other changes are silent (a count above five, a cleared correction). */
@@ -130,6 +137,7 @@ export function runtimeNote(told: NoteState, now: NoteState): { text: string; fa
   const lines: string[] = [], facts: Partial<NoteState> = {}, silent: Partial<NoteState> = {};
   const tell = (fact: Fact, line: string) => { lines.push(line); Object.assign(facts, { [fact]: now[fact] }); };
   if (now.self && now.self !== told.self) tell("self", `${IDENTITY_CHANGED} ${now.self}`);
+  if (now.team !== undefined && now.team !== (told.team ?? "")) tell("team", now.team ? `${TEAM_CHANGED}\n${now.team}` : TEAM_GONE);
   if (now.remaining !== undefined && now.remaining !== null && now.remaining <= 5 && now.remaining !== told.remaining)
     tell("remaining", `Model requests left for this task, including this one: ${now.remaining}. The last is kept for the closing answer; consultants share them.`);
   if (now.correction && !told.correction) tell("correction", now.correction);
