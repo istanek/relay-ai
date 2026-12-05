@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { RoutingDecisionMetadata } from "./jevDecisionTelemetry";
+import { contractDigest, type TaskContract } from "../harness/contract";
 
 const object = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const parse = (value: unknown) => { try { return object(typeof value === "string" ? JSON.parse(value) : value); } catch { return {}; } };
@@ -16,11 +17,17 @@ const fingerprint = (check: unknown) => JSON.stringify(canonical(check));
 /** Historical evidence only. This never reopens files, reruns commands or asserts that today's bytes are unchanged. */
 export function recordedRunOutcome(run: { status: string; started: number; ended: number | null; receipt?: unknown }) {
   const receipt = parse(run.receipt), verification = object(receipt.verification), review = object(receipt.semanticReview);
-  const checks = array(object(receipt.contract).checks), results = array(verification.results);
+  // The declared checks are the active ones: a replaced check stays in the ledger as superseded and is not run.
+  // A contract saved before the ledger has no state on its checks, and all of them count.
+  const contract = object(receipt.contract), results = array(verification.results);
+  const checks = array(contract.checks).filter(check => object(check).state === undefined || object(check).state === "active");
   const resultCoverage = checks.filter(check => results.some(result => fingerprint(object(result).check) === fingerprint(check))).length;
   const timestampValid = finite(verification.checkedAt) && verification.checkedAt >= run.started && run.ended !== null && verification.checkedAt <= run.ended;
-  const hash = receipt.contract ? createHash("sha256").update(JSON.stringify(receipt.contract)).digest("hex") : null;
-  const contractBound = hash !== null && verification.contractHash === hash;
+  // A verification is saved with the digest of what it ran on (contractDigest: objective, requirements, the check
+  // ledger and reviews; run ids do not count). A receipt from before the ledger has the hash of its whole contract.
+  const hashes = receipt.contract ? [createHash("sha256").update(JSON.stringify(receipt.contract)).digest("hex"),
+    ...(Array.isArray(contract.requirements) && Array.isArray(contract.checks) ? [contractDigest(receipt.contract as TaskContract)] : [])] : [];
+  const contractBound = typeof verification.contractHash === "string" && hashes.includes(verification.contractHash);
   const passed = verification.passed === true && results.length > 0 && results.every(result => object(result).passed === true);
   const supportedChecks = checks.length > 0 && resultCoverage === checks.length && timestampValid && contractBound && passed;
   const gaps = array(review.gaps).filter(item => typeof item === "string");

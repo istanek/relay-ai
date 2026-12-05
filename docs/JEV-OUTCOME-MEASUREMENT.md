@@ -36,9 +36,13 @@ only the requested output file. No model or service request is made. Old databas
 without decision metadata return `measurementAvailable:false` without migration.
 
 `terminalCompleted` is only lifecycle status. `recordedVerifiedCompletion` additionally
-requires saved nonempty declared checks, coverage of every complete structured check,
-all results passing, a matching full saved-contract hash, and a verification timestamp
-inside that run. Unsupported completion, semantic concern, unrecovered failures or
+requires saved nonempty declared checks, a result for every one of them, all results
+passing, a verification saved for the saved contract, and a verification timestamp
+inside that run. The declared checks are the active ones: a replaced check stays in the
+ledger as superseded and is not run. A verification belongs to the saved contract when
+the digest it was saved with equals `contractDigest` of that contract (objective,
+requirements, the check ledger and reviews; run IDs do not count); for a receipt from
+before the check ledger, the hash of the whole saved contract. Unsupported completion, semantic concern, unrecovered failures or
 unsettled local operations exclude it. Executing and unknown local operations remain
 unsettled; a settled remote image cancellation is separately labelled remote uncertainty.
 Current operation settlement is projected without rebuilding historical verification.
