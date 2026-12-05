@@ -19,7 +19,7 @@ const PROMPT_READING_DETAIL = "The model server took this request and has not wr
   + "It is waited for as long as a prompt of this size can take on slow hardware; Stop cancels the wait.";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "../prompt/promptHead";
 import { recallTaskMemory } from "../memory/memoryRecall";
-import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "../prompt/runContext";
+import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runIdentity, runTime, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "../prompt/runContext";
 import { judgeCheckableOutcome, judgePlan } from "../review/typesafe";
 import { codingReviewApplicability } from "../review/reviewApplicability";
 import { workspaceRoot } from "../tools/workspace";
@@ -150,6 +150,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   // The state records are shared by reference with the runLoop* modules; a
   // handoff or a recovery mutates the object every closure reads.
   const speaker: Speaker = { bot: options.bot ?? getBot(), endpoint: initialEndpoint, model: initialModel, handoffs: 0 };
+  // What the run is told about itself (lib/prompt/runContext.ts runIdentity). The run block states it; a note states it
+  // again when an approved handoff brings another model or the server reports a smaller window than it listed.
+  const selfLine = () => runIdentity(speaker.model, speaker.endpoint.label, cfg.contextTokens);
   // Local recall is immediate. Opt-in semantic selection overlaps model discovery and has its own short deadline.
   // Always handle the promise even if discovery/Stop exits before the first provider round.
   const memoryRecall = recallTaskMemory({ root, botId: speaker.bot.id, conversationId, runId: options.runId,
@@ -296,7 +299,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const told = visibleTold(statements, omitted);
     const config = preparedConfig(requestIndex, pressure);
     const now: NoteState = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progressInstruction().trim(), repair: verdict.repairNote,
-      handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim() };
+      handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(), self: selfLine() };
     let facts = runtimeNote(told, now);
     // Facts that would leave the response less than 128 tokens wait for a later round; the note tells only the limit.
     // A withdrawn answer is still told, briefly, when the full reason does not fit: the repair round needs it.
@@ -464,12 +467,14 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     blockParts = { runId: options.runId, contractVersion: taskContext(options.runId)?.contractVersion, startJudgment, runStart, jevReview: jevRunInstruction(options.runId), taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
       contract: runContract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",
       recovery: options.resume ? recoveryInstruction(conversationId, options.runId) : "", handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(),
-      outputRecovery: budget.resumedFromCutoff ? OUTPUT_RECOVERY_HINT : "" };
+      outputRecovery: budget.resumedFromCutoff ? OUTPUT_RECOVERY_HINT : "",
+      // The time is the attempt's as it stands now, told once; the identity line is also a note fact (baseline.self).
+      self: [selfLine(), runTime(options.remainingMs?.(), summaryReserveMs)].filter(Boolean).join(" ") };
     // A limit an earlier run's note or block stated may still be in the prompt, after the head: the block states the current one.
     const earlierLimit = rowsAtStart.some(row => row.runtime_note?.includes(LIMIT_NOTE_PREFIX))
       || [...runContextBlocks(conversationId)].some(([runId, block]) => runId !== options.runId && block.includes(LIMIT_NOTE_PREFIX));
     baseline = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progressInstruction().trim(), handoffReference: blockParts.handoffReference,
-      limit: earlierLimit ? Infinity : undefined };
+      limit: earlierLimit ? Infinity : undefined, self: selfLine() };
     firstNote = baseline.correction;
     setBlock(null);
     statements = [{ told: { ...baseline } }];

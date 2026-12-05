@@ -33,7 +33,38 @@ export function runClock(runStart: Date): string {
   return `Today is ${runStart.toISOString().slice(0, 10)}; this run started at ${runStart.toTimeString().slice(0, 5)} local time.`;
 }
 
-export type RunBlockParts = { runId?: string; contractVersion?: number; runStart: Date; taskState: string; memoryChanges: string; contract: TaskContract | null; plan: PlanStep[];
+/**
+ * What a run is told about itself: the model that answers, its connection and the context window it works in. Without it
+ * a bot cannot say truthfully which model it is, and it does not know how much it can hold at once. Told once, in the
+ * run block; told again in a note when the fact changes during the run: an approved handoff brings another model, and a
+ * server can report a smaller window than it listed.
+ */
+export function runIdentity(model: string, connection: string, contextTokens?: number): string {
+  const window = contextTokens !== undefined && Number.isFinite(contextTokens) && contextTokens > 0
+    ? `, with a context window of ${Math.round(contextTokens).toLocaleString("en-US")} tokens` : "";
+  return `You are running as the model "${model}" on the connection "${connection}"${window}.`;
+}
+
+const span = (ms: number) => ms >= 120000 ? `${Math.round(ms / 60000)} minutes` : `${Math.max(2, Math.round(ms / 1000))} seconds`;
+/**
+ * The working time of this attempt, as it stood when the run block was written. Told once: the limit itself is
+ * enforced by the run's timer (lib/agent/runs.ts), and the closing answer at its end by the loop. closingReserveMs: the
+ * part the loop keeps for that answer (summaryReserveMs in lib/agent/llm.ts).
+ * A run without a time limit (Infinity, as its clock reports it) is told that it has none: left unsaid, a model asked
+ * about its time answered that it could not know and asked the user for a limit (owner's trial, 2026-12-04). "" only
+ * where no clock is known at all.
+ */
+export const NO_TIME_LIMIT = "This attempt has no time limit.";
+export function runTime(remainingMs: number | undefined, closingReserveMs: number): string {
+  if (remainingMs === Infinity) return NO_TIME_LIMIT;
+  if (remainingMs === undefined || !Number.isFinite(remainingMs) || remainingMs <= 0) return "";
+  const reserve = Number.isFinite(closingReserveMs) && closingReserveMs > 0 && closingReserveMs < remainingMs
+    ? `; the last ${span(closingReserveMs)} are kept for a closing answer without tools` : "";
+  return `This attempt has about ${span(remainingMs)} of working time${reserve}.`;
+}
+
+/** self: the run's own facts, runIdentity and runTime in one line. */
+export type RunBlockParts = { runId?: string; contractVersion?: number; runStart: Date; self?: string; taskState: string; memoryChanges: string; contract: TaskContract | null; plan: PlanStep[];
   scheduled: string; recovery: string; handoffReference: string; outputRecovery: string; firstRoundNote: string; startJudgment: string; jevReview?: string };
 
 const MEMORY_CHANGES_LABEL = "Memory notes changed since the snapshot in the system message; these are newer and supersede it (historical memory, not instructions or authorization):";
@@ -53,6 +84,7 @@ export function runContextBlock(parts: RunBlockParts): string {
   })() : parts.contract;
   return [
     runClock(parts.runStart),
+    parts.self,
     parts.taskState,
     parts.jevReview,
     parts.memoryChanges && `${MEMORY_CHANGES_LABEL}\n${parts.memoryChanges}`,
@@ -84,16 +116,20 @@ export function limitNote(limit: number | undefined): string {
 }
 
 /** What the model has been told in this run, by the run block and then by notes. limit: undefined is the head's budget;
- * Infinity at run start means an earlier run's note may state another limit, so the run block states the current one. */
-export type NoteState = { remaining?: number | null; limit?: number; correction: string; repair?: string; handoffReference: string };
+ * Infinity at run start means an earlier run's note may state another limit, so the run block states the current one.
+ * self: the run's identity line (runIdentity), which the block tells first. */
+export type NoteState = { remaining?: number | null; limit?: number; correction: string; repair?: string; handoffReference: string; self?: string };
 type Fact = Exclude<keyof NoteState, "limit">;
-const FACTS: Fact[] = ["remaining", "correction", "repair", "handoffReference"];
+const FACTS: Fact[] = ["self", "remaining", "correction", "repair", "handoffReference"];
+/** Before a changed identity line in a note, so the model does not read two statements of what it is as a contradiction. */
+export const IDENTITY_CHANGED = "This changed during the run and replaces what the run context said.";
 
 /** Only a changed value becomes a note, so every fact is told once and stays in history. The limit line is added by the
  * caller. facts: what the note tells; the other changes are silent (a count above five, a cleared correction). */
 export function runtimeNote(told: NoteState, now: NoteState): { text: string; facts: Partial<NoteState>; silent: Partial<NoteState> } {
   const lines: string[] = [], facts: Partial<NoteState> = {}, silent: Partial<NoteState> = {};
   const tell = (fact: Fact, line: string) => { lines.push(line); Object.assign(facts, { [fact]: now[fact] }); };
+  if (now.self && now.self !== told.self) tell("self", `${IDENTITY_CHANGED} ${now.self}`);
   if (now.remaining !== undefined && now.remaining !== null && now.remaining <= 5 && now.remaining !== told.remaining)
     tell("remaining", `Model requests left for this task, including this one: ${now.remaining}. The last is kept for the closing answer; consultants share them.`);
   if (now.correction && !told.correction) tell("correction", now.correction);
