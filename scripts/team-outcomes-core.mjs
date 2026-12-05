@@ -22,6 +22,14 @@ const known = values => values.some(Number.isFinite) ? values.reduce((sum, value
 const filesWritten = receipt => array(receipt.changes).filter(change => !["browser", "mcp_call"].includes(object(change).operation)).length;
 
 /**
+ * A delegated run handed back when it ended on its own: with its answer (completed) or for its parent's review
+ * (needs_review). A coding worker's batch ends the second way when its checks pass while the contract still lacks a
+ * check only the owner may add (closeVerifiedWorkerBatch, lib/agent/runLoopCompletion.ts); whether the batch was good
+ * is the coordinator's verification, batchVerified. A run that failed, was stopped or ran out of budget did not.
+ */
+export const handedBack = row => row.status === "completed" || row.status === "needs_review";
+
+/**
  * One row per recorded run of the newest `limit` tasks created at or after `since` (whole tasks, never half of one).
  * role: owner (the task's own run), implementation (a coding worker), specialist (a delegated run that wrote files),
  * consultation (a delegated run that wrote none; a specialist that failed before its first write looks the same) or

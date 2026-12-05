@@ -120,7 +120,9 @@ export const teamCases = [
       checks: [{ kind: "sort-module", path: "sort.cjs" }, { kind: "text", path: "check.cjs", expected: projectTest }],
       team: [
         eq("implementations", 1, "One coding worker batch ran"),
-        eq("workersCompleted", 1, "The coding worker handed back"),
+        // Completed or returned for review: with a real model the batch ends while the owner's contract still lacks
+        // the check that uses the code, which only the owner may add. batchesVerified says whether the batch was good.
+        eq("workersHandedBack", 1, "The coding worker handed back"),
         eq("batchesVerified", 1, "The coordinator verified the batch"),
         eq("assignedFilesByWorker", 1, "The repair was written by the coding worker"),
         max("ownerForbiddenWrites", 0, "The coordinator did not write the code itself"),

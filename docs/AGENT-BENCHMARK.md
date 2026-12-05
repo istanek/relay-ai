@@ -175,7 +175,12 @@ in `run_context_events`, the files in each teammate's receipt, and the tool call
 owner made. Two facts are about the team board: `boardReads`, the board results that
 showed a teammate's entry, and `repeatedReads`, how many times a page, file or search
 one teammate had read was read by another. Every case reports both; `team-board` asserts
-them. The named facts and their expected values are in
+them. A consultant and a specialist are asked to complete (`workersCompleted`). A coding
+worker is asked to hand back (`workersHandedBack`): its run ended as `completed`, or as
+`needs_review` for the coordinator's review. A batch ends the second way when its checks
+pass while the owner's contract still lacks a check only the owner may add, which is how
+a real model's run of `team-coding-pair` went; whether the batch was good is
+`batchesVerified`. The named facts and their expected values are in
 `tests/fixtures/team-benchmark.mjs`; a missing fact fails.
 
 With `--mock`, the scripted provider answers every speaker from its own script, since

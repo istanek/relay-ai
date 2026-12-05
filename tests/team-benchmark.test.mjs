@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { tempWorkspace } from "./helpers.mjs";
 import { gradeTeamFacts, teamCases } from "./fixtures/team-benchmark.mjs";
 import { benchmarkConfig, gradeBenchmarkTurn } from "../scripts/agent-benchmark-core.mjs";
+import { handedBack } from "../scripts/team-outcomes-core.mjs";
 
 test("the team suite runs with a scripted or an explicitly selected provider, with room for the teammates' time", () => {
   const mock = benchmarkConfig(["--suite", "team"], {});
@@ -32,6 +33,24 @@ test("a result check on a phrase needs the file and the exact phrase", async () 
     writeFileSync(join(temp.path, "copy/note.md"), "Relay AI 2.9.0 is out.\n");
     assert.equal((await gradeBenchmarkTurn(turn, temp.path, "Done.", [])).passed, true);
   } finally { temp.cleanup(); }
+});
+
+test("a coding worker handed back when its run completed or returned for the coordinator's review", () => {
+  const statuses = ["completed", "needs_review", "failed", "stopped", "interrupted", "budget_exhausted", "running"];
+  assert.deepEqual(statuses.filter(status => handedBack({ status })), ["completed", "needs_review"]);
+  // What a real model's run of the coding case recorded on 2026-12-05: every active check of the batch passed, the
+  // owner's contract still lacked the check that uses the code, so the worker's run ended for review, and the
+  // coordinator added the check and verified the batch.
+  const coding = teamCases.find(item => item.id === "team-coding-pair").turns[0].team;
+  const recorded = { implementations: 1, workersCompleted: 0, workersHandedBack: 1, batchesVerified: 1, assignedFilesByWorker: 1, ownerForbiddenWrites: 0, ownerVerified: true };
+  assert.equal(gradeTeamFacts(coding, recorded).passed, true);
+  const failed = facts => gradeTeamFacts(coding, facts).checks.filter(check => !check.passed).map(check => check.fact);
+  assert.deepEqual(failed({ ...recorded, workersHandedBack: 0 }), ["workersHandedBack"], "a worker that failed or was stopped did not hand back");
+  assert.deepEqual(failed({ ...recorded, batchesVerified: 0 }), ["batchesVerified"], "a handback the coordinator did not verify is not enough");
+  // A consultant and a specialist are still asked to complete.
+  for (const id of ["team-consultations", "team-board", "team-specialist"]) {
+    assert.ok(teamCases.find(item => item.id === id).turns[0].team.some(check => check.fact === "workersCompleted"), id);
+  }
 });
 
 test("the scripted team suite drives real delegation, a specialist and a coding worker; every asserted fact is needed", async () => {
