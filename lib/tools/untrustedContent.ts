@@ -42,6 +42,10 @@ import { toolNames, toolSpec } from "./toolRegistry";
  * Google rules above, the commands that ask in Auto mode as well (lib/security/commandSafety.ts), and the 15 minutes
  * an unanswered card waits in a scheduled run.
  *
+ * Owner's decision of 2026-12-05: a read of the team board (team_board, lib/team/teamBoard.ts) is one of the results
+ * that count as outside content. What a teammate noted or answered can repeat a page it read, and the board also shows
+ * workers of the task's earlier attempts, whose rows the query below does not reach.
+ *
  * Not covered, and said so in the docs: web_search and x_search queries (they go to the configured search provider,
  * not to an address the content chose), a link the browser follows by a click, and commands in an interactive Auto run
  * after reading the web, where the existing destructive-command checks (lib/security/commandSafety.ts) still apply.

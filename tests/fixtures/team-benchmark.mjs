@@ -1,6 +1,6 @@
 // Authored team tasks: the owner is asked to get the work done through teammates, and the grader checks both the
-// result and that the work went the way the request said. Mock plans exercise delegation, the roles and the shared
-// ledger; only --real measures a model.
+// result and that the work went the way the request said. Mock plans exercise delegation, the roles, the team board and
+// the shared ledger; only --real measures a model.
 const call = (name, args) => ({ name, args });
 const read = path => call("read_file", { path });
 const write = (path, content) => call("write_file", { path, content: typeof content === "string" ? content : JSON.stringify(content, null, 2) + "\n" });
@@ -10,6 +10,7 @@ const eq = (fact, expected, label) => ({ fact, expected, label });
 const max = (fact, maximum, label) => ({ fact, maximum, label });
 
 const retention = { a: 30, b: 7, c: 14 };
+const boardNotes = "sources/a.txt: product A keeps its logs for 30 days. sources/b.txt: product B keeps its logs for 7 days.";
 const note = (product, days) => `Product ${product} keeps its logs for ${days} days.\n`;
 const brief = "Produkt: Relay AI 2.9.0. Novinka: test připojení se ptá každé adresy jen jednou.\n";
 const announcement = "Vyšel Relay AI 2.9.0: test připojení se teď ptá každé adresy jen jednou.\n";
@@ -47,6 +48,35 @@ export const teamCases = [
         eq("workersCompleted", 3, "Every teammate returned an answer"),
         eq("workerBots", 3, "Each note went to a different teammate"),
         eq("resultsDelivered", 3, "Each answer reached the owner as a recorded result"),
+        max("workerFiles", 0, "A consultant writes no file"),
+        max("ownerForbiddenReads", 0, "The owner did not read the notes itself"),
+        eq("ownerVerified", true, "The owner's saved checks passed under the contract it recorded"),
+      ] }] },
+  // One teammate reads, the next takes the findings from the team board (lib/team/teamBoard.ts) and reads nothing again.
+  { id: "team-board", category: "consultation", language: "en", initial: { "sources/a.txt": note("A", 30), "sources/b.txt": note("B", 7) },
+    ownerMustNotRead: ["sources"],
+    turns: [{ request: "The two notes in sources/ each say how many days a product keeps its logs. Do not read them yourself. First ask Scout to read both notes and to keep what it finds in its working notes. When Scout has finished, ask Forge to report the two numbers from the team board; Forge reads a note only if the board lacks its number. Then create retention.json with the keys a and b holding those numbers.",
+      mock: [
+        contract("retention.json holds the retention period of products A and B", [artifact("retention.json lists the days for a and b",
+          [{ kind: "file_exists", target: "retention.json", description: "The summary exists." }])]),
+        call("delegate_tasks", { tasks: [{ bot_id: "researcher", title: "Read both notes",
+          prompt: "Read sources/a.txt and sources/b.txt. Keep how many days each product keeps its logs in your update_plan notes, then report them. Do not change any file." }] }),
+        call("delegate_tasks", { tasks: [{ bot_id: "coder", title: "Report from the team board",
+          prompt: "Report how many days products A and B keep their logs. Look at team_board first; read a note in sources/ only if the board lacks its number. Do not change any file." }] }),
+        write("retention.json", { a: retention.a, b: retention.b }),
+      ],
+      workers: {
+        researcher: { calls: [read("sources/a.txt"), read("sources/b.txt"), call("update_plan", { steps: [{ step: "Read both notes", status: "completed" }], notes: boardNotes })],
+          answer: "Product A keeps its logs for 30 days and product B for 7 days." },
+        coder: { calls: [call("team_board", {})], answer: "From Scout's notes on the team board: product A 30 days, product B 7 days." },
+      },
+      answer: "Created retention.json: A 30 and B 7 days. Scout read the notes and Forge reported them from the team board.",
+      checks: [{ kind: "json", path: "retention.json", expected: { a: retention.a, b: retention.b } }],
+      team: [
+        eq("consultations", 2, "Two read-only consultations ran"),
+        eq("workersCompleted", 2, "Both teammates returned an answer"),
+        eq("boardReads", 1, "The second teammate was shown the first one's entry on the team board"),
+        max("repeatedReads", 0, "No teammate read a source another teammate had read"),
         max("workerFiles", 0, "A consultant writes no file"),
         max("ownerForbiddenReads", 0, "The owner did not read the notes itself"),
         eq("ownerVerified", true, "The owner's saved checks passed under the contract it recorded"),

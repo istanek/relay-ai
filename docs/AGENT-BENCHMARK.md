@@ -152,12 +152,14 @@ dispatch, in its own process, in-memory database and workspace. The team is the 
 presets: Spark owns the task and Scout, Forge and Sage are its teammates, all on the
 benchmark connection and model. The owner has the file, command, contract, plan and
 verification tools plus `delegate_tasks` and `dispatch_coding_worker`; a teammate has
-file and command tools, which its role narrows further. Handoffs, learning, Jev, MCP and
-network tools are off.
+file and command tools and `update_plan`, which its role narrows further, and as a
+delegated teammate it reads the team board. Handoffs, learning, Jev, MCP and network
+tools are off.
 
 | Case | Result checked independently | How the work has to go |
 | --- | --- | --- |
 | `team-consultations` | `retention.json` holds the three numbers | Three read-only consultations by three teammates, each answer delivered to the owner, no file written by a consultant, and no read of the notes by the owner |
+| `team-board` | `retention.json` holds the two numbers | Two consultations one after the other; the second was shown the first one's entry on the team board, and no teammate read a source another had read |
 | `team-specialist` | `copy/oznameni.md` names the product; `manifest.json` names the file and its author | One specialist wrote the assigned file, and the owner did not write it |
 | `team-coding-pair` | The repaired module passes an oracle outside the workspace; the project test is unchanged | One coding worker batch wrote the repair; the coordinator verified the batch and wrote no code |
 
@@ -170,7 +172,10 @@ way [the outcome report](TEAM-OUTCOMES.md) reads a profile.
 How the work went is read from the recorded runs, not from an answer: the roles and how
 each run ended (`teamRunRows`, `scripts/team-outcomes-core.mjs`), the result deliveries
 in `run_context_events`, the files in each teammate's receipt, and the tool calls the
-owner made. The named facts and their expected values are in
+owner made. Two facts are about the team board: `boardReads`, the board results that
+showed a teammate's entry, and `repeatedReads`, how many times a page, file or search
+one teammate had read was read by another. Every case reports both; `team-board` asserts
+them. The named facts and their expected values are in
 `tests/fixtures/team-benchmark.mjs`; a missing fact fails.
 
 With `--mock`, the scripted provider answers every speaker from its own script, since
@@ -186,11 +191,13 @@ case: bot, role, kind of task, how the run ended, requests, tokens and time, wit
 IDs or any text of the work; `report.md` shows them as a table. The fingerprint covers
 the cases, the driver and the module that reads the runs.
 
-`tests/team-benchmark.test.mjs` runs the three cases and then changes every asserted
-fact of that run in turn, to see that the grader rejects each one and names it. Three
+`tests/team-benchmark.test.mjs` runs the four cases and then changes every asserted
+fact of that run in turn, to see that the grader rejects each one and names it. Four
 authored cases show that the team paths work and what they cost in requests; they are
 not evidence that a team does a task better than one bot. The suite has no solo run of
-the same tasks to compare with.
+the same tasks to compare with. In `team-board` the scripted second teammate reads the
+board because its script says so: that shows the path works, and only `--real` shows
+whether a model takes it.
 
 ## GitHub checks
 

@@ -1,5 +1,5 @@
 import { appendRuntimeNote, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock,
-  updateMessage } from "../storage/db";
+  taskWorkerRuns, updateMessage } from "../storage/db";
 import { responseLanguage } from "../prompt/responseLanguage";
 import { createPlanningEvidence, runEvidenceContract } from "../prompt/runEvidenceContext";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "../prompt/assembly";
@@ -26,8 +26,9 @@ import { workspaceRoot } from "../tools/workspace";
 import type { Emit, RunStats, RunStatus } from "../types";
 import { OUTPUT_RECOVERY_HINT, OutputLimitError, effectiveOutputTokens, limitToTell, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, statedOutputTokens } from "./outputBudget";
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
-import { isWorker } from "../team/workerPolicy";
+import { isCodingWorker, isWorker } from "../team/workerPolicy";
 import { teamCard } from "../team/teamCard";
+import { BOARD_TOOL, boardMate, teamRoster } from "../team/teamBoard";
 import type { ScheduledRunInfo } from "../team/taskTypes";
 import { scheduledRunInstruction } from "../prompt/prompts";
 import { conversationTitle } from "./chatTitles";
@@ -477,12 +478,16 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     // After discovery, whose reading of the connection's list this one reuses.
     await readTeam();
     options.signal?.throwIfAborted();
+    // A teammate that advises is told who else works on its task; every teammate of its batch is recorded before the first
+    // starts. A coding worker has its coordinator's batch and is told of no one else.
+    const others = isWorker() && !isCodingWorker() && options.runId ? teamRoster(taskWorkerRuns(options.runId).map(run => boardMate(run)),
+      availableTools(speaker.bot, conversationId).some(tool => tool.function.name === BOARD_TOOL)) : "";
     blockParts = { runId: options.runId, contractVersion: taskContext(options.runId)?.contractVersion, startJudgment, runStart, jevReview: jevRunInstruction(options.runId), taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
       contract: runContract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",
       recovery: options.resume ? recoveryInstruction(conversationId, options.runId) : "", handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(),
       outputRecovery: budget.resumedFromCutoff ? OUTPUT_RECOVERY_HINT : "",
       // The time is the attempt's as it stands now, told once; the identity line is also a note fact (baseline.self).
-      self: [selfLine(), runTime(options.remainingMs?.(), summaryReserveMs)].filter(Boolean).join(" "), team };
+      self: [selfLine(), runTime(options.remainingMs?.(), summaryReserveMs)].filter(Boolean).join(" "), team, others };
     // A limit an earlier run's note or block stated may still be in the prompt, after the head: the block states the current one.
     const earlierLimit = rowsAtStart.some(row => row.runtime_note?.includes(LIMIT_NOTE_PREFIX))
       || [...runContextBlocks(conversationId)].some(([runId, block]) => runId !== options.runId && block.includes(LIMIT_NOTE_PREFIX));

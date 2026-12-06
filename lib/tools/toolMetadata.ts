@@ -16,7 +16,7 @@ const GROUPS: { id: ToolGroupId; label: string; note: string }[] = [
   // Its own group: adding it to research would change what toolsInGroups(["research"]) gives existing bots.
   { id: "browser", label: "Browser", note: "The built-in private browser: workspace pages, localhost apps and websites; console errors, screenshots, clicking and typing. Desktop app only." },
   { id: "images", label: "Image generation", note: "Generating images with the configured image service." },
-  { id: "team", label: "Team", note: "Handing off, delegating read-only work, an explicitly selected coding worker, scheduling tasks and creating a new teammate." },
+  { id: "team", label: "Team", note: "Handing off, delegating read-only work, the team board a delegated teammate reads, an explicitly selected coding worker, scheduling tasks and creating a new teammate." },
   { id: "memory", label: "Memory and history", note: "Long-term notes, the shared profile, past chats and conversation history." },
   { id: "planning", label: "Planning and checks", note: "The plan, the task contract and completion checks." },
   { id: "setup", label: "Setup and integrations", note: "MCP servers, skills and their installation." },
