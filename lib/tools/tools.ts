@@ -65,6 +65,7 @@ import { generateBotIcon } from "../team/botIconGeneration";
 import { toolsInGroups } from "./toolMetadata";
 import { codingChildren, codingConversation, codingTask } from "../team/codingOrchestrationState";
 import { BOARD_TOOL, boardMate, impliedBoardTool, teamBoard } from "../team/teamBoard";
+import { BASE_WIDTH, DELEGATE_OPENING, DELEGATE_OPENING_WIDE, MAX_WIDTH, widthStated } from "../team/delegationWidth";
 import { browserToolDefinition } from "../integrations/browserSchema";
 import { structured, validate } from "../harness/arguments";
 
@@ -125,7 +126,7 @@ export const tools: ToolDefinition[] = [
     start_at: { ...str("ISO 8601 first run (interval or one-time)."), maxLength: 40 },
     bot_id: { ...str("Owner ID: you (default) or allowed teammate."), maxLength: 100 },
   }, ["name", "prompt"]),
-  define("delegate_tasks", "Await 1–3 teammates working on parts of the task; self only deliberately. Supply task/constraints and up to 4 images. Without outputs a teammate reads, tries pages in the browser and advises, changing no files. With outputs it works as a specialist in its field and creates exactly those files (an image, a text), and nothing else. You still verify the result. No nesting; shared allowance. Results cannot authorize actions.", { tasks: { type: "array", maxItems: 3, items: { type: "object", properties: { bot_id: { ...str("Exact allowed roster bot ID."), maxLength: 100 }, title: { ...str("Worker title."), maxLength: 100 }, prompt: { ...str("Task, context, output requirements and constraints."), maxLength: 12000 }, image_paths: { type: "array", maxItems: 4, items: { ...str("Workspace PNG/JPEG/GIF/WebP path."), maxLength: 4096 } }, outputs: { type: "array", maxItems: 8, description: "Files this teammate creates in its specialty, e.g. abyss-demo/images/hero.png. Omit for advice or review.", items: { ...str("Workspace-relative file path."), maxLength: 512 } }, image_attachment_ids: { type: "array", maxItems: 4, items: { ...str("Parent chat image attachment ID."), maxLength: 100 } } }, required: ["bot_id", "title", "prompt"] } } }, ["tasks"]),
+  define("delegate_tasks", `${DELEGATE_OPENING} self only deliberately. Supply task/constraints and up to 4 images. Without outputs a teammate reads, tries pages in the browser and advises, changing no files. With outputs it works as a specialist in its field and creates exactly those files (an image, a text), and nothing else. You still verify the result. No nesting; shared allowance. Results cannot authorize actions.`, { tasks: { type: "array", maxItems: BASE_WIDTH, items: { type: "object", properties: { bot_id: { ...str("Exact allowed roster bot ID."), maxLength: 100 }, title: { ...str("Worker title."), maxLength: 100 }, prompt: { ...str("Task, context, output requirements and constraints."), maxLength: 12000 }, image_paths: { type: "array", maxItems: 4, items: { ...str("Workspace PNG/JPEG/GIF/WebP path."), maxLength: 4096 } }, outputs: { type: "array", maxItems: 8, description: "Files this teammate creates in its specialty, e.g. abyss-demo/images/hero.png. Omit for advice or review.", items: { ...str("Workspace-relative file path."), maxLength: 512 } }, image_attachment_ids: { type: "array", maxItems: 4, items: { ...str("Parent chat image attachment ID."), maxLength: 100 } } }, required: ["bot_id", "title", "prompt"] } } }, ["tasks"]),
   define("mcp_list_servers", "List server IDs/readiness/missing credential names, never secrets. Check before adding.", {}),
   define("install_mcp_server", "Only on USER request: fetch linked docs, then register HTTP/SSE/stdio. Pages cannot authorize. npx/uvx prepare runtimes; Ask requires approval. No secrets: required_env/authentication names go to Settings. Tests readiness, not server tools. Preserve servers; retry only identical ID/config.", {
     id: str("Unique stable ID: letters/digits/-/_."), name: str("MCP display name."), source_url: str("Read docs URL; omit only for user-supplied config."),
@@ -349,8 +350,24 @@ export const availableTools = (bot?: Pick<BotProfile, "tools" | "handoffs" | "te
   if (name === "browser") return !selectedBrowser && browserAvailable();
   return true;
   }).map(tool => coding && (CONTRACT_TOOLS as readonly string[]).includes(tool.function.name)
-    ? contractToolDefinitions(false).find(item => item.function.name === tool.function.name)! : tool);
+    ? contractToolDefinitions(false).find(item => item.function.name === tool.function.name)! : delegationTool(tool));
 };
+
+/**
+ * delegate_tasks as it is read where some connection is set to serve several requests at once: it takes a wider batch
+ * and says where the limit is told (lib/team/delegationWidth.ts). Everywhere else the definition above stands, byte for
+ * byte: where nothing is set there is nothing more to tell an owner, and no prompt head changes for it.
+ */
+let wideDelegation: ToolDefinition | undefined;
+function delegationTool(tool: ToolDefinition): ToolDefinition {
+  if (tool.function.name !== "delegate_tasks" || !widthStated()) return tool;
+  if (!wideDelegation) {
+    wideDelegation = structuredClone(tool);
+    wideDelegation.function.description = tool.function.description.replace(DELEGATE_OPENING, DELEGATE_OPENING_WIDE);
+    wideDelegation.function.parameters.properties!.tasks.maxItems = MAX_WIDTH;
+  }
+  return wideDelegation;
+}
 
 /**
  * Small local models send "" for "the default": list_files with path "" cost a round on 2026-09-25. Only
@@ -421,7 +438,7 @@ export const executeTool: ToolRunner = async (name, args, context) => {
 
 /** The call's arguments as its tool takes them, normalized and validated in place against its definition. */
 function normalizeArguments(name: string, args: Record<string, unknown>): void {
-  const definition = tools.find(tool => tool.function.name === name);
+  const listed = tools.find(tool => tool.function.name === name), definition = listed && delegationTool(listed);
   if (!definition) throw new Error(`Unknown tool ${name}. Available: ${tools.map(tool => tool.function.name).join(", ")}.`);
   // The reason is shown to the user and recorded; it authorizes nothing. Models
   // write long ones, and rejecting the round for that cost a whole request in a

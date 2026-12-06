@@ -87,6 +87,16 @@ all of them (`delegateTasks`, `lib/team/delegation.ts`). Each task is its own ru
 parent in `delegated_runs`. At most three delegated runs of one parent are active at a time; there is no cap on how
 many batches a run may send. A delegated run cannot delegate.
 
+**More than three at once** only where the user has said that a connection serves several requests at once:
+`LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS` of two or more (`lib/team/delegationWidth.ts`). More than three may
+then be active only when every one of them has a place of its own on such a connection, so that none of the wider
+batch waits for another; eight is the most in all. A connection set to 6 lets one batch hold six tasks for its
+teammates; a seventh, or one more for a teammate on a connection with nothing set, is refused. A connection set to
+three still has three workers at most. The app never widens this by what it measures or guesses about a server: on
+one local model more workers only wait longer, and loading several large local models at once has taken a machine
+down. The owner reads which teammates such a connection serves in its run context (the team card), and a batch that
+is too wide is refused before any worker starts, with the reason.
+
 | | Consultation | Specialist |
 |---|---|---|
 | Chosen by | a task without `outputs` | a task with `outputs` (up to 8 exact file paths) |

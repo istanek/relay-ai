@@ -1,6 +1,7 @@
 import { db } from "../storage/db";
 import { taskTransaction } from "../storage/taskSchema";
 import { BOARD_TOOL } from "../team/teamBoard";
+import { MAX_WIDTH } from "../team/delegationWidth";
 
 /** Record identifiers of delivered evidence, never its text or model-supplied claims of collaboration.
  * Called after the permission-filtered tool result is persisted. Retrieval does not claim the agent used it. */
@@ -28,7 +29,7 @@ export function recordRunContext(runId: string, deliveryId: string, name: string
         if (linked) insert.run(runId, deliveryId, mate.run_id, null, mate.run_id, "retrieved", delivery.created);
       }
     } else {
-      const results = name === "delegate_tasks" ? (Array.isArray(body.workers) ? body.workers.slice(0, 3) : []) : [body];
+      const results = name === "delegate_tasks" ? (Array.isArray(body.workers) ? body.workers.slice(0, MAX_WIDTH) : []) : [body];
       for (const child of results) {
         if (typeof child?.runId !== "string") continue;
         const linked = store.prepare(`SELECT run_id FROM task_attempts WHERE run_id=? AND parent_run_id=?

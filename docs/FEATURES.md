@@ -259,7 +259,9 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   per run, and **every handoff asks you first**, showing who is taking over and why. Declining
   keeps the original bot working.
 - **Delegation** (`delegate_tasks`) gives up to three teammates one bounded subtask each and waits
-  for their results. A teammate asked for research, advice or a second opinion reads, searches and
+  for their results. Where a connection is set to serve several requests at once
+  (`LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS` in the configuration file), that many of its
+  teammates can work at the same time, eight at most. A teammate asked for research, advice or a second opinion reads, searches and
   can try pages in the agent's browser; it cannot write or edit files, apart from the screenshots
   the browser saves. A teammate asked for particular files (Picaso for an image, a writer for a
   text) creates exactly those files and nothing else. Neither runs commands, and the caller weighs
