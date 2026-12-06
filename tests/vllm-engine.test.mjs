@@ -52,7 +52,10 @@ test('only released version numbers reach the installer', () => {
   assert.equal(compareVersions('0.34', '0.34.0'), 0);
 });
 
-test('uv is looked for next to the environment first, then on PATH and in the per-user places', () => {
+// Managed vLLM runs on Linux only (usesVllm); its paths and PATH are POSIX ones.
+const linuxOnly = { skip: process.platform !== 'linux' && 'managed vLLM is Linux only' };
+
+test('uv is looked for next to the environment first, then on PATH and in the per-user places', linuxOnly, () => {
   const candidates = uvCandidates({ python: '/opt/env/bin/python' }, '/usr/bin:/opt/tools');
   assert.equal(candidates[0], '/opt/env/bin/uv');
   assert.ok(candidates.includes('/opt/tools/uv'));
@@ -91,7 +94,7 @@ function setup() {
   return fake;
 }
 
-test('a plan is a dry run, and a version that needs another torch or cannot resolve is refused', { skip: process.platform === 'win32' }, async () => {
+test('a plan is a dry run, and a version that needs another torch or cannot resolve is refused', linuxOnly, async () => {
   const fake = setup();
   const plan = await planVllmUpdate('0.34.0');
   assert.deepEqual(plan, { from: '0.33.0', target: '0.34.0', changes: [
@@ -104,7 +107,7 @@ test('a plan is a dry run, and a version that needs another torch or cannot reso
   assert.equal(JSON.parse(readFileSync(join(temp.path, 'state.json'), 'utf8')).vllm, '0.33.0');
 });
 
-test('an update installs, matches the FlashInfer kernels, verifies the import and blocks Load meanwhile', { skip: process.platform === 'win32' }, async () => {
+test('an update installs, matches the FlashInfer kernels, verifies the import and blocks Load meanwhile', linuxOnly, async () => {
   const fake = setup();
   const job = await startVllmUpdate('0.34.0');
   assert.equal(job.from, '0.33.0');

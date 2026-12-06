@@ -15,6 +15,8 @@ afterEach(() => {
   for (const k of Object.keys(process.env)) if (!(k in initial)) delete process.env[k]; Object.assign(process.env, initial);
 });
 
+// Managed vLLM runs on Linux only (usesVllm); its environments are POSIX virtual environments.
+const linuxOnly = { skip: process.platform !== 'linux' && 'managed vLLM is Linux only' };
 const COMMIT = '66fd3b409bb3795eb98251b1432d2a1252cf0e87', NIGHTLY = '0.35.0rc1.dev351+g66fd3b409';
 // The nightly index page as wheels.vllm.ai served it on 6 December 2026.
 const INDEX = `<a href="../../${COMMIT}/vllm-0.35.0rc1.dev351%2Bg66fd3b409-cp38-abi3-manylinux_2_28_aarch64.whl">a</a>
@@ -65,7 +67,7 @@ if (!args.includes('--dry-run')) { Object.assign(current, { vllm: target, torch:
   return calls;
 }
 
-test('the nightly environment sits next to the release one, and settings name the one in use', () => {
+test('the nightly environment sits next to the release one, and settings name the one in use', linuxOnly, () => {
   temp = tempWorkspace(); tools(temp.path);
   const release = venv(temp.path, 'vllm-env', { vllm: '0.34.0' });
   assert.deepEqual(vllmChannels(release), { active: 'release', release, nightly: join(temp.path, 'vllm-env-nightly', 'bin', 'python') });
@@ -85,7 +87,7 @@ test('the nightly index gives the newest build for this machine; installs use th
   assert.equal(torchBackend('2.14.0+cu132'), 'cu132'); assert.equal(torchBackend('2.14.0'), 'auto'); assert.equal(torchBackend(null), 'auto');
 });
 
-test('a model the vLLM in use cannot run is flagged, with whether the other vLLM can', () => {
+test('a model the vLLM in use cannot run is flagged, with whether the other vLLM can', linuxOnly, () => {
   temp = tempWorkspace(); tools(temp.path);
   const release = venv(temp.path, 'vllm-env', { vllm: '0.34.0' }, { registry: ['InklingForCausalLM', 'Qwen3ForCausalLM'], modelTypes: ['qwen3'] });
   const checkpoint = (name, config) => { const dir = join(temp.path, name); mkdirSync(dir); writeFileSync(join(dir, 'config.json'), JSON.stringify(config)); return dir; };
@@ -107,7 +109,7 @@ test('a model the vLLM in use cannot run is flagged, with whether the other vLLM
 });
 
 test('a nightly install creates its own environment, leaves the release one alone, and switching changes only the Python path',
-  { skip: process.platform === 'win32' }, async () => {
+  linuxOnly, async () => {
     temp = tempWorkspace(); process.env.SPARK_CHAT_DB = join(temp.path, 'chat.db');
     const calls = tools(temp.path);
     const release = venv(temp.path, 'vllm-env', { vllm: '0.34.0', torch: '2.14.0+cu132', 'flashinfer-python': '0.7.3', 'flashinfer-cubin': '0.7.3',
