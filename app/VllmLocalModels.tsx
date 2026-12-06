@@ -7,6 +7,8 @@ import ModelLibrary from "./ModelLibrary";
 import { vllmStartupProgress } from "@/lib/client/vllmStartupProgress";
 import { vllmEnvironmentProblem, vllmEnvironmentSummary } from "@/lib/client/vllmEnvironment";
 import VllmEngine from "./VllmEngine";
+import VllmModelSupport from "./VllmModelSupport";
+import type { VllmModelSupport as Support } from "@/lib/models/vllmChannels";
 
 const tabs: [LocalView, string][] = [["installed", "Installed"], ["get", "Get models"], ["advanced", "Advanced"]];
 const contextPresets = [8192, 16384, 32768, 65536, 131072, 262144];
@@ -16,14 +18,15 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [saving, setSaving] = useState(false), [logs, setLogs] = useState("");
   const [logFile, setLogFile] = useState('');
   const [parserSuggestions, setParserSuggestions] = useState<Record<string, Pick<VllmModel, 'toolParser' | 'reasoningParser'>>>({});
+  const [support, setSupport] = useState<Record<string, Support>>({});
   const initialized = useRef(false);
   const [entry, setEntry] = useState<Omit<VllmModel, "id">>({ name: "", source: "", toolParser: "", reasoningParser: "", textOnly: true });
   const current = view ?? "installed", changing = Boolean(busy || server?.loading), dirty = Boolean(config && JSON.stringify(config) !== saved);
   const dirtyRef = useRef(dirty); dirtyRef.current = dirty;
   const loading = Boolean(server?.loading || (busy && busy !== "stop"));
   const locked = Boolean(running || changing || server?.ours || saving);
-  const engineLock = running ? "Finish or stop the running agent task before updating vLLM."
-    : changing || server?.ours ? "Stop the managed model above before updating vLLM." : dirty ? "Save or undo the vLLM settings changes first." : "";
+  const engineLock = running ? "Finish or stop the running agent task before changing vLLM."
+    : changing || server?.ours ? "Stop the managed model above before changing vLLM." : dirty ? "Save or undo the vLLM settings changes first." : "";
   const showCustomContext = customContext || Boolean(config && !contextPresets.includes(config.contextTokens));
   // Advanced folds the environment paths and server details. A new problem with one of them opens the block; after
   // that it stays as the user leaves it, so it neither closes while a path is being typed nor reopens on every poll.
@@ -39,7 +42,7 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
         if (controller.signal.aborted) return;
         if (!initialized.current || !dirtyRef.current) { initialized.current = true; setConfig(data.settings); setSaved(JSON.stringify(data.settings)); }
         setLogs(data.log || "");
-        setLogFile(data.logFile || ''); setParserSuggestions(data.parserSuggestions || {});
+        setLogFile(data.logFile || ''); setParserSuggestions(data.parserSuggestions || {}); setSupport(data.support || {});
       } catch (caught) { if (!controller.signal.aborted) setError((caught as Error).message); }
       finally { if (!controller.signal.aborted) timer = setTimeout(refresh, server?.loading ? 2500 : 10000); }
     };
@@ -52,6 +55,10 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
       const data = await response.json(); if (!response.ok) throw new Error(data.error || "Could not save settings.");
       setConfig(data.settings); setSaved(JSON.stringify(data.settings)); setNotice("Saved. These settings apply to the next Load."); onRefresh(); return true;
     } catch (caught) { setError((caught as Error).message); return false; } finally { setSaving(false); }
+  };
+  // The engine card switched between the release and the nightly vLLM: the new Python path is already saved.
+  const switched = (settings: VllmSettings) => {
+    setConfig(settings); setSaved(JSON.stringify(settings)); setSupport({}); setNotice(`Using ${settings.python}. Load a model to start it.`); onRefresh();
   };
   const change = <K extends keyof VllmSettings>(key: K, value: VllmSettings[K]) => { if (config) setConfig({ ...config, [key]: value }); setNotice(""); };
   const add = async () => {
@@ -127,6 +134,7 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
         {parserSuggestions[model.id] && <div><p>This checkpoint has recommended parsers for tools and reasoning. Stop the model before applying them, then Load again.</p>
           <button disabled={locked || dirty} onClick={() => void save({ ...config, models: config.models.map(item => item.id === model.id
             ? { ...item, toolParser: item.toolParser || parserSuggestions[model.id].toolParser, reasoningParser: item.reasoningParser || parserSuggestions[model.id].reasoningParser } : item) })}>Use recommended parsers</button></div>}
+        {support[model.id] && <VllmModelSupport support={support[model.id]} lockReason={engineLock} onSettings={switched} onAdvanced={() => onView("advanced")} />}
       </div>)}
       {models.filter(model => !config?.models.some(entry => entry.id === model.file)).map(model => <div className={styles.card} key={model.file}>
         <div className={styles.row}><strong>{model.name}</strong><button disabled={changing || running || dirty || !config?.python || Boolean(server?.occupied && !server.ours)} onClick={() => onLoad(model)}>Load</button></div>
@@ -152,7 +160,7 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
       </details>
     </section>
     <section role="tabpanel" id="vllm-advanced" aria-labelledby="vllm-tab-advanced" hidden={current !== "advanced"}>
-      {current === "advanced" && config?.python && <VllmEngine lockReason={engineLock} onChanged={onRefresh} />}
+      {current === "advanced" && config?.python && <VllmEngine lockReason={engineLock} onChanged={onRefresh} onSettings={switched} />}
       <h3>vLLM memory and startup</h3><p>Settings are saved on this device and apply on the next Load. Stop the managed model before editing them.</p>
       {config && <fieldset disabled={locked} className={styles.fields}>
         <div className={styles.grid}>

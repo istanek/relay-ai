@@ -190,6 +190,32 @@ dry run and lists every package the install would change; nothing is installed u
 - The update is refused while a managed model runs, loads or stops, or an agent task runs. Until it finishes, Load,
   startup restore and saving the vLLM settings are refused. The update log stays on the card.
 
+#### Release and nightly vLLM
+
+A model can need a newer vLLM than any release, as Inkling 2 Mini needed vLLM 0.35 while 0.34.0 was the newest
+release (its `inkling2_loop` architecture made vLLM 0.34.0 stop with "Transformers does not recognize this
+architecture"). The card's **Nightly** part adds a nightly build of vLLM main for that (`lib/models/vllmChannels.ts`):
+
+- It lives in its own virtual environment next to the release one, `<release environment>-nightly` (for
+  `…/vllm-env/bin/python`, `…/vllm-env-nightly/bin/python`), created with `uv venv` from the release environment's
+  Python. The release environment is never changed by it. A release environment that is not a virtual environment
+  (no `pyvenv.cfg`) gets no nightly part.
+- **Check for updates** also reads the nightly index (`https://wheels.vllm.ai/nightly/vllm/`) for the newest build
+  for this machine's architecture. **Install nightly** installs exactly that build from its own per-commit index
+  (`https://wheels.vllm.ai/<commit>`) with `--prerelease=allow` and the CUDA build of the release torch as
+  `--torch-backend` (torch `2.14.0+cu132` gives `cu132`). If a newer build appeared since the check, the app asks to
+  check again. FlashInfer's kernels are installed to match those of the release environment, and the install ends by
+  importing vLLM, as for a release update. torch is not pinned here: the environment is separate.
+- **Use nightly** and **Use release** point **Python executable** at the other environment; the other launch
+  settings and the model list stay. Like any launch setting, switching needs the managed model stopped. Installing
+  or updating the environment that is not in use does not stop or pause Load.
+- **Installed** checks each configured local checkpoint's `config.json`: when the vLLM in use does not register its
+  architecture and its Transformers does not know its `model_type`, the model's card says so and offers **Use nightly
+  vLLM** (or **Use release vLLM**) when the other environment supports it, or **Set up nightly vLLM** when there is no
+  nightly environment yet. The check reads vLLM's model registry and Transformers' configuration table as files,
+  without importing either, and is a recommendation: Load stays available and vLLM decides. Checkpoints with their
+  own code (`auto_map`) and Hugging Face names that are not downloaded yet are not checked.
+
 Sizing is yours to choose: a larger context window and more concurrent sequences need more memory, every bot that
 shares the server adds to its cache, and on a unified-memory device the desktop needs room too. The app binds the
 managed server to `127.0.0.1`.

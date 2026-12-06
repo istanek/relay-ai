@@ -700,7 +700,9 @@ Point the app at whatever you have:
   context window the server actually gave you and what limited it, and the measured speed of your
   recent runs at each reasoning level. On Linux the app manages a vLLM server instead, and **Settings >
   Local models > Advanced > vLLM engine** checks for a newer vLLM and updates it in its Python
-  environment, keeping torch and CUDA as they are.
+  environment, keeping torch and CUDA as they are. For a model no vLLM release supports yet, it can add
+  a nightly vLLM in its own environment next to the release one and switch between the two; a model
+  the vLLM in use cannot run says so under **Installed** and offers the other one.
 - **Ollama**, local or on your network, with bounded LAN discovery.
 - **Any OpenAI-compatible endpoint**, and Anthropic's API.
 - **A router with several ports**, such as NVIDIA PAIR, as one connection: **Add connection →

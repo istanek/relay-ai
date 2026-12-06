@@ -21,10 +21,12 @@ export function vllmLibraryEntry(file: string): VllmModel {
   // NVIDIA's model card documents these parsers for this exact checkpoint.
   // Other Nemotron generations share model_type, but not necessarily the template.
   const nemotronLightning = architecture === 'nemotron_h' && found.repo === 'nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4';
+  // vLLM's Inkling 2 recipe uses its inkling parsers for both (vLLM 0.35 and later register the architecture).
+  const inkling2 = ['inkling2', 'inkling2_loop'].includes(architecture);
   return { id: 'hf-' + createHash('sha256').update(found.file).digest('hex').slice(0, 20),
     name: found.repo || found.name, source: found.file,
-    toolParser: qwenHybrid || nemotronLightning ? 'qwen3_coder' : qwen3 || architecture === 'qwen2' ? 'hermes' : '',
-    reasoningParser: nemotronLightning ? 'nemotron_v3' : qwen3 || qwenHybrid ? 'qwen3' : '', textOnly: true };
+    toolParser: inkling2 ? 'inkling' : qwenHybrid || nemotronLightning ? 'qwen3_coder' : qwen3 || architecture === 'qwen2' ? 'hermes' : '',
+    reasoningParser: inkling2 ? 'inkling' : nemotronLightning ? 'nemotron_v3' : qwen3 || qwenHybrid ? 'qwen3' : '', textOnly: true };
 }
 
 /** Suggestions require a complete known library snapshot; never change saved overrides. */
