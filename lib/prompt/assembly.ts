@@ -27,7 +27,7 @@ import { log } from "../platform/log";
 import { DEFERRED_HEAD_MEMORY, projectedMemoryLimit, saveMemoryProjection } from "./promptHead";
 import { createPlanningEvidence } from "./runEvidenceContext";
 import { humanConversationContext, humanConversationRenderer, type HumanConversationContext } from "./humanConversationContext";
-import { SCREEN_TOOLS } from "../tools/toolRegistry";
+import { RUN_RECORDS, SCREEN_TOOLS } from "../tools/toolRegistry";
 
 export { imageTokens } from "../harness/tokenBudget";
 export { observePromptTokens } from "./contextPolicy";
@@ -280,7 +280,7 @@ function messageUnits(conversationId: string, count: TokenCounter, current?: Run
       if (recorded.some(call => !results.has(call.id))) throw new Error("An earlier tool call has no result. Stop the other run before continuing.");
       // A record the run made for itself under a name that is no tool is a note of the app here, in the record's place,
       // with the same bytes in every later request (lib/prompt/appRecords.ts). It stays one exchange of its run.
-      const told = appRecordNote(row, recorded, id => {
+      const told = appRecordNote(row, recorded, RUN_RECORDS, id => {
         const result = results.get(id);
         return result && { name: result.name, content: splitHandle(result.content).content };
       });
