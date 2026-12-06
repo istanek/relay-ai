@@ -45,6 +45,7 @@ import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./ste
 import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
 import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance, usableRequests } from "../team/taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
+import { thoughtCutReason } from "./runBudget";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, unusableResponseReason, workerReserveReason,
   prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
 import { closeForLimit, closeRun, endRun, recordedClosing, roundAndTimeLeft, runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
@@ -648,7 +649,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         // Unusable again with the recovery used: close on what is recorded, as a run that stopped making progress does.
         if (closesAfterUnusable(error, { aborted: Boolean(options.signal?.aborted), final, round, maxRounds, roundsRemaining: requestsLeft })) {
           updateMessage(stored.id, content, reasoning, "", "rejected");
-          closeRun(verdict, "stagnation", unusableResponseReason(error.message));
+          closeRun(verdict, "stagnation", unusableResponseReason(error.message) + (budget.thoughtLimit ? thoughtCutReason(budget.thoughtLimit) : ""));
           log("warn", "run.guard", { runId: options.runId, guard: "unusable-response", cause: error.causeKind, round });
           record({ outcome: "error", turn: error.result });
           continue;
@@ -766,7 +767,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         break;
       }
       if (turn.finishReason === "length") {
-        const cutoff = outputCutoff(content, cutOff), episode = recoveryEpisode.at(progress.revision());
+        const cutoff = { ...outputCutoff(content, cutOff), ...(turn.thinkingLimit ? { thinkingLimit: turn.thinkingLimit, thought: turn.reasoning } : {}) };
+        const episode = recoveryEpisode.at(progress.revision());
         if (canRecoverOutput({ ...episode, currentKind: cutoff.kind, round, maxRounds })) {
           const strict = episode.outputRecoveries === 1 && episode.lastRecoveryRound === round - 1;
           recoveryEpisode.used("output", progress.revision(), round, cutoff.kind);
@@ -775,7 +777,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         }
         const episodeCount = recoveryEpisode.at(progress.revision()).outputRecoveries;
         const tried = episodeCount === 1 ? "One automatic recovery was" : `${episodeCount} automatic recoveries were`;
-        endRun(verdict, "budget_exhausted", outputLimitReason(cfg.maxTokens, cutOffTool)
+        const thoughtOnly = turn.thinkingLimit
+          && `The model thought past its ${turn.thinkingLimit.toLocaleString("en-US")}-token thinking limit and gave no answer.`;
+        endRun(verdict, "budget_exhausted", (thoughtOnly || outputLimitReason(cfg.maxTokens, cutOffTool))
           + (episodeCount ? ` ${tried} already attempted for this unchanged work; it will not repeat indefinitely.` : "")); break;
       }
       // Only a complete response to an action-capable request can act on the

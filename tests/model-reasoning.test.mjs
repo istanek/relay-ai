@@ -207,8 +207,10 @@ test("the marker and the note say what the model really gets, not what was chose
   assert.deepEqual(shown(laguna, "on", "Laguna-XS-2.1"), ["thinking on", ""]);
   assert.deepEqual(shown(laguna, "off", "Laguna-XS-2.1"), ["thinking off", ""]);
   assert.equal(shown({ ...laguna, localServer: false }, undefined, "Laguna-XS-2.1")[1], "This model thinks only when asked, so Auto keeps thinking off. Choose a level to think.");
-  // A level on a template that never reads reasoning_effort only asks the model to think.
-  assert.deepEqual(shown({ ...laguna, localServer: false, reasoning: "low" }, undefined, "Laguna-XS-2.1"), ["thinking on", "This model has no reasoning levels: Low only asks it to think."]);
+  // Low on a server that cannot cap thinking itself is a limit the app enforces (owner decision 2026-12-06); until then a
+  // level on a template that never reads reasoning_effort only asked the model to think, as High still does below.
+  assert.deepEqual(shown({ ...laguna, localServer: false, reasoning: "low" }, undefined, "Laguna-XS-2.1"),
+    ["low reasoning", "The app ends a request whose thinking passes 1,024 tokens and asks again from that thought, without more thinking."]);
   assert.deepEqual(shown(served("qwen3", "{%- if enable_thinking is defined and enable_thinking is false %}<think></think>{%- endif %}"), "high", "qwen3"), ["", "This model has no reasoning levels: High only asks it to think."]);
   const qwen = served("Qwen3.8-27B", QWEN38_TEMPLATE);
   assert.deepEqual(shown(qwen, undefined, "Qwen3.8-27B"), ["", ""], "Qwen3.8 thinks at its own depth under Auto, as before");

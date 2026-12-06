@@ -30,6 +30,16 @@ export const workerReserveReason = (parentReserve: number) =>
 /** `cause` is the unusable response's own message (lib/models/interruptedStream.ts). */
 export const unusableResponseReason = (cause: string) =>
   `${cause} No further recovery is available in this attempt, so it stopped asking the model to act and closes with a summary of what is recorded.`;
+/**
+ * Said with the reason above when the run's thinking had been ended at its limit. Asked again without thinking, a model
+ * with a hard problem sometimes returns nothing, twice, and the run then closes on a summary that is flagged for
+ * attention: with one bot's profile that happened in one of seven runs of a puzzle, and it read as a fault of the app.
+ * The summary is an answer given without the thought the problem needed, and this says so and what to change.
+ */
+export const thoughtCutReason = (limit: number) =>
+  ` Before that the model's thinking had been ended at its ${limit.toLocaleString("en-US")}-token limit, `
+  + "so this summary is an answer given without further thought. "
+  + "A task that needs long thinking can run with Reasoning set to Auto or High for this connection or model.";
 export const attemptLimitReason = (maxRounds: number) => `Reached this attempt's limit of ${maxRounds} tool rounds. Continue uses the remaining shared task allowance; it does not reset that allowance.`;
 
 // cfg is the one TurnConfig of the run and is mutated in place; the budget

@@ -27,7 +27,9 @@ export type RecoveryCounters = { semanticRepairs: number; outputRecoveries: numb
 /** The output ceiling a reported context or handoff may change; lib/agent/runBudget.ts owns its mutations.
  * recoveringOutput lowers reasoning (also for a handoff recipient); resumedFromCutoff alone puts the recovery hint in
  * the run block, because within a run the recover_output tool result already carries it. */
-export type OutputBudget = { outputCeiling: number; recoveringOutput: boolean; resumedFromCutoff?: boolean };
+export type OutputBudget = { outputCeiling: number; recoveringOutput: boolean; resumedFromCutoff?: boolean;
+  /** The thinking limit that ended a request of this run, in tokens (lib/models/reasoning.ts enforcedThinkingLimit). */
+  thoughtLimit?: number };
 /** What the user has seen so far, so a retracted candidate can restore it. */
 export type ProseState = { hadProse: boolean; visibleProse: string };
 /** Why the next request is the run's closing turn: a limit (time, requests, rounds), a run that stopped making progress,

@@ -1,6 +1,7 @@
 import { addMessage, updateMessage } from "../storage/db";
 import { endCodeProgress } from "./codeProgress";
 import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, OUTPUT_RECOVERY_STRICT_HINT, PROSE_CONTINUATION_HINT } from "./outputBudget";
+import { THINKING_LIMIT_HINT, THOUGHT_FIELD } from "./outputBudget";
 import { InterruptedModelStreamError } from "../models/interruptedStream";
 import { providerWords } from "../models/modelEndpointError";
 import { botIdentity, DEFAULT_BOT, type BotIdentity } from "../team/botTypes";
@@ -99,7 +100,9 @@ export const canRecoverOutput = (gate: { outputRecoveries: number; round: number
   gate.outputRecoveries < OUTPUT_RECOVERY_LIMIT && gate.round + 1 < gate.maxRounds
   && (gate.lastRecoveryRound !== gate.round - 1 || (gate.outputRecoveries === 1 && gate.lastOutputKind === "tool" && gate.currentKind === "tool"));
 
-export type OutputCutoff = { kind: CutoffKind; tools: { name: string; argumentChars: number }[] };
+/** thinkingLimit: the app ended the request when the thinking passed this many tokens (TurnResult.thinkingLimit);
+ * thought: what the model had thought by then, handed back to it with the recovery. */
+export type OutputCutoff = { kind: CutoffKind; tools: { name: string; argumentChars: number }[]; thinkingLimit?: number; thought?: string };
 export const outputCutoff = (content: string, cutOff: { name: string; argumentChars: number }[] = []): OutputCutoff =>
   ({ kind: cutOff.length ? "tool" : content.trim() ? "prose" : "reasoning", tools: cutOff });
 
@@ -107,20 +110,31 @@ export const outputCutoff = (content: string, cutOff: { name: string; argumentCh
 export function recordOutputRecovery(cfg: TurnConfig, ctx: RunContext, storedId: string, counters: RecoveryCounters, budget: OutputBudget,
   cutoff: OutputCutoff = { kind: "reasoning", tools: [] }, round?: number, strict = false, speaker: { bot: BotIdentity } = { bot: DEFAULT_BOT }): void {
   counters.outputRecoveries += 1; budget.recoveringOutput = true;
+  if (cutoff.thinkingLimit) budget.thoughtLimit = cutoff.thinkingLimit;
   if (round !== undefined) counters.lastOutputRecoveryRound = round;
-  log("info", "run.guard", { runId: ctx.runId, guard: "output-recovery", kind: cutoff.kind, maxTokens: cfg.maxTokens, recovery: counters.outputRecoveries });
+  log("info", "run.guard", { runId: ctx.runId, guard: "output-recovery", kind: cutoff.kind, maxTokens: cfg.maxTokens, recovery: counters.outputRecoveries,
+    ...(cutoff.thinkingLimit ? { thinkingLimit: cutoff.thinkingLimit } : {}) });
   const reasoningChange = reduceOutputReasoning(cfg);
   const limit = `${cfg.maxTokens.toLocaleString("en-US")}-token`;
   const names = [...new Set(cutoff.tools.map(tool => tool.name))].join(", "), chars = cutoff.tools.reduce((sum, tool) => sum + tool.argumentChars, 0);
-  const detail = cutoff.kind === "tool"
-    ? `The ${names} call was cut off at the ${limit} response limit after ${chars.toLocaleString("en-US")} characters and was not executed. ${strict ? "Trying one stricter, very small action" : "Retrying with a request to build it in smaller complete steps"}${reasoningChange}; the token limit is unchanged.`
+  // The app's own thinking limit: nothing was cut off at the response limit, and the answer follows without thinking.
+  const thought = cutoff.thinkingLimit
+    ? `The model thought past its ${cutoff.thinkingLimit.toLocaleString("en-US")}-token thinking limit, so the request was ended there. `
+      + "Asking again without more thinking, from what it had thought; nothing was executed and the response limit is unchanged."
+    : "";
+  const detail = thought || cutoff.kind === "tool"
+    ? thought || `The ${names} call was cut off at the ${limit} response limit after ${chars.toLocaleString("en-US")} characters and was not executed. ${strict ? "Trying one stricter, very small action" : "Retrying with a request to build it in smaller complete steps"}${reasoningChange}; the token limit is unchanged.`
     : cutoff.kind === "prose"
       ? `The answer was cut off at the ${limit} response limit. Retrying with a request to continue exactly where it stopped${reasoningChange}; the token limit is unchanged.`
       : `The model used its ${limit} response budget on reasoning. Retrying with a request for smaller concrete steps${reasoningChange}; the token limit is unchanged.`;
   const { id } = recordRunCall(ctx, speaker, "recover", "recover_output", storedId);
-  addMessage(ctx.conversationId, "tool", JSON.stringify({ detail, instruction: strict ? OUTPUT_RECOVERY_STRICT_HINT : cutoff.kind === "prose" ? PROSE_CONTINUATION_HINT : OUTPUT_RECOVERY_HINT, noActionExecuted: true }), { runId: ctx.runId, name: "recover_output", toolCallId: id, detail, state: "done" });
+  const instruction = thought ? THINKING_LIMIT_HINT : strict ? OUTPUT_RECOVERY_STRICT_HINT : cutoff.kind === "prose" ? PROSE_CONTINUATION_HINT : OUTPUT_RECOVERY_HINT;
+  // A cut thought goes back with the recovery, so the model answers from it instead of from nothing.
+  const result = { detail, instruction, ...(thought && cutoff.thought?.trim() ? { [THOUGHT_FIELD]: cutoff.thought } : {}), noActionExecuted: true };
+  addMessage(ctx.conversationId, "tool", JSON.stringify(result), { runId: ctx.runId, name: "recover_output", toolCallId: id, detail, state: "done" });
   // Started and finished, as recover_stream's step: the chat adds no step it first hears of as done (lib/client/chatView.ts),
   // so with only "done" the step was in Run details afterwards and never in the stream.
-  ctx.emit({ type: "stage", id, label: "Recovering from response limit", detail, icon: "list", state: "active" });
-  ctx.emit({ type: "stage", id, label: "Recovering from response limit", detail, icon: "list", state: "done" });
+  const label = thought ? "Thinking limit reached" : "Recovering from response limit";
+  ctx.emit({ type: "stage", id, label, detail, icon: "list", state: "active" });
+  ctx.emit({ type: "stage", id, label, detail, icon: "list", state: "done" });
 }
