@@ -131,3 +131,76 @@ export function readJevOutcomeReport(handle: DatabaseSync, options: { since?: nu
       "Task ledger includes workers and bound current-model routing once. Jev's separate meter may overlap and is not added.",
       "Missing usage is unknown; token sums are partial when completeUsage is below requests.", "Deleted history and unbound decisions have no recoverable end-to-end outcome."] };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The recorded runs of tasks, one row each: what the team outcome report counts (scripts/team-outcomes-core.mjs,
+// docs/TEAM-OUTCOMES.md). Bot IDs and names, connection IDs, model names, counts and times: no prompt, answer, path or
+// error text.
+// ---------------------------------------------------------------------------------------------------------------------
+const text = (value: unknown) => typeof value === "string" ? value : "";
+const columns = (handle: DatabaseSync, name: string) =>
+  new Set((handle.prepare(`PRAGMA table_info(${name})`).all() as { name: string }[]).map(column => column.name));
+/** What a delegated run saved besides browser screenshots and MCP pictures: a specialist's assigned files. */
+const filesWritten = (receipt: Record<string, unknown>) =>
+  array(receipt.changes).filter(change => !includes(["browser", "mcp_call"], object(change).operation)).length;
+
+export type TeamRunRow = { runId: string; taskId: string; parentRunId: string | null; botId: string; botName: string; endpoint: string; model: string;
+  role: "owner" | "implementation" | "specialist" | "consultation" | "worker"; kind: "coding" | "artifact" | "answer"; scheduled: boolean; status: string;
+  started: number; ended: number | null; elapsedMs: number | null; verification: ReturnType<typeof recordedRunOutcome>["verification"];
+  verified: boolean | null; batchVerified: boolean | null; filesWritten: number; usage: ReturnType<typeof measuredUsage> };
+
+/**
+ * One row per recorded run of the newest `limit` tasks created at or after `since` (whole tasks, never half of one).
+ * role: owner (the task's own run), implementation (a coding worker), specialist (a delegated run that wrote files),
+ * consultation (a delegated run that wrote none; a specialist that failed before its first write looks the same) or
+ * worker (a child run recorded in neither table).
+ * kind: coding (a coding team was bound to the task), artifact (the task recorded a contract) or answer (it did not).
+ */
+export function teamRunRows(handle: DatabaseSync, options: { since?: number; limit?: number } = {}):
+  { available: boolean; truncated: boolean; rows: TeamRunRow[] } {
+  const limit = Math.max(1, Math.min(10000, Math.floor(options.limit ?? 1000))), since = options.since ?? 0;
+  if (!Number.isFinite(since) || since < 0 || !Number.isFinite(limit)) throw new Error("Use a nonnegative timestamp and a finite task limit.");
+  const has = (name: string) => table(handle, name);
+  if (!has("runs") || !has("task_attempts") || !has("agent_tasks")) return { available: false, truncated: false, rows: [] };
+  const run = columns(handle, "runs"), conversationBot = has("conversations") && columns(handle, "conversations").has("bot_id");
+  const column = (name: string) => run.has(name) ? `r.${name}` : `'' AS ${name}`;
+  const all = <Row>(sql: string, ...values: (string | number)[]) => handle.prepare(sql).all(...values) as Row[];
+  const taskIds = all<{ id: string }>("SELECT id FROM agent_tasks WHERE created>=? ORDER BY created DESC,id LIMIT ?", since, limit + 1).map(row => row.id);
+  const selected = new Set(taskIds.slice(0, limit));
+  const ids = (name: string, key: string) =>
+    has(name) ? new Set(all<{ id: string }>(`SELECT ${key} AS id FROM ${name}`).map(row => row.id)) : new Set<string>();
+  const implementation = ids("coding_workers", "run_id"), delegated = ids("delegated_runs", "run_id");
+  const codingTasks = ids("coding_tasks", "task_id"), scheduled = ids("scheduled_task_runs", "run_id");
+  const batches = new Map(has("coding_batch_verifications")
+    ? all<{ run_id: string; passed: number }>("SELECT run_id,passed FROM coding_batch_verifications")
+      .map((row): [string, boolean] => [row.run_id, row.passed === 1]) : []);
+  const usage = new Map<string, UsageRow[]>();
+  if (has("task_usage")) {
+    const used = all<UsageRow & { run_id: string }>("SELECT run_id,prompt_tokens,completion_tokens,quality,error FROM task_usage WHERE created>=?", since);
+    for (const row of used) {
+      if (!usage.has(row.run_id)) usage.set(row.run_id, []);
+      usage.get(row.run_id)!.push(row);
+    }
+  }
+  type Recorded = { id: string; status: string; endpoint: string; model: string; started: number; ended: number | null; receipt: string; bot_snapshot: string;
+    conversation_bot: string; task_id: string; parent_run_id: string | null; contract_version: number };
+  const rows = all<Recorded>(`SELECT r.id,r.status,r.endpoint,r.model,r.started,r.ended,${column("receipt")},${column("bot_snapshot")},
+      ${conversationBot ? "c.bot_id" : "''"} AS conversation_bot,a.task_id,a.parent_run_id,t.contract_version
+    FROM runs r JOIN task_attempts a ON a.run_id=r.id JOIN agent_tasks t ON t.id=a.task_id
+    ${conversationBot ? "LEFT JOIN conversations c ON c.id=r.conversation_id" : ""}
+    WHERE t.created>=? ORDER BY r.started,r.rowid`, since).filter(row => selected.has(row.task_id)).map((row): TeamRunRow => {
+    const receipt = parse(row.receipt), snapshot = parse(row.bot_snapshot), written = filesWritten(receipt);
+    const role = !row.parent_run_id ? "owner" : implementation.has(row.id) ? "implementation"
+      : delegated.has(row.id) ? written ? "specialist" : "consultation" : "worker";
+    const outcome = recordedRunOutcome({ status: row.status, started: row.started, ended: row.ended, receipt });
+    return { runId: row.id, taskId: row.task_id, parentRunId: row.parent_run_id ?? null,
+      botId: text(snapshot.id) || text(row.conversation_bot) || "unknown", botName: text(snapshot.name),
+      endpoint: row.endpoint, model: row.model, role, kind: codingTasks.has(row.task_id) ? "coding" : row.contract_version > 0 ? "artifact" : "answer",
+      scheduled: scheduled.has(row.id), status: row.status, started: row.started, ended: row.ended, elapsedMs: outcome.elapsedMs,
+      // Only an owner completes a task. A worker hands back; an implementation batch has the coordinator's verification.
+      verification: outcome.verification, verified: role === "owner" ? outcome.recordedVerifiedCompletion : null,
+      batchVerified: role === "implementation" && batches.has(row.id) ? batches.get(row.id)! : null,
+      filesWritten: written, usage: measuredUsage(usage.get(row.id) ?? []) };
+  });
+  return { available: true, truncated: taskIds.length > limit, rows };
+}

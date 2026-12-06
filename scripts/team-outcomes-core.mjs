@@ -1,14 +1,11 @@
 // How each bot and model did, by role and kind of task, read from recorded runs. Observational only: it calls no
 // model, writes nothing and never searches for a profile; the caller hands it an explicit database handle.
 // Reports hold bot IDs and names, connection IDs, model names, counts and times: no prompt, answer, path or error text.
-import { measuredUsage, recordedRunOutcome } from "../lib/review/jevOutcomeEvaluation.ts";
+import { teamRunRows } from "../lib/review/jevOutcomeEvaluation.ts";
 
-const object = value => value && typeof value === "object" && !Array.isArray(value) ? value : {};
-const parse = value => { try { return object(typeof value === "string" ? JSON.parse(value || "{}") : value); } catch { return {}; } };
-const array = value => Array.isArray(value) ? value : [];
-const text = value => typeof value === "string" ? value : "";
-const table = (handle, name) => Boolean(handle.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name));
-const columns = (handle, name) => new Set(handle.prepare(`PRAGMA table_info(${name})`).all().map(column => column.name));
+// One row per recorded run of a task, computed in the app's library so that the app can count the same way.
+export { teamRunRows };
+
 const median = values => {
   const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
   if (!sorted.length) return null;
@@ -18,9 +15,6 @@ const median = values => {
 /** A sum that stays unknown (null) when no row reported the value; a reported zero stays zero. */
 const known = values => values.some(Number.isFinite) ? values.reduce((sum, value) => sum + (Number.isFinite(value) ? value : 0), 0) : null;
 
-/** What a delegated run saved besides browser screenshots and MCP pictures: a specialist's assigned files. */
-const filesWritten = receipt => array(receipt.changes).filter(change => !["browser", "mcp_call"].includes(object(change).operation)).length;
-
 /**
  * A delegated run handed back when it ended on its own: with its answer (completed) or for its parent's review
  * (needs_review). A coding worker's batch ends the second way when its checks pass while the contract still lacks a
@@ -28,53 +22,6 @@ const filesWritten = receipt => array(receipt.changes).filter(change => !["brows
  * is the coordinator's verification, batchVerified. A run that failed, was stopped or ran out of budget did not.
  */
 export const handedBack = row => row.status === "completed" || row.status === "needs_review";
-
-/**
- * One row per recorded run of the newest `limit` tasks created at or after `since` (whole tasks, never half of one).
- * role: owner (the task's own run), implementation (a coding worker), specialist (a delegated run that wrote files),
- * consultation (a delegated run that wrote none; a specialist that failed before its first write looks the same) or
- * worker (a child run recorded in neither table).
- * kind: coding (a coding team was bound to the task), artifact (the task recorded a contract) or answer (it did not).
- */
-export function teamRunRows(handle, options = {}) {
-  const limit = Math.max(1, Math.min(10000, Math.floor(options.limit ?? 1000))), since = options.since ?? 0;
-  if (!Number.isFinite(since) || since < 0 || !Number.isFinite(limit)) throw new Error("Use a nonnegative timestamp and a finite task limit.");
-  const has = name => table(handle, name);
-  if (!has("runs") || !has("task_attempts") || !has("agent_tasks")) return { available: false, truncated: false, rows: [] };
-  const run = columns(handle, "runs"), conversationBot = has("conversations") && columns(handle, "conversations").has("bot_id");
-  const column = name => run.has(name) ? `r.${name}` : `'' AS ${name}`;
-  const all = (sql, ...values) => handle.prepare(sql).all(...values);
-  const taskIds = all("SELECT id FROM agent_tasks WHERE created>=? ORDER BY created DESC,id LIMIT ?", since, limit + 1).map(row => row.id);
-  const selected = new Set(taskIds.slice(0, limit));
-  const ids = (name, key) => has(name) ? new Set(all(`SELECT ${key} AS id FROM ${name}`).map(row => row.id)) : new Set();
-  const implementation = ids("coding_workers", "run_id"), delegated = ids("delegated_runs", "run_id");
-  const codingTasks = ids("coding_tasks", "task_id"), scheduled = ids("scheduled_task_runs", "run_id");
-  const batches = new Map(has("coding_batch_verifications") ? all("SELECT run_id,passed FROM coding_batch_verifications").map(row => [row.run_id, row.passed === 1]) : []);
-  const usage = new Map();
-  if (has("task_usage")) for (const row of all("SELECT run_id,prompt_tokens,completion_tokens,quality,error FROM task_usage WHERE created>=?", since)) {
-    if (!usage.has(row.run_id)) usage.set(row.run_id, []);
-    usage.get(row.run_id).push(row);
-  }
-  const rows = all(`SELECT r.id,r.status,r.endpoint,r.model,r.started,r.ended,${column("receipt")},${column("bot_snapshot")},
-      ${conversationBot ? "c.bot_id" : "''"} AS conversation_bot,a.task_id,a.parent_run_id,t.contract_version
-    FROM runs r JOIN task_attempts a ON a.run_id=r.id JOIN agent_tasks t ON t.id=a.task_id
-    ${conversationBot ? "LEFT JOIN conversations c ON c.id=r.conversation_id" : ""}
-    WHERE t.created>=? ORDER BY r.started,r.rowid`, since).filter(row => selected.has(row.task_id)).map(row => {
-    const receipt = parse(row.receipt), snapshot = parse(row.bot_snapshot), written = filesWritten(receipt);
-    const role = !row.parent_run_id ? "owner" : implementation.has(row.id) ? "implementation"
-      : delegated.has(row.id) ? written ? "specialist" : "consultation" : "worker";
-    const outcome = recordedRunOutcome({ status: row.status, started: row.started, ended: row.ended, receipt });
-    return { runId: row.id, taskId: row.task_id, parentRunId: row.parent_run_id ?? null,
-      botId: text(snapshot.id) || text(row.conversation_bot) || "unknown", botName: text(snapshot.name),
-      endpoint: row.endpoint, model: row.model, role, kind: codingTasks.has(row.task_id) ? "coding" : row.contract_version > 0 ? "artifact" : "answer",
-      scheduled: scheduled.has(row.id), status: row.status, started: row.started, ended: row.ended, elapsedMs: outcome.elapsedMs,
-      // Only an owner completes a task. A worker hands back; an implementation batch has the coordinator's verification.
-      verification: outcome.verification, verified: role === "owner" ? outcome.recordedVerifiedCompletion : null,
-      batchVerified: role === "implementation" && batches.has(row.id) ? batches.get(row.id) : null,
-      filesWritten: written, usage: measuredUsage(usage.get(row.id) ?? []) };
-  });
-  return { available: true, truncated: taskIds.length > limit, rows };
-}
 
 const count = (target, key) => { target[key] = (target[key] ?? 0) + 1; };
 function usageTotals(rows) {
