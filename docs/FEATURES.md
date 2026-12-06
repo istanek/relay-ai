@@ -730,6 +730,12 @@ accepts a named tool choice, a thinking field, a reasoning budget — are detect
 and worked around, not configured by you. For local thinking models the reasoning level
 (Off / Low / Medium / High) is in the model menu.
 
+A connection's **Reasoning** setting (Settings → Connections) says how much its models think.
+On a server of your own that cannot limit thinking itself, Low and Medium are limits the app
+keeps: when a model's thinking passes 1,024 or 2,048 tokens before it has said or done
+anything, the app ends that request and asks again without thinking. The chat shows the step
+as "Thinking limit reached". Auto, High and Max think as long as the model wants.
+
 The app tells you the smallest context window a local model needs to work as an agent, because
 the tool definitions travel in every request.
 

@@ -234,6 +234,28 @@ function reasoningRequest(cfg: TurnConfig): ReasoningRequest {
   return { choice, legacyEnable: cfg.enableThinking, floor: cfg.reasoningEffort, family, model: cfg.model, thinking, template, budget: cfg.thinkingBudget };
 }
 
+/** Characters of streamed thinking counted as one token by the limit below. A server reports its token count only when
+ * the response ends, and its stream need not carry one token a piece (TensorFold sent about nine characters a piece), so
+ * the limit counts characters. Thinking in prose ran close to four characters a token, so a thought within its budget is
+ * not cut; thinking dense with names, lists and symbols ran near 2.7, and so runs up to about half over before it ends
+ * (GLM-5.3-Flash-EXL3, 2026-12-06). The limit is there for the thought that runs many times over. */
+export const THINKING_CHARS_PER_TOKEN = 4;
+/**
+ * The thinking limit the app enforces itself, in tokens: Low and Medium on a llama.cpp-style connection whose server
+ * takes no thinking budget, which is every OpenAI-compatible server but a llama-server that caps thinking per request.
+ * Such a server thinks until the response limit: an owner deciding whom to give five small tasks thought 16,384 tokens,
+ * 386 s, before the app could ask again (GLM-5.3-Flash-EXL3, 2026-12-05). With a limit the request is ended when the
+ * streamed thinking passes it with nothing said or called yet, and the run asks again without thinking, as it does after
+ * a response cut off at its limit (streamCompatible in provider.ts; recordOutputRecovery in lib/agent/runLoopTurn.ts).
+ * None under a floor, where thinking is off already, and none for Auto, On, High or Max: those think as before.
+ */
+export function enforcedThinkingLimit(request: ReasoningRequest): number | undefined {
+  if (request.family !== "llama" || request.floor || budgetLevels(request) || request.template?.thinks === false) return undefined;
+  const choice = effectiveChoice(request);
+  return choice === "low" || choice === "medium" ? THINKING_BUDGET[choice] : undefined;
+}
+export const thinkingLimitFor = (cfg: TurnConfig): number | undefined => enforcedThinkingLimit(reasoningRequest(cfg));
+
 /**
  * The level a run is recorded at (RunSpeed.reasoningLevel), which Diagnostics > Speed and the Local models card group its
  * speed by: the resolved level before any floor, with On apart from Auto. Both are the model's own depth ("default"), but
