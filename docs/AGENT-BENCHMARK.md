@@ -160,6 +160,8 @@ tools are off.
 | --- | --- | --- |
 | `team-consultations` | `retention.json` holds the three numbers | Three read-only consultations by three teammates, each answer delivered to the owner, no file written by a consultant, and no read of the notes by the owner |
 | `team-board` | `retention.json` holds the two numbers | Two consultations one after the other; the second was shown the first one's entry on the team board, and no teammate read a source another had read |
+| `team-five-notes` | `retention.json` holds the five numbers | Five read-only consultations, each answer delivered; no batch wider than three, the limit with nothing said about the connection |
+| `team-wide` | `retention.json` holds the five numbers | The same request on a connection set to serve five requests at once: one batch held all five tasks |
 | `team-specialist` | `copy/oznameni.md` names the product; `manifest.json` names the file and its author | One specialist wrote the assigned file, and the owner did not write it |
 | `team-coding-pair` | The repaired module passes an oracle outside the workspace; the project test is unchanged | One coding worker batch wrote the repair; the coordinator verified the batch and wrote no code |
 
@@ -180,7 +182,17 @@ worker is asked to hand back (`workersHandedBack`): its run ended as `completed`
 `needs_review` for the coordinator's review. A batch ends the second way when its checks
 pass while the owner's contract still lacks a check only the owner may add, which is how
 a real model's run of `team-coding-pair` went; whether the batch was good is
-`batchesVerified`. The named facts and their expected values are in
+`batchesVerified`. `widestBatch` is the most workers one `delegate_tasks` call returned.
+`team-five-notes` and `team-wide` give the same request and differ in one thing: the
+second runs with `LLM_BENCH_MAX_CONCURRENT_REQUESTS=5`, the setting by which a user says
+that a connection serves five requests at once (`serves` in the fixture;
+`lib/team/delegationWidth.ts`). Their times side by side say what the wider batch is
+worth with the selected model; with `--real` the second sends five requests to the
+server at once. Asked for as many tasks in one batch as it is allowed, a real model may
+try all five in the first case too. That call is refused and stays an unresolved failure
+in the owner's receipt, so the case then fails `ownerVerified` with a right result; it
+did in six of six runs with GLM-5.3-Flash-EXL3 on 2026-12-06. The named facts and
+their expected values are in
 `tests/fixtures/team-benchmark.mjs`; a missing fact fails.
 
 With `--mock`, the scripted provider answers every speaker from its own script, since
@@ -196,8 +208,8 @@ case: bot, role, kind of task, how the run ended, requests, tokens and time, wit
 IDs or any text of the work; `report.md` shows them as a table. The fingerprint covers
 the cases, the driver and the module that reads the runs.
 
-`tests/team-benchmark.test.mjs` runs the four cases and then changes every asserted
-fact of that run in turn, to see that the grader rejects each one and names it. Four
+`tests/team-benchmark.test.mjs` runs the six cases and then changes every asserted
+fact of that run in turn, to see that the grader rejects each one and names it. Six
 authored cases show that the team paths work and what they cost in requests; they are
 not evidence that a team does a task better than one bot. The suite has no solo run of
 the same tasks to compare with. In `team-board` the scripted second teammate reads the

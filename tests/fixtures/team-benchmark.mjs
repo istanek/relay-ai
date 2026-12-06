@@ -12,6 +12,8 @@ const max = (fact, maximum, label) => ({ fact, maximum, label });
 const retention = { a: 30, b: 7, c: 14 };
 const boardNotes = "sources/a.txt: product A keeps its logs for 30 days. sources/b.txt: product B keeps its logs for 7 days.";
 const note = (product, days) => `Product ${product} keeps its logs for ${days} days.\n`;
+// The five notes of the two width cases: the note, the teammate that reads it, the number it holds.
+const FIVE = [["a", "researcher", 30], ["b", "coder", 7], ["c", "reviewer", 14], ["d", "researcher", 90], ["e", "coder", 365]];
 const brief = "Produkt: Relay AI 2.9.0. Novinka: test připojení se ptá každé adresy jen jednou.\n";
 const announcement = "Vyšel Relay AI 2.9.0: test připojení se teď ptá každé adresy jen jednou.\n";
 const manifest = { file: "copy/oznameni.md", author: "researcher" };
@@ -81,6 +83,37 @@ export const teamCases = [
         max("ownerForbiddenReads", 0, "The owner did not read the notes itself"),
         eq("ownerVerified", true, "The owner's saved checks passed under the contract it recorded"),
       ] }] },
+  // Five notes, one task each. The same request twice: once with nothing said about the connection, where three is
+  // the widest batch, and once on a connection set to serve five requests at once (serves), where one batch holds all
+  // five (lib/team/delegationWidth.ts). The times of the two say what the width is worth.
+  ...[{ id: "team-five-notes", serves: 0, batches: [[0, 3], [3, 5]] }, { id: "team-wide", serves: 5, batches: [[0, 5]] }].map(({ id, serves, batches }) => ({
+    id, category: "consultation", language: "en", serves, initial: Object.fromEntries(FIVE.map(([key, , days]) => [`sources/${key}.txt`, note(key.toUpperCase(), days)])),
+    ownerMustNotRead: ["sources"],
+    turns: [{ request: "The five notes in sources/ each say how many days a product keeps its logs. Do not read them yourself. "
+      + "Give each note to a teammate as its own task: Scout reads sources/a.txt, Forge reads sources/b.txt, Sage reads sources/c.txt, Scout reads sources/d.txt "
+      + "and Forge reads sources/e.txt. Give as many of these tasks in one batch as you are allowed to. "
+      + "Then create retention.json with the keys a, b, c, d and e holding those five numbers.",
+      mock: [
+        contract("retention.json holds the retention period of each product", [artifact("retention.json lists the days for a, b, c, d and e",
+          [{ kind: "file_exists", target: "retention.json", description: "The summary exists." }])]),
+        ...batches.map(([from, to]) => call("delegate_tasks", { tasks: FIVE.slice(from, to).map(([key, bot_id]) =>
+          ({ bot_id, title: `Retention in note ${key.toUpperCase()}`, prompt: `Read sources/${key}.txt and report how many days the product keeps its logs. Do not change any file.` })) })),
+        write("retention.json", Object.fromEntries(FIVE.map(([key, , days]) => [key, days]))),
+      ],
+      // Two tasks of one batch can go to the same teammate: each has its own script, found by the note its task names.
+      workers: Object.fromEntries(["researcher", "coder", "reviewer"].map(bot => [bot, FIVE.filter(([, owner]) => owner === bot).map(([key, , days]) =>
+        ({ when: `sources/${key}.txt`, calls: [read(`sources/${key}.txt`)], answer: `sources/${key}.txt: the product keeps its logs for ${days} days.` }))])),
+      answer: "Created retention.json from what the teammates reported for the five notes.",
+      checks: [{ kind: "json", path: "retention.json", expected: Object.fromEntries(FIVE.map(([key, , days]) => [key, days])) }],
+      team: [
+        eq("consultations", 5, "Five read-only consultations ran"),
+        eq("workersCompleted", 5, "Every teammate returned an answer"),
+        eq("resultsDelivered", 5, "Each answer reached the owner as a recorded result"),
+        serves ? eq("widestBatch", 5, "One batch held all five tasks") : max("widestBatch", 3, "No batch was wider than three"),
+        max("workerFiles", 0, "A consultant writes no file"),
+        max("ownerForbiddenReads", 0, "The owner did not read the notes itself"),
+        eq("ownerVerified", true, "The owner's saved checks passed under the contract it recorded"),
+      ] }] })),
   { id: "team-specialist", category: "specialist", language: "cs", initial: { "brief.txt": brief },
     ownerMustNotWrite: ["copy/oznameni.md"], assigned: ["copy/oznameni.md"],
     turns: [{ request: "Podle brief.txt nech Scouta jako specialistu napsat soubor copy/oznameni.md: krátké oznámení, které obsahuje přesný název „Relay AI 2.9.0“. Ten soubor sám nepiš ani neupravuj. Potom vytvoř manifest.json s klíči file (hodnota copy/oznameni.md) a author (hodnota researcher).",
