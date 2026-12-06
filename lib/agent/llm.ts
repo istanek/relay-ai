@@ -45,6 +45,7 @@ import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./ste
 import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
 import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance, usableRequests } from "../team/taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
+import { thoughtCutReason } from "./runBudget";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, unusableResponseReason, workerReserveReason,
   prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
 import { closeForLimit, closeRun, endRun, recordedClosing, roundAndTimeLeft, runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
@@ -648,7 +649,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         // Unusable again with the recovery used: close on what is recorded, as a run that stopped making progress does.
         if (closesAfterUnusable(error, { aborted: Boolean(options.signal?.aborted), final, round, maxRounds, roundsRemaining: requestsLeft })) {
           updateMessage(stored.id, content, reasoning, "", "rejected");
-          closeRun(verdict, "stagnation", unusableResponseReason(error.message));
+          closeRun(verdict, "stagnation", unusableResponseReason(error.message) + (budget.thoughtLimit ? thoughtCutReason(budget.thoughtLimit) : ""));
           log("warn", "run.guard", { runId: options.runId, guard: "unusable-response", cause: error.causeKind, round });
           record({ outcome: "error", turn: error.result });
           continue;

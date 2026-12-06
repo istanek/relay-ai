@@ -737,7 +737,9 @@ anything, the app ends that request and asks again without more thinking, giving
 what it had thought so far. The chat shows the step as "Thinking limit reached". Auto, High
 and Max think as long as the model wants. The limit saves time on a model that deliberates
 at length over a simple decision; on a problem that needs the long thought, the shorter
-answer can be wrong.
+answer can be wrong, and a model may give none at all when asked again: the run then ends
+as "Needs attention" with its closing summary and says that the thinking was ended at its
+limit.
 
 The app tells you the smallest context window a local model needs to work as an agent, because
 the tool definitions travel in every request.

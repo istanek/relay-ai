@@ -110,6 +110,7 @@ export const outputCutoff = (content: string, cutOff: { name: string; argumentCh
 export function recordOutputRecovery(cfg: TurnConfig, ctx: RunContext, storedId: string, counters: RecoveryCounters, budget: OutputBudget,
   cutoff: OutputCutoff = { kind: "reasoning", tools: [] }, round?: number, strict = false, speaker: { bot: BotIdentity } = { bot: DEFAULT_BOT }): void {
   counters.outputRecoveries += 1; budget.recoveringOutput = true;
+  if (cutoff.thinkingLimit) budget.thoughtLimit = cutoff.thinkingLimit;
   if (round !== undefined) counters.lastOutputRecoveryRound = round;
   log("info", "run.guard", { runId: ctx.runId, guard: "output-recovery", kind: cutoff.kind, maxTokens: cfg.maxTokens, recovery: counters.outputRecoveries,
     ...(cutoff.thinkingLimit ? { thinkingLimit: cutoff.thinkingLimit } : {}) });

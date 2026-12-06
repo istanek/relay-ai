@@ -55,13 +55,13 @@ test("Settings and the model menu say what Low and Medium do on such a server", 
 
 const CHUNK = "Weighing whom to give which of the five small tasks, once more from the start. ".repeat(5), CHUNKS = 60;
 /** A profile whose model thinks CHUNKS chunks before its first answer unless the client leaves, then answers plainly. */
-async function fixture(env = {}) {
+async function fixture(env = {}, later = [{ content: "Scout takes the first three, Forge the other two." }]) {
   const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
   const seen = { written: 0, left: false, thinking: [] };
   const provider = await fakeProvider((body, response) => {
     if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Fixture" } }] }));
     seen.thinking.push(body.chat_template_kwargs?.enable_thinking);
-    if (seen.thinking.length > 1) return reply(response, { content: "Scout takes the first three, Forge the other two." });
+    if (seen.thinking.length > 1) return reply(response, later[Math.min(seen.thinking.length - 2, later.length - 1)]);
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.on("close", () => { if (!response.writableEnded) seen.left = true; });
     const write = () => {
@@ -127,6 +127,19 @@ test("with Low the limit is 1,024 tokens", async () => {
   assert.ok(seen.left && seen.written > limitChunks - 1 && seen.written < Math.ceil(THINKING_BUDGET.medium * THINKING_CHARS_PER_TOKEN / CHUNK.length),
     `stopped near chunk ${limitChunks}, before Medium's: ${seen.written}`);
   assert.deepEqual(seen.thinking, [true, false]);
+});
+
+test("a model that stays silent after its thought was cut ends for attention, and the reason names the limit and what to change", async () => {
+  // Asked again without thinking, a model with a hard problem sometimes returns nothing: here twice, then it sums up.
+  const { outcome, seen, rows } = await fixture({ LLM_TEST_REASONING: "low" }, [{ content: "" }, { content: "" }, { content: "It is three, I believe." }]);
+  assert.deepEqual(seen.thinking, [true, false, false, false], "the cut request, two silent ones and the closing one");
+  assert.equal(outcome.run.status, "needs_review");
+  assert.equal(outcome.run.error, "The model ended its response without an answer or a tool call. No further recovery is available in this attempt, "
+    + "so it stopped asking the model to act and closes with a summary of what is recorded. Before that the model's thinking had been ended at its "
+    + "1,024-token limit, so this summary is an answer given without further thought. A task that needs long thinking can run with Reasoning set to Auto "
+    + "or High for this connection or model.");
+  assert.equal(outcome.answer, "It is three, I believe.", "the summary is still the answer the user reads");
+  assert.deepEqual(rows.filter(row => row.role === "tool").map(row => row.name), ["recover_output", "recover_stream"]);
 });
 
 for (const [name, env] of [["Auto", {}], ["High", { LLM_TEST_REASONING: "high" }]]) {
