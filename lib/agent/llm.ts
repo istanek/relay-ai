@@ -766,7 +766,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         break;
       }
       if (turn.finishReason === "length") {
-        const cutoff = { ...outputCutoff(content, cutOff), ...(turn.thinkingLimit ? { thinkingLimit: turn.thinkingLimit } : {}) };
+        const cutoff = { ...outputCutoff(content, cutOff), ...(turn.thinkingLimit ? { thinkingLimit: turn.thinkingLimit, thought: turn.reasoning } : {}) };
         const episode = recoveryEpisode.at(progress.revision());
         if (canRecoverOutput({ ...episode, currentKind: cutoff.kind, round, maxRounds })) {
           const strict = episode.outputRecoveries === 1 && episode.lastRecoveryRound === round - 1;

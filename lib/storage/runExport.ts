@@ -106,7 +106,7 @@ function messageRecord(row: StoredMessage, run: Run, budget: ExportBudget) {
   if (Array.isArray(storedCalls) && storedCalls.length > 64) budget.note(`${path}.toolCalls`, "tool call limit", storedCalls.length, 64);
   return budget.take({ id: row.id, runId: run.id, conversationId: run.conversation_id, created: row.created, role: row.role,
     bot: row.bot_id ? { id: row.bot_id, name: row.bot_name } : bot(run.bot_snapshot), state: row.state, detail: row.detail,
-    ...(row.role === "tool" ? { name: row.name, toolCallId: row.tool_call_id, result: parse(text) ?? text } : { content: text }),
+    ...(row.role === "tool" ? { name: row.name, toolCallId: row.tool_call_id, result: withoutThought(row.name, parse(text) ?? text) } : { content: text }),
     ...(calls.length ? { toolCalls: calls } : {}), ...(observation ? { observation } : {}) }, path);
 }
 
@@ -132,6 +132,18 @@ function runDetail(run: Run, budget: ExportBudget) {
 }
 
 /** Saved receipts stay saved; diagnostics add the original evidence, rather than rerunning verification or learning. */
+/** THOUGHT_FIELD of lib/agent/outputBudget.ts, named here so that this module does not import the run loop;
+ * tests/reasoning-limit.test.mjs holds the two to one name. */
+const THOUGHT_FIELD = "thinkingSoFar";
+/** A recovery after the thinking limit hands the cut thought back to the model in its result (lib/agent/runLoopTurn.ts).
+ * That is internal reasoning, which an export leaves out: its length stays, its text does not. */
+function withoutThought(name: string, result: unknown): unknown {
+  const thought = name === "recover_output" ? record(result)[THOUGHT_FIELD] : undefined;
+  if (typeof thought !== "string") return result;
+  const { [THOUGHT_FIELD]: _text, ...rest } = record(result);
+  return { ...rest, [`${THOUGHT_FIELD}Chars`]: thought.length };
+}
+
 export function buildRunExport(run: Run) {
   const budget = new ExportBudget(), parsed = parse(runWithCurrentOperations(run).receipt), saved = record(parsed);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) budget.note("receipt", "saved receipt unavailable or invalid");

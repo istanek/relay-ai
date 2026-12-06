@@ -245,8 +245,10 @@ export const THINKING_CHARS_PER_TOKEN = 4;
  * takes no thinking budget, which is every OpenAI-compatible server but a llama-server that caps thinking per request.
  * Such a server thinks until the response limit: an owner deciding whom to give five small tasks thought 16,384 tokens,
  * 386 s, before the app could ask again (GLM-5.3-Flash-EXL3, 2026-12-05). With a limit the request is ended when the
- * streamed thinking passes it with nothing said or called yet, and the run asks again without thinking, as it does after
- * a response cut off at its limit (streamCompatible in provider.ts; recordOutputRecovery in lib/agent/runLoopTurn.ts).
+ * streamed thinking passes it with nothing said or called yet, and the run asks again without more thinking, handing the
+ * model what it had thought, through the recovery of a response cut off at its limit (streamCompatible in provider.ts;
+ * recordOutputRecovery in lib/agent/runLoopTurn.ts). The limit bounds time, not difficulty: on a puzzle that model could
+ * not finish thinking about in 240 s, Low and Medium answered in 47 and 85 s, and wrongly.
  * None under a floor, where thinking is off already, and none for Auto, On, High or Max: those think as before.
  */
 export function enforcedThinkingLimit(request: ReasoningRequest): number | undefined {
