@@ -34,9 +34,12 @@ export function canRecoverStream(error: unknown, gate: { aborted: boolean; final
  * recorded evidence. A tool call written as text is not here; its text stands as the answer. Without a request left,
  * or in the closing turn itself, the error ends the run as before.
  */
+/** An unusable response that is still text the model said: with its one recovery used, the text stands as the answer. */
+export const standsAsAnswer = (error: InterruptedModelStreamError): boolean => error.causeKind === "text_call" || error.causeKind === "discarded";
+
 export function closesAfterUnusable(error: unknown, gate: { aborted: boolean; final: boolean; round: number; maxRounds: number; roundsRemaining: () => number },
 ): error is InterruptedModelStreamError {
-  return error instanceof InterruptedModelStreamError && error.causeKind !== "text_call" && !gate.aborted && !gate.final
+  return error instanceof InterruptedModelStreamError && !standsAsAnswer(error) && !gate.aborted && !gate.final
     && gate.round < gate.maxRounds && gate.roundsRemaining() >= 1;
 }
 
@@ -47,19 +50,22 @@ const EMPTY_NEXT = "Continue the original task from completed results, with brie
 
 /**
  * The tokens a response generated that the server returned neither as thinking, text nor a call: an "empty" response
- * that was not empty. Known when the response had no thinking, or the server counted its thinking itself (llama.cpp
- * does not: lib/models/turnTelemetry.ts estimates it there); otherwise 0.
+ * that was not empty, or text with a call after it that never arrived. Text that came back accounts for at most one
+ * token a byte, so the count is a floor. Known when the response had no thinking, or the server counted its thinking
+ * itself (llama.cpp does not: lib/models/turnTelemetry.ts estimates it there); otherwise 0.
  */
 export function discardedOutputTokens(result: TurnResult): number {
   const generated = result.completionTokens;
-  // Text that came back, even blank, was returned: only a response with nothing in it had its output dropped.
-  if (!(generated > 0) || result.content || result.toolCalls.length) return 0;
-  if (!result.reasoning.trim()) return generated;
-  const thought = result.telemetry?.source === "llama.cpp" ? null : result.telemetry?.reasoningTokens;
-  return typeof thought === "number" ? Math.max(0, generated - thought) : 0;
+  if (!(generated > 0) || result.toolCalls.length) return 0;
+  const thought = !result.reasoning.trim() ? 0 : result.telemetry?.source === "llama.cpp" ? null : result.telemetry?.reasoningTokens;
+  return typeof thought === "number" ? Math.max(0, generated - thought - Buffer.byteLength(result.content)) : 0;
 }
-/** From this many on, the tokens were a call and not an end marker with a line break or two. */
+/** From this many on, the tokens of a response with nothing in it were a call and not an end marker with a line break or two. */
 export const DISCARDED_OUTPUT_FROM = 4;
+/** After text, from this many on: a model said what it would do ("I will check it with a script") and the call that
+ * followed never arrived, so the sentence read as its whole answer (the owner's chat of 2026-12-06: a 12 s run that the
+ * reviewer held back as not addressing the request). */
+export const DISCARDED_AFTER_TEXT_FROM = 16;
 
 /**
  * After a response whose output the server discarded. A server that drops a call to a tool it was not offered returns
@@ -89,6 +95,10 @@ const STREAM_RECOVERY: Record<InterruptedModelStreamError["causeKind"], { label:
     detail: () => "The model wrote a tool call as text instead of calling the tool, so nothing ran. Continuing once from the last completed action; earlier actions will not be replayed.",
     instruction: "The previous response wrote a tool call as text (<tool_call>), so nothing ran. Call the tool itself instead of writing the call in the answer, "
       + "or give a final answer if the work is verified. Do not repeat completed actions, restart the task or expand its scope." },
+  // What the model is told and what the step says come from the count of what was dropped: recordStreamRecovery.
+  discarded: { label: "Recovering a call the server dropped", flags: { interrupted: false, discarded: true },
+    replaced: "Replaced: the server returned the text and none of what the model generated after it, so nothing ran.",
+    detail: () => `The server returned only the text of the response. Its ${DISCARDED}`, instruction: discardedOutputHint([]) },
   source_batch: { ...PROVIDER_INTERRUPTED, replaced: "Replaced: the requested read batch would not fit the context.",
     detail: () => `The requested read batch left too little context for useful source results. Its ${DISCARDED}`,
     instruction: "The requested batch was too large for this context and none of its actions ran. Retry with just one read_file call in the next response. Use completed results from earlier responses; do not repeat completed actions." },
@@ -113,7 +123,7 @@ export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: Ru
   ledger.rounds++; ledger.promptTokens += error.result.promptTokens; ledger.completionTokens += error.result.completionTokens;
   // This request has not returned any executable calls. Earlier completed
   // tools remain in history; never replay them or salvage truncated JSON.
-  const discarded = error.causeKind === "empty" ? discardedOutputTokens(error.result) : 0;
+  const discarded = error.causeKind === "empty" || error.causeKind === "discarded" ? discardedOutputTokens(error.result) : 0;
   const plain = STREAM_RECOVERY[error.causeKind];
   const { label, flags, replaced, instruction, ...recovery } = discarded < DISCARDED_OUTPUT_FROM ? plain
     : { ...plain, instruction: discardedOutputHint(offered), detail: (change: string) => discardedDetail(discarded, change) };

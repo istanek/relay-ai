@@ -135,7 +135,7 @@ test('prose beside a text tool call is an answer, not an unusable response', asy
 // a research bot asked to support its answer called write_file and execute_code, which it is not given, until the run
 // closed for attention. Told what happened and which tools it has, it took a step it can take (owner's go-ahead to
 // continue the plan, 2026-12-06; measured by replaying recorded requests: empty 16 of 20, then 0 of 20).
-const { DISCARDED_OUTPUT_FROM, discardedOutputHint, discardedOutputTokens } = await import('../lib/agent/runLoopTurn.ts');
+const { DISCARDED_AFTER_TEXT_FROM, DISCARDED_OUTPUT_FROM, discardedOutputHint, discardedOutputTokens } = await import('../lib/agent/runLoopTurn.ts');
 /** A response with no text and no call whose usage counts `tokens` generated ones. */
 function silent(response, tokens, thought) {
   response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -183,8 +183,58 @@ test('the tokens a server discarded are counted only where the count is known', 
   assert.equal(discardedOutputTokens(turn({ completionTokens: 61, reasoning: 'Thinking.', telemetry: { source: 'llama.cpp', reasoningTokens: 58 } })), 0,
     "llama.cpp's thinking count is the app's estimate");
   assert.equal(discardedOutputTokens(turn({ completionTokens: 56, reasoning: 'Thinking.', telemetry: { source: 'openai', reasoningTokens: 61 } })), 0);
-  assert.equal(discardedOutputTokens(turn({ completionTokens: 20, content: ' \n' })), 0, 'text came back, even blank');
+  // Text that came back accounts for at most one token a byte: the rest was generated and not returned.
+  assert.equal(discardedOutputTokens(turn({ completionTokens: 20, content: ' \n' })), 18);
+  assert.equal(discardedOutputTokens(turn({ completionTokens: 297, content: 'I will check it with a script.' })), 267);
+  assert.equal(discardedOutputTokens(turn({ completionTokens: 12, content: 'Saved sample.txt and read back saved.' })), 0, 'an answer');
+  assert.equal(discardedOutputTokens(turn({ completionTokens: 5, content: 'ěščřž' })), 0, 'bytes, not characters');
   assert.equal(discardedOutputTokens(turn({ completionTokens: 20, toolCalls: [{ id: 'call', type: 'function', function: { name: 'read_file', arguments: '{}' } }] })), 0);
   assert.equal(discardedOutputTokens(turn({})), 0);
   assert.equal(DISCARDED_OUTPUT_FROM, 4, 'an end marker and a line break or two are not a call');
+  assert.equal(DISCARDED_AFTER_TEXT_FROM, 16);
+});
+
+/** Text, then a normal stop whose usage counts `tokens` generated ones: more than the text accounts for. */
+function said(response, text, tokens) {
+  response.writeHead(200, { 'content-type': 'text/event-stream' });
+  response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\r\n\r\n`);
+  response.end(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 100, completion_tokens: tokens, completion_tokens_details: { reasoning_tokens: 0 } } })}\r\n\r\ndata: [DONE]`);
+}
+
+// The owner's chat of 2026-12-06: "I will check it with a script", then a call to a tool the bot is not given, which the
+// server dropped. The sentence came back alone and read as the whole answer.
+test('text followed by a call the server dropped is not the answer: the model is told once, with the tools it is offered', async () => {
+  let offered;
+  const f = await setup((body, response, count) => {
+    if (count === 1) { offered = body.tools.map(tool => tool.function.name); return said(response, 'I will check it with a script.', 297); }
+    assert.equal(JSON.parse(recoveryNote(body.messages, 'recover_stream')).instruction, discardedOutputHint(offered));
+    // The model reads what it said, then that what followed did not run.
+    const announced = body.messages.findIndex(message => message.role === 'assistant' && message.content === 'I will check it with a script.');
+    assert.ok(announced > 0 && body.messages[announced + 1].content.endsWith(recoveryNote(body.messages, 'recover_stream')));
+    reply(response, { content: 'I am not given a tool that runs a script, so the count stays unverified.' });
+  });
+  const result = await f.run();
+  assert.equal(result.status, 'completed'); assert.equal(f.provider.requests.length, 2);
+  const rows = listMessages(f.conversation.id);
+  const [recovery] = rows.filter(row => row.name === 'recover_stream');
+  assert.deepEqual(JSON.parse(recovery.content), { interrupted: false, discarded: true, incompleteCallsExecuted: false, instruction: discardedOutputHint(offered) });
+  assert.match(recovery.detail, /^The model generated 267 tokens that the server returned neither as text nor as a call to an offered tool: /);
+  const rejected = rows.find(row => row.role === 'assistant' && row.state === 'rejected');
+  assert.equal(rejected.content, 'I will check it with a script.', 'the record keeps what the model said');
+  assert.equal(rows.at(-1).content, 'I am not given a tool that runs a script, so the count stays unverified.');
+});
+
+test('a second such response in a row is not recovered again: its text stands as the answer', async () => {
+  const f = await setup((_body, response) => said(response, 'I will check it with a script.', 297));
+  const result = await f.run();
+  assert.equal(result.status, 'completed'); assert.equal(f.provider.requests.length, 2);
+  assert.equal(listMessages(f.conversation.id).filter(row => row.name === 'recover_stream').length, 1);
+});
+
+test('an answer whose tokens its text accounts for is an answer', async () => {
+  const f = await setup((_body, response) => said(response, 'Nothing needed saving: sample.txt already holds the word saved.', 24));
+  const result = await f.run();
+  assert.equal(result.status, 'completed'); assert.equal(f.provider.requests.length, 1);
+  assert.equal(listMessages(f.conversation.id).some(row => row.name === 'recover_stream'), false);
 });

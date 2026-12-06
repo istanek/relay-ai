@@ -49,7 +49,8 @@ import { thoughtCutReason } from "./runBudget";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, unusableResponseReason, workerReserveReason,
   prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
 import { closeForLimit, closeRun, endRun, recordedClosing, roundAndTimeLeft, runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
-import { closesAfterUnusable, isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery,
+import { closesAfterUnusable, discardedOutputTokens, DISCARDED_AFTER_TEXT_FROM, standsAsAnswer, isContextRejection, canRecoverStream, recordStreamRecovery,
+  canRecoverOutput, recordOutputRecovery,
   outputCutoff } from "./runLoopTurn";
 import { InterruptedModelStreamError } from "../models/interruptedStream";
 import { encodeAnswerDetail, onlyTextToolCalls, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
@@ -622,6 +623,11 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (!final && turn.finishReason === "stop" && !turn.toolCalls.length && onlyTextToolCalls(turn.content)) {
           throw new InterruptedModelStreamError(turn, "text_call");
         }
+        // Text, then output the server returned none of: most likely a call to a tool it was not offered, which it dropped.
+        const saidAndDropped = turn.content.trim() && !turn.toolCalls.length && discardedOutputTokens(turn) >= DISCARDED_AFTER_TEXT_FROM;
+        if (!final && turn.finishReason === "stop" && saidAndDropped) {
+          throw new InterruptedModelStreamError(turn, "discarded");
+        }
         // Do not commit a whole batch when even a small useful source result
         // cannot fit beside its call list. No call in this response has run;
         // the bounded recovery asks the model for one read instead.
@@ -665,7 +671,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         }
         if (error instanceof OutputLimitError && !options.signal?.aborted) {
           turn = error.result; cutOffTool = true; cutOff = error.cutOff;
-        } else if (error instanceof InterruptedModelStreamError && error.causeKind === "text_call" && !options.signal?.aborted) {
+        } else if (error instanceof InterruptedModelStreamError && standsAsAnswer(error) && !options.signal?.aborted) {
           // The one recovery of this episode is used: the text stands as the answer, and the completion check judges it.
           turn = error.result;
         } else {
