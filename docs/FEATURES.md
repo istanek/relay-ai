@@ -755,6 +755,13 @@ key store (DPAPI on Windows, Keychain on macOS); `config.env` keeps only a marke
 `<profile>\backups\`, keeping the last seven. The copy is written under a temporary name and
 renamed only when it is complete, so an interrupted backup never replaces a good one.
 
+**What is kept of a deleted chat** is a row of numbers for each of its runs: which bot and model
+worked in which role, how the run ended, when, and how many requests and tokens it used. No
+title, message, file name or other text, and nothing that leads back to the chat. A team's
+record would otherwise vanish with every chat you tidy away. Nothing is kept of a chat you
+delete together with what the bots learned from it, and **Keep outcome counts of deleted
+chats** in Settings turns the record off and deletes what it holds.
+
 **Deleting a chat** erases its messages from the database file itself (SQLite `secure_delete`
 and the search index's own secure delete, written through at once rather than when the app
 quits), not just from the list. The last seven backups taken before still hold it until newer

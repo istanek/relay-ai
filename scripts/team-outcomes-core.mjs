@@ -1,7 +1,7 @@
 // How each bot and model did, by role and kind of task, read from recorded runs. Observational only: it calls no
 // model, writes nothing and never searches for a profile; the caller hands it an explicit database handle.
 // Reports hold bot IDs and names, connection IDs, model names, counts and times: no prompt, answer, path or error text.
-import { teamRunRows } from "../lib/review/jevOutcomeEvaluation.ts";
+import { archivedTeamRows, teamRunRows } from "../lib/review/jevOutcomeEvaluation.ts";
 
 // One row per recorded run of a task, computed in the app's library so that the app can count the same way.
 export { teamRunRows };
@@ -81,14 +81,17 @@ export const TEAM_OUTCOME_LIMITS = [
   "A delegated run that wrote no file counts as a consultation, a specialist that failed before its first write included.",
   "Kind is the recorded workflow (coding team, contract, neither), not a judgment of what the request was about.",
   "Missing usage is unknown, not zero; token sums are partial when requestsWithCompleteUsage is below requests.",
-  "Deleted chats take their runs with them, so the history a user tidied is not in the numbers.",
+  "Runs of deleted chats are counted from what the app kept of them at deletion: counts, no text. A chat deleted together with what the bots learned from it, "
+    + "with that record switched off, or before it existed, is not in the numbers.",
 ];
 
 /** Explicit read-only handle. A database without the task tables is reported as unmeasured, never as zero runs. */
 export function readTeamOutcomes(handle, options = {}) {
-  const { available, truncated, rows } = teamRunRows(handle, options);
+  const live = teamRunRows(handle, options), { available, truncated } = live;
+  // The kept runs of deleted chats, by the same `since`; the task limit is for the chats that still exist.
+  const archived = available ? archivedTeamRows(handle, { since: options.since }) : [], rows = [...archived, ...live.rows];
   return { schema: "team-outcomes-v1", provenance: "observational_runtime_metadata", causalBenefitEstablished: false,
-    measurementAvailable: available, truncated, ...aggregateTeamOutcomes(rows), limits: TEAM_OUTCOME_LIMITS };
+    measurementAvailable: available, truncated, ...aggregateTeamOutcomes(rows), archivedRuns: archived.length, limits: TEAM_OUTCOME_LIMITS };
 }
 
 const share = (part, whole) => whole ? `${part}/${whole}` : "0/0";
@@ -103,7 +106,8 @@ export function teamOutcomesMarkdown(report) {
   const ends = group => Object.entries(group.statuses).sort(([a], [b]) => a.localeCompare(b)).map(([status, runs]) => `${status} ${runs}`).join(", ");
   return ["# Team outcomes", "",
     `${plural(report.totals.tasks, "task")}, ${plural(report.totals.ownerRuns, "owner run")} and ${plural(report.totals.workerRuns, "worker run")}${report.truncated ? " (older tasks left out by the limit)" : ""}.`,
-    "Recorded runs only; an association here is not a cause.", "",
+    "Recorded runs only; an association here is not a cause.",
+    ...(report.archivedRuns ? [`${plural(report.archivedRuns, "run")} of these are from deleted chats, kept as counts.`] : []), "",
     "## By bot, model, role and kind", "",
     "| bot | model | role | kind | runs | outcome | ended as | requests | median s |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ...report.groups.map(group => `| ${cell(group.botName || group.botId)} | ${cell(group.model)} | ${group.role} | ${group.kind} | ${group.runs} | ${outcome(group)} | ${ends(group)} | ${group.requests} | ${seconds(group.elapsedMs.median)} |`),

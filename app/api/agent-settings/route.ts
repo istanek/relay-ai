@@ -69,13 +69,17 @@ export async function POST(request: Request) {
     if (body.saveAttachments !== undefined && typeof body.saveAttachments !== "boolean") throw new Error("Choose whether to save chat attachments into the workspace.");
     // An older client that does not send the switch keeps the saved choice.
     const saveAttachments = body.saveAttachments ?? harnessSettings().saveAttachments;
+    if (body.keepTeamOutcomes !== undefined && typeof body.keepTeamOutcomes !== "boolean") {
+      throw new Error("Choose whether to keep outcome counts of deleted chats.");
+    }
+    const keepTeamOutcomes = body.keepTeamOutcomes ?? harnessSettings().keepTeamOutcomes;
     // Jev's three parts, the same way: absent keeps what is saved (lib/storage/harnessSettings.ts jevEnabled).
     const jev = (key: "jevStartChecks" | "jevAssistance" | "jevAnswerReview") => {
       if (body[key] !== undefined && typeof body[key] !== "boolean") throw new Error("Choose which Jev checks to use.");
       return body[key] ?? harnessSettings()[key];
     };
     const settings: HarnessSettings = { maxTaskRequests, maxRounds: body.maxRounds, maxRunSeconds: body.maxRunSeconds, contextTokens: body.contextTokens,
-      maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode, saveAttachments,
+      maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode, saveAttachments, keepTeamOutcomes,
       jevStartChecks: jev("jevStartChecks"), jevAssistance: jev("jevAssistance"), jevAnswerReview: jev("jevAnswerReview") };
     if (newKey || body.removeTypeSafeKey === true) values.TYPESAFE_API_KEY = newKey;
     if (body.removeTypeSafeKey === true) cleared.add("TYPESAFE_API_KEY");

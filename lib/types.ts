@@ -151,6 +151,9 @@ export type SettingsStep = { before: SettingsBase; after: SettingsBase };
 export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxRunSeconds: number; contextTokens: number; maxOutputTokens: number; reducerEndpoint: string; reducerModel: string; typeSafeEnabled: boolean; typeSafeModel: string; approvalMode: "auto" | "ask";
   /** Copy chat attachments into the workspace's attachments/ folder when a message is sent (lib/prompt/attachmentFiles.ts). */
   saveAttachments: boolean;
+  /** Keep how a deleted chat's runs went, as counts without any text, for the team outcome report (team_outcome_archive in
+   * lib/storage/db.ts). Turning it off deletes the counts kept so far. */
+  keepTeamOutcomes: boolean;
   /**
    * Jev's three jobs, each switched on its own under typeSafeEnabled (lib/storage/harnessSettings.ts jevEnabled): routing and
    * request checks before work starts, suggestions and content checks during it, and the final answer review.
