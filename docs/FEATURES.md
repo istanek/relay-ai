@@ -698,7 +698,9 @@ Point the app at whatever you have:
   stop a running model. For each model the library also shows how to run the same file
   under Ollama, LM Studio, vLLM or SGLang if you would rather. Settings → Local models shows the
   context window the server actually gave you and what limited it, and the measured speed of your
-  recent runs at each reasoning level.
+  recent runs at each reasoning level. On Linux the app manages a vLLM server instead, and **Settings >
+  Local models > Advanced > vLLM engine** checks for a newer vLLM and updates it in its Python
+  environment, keeping torch and CUDA as they are.
 - **Ollama**, local or on your network, with bounded LAN discovery.
 - **Any OpenAI-compatible endpoint**, and Anthropic's API.
 - **A router with several ports**, such as NVIDIA PAIR, as one connection: **Add connection →

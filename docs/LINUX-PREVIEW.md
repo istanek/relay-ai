@@ -97,8 +97,9 @@ not that session.
 ## Local inference through vLLM
 
 On Linux, **Settings > Local models** manages a vLLM server (`lib/models/vllmRuntime.ts`). The app does not install
-or replace Python, CUDA or vLLM: it starts and stops the vLLM that an existing Python environment provides. GGUF
-files and llama.cpp are the Windows and macOS path and are not accepted here.
+or replace Python or CUDA: it starts and stops the vLLM that an existing Python environment provides, and can update
+that vLLM (see **Updating vLLM** below). GGUF files and llama.cpp are the Windows and macOS path and are not accepted
+here.
 
 **Advanced** holds the launch settings (`lib/models/vllmSettings.ts`) in two levels. In view are the ones that
 change with the model: the context window, the GPU memory fraction, concurrent sequences, and whether the last
@@ -166,6 +167,28 @@ too, so choose a complete toolchain, not a compiler alone. When the server log c
 rotates across three files of at most 256 KiB each. Request logging is switched off, known secrets are masked
 before a line is stored, and the last failure is shown again after the app restarts. The stored status never makes
 the app treat an old process ID as its own.
+
+### Updating vLLM
+
+**Advanced** starts with the **vLLM engine** card (`lib/models/vllmEngine.ts`, `app/VllmEngine.tsx`). It shows the
+vLLM, torch and FlashInfer versions of the configured environment; **Check for updates** asks PyPI for the latest
+vLLM release. **Review update to** a newer version, or **Return to** the version before the last update, first runs a
+dry run and lists every package the install would change; nothing is installed until **Update to vLLM** is chosen.
+
+- Installs use `uv`, as FlashInfer's own install commands do. The app looks for it next to the environment's Python,
+  on `PATH`, in `~/.local/bin`, in `~/.cargo/bin` and among the mise shims. An environment without `uv` shows how to
+  get it and cannot be updated from the app.
+- torch, torchvision, torchaudio, torchcodec, Triton and the `nvidia-*` CUDA libraries are pinned to the installed
+  versions for every install. A vLLM release that needs others is refused at the dry run with uv's explanation;
+  such a change is a new environment, made by hand.
+- When the install changes `flashinfer-python`, the app reinstalls the precompiled kernels that the environment had
+  (`flashinfer-cubin`, `flashinfer-jit-cache`) for the new version with `python -m flashinfer install-cubin-wheel`
+  and `install-jit-cache-wheel`, then checks that `import vllm` reports the new version.
+- Before installing, the environment's package list is saved next to the server log as
+  `vllm-packages-before-<time>.txt`; a failed update says that the environment may be partly updated and names
+  that file. The version replaced by the last update is offered under **Return to**.
+- The update is refused while a managed model runs, loads or stops, or an agent task runs. Until it finishes, Load,
+  startup restore and saving the vLLM settings are refused. The update log stays on the card.
 
 Sizing is yours to choose: a larger context window and more concurrent sequences need more memory, every bot that
 shares the server adds to its cache, and on a unified-memory device the desktop needs room too. The app binds the
