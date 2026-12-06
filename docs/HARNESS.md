@@ -277,7 +277,12 @@ when it answers, a specialist when this run has written every assigned file (`mi
 verifies: the owner verifies what they delivered.
 
 - A task without `outputs` is a consultation. Consultations run in parallel; at most three delegated workers of one
-  parent run at a time.
+  parent run at a time. A connection the user set to serve two or more requests at once
+  (`LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS`) lets more than three work at once when each of them has a place of
+  its own on such a connection, eight at most (`widthProblem` in `lib/team/delegationWidth.ts`); the owner's team card names the teammates it serves
+  (`widthLine`). With nothing set the limit and its two messages are unchanged, and so is the definition of
+  `delegate_tasks`: only where some connection is so set does an owner read one that takes up to eight tasks
+  (`delegationTool` in `lib/tools/tools.ts`).
 - A task with `outputs` (up to 8 exact files, `MAX_OUTPUTS`) is a specialist assignment. No file has two authors, and
   in a coding task code is never a specialist output (`isCodeArtifact`): it goes to the coding worker, whose work is
   reviewed and verified. Specialists take turns, because the writer lease covers the whole workspace; before the first

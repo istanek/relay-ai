@@ -38,15 +38,20 @@ try {
     const { fakeProvider, reply } = await import("../tests/helpers.mjs");
     provider = await fakeProvider((body, response) => {
       if (!body.stream) return response.end(JSON.stringify({ choices: [{ message: { content: "Benchmark" } }], usage: { prompt_tokens: 10, completion_tokens: 2 } }));
-      // Teammates work at the same time, so each speaker has its own place in its own script.
-      const who = speaker(body), script = who === "owner" ? { calls: activeTurn.mock, answer: activeTurn.answer } : activeTurn.workers?.[who];
-      const step = steps.get(who) ?? 0;
+      // Teammates work at the same time, so each speaker has its own place in its own script. A teammate with two
+      // tasks at once has a script for each, found by what the task names (`when`).
+      const who = speaker(body), scripts = who === "owner" ? { calls: activeTurn.mock, answer: activeTurn.answer } : activeTurn.workers?.[who];
+      const asked = Array.isArray(scripts) ? (body.messages ?? []).filter(message => message.role === "user").map(message => String(message.content)).join("\n") : "";
+      const script = Array.isArray(scripts) ? scripts.find(item => asked.includes(item.when)) : scripts;
+      const place = `${who}\n${script?.when ?? ""}`, step = steps.get(place) ?? 0;
       const action = script?.calls[step];
-      if (action && body.tools?.length) { steps.set(who, step + 1); return reply(response, { calls: [action].flat() }); }
+      if (action && body.tools?.length) { steps.set(place, step + 1); return reply(response, { calls: [action].flat() }); }
       reply(response, { content: script?.answer ?? "Nothing is scripted for this speaker." });
     });
     process.env.LLM_BENCH_URL = provider.url;
   }
+  // A case on a connection that serves several requests at once: the setting a user would write for it.
+  if (scenario.serves) process.env.LLM_BENCH_MAX_CONCURRENT_REQUESTS = String(scenario.serves);
   database = await import("../lib/storage/db.ts");
   const { beginRun } = await import("../lib/agent/runs.ts");
   const { executeRun } = await import("../lib/agent/execution.ts");
@@ -96,6 +101,9 @@ try {
       boardReads: Number(boardReads), repeatedReads: [...readBy.values()].reduce((sum, count) => sum + count - 1, 0),
       // A coding worker hands back for review as often as it completes; a consultant or a specialist is asked to complete.
       workersHandedBack: children.filter(handedBack).length,
+      // The most workers one delegate_tasks call returned: how wide the owner's widest batch was.
+      widestBatch: Math.max(0, ...messages.filter(row => row.role === "tool" && row.name === "delegate_tasks" && row.state === "done")
+        .map(row => { try { return JSON.parse(row.content.replace(/^@@obs:[A-Za-z0-9_]+@@\n/, "")).workers.length; } catch { return 0; } })),
       // Read from the saved receipt the way the outcome report reads a profile, not from the run's own claim.
       ownerVerified: owners.at(-1)?.verified === true,
       assignedFilesByWorker: (scenario.assigned ?? []).filter(path => written.has(path)).length,

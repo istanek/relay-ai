@@ -16,6 +16,8 @@ import { getBot } from "./bots";
 import { botIdentity, type BotProfile } from "./botTypes";
 import { localModelChanging } from "../models/localModels";
 import { contextLimit, resolveEndpoint } from "../models/provider";
+import { statedConcurrency } from "../models/inferenceAdmission";
+import { MAX_WIDTH, placesServed, widthProblem, type WorkerSeat } from "./delegationWidth";
 import { assertGoogleConversationAccess, bindGoogleWorkerConversation, inheritGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { attachmentImageEvidence, MAX_DELEGATED_IMAGES, readImageEvidence } from "../tools/imageEvidence";
 import { NOT_VERIFIED, reviewReason, reviewRoute, reviewSummary, runReview } from "../review/reviewPresentation";
@@ -119,6 +121,23 @@ function workerUsage(stats: string) {
   return usage;
 }
 
+/** A connection's name for a message; its ID when it is no longer configured. */
+const connectionLabel = (id: string) => { try { return resolveEndpoint(id).label; } catch { return id; } };
+
+/**
+ * Where each task's requests wait, as the batch resolves it (the teammate's own connection, else the owner's), and the
+ * check that the batch fits beside the parent's active workers: three at once, and more only on a connection the user
+ * set to serve several requests at once (delegationWidth.ts).
+ */
+function batchPlaces(tasks: DelegatedTask[], parent: AgentRun, context: ToolContext) {
+  const taskEndpoint = (task: DelegatedTask) => resolveEndpoint((task.bot_id ? getBot(task.bot_id).endpoint : "") || context.endpoint || parent.endpoint);
+  const seat = (connection: string, label: string): WorkerSeat => ({ connection, label, serves: placesServed(statedConcurrency(connection)) });
+  const added = tasks.map(task => { const endpoint = taskEndpoint(task); return seat(endpoint.id, endpoint.label); });
+  const active = () => (db().prepare("SELECT r.endpoint FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE d.parent_run_id=? AND r.status='running'")
+    .all(parent.id) as { endpoint: string }[]).map(row => seat(row.endpoint, connectionLabel(row.endpoint)));
+  return { taskEndpoint, assertCapacity: () => { const problem = widthProblem(active(), added); if (problem) throw new Error(problem); } };
+}
+
 export function delegatedRuns(parentRunId: string): (AgentRun & { title: string })[] {
   return db().prepare(`SELECT r.*, d.title FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE d.parent_run_id=? ORDER BY r.started, r.id`).all(parentRunId) as (AgentRun & { title: string })[];
 }
@@ -129,11 +148,10 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
   const parent = context.runId ? getRun(context.runId) : null;
   if (isWorker() || !parent || parent.status !== "running" || parent.conversation_id !== context.conversationId || !context.signal) throw new Error("Delegation requires an active parent run.");
   context.signal.throwIfAborted();
-  if (!tasks.length || tasks.length > 3) throw new Error("Delegate one to three independent tasks per batch.");
-  const activeWorkers = () => (db().prepare("SELECT count(*) AS count FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE d.parent_run_id=? AND r.status='running'").get(parent.id) as { count: number }).count;
-  const assertCapacity = () => { if (activeWorkers() + tasks.length > 3) throw new Error("At most three delegated workers may run concurrently. Wait for the active batch before assigning another."); };
-  assertCapacity();
+  if (tasks.length > MAX_WIDTH) throw new Error(`Delegate at most ${MAX_WIDTH} tasks per batch.`);
   const sender: BotProfile = context.bot ?? (parent.bot_snapshot ? JSON.parse(parent.bot_snapshot) : getBot());
+  const { taskEndpoint, assertCapacity } = batchPlaces(tasks, parent, context);
+  assertCapacity();
   // Validate the destination and source-account grants before decoding/copying images.
   // Image reads await outside the SQLite transaction; the complete batch is still
   // reserved synchronously before any provider request or child execution.
@@ -163,7 +181,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       const target = task.bot_id ? getBot(task.bot_id) : sender;
       if (target.id !== sender.id && !sender.teammates.includes(target.id)) throw new Error("This bot is not an allowed teammate. Check the team settings.");
       assertGoogleConversationAccess(context.conversationId, target.id);
-      const endpoint = resolveEndpoint((task.bot_id ? target.endpoint : "") || context.endpoint || parent.endpoint);
+      const endpoint = taskEndpoint(task);
       if (localModelChanging(endpoint.baseUrl)) throw new Error("The teammate's model is still loading.");
       const conversation = createConversation(`Worker: ${task.title}`, target.id);
       bindGoogleWorkerConversation(conversation.id);

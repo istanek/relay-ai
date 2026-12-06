@@ -1,8 +1,9 @@
 import type { BotProfile } from "./botTypes";
 import { connectionUrls, listedModel, modelOffered, routedEndpoint } from "../models/modelAvailability";
-import { inferencePolicy } from "../models/inferenceAdmission";
+import { inferencePolicy, statedConcurrency } from "../models/inferenceAdmission";
 import { serverId } from "../models/serverRole";
 import { isLocalHost } from "../models/localHost";
+import { placesServed, widthLine } from "./delegationWidth";
 
 /**
  * What an owner is told about its teammates' models. The prompt head names each teammate and its specialty
@@ -30,9 +31,10 @@ export type TeamConnections<E extends Endpoint> = { resolve: (id: string) => E; 
 type Current<E extends Endpoint> = { endpoint: E; model: string };
 
 /** One teammate as the card states it. own: it has a model of its own; without one it answers with the owner's.
- * lane: the server and model its requests wait for, where that server answers one request at a time. */
+ * lane: the server and model its requests wait for, where that server answers one request at a time.
+ * serves: how many requests its connection is set to serve at once, when two or more (lib/team/delegationWidth.ts). */
 export type TeamMate = { id: string; name: string; own: boolean; model: string; connection: string; window?: number;
-  state?: "unloaded" | "not_offered" | "no_connection"; lane?: string };
+  state?: "unloaded" | "not_offered" | "no_connection"; lane?: string; serves?: number };
 
 const FAILS = "a task given to it fails until that changes";
 const STATE: Record<NonNullable<TeamMate["state"]>, string> = {
@@ -58,6 +60,15 @@ export function teamCardText(mates: TeamMate[]): string {
   const lanes = new Map<string, string[]>();
   for (const mate of mates) if (mate.lane) lanes.set(mate.lane, [...(lanes.get(mate.lane) ?? []), mate.name]);
   for (const names of lanes.values()) if (names.length > 1) lines.push(`${listed(names)} ${ONE_AT_A_TIME}`);
+  // A connection the user set to serve several requests at once: its teammates work at the same time, and a batch
+  // may be wider. A teammate whose task would fail is not counted among them.
+  const wide = new Map<string, { serves: number; names: string[] }>();
+  for (const mate of mates) if (mate.serves && mate.state !== "not_offered" && mate.state !== "no_connection") {
+    const entry = wide.get(mate.connection) ?? { serves: mate.serves, names: [] };
+    entry.names.push(mate.name);
+    wide.set(mate.connection, entry);
+  }
+  for (const [connection, { serves, names }] of wide) lines.push(widthLine(connection, serves, names));
   return [TEAM_CARD_LABEL, ...lines].join("\n");
 }
 
@@ -78,6 +89,8 @@ async function teamMate<E extends Endpoint>(mate: BotProfile, current: Current<E
   let endpoint: E;
   try { endpoint = own ? connections.resolve(mate.endpoint) : current.endpoint; } catch { return { ...base, connection: "", state: "no_connection" }; }
   const facts: TeamMate = { ...base, connection: endpoint.label };
+  const serves = placesServed(statedConcurrency(endpoint.id));
+  if (serves) facts.serves = serves;
   try {
     if (own && endpoint.type !== "anthropic" && connectionUrls(endpoint).every(url => isLocalHost(new URL(url).hostname))) {
       const { offered, listed: entry } = await modelOffered(endpoint, model, signal);

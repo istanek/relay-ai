@@ -70,6 +70,10 @@ test("the scripted team suite drives real delegation, a specialist and a coding 
     const roles = id => byId[id].team.map(run => `${run.bot}:${run.role}`).sort();
     assert.deepEqual(roles("team-consultations"), ["coder:consultation", "researcher:consultation", "reviewer:consultation", "spark:owner"]);
     assert.deepEqual(roles("team-board"), ["coder:consultation", "researcher:consultation", "spark:owner"]);
+    // Five notes: without a setting the widest batch is three, on a connection set to serve five it is all five.
+    const fiveNotes = ["coder:consultation", "coder:consultation", "researcher:consultation", "researcher:consultation", "reviewer:consultation", "spark:owner"];
+    assert.deepEqual(roles("team-five-notes"), fiveNotes); assert.deepEqual(roles("team-wide"), fiveNotes);
+    assert.equal(byId["team-five-notes"].turns[0].facts.widestBatch, 3); assert.equal(byId["team-wide"].turns[0].facts.widestBatch, 5);
     assert.deepEqual(roles("team-specialist"), ["researcher:specialist", "spark:owner"]);
     assert.deepEqual(roles("team-coding-pair"), ["coder:implementation", "spark:owner"]);
     for (const row of report.results) {

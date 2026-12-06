@@ -281,7 +281,8 @@ Known debt: many modules run SQL themselves and some create tables lazily (secti
   and the check of a server with one model (`lib/models/modelAvailability.ts`); until then its requests share the
   server's lane.
   `LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS` (1 to 8) sets another limit for a connection, a remote one included; at
-  a router it counts for each model. A wait for a slot is not the model being slow, so nothing that times
+  a router it counts for each model. A setting of two or more also counts for delegation: more than three workers may be
+  active when each has a place of its own on such a connection (`lib/team/delegationWidth.ts`). A wait for a slot is not the model being slow, so nothing that times
   the model counts it: not the stream's idle watchdog, and not an allowance of the model's time, `modelDeadline`, which
   runs only outside such waits. Task routing has 25 s of it (`TASK_ROUTING_TIMEOUT_MS`), every short completion 60 s
   (`completeText` in `lib/models/provider.ts`: titles, summaries, lessons, memory recall, the task review). A model
@@ -330,7 +331,7 @@ in its root. The modules to open first in each area:
 | `lib/agent/` | The run loop and the life of a run | `runs.ts`, `execution.ts`, `llm.ts`, `runLoopTurn.ts`, `runLoopDispatch.ts`, `runLoopCompletion.ts`, `runLoopHandoff.ts`, `runLoopState.ts`, `runBudget.ts`, `runProgress.ts`, `steering.ts`, `turnRewind.ts`, `continuePrompt.ts`, `runRecovery.ts` |
 | `lib/harness/` | The pure rules of the harness (section 6) | `contract.ts`, `checks.ts`, `completion.ts`, `codingDeadEnd.ts`, `tokenBudget.ts`, `arguments.ts` |
 | `lib/review/` | Verification of the contract's checks, and the reviewer Jev | `taskContractTools.ts`, `verification.ts`, `artifactVerification.ts`, `artifactRegistry.ts`, `codingVerification.ts`, `projectChecks.ts`, `browserAcceptance.ts`, `finalReviewEvidence.ts`; `typesafe.ts`, `jev*.ts`, `review*.ts`, `researchChecks.ts` |
-| `lib/team/` | Bots, routing, delegation, coding orchestration, the task ledger, schedules | `bots.ts`, `defaultBots.ts` (generated), `teamCard.ts`, `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `teamBoard.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
+| `lib/team/` | Bots, routing, delegation, coding orchestration, the task ledger, schedules | `bots.ts`, `defaultBots.ts` (generated), `teamCard.ts`, `botRouting.ts`, `taskRouting.ts`, `delegation.ts`, `delegationWidth.ts`, `teamBoard.ts`, `workerPolicy.ts`, `handoffContext.ts`, `coding*.ts`, `taskCoordinator.ts`, `scheduledTasks.ts`, `cronSchedule.ts` |
 | `lib/tools/` | The tool catalog, execution, approvals and the general tools | `tools.ts`, `toolRegistry.ts`, `toolExecutionPolicy.ts`, `toolMetadata.ts`, `toolApprovals.ts`, `toolApprovalPolicy.ts`, `toolOperations.ts`, `onDemandTools.ts`, `untrustedContent.ts`, `workspace.ts`, `backgroundCommands.ts`, `pageFetch.ts`, `search.ts`, `xSearch.ts`, `imageGeneration.ts`, `skills.ts` |
 | `lib/prompt/` | What is sent to the model: prompt text, history assembly, attachments | `prompts.ts`, `promptHead.ts`, `runContext.ts`, `assembly.ts` (history assembly, compaction), `contextPolicy.ts`, `runEvidenceContext.ts`, `responseLanguage.ts` |
 | `lib/models/` | Model connections, providers and local runtimes | `provider.ts`, `providerProtocol.ts`, `providerRetry.ts`, `anthropicChat.ts`, `ollamaChat.ts`, `connections.ts`, `modelDiscovery.ts`, `modelAvailability.ts`, `modelCatalog.ts`, `localModels.ts`, `localWindow*.ts`, `nativeRuntime.ts`, `vllm*.ts`, `modelFit.ts`, `reasoning*.ts`, `tailscale.ts` |
