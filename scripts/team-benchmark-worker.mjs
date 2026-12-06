@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { teamCases, gradeTeamFacts } from "../tests/fixtures/team-benchmark.mjs";
 import { gradeBenchmarkTurn } from "./agent-benchmark-core.mjs";
-import { teamRunRows } from "./team-outcomes-core.mjs";
+import { handedBack, teamRunRows } from "./team-outcomes-core.mjs";
 
 const scenario = teamCases.find(item => item.id === process.argv[2]);
 const profile = process.env.SPARK_CHAT_PROFILE, workspace = process.env.AGENT_WORKSPACE;
@@ -94,6 +94,8 @@ try {
       implementations: children.filter(row => row.role === "implementation").length, workerFiles: children.reduce((sum, row) => sum + row.filesWritten, 0),
       batchesVerified: children.filter(row => row.batchVerified === true).length, resultsDelivered: Number(delivered),
       boardReads: Number(boardReads), repeatedReads: [...readBy.values()].reduce((sum, count) => sum + count - 1, 0),
+      // A coding worker hands back for review as often as it completes; a consultant or a specialist is asked to complete.
+      workersHandedBack: children.filter(handedBack).length,
       // Read from the saved receipt the way the outcome report reads a profile, not from the run's own claim.
       ownerVerified: owners.at(-1)?.verified === true,
       assignedFilesByWorker: (scenario.assigned ?? []).filter(path => written.has(path)).length,
