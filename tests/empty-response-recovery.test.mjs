@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addMessage, closeDb, createConversation, listMessages } from '../lib/storage/db.ts';
 import { runChat } from '../lib/agent/llm.ts';
-import { fakeProvider, reply, tempWorkspace, useProvider } from './helpers.mjs';
+import { fakeProvider, recoveryNote, reply, tempWorkspace, useProvider } from './helpers.mjs';
 
 const original = { ...process.env }, cleanup = [];
 afterEach(async () => {
@@ -99,7 +99,7 @@ test('a response that is only a tool call written as text ran nothing: the model
   const textCall = '<tool_call>\n<function=write_file>\n<parameter=path>sample.txt</parameter>\n</function>\n</tool_call>';
   const f = await setup((body, response, count) => {
     if (count === 1) return reply(response, { content: textCall, finish: 'stop' });
-    const recovery = body.messages.find(row => row.role === 'tool' && row.name === 'recover_stream');
+    const recovery = recoveryNote(body.messages, 'recover_stream');
     assert.ok(recovery, 'the next request carries the correction');
     if (count === 2) return reply(response, { calls: [{ name: 'write_file', args: { path: 'sample.txt', content: 'saved', expected_hash: '' } }] });
     reply(response, { content: 'Saved sample.txt.' });

@@ -14,7 +14,7 @@ import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSett
 import { clearModelContextCache } from "../lib/models/modelContext.ts";
 import { THINKING_BUDGET, THINKING_CHARS_PER_TOKEN, enforcedThinkingLimit } from "../lib/models/reasoning.ts";
 import { connectionReasoningOptions, enforcedNote, reasoningOutcome } from "../lib/models/reasoningMenu.ts";
-import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+import { fakeProvider, recoveryNote, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];
 afterEach(async () => {
@@ -114,10 +114,11 @@ test("with Medium the request ends when the thinking passes 2,048 tokens, and th
   const cut = rows.find(row => row.role === "assistant" && row.reasoning);
   assert.ok(cut.reasoning.startsWith(CHUNK) && cut.reasoning.length % CHUNK.length === 0, "whole chunks, from the first");
   assert.ok(cut.reasoning.length > THINKING_BUDGET.medium * THINKING_CHARS_PER_TOKEN && cut.reasoning.length <= seen.written * CHUNK.length, String(cut.reasoning.length));
-  // The next request carries the hint and no word of the thought.
+  // The next request carries the record as a note of the app that holds the result as recorded, never as a call the
+  // model made (lib/prompt/appRecords.ts), and no word of the thought.
   const second = provider.requests.filter(body => body.stream).at(-1);
-  const sent = second.messages.find(message => message.role === "tool" && message.name === "recover_output");
-  assert.equal(sent.content, recovery.content, "the result as recorded");
+  assert.equal(recoveryNote(second.messages, "recover_output"), recovery.content, "the result as recorded");
+  assert.ok(second.messages.every(message => message.role !== "tool" && !message.tool_calls), "no call and no result under the record's name");
   assert.ok(!JSON.stringify(second.messages).includes("Weighing whom to give which"), "no message of the next request carries the thought");
   // An export leaves internal reasoning out.
   assert.ok(!JSON.stringify(buildRunExport(run)).includes("Weighing whom to give which"), "no thought text anywhere in the export");
@@ -125,8 +126,11 @@ test("with Medium the request ends when the thinking passes 2,048 tokens, and th
 
 test("a recovery that a build of 2026-12-06 recorded with the cut thought is read back and exported without it", async () => {
   const THOUGHT = "Case A=6: G=1, F=3. Remaining 2,4,5,7. C=2";
-  const told = { detail: "The model thought past its 1,024-token thinking limit, so the request was ended there.", instruction: "Take the next step from it now.", noActionExecuted: true };
-  const recorded = JSON.stringify({ detail: told.detail, instruction: told.instruction, thinkingSoFar: THOUGHT, noActionExecuted: true });
+  // The instruction those builds recorded pointed at the field; read back, it is the one a run records now.
+  const RECORDED_HINT = "Your thinking passed its limit and the request was ended before you answered or called a tool. Nothing ran. "
+    + "What you had thought is in thinkingSoFar. Take the next step from it now without thinking it through again: one tool call your role allows, or the answer.";
+  const told = { detail: "The model thought past its 1,024-token thinking limit, so the request was ended there.", instruction: THINKING_LIMIT_HINT, noActionExecuted: true };
+  const recorded = JSON.stringify({ detail: told.detail, instruction: RECORDED_HINT, thinkingSoFar: THOUGHT, noActionExecuted: true });
   assert.equal(botToolText("recover_output", recorded), JSON.stringify(told));
   // Any other result keeps its bytes: one without the field, one that only names it, one that is not JSON, another tool's.
   for (const kept of ['{"detail": "spaced",  "noActionExecuted": true}', '{"detail":"says \\"thinkingSoFar\\" in words",  "noActionExecuted":true}', 'cut off "thinkingSoFar"']) {
@@ -150,10 +154,10 @@ test("a recovery that a build of 2026-12-06 recorded with the cut thought is rea
   const outcome = await executeRun(entry);
   assert.equal(outcome.run.status, "completed", outcome.run.error);
   const request = provider.requests.filter(body => body.stream).at(-1);
-  assert.equal(request.messages.find(message => message.role === "tool" && message.name === "recover_output").content, JSON.stringify(told));
+  assert.equal(recoveryNote(request.messages, "recover_output"), JSON.stringify(told));
   assert.ok(!JSON.stringify(request.messages).includes(THOUGHT), "no message carries the thought");
   const exported = buildRunExport(outcome.run);
-  assert.deepEqual(exported.diagnostics.timeline.messages.find(message => message.name === "recover_output").result, { ...told, thinkingSoFarChars: THOUGHT.length });
+  assert.deepEqual(exported.diagnostics.timeline.messages.find(message => message.name === "recover_output").result, { ...told, instruction: RECORDED_HINT, thinkingSoFarChars: THOUGHT.length });
   assert.ok(!JSON.stringify(exported).includes(THOUGHT), "no thought text anywhere in the export");
 });
 

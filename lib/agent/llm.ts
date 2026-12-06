@@ -544,7 +544,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         prepared = await prepareRound(requestIndex, round === 0, steered);
       }
       let prepareMs = performance.now() - prepareStarted;
-      // The recovery hint reaches the model through the recover_output result (or the run block after a Continue), and a
+      // The recovery hint reaches the model through the recover_output record (or the run block after a Continue), and a
       // retracted answer's review flags through a note, so only the worker policy and the closing instruction are added here.
       finishPrepared(prepared, ledger, verdict, final);
       const stored = recordRoundRow(ctx, speaker, { state: "active" });
