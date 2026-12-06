@@ -129,3 +129,62 @@ test('prose beside a text tool call is an answer, not an unusable response', asy
   const result = await f.run();
   assert.equal(result.status, 'completed'); assert.equal(f.provider.requests.length, 1);
 });
+
+// 2026-12-07: a server that drops a call to a tool it was not offered (TensorFold) returns no text and no call, and its
+// usage still counts the tokens of the call. The run cannot answer "Unknown tool" as it does when the call arrives, and
+// a research bot asked to support its answer called write_file and execute_code, which it is not given, until the run
+// closed for attention. Told what happened and which tools it has, it took a step it can take (owner's go-ahead to
+// continue the plan, 2026-12-06; measured by replaying recorded requests: empty 16 of 20, then 0 of 20).
+const { DISCARDED_OUTPUT_FROM, discardedOutputHint, discardedOutputTokens } = await import('../lib/agent/runLoopTurn.ts');
+/** A response with no text and no call whose usage counts `tokens` generated ones. */
+function silent(response, tokens, thought) {
+  response.writeHead(200, { 'content-type': 'text/event-stream' });
+  response.end(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 100, completion_tokens: tokens, ...(thought === undefined ? {} : { completion_tokens_details: { reasoning_tokens: thought } }) } })}\r\n\r\ndata: [DONE]`);
+}
+
+test('a response whose generated tokens the server returned none of is told so, with the tools it is offered', async () => {
+  let offered;
+  const f = await setup((body, response, count) => {
+    if (count === 1) { offered = body.tools.map(tool => tool.function.name); return silent(response, 226, 0); }
+    reply(response, { content: 'I am not given a tool that writes files, so sample.txt is not saved.' });
+  });
+  await f.run();
+  const [recovery] = listMessages(f.conversation.id).filter(row => row.name === 'recover_stream');
+  const told = JSON.parse(recovery.content);
+  assert.deepEqual(Object.keys(told), ['interrupted', 'empty', 'incompleteCallsExecuted', 'instruction']);
+  assert.ok(offered.includes('read_file') && offered.length > 3, 'the request offered tools');
+  assert.equal(told.instruction, 'The previous response produced output, but none of it was an answer or a call to a tool you are offered, so nothing ran. '
+    + `A call to any other tool is discarded. The tools you are offered: ${offered.join(', ')}. `
+    + 'If the step needs a tool you lack, give it to a teammate who has it when your role allows, or say in the answer what is missing. '
+    + 'Continue the original task from completed results, with brief reasoning and one small complete next action allowed by your role, '
+    + 'or a final answer if the work is verified. Do not repeat completed actions, restart the task or expand its scope.');
+  assert.equal(told.instruction, discardedOutputHint(offered));
+  assert.equal(recovery.detail, 'The model generated 226 tokens that the server returned neither as text nor as a call to an offered tool: '
+    + 'most likely a call to a tool it is not given. Continuing once from the last completed action; earlier actions will not be replayed.');
+  assert.equal(recoveryNote(f.provider.requests[1].messages, 'recover_stream'), recovery.content, 'the next request reads it');
+});
+
+test('a response with nothing in it and no tokens to speak of keeps the plain instruction', async () => {
+  const f = await setup((_body, response, count) => count === 1 ? silent(response, 1, 0) : reply(response, { content: 'Nothing was saved.' }));
+  await f.run();
+  const [recovery] = listMessages(f.conversation.id).filter(row => row.name === 'recover_stream');
+  assert.equal(JSON.parse(recovery.content).instruction, 'The previous response ended with no answer or action. '
+    + 'Continue the original task from completed results, with brief reasoning and one small complete next action allowed by your role, '
+    + 'or a final answer if the work is verified. Do not repeat completed actions, restart the task or expand its scope.');
+  assert.match(recovery.detail, /^The model ended without an answer or tool call\./);
+});
+
+test('the tokens a server discarded are counted only where the count is known', () => {
+  const turn = fields => ({ content: '', reasoning: '', toolCalls: [], promptTokens: 100, completionTokens: 0, generatedChars: 0, finishReason: 'stop', servedModel: 'm', ...fields });
+  assert.equal(discardedOutputTokens(turn({ completionTokens: 226 })), 226, 'no thinking: every generated token is unaccounted for');
+  assert.equal(discardedOutputTokens(turn({ completionTokens: 61, reasoning: 'Thinking.', telemetry: { source: 'openai', reasoningTokens: 56 } })), 5);
+  assert.equal(discardedOutputTokens(turn({ completionTokens: 61, reasoning: 'Thinking.' })), 0, 'thinking the server did not count');
+  assert.equal(discardedOutputTokens(turn({ completionTokens: 61, reasoning: 'Thinking.', telemetry: { source: 'llama.cpp', reasoningTokens: 58 } })), 0,
+    "llama.cpp's thinking count is the app's estimate");
+  assert.equal(discardedOutputTokens(turn({ completionTokens: 56, reasoning: 'Thinking.', telemetry: { source: 'openai', reasoningTokens: 61 } })), 0);
+  assert.equal(discardedOutputTokens(turn({ completionTokens: 20, content: ' \n' })), 0, 'text came back, even blank');
+  assert.equal(discardedOutputTokens(turn({ completionTokens: 20, toolCalls: [{ id: 'call', type: 'function', function: { name: 'read_file', arguments: '{}' } }] })), 0);
+  assert.equal(discardedOutputTokens(turn({})), 0);
+  assert.equal(DISCARDED_OUTPUT_FROM, 4, 'an end marker and a line break or two are not a call');
+});

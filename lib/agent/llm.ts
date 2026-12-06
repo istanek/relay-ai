@@ -643,7 +643,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           record({ outcome: "stream-recovery", turn: error.result });
           recoveryEpisode.used("stream", progress.revision(), round);
           const reasoningChange = error.causeKind === "empty" && reasoning.trim() ? reduceOutputReasoning(cfg) : "";
-          recordStreamRecovery(error, ctx, { storedId: stored.id, content, reasoning, earlierProse }, speaker, ledger, counters, reasoningChange);
+          recordStreamRecovery(error, ctx, { storedId: stored.id, content, reasoning, earlierProse }, speaker, ledger, counters, reasoningChange,
+            callbacks.useTools ? (callbacks.tools ?? []).map(tool => tool.function.name) : []);
           continue;
         }
         // Unusable again with the recovery used: close on what is recorded, as a run that stopped making progress does.

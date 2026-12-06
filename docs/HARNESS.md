@@ -448,7 +448,7 @@ The causes of an unusable response, one row of `STREAM_RECOVERY` each:
 | `idle` | the connection stopped producing content, reasoning or tool arguments (`lib/models/modelStreamWatchdog.ts`) | the same |
 | `tool_batch` | the response held more than 32 tool calls | none ran; use at most 16 complete calls in a response |
 | `source_batch` | several `read_file` calls would leave each result under 800 bytes of context (`lib/agent/llm.ts`) | none ran; retry with one `read_file` call |
-| `empty` | the response ended normally with reasoning only: no answer, no tool call | continue with brief reasoning and one small complete action, or the final answer if the work is verified |
+| `empty` | the response ended normally with no answer and no tool call: reasoning only, or nothing at all | continue with brief reasoning and one small complete action, or the final answer if the work is verified. When the server counted generated tokens that it returned neither as thinking, text nor a call (`discardedOutputTokens`, from 4 on), the model is told that its output was discarded, which tools it is offered and what to do when a step needs one it lacks (`discardedOutputHint`), and the step in the chat says how many tokens went missing. A server that drops a call to a tool it was not offered answers that way (TensorFold); the run cannot say "Unknown tool" for a call it never received |
 | `text_call` | the answer consists of a tool call written as text (`onlyTextToolCalls`) | call the tool itself instead of writing the call |
 
 **The progress guard** (`RunProgress` in `lib/agent/runProgress.ts`). Every tool result is reduced to keys of the
