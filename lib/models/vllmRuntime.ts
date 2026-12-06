@@ -12,7 +12,7 @@ import { minimumLocalWindow } from "./localWindowMinimum";
 import { usesVllm, vllmSettings, saveVllmSettings, vllmBaseUrl } from "./vllmSettings";
 import type { VllmModel, VllmSettings } from "./vllmTypes";
 import type { LocalServerState } from "./localModels";
-import { vllmLibraryEntry, vllmLibraryModels } from "./vllmLibrary";
+import { vllmLibraryEntry, vllmLibraryModels, withRecommendedParsers } from "./vllmLibrary";
 
 type Runtime = { child?: ChildProcess; pid: number | null; generation: number; loading: string | null; error: string | null; logs: string; compilerError?: string;
   operation?: Promise<LocalServerState>; stopping?: Promise<{ stopped: boolean; reason?: string }>; controller?: AbortController;
@@ -173,6 +173,8 @@ export function loadVllm(id: string): Promise<LocalServerState> {
     if (config.models.some(m => m.name === model!.name)) model.name += '-' + model.id.slice(-6);
     config.models.push(model); saveVllmSettings(config);
   }
+  const recommended = withRecommendedParsers(config, model.id);
+  if (recommended) { saveVllmSettings(recommended); model = recommended.models.find(m => m.id === model!.id)!; }
   if (!config.python) throw new Error("Set the Python executable for an installed vLLM environment in Advanced.");
   const minimum = minimumLocalWindow();
   if (config.contextTokens < minimum) throw new Error(`This agent's tools need a context window of at least ${minimum} tokens. Increase it in Advanced.`);

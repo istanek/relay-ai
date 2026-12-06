@@ -134,9 +134,13 @@ environment, so only public repositories load this way.
 Parsers matter: a model that answers plain text correctly can still fail every tool call when its tool-call parser
 is wrong. For a library checkpoint the app fills in the parsers it knows (`lib/models/vllmLibrary.ts`): `hermes` for
 the `qwen2`, `qwen3` and `qwen3_moe` architectures, `qwen3_coder` for `qwen3_5` and `qwen3_5_moe`, the `qwen3`
-reasoning parser for the four `qwen3` architectures named here, and `qwen3_coder` with `nemotron_v3` for the
-`nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4` checkpoint. An entry saved without them offers **Use
-recommended parsers**, which fills only the empty fields. Stop the model and load it again to apply a change.
+reasoning parser for the four `qwen3` architectures named here, `qwen3_coder` with `nemotron_v3` for the
+`nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4` checkpoint, and `inkling` for both with Inkling 2
+(`inkling2`, `inkling2_loop`). Load fills an entry's empty parser fields with these and saves them
+(`withRecommendedParsers`): without its tool parser a model answers every agent request with HTTP 400 ("auto" tool
+choice requires --enable-auto-tool-choice), and without its reasoning parser its thinking appears as the answer. A
+parser you set yourself is never replaced. The entry's card names the recommended parsers, and **Use recommended
+parsers** saves them before the next Load. Stop the model and load it again to apply a change.
 
 Loading:
 

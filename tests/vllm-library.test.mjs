@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { closeDb } from '../lib/storage/db.ts';
 import { modelHome, selectModelFiles } from '../lib/models/modelLibrary.ts';
-import { vllmLibraryModels, vllmLibraryEntry, vllmParserSuggestions } from '../lib/models/vllmLibrary.ts';
+import { vllmLibraryModels, vllmLibraryEntry, vllmParserSuggestions, withRecommendedParsers } from '../lib/models/vllmLibrary.ts';
 import { tempWorkspace } from './helpers.mjs';
 let temporary; const original = { ...process.env };
 afterEach(() => { closeDb(); temporary?.cleanup(); for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key]; Object.assign(process.env, original); });
@@ -45,4 +45,22 @@ test('Nemotron Lightning defaults match its exact model card, without generalizi
   writeFileSync(join(folder, 'spark-model.json'), JSON.stringify(manifest));
   writeFileSync(join(folder, 'config.json'), JSON.stringify({ model_type: 'another_architecture' }));
   assert.equal(vllmLibraryEntry(folder).toolParser, '');
+});
+test('Load fills only empty parsers with the recommended ones; Inkling 2 gets the inkling parsers', () => {
+  temporary = tempWorkspace(); process.env.SPARK_CHAT_DB = ':memory:'; process.env.SPARK_AGENT_HOME = temporary.path;
+  const folder = join(modelHome(), 'thinkingmachines', 'Inkling-2-Mini', 'revision', 'safetensors'); mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'model.safetensors'), 'weight fixture');
+  writeFileSync(join(folder, 'config.json'), JSON.stringify({ architectures: ['Inkling2LoopForConditionalGeneration'], model_type: 'inkling2_loop' }));
+  writeFileSync(join(folder, 'spark-model.json'), JSON.stringify({ repo: 'thinkingmachines/Inkling-2-Mini', revision: 'c'.repeat(40), format: 'safetensors',
+    files: ['config.json', 'model.safetensors'] }));
+  const entry = { ...vllmLibraryEntry(folder), toolParser: '', reasoningParser: '' }, other = { ...entry, id: 'other', name: 'other', source: temporary.path };
+  const config = { python: '/x/bin/python', models: [entry, other] };
+  const filled = withRecommendedParsers(config, entry.id);
+  assert.deepEqual(filled.models.map(model => [model.toolParser, model.reasoningParser]), [['inkling', 'inkling'], ['', '']]);
+  assert.equal(filled.python, '/x/bin/python');
+  assert.equal(config.models[0].toolParser, '', 'the settings passed in are not changed');
+  assert.equal(withRecommendedParsers(filled, entry.id), null, 'nothing left to fill');
+  const custom = { ...config, models: [{ ...entry, toolParser: 'my_parser' }] };
+  assert.deepEqual(withRecommendedParsers(custom, entry.id).models[0], { ...entry, toolParser: 'my_parser', reasoningParser: 'inkling' });
+  assert.equal(withRecommendedParsers(config, 'other'), null, 'a checkpoint outside the library has no recommendation');
 });

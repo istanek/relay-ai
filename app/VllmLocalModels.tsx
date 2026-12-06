@@ -64,11 +64,6 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
   const switched = (settings: VllmSettings) => {
     setConfig(settings); setSaved(JSON.stringify(settings)); setSupport({}); setNotice(`Using ${settings.python}. Load a model to start it.`); onRefresh();
   };
-  // Switching from a model's hint also applies its recommended parsers: both need the model stopped, and a model
-  // served without its tool parser answers every agent request with HTTP 400.
-  const switchedFor = async (id: string, settings: VllmSettings) => {
-    switched(settings); if (parserSuggestions[id]) await save(withParsers(settings, id, parserSuggestions[id]));
-  };
   const change = <K extends keyof VllmSettings>(key: K, value: VllmSettings[K]) => { if (config) setConfig({ ...config, [key]: value }); setNotice(""); };
   const add = async () => {
     if (!config) return;
@@ -140,10 +135,11 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
         </div></div>
         <p className={styles.path}>{model.source}</p>
         <p>{model.toolParser ? `Tools: ${model.toolParser}` : "No tool parser configured"}{model.reasoningParser ? ` · Reasoning: ${model.reasoningParser}` : ""}{model.textOnly ? " · Text only" : ""}</p>
-        {parserSuggestions[model.id] && <div><p>This checkpoint has recommended parsers for tools and reasoning. Stop the model before applying them, then Load again.</p>
+        {parserSuggestions[model.id] && <div><p>Recommended for this checkpoint: tools {parserSuggestions[model.id].toolParser || "none"}, reasoning {
+          parserSuggestions[model.id].reasoningParser || "none"}. The next Load uses them; a parser you set yourself stays.</p>
           <button disabled={locked || dirty} onClick={() => void save(withParsers(config, model.id, parserSuggestions[model.id]))}>Use recommended parsers</button></div>}
         {support[model.id] && <VllmModelSupport support={support[model.id]} lockReason={engineLock} onAdvanced={() => onView("advanced")}
-          onSettings={settings => void switchedFor(model.id, settings)} />}
+          onSettings={switched} />}
       </div>)}
       {models.filter(model => !config?.models.some(entry => entry.id === model.file)).map(model => <div className={styles.card} key={model.file}>
         <div className={styles.row}><strong>{model.name}</strong><button disabled={changing || running || dirty || !config?.python || Boolean(server?.occupied && !server.ours)} onClick={() => onLoad(model)}>Load</button></div>
