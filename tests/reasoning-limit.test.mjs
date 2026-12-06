@@ -7,8 +7,9 @@ import { join } from "node:path";
 import { addMessage, closeDb, createConversation, listMessages } from "../lib/storage/db.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { executeRun } from "../lib/agent/execution.ts";
-import { OUTPUT_RECOVERY_HINT, THINKING_LIMIT_HINT, THOUGHT_FIELD } from "../lib/agent/outputBudget.ts";
+import { OUTPUT_RECOVERY_HINT, THINKING_LIMIT_HINT } from "../lib/agent/outputBudget.ts";
 import { buildRunExport } from "../lib/storage/runExport.ts";
+import { botToolText } from "../lib/team/botImage.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { clearModelContextCache } from "../lib/models/modelContext.ts";
 import { THINKING_BUDGET, THINKING_CHARS_PER_TOKEN, enforcedThinkingLimit } from "../lib/models/reasoning.ts";
@@ -45,12 +46,12 @@ test("Low and Medium carry a limit only where the server cannot cap thinking its
 
 test("Settings and the model menu say what Low and Medium do on such a server", () => {
   assert.deepEqual(reasoningOutcome({ choice: "medium", legacyEnable: true, family: "llama", model: "glm" }),
-    { marker: "medium reasoning", note: "The app ends a request whose thinking passes 2,048 tokens and asks again from that thought, without more thinking." });
-  assert.equal(enforcedNote(1024), "The app ends a request whose thinking passes 1,024 tokens and asks again from that thought, without more thinking.");
+    { marker: "medium reasoning", note: "The app ends a request whose thinking passes 2,048 tokens and asks again without thinking." });
+  assert.equal(enforcedNote(1024), "The app ends a request whose thinking passes 1,024 tokens and asks again without thinking.");
   assert.equal(reasoningOutcome({ choice: "high", legacyEnable: true, family: "llama", model: "glm" }).note, "", "High has no limit and no note about one");
   const own = connectionReasoningOptions({ type: "openai", localServer: false }).note;
-  assert.ok(own.includes("On a server of your own that cannot cap thinking itself, Low and Medium end a request whose thinking passes 1,024 or 2,048 tokens and ask again from that thought, without more thinking. "), own);
-  assert.ok(!connectionReasoningOptions({ type: "ollama", localServer: false }).note.includes("ask again from that thought"));
+  assert.ok(own.includes("On a server of your own that cannot cap thinking itself, Low and Medium end a request whose thinking passes 1,024 or 2,048 tokens and ask again without thinking. "), own);
+  assert.ok(!connectionReasoningOptions({ type: "ollama", localServer: false }).note.includes("ask again without thinking"));
 });
 
 const CHUNK = "Weighing whom to give which of the five small tasks, once more from the start. ".repeat(5), CHUNKS = 60;
@@ -87,7 +88,7 @@ async function fixture(env = {}, later = [{ content: "Scout takes the first thre
   return { outcome, seen, provider, run: outcome.run, rows: listMessages(conversation.id).filter(row => row.run_id === entry.run.id) };
 }
 
-test("with Medium the request ends when the thinking passes 2,048 tokens, and the run asks again from that thought without more thinking", async () => {
+test("with Medium the request ends when the thinking passes 2,048 tokens, and the run asks again without thinking", async () => {
   const { outcome, seen, provider, rows, run } = await fixture({ LLM_TEST_REASONING: "medium" });
   assert.equal(outcome.run.status, "completed", outcome.run.error);
   assert.equal(outcome.answer, "Scout takes the first three, Forge the other two.");
@@ -101,23 +102,59 @@ test("with Medium the request ends when the thinking passes 2,048 tokens, and th
   assert.ok(recovery, "the recovery is recorded in the chat");
   const told = JSON.parse(recovery.content);
   assert.equal(told.detail, "The model thought past its 2,048-token thinking limit, so the request was ended there. "
-    + "Asking again without more thinking, from what it had thought; nothing was executed and the response limit is unchanged.");
+    + "Asking again without thinking; nothing was executed and the response limit is unchanged.");
   assert.equal(told.instruction, THINKING_LIMIT_HINT); assert.notEqual(THINKING_LIMIT_HINT, OUTPUT_RECOVERY_HINT);
-  assert.match(THINKING_LIMIT_HINT, /What you had thought is in thinkingSoFar\./); assert.equal(THOUGHT_FIELD, "thinkingSoFar");
-  assert.equal(told.noActionExecuted, true);
-  // The thought is handed back whole: every chunk the app read before it left, so nothing thought is lost.
-  const thought = told[THOUGHT_FIELD];
-  assert.ok(thought.startsWith(CHUNK) && thought.length % CHUNK.length === 0, "whole chunks, from the first");
-  assert.ok(thought.length > THINKING_BUDGET.medium * THINKING_CHARS_PER_TOKEN && thought.length <= seen.written * CHUNK.length, String(thought.length));
+  assert.equal(THINKING_LIMIT_HINT, "Your thinking passed its limit and the request was ended before you answered or called a tool. Nothing ran. "
+    + "Take the next step now without thinking it through again: one tool call your role allows, or the answer.");
+  // The result is the instruction and nothing of the thought (owner decision 2026-12-06). Builds of that day handed the
+  // cut thought back in it: a model then called recover_output for the rest, a call for a tool nobody offered, which its
+  // server dropped, so the reply came back with no text and no call and the run closed for attention.
+  assert.deepEqual(Object.keys(told), ["detail", "instruction", "noActionExecuted"]); assert.equal(told.noActionExecuted, true);
+  // The thought stays in the record, on the turn the limit ended: every chunk the app read before it left.
+  const cut = rows.find(row => row.role === "assistant" && row.reasoning);
+  assert.ok(cut.reasoning.startsWith(CHUNK) && cut.reasoning.length % CHUNK.length === 0, "whole chunks, from the first");
+  assert.ok(cut.reasoning.length > THINKING_BUDGET.medium * THINKING_CHARS_PER_TOKEN && cut.reasoning.length <= seen.written * CHUNK.length, String(cut.reasoning.length));
+  // The next request carries the hint and no word of the thought.
   const second = provider.requests.filter(body => body.stream).at(-1);
   const sent = second.messages.find(message => message.role === "tool" && message.name === "recover_output");
-  assert.ok(sent && String(sent.content).includes(THINKING_LIMIT_HINT) && String(sent.content).includes(CHUNK.trim()), "the next request carries the hint and the thought");
-  // An export leaves internal reasoning out: the thought's length stays, its text does not.
-  const exported = buildRunExport(run), text = JSON.stringify(exported);
-  const row = exported.diagnostics.timeline.messages.find(message => message.name === "recover_output");
-  assert.equal(row.result[`${THOUGHT_FIELD}Chars`], thought.length); assert.equal(THOUGHT_FIELD in row.result, false);
-  assert.equal(row.result.instruction, THINKING_LIMIT_HINT);
-  assert.ok(!text.includes("Weighing whom to give which"), "no thought text anywhere in the export");
+  assert.equal(sent.content, recovery.content, "the result as recorded");
+  assert.ok(!JSON.stringify(second.messages).includes("Weighing whom to give which"), "no message of the next request carries the thought");
+  // An export leaves internal reasoning out.
+  assert.ok(!JSON.stringify(buildRunExport(run)).includes("Weighing whom to give which"), "no thought text anywhere in the export");
+});
+
+test("a recovery that a build of 2026-12-06 recorded with the cut thought is read back and exported without it", async () => {
+  const THOUGHT = "Case A=6: G=1, F=3. Remaining 2,4,5,7. C=2";
+  const told = { detail: "The model thought past its 1,024-token thinking limit, so the request was ended there.", instruction: "Take the next step from it now.", noActionExecuted: true };
+  const recorded = JSON.stringify({ detail: told.detail, instruction: told.instruction, thinkingSoFar: THOUGHT, noActionExecuted: true });
+  assert.equal(botToolText("recover_output", recorded), JSON.stringify(told));
+  // Any other result keeps its bytes: one without the field, one that only names it, one that is not JSON, another tool's.
+  for (const kept of ['{"detail": "spaced",  "noActionExecuted": true}', '{"detail":"says \\"thinkingSoFar\\" in words",  "noActionExecuted":true}', 'cut off "thinkingSoFar"']) {
+    assert.equal(botToolText("recover_output", kept), kept);
+  }
+  assert.equal(botToolText("read_file", recorded), recorded);
+
+  // Such a row in a chat: the model's next request reads the recovery without the thought, and so does an export.
+  const temp = tempWorkspace(); cleanups.push(() => { closeDb(); temp.cleanup(); });
+  const provider = await fakeProvider((body, response) => body.stream ? reply(response, { content: "Scout takes two." })
+    : response.end(JSON.stringify({ choices: [{ message: { content: "Fixture" } }] })));
+  cleanups.push(() => provider.close());
+  useProvider(provider.url, { AGENT_WORKSPACE: temp.path, SPARK_AGENT_HOME: join(temp.path, "agent"), SPARK_CHAT_CONFIG_FILE: join(temp.path, "config.env"),
+    SPARK_MCP_SERVERS: "", IMAGE_GENERATOR_ENDPOINT: "" });
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "auto" });
+  const conversation = createConversation("Earlier build fixture", "spark");
+  const entry = beginRun(conversation.id, temp.path, "test", "test-model"), runId = entry.run.id;
+  addMessage(conversation.id, "user", "Who should take which of the five tasks?", { runId });
+  addMessage(conversation.id, "assistant", "", { runId, toolCalls: JSON.stringify([{ id: "recover_earlier", type: "function", function: { name: "recover_output", arguments: "{}" } }]) });
+  addMessage(conversation.id, "tool", recorded, { runId, name: "recover_output", toolCallId: "recover_earlier", detail: told.detail, state: "done" });
+  const outcome = await executeRun(entry);
+  assert.equal(outcome.run.status, "completed", outcome.run.error);
+  const request = provider.requests.filter(body => body.stream).at(-1);
+  assert.equal(request.messages.find(message => message.role === "tool" && message.name === "recover_output").content, JSON.stringify(told));
+  assert.ok(!JSON.stringify(request.messages).includes(THOUGHT), "no message carries the thought");
+  const exported = buildRunExport(outcome.run);
+  assert.deepEqual(exported.diagnostics.timeline.messages.find(message => message.name === "recover_output").result, { ...told, thinkingSoFarChars: THOUGHT.length });
+  assert.ok(!JSON.stringify(exported).includes(THOUGHT), "no thought text anywhere in the export");
 });
 
 test("with Low the limit is 1,024 tokens", async () => {
