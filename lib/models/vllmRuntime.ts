@@ -16,7 +16,7 @@ import { vllmLibraryEntry, vllmLibraryModels } from "./vllmLibrary";
 
 type Runtime = { child?: ChildProcess; pid: number | null; generation: number; loading: string | null; error: string | null; logs: string; compilerError?: string;
   operation?: Promise<LocalServerState>; stopping?: Promise<{ stopped: boolean; reason?: string }>; controller?: AbortController;
-  launch?: { model: VllmModel; settings: VllmSettings }; restored?: boolean; restoring?: boolean };
+  launch?: { model: VllmModel; settings: VllmSettings }; restored?: boolean; restoring?: boolean; maintenance?: boolean };
 const globals = globalThis as typeof globalThis & { relayVllm?: Runtime };
 const state = () => {
   if (!globals.relayVllm) {
@@ -31,13 +31,26 @@ export function vllmChanging(baseUrl?: string) {
   if (!usesVllm()) return false;
   const current = state();
   if (baseUrl) { const url = new URL(baseUrl); if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || Number(url.port) !== vllmSettings().port) return false; }
-  return Boolean(current.operation || current.stopping);
+  return Boolean(current.operation || current.stopping || current.maintenance);
 }
 export function assertVllmIdle() {
   if (db().prepare("SELECT id FROM runs WHERE status='running' LIMIT 1").get()) throw new Error("Wait for running agents to finish before changing the local model.");
 }
+/**
+ * Reserve the vLLM environment while its packages change (lib/models/vllmEngine.ts): no Load, launch-settings change
+ * or startup restore until the returned release runs. Refused while a managed model runs, loads or stops.
+ */
+export function startVllmMaintenance() {
+  assertVllmIdle();
+  const current = state();
+  if (current.maintenance) throw new Error("A vLLM update is already in progress.");
+  if (current.pid || vllmChanging()) throw new Error("Stop the managed model before updating vLLM.");
+  current.maintenance = true;
+  return () => { current.maintenance = false; };
+}
 export function updateVllmSettings(input: unknown) {
   assertVllmIdle();
+  if (state().maintenance) throw new Error("vLLM is being updated. Change its settings when the update has finished.");
   if (state().pid || vllmChanging()) throw new Error("Stop the managed model before changing its launch settings.");
   return saveVllmSettings(input);
 }
@@ -152,6 +165,7 @@ export function loadVllm(id: string): Promise<LocalServerState> {
   if (!usesVllm()) throw new Error("Managed vLLM is available on Linux.");
   assertVllmIdle();
   const current = state(), config = vllmSettings();
+  if (current.maintenance) throw new Error("vLLM is being updated. Load the model when the update has finished.");
   if (vllmChanging()) throw new Error("A vLLM model change is already in progress.");
   let model = config.models.find(m => m.id === id || m.source === id);
   if (!model) {

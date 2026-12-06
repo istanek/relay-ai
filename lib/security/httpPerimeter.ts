@@ -54,7 +54,7 @@ export const API_POLICIES: Record<string, Policy> = {
   "/api/integrations": READ_POST,
   "/api/local-models": { methods: ["GET", "HEAD", "POST", "DELETE"], body: "json" },
   "/api/local-models/window": READ_POST, "/api/local-models/speed": READ,
-  "/api/local-models/vllm": READ_POST,
+  "/api/local-models/vllm": READ_POST, "/api/local-models/vllm/engine": READ_POST,
   "/api/desktop-window": READ_POST,
   "/api/model-choice": JSON_POST, "/api/model-library": READ_POST,
   "/api/model-recommendations": READ, "/api/models": READ,

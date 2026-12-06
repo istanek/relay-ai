@@ -6,6 +6,7 @@ import styles from "./VllmLocalModels.module.css";
 import ModelLibrary from "./ModelLibrary";
 import { vllmStartupProgress } from "@/lib/client/vllmStartupProgress";
 import { vllmEnvironmentProblem, vllmEnvironmentSummary } from "@/lib/client/vllmEnvironment";
+import VllmEngine from "./VllmEngine";
 
 const tabs: [LocalView, string][] = [["installed", "Installed"], ["get", "Get models"], ["advanced", "Advanced"]];
 const contextPresets = [8192, 16384, 32768, 65536, 131072, 262144];
@@ -21,6 +22,8 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
   const dirtyRef = useRef(dirty); dirtyRef.current = dirty;
   const loading = Boolean(server?.loading || (busy && busy !== "stop"));
   const locked = Boolean(running || changing || server?.ours || saving);
+  const engineLock = running ? "Finish or stop the running agent task before updating vLLM."
+    : changing || server?.ours ? "Stop the managed model above before updating vLLM." : dirty ? "Save or undo the vLLM settings changes first." : "";
   const showCustomContext = customContext || Boolean(config && !contextPresets.includes(config.contextTokens));
   // Advanced folds the environment paths and server details. A new problem with one of them opens the block; after
   // that it stays as the user leaves it, so it neither closes while a path is being typed nor reopens on every poll.
@@ -149,6 +152,7 @@ export default function VllmLocalModels({ view, onView, models, server, busy, fa
       </details>
     </section>
     <section role="tabpanel" id="vllm-advanced" aria-labelledby="vllm-tab-advanced" hidden={current !== "advanced"}>
+      {current === "advanced" && config?.python && <VllmEngine lockReason={engineLock} onChanged={onRefresh} />}
       <h3>vLLM memory and startup</h3><p>Settings are saved on this device and apply on the next Load. Stop the managed model before editing them.</p>
       {config && <fieldset disabled={locked} className={styles.fields}>
         <div className={styles.grid}>
