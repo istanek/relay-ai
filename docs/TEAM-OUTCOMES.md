@@ -62,16 +62,43 @@ verification of its batch found.
 - A specialist that failed before its first write is counted as a consultation.
 - Kind is the recorded workflow, not a judgment of what the request was about.
 - Missing usage is unknown, not zero. Token sums are partial when `requestsWithCompleteUsage` is below `requests`.
-- Deleting a chat deletes its runs, so history the user tidied is not in the numbers.
+- Runs of deleted chats are counted from what the app kept of them at deletion (below). A chat deleted together
+  with what the bots learned from it, with that record switched off, or before it existed, is not in the numbers.
+
+## Runs of deleted chats
+
+Deleting a chat deletes its runs. A user who tidies trial chats away then had nothing left to measure a team by, so
+since 2026-12-06 the app keeps how those runs went, as counts, in the table `team_outcome_archive` of the profile
+database (`archiveTeamOutcomes` in `lib/storage/db.ts`, called by `deleteConversation` inside the deletion).
+
+- **What a kept row is.** One run: its bot (ID and name), connection and model, the role and kind of task, how it
+  ended and when, whether an owner's saved checks passed or a coding batch was verified, how many files a
+  specialist wrote, and its requests and tokens. The same fields as a row of the report, computed by the same
+  function (`teamRunRows` with `conversations`, then `archivableOutcomes`, in
+  `lib/review/jevOutcomeEvaluation.ts`).
+- **What it is not.** No ID of the chat, the task or the run, no title, request, answer, file path, error or other
+  text. Each kept task gets a number of the archive's own, so a row cannot be led back to what was said.
+- **When nothing is kept.** A chat deleted together with what the bots learned from it (the choice in the delete
+  dialog) leaves no counts either. Nor does any deletion while **Keep outcome counts of deleted chats** is off in
+  Settings (`keepTeamOutcomes`); it is on unless turned off, and turning it off deletes the counts kept so far
+  (`clearTeamOutcomeArchive`). If the counting fails, the chat is deleted and nothing of it is kept.
+- **How much.** At most 20,000 runs (`TEAM_OUTCOME_ARCHIVE_RUNS`); the oldest go first. A backup made before a
+  deletion holds the chat, not its counts.
+- **In the report.** `readTeamOutcomes` adds the kept rows (`archivedTeamRows`) to those of the chats that still
+  exist; `archivedRuns` says how many they are. `--since` counts for both; `--limit` is for the chats that exist.
+
+Nothing in the app reads the archive yet. It is there so that a later change to routing or to a team can be
+argued from what happened, not only from the chats a user happened to keep.
 
 ## What the report holds
 
 Bot IDs and names, connection IDs, model names, counts and times. It holds no prompt, answer, title, objective,
-file path or error text, and no run or task ID.
+file path or error text, and no run or task ID. The archive of deleted chats holds the same and no more.
 
 ## Tests
 
 `tests/team-outcomes.test.mjs` builds a profile database with owners, consultations, a specialist and a coding
 worker, reads it through a read-only connection and checks the groups, the staffing table, that nothing private is in
-the report and that reading creates no table. `tests/team-benchmark.test.mjs` reads the same rows from runs the
+the report and that reading creates no table. It also deletes chats and checks that the report keeps its numbers, that
+nothing kept names the chat, and when nothing is kept at all. `tests/team-benchmark.test.mjs` reads the same rows from runs the
 application really made ([AGENT-BENCHMARK.md](AGENT-BENCHMARK.md), the team suite).

@@ -7,6 +7,9 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDb, createConversation, db, finishRun, insertRun, saveReceipt, addMessage } from "../lib/storage/db.ts";
+import { clearTeamOutcomeArchive, deleteConversation, getConversation, TEAM_OUTCOME_ARCHIVE_RUNS } from "../lib/storage/db.ts";
+import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
+import { archivableOutcomes, archivedTeamRows } from "../lib/review/jevOutcomeEvaluation.ts";
 import { beginRun } from "../lib/agent/runs.ts";
 import { getBot } from "../lib/team/bots.ts";
 import { bindRunToTask, recordTaskContract, recordTaskUsage, taskContext } from "../lib/team/taskCoordinator.ts";
@@ -190,3 +193,79 @@ test("a database without task records is unmeasured, and the command reads only 
   const refused = spawnSync(node, ["scripts/team-outcomes-report.mjs"], { cwd: process.cwd(), encoding: "utf8", windowsHide: true, timeout: 30000, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } });
   assert.equal(refused.status, 2, "no database is looked up when none is named");
 });
+
+// What a deleted chat leaves for the report (owner decision 2026-12-06): until then "Deleted chats take their runs with
+// them", and a user who tidies trial chats away had nothing left to measure a team by.
+const keep = family => archivableOutcomes(teamRunRows(db(), { conversations: family }).rows);
+const numbers = report => ({
+  groups: report.groups.map(({ botId, botName, endpoint, model, role, kind, runs, statuses, verifiedCompletions, failedChecks, batchesVerified, scheduledRuns,
+    filesWritten, requests, inputTokens, outputTokens, requestsWithCompleteUsage, failedRequests, elapsedMs }) => ({ botId, botName, endpoint, model, role, kind, runs,
+    statuses, verifiedCompletions, failedChecks, batchesVerified, scheduledRuns, filesWritten, requests, inputTokens, outputTokens, requestsWithCompleteUsage,
+    failedRequests, elapsedMs })),
+  staffing: report.staffing, totals: report.totals });
+
+test("deleting a chat keeps how its runs went as counts: the report has the same numbers, and nothing kept names the chat", () => {
+  const temp = setup();
+  const task = owner(temp, "spark", "model-a", { contract: true });
+  worker(temp, task, "worker-consult", "researcher", "model-b", { requests: 2 });
+  worker(temp, task, "worker-writer", "coder", "model-b", { changes: [{ path: "PRIVATE/file.md", operation: "write" }] });
+  finishOwner(task, "model-a", "completed", { verified: true });
+  const other = owner(temp, "reviewer", "model-c"); finishOwner(other, "model-c", "needs_review");
+  const before = readTeamOutcomes(db());
+  assert.equal(before.archivedRuns, 0); assert.equal(before.totals.runs, 4);
+
+  const deleted = deleteConversation(task.conversation.id, { outcomes: keep });
+  assert.equal(deleted.deletedConversationIds.length, 3, "the chat and its two worker chats");
+  assert.equal(getConversation(task.conversation.id), null);
+  assert.deepEqual(teamRunRows(db()).rows.map(row => row.botId), ["reviewer"], "the deleted chat's runs are gone from the live records");
+
+  const after = readTeamOutcomes(db());
+  assert.equal(after.archivedRuns, 3);
+  assert.deepEqual(numbers(after), numbers(before), "every number of the report is as it was before the deletion");
+  assert.equal(group(after, "spark", "owner", "artifact").verifiedCompletions, 1);
+  assert.equal(group(after, "coder", "specialist", "artifact").filesWritten, 1);
+  assert.match(teamOutcomesMarkdown({ measurementAvailable: true, truncated: false, ...after }), /3 runs of these are from deleted chats, kept as counts\./);
+
+  // What is kept: no ID of the chat, a task or a run, no title, request, path, error or other text of the work.
+  const kept = db().prepare("SELECT * FROM team_outcome_archive ORDER BY id").all(), text = JSON.stringify(kept);
+  assert.equal(kept.length, 3); assert.equal(new Set(kept.map(row => row.task)).size, 1, "one task");
+  for (const secret of ["PRIVATE", task.conversation.id, task.runId, task.taskId, "worker-consult", "worker-writer"]) assert.ok(!text.includes(secret), secret);
+  assert.deepEqual(Object.keys(kept[0]).sort(), ["archived", "batch_verified", "bot_id", "bot_name", "complete_usage", "ended", "endpoint", "failed_requests",
+    "files_written", "id", "input_tokens", "kind", "model", "output_tokens", "reported_usage", "requests", "role", "scheduled", "started", "status", "task",
+    "verification", "verified"]);
+  // The rows of the report carry the archive's own IDs, never one that existed.
+  assert.ok(archivedTeamRows(db()).every(row => /^archived-run-\d+$/.test(row.runId) && /^archived-task-\d+$/.test(row.taskId)));
+  assert.equal(archivedTeamRows(db(), { since: Date.now() + 1000 }).length, 0, "since counts for the kept runs too");
+
+  // A second deletion is another task of the archive.
+  deleteConversation(other.conversation.id, { outcomes: keep });
+  assert.deepEqual(db().prepare("SELECT DISTINCT task FROM team_outcome_archive ORDER BY task").all().map(row => row.task), [1, 2]);
+  assert.equal(readTeamOutcomes(db()).totals.tasks, 2);
+  assert.ok(TEAM_OUTCOME_ARCHIVE_RUNS >= 10000);
+});
+
+test("nothing is kept of a chat deleted with what the bots learned from it, without the record, or when counting fails; switching it off clears it", () => {
+  const temp = setup();
+  const finished = () => { const run = owner(temp, "spark", "model-a"); finishOwner(run, "model-a", "completed"); return run; };
+  assert.equal(harnessSettings().keepTeamOutcomes, true, "on unless turned off");
+
+  deleteConversation(finished().conversation.id, { forgetMemories: true, outcomes: keep });
+  assert.equal(archivedTeamRows(db()).length, 0, "forgetting what the bots learned keeps no counts either");
+  deleteConversation(finished().conversation.id);
+  assert.equal(archivedTeamRows(db()).length, 0, "a deletion that is given no counts keeps none");
+  const failing = finished();
+  deleteConversation(failing.conversation.id, { outcomes: () => { throw new Error("no counts"); } });
+  assert.equal(getConversation(failing.conversation.id), null, "the chat is deleted whether or not its counts could be kept");
+  assert.equal(archivedTeamRows(db()).length, 0);
+
+  deleteConversation(finished().conversation.id, { outcomes: keep });
+  deleteConversation(finished().conversation.id, { outcomes: keep });
+  assert.equal(archivedTeamRows(db()).length, 2);
+  saveHarnessSettings({ ...harnessSettings(), keepTeamOutcomes: false });
+  assert.equal(harnessSettings().keepTeamOutcomes, false);
+  assert.equal(archivedTeamRows(db()).length, 0, "switching the record off deletes what was kept");
+  saveHarnessSettings({ ...harnessSettings(), keepTeamOutcomes: true });
+  deleteConversation(finished().conversation.id, { outcomes: keep });
+  assert.equal(clearTeamOutcomeArchive(), 1); assert.equal(archivedTeamRows(db()).length, 0);
+});
+

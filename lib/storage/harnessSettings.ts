@@ -1,4 +1,4 @@
-import { getSetting, setSetting } from "./db";
+import { clearTeamOutcomeArchive, getSetting, setSetting } from "./db";
 import { boundedNumber } from "../platform/limits";
 import type { HarnessSettings } from "../types";
 import { RECOMMENDED_OUTPUT_TOKENS } from "../agent/outputBudget";
@@ -23,6 +23,8 @@ export function harnessSettings(): HarnessSettings {
     approvalMode: saved.approvalMode === "ask" ? "ask" : "auto",
     // On unless turned off: the agent's tools can only open what is in the workspace.
     saveAttachments: typeof saved.saveAttachments === "boolean" ? saved.saveAttachments : process.env.AGENT_SAVE_ATTACHMENTS !== "false",
+    // On unless turned off: how a deleted chat's runs went, as counts without any text of the chat (lib/storage/db.ts).
+    keepTeamOutcomes: saved.keepTeamOutcomes !== false,
     // Settings saved before these existed had one switch for all three, typeSafeEnabled: each follows it until changed.
     jevStartChecks: saved.jevStartChecks !== false,
     jevAssistance: saved.jevAssistance !== false,
@@ -43,4 +45,8 @@ export function jevEnabled(part: JevPart, settings: HarnessSettings = harnessSet
   return part === "start" ? settings.jevStartChecks : part === "assist" ? settings.jevAssistance : settings.jevAnswerReview;
 }
 
-export function saveHarnessSettings(settings: HarnessSettings) { setSetting("harness.settings", JSON.stringify(settings)); }
+/** Turning the outcome counts off also deletes the ones kept so far: the switch is how they are cleared. */
+export function saveHarnessSettings(settings: HarnessSettings) {
+  setSetting("harness.settings", JSON.stringify(settings));
+  if (settings.keepTeamOutcomes === false) clearTeamOutcomeArchive();
+}
