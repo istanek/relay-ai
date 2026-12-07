@@ -12,7 +12,7 @@ import { readContract } from "../lib/harness/contract.ts";
 import { recordTaskContract } from "../lib/team/taskCoordinator.ts";
 import { releaseWorkspaceWriter } from "../lib/tools/toolOperations.ts";
 import { asCodingWorker, asWorker } from "../lib/team/workerPolicy.ts";
-import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+import { fakeProvider, recoveryNote, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const cleanup = [], initial = { ...process.env };
 afterEach(async () => {
@@ -45,9 +45,9 @@ for (const role of ["coordinator", "implementation", "consultation"]) for (const
         assert.match(text, /coding coordinators delegate implementation; read-only workers return findings/);
         assert.match(text, /If file edits are permitted, create a small working file first/);
       }
-      const recovery = body.messages.find(message => message.role === "tool" && message.name === "recover_output");
+      const recovery = recoveryNote(body.messages, "recover_output");
       assert.ok(recovery);
-      const result = JSON.parse(recovery.content);
+      const result = JSON.parse(recovery);
       assert.equal(result.noActionExecuted, true);
       assert.equal(result.instruction, cutoff === "prose" ? PROSE_CONTINUATION_HINT : OUTPUT_RECOVERY_HINT);
       if (cutoff === "prose") assert.match(result.instruction, /Only when your role permits file edits/);

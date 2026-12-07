@@ -15,6 +15,7 @@ import type { Emit } from "../types";
 import { harnessSettings } from "../storage/harnessSettings";
 import { reduceCommandLog, hasKnownSecret } from "./evidenceReducer";
 import { botToolText } from "../team/botImage";
+import { appRecordNote } from "./appRecords";
 import { assertGoogleConversationAccess, hasGoogleSources } from "../integrations/googleWorkspacePolicy";
 import { historicalArgumentReference } from "./historicalArguments";
 import { COMPACTED_LABEL, LIMIT_NOTE_PREFIX, NOTE_LABEL, RUN_CONTEXT_LABEL, isAppEnvelope, type RunContextRef } from "./runContext";
@@ -26,7 +27,7 @@ import { log } from "../platform/log";
 import { DEFERRED_HEAD_MEMORY, projectedMemoryLimit, saveMemoryProjection } from "./promptHead";
 import { createPlanningEvidence } from "./runEvidenceContext";
 import { humanConversationContext, humanConversationRenderer, type HumanConversationContext } from "./humanConversationContext";
-import { SCREEN_TOOLS } from "../tools/toolRegistry";
+import { RUN_RECORDS, SCREEN_TOOLS } from "../tools/toolRegistry";
 
 export { imageTokens } from "../harness/tokenBudget";
 export { observePromptTokens } from "./contextPolicy";
@@ -115,6 +116,8 @@ type SourceEvidence = { path: string; revision: string; callId: string; range?: 
  * reasoning: its turn carries the reasoning of the current run or of an earlier one (lib/prompt/reasoningEcho.ts). */
 type Unit = { ids: string[]; key: string; messages: Message[]; user: boolean; packed: number; block?: "current" | "earlier"; evidence?: "full" | "brief"; checkpoint?: NonNullable<CompactionRecord["evidence"]>; overhead: number;
   toolExchange?: boolean; runId?: string; sources?: SourceEvidence[];
+  /** The name of the app's own record this unit is the note of (appRecordNote). */
+  record?: string;
   pack?: () => Packing | undefined; packExcept?: (callIds: readonly string[]) => Packing | undefined;
   packImages?: (tokens: number, deferred?: readonly string[]) => Packing | undefined; packing?: Packing; reasoning?: "current" | "earlier" };
 /** How a request's history was fitted into the window; counts only, for the speed telemetry. compacted: this request
@@ -275,6 +278,17 @@ function messageUnits(conversationId: string, count: TokenCounter, current?: Run
       const recorded: ToolCall[] = row.tool_calls ? JSON.parse(row.tool_calls) : [];
       if (!row.content && !recorded.length) continue;
       if (recorded.some(call => !results.has(call.id))) throw new Error("An earlier tool call has no result. Stop the other run before continuing.");
+      // A record the run made for itself under a name that is no tool is a note of the app here, in the record's place,
+      // with the same bytes in every later request (lib/prompt/appRecords.ts). It stays one exchange of its run.
+      const told = appRecordNote(row, recorded, RUN_RECORDS, id => {
+        const result = results.get(id);
+        return result && { name: result.name, content: splitHandle(result.content).content };
+      });
+      if (told) {
+        units.push(unitOf({ ids: [row.id, results.get(recorded[0].id)!.id], key: row.id, user: false, packed: 0, toolExchange: true,
+          runId: row.run_id || undefined, record: told.name, messages: [note(told.text), ...(row.runtime_note ? [note(row.runtime_note)] : [])] }));
+        continue;
+      }
       const reasoning = echoed.get(row.id);
       const currentImages = row.id === newestToolRow ? recorded.flatMap(call => {
         const result = results.get(call.id);
@@ -644,7 +658,7 @@ function planContextWithMemory(conversationId: string, cfg: TurnConfig, workspac
     const sourceReply = Math.max(128, Math.min(4096, cfg.outputReserve ?? cfg.maxTokens));
     // A truncated tool call needs its full planned output reserve back. Derive
     // this from the existing recovery exchange; no extra retry state is needed.
-    const recoveringOutput = recent.some(unit => unit.messages.some(message => message.role === "tool" && message.name === "recover_output"));
+    const recoveringOutput = recent.some(unit => unit.record === "recover_output");
     // The evidence budget must not depend on whether this bot was delegated.
     // Direct owners need the same current bytes before writing or reviewing.
     const sourceCeiling = (!isWorker() || isCodingWorker()) && !recoveringOutput

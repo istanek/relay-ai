@@ -11,7 +11,7 @@ import { executeTool } from '../lib/tools/tools.ts';
 import { asCodingWorker, asWorker, workerInstruction } from '../lib/team/workerPolicy.ts';
 import { recordOutputRecovery } from '../lib/agent/runLoopTurn.ts';
 import { bindRunToTask } from '../lib/team/taskCoordinator.ts';
-import { tempWorkspace, useProvider } from './helpers.mjs';
+import { recoveryNote, tempWorkspace, useProvider } from './helpers.mjs';
 
 const original = { ...process.env }, cleanups = [];
 afterEach(() => {
@@ -693,7 +693,7 @@ test('a current complementary read result is not immediately erased to reserve a
   f.recover();
   const recovery = await f.prepare(5);
   assert.equal(recovery.messages.find(message => message.tool_call_id === second.id)?.content, second.payload);
-  assert.ok(recovery.messages.some(message => message.name === 'recover_output'));
+  assert.ok(recoveryNote(recovery.messages, 'recover_output'));
 }));
 
 test('plan and directory exchanges cannot displace complementary current source pages that physically fit', () => asCodingWorker(async () => {
@@ -805,7 +805,7 @@ test('actual output recovery retains the complete source it needs, including aft
   const recovered = await f.prepare(3);
   assert.equal(recovered.messages.find(message => message.tool_call_id === read.id)?.content, read.payload,
     'The synthetic recovery exchange cannot evict the source needed to retry the interrupted step');
-  assert.ok(recovered.messages.some(message => message.name === 'recover_output' && message.content.includes('noActionExecuted')));
+  assert.ok(recoveryNote(recovered.messages, 'recover_output'));
   assert.equal(getObservation(read.handle).packed_at, null);
   closeDb();
   const reopened = await f.prepare(4);
@@ -824,7 +824,7 @@ test('a real 40KB source and recovery fit before verbose historical checkpoint d
   f.recover();
   const next = await f.prepare(3);
   assert.equal(next.messages.find(message => message.tool_call_id === read.id)?.content, read.payload);
-  assert.ok(next.messages.some(message => message.name === 'recover_output'));
+  assert.ok(recoveryNote(next.messages, 'recover_output'));
   assert.ok(next.maxTokens >= 1024);
   assert.ok(getAgentState(f.chat.id).compaction, 'Old history was actually compacted around the working input');
 }));
@@ -902,7 +902,7 @@ test('output recovery releases optional old source before it starves a complete 
   const planned = requestWindow(f.cfg).budget.reserve;
   assert.ok(recovered.maxTokens >= planned,
     `Optional source must yield for complete-tool output after recovery (${recovered.maxTokens} < ${planned})`);
-  assert.ok(recovered.messages.some(message => message.name === 'recover_output' && message.content.includes('noActionExecuted')),
+  assert.ok(recoveryNote(recovered.messages, 'recover_output'),
     'The latest recovery result stays intact and never reports execution of partial arguments');
   assert.equal(recovered.messages.find(message => message.tool_call_id === failed.id)?.content, failed.payload,
     'The immediately preceding complete call and error remain available for correction');

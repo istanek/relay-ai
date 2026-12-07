@@ -125,6 +125,20 @@ export function reply(response, { content = "", calls = [], thinking = "", finis
   response.end(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: finish }], usage: { prompt_tokens: 100, completion_tokens: 20 } })}\r\n\r\ndata: [DONE]`);
 }
 
+const APP_NOTE = "[Note from the app, not a user request]\n";
+/** The app's notes among a request's messages, as the model reads them: user messages under the app's label, without it. */
+export const appNotes = messages => messages.filter(message => message.role === "user" && typeof message.content === "string" && message.content.startsWith(APP_NOTE))
+  .map(message => message.content.slice(APP_NOTE.length));
+/**
+ * The app's own record of a recovery as a request carries it (lib/prompt/appRecords.ts): the note that holds the
+ * recorded result of `name` (recover_output or recover_stream), the latest one, or undefined. Its text is the result's
+ * JSON; no message of the request names the record as a tool.
+ */
+export function recoveryNote(messages, name) {
+  const key = name === "recover_stream" ? "incompleteCallsExecuted" : "noActionExecuted";
+  return appNotes(messages).filter(text => text.startsWith("{") && text.includes(`"${key}"`)).at(-1);
+}
+
 /**
  * A TypeSafe answer set for one request body. values: a number for a noul, an
  * option name or { choice, p } for a choice, or a raw answer object (with a
