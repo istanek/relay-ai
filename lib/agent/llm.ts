@@ -624,7 +624,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           throw new InterruptedModelStreamError(turn, "text_call");
         }
         // Text, then output the server returned none of: most likely a call to a tool it was not offered, which it dropped.
-        const saidAndDropped = turn.content.trim() && !turn.toolCalls.length && discardedOutputTokens(turn) >= DISCARDED_AFTER_TEXT_FROM;
+        const saidAndDropped = turn.content.trim() && !turn.toolCalls.length && discardedOutputTokens(turn, cfg) >= DISCARDED_AFTER_TEXT_FROM;
         if (!final && turn.finishReason === "stop" && saidAndDropped) {
           throw new InterruptedModelStreamError(turn, "discarded");
         }

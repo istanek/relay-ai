@@ -3,6 +3,7 @@ import { endCodeProgress } from "./codeProgress";
 import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, OUTPUT_RECOVERY_STRICT_HINT, PROSE_CONTINUATION_HINT, THINKING_LIMIT_HINT } from "./outputBudget";
 import { InterruptedModelStreamError } from "../models/interruptedStream";
 import { providerWords } from "../models/modelEndpointError";
+import { reasoningFamily } from "../models/reasoning";
 import { botIdentity, DEFAULT_BOT, type BotIdentity } from "../team/botTypes";
 import { recordRunCall } from "./runLoopDispatch";
 import { log } from "../platform/log";
@@ -53,10 +54,14 @@ const EMPTY_NEXT = "Continue the original task from completed results, with brie
  * that was not empty, or text with a call after it that never arrived. Text that came back accounts for at most one
  * token a byte, so the count is a floor. Known when the response had no thinking, or the server counted its thinking
  * itself (llama.cpp does not: lib/models/turnTelemetry.ts estimates it there); otherwise 0.
+ *
+ * Only on a server of one's own (the "llama" family of lib/models/reasoning.ts), where the usage counts what the
+ * response shows. A hosted model's count can hold thinking it never returns, and a test double's is made up: an
+ * Anthropic fixture's "Created claude.txt." counted more tokens than it has bytes.
  */
-export function discardedOutputTokens(result: TurnResult): number {
+export function discardedOutputTokens(result: TurnResult, served: Pick<TurnConfig, "endpoint" | "model">): number {
   const generated = result.completionTokens;
-  if (!(generated > 0) || result.toolCalls.length) return 0;
+  if (!(generated > 0) || result.toolCalls.length || reasoningFamily(served.endpoint, served.model) !== "llama") return 0;
   const thought = !result.reasoning.trim() ? 0 : result.telemetry?.source === "llama.cpp" ? null : result.telemetry?.reasoningTokens;
   return typeof thought === "number" ? Math.max(0, generated - thought - Buffer.byteLength(result.content)) : 0;
 }
@@ -64,8 +69,9 @@ export function discardedOutputTokens(result: TurnResult): number {
 export const DISCARDED_OUTPUT_FROM = 4;
 /** After text, from this many on: a model said what it would do ("I will check it with a script") and the call that
  * followed never arrived, so the sentence read as its whole answer (the owner's chat of 2026-12-06: a 12 s run that the
- * reviewer held back as not addressing the request). */
-export const DISCARDED_AFTER_TEXT_FROM = 16;
+ * reviewer held back as not addressing the request). The dropped calls seen carried a script: 150 to 250 tokens more
+ * than their sentence has bytes. The margin leaves markers a server strips from an answer far below it. */
+export const DISCARDED_AFTER_TEXT_FROM = 64;
 
 /**
  * After a response whose output the server discarded. A server that drops a call to a tool it was not offered returns
@@ -123,7 +129,7 @@ export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: Ru
   ledger.rounds++; ledger.promptTokens += error.result.promptTokens; ledger.completionTokens += error.result.completionTokens;
   // This request has not returned any executable calls. Earlier completed
   // tools remain in history; never replay them or salvage truncated JSON.
-  const discarded = error.causeKind === "empty" || error.causeKind === "discarded" ? discardedOutputTokens(error.result) : 0;
+  const discarded = error.causeKind === "empty" || error.causeKind === "discarded" ? discardedOutputTokens(error.result, speaker) : 0;
   const plain = STREAM_RECOVERY[error.causeKind];
   const { label, flags, replaced, instruction, ...recovery } = discarded < DISCARDED_OUTPUT_FROM ? plain
     : { ...plain, instruction: discardedOutputHint(offered), detail: (change: string) => discardedDetail(discarded, change) };

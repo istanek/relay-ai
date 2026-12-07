@@ -135,7 +135,7 @@ test('prose beside a text tool call is an answer, not an unusable response', asy
 // a research bot asked to support its answer called write_file and execute_code, which it is not given, until the run
 // closed for attention. Told what happened and which tools it has, it took a step it can take (owner's go-ahead to
 // continue the plan, 2026-12-06; measured by replaying recorded requests: empty 16 of 20, then 0 of 20).
-const { DISCARDED_AFTER_TEXT_FROM, DISCARDED_OUTPUT_FROM, discardedOutputHint, discardedOutputTokens } = await import('../lib/agent/runLoopTurn.ts');
+const { DISCARDED_AFTER_TEXT_FROM, DISCARDED_OUTPUT_FROM, discardedOutputHint, discardedOutputTokens: counted } = await import('../lib/agent/runLoopTurn.ts');
 /** A response with no text and no call whose usage counts `tokens` generated ones. */
 function silent(response, tokens, thought) {
   response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -177,6 +177,13 @@ test('a response with nothing in it and no tokens to speak of keeps the plain in
 
 test('the tokens a server discarded are counted only where the count is known', () => {
   const turn = fields => ({ content: '', reasoning: '', toolCalls: [], promptTokens: 100, completionTokens: 0, generatedChars: 0, finishReason: 'stop', servedModel: 'm', ...fields });
+  const own = { endpoint: { type: 'openai', baseUrl: 'http://127.0.0.1:8888/v1' }, model: 'GLM-5.3-Flash-EXL3' };
+  const discardedOutputTokens = (result, served = own) => counted(result, served);
+  // Only a server of one's own counts what its response shows: a hosted model's usage can hold thinking it never returns.
+  for (const served of [{ endpoint: { type: 'anthropic', baseUrl: 'https://api.anthropic.com' }, model: 'claude' },
+    { endpoint: { type: 'openai', baseUrl: 'https://api.openai.com/v1' }, model: 'gpt-5' }, { endpoint: { type: 'openai', baseUrl: 'https://ollama.com/v1' }, model: 'glm-5.3-flash' }]) {
+    assert.equal(discardedOutputTokens(turn({ completionTokens: 226 }), served), 0, served.endpoint.baseUrl);
+  }
   assert.equal(discardedOutputTokens(turn({ completionTokens: 226 })), 226, 'no thinking: every generated token is unaccounted for');
   assert.equal(discardedOutputTokens(turn({ completionTokens: 61, reasoning: 'Thinking.', telemetry: { source: 'openai', reasoningTokens: 56 } })), 5);
   assert.equal(discardedOutputTokens(turn({ completionTokens: 61, reasoning: 'Thinking.' })), 0, 'thinking the server did not count');
@@ -191,7 +198,7 @@ test('the tokens a server discarded are counted only where the count is known', 
   assert.equal(discardedOutputTokens(turn({ completionTokens: 20, toolCalls: [{ id: 'call', type: 'function', function: { name: 'read_file', arguments: '{}' } }] })), 0);
   assert.equal(discardedOutputTokens(turn({})), 0);
   assert.equal(DISCARDED_OUTPUT_FROM, 4, 'an end marker and a line break or two are not a call');
-  assert.equal(DISCARDED_AFTER_TEXT_FROM, 16);
+  assert.equal(DISCARDED_AFTER_TEXT_FROM, 64);
 });
 
 /** Text, then a normal stop whose usage counts `tokens` generated ones: more than the text accounts for. */
