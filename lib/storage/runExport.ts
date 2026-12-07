@@ -131,12 +131,11 @@ function runDetail(run: Run, budget: ExportBudget) {
   return { finalAnswer, memory, timeline: { total, included: messages.length, messages } };
 }
 
-/** Saved receipts stay saved; diagnostics add the original evidence, rather than rerunning verification or learning. */
-/** THOUGHT_FIELD of lib/agent/outputBudget.ts, named here so that this module does not import the run loop;
- * tests/reasoning-limit.test.mjs holds the two to one name. */
+/** The recover_output field in which builds of 2026-12-06 recorded a thought cut at the thinking limit; botToolText in
+ * lib/team/botImage.ts names the same field, and tests/reasoning-limit.test.mjs holds the two together. */
 const THOUGHT_FIELD = "thinkingSoFar";
-/** A recovery after the thinking limit hands the cut thought back to the model in its result (lib/agent/runLoopTurn.ts).
- * That is internal reasoning, which an export leaves out: its length stays, its text does not. */
+/** No run records a cut thought in its recovery any more (THINKING_LIMIT_HINT in lib/agent/outputBudget.ts), but a
+ * run of those builds has one. That is internal reasoning, which an export leaves out: its length stays, its text does not. */
 function withoutThought(name: string, result: unknown): unknown {
   const thought = name === "recover_output" ? record(result)[THOUGHT_FIELD] : undefined;
   if (typeof thought !== "string") return result;
@@ -144,6 +143,7 @@ function withoutThought(name: string, result: unknown): unknown {
   return { ...rest, [`${THOUGHT_FIELD}Chars`]: thought.length };
 }
 
+/** Saved receipts stay saved; diagnostics add the original evidence, rather than rerunning verification or learning. */
 export function buildRunExport(run: Run) {
   const budget = new ExportBudget(), parsed = parse(runWithCurrentOperations(run).receipt), saved = record(parsed);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) budget.note("receipt", "saved receipt unavailable or invalid");

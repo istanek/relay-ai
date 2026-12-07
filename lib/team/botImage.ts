@@ -1,7 +1,16 @@
 export const BOT_ICON_SIZE = 96;
 export const BOT_ICON_MAX_CHARS = 65536;
-/** Keep UI avatar data out of textual evidence and recalled history. */
+/** The field in which builds of 2026-12-06 recorded a thought cut at the thinking limit in a recover_output result. */
+const CUT_THOUGHT = "thinkingSoFar";
+/** Keep UI avatar data out of textual evidence and recalled history, and a cut thought out of what a model reads back:
+ * a recover_output result recorded with one is sent without it, so a chat from those builds does not make the model
+ * call recover_output for the rest (THINKING_LIMIT_HINT in lib/agent/outputBudget.ts). Any other result keeps its bytes. */
 export function botToolText(name: string, content: string): string {
+  if (name === "recover_output") {
+    if (!content.includes(`"${CUT_THOUGHT}"`)) return content;
+    try { const { [CUT_THOUGHT]: thought, ...rest } = JSON.parse(content); return thought === undefined ? content : JSON.stringify(rest); }
+    catch { return content; }
+  }
   if (name !== "handoff_to_bot") return content;
   try { return JSON.stringify(JSON.parse(content), (key, value) => key === "avatarImage" ? undefined : value); }
   catch { return content; }
