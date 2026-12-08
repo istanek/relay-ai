@@ -106,7 +106,7 @@ function messageRecord(row: StoredMessage, run: Run, budget: ExportBudget) {
   if (Array.isArray(storedCalls) && storedCalls.length > 64) budget.note(`${path}.toolCalls`, "tool call limit", storedCalls.length, 64);
   return budget.take({ id: row.id, runId: run.id, conversationId: run.conversation_id, created: row.created, role: row.role,
     bot: row.bot_id ? { id: row.bot_id, name: row.bot_name } : bot(run.bot_snapshot), state: row.state, detail: row.detail,
-    ...(row.role === "tool" ? { name: row.name, toolCallId: row.tool_call_id, result: parse(text) ?? text } : { content: text }),
+    ...(row.role === "tool" ? { name: row.name, toolCallId: row.tool_call_id, result: withoutThought(row.name, parse(text) ?? text) } : { content: text }),
     ...(calls.length ? { toolCalls: calls } : {}), ...(observation ? { observation } : {}) }, path);
 }
 
@@ -129,6 +129,18 @@ function runDetail(run: Run, budget: ExportBudget) {
   }
   if (messages.length < rows.length) budget.note(`${run.id}.messages`, "export byte limit", rows.length, messages.length);
   return { finalAnswer, memory, timeline: { total, included: messages.length, messages } };
+}
+
+/** The recover_output field in which builds of 2026-12-06 recorded a thought cut at the thinking limit; botToolText in
+ * lib/team/botImage.ts names the same field, and tests/reasoning-limit.test.mjs holds the two together. */
+const THOUGHT_FIELD = "thinkingSoFar";
+/** No run records a cut thought in its recovery any more (THINKING_LIMIT_HINT in lib/agent/outputBudget.ts), but a
+ * run of those builds has one. That is internal reasoning, which an export leaves out: its length stays, its text does not. */
+function withoutThought(name: string, result: unknown): unknown {
+  const thought = name === "recover_output" ? record(result)[THOUGHT_FIELD] : undefined;
+  if (typeof thought !== "string") return result;
+  const { [THOUGHT_FIELD]: _text, ...rest } = record(result);
+  return { ...rest, [`${THOUGHT_FIELD}Chars`]: thought.length };
 }
 
 /** Saved receipts stay saved; diagnostics add the original evidence, rather than rerunning verification or learning. */

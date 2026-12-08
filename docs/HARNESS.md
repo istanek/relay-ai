@@ -277,7 +277,12 @@ when it answers, a specialist when this run has written every assigned file (`mi
 verifies: the owner verifies what they delivered.
 
 - A task without `outputs` is a consultation. Consultations run in parallel; at most three delegated workers of one
-  parent run at a time.
+  parent run at a time. A connection the user set to serve two or more requests at once
+  (`LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS`) lets more than three work at once when each of them has a place of
+  its own on such a connection, eight at most (`widthProblem` in `lib/team/delegationWidth.ts`); the owner's team card names the teammates it serves
+  (`widthLine`). With nothing set the limit and its two messages are unchanged, and so is the definition of
+  `delegate_tasks`: only where some connection is so set does an owner read one that takes up to eight tasks
+  (`delegationTool` in `lib/tools/tools.ts`).
 - A task with `outputs` (up to 8 exact files, `MAX_OUTPUTS`) is a specialist assignment. No file has two authors, and
   in a coding task code is never a specialist output (`isCodeArtifact`): it goes to the coding worker, whose work is
   reviewed and verified. Specialists take turns, because the writer lease covers the whole workspace; before the first
@@ -340,10 +345,50 @@ while the run streams. The prefix of a run call's id tells it from a model's res
 **Why the prompt head is byte-stable.** llama.cpp and cloud prompt caches reuse only the prefix a request shares with
 the previous one, so prompts are append-only (`lib/prompt/runContext.ts`). The head (system prompt, persona, tool
 catalog, a frozen memory snapshot from `lib/prompt/promptHead.ts`) is kept the same for every request of a
-conversation and bot. What is fixed for one run (clock, task state, contract, plan) is a run context block, stored
-once and rendered before the run's first row. What changes during the run (requests left, a progress correction, a
-smaller response limit) is a note appended to the last rendered row, written only when a value changes. Changing
-prompt text or a tool description therefore changes every cached prefix.
+conversation and bot. What is fixed for one run (clock, the run's own facts, an owner's teammates' models, for a
+delegated run who else works on the task, task state, contract, plan) is a run context block, stored once and rendered before the run's first row. What changes
+during the run (requests left, a progress correction, a smaller response limit, the run's model or window, the
+teammates after a handoff) is a note appended to the last rendered row, written only when a value changes. Changing prompt text or a tool description therefore changes every cached
+prefix.
+
+**What a run is told about itself.** The run's own facts are two sentences of the block
+(`runIdentity` and `runTime` in `lib/prompt/runContext.ts`): the model that answers, its connection and the context
+window it works in; and the working time of the attempt with the part the loop keeps for the closing answer. A run
+without a time limit is told that it has none. With them a bot can say truthfully which model it is, and it knows how long
+the attempt may take before the first round, not only when the closing turn arrives. The request allowance is in the
+task state beside them; the response budget is in the head. The identity sentence is also a note fact: after an
+approved handoff, or when a server reports a smaller window than it listed, one note says that it changed and states
+the new one. The time is told once, as it stood when the block was written. Workers get the same two sentences for
+their own run.
+
+**What an owner is told about its team.** The head names each teammate and its specialty and keeps its bytes. What
+can differ from run to run is a part of the block after the run's own facts (`teamCard` in `lib/team/teamCard.ts`):
+
+- a line for each teammate with a model of its own: the model, its connection and, where the connection's list
+  states it, the window; that the model is not loaded and its first answer waits for it; that its connection does not
+  offer the model, or is no longer configured, so a task given to it fails;
+- one line naming the teammates that answer with the owner's model;
+- a sentence for each group of teammates that waits for the same model of a server that answers one request at a
+  time: tasks given to them together run one after another.
+
+The card states only what the app knows without asking a model: the list of a connection on this machine or network
+(`/models`, kept half a minute, which every run reads for its own model). A hosted service is not asked, and no model
+is asked about itself, which would make a router load it. Whether a server answers another chat at this moment is
+left out: it is stale before the owner reads it, and the request waits for its turn anyway. Two models of one server
+are said to share a queue only when they are the same model; whether a server is a router is not known before its
+`/props` was read. The card is read once for each speaker, so a model that loads during the run makes no note. After
+an approved handoff one note states the recipient's own teammates, or that the listed ones no longer apply. A
+delegated run cannot delegate and gets no card; neither does a protected profile.
+
+**What a delegated run is told about the others.** A teammate used to know its own brief and nothing of the runs
+beside it. Its block now lists the other delegated runs of the task, one line each: the teammate, the title the
+owner gave its task and whether it is working, finished or stopped (`teamRoster` in `lib/team/teamBoard.ts`). Every
+teammate of a batch is recorded before the first of them starts, so the list is complete for the batch; workers of
+earlier batches and attempts are on it as finished. It carries titles, never another teammate's brief, and at most
+the latest nine runs. A run that is offered `team_board` is told in one more line that the board shows what each has
+noted and read so far and the answer of one that finished ([AUTONOMY.md](AUTONOMY.md), section 3). The list is told
+once: how a teammate stands later is what the board answers. An owner, a coding worker and a run that is alone on
+its task get none.
 
 **Budgets** (settings in `lib/storage/harnessSettings.ts`). The shared allowance belongs to the task: every attempt
 and every child run draws from it, and Continue does not reset it. A request's input is planned by `contextBudget`:
@@ -384,6 +429,16 @@ refusal.
 | An unusable response: no executable tool call (`InterruptedModelStreamError` in `lib/models/interruptedStream.ts`) | one per progress episode (`canRecoverStream`), while a round, time and more than one request remain | The response is kept as `rejected`, and a `recover_stream` call and result are recorded whose instruction tells the model how to go on (`STREAM_RECOVERY`, the table below) |
 | An unusable response with that recovery used (`closesAfterUnusable`) | while a request is left | The run does not fail: it stops asking the model to act and gets a closing turn with `unusableResponseReason`, judged on recorded evidence. A `text_call` is the exception: its text stands as the answer and the completion decision judges it. A parent that receives this run's answer as a handback gets the prose without the written call, and `NO_SUMMARY` when there was nothing else (`runAnswer`). Only without a request left, or in the closing turn itself, does the error end the run as `failed` |
 | A response cut off at the output limit (`OutputLimitError` strips cut-off calls, so nothing runs in part) | two per progress episode (`OUTPUT_RECOVERY_LIMIT`), not two in a row, except that a second consecutive cut-off tool call gets one stricter strategy (`canRecoverOutput`) | A `recover_output` call and result (`recordOutputRecovery`): reasoning or a tool call asks for smaller complete steps (`OUTPUT_RECOVERY_HINT`: the next file piece of at most 2,000 characters), the stricter one for a single action of at most 500 characters of arguments (`OUTPUT_RECOVERY_STRICT_HINT`), prose for a continuation from where it stopped (`PROSE_CONTINUATION_HINT`; `runAnswer` joins the parts). Reasoning effort is lowered for the rest of the run where the provider allows it; the token limit is not changed. With no recovery left the run ends as `budget_exhausted` with `outputLimitReason` |
+| Thinking that passes the limit the app keeps itself (`enforcedThinkingLimit` in `lib/models/reasoning.ts`: Low 1,024 and Medium 2,048 tokens, on an OpenAI-compatible server that takes no thinking budget), with nothing said or called yet | counted with the row above, and once at most: thinking is off afterwards | The stream is left there (`streamCompatible`), which cancels the request, and the turn ends as a cut-off one with `thinkingLimit`. The `recover_output` result says so and carries `THINKING_LIMIT_HINT`; the step is "Thinking limit reached". The cut thought stays on the turn the limit ended and is not sent back: in the result (`thinkingSoFar`, builds of 2026-12-06) it made the model call `recover_output` again for the rest, a call for a tool nobody offered, which the server dropped, so the reply came back with no text and no call (GLM-5.3-Flash-EXL3 on TensorFold: 14 of 21 replies, against 0 of 34 without the thought). A result those builds recorded with a thought is read back without it (`botToolText` in `lib/team/botImage.ts`) and exported without its text (`withoutThought` in `lib/storage/runExport.ts`). The run asks again with thinking off for its remaining rounds (`reduceOutputReasoning`). A model with a hard problem sometimes returns nothing when asked again without thinking; if it does so twice the run closes on a summary, as after any two unusable responses, and its reason adds `thoughtCutReason`: the summary was given without further thought, and Reasoning on Auto or High lets such a task think. Auto, On, High and Max have no such limit. Before this an owner on such a server thought 16,384 tokens, 386 s, before the response limit ended it |
+
+A record the run makes for itself under a name that is no tool (`RUN_RECORDS` in `lib/tools/toolRegistry.ts`:
+`recover_output`, `recover_stream`, Jev's `review_answer`, `learn_run`) is stored, and shown in the chat, as a call
+and its result. The model reads it as a note of the app in the same place, holding the result as recorded
+(`appRecordNote` in `lib/prompt/appRecords.ts`): the same words in every later request, under the app's name. Read as a call, the record
+looked like one the model had made, and a model can make such a call again. A server that returns a call to a tool
+nobody offered gets "Unknown tool" back and the run goes on; one that drops it returns a response with no text and
+no call. A chat continued after a thinking limit ended that way twice in a row (GLM-5.3-Flash-EXL3 on TensorFold,
+2026-12-06).
 
 The causes of an unusable response, one row of `STREAM_RECOVERY` each:
 
@@ -393,8 +448,9 @@ The causes of an unusable response, one row of `STREAM_RECOVERY` each:
 | `idle` | the connection stopped producing content, reasoning or tool arguments (`lib/models/modelStreamWatchdog.ts`) | the same |
 | `tool_batch` | the response held more than 32 tool calls | none ran; use at most 16 complete calls in a response |
 | `source_batch` | several `read_file` calls would leave each result under 800 bytes of context (`lib/agent/llm.ts`) | none ran; retry with one `read_file` call |
-| `empty` | the response ended normally with reasoning only: no answer, no tool call | continue with brief reasoning and one small complete action, or the final answer if the work is verified |
+| `empty` | the response ended normally with no answer and no tool call: reasoning only, or nothing at all | continue with brief reasoning and one small complete action, or the final answer if the work is verified. When a server of one's own (the `llama` family of `lib/models/reasoning.ts`) counted generated tokens that it returned neither as thinking, text nor a call (`discardedOutputTokens`, from 4 on), the model is told that its output was discarded, which tools it is offered and what to do when a step needs one it lacks (`discardedOutputHint`), and the step in the chat says how many tokens went missing. A server that drops a call to a tool it was not offered answers that way (TensorFold); the run cannot say "Unknown tool" for a call it never received |
 | `text_call` | the answer consists of a tool call written as text (`onlyTextToolCalls`) | call the tool itself instead of writing the call |
+| `discarded` | the response is text, and a server of one's own counted at least 64 generated tokens beyond what that text can account for at one token a byte (`DISCARDED_AFTER_TEXT_FROM`): the model said what it would do and the call that followed was dropped | as for discarded output after `empty`. Like `text_call`, a second such response is not recovered again: its text stands as the answer (`standsAsAnswer`) |
 
 **The progress guard** (`RunProgress` in `lib/agent/runProgress.ts`). Every tool result is reduced to keys of the
 evidence it carries: file lines by path and content hash, search matches, browser page text and pixels, check

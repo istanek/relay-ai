@@ -1,4 +1,6 @@
-import { conversationFamily } from "@/lib/storage/db";
+import { conversationFamily, db } from "@/lib/storage/db";
+import { harnessSettings } from "@/lib/storage/harnessSettings";
+import { archivableOutcomes, teamRunRows } from "@/lib/review/jevOutcomeEvaluation";
 import {
   deleteConversation,
   getConversation,
@@ -181,7 +183,11 @@ export async function DELETE(request: Request, context: Context) {
   if (unresolved.length) return refusal();
   const choice = new URL(request.url).searchParams, forget = choice.get("forget") === "1";
   let deleted;
-  try { deleted = deleteConversation(id, { forgetMemories: forget, removeBackups: choice.get("backups") === "1" }); }
+  // How the chat's runs went stays as counts for the team outcome report, unless that is off or the user also forgets
+  // what the bots learned from this chat (lib/storage/db.ts team_outcome_archive).
+  const outcomes = harnessSettings().keepTeamOutcomes
+    ? (family: readonly string[]) => archivableOutcomes(teamRunRows(db(), { conversations: family }).rows) : undefined;
+  try { deleted = deleteConversation(id, { forgetMemories: forget, removeBackups: choice.get("backups") === "1", outcomes }); }
   catch (error) { if (error instanceof ConversationDeletionBlocked) return refusal(); throw error; }
   // DB deletion, projection intent and the optional backup-removal request committed
   // together. Failure below cannot lose either choice or require repeating deletion.

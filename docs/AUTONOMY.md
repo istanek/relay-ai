@@ -87,15 +87,28 @@ all of them (`delegateTasks`, `lib/team/delegation.ts`). Each task is its own ru
 parent in `delegated_runs`. At most three delegated runs of one parent are active at a time; there is no cap on how
 many batches a run may send. A delegated run cannot delegate.
 
+**More than three at once** only where the user has said that a connection serves several requests at once:
+`LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS` of two or more (`lib/team/delegationWidth.ts`). More than three may
+then be active only when every one of them has a place of its own on such a connection, so that none of the wider
+batch waits for another; eight is the most in all. A connection set to 6 lets one batch hold six tasks for its
+teammates; a seventh, or one more for a teammate on a connection with nothing set, is refused. A connection set to
+three still has three workers at most. The app never widens this by what it measures or guesses about a server: on
+one local model more workers only wait longer, and loading several large local models at once has taken a machine
+down. The owner reads which teammates such a connection serves in its run context (the team card), and a batch that
+is too wide is refused before any worker starts, with the reason.
+
 | | Consultation | Specialist |
 |---|---|---|
 | Chosen by | a task without `outputs` | a task with `outputs` (up to 8 exact file paths) |
-| Reads | workspace files and images, web search and pages, Google data the bot may see, skills, the chat's own history | the same |
+| Reads | workspace files and images, web search and pages, Google data the bot may see, skills, the chat's own history, the team board | the same |
 | Built-in browser | yes | yes |
 | Writes | no file, apart from screenshots the browser saves under `screenshots/` | also its assigned files, and only those, with `write_file`, `edit_file` or `generate_image` |
 | Runs commands, calls MCP tools, changes memory | no | no |
 | Runs alongside others | yes | no: specialists take turns |
 
+- The owner knows what it delegates to: its run context names each teammate's model and connection, says which model
+  must load first or is not offered, and which teammates wait for one model and therefore answer one after another
+  (`teamCard`, `lib/team/teamCard.ts`). The limit of three counts runs, not models.
 - The tool sets are `consultTools` and `specialistTools`. The role is applied when the catalog is built
   (`availableTools`) and again when a tool is dispatched (`executeTool`), so a call outside the set is refused whatever
   the model was told. A specialist's write to any other path is refused by `assertSpecialistWrite`.
@@ -113,6 +126,23 @@ many batches a run may send. A delegated run cannot delegate.
 - A worker's conversation can be opened and read but not continued (`beginRun` refuses it); the parent task is
   continued instead. **Run details → Delegated workers** lists each worker with its answer and usage, and the Team
   panel shows them while they work ([TEAM-ACTIVITY-PANEL.md](TEAM-ACTIVITY-PANEL.md)).
+
+**The team board.** Teammates on one task can see each other's work without the owner repeating it (`team_board`,
+`lib/team/teamBoard.ts`; owner's sign-off, 2026-12-05). A consultation or a specialist reads, for the other delegated
+runs of its task (workers of an earlier attempt and coding batches included): the task title and state, the saved
+plan and working notes, the pages, files and searches its finished calls name, and the answer once the run finished.
+Without arguments the tool lists the latest six teammates in short; with a `run_id` it returns that teammate's whole
+entry.
+
+- Nothing is written for the board. It is a reading of rows the app already keeps (the `update_plan` notes a worker
+  saves, its recorded calls, its answer), so no run gained a way to write.
+- It does not show the owner's chat or notes, a brief, the text of what a teammate read, or anything of another task.
+- A teammate whose chat holds Gmail, Drive or Calendar content is withheld and counted. In a task with such content
+  the board is therefore empty, and findings reach a teammate only through the owner, where the account grants are
+  checked, as before.
+- What a teammate wrote can repeat a page, so the result counts as outside content (section 5).
+- The owner, a coding worker and a bot with computer access are not offered the tool. A bot with a saved toolset
+  gets it when that toolset names `update_plan`, whose notes the board shows.
 
 ### Coding worker
 
@@ -211,9 +241,10 @@ one-time approval after such content, in Ask and Auto mode alike, with the reaso
 Such a chat also cannot save memory notes or change the user's profile.
 
 **In a scheduled run and its workers**, once any of them has received a result from `fetch_page`, `browser`,
-`read_chrome_tab`, `mcp_call`, `web_search` or `x_search` (`UNTRUSTED_RESULT_TOOLS`): everything that runs a command
-or installs, as listed above. A result that ended in an error counts, since the error text is the page's or the
-server's. Nobody watches a scheduled run.
+`read_chrome_tab`, `mcp_call`, `web_search`, `x_search` or `team_board` (`UNTRUSTED_RESULT_TOOLS`): everything that
+runs a command or installs, as listed above. A result that ended in an error counts, since the error text is the
+page's or the server's. The team board counts because a teammate's notes can repeat a page, also one a worker of an
+earlier attempt read. Nobody watches a scheduled run.
 
 An `mcp_call` is not held in a scheduled run (owner's decision, 2026-11-29). It goes to a server the user added and
 enabled, and it follows the approval mode as in an interactive run: Auto sends it, Ask shows a card. Until then the
@@ -310,6 +341,9 @@ The limits are in **Settings → Agent → Advanced settings** and in `harnessSe
 - Every model request is reserved against the task before it is sent (`reserveTaskRound`,
   `lib/team/taskCoordinator.ts`), so parallel workers cannot spend the same request. Continue does not reset the
   allowance.
+- A run knows its limits from its first request: its run context states the working time of the attempt and the part
+  kept for the closing answer, and the task's request allowance (`runTime` in `lib/prompt/runContext.ts`,
+  `taskRecoveryInstruction` in `lib/team/taskCoordinator.ts`). A note tells the requests left once five or fewer remain.
 - A run keeps what it needs to finish in words: the last request of the allowance, and the last fifth of its time
   (at most a minute), are reserved for a closing answer without tools that says what was done and what was not
   (`lib/agent/runBudget.ts`, `lib/agent/llm.ts`). The same closing answer follows when a run keeps repeating calls

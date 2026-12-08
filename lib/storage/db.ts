@@ -241,6 +241,13 @@ export function db(): DatabaseSync {
       title TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS delegated_parent ON delegated_runs(parent_run_id);
+    CREATE TABLE IF NOT EXISTS team_outcome_archive (
+      id INTEGER PRIMARY KEY, archived INTEGER NOT NULL, task INTEGER NOT NULL, role TEXT NOT NULL, kind TEXT NOT NULL,
+      bot_id TEXT NOT NULL, bot_name TEXT NOT NULL, endpoint TEXT NOT NULL, model TEXT NOT NULL, status TEXT NOT NULL,
+      started INTEGER NOT NULL, ended INTEGER, verification TEXT, verified INTEGER, batch_verified INTEGER,
+      files_written INTEGER NOT NULL, scheduled INTEGER NOT NULL, requests INTEGER NOT NULL, input_tokens INTEGER, output_tokens INTEGER,
+      complete_usage INTEGER NOT NULL, reported_usage INTEGER NOT NULL, failed_requests INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS scheduled_tasks (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, prompt TEXT NOT NULL, workspace TEXT NOT NULL,
       endpoint TEXT NOT NULL, model TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
@@ -655,7 +662,41 @@ const hasToolOperations = (handle: DatabaseSync) => Boolean(handle.prepare("SELE
 export class ConversationDeletionBlocked extends Error {
   constructor() { super("Review and resolve the operation with an unknown outcome before deleting this conversation."); this.name = "ConversationDeletionBlocked"; }
 }
-type DeleteConversationOptions = { forgetMemories?: boolean; removeBackups?: boolean };
+/** outcomes: what the runs of the chats about to go came to, as counts (keepTeamOutcomes). Called inside the deletion, with
+ * the chat and its worker chats; left out, or with forgetMemories, nothing of the chat is kept. */
+type DeleteConversationOptions = { forgetMemories?: boolean; removeBackups?: boolean; outcomes?: (family: readonly string[]) => ArchivedOutcomeRow[] };
+
+/**
+ * One run of a deleted chat as the team outcome report counts it (archivableOutcomes in lib/review/jevOutcomeEvaluation.ts):
+ * its bot, connection and model, the role and kind of task, how it ended, when, and its requests and tokens. No ID of the
+ * chat, the task or the run, no title and no text of the work, so a row cannot be led back to what was said.
+ * task: which of the deletion's tasks the run belonged to, counted from 0; the archive gives each a number of its own.
+ */
+export type ArchivedOutcomeRow = { task: number; role: string; kind: string; botId: string; botName: string; endpoint: string; model: string; status: string;
+  started: number; ended: number | null; verification: string | null; verified: boolean | null; batchVerified: boolean | null; filesWritten: number;
+  scheduled: boolean; requests: number; inputTokens: number | null; outputTokens: number | null; completeUsage: number; reportedUsage: number;
+  failedRequests: number };
+/** The most runs the archive keeps; the oldest go first. */
+export const TEAM_OUTCOME_ARCHIVE_RUNS = 20000;
+
+function archiveTeamOutcomes(handle: DatabaseSync, rows: readonly ArchivedOutcomeRow[]) {
+  if (!rows.length) return;
+  const base = (handle.prepare("SELECT COALESCE(MAX(task),0) AS n FROM team_outcome_archive").get() as { n: number }).n + 1, now = Date.now();
+  const insert = handle.prepare(`INSERT INTO team_outcome_archive (archived,task,role,kind,bot_id,bot_name,endpoint,model,status,started,ended,verification,
+    verified,batch_verified,files_written,scheduled,requests,input_tokens,output_tokens,complete_usage,reported_usage,failed_requests)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const flag = (value: boolean | null) => value === null ? null : Number(value);
+  for (const row of rows) {
+    insert.run(now, base + row.task, row.role, row.kind, row.botId, row.botName, row.endpoint, row.model, row.status, row.started, row.ended, row.verification,
+      flag(row.verified), flag(row.batchVerified), row.filesWritten, Number(row.scheduled), row.requests, row.inputTokens, row.outputTokens, row.completeUsage,
+      row.reportedUsage, row.failedRequests);
+  }
+  handle.prepare("DELETE FROM team_outcome_archive WHERE id <= (SELECT MAX(id) FROM team_outcome_archive) - ?").run(TEAM_OUTCOME_ARCHIVE_RUNS);
+}
+/** Deletes every kept outcome count; returns how many runs there were. */
+export function clearTeamOutcomeArchive(): number {
+  return Number(db().prepare("DELETE FROM team_outcome_archive").run().changes);
+}
 
 function deleteConversationRows(handle: DatabaseSync, family: readonly string[], options: DeleteConversationOptions) {
   const pending = hasToolOperations(handle) ? family.flatMap(member => (handle.prepare("SELECT o.id FROM tool_operations o JOIN runs r ON r.id=o.run_id WHERE r.conversation_id=? AND o.state IN ('executing','outcome_unknown')").all(member) as { id: string }[]).map(row => row.id)) : [];
@@ -686,6 +727,10 @@ export function deleteConversation(id: string, options: DeleteConversationOption
       return { forgotten: 0, forgottenBots: [] as string[], cleanupId: prior?.id ?? null, deletedConversationIds: prior ? JSON.parse(prior.payload).conversationIds as string[] : [] };
     }
     if (family.some(member => handle.prepare("SELECT 1 FROM runs WHERE conversation_id=? AND status='running'").get(member))) throw new Error("Stop the running agent and its workers before deleting this conversation.");
+    // How the chat's runs went, as counts, before they go. Never a reason not to delete: the chat goes either way.
+    if (options.outcomes && !options.forgetMemories) {
+      try { archiveTeamOutcomes(handle, options.outcomes(family)); } catch { /* Nothing is kept of this chat. */ }
+    }
     const deleted = deleteConversationRows(handle, family, options);
     const cleanupId = enqueueDeletionProjection(handle, id, { conversationIds: family, journals, forgottenBots: deleted.forgottenBots,
       backups: Boolean(options.removeBackups && dbPath() !== ":memory:") }, Boolean(options.forgetMemories));
@@ -893,6 +938,29 @@ export function hasRunningRun(): boolean {
 
 export function listRuns(conversationId: string): AgentRun[] {
   return (db().prepare("SELECT * FROM runs WHERE conversation_id = ? ORDER BY rowid").all(conversationId) as AgentRun[]).map(row => withoutBlock(row)!);
+}
+
+/**
+ * The other delegated runs of the task that `runId` works on, oldest first: the teammates a team board shows to it
+ * (lib/team/teamBoard.ts). A task is its owner's attempts and every worker below them (task_attempts), so a worker of
+ * an earlier attempt is one of them. Only delegated runs are returned, never an owner's attempt: its chat is the user's.
+ */
+export type TaskWorkerRun = { id: string; conversation_id: string; status: RunStatus; bot_snapshot: string; title: string };
+export function taskWorkerRuns(runId: string): TaskWorkerRun[] {
+  return db().prepare(`SELECT r.id, r.conversation_id, r.status, r.bot_snapshot, d.title
+    FROM task_attempts mine JOIN task_attempts other ON other.task_id = mine.task_id AND other.run_id <> mine.run_id
+    JOIN delegated_runs d ON d.run_id = other.run_id JOIN runs r ON r.id = other.run_id
+    WHERE mine.run_id = ? ORDER BY r.started, r.rowid`).all(runId) as TaskWorkerRun[];
+}
+
+/**
+ * A run's rows as the team board reads them: its calls, which of them finished, its saved plan and its responses. The
+ * text of every other tool result is left in the database: a page or a file a teammate read is not what the board shows.
+ */
+export type TaskWorkerRow = Pick<MessageRow, "run_id" | "role" | "content" | "tool_calls" | "tool_call_id" | "name" | "state">;
+export function taskWorkerRows(runId: string): TaskWorkerRow[] {
+  return db().prepare(`SELECT run_id, role, CASE WHEN role = 'tool' AND name <> 'update_plan' THEN '' ELSE content END AS content,
+    tool_calls, tool_call_id, name, state FROM messages WHERE run_id = ? ORDER BY rowid`).all(runId) as TaskWorkerRow[];
 }
 
 /** Stored once per run, before its first model request; later requests and runs render the same bytes. */

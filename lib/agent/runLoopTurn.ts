@@ -1,12 +1,13 @@
 import { addMessage, updateMessage } from "../storage/db";
 import { endCodeProgress } from "./codeProgress";
-import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, OUTPUT_RECOVERY_STRICT_HINT, PROSE_CONTINUATION_HINT } from "./outputBudget";
+import { reduceOutputReasoning, OUTPUT_RECOVERY_HINT, OUTPUT_RECOVERY_STRICT_HINT, PROSE_CONTINUATION_HINT, THINKING_LIMIT_HINT } from "./outputBudget";
 import { InterruptedModelStreamError } from "../models/interruptedStream";
 import { providerWords } from "../models/modelEndpointError";
+import { reasoningFamily } from "../models/reasoning";
 import { botIdentity, DEFAULT_BOT, type BotIdentity } from "../team/botTypes";
 import { recordRunCall } from "./runLoopDispatch";
 import { log } from "../platform/log";
-import type { TurnConfig } from "../models/provider";
+import type { TurnConfig, TurnResult } from "../models/provider";
 import type { OutputBudget, RecoveryCounters, RunContext, RunLedger, Speaker } from "./runLoopState";
 import type { CutoffKind } from "./runRecoveryEpisode";
 
@@ -34,13 +35,59 @@ export function canRecoverStream(error: unknown, gate: { aborted: boolean; final
  * recorded evidence. A tool call written as text is not here; its text stands as the answer. Without a request left,
  * or in the closing turn itself, the error ends the run as before.
  */
+/** An unusable response that is still text the model said: with its one recovery used, the text stands as the answer. */
+export const standsAsAnswer = (error: InterruptedModelStreamError): boolean => error.causeKind === "text_call" || error.causeKind === "discarded";
+
 export function closesAfterUnusable(error: unknown, gate: { aborted: boolean; final: boolean; round: number; maxRounds: number; roundsRemaining: () => number },
 ): error is InterruptedModelStreamError {
-  return error instanceof InterruptedModelStreamError && error.causeKind !== "text_call" && !gate.aborted && !gate.final
+  return error instanceof InterruptedModelStreamError && !standsAsAnswer(error) && !gate.aborted && !gate.final
     && gate.round < gate.maxRounds && gate.roundsRemaining() >= 1;
 }
 
 const DISCARDED ="text and tool calls were discarded. Continuing once from the last completed action; earlier actions will not be replayed.";
+/** What an empty response is asked to do next; the same after one whose output the server discarded. */
+const EMPTY_NEXT = "Continue the original task from completed results, with brief reasoning and one small complete next action allowed by your role, "
+  + "or a final answer if the work is verified. Do not repeat completed actions, restart the task or expand its scope.";
+
+/**
+ * The tokens a response generated that the server returned neither as thinking, text nor a call: an "empty" response
+ * that was not empty, or text with a call after it that never arrived. Text that came back accounts for at most one
+ * token a byte, so the count is a floor. Known when the response had no thinking, or the server counted its thinking
+ * itself (llama.cpp does not: lib/models/turnTelemetry.ts estimates it there); otherwise 0.
+ *
+ * Only on a server of one's own (the "llama" family of lib/models/reasoning.ts), where the usage counts what the
+ * response shows. A hosted model's count can hold thinking it never returns, and a test double's is made up: an
+ * Anthropic fixture's "Created claude.txt." counted more tokens than it has bytes.
+ */
+export function discardedOutputTokens(result: TurnResult, served: Pick<TurnConfig, "endpoint" | "model">): number {
+  const generated = result.completionTokens;
+  if (!(generated > 0) || result.toolCalls.length || reasoningFamily(served.endpoint, served.model) !== "llama") return 0;
+  const thought = !result.reasoning.trim() ? 0 : result.telemetry?.source === "llama.cpp" ? null : result.telemetry?.reasoningTokens;
+  return typeof thought === "number" ? Math.max(0, generated - thought - Buffer.byteLength(result.content)) : 0;
+}
+/** From this many on, the tokens of a response with nothing in it were a call and not an end marker with a line break or two. */
+export const DISCARDED_OUTPUT_FROM = 4;
+/** After text, from this many on: a model said what it would do ("I will check it with a script") and the call that
+ * followed never arrived, so the sentence read as its whole answer (the owner's chat of 2026-12-06: a 12 s run that the
+ * reviewer held back as not addressing the request). The dropped calls seen carried a script: 150 to 250 tokens more
+ * than their sentence has bytes. The margin leaves markers a server strips from an answer far below it. */
+export const DISCARDED_AFTER_TEXT_FROM = 64;
+
+/**
+ * After a response whose output the server discarded. A server that drops a call to a tool it was not offered returns
+ * no text and no call (TensorFold), so the run cannot say "Unknown tool" as it does when the call arrives. The model
+ * then made the same call again: a research bot asked to support its answer called write_file and execute_code, which
+ * it is not given, until the run closed for attention. Told what happened and which tools it has, it took a step it
+ * can take, most often handing the script to a teammate. Replays of five recorded requests, four times each
+ * (GLM-5.3-Flash-EXL3, 2026-12-07), with the run's records read as notes: empty 16 of 20 with the plain instruction,
+ * 18 of 20 with a sentence that such a call does not run, 0 of 20 with the tools named.
+ */
+export const discardedOutputHint = (offered: readonly string[]): string =>
+  "The previous response produced output, but none of it was an answer or a call to a tool you are offered, so nothing ran. "
+  + "A call to any other tool is discarded. "
+  + (offered.length ? `The tools you are offered: ${offered.join(", ")}. ` : "No tools are offered in this request. ")
+  + "If the step needs a tool you lack, give it to a teammate who has it when your role allows, or say in the answer what is missing. "
+  + EMPTY_NEXT;
 const PROVIDER_INTERRUPTED = { label: "Recovering interrupted response", flags: { interrupted: true }, replaced: "Replaced: the provider interrupted this response.",
   instruction: "Continue the original task. Use completed tool results already in history. Generate any unfinished tool call again in full; no action from the interrupted response was executed." };
 /** What each kind of unusable response is called on screen, and what the model is told to do next. One row per cause. */
@@ -48,12 +95,16 @@ const STREAM_RECOVERY: Record<InterruptedModelStreamError["causeKind"], { label:
   detail: (reasoningChange: string) => string; instruction: string }> = {
   empty: { label: "Recovering empty response", flags: { interrupted: false, empty: true }, replaced: "Replaced: the model ended without an answer or action.",
     detail: reasoningChange => `The model ended without an answer or tool call. Continuing once from the last completed action${reasoningChange}; earlier actions will not be replayed.`,
-    instruction: "The previous response ended with no answer or action. Continue the original task from completed results, with brief reasoning and one small complete next action allowed by your role, or a final answer if the work is verified. Do not repeat completed actions, restart the task or expand its scope." },
+    instruction: `The previous response ended with no answer or action. ${EMPTY_NEXT}` },
   text_call: { label: "Recovering a tool call written as text", flags: { interrupted: false, textToolCall: true },
     replaced: "Replaced: the model wrote a tool call as text, so nothing ran.",
     detail: () => "The model wrote a tool call as text instead of calling the tool, so nothing ran. Continuing once from the last completed action; earlier actions will not be replayed.",
     instruction: "The previous response wrote a tool call as text (<tool_call>), so nothing ran. Call the tool itself instead of writing the call in the answer, "
       + "or give a final answer if the work is verified. Do not repeat completed actions, restart the task or expand its scope." },
+  // What the model is told and what the step says come from the count of what was dropped: recordStreamRecovery.
+  discarded: { label: "Recovering a call the server dropped", flags: { interrupted: false, discarded: true },
+    replaced: "Replaced: the server returned the text and none of what the model generated after it, so nothing ran.",
+    detail: () => `The server returned only the text of the response. Its ${DISCARDED}`, instruction: discardedOutputHint([]) },
   source_batch: { ...PROVIDER_INTERRUPTED, replaced: "Replaced: the requested read batch would not fit the context.",
     detail: () => `The requested read batch left too little context for useful source results. Its ${DISCARDED}`,
     instruction: "The requested batch was too large for this context and none of its actions ran. Retry with just one read_file call in the next response. Use completed results from earlier responses; do not repeat completed actions." },
@@ -64,14 +115,24 @@ const STREAM_RECOVERY: Record<InterruptedModelStreamError["causeKind"], { label:
   dropped: { ...PROVIDER_INTERRUPTED, detail: () => `The provider interrupted the response. Its incomplete ${DISCARDED}` },
 };
 
-/** The interrupted response returned no executable call: reject its row, keep the earlier prose, record one recovery pair. */
-export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: RunContext, round: { storedId: string; content: string; reasoning: string; earlierProse: string }, speaker: Speaker, ledger: RunLedger, counters: RecoveryCounters, reasoningChange = ""): void {
+const discardedDetail = (tokens: number, change: string) =>
+  `The model generated ${tokens.toLocaleString("en-US")} tokens that the server returned neither as text nor as a call to an offered tool: `
+  + `most likely a call to a tool it is not given. Continuing once from the last completed action${change}; earlier actions will not be replayed.`;
+
+type RejectedRound = { storedId: string; content: string; reasoning: string; earlierProse: string };
+/** The interrupted response returned no executable call: reject its row, keep the earlier prose, record one recovery pair.
+ * offered: the names of the tools the request offered, told to the model after a response whose output was discarded. */
+export function recordStreamRecovery(error: InterruptedModelStreamError, ctx: RunContext, round: RejectedRound,
+  speaker: Speaker, ledger: RunLedger, counters: RecoveryCounters, reasoningChange = "", offered: readonly string[] = []): void {
   counters.streamRecoveries++;
   log("info", "run.guard", { runId: ctx.runId, guard: "stream-recovery", endpoint: speaker.endpoint.id, model: speaker.model });
   ledger.rounds++; ledger.promptTokens += error.result.promptTokens; ledger.completionTokens += error.result.completionTokens;
   // This request has not returned any executable calls. Earlier completed
   // tools remain in history; never replay them or salvage truncated JSON.
-  const { label, flags, replaced, instruction, ...recovery } = STREAM_RECOVERY[error.causeKind];
+  const discarded = error.causeKind === "empty" || error.causeKind === "discarded" ? discardedOutputTokens(error.result, speaker) : 0;
+  const plain = STREAM_RECOVERY[error.causeKind];
+  const { label, flags, replaced, instruction, ...recovery } = discarded < DISCARDED_OUTPUT_FROM ? plain
+    : { ...plain, instruction: discardedOutputHint(offered), detail: (change: string) => discardedDetail(discarded, change) };
   updateMessage(round.storedId, round.content, round.reasoning, "", "rejected", replaced);
   ctx.emit({ type: "replace_reply", text: round.earlierProse, rejectedMessageId: round.storedId, reason: replaced });
   if (ctx.runId) endCodeProgress(ctx.runId, ctx.emit);
@@ -99,7 +160,8 @@ export const canRecoverOutput = (gate: { outputRecoveries: number; round: number
   gate.outputRecoveries < OUTPUT_RECOVERY_LIMIT && gate.round + 1 < gate.maxRounds
   && (gate.lastRecoveryRound !== gate.round - 1 || (gate.outputRecoveries === 1 && gate.lastOutputKind === "tool" && gate.currentKind === "tool"));
 
-export type OutputCutoff = { kind: CutoffKind; tools: { name: string; argumentChars: number }[] };
+/** thinkingLimit: the app ended the request when the thinking passed this many tokens (TurnResult.thinkingLimit). */
+export type OutputCutoff = { kind: CutoffKind; tools: { name: string; argumentChars: number }[]; thinkingLimit?: number };
 export const outputCutoff = (content: string, cutOff: { name: string; argumentChars: number }[] = []): OutputCutoff =>
   ({ kind: cutOff.length ? "tool" : content.trim() ? "prose" : "reasoning", tools: cutOff });
 
@@ -107,20 +169,31 @@ export const outputCutoff = (content: string, cutOff: { name: string; argumentCh
 export function recordOutputRecovery(cfg: TurnConfig, ctx: RunContext, storedId: string, counters: RecoveryCounters, budget: OutputBudget,
   cutoff: OutputCutoff = { kind: "reasoning", tools: [] }, round?: number, strict = false, speaker: { bot: BotIdentity } = { bot: DEFAULT_BOT }): void {
   counters.outputRecoveries += 1; budget.recoveringOutput = true;
+  if (cutoff.thinkingLimit) budget.thoughtLimit = cutoff.thinkingLimit;
   if (round !== undefined) counters.lastOutputRecoveryRound = round;
-  log("info", "run.guard", { runId: ctx.runId, guard: "output-recovery", kind: cutoff.kind, maxTokens: cfg.maxTokens, recovery: counters.outputRecoveries });
+  log("info", "run.guard", { runId: ctx.runId, guard: "output-recovery", kind: cutoff.kind, maxTokens: cfg.maxTokens, recovery: counters.outputRecoveries,
+    ...(cutoff.thinkingLimit ? { thinkingLimit: cutoff.thinkingLimit } : {}) });
   const reasoningChange = reduceOutputReasoning(cfg);
   const limit = `${cfg.maxTokens.toLocaleString("en-US")}-token`;
   const names = [...new Set(cutoff.tools.map(tool => tool.name))].join(", "), chars = cutoff.tools.reduce((sum, tool) => sum + tool.argumentChars, 0);
-  const detail = cutoff.kind === "tool"
-    ? `The ${names} call was cut off at the ${limit} response limit after ${chars.toLocaleString("en-US")} characters and was not executed. ${strict ? "Trying one stricter, very small action" : "Retrying with a request to build it in smaller complete steps"}${reasoningChange}; the token limit is unchanged.`
+  // The app's own thinking limit: nothing was cut off at the response limit, and the answer follows without thinking.
+  const thought = cutoff.thinkingLimit
+    ? `The model thought past its ${cutoff.thinkingLimit.toLocaleString("en-US")}-token thinking limit, so the request was ended there. `
+      + "Asking again without thinking; nothing was executed and the response limit is unchanged."
+    : "";
+  const detail = thought || cutoff.kind === "tool"
+    ? thought || `The ${names} call was cut off at the ${limit} response limit after ${chars.toLocaleString("en-US")} characters and was not executed. ${strict ? "Trying one stricter, very small action" : "Retrying with a request to build it in smaller complete steps"}${reasoningChange}; the token limit is unchanged.`
     : cutoff.kind === "prose"
       ? `The answer was cut off at the ${limit} response limit. Retrying with a request to continue exactly where it stopped${reasoningChange}; the token limit is unchanged.`
       : `The model used its ${limit} response budget on reasoning. Retrying with a request for smaller concrete steps${reasoningChange}; the token limit is unchanged.`;
   const { id } = recordRunCall(ctx, speaker, "recover", "recover_output", storedId);
-  addMessage(ctx.conversationId, "tool", JSON.stringify({ detail, instruction: strict ? OUTPUT_RECOVERY_STRICT_HINT : cutoff.kind === "prose" ? PROSE_CONTINUATION_HINT : OUTPUT_RECOVERY_HINT, noActionExecuted: true }), { runId: ctx.runId, name: "recover_output", toolCallId: id, detail, state: "done" });
+  const instruction = thought ? THINKING_LIMIT_HINT : strict ? OUTPUT_RECOVERY_STRICT_HINT : cutoff.kind === "prose" ? PROSE_CONTINUATION_HINT : OUTPUT_RECOVERY_HINT;
+  // The result carries the instruction only. A cut thought is not in it: see THINKING_LIMIT_HINT.
+  const result = { detail, instruction, noActionExecuted: true };
+  addMessage(ctx.conversationId, "tool", JSON.stringify(result), { runId: ctx.runId, name: "recover_output", toolCallId: id, detail, state: "done" });
   // Started and finished, as recover_stream's step: the chat adds no step it first hears of as done (lib/client/chatView.ts),
   // so with only "done" the step was in Run details afterwards and never in the stream.
-  ctx.emit({ type: "stage", id, label: "Recovering from response limit", detail, icon: "list", state: "active" });
-  ctx.emit({ type: "stage", id, label: "Recovering from response limit", detail, icon: "list", state: "done" });
+  const label = thought ? "Thinking limit reached" : "Recovering from response limit";
+  ctx.emit({ type: "stage", id, label, detail, icon: "list", state: "active" });
+  ctx.emit({ type: "stage", id, label, detail, icon: "list", state: "done" });
 }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FIRST_REQUEST, FOLLOWUP_REQUEST, FOLLOWUP_STEPS, STEER_MESSAGE, call, firstRunSteps, installReplayClock, isCompactedMemory, scriptedProvider, statedLimit, text } from "./prefixReplayKit.mjs";
-import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+import { fakeProvider, recoveryNote, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 /**
  * Append-only prompts (speed plan, steps 2 and 4): llama.cpp and cloud prompt
@@ -56,6 +56,10 @@ const NOTES = Array.from({ length: 40 },(_, i) => `Line ${i + 1}: the KV cache i
 const RECOVERY_START = OUTPUT_RECOVERY_HINT.slice(0, 48);
 const isBlock = message => message.role === "user" && text(message.content).startsWith(RUN_CONTEXT_LABEL);
 const isNote = message => message.role === "user" && text(message.content).startsWith(NOTE_LABEL);
+/** The app's record of a recovery, which the model reads as a note holding the recorded result (lib/prompt/appRecords.ts). */
+const isRecord = message => isNote(message) && /"(noActionExecuted|incompleteCallsExecuted)"/.test(text(message.content));
+/** A note the app adds for a round: a limit, the requests left. A record is history, not one of these. */
+const isRoundNote = message => isNote(message) && !isRecord(message);
 const MEMORY_PART = /\n\nMemory notes changed since the snapshot[^\n]*\n[^\n]*/;
 
 async function send(conversationId, content) {
@@ -163,17 +167,23 @@ function assertScriptedRuns({ captured, statuses, errors }, llama) {
     assert.match(text(messages[at - 1].content), /"remainingModelRequestsAtRunStart":\d+/);
   }
   assert.equal(run2.at(-1).body.messages.filter(isBlock).length, 2, "the first run's block stays in the history unchanged");
-  // The in-run recovery hint travels in the recover_output result, never as a system message or a note.
-  const afterCutoff = run1.find(entry => entry.body.messages.some(message => message.name === "recover_output"));
+  // The in-run recovery hint is in the history where it happened, in the app's record of it, which the model reads as a
+  // note that holds the recorded result (owner decision 2026-12-06): once, never under the record's name as a call the
+  // model made, never as a system message or a round's note.
+  const afterCutoff = run1.find(entry => recoveryNote(entry.body.messages, "recover_output"));
   assert.ok(afterCutoff, "the scripted cutoff was recovered");
-  assert.ok(text(afterCutoff.body.messages.find(message => message.name === "recover_output").content).includes("output token limit"));
-  for (const entry of requests) assert.ok(entry.body.messages.filter(message => message.role === "system" || isNote(message)).every(message => !text(message.content).includes(RECOVERY_START)));
+  assert.ok(recoveryNote(afterCutoff.body.messages, "recover_output").includes("output token limit"));
+  for (const entry of requests) {
+    assert.ok(entry.body.messages.every(message => message.name !== "recover_output" && !message.tool_calls?.some(call => call.function.name === "recover_output")), "the record is never a call");
+    assert.ok(entry.body.messages.filter(message => message.role === "system" || isRoundNote(message)).every(message => !text(message.content).includes(RECOVERY_START)));
+    assert.ok(entry.body.messages.filter(message => text(message.content).includes(RECOVERY_START)).length <= 1, "the hint is told once");
+  }
   // Steering still arrives as a user message after the previous round's tool results.
   const steered = run1.find(entry => entry.body.messages.some(message => message.role === "user" && message.content === STEER_MESSAGE));
   const at = steered.body.messages.findIndex(message => message.role === "user" && message.content === STEER_MESSAGE);
   assert.equal(steered.body.messages[at - 1].role, "tool");
   // Nothing changed during the run that needs telling: 80 requests left and the whole response budget.
-  assert.equal(requests.at(-1).body.messages.filter(isNote).length, 0);
+  assert.equal(requests.at(-1).body.messages.filter(isRoundNote).length, 0);
   assertStatedLimits(captured);
 }
 
@@ -202,13 +212,13 @@ test("the remaining-requests note appears once per value from five down, appende
   const { captured, statuses } = await scriptedConversation({ llama: true, env: { SPARK_TASK_MAX_ROUNDS: "10" } });
   assert.equal(statuses[0], "budget_exhausted", "the first run spends the ten-request allowance; its closing answer ends it");
   const requests = assertAppendOnly(captured, true);
-  const notes = captured.at(-1).body.messages.filter(isNote).map(message => text(message.content));
+  const notes = captured.at(-1).body.messages.filter(isRoundNote).map(message => text(message.content));
   assert.deepEqual(notes.map(note => Number(note.match(/including this one: (\d+)\./)?.[1])), [5, 4, 3, 2, 1]);
   for (const entry of captured) {
     const messages = entry.body.messages;
-    messages.forEach((message, index) => { if (isNote(message)) assert.ok(["tool", "assistant"].includes(messages[index - 1].role), "a note follows its round"); });
+    messages.forEach((message, index) => { if (isRoundNote(message)) assert.ok(["tool", "assistant"].includes(messages[index - 1].role) || isRecord(messages[index - 1]), "a note follows its round"); });
   }
-  const firstNote = requests.find(entry => entry.body.messages.some(isNote));
+  const firstNote = requests.find(entry => entry.body.messages.some(isRoundNote));
   assert.match(text(firstNote.body.messages[0].content), /Response budget: 16,384/);
   assert.doesNotMatch(text(firstNote.body.messages[0].content), /Model requests left/);
   assert.ok(captured.some(entry => !entry.body.tools?.length), "the closing request is checked too");
@@ -232,9 +242,10 @@ for (const [llama, steer, path] of [[true, true], [false, true], [true, false], 
   // The first two requests (before the 20 KB read) now have room for the whole ceiling; every later one does not.
   assert.ok(captured.slice(2).every(entry => entry.body.max_tokens < 4096), "no request after the large read gets the whole ceiling");
   for (const entry of captured) entry.body.messages.forEach((message, index, messages) => {
-    if (!isNote(message)) return;
-    // A note follows its round's tool results, an assistant answer or an earlier steering message, never inside a call group.
-    assert.ok(["tool", "assistant", "user"].includes(messages[index - 1].role) && !isNote(messages[index - 1]) && !isBlock(messages[index - 1]));
+    if (!isRoundNote(message)) return;
+    // A note follows its round's tool results, an assistant answer, an earlier steering message or the app's record of a
+    // recovery, never inside a call group.
+    assert.ok(["tool", "assistant", "user"].includes(messages[index - 1].role) && !isRoundNote(messages[index - 1]) && !isBlock(messages[index - 1]));
     assert.notEqual(messages[index + 1]?.role, "tool");
   });
 });

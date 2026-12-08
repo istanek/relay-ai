@@ -1,5 +1,5 @@
 import { appendRuntimeNote, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock,
-  updateMessage } from "../storage/db";
+  taskWorkerRuns, updateMessage } from "../storage/db";
 import { responseLanguage } from "../prompt/responseLanguage";
 import { createPlanningEvidence, runEvidenceContract } from "../prompt/runEvidenceContext";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "../prompt/assembly";
@@ -19,14 +19,16 @@ const PROMPT_READING_DETAIL = "The model server took this request and has not wr
   + "It is waited for as long as a prompt of this size can take on slow hardware; Stop cancels the wait.";
 import { conversationHead, MAX_MEMORY_CHANGE_CHARS, type ConversationHead } from "../prompt/promptHead";
 import { recallTaskMemory } from "../memory/memoryRecall";
-import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "../prompt/runContext";
+import { LIMIT_NOTE_PREFIX, limitNote, noteTarget, runContextBlock, runIdentity, runTime, runtimeNote, sameTold, visibleTold, type NoteState, type RunBlockParts, type Statement } from "../prompt/runContext";
 import { judgeCheckableOutcome, judgePlan } from "../review/typesafe";
 import { codingReviewApplicability } from "../review/reviewApplicability";
 import { workspaceRoot } from "../tools/workspace";
 import type { Emit, RunStats, RunStatus } from "../types";
 import { OUTPUT_RECOVERY_HINT, OutputLimitError, effectiveOutputTokens, limitToTell, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, statedOutputTokens } from "./outputBudget";
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
-import { isWorker } from "../team/workerPolicy";
+import { isCodingWorker, isWorker } from "../team/workerPolicy";
+import { teamCard } from "../team/teamCard";
+import { BOARD_TOOL, boardMate, teamRoster } from "../team/teamBoard";
 import type { ScheduledRunInfo } from "../team/taskTypes";
 import { scheduledRunInstruction } from "../prompt/prompts";
 import { conversationTitle } from "./chatTitles";
@@ -43,10 +45,12 @@ import { beginStep, endStep, hasQueuedMessages, takeQueuedMessages } from "./ste
 import { hasVerifiableArtifacts, verificationWithSourcesIsCurrent } from "../review/artifactVerification";
 import { isTaskBudgetError, taskContext, taskRecoveryInstruction, taskRequestAllowance, usableRequests } from "../team/taskCoordinator";
 import { withTaskUsageContext, withTaskUsagePhase } from "../team/taskUsageContext";
+import { thoughtCutReason } from "./runBudget";
 import { attemptToolRounds, closingInstruction, SUMMARY_TIME_REASON, SHARED_RESERVE_REASON, attemptLimitReason, unusableResponseReason, workerReserveReason,
   prepareClosing, shrinkToReportedContext, appendRuntimeSystemMessages } from "./runBudget";
 import { closeForLimit, closeRun, endRun, recordedClosing, roundAndTimeLeft, runStats, waitDeadline, type RunContext, type RunLedger, type Speaker, type HandoffGuard, type RecoveryCounters, type OutputBudget, type ProseState, type LoopVerdict } from "./runLoopState";
-import { closesAfterUnusable, isContextRejection, canRecoverStream, recordStreamRecovery, canRecoverOutput, recordOutputRecovery,
+import { closesAfterUnusable, discardedOutputTokens, DISCARDED_AFTER_TEXT_FROM, standsAsAnswer, isContextRejection, canRecoverStream, recordStreamRecovery,
+  canRecoverOutput, recordOutputRecovery,
   outputCutoff } from "./runLoopTurn";
 import { InterruptedModelStreamError } from "../models/interruptedStream";
 import { encodeAnswerDetail, onlyTextToolCalls, type ReviewCorrection, type ReviewRevision } from "./answerRevision";
@@ -150,6 +154,18 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   // The state records are shared by reference with the runLoop* modules; a
   // handoff or a recovery mutates the object every closure reads.
   const speaker: Speaker = { bot: options.bot ?? getBot(), endpoint: initialEndpoint, model: initialModel, handoffs: 0 };
+  // What the run is told about itself (lib/prompt/runContext.ts runIdentity). The run block states it; a note states it
+  // again when an approved handoff brings another model or the server reports a smaller window than it listed.
+  const selfLine = () => runIdentity(speaker.model, speaker.endpoint.label, cfg.contextTokens);
+  // What an owner is told about its teammates' models (lib/team/teamCard.ts): in the run block, and in a note when an
+  // approved handoff brings another bot. Read once for each speaker, so a model that loads meanwhile makes no note.
+  let team = "", teamOf = "";
+  const teamKey = () => `${speaker.bot.id}|${speaker.endpoint.id}|${speaker.model}`;
+  const readTeam = async () => {
+    const key = teamKey();
+    team = isWorker() ? "" : await teamCard(speaker.bot, roster, speaker, { resolve: resolveEndpoint, windowLimit: contextLimit }, options.signal);
+    teamOf = key;
+  };
   // Local recall is immediate. Opt-in semantic selection overlaps model discovery and has its own short deadline.
   // Always handle the promise even if discovery/Stop exits before the first provider round.
   const memoryRecall = recallTaskMemory({ root, botId: speaker.bot.id, conversationId, runId: options.runId,
@@ -296,7 +312,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const told = visibleTold(statements, omitted);
     const config = preparedConfig(requestIndex, pressure);
     const now: NoteState = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progressInstruction().trim(), repair: verdict.repairNote,
-      handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim() };
+      handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(), self: selfLine(), team };
     let facts = runtimeNote(told, now);
     // Facts that would leave the response less than 128 tokens wait for a later round; the note tells only the limit.
     // A withdrawn answer is still told, briefly, when the full reason does not fit: the repair round needs it.
@@ -461,15 +477,24 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     // Consultations have no mutable conversation contract. Resolve the existing
     // task binding so all requirements reach them without copying owner state.
     const runContract = isWorker() && options.runId ? runEvidenceContract(conversationId, options.runId)?.contract ?? null : existingContract;
+    // After discovery, whose reading of the connection's list this one reuses.
+    await readTeam();
+    options.signal?.throwIfAborted();
+    // A teammate that advises is told who else works on its task; every teammate of its batch is recorded before the first
+    // starts. A coding worker has its coordinator's batch and is told of no one else.
+    const others = isWorker() && !isCodingWorker() && options.runId ? teamRoster(taskWorkerRuns(options.runId).map(run => boardMate(run)),
+      availableTools(speaker.bot, conversationId).some(tool => tool.function.name === BOARD_TOOL)) : "";
     blockParts = { runId: options.runId, contractVersion: taskContext(options.runId)?.contractVersion, startJudgment, runStart, jevReview: jevRunInstruction(options.runId), taskState: taskRecoveryInstruction(options.runId, { atRunStart: true }), memoryChanges: heads.get(startBot)?.changes ?? "",
       contract: runContract, plan: startState.plan, scheduled: options.scheduled ? scheduledRunInstruction(options.scheduled) : "",
       recovery: options.resume ? recoveryInstruction(conversationId, options.runId) : "", handoffReference: handoffReferenceInstruction(conversationId, options.runId, root).trim(),
-      outputRecovery: budget.resumedFromCutoff ? OUTPUT_RECOVERY_HINT : "" };
+      outputRecovery: budget.resumedFromCutoff ? OUTPUT_RECOVERY_HINT : "",
+      // The time is the attempt's as it stands now, told once; the identity line is also a note fact (baseline.self).
+      self: [selfLine(), runTime(options.remainingMs?.(), summaryReserveMs)].filter(Boolean).join(" "), team, others };
     // A limit an earlier run's note or block stated may still be in the prompt, after the head: the block states the current one.
     const earlierLimit = rowsAtStart.some(row => row.runtime_note?.includes(LIMIT_NOTE_PREFIX))
       || [...runContextBlocks(conversationId)].some(([runId, block]) => runId !== options.runId && block.includes(LIMIT_NOTE_PREFIX));
     baseline = { remaining: taskContext(options.runId)?.roundsRemaining, correction: progressInstruction().trim(), handoffReference: blockParts.handoffReference,
-      limit: earlierLimit ? Infinity : undefined };
+      limit: earlierLimit ? Infinity : undefined, self: selfLine(), team };
     firstNote = baseline.correction;
     setBlock(null);
     statements = [{ told: { ...baseline } }];
@@ -479,6 +504,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
     const judgedClosing = () => recordedClosing(verdict) || verdict.closingCause === "limit";
     for (let round = 0; round <= maxRounds; round += 1) {
       options.signal?.throwIfAborted();
+      // An approved handoff in the previous round brought another bot: its teammates' card, for this request's note.
+      if (teamOf !== teamKey()) { await readTeam(); options.signal?.throwIfAborted(); }
       checkpointCodingWorker(ctx, verdict, round);
       if (summaryTimeReached()) closeForLimit(verdict, SUMMARY_TIME_REASON);
       const shared = taskRequestAllowance(options.runId);
@@ -518,7 +545,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         prepared = await prepareRound(requestIndex, round === 0, steered);
       }
       let prepareMs = performance.now() - prepareStarted;
-      // The recovery hint reaches the model through the recover_output result (or the run block after a Continue), and a
+      // The recovery hint reaches the model through the recover_output record (or the run block after a Continue), and a
       // retracted answer's review flags through a note, so only the worker policy and the closing instruction are added here.
       finishPrepared(prepared, ledger, verdict, final);
       const stored = recordRoundRow(ctx, speaker, { state: "active" });
@@ -596,6 +623,11 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         if (!final && turn.finishReason === "stop" && !turn.toolCalls.length && onlyTextToolCalls(turn.content)) {
           throw new InterruptedModelStreamError(turn, "text_call");
         }
+        // Text, then output the server returned none of: most likely a call to a tool it was not offered, which it dropped.
+        const saidAndDropped = turn.content.trim() && !turn.toolCalls.length && discardedOutputTokens(turn, cfg) >= DISCARDED_AFTER_TEXT_FROM;
+        if (!final && turn.finishReason === "stop" && saidAndDropped) {
+          throw new InterruptedModelStreamError(turn, "discarded");
+        }
         // Do not commit a whole batch when even a small useful source result
         // cannot fit beside its call list. No call in this response has run;
         // the bounded recovery asks the model for one read instead.
@@ -617,13 +649,14 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
           record({ outcome: "stream-recovery", turn: error.result });
           recoveryEpisode.used("stream", progress.revision(), round);
           const reasoningChange = error.causeKind === "empty" && reasoning.trim() ? reduceOutputReasoning(cfg) : "";
-          recordStreamRecovery(error, ctx, { storedId: stored.id, content, reasoning, earlierProse }, speaker, ledger, counters, reasoningChange);
+          recordStreamRecovery(error, ctx, { storedId: stored.id, content, reasoning, earlierProse }, speaker, ledger, counters, reasoningChange,
+            callbacks.useTools ? (callbacks.tools ?? []).map(tool => tool.function.name) : []);
           continue;
         }
         // Unusable again with the recovery used: close on what is recorded, as a run that stopped making progress does.
         if (closesAfterUnusable(error, { aborted: Boolean(options.signal?.aborted), final, round, maxRounds, roundsRemaining: requestsLeft })) {
           updateMessage(stored.id, content, reasoning, "", "rejected");
-          closeRun(verdict, "stagnation", unusableResponseReason(error.message));
+          closeRun(verdict, "stagnation", unusableResponseReason(error.message) + (budget.thoughtLimit ? thoughtCutReason(budget.thoughtLimit) : ""));
           log("warn", "run.guard", { runId: options.runId, guard: "unusable-response", cause: error.causeKind, round });
           record({ outcome: "error", turn: error.result });
           continue;
@@ -638,7 +671,7 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         }
         if (error instanceof OutputLimitError && !options.signal?.aborted) {
           turn = error.result; cutOffTool = true; cutOff = error.cutOff;
-        } else if (error instanceof InterruptedModelStreamError && error.causeKind === "text_call" && !options.signal?.aborted) {
+        } else if (error instanceof InterruptedModelStreamError && standsAsAnswer(error) && !options.signal?.aborted) {
           // The one recovery of this episode is used: the text stands as the answer, and the completion check judges it.
           turn = error.result;
         } else {
@@ -741,7 +774,8 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         break;
       }
       if (turn.finishReason === "length") {
-        const cutoff = outputCutoff(content, cutOff), episode = recoveryEpisode.at(progress.revision());
+        const cutoff = { ...outputCutoff(content, cutOff), ...(turn.thinkingLimit ? { thinkingLimit: turn.thinkingLimit } : {}) };
+        const episode = recoveryEpisode.at(progress.revision());
         if (canRecoverOutput({ ...episode, currentKind: cutoff.kind, round, maxRounds })) {
           const strict = episode.outputRecoveries === 1 && episode.lastRecoveryRound === round - 1;
           recoveryEpisode.used("output", progress.revision(), round, cutoff.kind);
@@ -750,7 +784,9 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
         }
         const episodeCount = recoveryEpisode.at(progress.revision()).outputRecoveries;
         const tried = episodeCount === 1 ? "One automatic recovery was" : `${episodeCount} automatic recoveries were`;
-        endRun(verdict, "budget_exhausted", outputLimitReason(cfg.maxTokens, cutOffTool)
+        const thoughtOnly = turn.thinkingLimit
+          && `The model thought past its ${turn.thinkingLimit.toLocaleString("en-US")}-token thinking limit and gave no answer.`;
+        endRun(verdict, "budget_exhausted", (thoughtOnly || outputLimitReason(cfg.maxTokens, cutOffTool))
           + (episodeCount ? ` ${tried} already attempted for this unchanged work; it will not repeat indefinitely.` : "")); break;
       }
       // Only a complete response to an action-capable request can act on the

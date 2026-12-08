@@ -1,3 +1,4 @@
+import { enforcedThinkingLimit } from "./reasoning";
 import { budgetLevels, effectiveChoice, fallbackThinking, reasoningFamily, resolveReasoning, THINKING_BUDGET, type ModelReasoningChoice, type ReasoningChoice, type ReasoningFamily, type ReasoningRequest, type ThinkingLevels } from "./reasoning";
 import type { TemplateReasoning } from "./templateReasoning";
 
@@ -30,6 +31,8 @@ const isLevel = (choice: ModelReasoningChoice): choice is "low" | "medium" | "hi
 const tokens = (count: number) => count.toLocaleString("en-US");
 /** What a budget level means, for the note under the choice. */
 export const budgetNote = (budget: number) => `Thinking stops after ${tokens(budget)} tokens, then the model answers.`;
+/** Low and Medium on a server that cannot cap thinking itself (enforcedThinkingLimit in ./reasoning). */
+export const enforcedNote = (limit: number) => `The app ends a request whose thinking passes ${tokens(limit)} tokens and asks again without thinking.`;
 
 /** The family a run would use; the menu cannot tell native Ollama from its OpenAI-compatible side, which share levels. */
 function menuFamily(connection: ReasoningConnection, model: string): ReasoningFamily {
@@ -52,6 +55,9 @@ export function reasoningOutcome(request: ReasoningRequest, { switchOption = fal
   // says where a budget stops the thinking (High has none).
   if (budgetLevels(request) && wire.kind === "template" && wire.enable && (choice === "low" || choice === "medium" || choice === "high"))
     return { marker: `${choice} reasoning`, note: wire.budget ? budgetNote(wire.budget) : "" };
+  // A server that cannot cap thinking itself: Low and Medium are a limit the app enforces, whatever the template reads.
+  const enforced = wire.kind === "template" && wire.enable ? enforcedThinkingLimit(request) : undefined;
+  if (enforced) return { marker: `${choice} reasoning`, note: enforcedNote(enforced) };
   // A template that never reads reasoning_effort ignores a level: it only thinks or not.
   const levelless = family === "llama" && Boolean(template) && !template?.effort;
   // The level the request names, if any; "none" and false switch thinking off, and so does a template's own switch.
@@ -93,7 +99,10 @@ export function connectionReasoningOptions(connection: Pick<ReasoningConnection,
   const all: ReasoningOption[] = [{ value: "auto", label: "Auto (recommended)" }, ...LEVELS.slice(1)];
   const budgets = connection.type === "openai" && connection.localServer && Object.values(connection.thinking ?? {}).some(facts => facts.budget && facts.template?.thinks);
   if (connection.type === "anthropic") return { options: all, note: ANTHROPIC_REASONING_NOTE };
-  if (!budgets) return { options: all, note: "Auto keeps each model's own depth, but Ollama models that default to Max run at High. A level a model lacks uses its nearest one; some models cannot turn thinking off. Recovery after an output limit and closing summaries use low reasoning. The model menu can override this setting for each model." };
+  if (!budgets) return { options: all, note: "Auto keeps each model's own depth, but Ollama models that default to Max run at High. A level a model lacks uses its nearest one; some models cannot turn thinking off. "
+    + (connection.type === "openai" ? "On a server of your own that cannot cap thinking itself, Low and Medium end a request whose thinking passes "
+      + `${tokens(THINKING_BUDGET.low)} or ${tokens(THINKING_BUDGET.medium)} tokens and ask again without thinking. ` : "")
+    + "Recovery after an output limit and closing summaries use low reasoning. The model menu can override this setting for each model." };
   return { options: all.filter(option => option.value !== "max" || saved === "max"),
     note: `Low and Medium stop the local model's thinking after ${tokens(THINKING_BUDGET.low)} and ${tokens(THINKING_BUDGET.medium)} tokens, then it answers; High thinks as long as the model wants. Auto keeps the model's own default. Recovery after an output limit and closing summaries switch thinking off. The model menu can override this setting for each model.` };
 }

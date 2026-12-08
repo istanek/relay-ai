@@ -50,6 +50,13 @@ export function modelDeadline(ms: number, caller?: AbortSignal) {
   };
 }
 
+/** How many requests the user has said a connection serves at once (LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS, 1 to 8);
+ * null when nothing is set. */
+export function statedConcurrency(endpoint: string): number | null {
+  const setting = process.env[`LLM_${endpoint.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_MAX_CONCURRENT_REQUESTS`];
+  return setting !== undefined && /^[1-8]$/.test(setting.trim()) ? Number(setting) : null;
+}
+
 /** Loopback model servers are serial by default. Remote servers are unchanged
  * unless explicitly configured. Aliases, models and API paths on one server
  * share its lane. No DNS lookup, credentials, URL path or prompt is retained.
@@ -62,8 +69,7 @@ export function modelDeadline(ms: number, caller?: AbortSignal) {
 export function inferencePolicy(input: string | URL, endpoint: string, model?: string): { key: string; limit: number } | null {
   const url = new URL(input);
   if (!['http:', 'https:'].includes(url.protocol)) return null;
-  const setting = process.env[`LLM_${endpoint.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_MAX_CONCURRENT_REQUESTS`];
-  const configured = setting !== undefined && /^[1-8]$/.test(setting.trim()) ? Number(setting) : null;
+  const configured = statedConcurrency(endpoint);
   if (!loopbackName(url.hostname) && configured === null) return null;
   const server = serverId(url);
   return { key: model && isModelRouter(url) ? `${server} ${model}` : server, limit: configured ?? 1 };

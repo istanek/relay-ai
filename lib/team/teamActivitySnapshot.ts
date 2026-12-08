@@ -63,16 +63,22 @@ export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActiv
     FROM run_context_events e LEFT JOIN messages m ON m.id=e.source_message_id LEFT JOIN runs r ON r.id=e.source_run_id
     JOIN conversations c ON c.id=coalesce(m.conversation_id,r.conversation_id)
     WHERE e.run_id IN (${ids.map(() => "?").join(",")}) ORDER BY e.created DESC,e.delivery_id,e.source_key LIMIT 65`).all(...ids) as {
-      run_id: string; source_run_id: string | null; kind: string; message_conversation: string | null; run_conversation: string | null; message_bot: string | null; run_bot: string | null; bot_id: string; title: string;
+      run_id: string; source_run_id: string | null; source_message_id: string | null; kind: string; message_conversation: string | null; run_conversation: string | null; message_bot: string | null; run_bot: string | null; bot_id: string; title: string;
     }[];
   for (const source of sources.slice(0, 64)) {
     const bot = identity(source.message_bot || source.run_bot, source.bot_id);
     const conversationId = source.message_conversation || source.run_conversation!;
     const id = source.source_run_id && ids.includes(source.source_run_id) ? source.source_run_id : `source:${conversationId}:${bot.id}`;
-    if (!nodes.some(node => node.id === id)) nodes.push({ id, runId: source.source_run_id, conversationId, bot, role: conversationId === root.conversation_id ? "Earlier in this chat" : "From another chat", task: source.title.slice(0, 180),
-      state: "source", status: "Context retrieved", detail: "An excerpt from this chat was delivered by session search. This does not start the source agent or confirm that the recipient used it.", started: null, ended: null, lastSignal: null, lastEvidence: null });
-    const key = `${id}:${source.run_id}:${source.kind}`;
-    if (id !== source.run_id && !edges.some(edge => edge.id === key)) edges.push({ id: key, from: id, to: source.run_id, kind: "context", label: source.kind === "result" ? "Result delivered" : "Context retrieved" });
+    // A teammate's entry on the team board (lib/agent/runContextEvents.ts): retrieved context whose source is a run, not a message.
+    const board = source.kind === "retrieved" && !source.source_message_id;
+    if (!nodes.some(node => node.id === id)) nodes.push({ id, runId: source.source_run_id, conversationId, bot, task: source.title.slice(0, 180),
+      state: "source", started: null, ended: null, lastSignal: null, lastEvidence: null, ...(board ? { role: "Earlier in this task", status: "Notes read",
+        detail: "This teammate's notes, sources or answer were shown on the team board. This does not start it again or confirm that the reader used them." }
+        : { role: conversationId === root.conversation_id ? "Earlier in this chat" : "From another chat", status: "Context retrieved",
+          detail: "An excerpt from this chat was delivered by session search. This does not start the source agent or confirm that the recipient used it." }) });
+    const key = `${id}:${source.run_id}:${board ? "board" : source.kind}`;
+    if (id !== source.run_id && !edges.some(edge => edge.id === key)) edges.push({ id: key, from: id, to: source.run_id, kind: "context",
+      label: board ? "Notes read" : source.kind === "result" ? "Result delivered" : "Context retrieved" });
   }
   return { runId, title: root.title, running: activity.running, checkedAt: now, started: root.started, ended: activity.running ? null : root.ended,
     phase: activity.phase, phaseStatus: activity.phaseStatus, activity, nodes, edges, limited: activity.totalRuns > 64 || sources.length > 64 };

@@ -11,7 +11,7 @@ import { POST as chat } from "../app/api/chat/route.ts";
 import { POST as settingsRoutePost } from "../app/api/agent-settings/route.ts";
 import { withSettingsRevision } from "./settings-request.mjs";
 const saveSettings = async request => settingsRoutePost(await withSettingsRevision(request));
-import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+import { fakeProvider, recoveryNote, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanup = [];
 afterEach(async () => {
@@ -66,8 +66,8 @@ test("a second consecutive truncated tool call gets one distinct small-action re
     count++;
     if (count <= 2) return reply(response, { calls: [{ name: "write_file", args: '{"path":"result.txt","content":"unfinished' }], finish: "length" });
     if (count === 3) {
-      const instruction = body.messages.filter(message => message.role === "tool" && message.name === "recover_output").at(-1);
-      assert.match(instruction.content, /at most 500 characters/);
+      const instruction = recoveryNote(body.messages, "recover_output");
+      assert.match(instruction, /at most 500 characters/);
       assert.equal(existsSync(join(root, "result.txt")), false);
       return reply(response, { calls: [{ name: "write_file", args: { path: "result.txt", content: "small complete result", expected_hash: "" } }] });
     }
@@ -86,7 +86,7 @@ test("an oversized tool batch executes nothing and recovers once with smaller co
     turn++;
     if (turn === 1) return reply(response, { calls: Array.from({ length: 33 }, (_, i) => ({ name: "write_file", args: { path: `unsafe-${i}.txt`, content: "must not execute", expected_hash: "" } })) });
     if (turn === 2) {
-      assert.ok(body.messages.some(message => message.role === "tool" && message.name === "recover_stream" && /at most 16 complete tool calls/.test(message.content)));
+      assert.match(recoveryNote(body.messages, "recover_stream"), /at most 16 complete tool calls/);
       for (let i = 0; i < 33; i++) assert.equal(existsSync(join(root, `unsafe-${i}.txt`)), false);
       return reply(response, { calls: [{ name: "write_file", args: { path: "safe.txt", content: "complete", expected_hash: "" } }] });
     }
@@ -119,7 +119,7 @@ test("a source batch that cannot fit is rejected before any mixed action and ret
     ] });
     if (turn === 2) {
       assert.equal(existsSync(join(root, "unsafe.txt")), false);
-      assert.ok(body.messages.some(message => message.role === "tool" && message.name === "recover_stream" && /just one read_file call/.test(message.content)));
+      assert.match(recoveryNote(body.messages, "recover_stream"), /just one read_file call/);
       return reply(response, { calls: [{ name: "write_file", args: { path: "safe.txt", content: "complete", expected_hash: "" } }] });
     }
     reply(response, { content: "Created safe.txt." });
@@ -142,7 +142,7 @@ for (const reasoningOnly of [false, true]) test(`output exhaustion with ${reason
   assert.match(result.reason, /One automatic recovery/);
   assert.ok(provider.requests[1].messages.some(message => message.role === "system" && message.content.includes("small working file first")));
   assert.equal(provider.requests[1].max_tokens, 1200, "Explicit generation limit is preserved");
-  if (!reasoningOnly) assert.ok(provider.requests[1].messages.some(message => message.role === "tool" && /Continue exactly where it stopped/.test(message.content)), "a cut-off answer is continued, not restarted");
+  if (!reasoningOnly) assert.match(recoveryNote(provider.requests[1].messages, "recover_output"), /Continue exactly where it stopped/, "a cut-off answer is continued, not restarted");
   const stored = listMessages(conversation.id).at(-1);
   assert.equal(reasoningOnly ? stored.reasoning : stored.content, reasoningOnly ? "Working through the code." : "Partial code explanation.");
 });

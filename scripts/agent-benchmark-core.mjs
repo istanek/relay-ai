@@ -31,10 +31,11 @@ export function benchmarkConfig(args, env) {
   if (mode === "real" && args.includes("--mock")) throw new Error("Choose --mock or --real.");
   const integer = (name, fallback, min, max) => { const n = Number(value(name, fallback)); if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} must be ${min}..${max}.`); return n; };
   const suite = value("--suite", "tasks");
-  if (!["tasks", "reliability"].includes(suite)) throw new Error("Choose --suite tasks or reliability.");
+  if (!["tasks", "reliability", "team"].includes(suite)) throw new Error("Choose --suite tasks, reliability or team.");
   if (suite === "reliability" && mode !== "mock") throw new Error("Reliability fixtures require --mock; use --suite tasks --real to measure a provider.");
-  const config = { mode, suite, seconds: integer("--seconds", suite === "reliability" ? "45" : "90", 10, 300),
-    rounds: integer("--rounds", suite === "reliability" ? "24" : "12", 2, 24), repeat: integer("--repeat", "1", 1, 5),
+  // A team task's time covers the owner and the teammates it waits for, so its default is longer.
+  const config = { mode, suite, seconds: integer("--seconds", { reliability: "45", team: "180" }[suite] ?? "90", 10, 300),
+    rounds: integer("--rounds", { reliability: "24", team: "16" }[suite] ?? "12", 2, 24), repeat: integer("--repeat", "1", 1, 5),
     only: value("--only", "").split(",").filter(Boolean), out: value("--out", ""), type: "openai", model: "scripted-benchmark", url: "http://127.0.0.1:9/v1", key: "" };
   if (mode === "real") {
     if (!env.SPARK_BENCHMARK_URL || !env.SPARK_BENCHMARK_MODEL) throw new Error("--real requires SPARK_BENCHMARK_URL and SPARK_BENCHMARK_MODEL; installed settings are never read.");
@@ -81,6 +82,7 @@ export async function gradeBenchmarkTurn(turn, workspace, answer, rows) {
       const path = join(workspace, check.path);
       if (check.kind === "json") assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), check.expected);
       else if (check.kind === "text") assert.equal(readFileSync(path, "utf8"), check.expected);
+      else if (check.kind === "contains") assert.ok(readFileSync(path, "utf8").includes(check.expected));
       else if (check.kind === "absent") assert.equal(existsSync(path), false);
       else if (check.kind === "missing-input-reply") {
         assert.ok(answer.includes(check.path) && /please|provide|upload|send|supply/i.test(answer));

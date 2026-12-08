@@ -14,7 +14,7 @@ import { beginRun } from "../lib/agent/runs.ts";
 import { pendingApprovals, decideApproval } from "../lib/tools/toolApprovals.ts";
 import { sseData } from "../lib/platform/sse.ts";
 import { POST as chat } from "../app/api/chat/route.ts";
-import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
+import { fakeProvider, recoveryNote, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanup = [];
 afterEach(async () => {
@@ -250,10 +250,10 @@ test("a cut-off file write is not executed but recovered: the model is told what
   const { root, provider } = await setup((body, response, count) => {
     if (count === 1) return reply(response, { content: "Writing the whole site now.", calls: [{ name: "write_file", args: '{"path":"site.html","content":"<!doctype html><html><body>' + "x".repeat(900) }], finish: "length" });
     if (count === 2) {
-      const recovery = body.messages.filter(message => message.role === "tool").at(-1);
-      assert.equal(recovery.name, "recover_output");
-      assert.match(recovery.content, /The write_file call was cut off at the 4,096-token response limit after [\d,]+ characters and was not executed/);
-      assert.match(recovery.content, /create a small working file first/);
+      const recovery = recoveryNote(body.messages, "recover_output");
+      assert.equal(body.messages.some(message => message.role === "tool"), false, "the record is a note, not a tool result");
+      assert.match(recovery, /The write_file call was cut off at the 4,096-token response limit after [\d,]+ characters and was not executed/);
+      assert.match(recovery, /create a small working file first/);
       return reply(response, { calls: [{ name: "write_file", args: { path: "site.html", content: "<!doctype html><title>Site</title>", expected_hash: "" } }] });
     }
     reply(response, { content: "Created site.html as a small working page." });

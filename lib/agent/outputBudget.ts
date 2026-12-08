@@ -66,6 +66,16 @@ export function reduceOutputReasoning(cfg: TurnConfig): string {
 export const OUTPUT_RECOVERY_HINT = "The previous response hit its output token limit. No incomplete tool call was executed. Take the next step allowed by your role with brief reasoning: coding coordinators delegate implementation; read-only workers return findings. If file edits are permitted, create a small working file first, then extend it through separate complete edit_file calls and test it with available tools. Make the next file piece at most 2,000 characters and issue only one complete mutation at a time; do not include the remainder yet. Inspect existing files before changing them. Keep mutations within the response-budget guidance; do not send a whole large application in one call. Preserve the requested scope; only actual tool results establish saved progress.";
 
 /** A different, last automatic strategy for a second consecutive truncated tool call. */
+/** After the app ended a request whose thinking passed its limit (enforcedThinkingLimit, lib/models/reasoning.ts). The
+ * cut thought stays on the turn the limit ended and is not sent back. For a day it was, in this result (thinkingSoFar):
+ * the thought ends mid-step and thinking is off, so the model called recover_output again for the rest. That is the
+ * app's record, not an offered tool, and the server dropped the call without a word: the reply came back with no text
+ * and no call, the one retry got the same, and the run closed for attention (GLM-5.3-Flash-EXL3 on TensorFold,
+ * 2026-12-06: 14 of 21 replies after a cut, 4 of 4 runs; without the thought 0 of 34 and 4 of 4 runs completed). A
+ * sentence saying that nothing more can be fetched, a note after the result and the thought as the turn's own reasoning
+ * each still failed on some thoughts. */
+export const THINKING_LIMIT_HINT = "Your thinking passed its limit and the request was ended before you answered or called a tool. Nothing ran. "
+  + "Take the next step now without thinking it through again: one tool call your role allows, or the answer.";
 export const OUTPUT_RECOVERY_STRICT_HINT = "Two tool calls were cut off; neither ran. Do not repeat a large call or send multiple calls together. Your next response must contain one complete, very small action allowed by your role, with at most 500 characters of arguments. For a permitted file write, create only a short skeleton or a first small piece, then add further small pieces in later complete calls; inspect existing files first. Do not attempt the entire output now. Coordinators delegate implementation and read-only workers do not write. Preserve the task and report only actions that actually completed.";
 
 export function outputLimitReason(tokens: number, cutOffTool = false): string {

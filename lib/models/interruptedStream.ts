@@ -7,7 +7,7 @@ export async function* readUntilDisconnected(payloads: AsyncGenerator<string>, s
   try { yield* payloads; } catch (error) { signal?.throwIfAborted(); onDrop?.(error); }
 }
 
-type StreamCause = "dropped" | "idle" | "tool_batch" | "source_batch" | "empty" | "text_call";
+type StreamCause = "dropped" | "idle" | "tool_batch" | "source_batch" | "empty" | "text_call" | "discarded";
 
 /** The provider returned no usable completion. No tool calls are executable. */
 export class InterruptedModelStreamError extends Error {
@@ -18,6 +18,8 @@ export class InterruptedModelStreamError extends Error {
       ? "The model ended its response without an answer or a tool call."
       : causeKind === "text_call"
       ? "The model wrote a tool call as text instead of calling the tool. Nothing ran."
+      : causeKind === "discarded"
+      ? "The server returned the text of the model's response and none of what the model generated after it. Nothing ran."
       : causeKind === "source_batch"
       ? "The requested read batch leaves too little context for useful source results. No calls from that response were executed."
       : causeKind === "tool_batch"

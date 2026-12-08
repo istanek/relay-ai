@@ -47,8 +47,8 @@ app for someone who uses it, and the [tester guide](docs/TESTING.md) has install
   news, research, images, code and computer diagnostics. Each bot has its own persona, model connection, tool list
   and chats, and you can add your own, up to 20 in all. See [the team](docs/FEATURES.md#the-team).
 - **Work moves between bots.** A new task is routed to a suitable bot, and a switch waits for your confirmation. A
-  bot can hand a task over with your consent, consult up to three teammates at once, or give a specialist files to
-  produce. See [autonomy](docs/AUTONOMY.md).
+  bot can hand a task over with your consent, consult up to three teammates at once (more on a connection set to
+  serve several requests), or give a specialist files to produce. See [autonomy](docs/AUTONOMY.md).
 - **Coding with a coordinator and a worker.** The coordinator plans, records the contract and reviews. A coding
   worker edits files and runs commands in batches and hands its changes back; only the coordinator completes the
   task. See [coding orchestration](docs/CODING-ORCHESTRATION.md).

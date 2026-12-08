@@ -259,7 +259,9 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   per run, and **every handoff asks you first**, showing who is taking over and why. Declining
   keeps the original bot working.
 - **Delegation** (`delegate_tasks`) gives up to three teammates one bounded subtask each and waits
-  for their results. A teammate asked for research, advice or a second opinion reads, searches and
+  for their results. Where a connection is set to serve several requests at once
+  (`LLM_<CONNECTION ID>_MAX_CONCURRENT_REQUESTS` in the configuration file), that many of its
+  teammates can work at the same time, eight at most. A teammate asked for research, advice or a second opinion reads, searches and
   can try pages in the agent's browser; it cannot write or edit files, apart from the screenshots
   the browser saves. A teammate asked for particular files (Picaso for an image, a writer for a
   text) creates exactly those files and nothing else. Neither runs commands, and the caller weighs
@@ -732,6 +734,16 @@ accepts a named tool choice, a thinking field, a reasoning budget — are detect
 and worked around, not configured by you. For local thinking models the reasoning level
 (Off / Low / Medium / High) is in the model menu.
 
+A connection's **Reasoning** setting (Settings → Connections) says how much its models think.
+On a server of your own that cannot limit thinking itself, Low and Medium are limits the app
+keeps: when a model's thinking passes 1,024 or 2,048 tokens before it has said or done
+anything, the app ends that request and asks again without thinking. The chat shows the step
+as "Thinking limit reached". Auto, High and Max think as long as the model wants. The limit
+saves time on a model that deliberates at length over a simple decision; on a problem that
+needs the long thought, the shorter answer can be wrong, and a model may give none at all
+when asked again: the run then ends as "Needs attention" with its closing summary and says
+that the thinking was ended at its limit.
+
 The app tells you the smallest context window a local model needs to work as an agent, because
 the tool definitions travel in every request.
 
@@ -745,6 +757,13 @@ key store (DPAPI on Windows, Keychain on macOS); `config.env` keeps only a marke
 **The conversations back themselves up.** Once a day the database copies itself into
 `<profile>\backups\`, keeping the last seven. The copy is written under a temporary name and
 renamed only when it is complete, so an interrupted backup never replaces a good one.
+
+**What is kept of a deleted chat** is a row of numbers for each of its runs: which bot and model
+worked in which role, how the run ended, when, and how many requests and tokens it used. No
+title, message, file name or other text, and nothing that leads back to the chat. A team's
+record would otherwise vanish with every chat you tidy away. Nothing is kept of a chat you
+delete together with what the bots learned from it, and **Keep outcome counts of deleted
+chats** in Settings turns the record off and deletes what it holds.
 
 **Deleting a chat** erases its messages from the database file itself (SQLite `secure_delete`
 and the search index's own secure delete, written through at once rather than when the app

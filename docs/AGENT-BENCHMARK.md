@@ -139,6 +139,83 @@ asserted fact individually to verify that the independent grader rejects it and
 reports the failed criterion. This validates the grader; it does not mean every
 corresponding production defect was injected into the runtime.
 
+## Team suite
+
+```powershell
+node scripts/agent-benchmark.mjs --suite team --mock
+node scripts/agent-benchmark.mjs --suite team --real --only team-consultations --seconds 240
+```
+
+A third suite asks an owner to get bounded work done through its teammates. Each case
+runs the real `beginRun` / `executeRun` lifecycle, with real delegation and coding
+dispatch, in its own process, in-memory database and workspace. The team is the neutral
+presets: Spark owns the task and Scout, Forge and Sage are its teammates, all on the
+benchmark connection and model. The owner has the file, command, contract, plan and
+verification tools plus `delegate_tasks` and `dispatch_coding_worker`; a teammate has
+file and command tools and `update_plan`, which its role narrows further, and as a
+delegated teammate it reads the team board. Handoffs, learning, Jev, MCP and network
+tools are off.
+
+| Case | Result checked independently | How the work has to go |
+| --- | --- | --- |
+| `team-consultations` | `retention.json` holds the three numbers | Three read-only consultations by three teammates, each answer delivered to the owner, no file written by a consultant, and no read of the notes by the owner |
+| `team-board` | `retention.json` holds the two numbers | Two consultations one after the other; the second was shown the first one's entry on the team board, and no teammate read a source another had read |
+| `team-five-notes` | `retention.json` holds the five numbers | Five read-only consultations, each answer delivered; no batch wider than three, the limit with nothing said about the connection |
+| `team-wide` | `retention.json` holds the five numbers | The same request on a connection set to serve five requests at once: one batch held all five tasks |
+| `team-specialist` | `copy/oznameni.md` names the product; `manifest.json` names the file and its author | One specialist wrote the assigned file, and the owner did not write it |
+| `team-coding-pair` | The repaired module passes an oracle outside the workspace; the project test is unchanged | One coding worker batch wrote the repair; the coordinator verified the batch and wrote no code |
+
+A case passes when the result is right and the work went the way its request said;
+`outcomePassed` and `teamPassed` of a turn say which half failed. A real model that
+solves a case alone fails it: the request asked for the teammates. Every case also
+expects `ownerVerified`: the owner's saved receipt counts as a verified completion the
+way [the outcome report](TEAM-OUTCOMES.md) reads a profile.
+
+How the work went is read from the recorded runs, not from an answer: the roles and how
+each run ended (`teamRunRows`, `scripts/team-outcomes-core.mjs`), the result deliveries
+in `run_context_events`, the files in each teammate's receipt, and the tool calls the
+owner made. Two facts are about the team board: `boardReads`, the board results that
+showed a teammate's entry, and `repeatedReads`, how many times a page, file or search
+one teammate had read was read by another. Every case reports both; `team-board` asserts
+them. A consultant and a specialist are asked to complete (`workersCompleted`). A coding
+worker is asked to hand back (`workersHandedBack`): its run ended as `completed`, or as
+`needs_review` for the coordinator's review. A batch ends the second way when its checks
+pass while the owner's contract still lacks a check only the owner may add, which is how
+a real model's run of `team-coding-pair` went; whether the batch was good is
+`batchesVerified`. `widestBatch` is the most workers one `delegate_tasks` call returned.
+`team-five-notes` and `team-wide` give the same request and differ in one thing: the
+second runs with `LLM_BENCH_MAX_CONCURRENT_REQUESTS=5`, the setting by which a user says
+that a connection serves five requests at once (`serves` in the fixture;
+`lib/team/delegationWidth.ts`). Their times side by side say what the wider batch is
+worth with the selected model; with `--real` the second sends five requests to the
+server at once. Asked for as many tasks in one batch as it is allowed, a real model may
+try all five in the first case too. That call is refused and stays an unresolved failure
+in the owner's receipt, so the case then fails `ownerVerified` with a right result; it
+did in six of six runs with GLM-5.3-Flash-EXL3 on 2026-12-06. The named facts and
+their expected values are in
+`tests/fixtures/team-benchmark.mjs`; a missing fact fails.
+
+With `--mock`, the scripted provider answers every speaker from its own script, since
+teammates work at the same time; it tells the speakers apart by the persona line of the
+request. With `--real`, every bot uses the one selected model. On a server that answers
+one request at a time the consultants then take turns, and the owner's time limit covers
+its wait for them. Defaults: 180 seconds and 16 rounds per run, 80 shared requests per
+task. The coding case runs the project's `npm test` with the Node that runs the
+benchmark, so that Node needs its npm.
+
+Reports default to `tests/.tmp/agent-benchmark/team/`. Each result lists the runs of its
+case: bot, role, kind of task, how the run ended, requests, tokens and time, without run
+IDs or any text of the work; `report.md` shows them as a table. The fingerprint covers
+the cases, the driver and the module that reads the runs.
+
+`tests/team-benchmark.test.mjs` runs the six cases and then changes every asserted
+fact of that run in turn, to see that the grader rejects each one and names it. Six
+authored cases show that the team paths work and what they cost in requests; they are
+not evidence that a team does a task better than one bot. The suite has no solo run of
+the same tasks to compare with. In `team-board` the scripted second teammate reads the
+board because its script says so: that shows the path works, and only `--real` shows
+whether a model takes it.
+
 ## GitHub checks
 
 Reports are exported before the full test suite, so a slow native test cannot
@@ -148,7 +225,8 @@ launcher explicitly load the required built-in PowerShell modules; test fixtures
 do not inherit unrelated module installations.
 
 `.github/workflows/verify.yml` runs type checking, lint, the full Node test suite
-and both scripted benchmark suites on macOS 15 and Windows Server 2025. It runs
+and the task and reliability benchmark suites on macOS 15 and Windows Server 2025;
+the team suite runs there inside the test suite. It runs
 on pull requests, main-branch pushes and manual dispatch. Actions are pinned to
 commit IDs and receive read-only repository access. Reports are retained for
 seven days; no real model credentials are required.

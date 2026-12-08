@@ -464,6 +464,14 @@ export default function AgentSettings({ selectedConnectionId, endpoints, onClose
             <option value="ask">Ask before file changes and commands</option><option value="auto">Auto · run them without asking</option></select></label>
           <p className="sp-modal-note">Applies to every bot from its next action. In Auto, file writes, edits and commands run directly; destructive commands, paid actions, handoffs and commands reaching beyond the workspace still ask, and so do page fetches, MCP calls and commands after the chat has read Gmail, Drive or Calendar content, and commands in a scheduled run that read the web, unless you turned that off for the task in its editor. The Approvals switch under the message box changes the same setting.</p>
           <label className="sp-check-field"><input type="checkbox" checked={settings.saveAttachments !== false} onChange={event => setSettings({ ...settings, saveAttachments: event.target.checked })} /><span>Save chat attachments into the workspace (attachments/)<small>A file you attach is copied unchanged into the chat&apos;s workspace when you send the message, so the agent can open it with its file tools and commands. An existing file is never overwritten. When off, attachments are only read into the conversation.</small></span></label>
+          <label className="sp-check-field">
+            <input type="checkbox" checked={settings.keepTeamOutcomes !== false}
+              onChange={event => setSettings({ ...settings, keepTeamOutcomes: event.target.checked })} />
+            <span>Keep outcome counts of deleted chats<small>When you delete a chat, the app keeps how its runs went as numbers: which bot and model
+              worked in which role, how each run ended, when, and how many requests and tokens it used. No title, message, file name or other text
+              is kept, and nothing is kept of a chat you delete together with what the bots learned from it. The team outcome report reads these
+              counts. Turning this off deletes the counts kept so far.</small></span>
+          </label>
           <DevelopmentSettings />
           <ContextSelect value={settings.contextTokens} onChange={contextTokens => setSettings({ ...settings, contextTokens: contextTokens || 32768 })} />
           <p className="sp-modal-note">Applies to all agents. 32k is a practical start; larger windows need more memory. For a local model, the Server context window in Local models can override this setting.</p>

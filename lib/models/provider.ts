@@ -22,6 +22,7 @@ import { modelDeadline, withInferenceObserver } from "./inferenceAdmission";
 import { providerRetry, resend, waitForProviderRetry, type ProviderRetryObserver } from "./providerRetry";
 import { ModelEndpointError, modelNotOffered, rejectionWords, requestNotReceived } from "./modelEndpointError";
 import { listedAsleep, markModelAwake, notOfferedFrom, routedEndpoint } from "./modelAvailability";
+import { THINKING_CHARS_PER_TOKEN, thinkingLimitFor } from "./reasoning";
 import { markBudget, markDispatch, markEnd, markHeaders, markToken, newTurnTelemetry, readBuild, readLlamaTimings, readOpenAiUsage, type TurnTelemetry } from "./turnTelemetry";
 import type { PastReasoning } from "./modelContext";
 import type { TemplateReasoning } from "./templateReasoning";
@@ -277,6 +278,9 @@ async function request(cfg: TurnConfig, messages: Message[], stream: boolean, si
 export type TurnResult = {
   content: string; reasoning: string; toolCalls: ToolCall[]; promptTokens: number; completionTokens: number;
   generatedChars: number; finishReason: string; servedModel: string; telemetry?: TurnTelemetry;
+  /** The app ended the request here: the thinking passed this many tokens before anything was said or called
+   * (enforcedThinkingLimit in ./reasoning). finishReason is then "length", as for a response cut off at its limit. */
+  thinkingLimit?: number;
 };
 
 /** `tools` is the catalog offered for this turn; `useTools: false` withholds it (closing summaries).
@@ -333,6 +337,7 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
   finally { if (asleep) options.onModelLoading?.(false); }
   const result: TurnResult = { content: "", reasoning: "", toolCalls: [], promptTokens: 0, completionTokens: 0, generatedChars: 0, finishReason: "", servedModel: "", telemetry };
   const partials = new Map<number, ToolCall>();
+  const thinkingLimit = thinkingLimitFor(cfg);
   for await (const payload of readUntilDisconnected(sseData(response.body!, options.signal), options.signal,
     error => log("warn", "provider.stream_dropped", { endpoint: cfg.endpoint.id, model: cfg.model, ...describeError(error) }))) {
     options.signal?.throwIfAborted();
@@ -358,6 +363,12 @@ async function streamCompatible(messages: Message[], cfg: TurnConfig, options: S
     if (typeof thinking === "string") {
       if (thinking) markToken(telemetry, "reasoning", thinking);
       result.reasoning += thinking; result.generatedChars += thinking.length; options.onThinking(thinking);
+      // Thought past its limit with nothing said or called yet: the request ends here. Leaving the loop cancels the
+      // body (sseData), so the server stops generating and the model's slot is free for the request that asks again.
+      if (thinkingLimit && !result.content && !partials.size && result.reasoning.length > thinkingLimit * THINKING_CHARS_PER_TOKEN) {
+        result.finishReason = "length"; result.thinkingLimit = thinkingLimit;
+        break;
+      }
     }
     for (const fragment of delta.tool_calls ?? []) {
       markToken(telemetry, "tool");

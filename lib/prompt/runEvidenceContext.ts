@@ -10,6 +10,7 @@ import type { TaskContract } from "../types";
 import { recordedCommandOutcomes } from "../team/codingWorkerEvidence";
 import { isSha256, pathKey } from "../agent/runProgress";
 import { executionRole } from "../team/workerPolicy";
+import { MAX_WIDTH } from "../team/delegationWidth";
 import { browserCallActions, browserCallLabel } from "../integrations/browserTypes";
 import { FILE_WRITERS } from "../tools/toolRegistry";
 
@@ -120,7 +121,7 @@ export function recordedRunEvidence(rows: readonly Row[], runId: string) {
       workers.push({ messageId: row.id, runId: value.runId, botId: short(value.workerBotId), status: short(value.status, 32) });
     }
     if (ok && row.name === "delegate_tasks" && Array.isArray(value.workers)) {
-      for (const worker of value.workers.slice(0, 3)) if (worker && typeof worker === "object" && typeof worker.runId === "string") {
+      for (const worker of value.workers.slice(0, MAX_WIDTH)) if (worker && typeof worker === "object" && typeof worker.runId === "string") {
         // A teammate's answer is untrusted text: the ledger keeps only where it is, never its words.
         consultations.push({ messageId: row.id, runId: worker.runId, botId: short(worker.bot?.id), status: short(worker.status, 32) });
       }
