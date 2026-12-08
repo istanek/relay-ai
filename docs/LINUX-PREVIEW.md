@@ -97,8 +97,9 @@ not that session.
 ## Local inference through vLLM
 
 On Linux, **Settings > Local models** manages a vLLM server (`lib/models/vllmRuntime.ts`). The app does not install
-or replace Python, CUDA or vLLM: it starts and stops the vLLM that an existing Python environment provides. GGUF
-files and llama.cpp are the Windows and macOS path and are not accepted here.
+or replace Python or CUDA: it starts and stops the vLLM that an existing Python environment provides, and can update
+that vLLM (see **Updating vLLM** below). GGUF files and llama.cpp are the Windows and macOS path and are not accepted
+here.
 
 **Advanced** holds the launch settings (`lib/models/vllmSettings.ts`) in two levels. In view are the ones that
 change with the model: the context window, the GPU memory fraction, concurrent sequences, and whether the last
@@ -133,9 +134,13 @@ environment, so only public repositories load this way.
 Parsers matter: a model that answers plain text correctly can still fail every tool call when its tool-call parser
 is wrong. For a library checkpoint the app fills in the parsers it knows (`lib/models/vllmLibrary.ts`): `hermes` for
 the `qwen2`, `qwen3` and `qwen3_moe` architectures, `qwen3_coder` for `qwen3_5` and `qwen3_5_moe`, the `qwen3`
-reasoning parser for the four `qwen3` architectures named here, and `qwen3_coder` with `nemotron_v3` for the
-`nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4` checkpoint. An entry saved without them offers **Use
-recommended parsers**, which fills only the empty fields. Stop the model and load it again to apply a change.
+reasoning parser for the four `qwen3` architectures named here, `qwen3_coder` with `nemotron_v3` for the
+`nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4` checkpoint, and `inkling` for both with Inkling 2
+(`inkling2`, `inkling2_loop`). Load fills an entry's empty parser fields with these and saves them
+(`withRecommendedParsers`): without its tool parser a model answers every agent request with HTTP 400 ("auto" tool
+choice requires --enable-auto-tool-choice), and without its reasoning parser its thinking appears as the answer. A
+parser you set yourself is never replaced. The entry's card names the recommended parsers, and **Use recommended
+parsers** saves them before the next Load. Stop the model and load it again to apply a change.
 
 Loading:
 
@@ -166,6 +171,54 @@ too, so choose a complete toolchain, not a compiler alone. When the server log c
 rotates across three files of at most 256 KiB each. Request logging is switched off, known secrets are masked
 before a line is stored, and the last failure is shown again after the app restarts. The stored status never makes
 the app treat an old process ID as its own.
+
+### Updating vLLM
+
+**Advanced** starts with the **vLLM engine** card (`lib/models/vllmEngine.ts`, `app/VllmEngine.tsx`). It shows the
+vLLM, torch and FlashInfer versions of the configured environment; **Check for updates** asks PyPI for the latest
+vLLM release. **Review update to** a newer version, or **Return to** the version before the last update, first runs a
+dry run and lists every package the install would change; nothing is installed until **Update to vLLM** is chosen.
+
+- Installs use `uv`, as FlashInfer's own install commands do. The app looks for it next to the environment's Python,
+  on `PATH`, in `~/.local/bin`, in `~/.cargo/bin` and among the mise shims. An environment without `uv` shows how to
+  get it and cannot be updated from the app.
+- torch, torchvision, torchaudio, torchcodec, Triton and the `nvidia-*` CUDA libraries are pinned to the installed
+  versions for every install. A vLLM release that needs others is refused at the dry run with uv's explanation;
+  such a change is a new environment, made by hand.
+- When the install changes `flashinfer-python`, the app reinstalls the precompiled kernels that the environment had
+  (`flashinfer-cubin`, `flashinfer-jit-cache`) for the new version with `python -m flashinfer install-cubin-wheel`
+  and `install-jit-cache-wheel`, then checks that `import vllm` reports the new version.
+- Before installing, the environment's package list is saved next to the server log as
+  `vllm-packages-before-<time>.txt`; a failed update says that the environment may be partly updated and names
+  that file. The version replaced by the last update is offered under **Return to**.
+- The update is refused while a managed model runs, loads or stops, or an agent task runs. Until it finishes, Load,
+  startup restore and saving the vLLM settings are refused. The update log stays on the card.
+
+#### Release and nightly vLLM
+
+A model can need a newer vLLM than any release, as Inkling 2 Mini needed vLLM 0.35 while 0.34.0 was the newest
+release (its `inkling2_loop` architecture made vLLM 0.34.0 stop with "Transformers does not recognize this
+architecture"). The card's **Nightly** part adds a nightly build of vLLM main for that (`lib/models/vllmChannels.ts`):
+
+- It lives in its own virtual environment next to the release one, `<release environment>-nightly` (for
+  `…/vllm-env/bin/python`, `…/vllm-env-nightly/bin/python`), created with `uv venv` from the release environment's
+  Python. The release environment is never changed by it. A release environment that is not a virtual environment
+  (no `pyvenv.cfg`) gets no nightly part.
+- **Check for updates** also reads the nightly index (`https://wheels.vllm.ai/nightly/vllm/`) for the newest build
+  for this machine's architecture. **Install nightly** installs exactly that build from its own per-commit index
+  (`https://wheels.vllm.ai/<commit>`) with `--prerelease=allow` and the CUDA build of the release torch as
+  `--torch-backend` (torch `2.14.0+cu132` gives `cu132`). If a newer build appeared since the check, the app asks to
+  check again. FlashInfer's kernels are installed to match those of the release environment, and the install ends by
+  importing vLLM, as for a release update. torch is not pinned here: the environment is separate.
+- **Use nightly** and **Use release** point **Python executable** at the other environment; the other launch
+  settings and the model list stay. Like any launch setting, switching needs the managed model stopped. Installing
+  or updating the environment that is not in use does not stop or pause Load.
+- **Installed** checks each configured local checkpoint's `config.json`: when the vLLM in use does not register its
+  architecture and its Transformers does not know its `model_type`, the model's card says so and offers **Use nightly
+  vLLM** (or **Use release vLLM**) when the other environment supports it, or **Set up nightly vLLM** when there is no
+  nightly environment yet. The check reads vLLM's model registry and Transformers' configuration table as files,
+  without importing either, and is a recommendation: Load stays available and vLLM decides. Checkpoints with their
+  own code (`auto_map`) and Hugging Face names that are not downloaded yet are not checked.
 
 Sizing is yours to choose: a larger context window and more concurrent sequences need more memory, every bot that
 shares the server adds to its cache, and on a unified-memory device the desktop needs room too. The app binds the

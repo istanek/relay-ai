@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { listSafetensorsModels } from './offlineModelInventory';
-import type { VllmModel } from './vllmTypes';
+import type { VllmModel, VllmSettings } from './vllmTypes';
 
 /** Only complete, published library snapshots can become managed vLLM entries. */
 export function vllmLibraryModels() {
@@ -21,10 +21,22 @@ export function vllmLibraryEntry(file: string): VllmModel {
   // NVIDIA's model card documents these parsers for this exact checkpoint.
   // Other Nemotron generations share model_type, but not necessarily the template.
   const nemotronLightning = architecture === 'nemotron_h' && found.repo === 'nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4';
+  // vLLM's Inkling 2 recipe uses its inkling parsers for both (vLLM 0.35 and later register the architecture).
+  const inkling2 = ['inkling2', 'inkling2_loop'].includes(architecture);
   return { id: 'hf-' + createHash('sha256').update(found.file).digest('hex').slice(0, 20),
     name: found.repo || found.name, source: found.file,
-    toolParser: qwenHybrid || nemotronLightning ? 'qwen3_coder' : qwen3 || architecture === 'qwen2' ? 'hermes' : '',
-    reasoningParser: nemotronLightning ? 'nemotron_v3' : qwen3 || qwenHybrid ? 'qwen3' : '', textOnly: true };
+    toolParser: inkling2 ? 'inkling' : qwenHybrid || nemotronLightning ? 'qwen3_coder' : qwen3 || architecture === 'qwen2' ? 'hermes' : '',
+    reasoningParser: inkling2 ? 'inkling' : nemotronLightning ? 'nemotron_v3' : qwen3 || qwenHybrid ? 'qwen3' : '', textOnly: true };
+}
+
+/**
+ * Load fills a saved entry's empty parsers with its checkpoint's recommended ones and keeps them: served without its
+ * tool parser, a model answers every agent request with HTTP 400, and without its reasoning parser its thinking is
+ * shown as the answer. A parser already saved is never replaced. Returns the settings to save, or null for no change.
+ */
+export function withRecommendedParsers(config: VllmSettings, id: string): VllmSettings | null {
+  const recommended = vllmParserSuggestions(config.models.filter(model => model.id === id))[id];
+  return recommended ? { ...config, models: config.models.map(model => model.id === id ? { ...model, ...recommended } : model) } : null;
 }
 
 /** Suggestions require a complete known library snapshot; never change saved overrides. */
