@@ -140,3 +140,24 @@ test("changing a bot that is gone says so instead of creating one", async () => 
   await assert.rejects(() => executeTool("update_bot", { id: "no-such-bot", name: "Ghost" }, { conversationId: conversation.id }), /no longer exists/i);
   assert.equal(bots().length, before);
 });
+
+test("asking to change a teammate's specialty reaches the tools without the word bot", () => {
+  // The bot's settings call the field Specialty, so that is the word a user reaches for. On 2026-12-10 a user asked
+  // the first of these; the catalog had no update_bot, the bot answered that the roster cannot be changed from a chat
+  // and saved a note saying so.
+  for (const asked of ["Muzes zmenit Elonovi specializaci na celkovy research?", "změň Elonovi specializaci na obecný výzkum",
+    "uprav specializaci Picasa", "change Elon's specialty to general research", "set up new specialties for the team",
+    // The Czech imperative of "change" ends in a letter the word list did not have: "změň" was not a word of changing.
+    "změň tomu botovi jméno"]) {
+    assert.ok(wantsBotBuilding(asked), asked);
+  }
+  // The word alone asks for nothing, a request to delegate does not become one about bots, and neither does a word
+  // that only begins like "bot".
+  for (const not of ["jaká je specializace toho lékaře?", "his specialty is cardiology", "add a button at the bottom", "change both files",
+    "Zadej jednomu spoluhráči, ať příčinu najde a popíše, co je potřeba změnit.", "give a teammate the new task"]) {
+    assert.ok(!wantsBotBuilding(not), not);
+  }
+  const conversation = createConversation("Change what a teammate is for");
+  addMessage(conversation.id, "user", "Muzes zmenit Elonovi specializaci na celkovy research?");
+  assert.ok(names(conversation.id).includes("update_bot"), "the conversation is offered the tool that changes a bot");
+});

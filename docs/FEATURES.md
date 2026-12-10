@@ -64,7 +64,9 @@ newest 50 versions of each bot are kept.
 **Spark can build bots for you.** Ask for one in conversation and it creates the profile — name,
 specialty, instructions, avatar, tools — and can edit an existing one. The tools for this join
 the catalog only when a conversation is about building a bot, so they cost nothing the rest of
-the time.
+the time. Say "bot" once, or name the specialty you want changed ("change Elon's specialty to
+general research"); a bot's name alone is not enough, and without the tools the bot answers that
+it cannot.
 
 ### Fixer's access to this computer
 
