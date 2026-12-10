@@ -1,7 +1,7 @@
 import { addAttachment, addMessage, createConversation, db, finishRun, getRun, listAttachments, listMessages, saveVerification } from "../storage/db";
 import { beginRun } from "../agent/runs";
 import { executeRun, runAnswer } from "../agent/execution";
-import { asSpecialist, asWorker, isWorker } from "./workerPolicy";
+import { asCommandWorker, asSpecialist, asWorker, isWorker } from "./workerPolicy";
 import { existsSync } from "node:fs";
 import { resolveInside } from "../tools/workspace";
 import { quiesceRunResources } from "../agent/runResources";
@@ -24,8 +24,13 @@ import { NOT_VERIFIED, reviewReason, reviewRoute, reviewSummary, runReview } fro
 import { BYTES_PER_TOKEN } from "../harness/tokenBudget";
 import { finalReviewEvidence } from "../review/finalReviewEvidence";
 
-/** outputs: files the teammate is to create in its specialty; without them the teammate only reads and advises. */
-export type DelegatedTask = { title: string; prompt: string; bot_id?: string; image_paths?: string[]; image_attachment_ids?: string[]; outputs?: string[] };
+/**
+ * outputs: files the teammate is to create in its specialty; without them the teammate only reads and advises.
+ * commands: the teammate may also run commands in the workspace to test or check what it reports (workerPolicy.ts
+ * asCommandWorker, owner's sign-off 2026-12-10). Like a specialist it uses the workspace, so such teammates take turns.
+ */
+export type DelegatedTask = { title: string; prompt: string; bot_id?: string; image_paths?: string[]; image_attachment_ids?: string[]; outputs?: string[];
+  commands?: boolean };
 
 const MAX_OUTPUTS = 8;
 
@@ -138,6 +143,26 @@ function batchPlaces(tasks: DelegatedTask[], parent: AgentRun, context: ToolCont
   return { taskEndpoint, assertCapacity: () => { const problem = widthProblem(active(), added); if (problem) throw new Error(problem); } };
 }
 
+/**
+ * Which tasks of a batch let their teammate run commands, after the parent has let go of the workspace for the
+ * teammates that will use it. A specialist writes files and a command can change them, so the coordinator must not
+ * hold the folder while it waits for either; a task cannot be both.
+ */
+async function freeWorkspace(parentId: string, tasks: DelegatedTask[], outputsByTask: string[][]): Promise<boolean[]> {
+  const commandsByTask = tasks.map(task => task.commands === true);
+  if (commandsByTask.some((commands, index) => commands && outputsByTask[index].length)) {
+    throw new Error("A task either creates files (outputs) or runs commands (commands), not both. Nothing was started.");
+  }
+  if (outputsByTask.some(outputs => outputs.length) || commandsByTask.some(Boolean)) {
+    const resources = await quiesceRunResources(parentId, new Error("Settling processes before a teammate uses the workspace."));
+    if (!resources.settled || !releaseWorkspaceWriter(parentId)) {
+      throw new Error("A local process from an earlier step has not settled, so no teammate that writes or runs commands was started. "
+        + "Wait for it, then delegate again.");
+    }
+  }
+  return commandsByTask;
+}
+
 export function delegatedRuns(parentRunId: string): (AgentRun & { title: string })[] {
   return db().prepare(`SELECT r.*, d.title FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE d.parent_run_id=? ORDER BY r.started, r.id`).all(parentRunId) as (AgentRun & { title: string })[];
 }
@@ -164,15 +189,11 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
     prepared.push({ task, images: await taskImages(task, context, parent.workspace) });
   }
   const outputsByTask = assignedOutputs(tasks, parent.workspace, Boolean(codingTask(parent.id)));
-  if (outputsByTask.some(outputs => outputs.length)) {
-    // A specialist writes files; the coordinator must not hold the workspace while it waits for them.
-    const resources = await quiesceRunResources(parent.id, new Error("Settling processes before a specialist writes."));
-    if (!resources.settled || !releaseWorkspaceWriter(parent.id)) throw new Error("A local process from an earlier step has not settled, so no specialist was started. Wait for it, then delegate again.");
-  }
+  const commandsByTask = await freeWorkspace(parent.id, tasks, outputsByTask);
   context.signal.throwIfAborted();
   const allowance = answerAllowance(contextLimit(resolveEndpoint(context.endpoint || parent.endpoint)), tasks.length);
   // Reserve the complete batch synchronously, before any provider request.
-  const entries: { entry: ReturnType<typeof beginRun>; task: { title: string; prompt: string }; outputs: string[] }[] = [];
+  const entries: { entry: ReturnType<typeof beginRun>; task: { title: string; prompt: string }; outputs: string[]; commands: boolean }[] = [];
   db().exec("BEGIN IMMEDIATE");
   try {
     assertGoogleConversationAccess(context.conversationId, sender.id);
@@ -189,7 +210,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       // Consultations inherit the configured deadline and shared task allowance,
       // including unlimited settings; read-only work has no separate hidden timer.
       const entry = beginRun(conversation.id, parent.workspace, endpoint.id, (task.bot_id ? target.model : "") || context.model || parent.model, undefined, { parentRunId: parent.id });
-      entries.push({ entry, task, outputs: outputsByTask[index] });
+      entries.push({ entry, task, outputs: outputsByTask[index], commands: commandsByTask[index] });
       db().prepare("INSERT INTO delegated_runs VALUES (?, ?, ?)").run(entry.run.id, parent.id, task.title);
       const message = addMessage(conversation.id, "user", task.prompt, { runId: entry.run.id });
       for (const image of images) addAttachment(message.id, image);
@@ -198,13 +219,14 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
   } catch (error) {
     db().exec("ROLLBACK"); for (const { entry } of entries) entry.dispose(); throw error;
   }
-  // Specialists write the shared workspace, so they take turns; read-only consultations run alongside them.
+  // Specialists write the shared workspace and a command can change it, so those teammates take turns; read-only
+  // consultations run alongside them.
   let writerTurn: Promise<unknown> = Promise.resolve();
-  return Promise.all(entries.map(async ({ entry, task, outputs }) => {
-    const specialist = outputs.length > 0;
-    const myTurn = specialist ? writerTurn : Promise.resolve();
+  return Promise.all(entries.map(async ({ entry, task, outputs, commands }) => {
+    const specialist = outputs.length > 0, usesWorkspace = specialist || commands;
+    const myTurn = usesWorkspace ? writerTurn : Promise.resolve();
     let finishTurn = () => {};
-    if (specialist) writerTurn = new Promise<void>(resolve => { finishTurn = resolve; });
+    if (usesWorkspace) writerTurn = new Promise<void>(resolve => { finishTurn = resolve; });
     const cancel = () => entry.controller.abort(context.signal!.reason);
     context.signal!.addEventListener("abort", cancel, { once: true });
     if (context.signal!.aborted) cancel();
@@ -215,7 +237,9 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       await myTurn;
       // A worker is part of its parent's task: a Reasoning change made while the task runs applies from the next message.
       const run = () => executeRun(entry, childWriteProgress(context.emit, step, stepDetail), { modelReasoning: context.modelReasoning });
-      const result = await (specialist ? asSpecialist(outputs, run) : asWorker(run));
+      const result = await (specialist ? asSpecialist(outputs, run) : commands ? asCommandWorker(run) : asWorker(run));
+      // A command may have changed the files: the parent's earlier verification no longer covers them.
+      if (commands) { releaseWorkspaceWriter(entry.run.id); saveVerification(context.conversationId, null); }
       if (specialist) {
         releaseWorkspaceWriter(entry.run.id);
         // What the specialist wrote, not what happens to exist: an untouched older file is not its work.

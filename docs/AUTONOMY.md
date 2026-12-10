@@ -103,8 +103,25 @@ is too wide is refused before any worker starts, with the reason.
 | Reads | workspace files and images, web search and pages, Google data the bot may see, skills, the chat's own history, the team board | the same |
 | Built-in browser | yes | yes |
 | Writes | no file, apart from screenshots the browser saves under `screenshots/` | also its assigned files, and only those, with `write_file`, `edit_file` or `generate_image` |
-| Runs commands, calls MCP tools, changes memory | no | no |
-| Runs alongside others | yes | no: specialists take turns |
+| Runs commands | only when its task says `commands: true` (below) | no |
+| Calls MCP tools, changes memory | no | no |
+| Runs alongside others | yes; one that runs commands takes turns | no: specialists take turns |
+
+**A consultation that runs commands.** A task with `commands: true` also gives its teammate `run_command`, to test
+or check what it reports: the tests, a build, a script (`asCommandWorker` in `lib/team/workerPolicy.ts`; the owner's
+sign-off of 2026-12-10, which loosens that module on purpose). The owner of the task decides it for each task.
+
+- It stays a consultation in everything else: it delivers findings, verifies nothing of the parent's, cannot
+  delegate, and has no file tool, MCP call, memory, runtime setup or `verify_task`. A task cannot have both
+  `outputs` and `commands`.
+- Approvals are the owner's own gate, unchanged (`approveCodingAction`): in Auto mode a command runs; in Ask mode,
+  and for a command that always asks, a card waits in the teammate's chat, which the activity overview shows.
+  After Google content, or outside content in a scheduled run, the command is refused and goes back to the parent.
+- The teammate's own tool list and computer access still decide: a bot without `run_command`, or a protected
+  profile, gets none as a worker.
+- It uses the workspace, so such teammates take turns with each other and with specialists, the parent settles its
+  processes and releases its writer lease first (section 8), and the parent's earlier verification is cleared
+  afterwards, because a command may have changed the files.
 
 - The owner knows what it delegates to: its run context names each teammate's model and connection, says which model
   must load first or is not offered, and which teammates wait for one model and therefore answer one after another
@@ -403,8 +420,8 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
   `workspace_busy` and the model is told not to repeat it right away.
 - An action interrupted so that nobody knows whether it happened keeps the lease after its run has ended. The
   user inspects the result and chooses **I have reviewed it · release** in Run details (`releaseReviewedOperations`).
-- Inside one task, the owner releases the lease before a specialist or a coding worker starts, and delegated
-  consultations have no tool that takes it.
+- Inside one task, the owner releases the lease before a specialist, a coding worker or a consultation that runs
+  commands starts. Other delegated consultations have no tool that takes it.
 
 ## 9. What survives a restart
 
