@@ -155,6 +155,12 @@ export type HarnessSettings = { maxTaskRequests: number; maxRounds: number; maxR
    * (team_outcome_archive in lib/storage/db.ts). Turning it off deletes the counts kept so far. */
   keepTeamOutcomes: boolean;
   /**
+   * Work that runs without the user: a scheduled run and the workers below it (lib/team/autonomy.ts). autonomyPaused:
+   * nothing of it starts until the user resumes it. unattendedRequestsPerHour: the most model requests such work may
+   * make in any hour, a brake on a run that loops where nobody watches; 0 means no such limit.
+   */
+  autonomyPaused: boolean; unattendedRequestsPerHour: number;
+  /**
    * Jev's three jobs, each switched on its own under typeSafeEnabled (lib/storage/harnessSettings.ts jevEnabled): routing and
    * request checks before work starts, suggestions and content checks during it, and the final answer review.
    */

@@ -3,6 +3,9 @@ import { boundedNumber } from "../platform/limits";
 import type { HarnessSettings } from "../types";
 import { RECOMMENDED_OUTPUT_TOKENS } from "../agent/outputBudget";
 
+/** The default of unattendedRequestsPerHour. */
+export const UNATTENDED_REQUESTS_PER_HOUR = 300;
+
 export function harnessSettings(): HarnessSettings {
   let saved: Partial<HarnessSettings> = {};
   try { saved = JSON.parse(getSetting("harness.settings") || "{}"); } catch { /* Use configured defaults. */ }
@@ -25,6 +28,11 @@ export function harnessSettings(): HarnessSettings {
     saveAttachments: typeof saved.saveAttachments === "boolean" ? saved.saveAttachments : process.env.AGENT_SAVE_ATTACHMENTS !== "false",
     // On unless turned off: how a deleted chat's runs went, as counts without any text of the chat (lib/storage/db.ts).
     keepTeamOutcomes: saved.keepTeamOutcomes !== false,
+    // Work without the user (lib/team/autonomy.ts): running unless the user paused it, and at most this many model
+    // requests in an hour. 300 is about eight times the busiest hour seen when it was chosen (2026-12-10), not a
+    // measured need: a brake on a loop, far above ordinary work.
+    autonomyPaused: saved.autonomyPaused === true,
+    unattendedRequestsPerHour: boundedNumber(saved.unattendedRequestsPerHour, UNATTENDED_REQUESTS_PER_HOUR, 0, 10000),
     // Settings saved before these existed had one switch for all three, typeSafeEnabled: each follows it until changed.
     jevStartChecks: saved.jevStartChecks !== false,
     jevAssistance: saved.jevAssistance !== false,
