@@ -369,7 +369,8 @@ can differ from run to run is a part of the block after the run's own facts (`te
   offer the model, or is no longer configured, so a task given to it fails;
 - one line naming the teammates that answer with the owner's model;
 - a sentence for each group of teammates that waits for the same model of a server that answers one request at a
-  time: tasks given to them together run one after another.
+  time: tasks given to them together run one after another;
+- last, for each teammate that has a record, how the tasks delegated to it ended (below).
 
 The card states only what the app knows without asking a model: the list of a connection on this machine or network
 (`/models`, kept half a minute, which every run reads for its own model). A hosted service is not asked, and no model
@@ -379,6 +380,32 @@ are said to share a queue only when they are the same model; whether a server is
 `/props` was read. The card is read once for each speaker, so a model that loads during the run makes no note. After
 an approved handoff one note states the recipient's own teammates, or that the listed ones no longer apply. A
 delegated run cannot delegate and gets no card; neither does a protected profile.
+
+**How a teammate's delegated tasks ended.** Since 2026-12-10 the card ends with a count for each teammate that has
+a record (`withRecord` in `lib/team/teamCard.ts`, read by `delegatedRunEndings` in `lib/storage/db.ts`):
+
+```text
+How the tasks delegated to them in the last 30 days ended, each with the model it has now, as the app recorded it (a count of endings, not a judgment of the work):
+- coder: 6 tasks, 5 handed back, 1 ended without a result.
+- reviewer: 6 tasks, 6 handed back.
+```
+
+- **What is counted.** The delegated runs that ended in the last 30 days (`TEAM_RECORD_DAYS`) on the model the
+  teammate has now: a teammate that was given another model starts a new record. Handed back means the run ended on
+  its own, with its answer or for its parent's review. Without a result means it failed or ran out of its time or
+  budget. A run that was stopped, or that the app's closing cut off, is no ending of the teammate's and is left out.
+- **From how many.** Five such runs (`TEAM_RECORD_FROM`). A teammate with fewer gets no line, and a team without a
+  line reads the card as before, the same bytes.
+- **Deleted chats.** Their delegated runs count from what the app kept of them
+  ([TEAM-OUTCOMES.md](TEAM-OUTCOMES.md)); with that record switched off only the chats that exist count.
+- **By id alone.** The lines name a teammate by the id a delegation takes. In a measurement of 2026-12-07 (one owner
+  request on GLM replayed eight times a line) lines written as the card names teammates, "Forge (coder)", moved a
+  code fix from a coder with a bad record to the reviewer 8 of 8 times, but as `bot_id: "sage"`, the name, which
+  is no bot. With ids every call named a real bot.
+- **What it is not.** A count of endings: a teammate that is given the hard tasks looks worse, and a run that
+  handed back is not thereby right. Whether owners choose better with it has not been measured.
+
+Like the rest of the card it is read once for each speaker, so a task that ends during the run makes no note.
 
 **What a delegated run is told about the others.** A teammate used to know its own brief and nothing of the runs
 beside it. Its block now lists the other delegated runs of the task, one line each: the teammate, the title the

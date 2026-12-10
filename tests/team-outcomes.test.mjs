@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { closeDb, createConversation, db, finishRun, insertRun, saveReceipt, addMessage } from "../lib/storage/db.ts";
-import { clearTeamOutcomeArchive, deleteConversation, getConversation, TEAM_OUTCOME_ARCHIVE_RUNS } from "../lib/storage/db.ts";
+import { clearTeamOutcomeArchive, delegatedRunEndings, deleteConversation, getConversation, TEAM_OUTCOME_ARCHIVE_RUNS } from "../lib/storage/db.ts";
 import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSettings.ts";
 import { archivableOutcomes, archivedTeamRows } from "../lib/review/jevOutcomeEvaluation.ts";
 import { beginRun } from "../lib/agent/runs.ts";
@@ -269,3 +269,30 @@ test("nothing is kept of a chat deleted with what the bots learned from it, with
   assert.equal(clearTeamOutcomeArchive(), 1); assert.equal(archivedTeamRows(db()).length, 0);
 });
 
+
+// What an owner's team card reads (lib/team/teamCard.ts, owner decision 2026-12-10): how the delegated runs of the last
+// while ended, by bot and model. The same runs the report counts as worker runs, and the kept counts of deleted chats.
+test("the endings of delegated runs are counted by bot, model and status, and a deleted chat's counts stay in them", () => {
+  const temp = setup();
+  const task = owner(temp, "spark", "model-a");
+  worker(temp, task, "w1", "researcher", "model-b"); worker(temp, task, "w2", "researcher", "model-b");
+  worker(temp, task, "w3", "researcher", "model-b", { status: "failed" });
+  worker(temp, task, "w4", "coder", "model-c", { coding: true, status: "needs_review" });
+  finishOwner(task, "model-a", "completed");
+  const other = owner(temp, "spark", "model-a");
+  worker(temp, other, "w5", "researcher", "model-b");
+  // A delegated run that is still going has not ended any way yet.
+  const going = createConversation("PRIVATE worker title", "reviewer");
+  insertRun({ id: "w6", conversation_id: going.id, status: "running", workspace: temp.path, endpoint: "test", model: "model-b", started: Date.now() });
+  db().prepare("UPDATE runs SET bot_snapshot=? WHERE id=?").run(JSON.stringify(getBot("reviewer")), "w6");
+  bindRunToTask("w6", { parentRunId: other.runId });
+  const counted = [{ botId: "coder", model: "model-c", status: "needs_review", runs: 1 }, { botId: "researcher", model: "model-b", status: "completed", runs: 3 },
+    { botId: "researcher", model: "model-b", status: "failed", runs: 1 }];
+  assert.deepEqual(delegatedRunEndings(0).map(row => ({ ...row })), counted, "an owner's own run is not a delegated one, and a run still going is not counted");
+  assert.deepEqual(delegatedRunEndings(Date.now() + 60_000), [], "only runs that ended at or after the given time");
+
+  deleteConversation(task.conversation.id, { outcomes: keep });
+  assert.equal(archivedTeamRows(db()).filter(row => row.role !== "owner").length, 4);
+  assert.deepEqual(delegatedRunEndings(0).map(row => ({ ...row })), counted, "the deleted chat's delegated runs are counted from what the app kept of them");
+  assert.deepEqual(delegatedRunEndings(Date.now() + 60_000), []);
+});

@@ -954,6 +954,22 @@ export function taskWorkerRuns(runId: string): TaskWorkerRun[] {
 }
 
 /**
+ * How the delegated runs that ended at or after `since` ended, counted by bot, model and status: what an owner's team
+ * card states about its teammates (lib/team/teamCard.ts). The runs of the chats that exist and, of deleted chats, the
+ * counts the app kept (team_outcome_archive). A delegated run is one with a parent, as in the team outcome report
+ * (teamRunRows in lib/review/jevOutcomeEvaluation.ts); a run still going is not counted.
+ */
+export type DelegatedEnding = { botId: string; model: string; status: string; runs: number };
+export function delegatedRunEndings(since: number): DelegatedEnding[] {
+  return db().prepare(`SELECT botId, model, status, count(*) AS runs FROM (
+      SELECT CASE WHEN json_valid(r.bot_snapshot) THEN json_extract(r.bot_snapshot,'$.id') END AS botId, r.model AS model, r.status AS status
+        FROM runs r JOIN task_attempts a ON a.run_id = r.id WHERE a.parent_run_id IS NOT NULL AND r.ended >= ?
+      UNION ALL
+      SELECT bot_id, model, status FROM team_outcome_archive WHERE role <> 'owner' AND ended >= ?)
+    WHERE botId IS NOT NULL AND botId <> '' GROUP BY botId, model, status ORDER BY botId, model, status`).all(since, since) as DelegatedEnding[];
+}
+
+/**
  * A run's rows as the team board reads them: its calls, which of them finished, its saved plan and its responses. The
  * text of every other tool result is left in the database: a page or a file a teammate read is not what the board shows.
  */

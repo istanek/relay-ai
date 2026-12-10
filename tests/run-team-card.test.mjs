@@ -15,7 +15,7 @@ import { harnessSettings, saveHarnessSettings } from "../lib/storage/harnessSett
 import { contextLimit, resolveEndpoint } from "../lib/models/provider.ts";
 import { clearModelContextCache } from "../lib/models/modelContext.ts";
 import { NOTE_LABEL, RUN_CONTEXT_LABEL, TEAM_CHANGED, TEAM_GONE, runClock, runContextBlock, runtimeNote, sameTold, visibleTold } from "../lib/prompt/runContext.ts";
-import { TEAM_CARD_LABEL, teamCard, teamCardText } from "../lib/team/teamCard.ts";
+import { TEAM_CARD_LABEL, TEAM_RECORD_LABEL, teamCard, teamCardText } from "../lib/team/teamCard.ts";
 import { fakeProvider, reply, tempWorkspace, useProvider } from "./helpers.mjs";
 
 const original = { ...process.env }, cleanups = [];
@@ -184,4 +184,51 @@ test("after an approved handoff the recipient is told its own teammates once; th
     assert.equal(notes.length, 1, "the recipient's team is told once and stays in the history");
     assert.ok(notes[0].includes(NOTE_LABEL), "as a note from the app, not as a user request");
   }
+});
+
+// How the tasks delegated to a teammate ended lately (owner decision 2026-12-10): until then an owner chose a teammate
+// by its specialty and its model alone. Stated from five ended tasks in thirty days on the model the teammate has now,
+// and by id alone: with the name before the id a model wrote the name where a delegation takes the id.
+test("the card ends with how the delegated tasks of teammates with a record ended, each named by its id", () => {
+  const mate = (id, name, more = {}) => ({ id, name, own: false, model: "owner-model", connection: "Local", ...more });
+  assert.equal(TEAM_RECORD_LABEL, "How the tasks delegated to them in the last 30 days ended, each with the model it has now, "
+    + "as the app recorded it (a count of endings, not a judgment of the work):");
+  assert.equal(teamCardText([mate("a", "Ada", { record: { handedBack: 5, noResult: 1 } }), mate("b", "Bo"), mate("c", "Cy", { record: { handedBack: 6, noResult: 0 } }),
+    mate("d", "Di", { record: { handedBack: 0, noResult: 5 } })]), [TEAM_CARD_LABEL, "- Ada (a), Bo (b), Cy (c), Di (d): your model.", TEAM_RECORD_LABEL,
+    "- a: 6 tasks, 5 handed back, 1 ended without a result.", "- c: 6 tasks, 6 handed back.", "- d: 5 tasks, 0 handed back, 5 ended without a result."].join("\n"));
+});
+
+test("a record is stated from five ended tasks on the model the teammate has now; stopped and cut-off runs are not counted", async () => {
+  await fixture((_body, response) => reply(response, { content: "Done." }));
+  await peer([{ id: "own-model", meta: { n_ctx: 8192 } }]);
+  saveBot({ ...getBot("reviewer"), endpoint: "peer", model: "own-model" });
+  const current = { endpoint: resolveEndpoint("test"), model: "test-model" }, connections = { resolve: resolveEndpoint, windowLimit: contextLimit };
+  const card = endings => teamCard(getBot(), bots(), current, connections, undefined, () => endings);
+  const row = (botId, status, runs, model = "test-model") => ({ botId, model, status, runs });
+  const plain = await teamCard(getBot(), bots(), current, connections);
+  assert.ok(plain.startsWith(TEAM_CARD_LABEL) && !plain.includes(TEAM_RECORD_LABEL), plain);
+  assert.equal(await card([]), plain, "a team without a record reads the card as before, the same bytes");
+  assert.equal(await card([row("coder", "completed", 4), row("researcher", "failed", 4)]), plain, "four tasks are too few to state");
+  assert.equal(await card([row("coder", "completed", 3), row("coder", "needs_review", 1), row("coder", "failed", 1), row("coder", "budget_exhausted", 1),
+    row("coder", "stopped", 7), row("coder", "interrupted", 2), row("coder", "running", 1), row("coder", "completed", 9, "an-earlier-model"),
+    row("reviewer", "completed", 9), row("reviewer", "completed", 5, "own-model"), row("someone-else", "completed", 9)]),
+  `${plain}\n${TEAM_RECORD_LABEL}\n- coder: 6 tasks, 4 handed back, 2 ended without a result.\n- reviewer: 5 tasks, 5 handed back.`,
+  "a stopped run and one the app's closing cut off are no ending of the teammate's, and runs on another model are another record");
+  assert.equal(await teamCard(getBot(), bots(), current, connections, undefined, () => { throw new Error("The database is busy."); }), plain,
+    "a record that cannot be read is not stated, and the run starts without it");
+});
+
+test("an owner's request carries how its teammate's delegated tasks ended once there are five of them", async () => {
+  const { provider, conversation, temp, start } = await fixture((_body, response) => reply(response, { content: "The folder is empty." }));
+  const first = start("Ask a teammate what is in this folder.");
+  for (let index = 1; index <= 5; index++) {
+    const [worker] = await delegateTasks([{ title: `Look at the folder, part ${index}`, prompt: "Say what is in this folder.", bot_id: "researcher" }],
+      { conversationId: conversation.id, runId: first.run.id, workspace: temp.path, signal: first.controller.signal });
+    assert.equal(worker.status, "completed", worker.error);
+  }
+  finishRun(first.run.id, "completed"); first.dispose();
+  const before = streamed(provider).length;
+  assert.equal((await executeRun(start("List this folder."))).run.status, "completed");
+  const [block] = runBlocks(streamed(provider)[before]);
+  assert.ok(block.includes(`\n\n${PRESET_CARD}\n${TEAM_RECORD_LABEL}\n- researcher: 5 tasks, 5 handed back.\n\n`), block);
 });
