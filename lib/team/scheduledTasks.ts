@@ -12,6 +12,7 @@ import { getBot } from "./bots";
 import { nextCron } from "./cronSchedule";
 import { pinGoogleTaskAccounts, bindGoogleTaskConversation } from "../integrations/googleWorkspacePolicy";
 import { describeError, log } from "../platform/log";
+import { needsAttention } from "../platform/attention";
 import { expirePendingApprovals } from "../tools/toolApprovals";
 
 export function scheduledTasks(): ScheduledTask[] {
@@ -168,17 +169,9 @@ function reconcileTasks() {
       .run(failures, pause ? 1 : 0, message, task.id, task.active_run);
     // A schedule that stops itself is the one thing nobody is watching for: the point of an unattended
     // task is that you are not looking at the Tasks panel where it says "Paused". The desktop shell
-    // turns this into a notification; everywhere else it stays what it was, a line in the log.
-    if (pause) taskPaused({ name: task.name, reason: message });
+    // turns this into a notification; everywhere else it stays what it was, a line in the log (lib/platform/attention.ts).
+    if (pause) needsAttention({ kind: "schedule_paused", title: `Schedule paused: ${task.name}`, reason: message });
   }
-}
-/**
- * Told to the desktop shell, which decides whether to notify (electron/main.js). Nothing here depends on
- * Electron: under `next dev`, in a test or on a server this is simply absent and the pause is logged as before.
- */
-function taskPaused(paused: { name: string; reason: string }) {
-  try { (globalThis as { __sparkChatTaskPaused?: (paused: { name: string; reason: string }) => void }).__sparkChatTaskPaused?.(paused); }
-  catch { /* A notification that cannot be shown must never hold up the scheduler. */ }
 }
 
 const shared = globalThis as typeof globalThis & {
