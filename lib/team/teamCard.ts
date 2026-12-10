@@ -22,8 +22,9 @@ import { placesServed, widthLine } from "./delegationWidth";
  * Since 2026-12-10 the card also states how the tasks delegated to a teammate ended lately (owner decision of that day):
  * how many it handed back and how many ended without a result, over TEAM_RECORD_DAYS days, on the model it has now. A
  * teammate with fewer than TEAM_RECORD_FROM such tasks gets no line, and a team without one reads the card as before,
- * the same bytes. The lines name a teammate by its id alone: with the name before it a model wrote the name where a
- * delegation takes the id (measured 2026-12-07, docs/HARNESS.md).
+ * the same bytes. A line names a teammate by its id and then its name, "coder (Forge)", the other way round than the
+ * lines above it: with the name first a model wrote the name where a delegation takes the id, and with the id alone a
+ * bad record changed almost nothing (measured 2026-12-07 and 2026-12-10, docs/HARNESS.md).
  */
 export const TEAM_CARD_LABEL = "Your teammates' models, as the app knows them now:";
 export const TEAM_RECORD_DAYS = 30, TEAM_RECORD_FROM = 5;
@@ -85,8 +86,8 @@ export function teamCardText(mates: TeamMate[]): string {
     wide.set(mate.connection, entry);
   }
   for (const [connection, { serves, names }] of wide) lines.push(widthLine(connection, serves, names));
-  const recorded = mates.flatMap(({ id, record }) => record ? [`- ${id}: ${record.handedBack + record.noResult} tasks, ${record.handedBack} handed back`
-    + `${record.noResult ? `, ${record.noResult} ended without a result` : ""}.`] : []);
+  const recorded = mates.flatMap(({ id, name, record }) => record ? [`- ${id} (${name}): ${record.handedBack + record.noResult} tasks, `
+    + `${record.handedBack} handed back${record.noResult ? `, ${record.noResult} ended without a result` : ""}.`] : []);
   if (recorded.length) lines.push(TEAM_RECORD_LABEL, ...recorded);
   return [TEAM_CARD_LABEL, ...lines].join("\n");
 }

@@ -188,14 +188,16 @@ test("after an approved handoff the recipient is told its own teammates once; th
 
 // How the tasks delegated to a teammate ended lately (owner decision 2026-12-10): until then an owner chose a teammate
 // by its specialty and its model alone. Stated from five ended tasks in thirty days on the model the teammate has now,
-// and by id alone: with the name before the id a model wrote the name where a delegation takes the id.
-test("the card ends with how the delegated tasks of teammates with a record ended, each named by its id", () => {
+// and by id and then name: with the name first a model wrote the name where a delegation takes the id, and with the id
+// alone a bad record changed almost nothing.
+test("the card ends with how the delegated tasks of teammates with a record ended, each named by its id and then its name", () => {
   const mate = (id, name, more = {}) => ({ id, name, own: false, model: "owner-model", connection: "Local", ...more });
   assert.equal(TEAM_RECORD_LABEL, "How the tasks delegated to them in the last 30 days ended, each with the model it has now, "
     + "as the app recorded it (a count of endings, not a judgment of the work):");
   assert.equal(teamCardText([mate("a", "Ada", { record: { handedBack: 5, noResult: 1 } }), mate("b", "Bo"), mate("c", "Cy", { record: { handedBack: 6, noResult: 0 } }),
     mate("d", "Di", { record: { handedBack: 0, noResult: 5 } })]), [TEAM_CARD_LABEL, "- Ada (a), Bo (b), Cy (c), Di (d): your model.", TEAM_RECORD_LABEL,
-    "- a: 6 tasks, 5 handed back, 1 ended without a result.", "- c: 6 tasks, 6 handed back.", "- d: 5 tasks, 0 handed back, 5 ended without a result."].join("\n"));
+    "- a (Ada): 6 tasks, 5 handed back, 1 ended without a result.", "- c (Cy): 6 tasks, 6 handed back.",
+    "- d (Di): 5 tasks, 0 handed back, 5 ended without a result."].join("\n"));
 });
 
 test("a record is stated from five ended tasks on the model the teammate has now; stopped and cut-off runs are not counted", async () => {
@@ -212,7 +214,7 @@ test("a record is stated from five ended tasks on the model the teammate has now
   assert.equal(await card([row("coder", "completed", 3), row("coder", "needs_review", 1), row("coder", "failed", 1), row("coder", "budget_exhausted", 1),
     row("coder", "stopped", 7), row("coder", "interrupted", 2), row("coder", "running", 1), row("coder", "completed", 9, "an-earlier-model"),
     row("reviewer", "completed", 9), row("reviewer", "completed", 5, "own-model"), row("someone-else", "completed", 9)]),
-  `${plain}\n${TEAM_RECORD_LABEL}\n- coder: 6 tasks, 4 handed back, 2 ended without a result.\n- reviewer: 5 tasks, 5 handed back.`,
+  `${plain}\n${TEAM_RECORD_LABEL}\n- coder (Forge): 6 tasks, 4 handed back, 2 ended without a result.\n- reviewer (Sage): 5 tasks, 5 handed back.`,
   "a stopped run and one the app's closing cut off are no ending of the teammate's, and runs on another model are another record");
   assert.equal(await teamCard(getBot(), bots(), current, connections, undefined, () => { throw new Error("The database is busy."); }), plain,
     "a record that cannot be read is not stated, and the run starts without it");
@@ -230,5 +232,5 @@ test("an owner's request carries how its teammate's delegated tasks ended once t
   const before = streamed(provider).length;
   assert.equal((await executeRun(start("List this folder."))).run.status, "completed");
   const [block] = runBlocks(streamed(provider)[before]);
-  assert.ok(block.includes(`\n\n${PRESET_CARD}\n${TEAM_RECORD_LABEL}\n- researcher: 5 tasks, 5 handed back.\n\n`), block);
+  assert.ok(block.includes(`\n\n${PRESET_CARD}\n${TEAM_RECORD_LABEL}\n- researcher (Scout): 5 tasks, 5 handed back.\n\n`), block);
 });
