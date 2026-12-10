@@ -12,13 +12,20 @@ export type Task = ScheduledTask & { history: AgentRun[]; waiting?: boolean };
 export function taskStatus(task: Task) {
   return task.active_run ? task.waiting ? "Waiting for approval" : "Running" : task.run_requested ? "Queued" : task.enabled ? "Scheduled" : task.last_run && !task.cron && !task.interval_minutes && task.history[0]?.status === "completed" ? "Completed" : "Paused";
 }
-export default function TasksPanel({ endpoints, choice, workspace, bot, initialTaskId, onClose, onOpenConversation }: {
-  endpoints: EndpointModels[]; choice: { endpoint: string; model: string } | null; workspace?: string; bot: BotProfile; initialTaskId?: string;
+const ALL_BOTS_KEY = "spark-chat.tasks.allBots";
+export default function TasksPanel({ endpoints, choice, workspace, bot, bots, initialTaskId, onClose, onOpenConversation }: {
+  endpoints: EndpointModels[]; choice: { endpoint: string; model: string } | null; workspace?: string; bot: BotProfile; bots: BotProfile[];
+  initialTaskId?: string;
   onClose: () => void; onOpenConversation: (id: string) => void;
 }) {
   const [tasks, setTasks] = useState<Task[]>([]), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<Task | "new" | null>(null), [loadError, setLoadError] = useState("");
   const [deleting, setDeleting] = useState<string | null>(null), [autonomy, setAutonomy] = useState<AutonomyState | null>(null);
+  // The panel lists the selected bot's tasks; this shows everyone's, and is remembered like the selected bot is.
+  const [allBots, setAllBots] = useState(false);
+  useEffect(() => { try { setAllBots(localStorage.getItem(ALL_BOTS_KEY) === "1"); } catch { /* Optional UI preference. */ } }, []);
+  const showAllBots = (show: boolean) => { setAllBots(show); try { localStorage.setItem(ALL_BOTS_KEY, show ? "1" : "0"); } catch { /* As above. */ } };
+  const elsewhere = tasks.filter(task => task.bot_id !== bot.id).length;
   const revision = useRef(0), opened = useRef(false);
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const version = ++revision.current;
@@ -58,11 +65,16 @@ export default function TasksPanel({ endpoints, choice, workspace, bot, initialT
     <p className="sp-modal-note">Keep the app open and your computer awake. Missed times run once when the app returns. Tasks run one at a time, using your existing approval and run limits. A one-time task pauses after a failed run; a recurring one after three failures in a row, so you can review it.</p>
     <AutonomyBar state={autonomy} busy={busy} onAction={name => void action({ action: name })} />
     {(error || loadError) && <p role="alert" className="sp-modal-warn">{error || loadError}</p>}
-    {editing ? typeof editing === "object" && (tasks.find(item => item.id === editing.id)?.active_run || tasks.find(item => item.id === editing.id)?.run_requested) ? <p className="sp-modal-note">Stop or cancel this task below before editing. <button type="button" onClick={() => setEditing(null)}>Close editor</button></p> : <TaskEditor key={editing === "new" ? "new" : editing.id} task={editing === "new" ? undefined : editing} bot={bot} endpoints={endpoints} choice={choice} workspace={workspace} onSave={action} onCancel={() => setEditing(null)} /> : <button type="button" className="sp-task-new" onClick={() => { setError(""); setEditing("new"); }}>New task</button>}
-    <div className="sp-task-list">{tasks.filter(task => task.bot_id === bot.id).map(task => {
+    {editing ? typeof editing === "object" && (tasks.find(item => item.id === editing.id)?.active_run || tasks.find(item => item.id === editing.id)?.run_requested) ? <p className="sp-modal-note">Stop or cancel this task below before editing. <button type="button" onClick={() => setEditing(null)}>Close editor</button></p> : <TaskEditor key={editing === "new" ? "new" : editing.id} task={editing === "new" ? undefined : editing} bot={bot} bots={bots} endpoints={endpoints} choice={choice} workspace={workspace} onSave={action} onCancel={() => setEditing(null)} /> : <button type="button" className="sp-task-new" onClick={() => { setError(""); setEditing("new"); }}>New task</button>}
+    {bots.length > 1 && <label className="sp-bot-check sp-task-scope">
+      <input type="checkbox" checked={allBots} onChange={event => showAllBots(event.target.checked)} />
+      Show the tasks of all bots{!allBots && elsewhere > 0 && <small>{elsewhere} more with other bots</small>}</label>}
+    <div className="sp-task-list">{tasks.filter(task => allBots || task.bot_id === bot.id).map(task => {
       const active = task.history.find(run => run.id === task.active_run && run.status === "running");
+      const owner = allBots ? bots.find(item => item.id === task.bot_id)?.name ?? task.bot_id : "";
       return <article key={task.id} className="sp-task-card">
-        <header><h2>{task.name}</h2><span role="status">{taskStatus(task)}</span></header><p className="sp-task-prompt">{task.prompt}</p>
+        <header><h2>{task.name}</h2><span role="status">{owner && `${owner} · `}{taskStatus(task)}</span></header>
+        <p className="sp-task-prompt">{task.prompt}</p>
         <p className="sp-modal-note">{task.cron ? `${task.cron} · ${task.timezone}` : task.interval_minutes ? `Every ${task.interval_minutes} minutes` : "One time"}{Boolean(task.enabled) && ` · Next: ${new Date(task.next_run).toLocaleString(undefined, task.cron ? { timeZone: task.timezone, timeZoneName: "short" } : undefined)}`} · {task.model}{Boolean(task.unattended_commands) && " · Runs commands without waiting"}</p>
         <small className="sp-task-workspace">{task.workspace}</small>{task.last_error && <p role="status" className="sp-modal-warn">{task.last_error}</p>}
         <div className="sp-task-actions">
