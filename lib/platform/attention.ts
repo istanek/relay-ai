@@ -14,8 +14,10 @@ import { log } from "./log";
  * - schedule_paused: a schedule stopped itself after its failures (lib/team/scheduledTasks.ts).
  * - unattended_approval: a run that nobody started by hand waits for an approval, and has only minutes for it
  *   (lib/tools/toolApprovals.ts UNATTENDED_APPROVAL_MS).
+ * - autonomy_cap: work without the user reached its hourly limit of model requests and a run of it stopped
+ *   (lib/team/taskCoordinator.ts reserveTaskRound).
  */
-export type Attention = { kind: "schedule_paused" | "unattended_approval"; title: string; reason: string; conversationId?: string };
+export type Attention = { kind: "schedule_paused" | "unattended_approval" | "autonomy_cap"; title: string; reason: string; conversationId?: string };
 
 export function needsAttention(item: Attention) {
   log("warn", "attention", { kind: item.kind, title: item.title.slice(0, 120), reason: item.reason.slice(0, 300), conversationId: item.conversationId });

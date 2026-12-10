@@ -78,7 +78,14 @@ export async function POST(request: Request) {
       if (body[key] !== undefined && typeof body[key] !== "boolean") throw new Error("Choose which Jev checks to use.");
       return body[key] ?? harnessSettings()[key];
     };
+    // The hourly limit of work without the user; an older client that does not send it keeps the saved one. Whether
+    // that work is paused is not a field of this form: the Tasks panel pauses and resumes it (lib/team/autonomy.ts).
+    const unattendedRequestsPerHour = body.unattendedRequestsPerHour ?? harnessSettings().unattendedRequestsPerHour;
+    if (!Number.isInteger(unattendedRequestsPerHour) || unattendedRequestsPerHour < 0 || unattendedRequestsPerHour > 10000) {
+      throw new Error("Model requests per hour without you must be a whole number from 0 to 10000; 0 means no limit.");
+    }
     const settings: HarnessSettings = { maxTaskRequests, maxRounds: body.maxRounds, maxRunSeconds: body.maxRunSeconds, contextTokens: body.contextTokens,
+      autonomyPaused: harnessSettings().autonomyPaused, unattendedRequestsPerHour,
       maxOutputTokens: body.maxOutputTokens, reducerEndpoint, reducerModel, typeSafeEnabled, typeSafeModel, approvalMode, saveAttachments, keepTeamOutcomes,
       jevStartChecks: jev("jevStartChecks"), jevAssistance: jev("jevAssistance"), jevAnswerReview: jev("jevAnswerReview") };
     if (newKey || body.removeTypeSafeKey === true) values.TYPESAFE_API_KEY = newKey;

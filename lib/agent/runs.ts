@@ -109,9 +109,12 @@ export function stopRun(id: string, reason = "Stopped by the user."): AgentRun |
   return getRun(id);
 }
 
-export function stopAllRuns() {
-  for (const entry of active().values()) stopRun(entry.run.id, "The app is closing.");
+/** Stops every run of this process and returns how many there were. The reason is recorded with each. */
+export function stopAllRuns(reason = "The app is closing."): number {
+  const running = [...active().values()];
+  for (const entry of running) stopRun(entry.run.id, reason);
   cancelRunLearning();
+  return running.length;
 }
 
 (globalThis as typeof globalThis & { __sparkChatStopRuns?: () => void }).__sparkChatStopRuns = stopAllRuns;

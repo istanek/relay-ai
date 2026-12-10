@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentRun, EndpointModels } from "@/lib/types";
 import type { ScheduledTask } from "@/lib/team/taskTypes";
 import type { BotProfile } from "@/lib/team/botTypes";
+import type { AutonomyState } from "@/lib/team/autonomy";
 import { runReviewSummary } from "@/lib/review/reviewPresentation";
+import AutonomyBar from "./AutonomyBar";
 import BotAvatar from "./BotAvatar";
 import TaskEditor from "./TaskEditor";
 export type Task = ScheduledTask & { history: AgentRun[]; waiting?: boolean };
@@ -16,14 +18,14 @@ export default function TasksPanel({ endpoints, choice, workspace, bot, initialT
 }) {
   const [tasks, setTasks] = useState<Task[]>([]), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<Task | "new" | null>(null), [loadError, setLoadError] = useState("");
-  const [deleting, setDeleting] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null), [autonomy, setAutonomy] = useState<AutonomyState | null>(null);
   const revision = useRef(0), opened = useRef(false);
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const version = ++revision.current;
     try {
       const response = await fetch("/api/tasks", { signal }); const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not load tasks.");
-      if (version === revision.current && !signal?.aborted) { setTasks(data.tasks); setLoadError(""); }
+      if (version === revision.current && !signal?.aborted) { setTasks(data.tasks); setAutonomy(data.autonomy ?? null); setLoadError(""); }
     } catch (error) { if (!signal?.aborted && version === revision.current) setLoadError(String(error)); }
   }, []);
   useEffect(() => {
@@ -45,7 +47,7 @@ export default function TasksPanel({ endpoints, choice, workspace, bot, initialT
     try {
       const response = await fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       const data = await response.json(); if (!response.ok) throw new Error(data.error || "Could not save task.");
-      ++revision.current; setTasks(data.tasks); setDeleting(null);
+      ++revision.current; setTasks(data.tasks); setAutonomy(data.autonomy ?? null); setDeleting(null);
       if (["create", "update", "delete"].includes(String(body.action))) setEditing(null);
       return true;
     } catch (error) { setError(error instanceof Error ? error.message : String(error)); return false; }
@@ -54,8 +56,9 @@ export default function TasksPanel({ endpoints, choice, workspace, bot, initialT
   return <section className="sp-tasks" aria-label="Autonomous tasks">
     <header><div><h1><BotAvatar bot={bot} /> {bot.name} · Tasks</h1><p>One-time work, recurring tasks and cron jobs.</p></div><button type="button" onClick={onClose}>Back to chat</button></header>
     <p className="sp-modal-note">Keep the app open and your computer awake. Missed times run once when the app returns. Tasks run one at a time, using your existing approval and run limits. A one-time task pauses after a failed run; a recurring one after three failures in a row, so you can review it.</p>
+    <AutonomyBar state={autonomy} busy={busy} onAction={name => void action({ action: name })} />
     {(error || loadError) && <p role="alert" className="sp-modal-warn">{error || loadError}</p>}
-    {editing ? typeof editing === "object" && (tasks.find(item => item.id === editing.id)?.active_run || tasks.find(item => item.id === editing.id)?.run_requested) ? <p className="sp-modal-note">Stop or cancel this task below before editing. <button type="button" onClick={() => setEditing(null)}>Close editor</button></p> : <TaskEditor key={editing === "new" ? "new" : editing.id} task={editing === "new" ? undefined : editing} bot={bot} endpoints={endpoints} choice={choice} workspace={workspace} onSave={action} onCancel={() => setEditing(null)} /> : <button type="button" onClick={() => { setError(""); setEditing("new"); }}>New task</button>}
+    {editing ? typeof editing === "object" && (tasks.find(item => item.id === editing.id)?.active_run || tasks.find(item => item.id === editing.id)?.run_requested) ? <p className="sp-modal-note">Stop or cancel this task below before editing. <button type="button" onClick={() => setEditing(null)}>Close editor</button></p> : <TaskEditor key={editing === "new" ? "new" : editing.id} task={editing === "new" ? undefined : editing} bot={bot} endpoints={endpoints} choice={choice} workspace={workspace} onSave={action} onCancel={() => setEditing(null)} /> : <button type="button" className="sp-task-new" onClick={() => { setError(""); setEditing("new"); }}>New task</button>}
     <div className="sp-task-list">{tasks.filter(task => task.bot_id === bot.id).map(task => {
       const active = task.history.find(run => run.id === task.active_run && run.status === "running");
       return <article key={task.id} className="sp-task-card">

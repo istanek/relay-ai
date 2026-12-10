@@ -345,6 +345,7 @@ The limits are in **Settings → Agent → Advanced settings** and in `harnessSe
 | Model requests per task | `maxTaskRequests` | 160 | One allowance for the whole task: the owner, every worker, every Continue and auxiliary requests. 0 removes the limit. |
 | Tool rounds per attempt | `maxRounds` | 0 (Auto) | Rounds of one run. Auto uses the task allowance. |
 | Time per attempt | `maxRunSeconds` | 900 | Working time of one run in seconds. 0 removes the timer. |
+| Model requests per hour without you | `unattendedRequestsPerHour` | 300 | All work that runs without the user, together, in any hour. 0 removes the limit. |
 
 - Every model request is reserved against the task before it is sent (`reserveTaskRound`,
   `lib/team/taskCoordinator.ts`), so parallel workers cannot spend the same request. Continue does not reset the
@@ -362,6 +363,23 @@ The limits are in **Settings → Agent → Advanced settings** and in `harnessSe
   the same call, after 250 ms and 750 ms or a `Retry-After` of up to two seconds (`lib/tools/httpReadRetry.ts`). No
   other tool is repeated automatically.
 - There is no limit on money spent. Each run records its token usage, and Run details shows it per worker.
+
+**Work without the user** has a switch of its own (`lib/team/autonomy.ts`), because the limits above are those of
+one run and can all be set to none. It covers a scheduled run and the workers directly below it; a chat a person
+started, and Continue, are never counted or held.
+
+- **The hourly limit.** Before a request of such work is reserved, the requests it made in the last hour are counted
+  (`unattendedRequestsSince` in `lib/team/taskCoordinator.ts`). At the limit the request is refused, the run ends as
+  `budget_exhausted` with a reason that says so, the task records `unattended_cap_reached`, and the user is told once
+  an hour through the attention channel. While the hour has no room the scheduler starts nothing; a due task keeps
+  its date. The default of 300 is a brake on a run that loops where nobody watches, about eight times the busiest
+  hour seen when it was chosen, not a measured need.
+- **Pause.** `autonomyPaused` in `harnessSettings`. Nothing of that work starts until it is resumed: a due task and a
+  requested run wait. A run that is going is not stopped by a pause.
+- **Stop everything** pauses and stops every running run of the app, a chat's included (`stopEverything`).
+
+The Tasks panel shows the state and holds Pause, Resume and Stop everything (`app/AutonomyBar.tsx`, through the
+tasks route). The hourly limit is in Settings → Agent → Advanced settings.
 
 **Stop** is recorded in the database for the run and every run below it in one transaction
 (`requestRunCancellation`, `lib/agent/runLifecycle.ts`), and each of them checks it before starting an action. What

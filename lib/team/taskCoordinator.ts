@@ -5,6 +5,7 @@ import type { PlanStep, TaskContract } from "../types";
 import { assertRunMayAct } from "../agent/runLifecycle";
 import { contractDigest, readContract, type CorrectedKind, type Revision } from "../harness/contract";
 import { FILE_WRITERS } from "../tools/toolRegistry";
+import { needsAttention } from "../platform/attention";
 
 type Binding = { run_id: string; task_id: string; work_key: string; attempt_no: number; previous_run_id: string | null; parent_run_id: string | null; resume_bound: number; state: string };
 type TaskRow = { id: string; conversation_id: string; owner_bot_id: string; objective: string; state: string; round_limit: number; request_limit_unlimited: number; rounds_used: number; action_started: number; contract_version: number; event_sequence: number };
@@ -169,10 +170,49 @@ export function taskRecoveryInstruction(runId?: string, options: { atRunStart?: 
 }
 
 export type TaskUsage = { purpose: string; endpoint: string; model: string; promptTokens?: number; completionTokens?: number; reported?: boolean; error?: string };
+
+/**
+ * The hourly brake on work that runs without the user (owner decision 2026-12-10). A scheduled run and the workers
+ * below it may have no request limit, no time limit and Auto approvals, as the owner's own settings did: a run that
+ * loops where nobody watches then ran until someone noticed. unattendedRequestsPerHour (lib/storage/harnessSettings.ts)
+ * bounds the model requests such work makes in any hour; a chat a person started is neither counted nor limited.
+ */
+const HOUR_MS = 3_600_000;
+/** A run the scheduler started, or a worker directly below one: the same runs untrustedContent.ts calls unattended. */
+const UNATTENDED = "(a.run_id IN (SELECT run_id FROM scheduled_task_runs) OR a.parent_run_id IN (SELECT run_id FROM scheduled_task_runs))";
+/** Model requests made since `since` by work that runs without the user. */
+export function unattendedRequestsSince(since: number): number {
+  return (db().prepare(`SELECT count(*) AS n FROM task_usage u JOIN task_attempts a ON a.run_id = u.run_id WHERE u.created >= ? AND ${UNATTENDED}`)
+    .get(since) as { n: number }).n;
+}
+/** Ends the run as any exhausted budget does (isTaskBudgetError), with the reason a user can act on. */
+export class UnattendedCapError extends TaskBudgetError {
+  constructor(cap: number) {
+    super(cap);
+    this.message = `Work that runs without you reached its limit of ${cap} model requests in an hour, so this run stopped. `
+      + "The limit is a brake on a run that loops where nobody watches. Raise it or turn it off in Settings > Agent, or continue this task yourself.";
+  }
+}
+const capNotice = globalThis as typeof globalThis & { sparkUnattendedCapNoticeAt?: number };
+/** Refuses a request of unattended work once the hour's limit is used, and says so once an hour (lib/platform/attention.ts). */
+function assertUnattendedAllowance(context: TaskContext, runId: string) {
+  const cap = harnessSettings().unattendedRequestsPerHour;
+  if (!cap || !db().prepare(`SELECT 1 FROM task_attempts a WHERE a.run_id = ? AND ${UNATTENDED}`).get(runId)) return;
+  const now = Date.now();
+  if (unattendedRequestsSince(now - HOUR_MS) < cap) return;
+  taskTransaction(db(), () => appendTaskEvent(db(), context.taskId, runId, "unattended_cap_reached", { cap }));
+  if (now - (capNotice.sparkUnattendedCapNoticeAt ?? 0) >= HOUR_MS) {
+    capNotice.sparkUnattendedCapNoticeAt = now;
+    needsAttention({ kind: "autonomy_cap", title: "Work without you reached its hourly limit", conversationId: getRun(runId)?.conversation_id,
+      reason: `It made ${cap} model requests in an hour, so a run stopped and scheduled tasks wait. Change the limit in Settings > Agent.` });
+  }
+  throw new UnattendedCapError(cap);
+}
 /** Reserve before dispatch; parallel children cannot spend the same allowance. */
 export function reserveTaskRound(runId?: string, options: { allowCompleted?: boolean; reserveClosing?: boolean; request?: TaskUsage } = {}): string | undefined {
   const context = taskContext(runId);
   if (!context || !runId) return;
+  assertUnattendedAllowance(context, runId);
   const parentReserve = taskRequestAllowance(runId)!.parentReserve;
   // Actions, reducers and transport retries leave the child's own closing slot above the parent's reserve.
   // Its explicitly labelled closing request may spend that one slot; ordinary delegated workers keep existing policy.

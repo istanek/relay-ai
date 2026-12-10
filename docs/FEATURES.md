@@ -639,6 +639,15 @@ a repeating interval, or on a cron schedule with a timezone. A task's workspace 
 you create it, so later settings changes do not redirect it. Three failures in a row pause a task
 until you resume it. History for each task shows its last 20 runs.
 
+**Work without you has one switch.** The top of the Tasks panel says whether scheduled work is on and
+how many model requests it has made in the last hour. **Pause** holds everything that would start
+by itself until you choose **Resume**; a run that is already going finishes. **Stop everything**
+stops every running task and chat and pauses, after asking once more. Scheduled tasks and the
+teammates they call share an hourly limit of model requests (300 unless you change it in
+**Settings → Agent → Advanced settings**; 0 removes it). When they reach it, the run that asks for
+one more stops and says why, you are notified, and scheduled tasks wait until the hour has room.
+Chats you start are never counted or held.
+
 Every run opens a chat of its own, and the chat list shows one of them for a task: the chat of its
 last run. The chats of earlier runs open from **Recent runs** on the task's card, and **Search
 chats** finds any of them. An earlier run's chat is in the list again while something is running in

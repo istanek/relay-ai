@@ -13,6 +13,7 @@ import { nextCron } from "./cronSchedule";
 import { pinGoogleTaskAccounts, bindGoogleTaskConversation } from "../integrations/googleWorkspacePolicy";
 import { describeError, log } from "../platform/log";
 import { needsAttention } from "../platform/attention";
+import { autonomyState } from "./autonomy";
 import { expirePendingApprovals } from "../tools/toolApprovals";
 
 export function scheduledTasks(): ScheduledTask[] {
@@ -236,6 +237,10 @@ export function tickTasks(now = Date.now()) {
   void drainQueuedContinuations().catch(error => log("warn", "steering.tick_failed", describeError(error)));
   refreshLocalServer(now);
   refreshEngineBuild(now);
+  // Work without the user starts only while autonomy is not paused and its hour has room (lib/team/autonomy.ts). The
+  // housekeeping above goes on either way; a due task keeps its date and its requested run, and starts afterwards.
+  const autonomy = autonomyState(now);
+  if (autonomy.paused || autonomy.limitReached) return;
   const due = (task: ScheduledTask) => Math.min(task.run_requested || Infinity, task.enabled ? task.next_run : Infinity);
   for (const task of scheduledTasks().sort((a, b) => due(a) - due(b) || a.created - b.created)) {
     // A task whose model is not loaded is left where it is rather than started and failed: its occurrence is not
