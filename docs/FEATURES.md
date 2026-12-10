@@ -556,7 +556,9 @@ happens by accident: rejecting never changes the mode, and a card you have not a
 switching to another chat and back. It does not survive restarting the app, because the run it
 belongs to does not either.
 
-When a run needs you, Windows shows a notification and the taskbar icon flashes.
+When a run needs you, Windows shows a notification and the taskbar icon flashes. A scheduled run that
+waits for an approval notifies you even while the app is in front, because its card is in a chat
+you do not have open and it waits only 15 minutes. A schedule that paused itself notifies you too.
 
 ---
 

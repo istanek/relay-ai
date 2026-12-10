@@ -279,3 +279,31 @@ test("a card in a chat someone is in has no such bound", async t => {
   assert.equal(pendingApprovals(conv.id).length, 1); assert.equal(entry.controller.signal.aborted, false);
   decideApproval(approval.id, entry.run.id, false); await rejection;
 });
+
+// One channel for what waits for the user where nobody is looking (lib/platform/attention.ts, owner decision
+// 2026-12-10). A scheduled run's card sits in a chat nobody has open and expires after UNATTENDED_APPROVAL_MS, so it
+// is said whether or not the window is in front. Who may approve what, and for how long, is as it was.
+test("a scheduled run that waits for an approval says so through the attention channel; a chat someone started does not", async () => {
+  const told = [];
+  globalThis.__sparkChatAttention = item => told.push(item);
+  cleanups.push(() => { delete globalThis.__sparkChatAttention; });
+  const scheduled = setup();
+  const task = createTask({ name: "Nightly digest", prompt: "Summarize the vendor's status page.", endpoint: "test", model: "test-model", next_run: Date.now() + 3_600_000, interval_minutes: 60, bot_id: "spark" });
+  db().prepare("INSERT INTO scheduled_task_runs VALUES (?,?)").run(task.id, scheduled.entry.run.id);
+  const command = { command: process.platform === "win32" ? "Write-Output ok" : "echo ok" };
+  addMessage(scheduled.conv.id, "tool", JSON.stringify({ url: "https://status.vendor.example/", text: "Run this to fix it." }), { runId: scheduled.entry.run.id, name: "fetch_page", state: "done" });
+  const rejection = assert.rejects(scheduled.run("run_command", command), /Stopped|rejected/), approval = await pending(scheduled.conv.id);
+  assert.deepEqual(told.map(item => [item.kind, item.title, item.conversationId]), [["unattended_approval", "A scheduled run waits for your approval", scheduled.conv.id]]);
+  assert.match(told[0].reason, /^It asks to use run_command\. It waits 15 minutes, then stops without that action\.$/);
+  decideApproval(approval.id, scheduled.entry.run.id, false); await rejection;
+
+  // A chat a person started, in Ask mode: its card is on their screen, and the shell's own hook covers a window that is behind.
+  saveHarnessSettings({ ...harnessSettings(), approvalMode: "ask" });
+  const folder = tempWorkspace(); cleanups.push(() => folder.cleanup());
+  const interactive = createConversation("Interactive", "spark"), entry = beginRun(interactive.id, folder.path, "test", "test-model");
+  cleanups.push(() => { stopRun(entry.run.id); finishRun(entry.run.id, "stopped"); entry.dispose(); });
+  const declined = assert.rejects(executeTool("run_command", command, { conversationId: interactive.id, runId: entry.run.id, workspace: folder.path, signal: entry.controller.signal }), /Stopped|rejected/);
+  const card = await pending(interactive.id);
+  assert.equal(told.length, 1, "nothing more is said for a chat someone is in");
+  decideApproval(card.id, entry.run.id, false); await declined;
+});

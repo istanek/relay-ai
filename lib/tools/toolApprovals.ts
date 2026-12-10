@@ -23,6 +23,7 @@ import { codingParentRun } from "../team/codingOrchestrationState";
 import { assertComputerToolAccess } from "../security/computerAccess";
 import { assertProjectCheckInputs, type ProjectCheckPlan } from "../review/projectChecks";
 import { unattendedRun, untrustedContentRisk } from "./untrustedContent";
+import { needsAttention } from "../platform/attention";
 import { isCodingWorker, isWorker } from "../team/workerPolicy";
 import { assertRunMayAct } from "../agent/runLifecycle";
 
@@ -37,6 +38,15 @@ const pending = () => shared.sparkToolApprovals ??= new Map();
 const announceApproval = (request: ToolApprovalRequest) => {
   try { (globalThis as { __sparkChatApprovalWaiting?: (request: ToolApprovalRequest) => void }).__sparkChatApprovalWaiting?.(request); }
   catch { /* A shell that cannot be told must never hold up the run. */ }
+  // A run nobody started by hand waits in a chat nobody has open, and only for minutes (UNATTENDED_APPROVAL_MS). The
+  // hook above speaks up only while the window is not in front; this says it either way (lib/platform/attention.ts).
+  // What is approved, by whom and for how long is unchanged.
+  try {
+    if (unattendedRun(request.runId)) {
+      needsAttention({ kind: "unattended_approval", title: "A scheduled run waits for your approval", conversationId: request.conversationId,
+        reason: `It asks to use ${request.tool}. It waits ${UNATTENDED_APPROVAL_MS / 60_000} minutes, then stops without that action.` });
+    }
+  } catch { /* As above. */ }
 };
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 

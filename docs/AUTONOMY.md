@@ -310,13 +310,21 @@ model's time that every short completion has (`completeText`; [ARCHITECTURE.md](
 
 **Unattended runs.** A scheduled run is told that nobody will answer questions or approve actions and that it should
 state its assumptions and cover the time since the previous run (`scheduledRunInstruction`). Approvals still apply:
-a card waits 15 minutes, then the run stops, so that one unanswered question does not hold every other task. After
+a card waits 15 minutes, then the run stops, so that one unanswered question does not hold every other task; the
+desktop shell notifies the user that it waits (`needsAttention` in `lib/platform/attention.ts`). After
 outside content a scheduled run asks before commands and installs even in Auto mode, unless the task is exempted in
 its editor (section 5). A recurring run does not add lessons to the bot's memory.
 
 **Failures.** A run that ends `completed` or `needs_review` delivered an answer. Any other end counts as a failure: a
 one-time task pauses at once, a recurring one after three failures in a row (`SCHEDULE_FAILURE_LIMIT`), and the
 desktop shell notifies the user. **Resume schedule** clears the count.
+
+**What waits for the user.** Work that runs without the user stops in places nobody is watching. Each such case is
+said through one channel, `needsAttention` (`lib/platform/attention.ts`): a line in the log always, and a
+notification where the desktop shell is there to show one (`__sparkChatAttention` in `electron/main.js`), whether
+or not the window is in front. Today it carries a schedule that paused itself and a scheduled run that waits for
+an approval. A card in a chat someone started keeps the shell's own alert, which speaks only while the window is
+behind something else.
 
 **Editing.** A task that is running or queued must be stopped first. An edit keeps the task's identity, history and
 folder; changing only the instructions keeps the next occurrence. Deleting a task keeps the chats of its runs.
