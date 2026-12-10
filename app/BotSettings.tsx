@@ -5,6 +5,7 @@ import { TOOL_GROUPS } from "@/lib/tools/toolMetadata";
 import { computerToolAllowed } from "@/lib/security/computerAccessPolicy";
 import type { EndpointModels } from "@/lib/types";
 import BotAvatar from "./BotAvatar";
+import BotHistory from "./BotHistory";
 import BotIconEditor from "./BotIconEditor";
 import ComputerAccessSettings from "./ComputerAccessSettings";
 export default function BotSettings({ bot, bots, endpoints, memory, onClose, onSaved }: {
@@ -12,7 +13,7 @@ export default function BotSettings({ bot, bots, endpoints, memory, onClose, onS
   memory?: ReactNode;
 }) {
   const [draft, setDraft] = useState<BotProfile>(bot ?? { ...DEFAULT_BOT, id: "", name: "", description: "", instructions: "", avatar: "🤖", teammates: ["spark"] });
-  const tabs = [["profile", "Profile"], ["instructions", "Instructions"], ["model", "Model"], ["collaboration", "Collaboration"], ["access", "Tools & access"]] as const;
+  const tabs = [["profile", "Profile"], ["instructions", "Instructions"], ["model", "Model"], ["collaboration", "Collaboration"], ["access", "Tools & access"], ...(bot ? [["history", "History"]] : [])];
   const [tab, setTab] = useState<string>("profile"), [avatarOpen, setAvatarOpen] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -98,6 +99,8 @@ export default function BotSettings({ bot, bots, endpoints, memory, onClose, onS
       </fieldset>
       <p className="sp-modal-note">Bot and model settings apply to new runs. Your workspace and personal profile are shared; computer access is configured per bot. General approvals are below the message field, and troubleshooting commands always require confirmation. Each bot keeps its own task history and learned notes; an existing schedule keeps its saved model.</p>
       </section>
+      {bot && <section role="tabpanel" id="bot-panel-history" aria-labelledby="bot-tab-history" data-bot-tab="history" hidden={tab !== "history"}>
+        {tab === "history" && <BotHistory botId={bot.id} disabled={busy} onRestored={onSaved} />}</section>}
       </div>
       {error && <p role="alert" className="sp-modal-warn">{error}</p>}
       <footer><button type="button" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" disabled={busy}>{busy ? "Saving…" : "Save bot"}</button></footer>
