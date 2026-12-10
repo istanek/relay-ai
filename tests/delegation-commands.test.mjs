@@ -82,9 +82,10 @@ test("the delegation tool offers commands on a task, beside outputs", async () =
   await setup(checker());
   const definition = availableTools().find(tool => tool.function.name === "delegate_tasks").function;
   assert.deepEqual(definition.parameters.properties.tasks.items.properties.commands,
-    { type: "boolean", description: "true: may run commands to test or check. Not with outputs." });
-  assert.ok(definition.description.includes("With commands:true it also runs commands in the workspace to test or check what it reports "
-    + "(the tests, a build), still editing no file."), definition.description);
+    { type: "boolean", description: "Run commands to check; not with outputs." });
+  // Kept short: a definition travels with every request, and the smallest window's answer room is counted in
+  // tests/head-memory-budget.test.mjs, which a longer sentence here took below its floor.
+  assert.ok(definition.description.includes("With commands:true it also runs commands to test or check, editing no file."), definition.description);
 });
 
 test("a teammate whose task says commands is offered run_command, runs it and reports; without it the teammate only reads", async () => {
