@@ -298,17 +298,19 @@ function installApprovalAlert() {
 }
 
 /**
- * A schedule that stopped itself. Unlike an approval, nobody is waiting at the screen for this - that is the
- * point of an unattended task - so it notifies whether or not the window has focus, and says which task and why.
+ * Something that waits for the user where nobody is looking (lib/platform/attention.ts): a schedule that stopped
+ * itself, a run without the user that waits for an approval. Unlike the approval of a chat on screen, nobody is
+ * waiting at the window for these - that is the point of unattended work - so it notifies whether or not the window
+ * has focus, and says what and why. The server states the title and the reason; the shell only shows them.
  */
-function installTaskPausedAlert() {
-  globalThis.__sparkChatTaskPaused = (paused) => {
+function installAttentionAlert() {
+  globalThis.__sparkChatAttention = (item) => {
     try {
       if (!Notification.isSupported()) return;
       const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
       const notification = new Notification({
-        title: `Schedule paused: ${String(paused?.name ?? "a task").slice(0, 60)}`,
-        body: String(paused?.reason ?? "It failed too many times in a row.").slice(0, 200),
+        title: String(item?.title || `${displayName} needs your attention`).slice(0, 80),
+        body: String(item?.reason || "Open the app to see what is waiting.").slice(0, 200),
         icon: appIcon("png"),
       });
       notification.on("click", () => { if (window && !window.isDestroyed()) { if (window.isMinimized()) window.restore(); window.show(); window.focus(); } });
@@ -620,7 +622,7 @@ void app.whenReady().then(async () => {
   }
   installFolderPicker();
   installApprovalAlert();
-  installTaskPausedAlert();
+  installAttentionAlert();
 
   const splash = createSplash();
   let serverUrl = null;

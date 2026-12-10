@@ -56,9 +56,10 @@ test("a recurring schedule survives failures until three in a row, a reviewed an
 
 test("a schedule that stops itself tells the shell, which is the only thing watching for it", async () => {
   // The Tasks panel has said "Paused" all along, and the point of an unattended task is that nobody is
-  // looking at it. The desktop shell turns this into a notification (electron/main.js).
+  // looking at it. The desktop shell turns this into a notification (electron/main.js). Since 2026-12-10 it is told
+  // through the one channel for what waits for the user (lib/platform/attention.ts), not through a hook of its own.
   const told = [];
-  globalThis.__sparkChatTaskPaused = paused => told.push(paused);
+  globalThis.__sparkChatAttention = item => told.push(item);
   try {
     const { temp } = await setup((body, response) => reply(response, { content: "Digest complete." }));
     let task = hourly();
@@ -67,13 +68,13 @@ test("a schedule that stops itself tells the shell, which is the only thing watc
     for (let index = 0; index < SCHEDULE_FAILURE_LIMIT - 1; index++) task = finishedRun(temp, task, "failed", "Model endpoint returned 500.");
     assert.equal(task.enabled, 0);
     assert.equal(told.length, 1, "told once, when it actually stopped");
-    assert.equal(told[0].name, task.name);
+    assert.deepEqual([told[0].kind, told[0].title], ["schedule_paused", `Schedule paused: ${task.name}`]);
     assert.match(told[0].reason, /Model endpoint returned 500/);
-  } finally { delete globalThis.__sparkChatTaskPaused; }
+  } finally { delete globalThis.__sparkChatAttention; }
 });
 
 test("a scheduler with nothing listening pauses exactly as before", async () => {
-  delete globalThis.__sparkChatTaskPaused;
+  delete globalThis.__sparkChatAttention;
   const { temp } = await setup((body, response) => reply(response, { content: "Digest complete." }));
   let task = hourly();
   for (let index = 0; index < SCHEDULE_FAILURE_LIMIT; index++) task = finishedRun(temp, task, "failed", "Still broken.");
