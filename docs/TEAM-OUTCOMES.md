@@ -87,8 +87,11 @@ database (`archiveTeamOutcomes` in `lib/storage/db.ts`, called by `deleteConvers
 - **In the report.** `readTeamOutcomes` adds the kept rows (`archivedTeamRows`) to those of the chats that still
   exist; `archivedRuns` says how many they are. `--since` counts for both; `--limit` is for the chats that exist.
 
-Nothing in the app reads the archive yet. It is there so that a later change to routing or to a team can be
-argued from what happened, not only from the chats a user happened to keep.
+The archive is there so that a change to routing or to a team can be argued from what happened, not only from the
+chats a user happened to keep. Since 2026-12-10 the app reads it in one place: an owner's team card states how the
+tasks delegated to each teammate ended in the last 30 days, counted from the delegated runs of the chats that exist
+and from the kept ones (`delegatedRunEndings` in `lib/storage/db.ts`; [HARNESS.md](HARNESS.md), "How a teammate's
+delegated tasks ended"). The card counts the same runs as delegated that the report does, and only how they ended.
 
 ## What the report holds
 

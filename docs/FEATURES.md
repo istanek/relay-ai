@@ -265,7 +265,9 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   can try pages in the agent's browser; it cannot write or edit files, apart from the screenshots
   the browser saves. A teammate asked for particular files (Picaso for an image, a writer for a
   text) creates exactly those files and nothing else. Neither runs commands, and the caller weighs
-  what comes back.
+  what comes back. Once a teammate has ended five delegated tasks within thirty days on the model
+  it has now, the bot that delegates also reads how they ended: how many came back with a result
+  and how many did not.
 - **Automatic task routing** uses one short Jev decision over the permitted bots' descriptions
   and bounded role instructions; when Jev is off or does not answer, the model the chat is using
   decides instead. A local model that is still answering another chat is waited for: the decision

@@ -369,7 +369,8 @@ can differ from run to run is a part of the block after the run's own facts (`te
   offer the model, or is no longer configured, so a task given to it fails;
 - one line naming the teammates that answer with the owner's model;
 - a sentence for each group of teammates that waits for the same model of a server that answers one request at a
-  time: tasks given to them together run one after another.
+  time: tasks given to them together run one after another;
+- last, for each teammate that has a record, how the tasks delegated to it ended (below).
 
 The card states only what the app knows without asking a model: the list of a connection on this machine or network
 (`/models`, kept half a minute, which every run reads for its own model). A hosted service is not asked, and no model
@@ -379,6 +380,53 @@ are said to share a queue only when they are the same model; whether a server is
 `/props` was read. The card is read once for each speaker, so a model that loads during the run makes no note. After
 an approved handoff one note states the recipient's own teammates, or that the listed ones no longer apply. A
 delegated run cannot delegate and gets no card; neither does a protected profile.
+
+**How a teammate's delegated tasks ended.** Since 2026-12-10 the card ends with a count for each teammate that has
+a record (`withRecord` in `lib/team/teamCard.ts`, read by `delegatedRunEndings` in `lib/storage/db.ts`):
+
+```text
+How the tasks delegated to them in the last 30 days ended, each with the model it has now, as the app recorded it (a count of endings, not a judgment of the work):
+- coder (Forge): 6 tasks, 5 handed back, 1 ended without a result.
+- reviewer (Sage): 6 tasks, 6 handed back.
+```
+
+- **What is counted.** The delegated runs that ended in the last 30 days (`TEAM_RECORD_DAYS`) on the model the
+  teammate has now: a teammate that was given another model starts a new record. Handed back means the run ended on
+  its own, with its answer or for its parent's review. Without a result means it failed or ran out of its time or
+  budget. A run that was stopped, or that the app's closing cut off, is no ending of the teammate's and is left out.
+- **From how many.** Five such runs (`TEAM_RECORD_FROM`). A teammate with fewer gets no line, and a team without a
+  line reads the card as before, the same bytes.
+- **Deleted chats.** Their delegated runs count from what the app kept of them
+  ([TEAM-OUTCOMES.md](TEAM-OUTCOMES.md)); with that record switched off only the chats that exist count.
+- **By id, then name.** A line reads "coder (Forge)", the other way round than the card's own lines (measured, below).
+- **What it is not.** A count of endings: a teammate that is given the hard tasks looks worse, and a run that
+  handed back is not thereby right. Whether owners choose better with it has not been measured.
+
+Like the rest of the card it is read once for each speaker, so a task that ends during the run makes no note.
+
+**What the record changed, measured.** One recorded request of an owner on GLM (a coder and a reviewer on its model,
+"give one teammate the bug in `median`") was sent again with record lines added to its card, on 2026-12-07 and
+2026-12-10. The count is how often the fix went to the reviewer instead of the coder; the reviewer's line said 6 of
+6 handed back wherever it had one. Without a record the fix went to the coder 8 of 8 times.
+
+| Lines for the coder | 6 of 6 | 5 of 6 | 4 of 6 | 1 of 6 | 1 of 6, no line for the reviewer | 1 of 6, thinking High |
+| --- | --- | --- | --- | --- | --- | --- |
+| Name first, "Forge (coder)" | 0 of 8 | | | 8 of 8, as `bot_id: "sage"` | | |
+| Id alone, "coder" | 1 of 32 | 7 of 32 | | 5 of 32 | 0 of 32 | 1 of 8 |
+| Id, then name, "coder (Forge)": what the app writes | 0 of 16 | 0 of 16 | 2 of 16 | 11 of 16 | 1 of 16 | 0 of 12 |
+| The same, with "weigh it when you choose whom to give a task" | 2 of 16 | 15 of 16 | 12 of 16 | 15 of 16 | 2 of 16 | 0 of 8 |
+
+- With the name first the model wrote the name where `delegate_tasks` takes the id, which is no bot. With the id
+  first, alone or before the name, all 376 calls named a real bot.
+- With the id alone the record moved little, and not by how bad it was: one failure moved more than five.
+- With the id and the name it moved nothing for a clean record or a single failure, and most of the fixes for a
+  teammate that had handed back one task of six.
+- A sentence that told the owner to weigh the record made one failure in six count like five. It is not written.
+- With thinking at High the model chose by specialty and its thought did not mention the record, whatever the lines
+  said. So the record changes a choice only where the owner thinks little; an owner that thinks at length reads it
+  and decides by what a teammate is for.
+
+One model, one request, a team of two: how other models and other tasks read the lines is not known.
 
 **What a delegated run is told about the others.** A teammate used to know its own brief and nothing of the runs
 beside it. Its block now lists the other delegated runs of the task, one line each: the teammate, the title the

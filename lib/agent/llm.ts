@@ -1,5 +1,5 @@
-import { appendRuntimeNote, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks, saveRunContextBlock,
-  taskWorkerRuns, updateMessage } from "../storage/db";
+import { appendRuntimeNote, delegatedRunEndings, getAgentState, listAttachments, listMessages, listRuns, nextRequestIndex, restoreRuntimeNote, runContextBlocks,
+  saveRunContextBlock, taskWorkerRuns, updateMessage } from "../storage/db";
 import { responseLanguage } from "../prompt/responseLanguage";
 import { createPlanningEvidence, runEvidenceContract } from "../prompt/runEvidenceContext";
 import { outputReserveFor, requiredInputReserve, prepareMessages, summarizeForCompaction, sourceReadBudget, estimateTokens, estimateTextTokens, observePromptTokens } from "../prompt/assembly";
@@ -27,7 +27,7 @@ import type { Emit, RunStats, RunStatus } from "../types";
 import { OUTPUT_RECOVERY_HINT, OutputLimitError, effectiveOutputTokens, limitToTell, outputBudgetInstruction, outputLimitReason, reduceOutputReasoning, statedOutputTokens } from "./outputBudget";
 import { codeProgressReporter, endCodeProgress } from "./codeProgress";
 import { isCodingWorker, isWorker } from "../team/workerPolicy";
-import { teamCard } from "../team/teamCard";
+import { TEAM_RECORD_DAYS, teamCard } from "../team/teamCard";
 import { BOARD_TOOL, boardMate, teamRoster } from "../team/teamBoard";
 import type { ScheduledRunInfo } from "../team/taskTypes";
 import { scheduledRunInstruction } from "../prompt/prompts";
@@ -158,12 +158,14 @@ async function runChatWithAccounts(conversationId: string, emit: Emit, options: 
   // again when an approved handoff brings another model or the server reports a smaller window than it listed.
   const selfLine = () => runIdentity(speaker.model, speaker.endpoint.label, cfg.contextTokens);
   // What an owner is told about its teammates' models (lib/team/teamCard.ts): in the run block, and in a note when an
-  // approved handoff brings another bot. Read once for each speaker, so a model that loads meanwhile makes no note.
+  // approved handoff brings another bot. Read once for each speaker, so a model that loads meanwhile makes no note, and
+  // neither does a teammate's task that ends meanwhile and changes how its delegated tasks ended lately.
   let team = "", teamOf = "";
   const teamKey = () => `${speaker.bot.id}|${speaker.endpoint.id}|${speaker.model}`;
   const readTeam = async () => {
     const key = teamKey();
-    team = isWorker() ? "" : await teamCard(speaker.bot, roster, speaker, { resolve: resolveEndpoint, windowLimit: contextLimit }, options.signal);
+    team = isWorker() ? "" : await teamCard(speaker.bot, roster, speaker, { resolve: resolveEndpoint, windowLimit: contextLimit }, options.signal,
+      () => delegatedRunEndings(Date.now() - TEAM_RECORD_DAYS * 86_400_000));
     teamOf = key;
   };
   // Local recall is immediate. Opt-in semantic selection overlaps model discovery and has its own short deadline.
