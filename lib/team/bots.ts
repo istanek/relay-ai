@@ -1,5 +1,7 @@
-import { db, newId } from "../storage/db";
-import { BOT_PRESETS, DEFAULT_BOT, type BotProfile } from "./botTypes";
+import { createHash } from "node:crypto";
+import { addBotVersion, botVersion, botVersions, db, newId } from "../storage/db";
+import { taskTransaction } from "../storage/taskSchema";
+import { BOT_PRESETS, DEFAULT_BOT, type BotProfile, type BotVersion } from "./botTypes";
 import { resolveEndpoint } from "../models/provider";
 import { validBotImage } from "./botImage";
 import { ALL_TOOL_NAMES } from "../tools/toolMetadata";
@@ -75,7 +77,45 @@ export function getBot(id = isPortableFixer() ? FIXER_BOT.id : DEFAULT_BOT.id): 
   if (!bot) throw new Error("This bot no longer exists. Choose another bot.");
   return bot;
 }
-export function saveBot(input: Record<string, unknown>) {
+/**
+ * Who changes a bot's profile, kept with the version the change leaves (owner decision 2026-12-10). Until then the
+ * roster was one stored value that every save replaced: a change, by the user or by a bot through update_bot, could not
+ * be seen afterwards or taken back. change is stated only where it is not a plain edit: a restore or an import.
+ */
+export type BotChangeBy = { author: "user" | "agent" | "import"; runId?: string; note?: string; change?: "restored" | "imported" };
+
+/** A profile in one fixed order of fields and without its picture, so that two equal profiles are equal text. */
+function versionState(bot: BotProfile) {
+  const profile = { id: bot.id, name: bot.name, avatar: bot.avatar, color: bot.color, description: bot.description, instructions: bot.instructions,
+    handoffs: bot.handoffs, endpoint: bot.endpoint, model: bot.model, teammates: bot.teammates, ...(bot.tools ? { tools: bot.tools } : {}),
+    ...(bot.computerAccess ? { computerAccess: bot.computerAccess } : {}) };
+  const picture = bot.avatarImage ? { hash: createHash("sha256").update(bot.avatarImage).digest("hex"), image: bot.avatarImage } : undefined;
+  return { profile: JSON.stringify(profile), picture };
+}
+
+/**
+ * The one place a changed roster is written. Each bot whose profile differs from the stored one gets a version, in the
+ * same transaction as the roster. A bot that was changed before its history began, or by a build without one, first
+ * gets the state it is leaving ("baseline"), so that the first recorded change can be taken back too.
+ */
+export function writeBotProfiles(next: BotProfile[], by: BotChangeBy, previous: BotProfile[] = bots()) {
+  const handle = db(), saved = Date.now();
+  taskTransaction(handle, () => {
+    for (const bot of next) {
+      const before = previous.find(item => item.id === bot.id), was = before && versionState(before), now = versionState(bot);
+      if (was && was.profile === now.profile && was.picture?.hash === now.picture?.hash) continue;
+      const [latest] = botVersions(bot.id);
+      if (was && (latest?.profile !== was.profile || (latest.image ?? undefined) !== was.picture?.hash)) {
+        addBotVersion({ bot_id: bot.id, saved, author: "app", run_id: null, change: "baseline", note: "", profile: was.profile }, was.picture);
+      }
+      addBotVersion({ bot_id: bot.id, saved, author: by.author, run_id: by.runId ?? null, change: by.change ?? (before ? "changed" : "created"),
+        note: by.note ?? "", profile: now.profile }, now.picture);
+    }
+    handle.prepare("INSERT INTO settings(key,value) VALUES('bot_profiles',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(next));
+  });
+}
+
+export function saveBot(input: Record<string, unknown>, by: BotChangeBy = { author: "user" }) {
   if (isPortableFixer()) throw new Error("Change portable access through Connection & access.");
   const all = bots(), id = typeof input.id === "string" && input.id ? input.id : newId();
   const prior = all.find(item => item.id === id);
@@ -100,8 +140,60 @@ export function saveBot(input: Record<string, unknown>) {
   if (input.avatarImage !== undefined && input.avatarImage !== "" && !validBotImage(input.avatarImage)) throw new Error("Use a generated 96 × 96 PNG bot icon (maximum 64 KiB).");
   if (input.avatarImage) bot.avatarImage = input.avatarImage as string;
   const updated = prior ? all.map(item => item.id === id ? bot : item) : [...all, bot];
-  db().prepare("INSERT INTO settings(key,value) VALUES('bot_profiles',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(updated));
+  writeBotProfiles(updated, by, all);
   return bot;
+}
+
+const shownModel = (bot: BotProfile) => bot.model ? `${bot.model} on ${bot.endpoint}` : "the app's default";
+/** What a history row says of one part of a profile; a part two versions state alike is not listed. */
+const SHOWN: [string, (bot: BotProfile, roster: BotProfile[]) => string][] = [
+  ["Name", bot => bot.name],
+  ["Avatar", bot => `${bot.avatar} ${bot.color}`],
+  ["Specialty", bot => bot.description],
+  ["Instructions", bot => bot.instructions.length > 240 ? `${bot.instructions.slice(0, 240)}…` : bot.instructions],
+  ["Model", shownModel],
+  ["Handoffs", bot => bot.handoffs ? "allowed" : "off"],
+  ["Teammates", (bot, roster) => bot.teammates.map(id => roster.find(item => item.id === id)?.name ?? id).join(", ") || "none"],
+  ["Tools", bot => bot.tools ? `${bot.tools.length} selected: ${bot.tools.join(", ")}` : "every tool"],
+  ["Computer access", bot => bot.computerAccess
+    ? `protected, commands ${bot.computerAccess.commands}, ${bot.computerAccess.readFolders.length} extra folders` : "not protected"],
+];
+
+/** The kept versions of a bot, the newest first, each with what it changed against the one before it. */
+export function botHistory(botId: string): BotVersion[] {
+  const roster = bots(), bot = roster.find(item => item.id === botId);
+  if (!bot) throw new Error("This bot no longer exists. Choose another bot.");
+  const rows = botVersions(botId), now = versionState(bot);
+  return rows.map((row, index) => {
+    const older = rows[index + 1], profile = JSON.parse(row.profile) as BotProfile, was = older && JSON.parse(older.profile) as BotProfile;
+    const changes = !was ? [] : SHOWN.flatMap(([field, shown]) => {
+      const from = shown(was, roster), to = shown(profile, roster);
+      return from === to ? [] : [{ field, from, to }];
+    });
+    if (older && older.image !== row.image) {
+      changes.push({ field: "Picture", from: older.image ? "a picture" : "none", to: row.image ? "another picture" : "none" });
+    }
+    return { id: row.id, saved: row.saved, author: row.author, change: row.change, note: row.note, changes,
+      current: row.profile === now.profile && (row.image ?? undefined) === now.picture?.hash };
+  });
+}
+
+/**
+ * Brings a kept version back as the bot's profile, through the same checks as any save, and as a new version, so that
+ * the restore can be taken back too. What a restore never does: change the bot's computer access (a protected boundary
+ * is edited in the bot's settings, never by a restore), name a teammate that no longer exists, or offer a tool the app
+ * no longer has. A version whose connection is no longer configured is refused with that reason.
+ */
+export function restoreBotVersion(versionId: number): BotProfile {
+  const row = Number.isInteger(versionId) ? botVersion(versionId) : null;
+  if (!row) throw new Error("This version is no longer kept.");
+  const saved = JSON.parse(row.profile) as BotProfile, roster = bots();
+  if (!roster.some(bot => bot.id === saved.id)) throw new Error("This bot no longer exists. Choose another bot.");
+  const { computerAccess: _unchanged, tools, ...profile } = saved;
+  void _unchanged;
+  return saveBot({ ...profile, teammates: saved.teammates.filter(id => id !== saved.id && roster.some(bot => bot.id === id)),
+    ...(tools ? { tools: tools.filter(name => ALL_TOOL_NAMES.has(name)) } : {}), avatarImage: row.picture ?? "" },
+  { author: "user", change: "restored", note: String(row.saved) });
 }
 /**
  * The bot's part of the prompt head: who it is, its personality, and, for an owner, its teammates (one line each) and

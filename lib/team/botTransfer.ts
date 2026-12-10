@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
-import { bots } from "./bots";
-import { db, dbPath, getSetting, setSetting } from "../storage/db";
+import { bots, writeBotProfiles } from "./bots";
+import { db, dbPath, getSetting } from "../storage/db";
 import { scheduledTasks } from "./scheduledTasks";
 import { readConfig, resolveEndpoint } from "../models/provider";
 import { listModels } from "../models/modelDiscovery";
@@ -160,7 +160,7 @@ export async function importBotBundle(token: string, signal?: AbortSignal) {
       ...(bot.computerAccess || profiles.some(current => current.id === botIds.get(bot.id) && current.computerAccess)
         ? { computerAccess: { commands: "disabled" as const, readFolders: [] } } : {}),
       ...(bot.endpoint ? mappedModel(options, bot.endpoint, bot.model) : {}) }));
-    setSetting("bot_profiles", JSON.stringify([...profiles.filter(bot => !mappedBots.some(b => b.id === bot.id)), ...mappedBots]));
+    writeBotProfiles([...profiles.filter(bot => !mappedBots.some(b => b.id === bot.id)), ...mappedBots], { author: "import", change: "imported" }, profiles);
     const insert = db().prepare(`INSERT INTO scheduled_tasks (id,bot_id,name,prompt,workspace,endpoint,model,enabled,next_run,interval_minutes,cron,timezone,created) VALUES (?,?,?,?,?,?,?,0,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET bot_id=excluded.bot_id,name=excluded.name,prompt=excluded.prompt,workspace=excluded.workspace,endpoint=excluded.endpoint,model=excluded.model,enabled=0,next_run=excluded.next_run,interval_minutes=excluded.interval_minutes,cron=excluded.cron,timezone=excluded.timezone,run_requested=0,last_error='',unattended_commands=0`);
     for (const task of bundle.tasks) {

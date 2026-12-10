@@ -37,6 +37,12 @@
 .sp-bot-settings > footer button[type=submit] { background: var(--sp-accent); color: var(--sp-surface); border-color: var(--sp-accent); font-weight: 600; }
 .sp-bot-memory { margin-block: 18px; padding-top: 14px; border-top: 1px solid var(--sp-line); }
 .sp-bot-memory > summary { cursor: pointer; font-size: 13px; font-weight: 600; margin-bottom: 12px; }
+.sp-bot-history ol { list-style: none; margin: 10px 0 0; padding: 0; }
+.sp-bot-history li { padding: 10px 0; border-top: 1px solid var(--sp-line); font-size: 12px; }
+.sp-bot-history-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sp-bot-history-row small, .sp-bot-history dt { color: var(--sp-muted); }
+.sp-bot-history details { margin-top: 6px; }.sp-bot-history summary { cursor: pointer; color: var(--sp-muted); }
+.sp-bot-history dl { margin: 8px 0 0; display: grid; gap: 6px; }.sp-bot-history dd { margin: 2px 0 0; overflow-wrap: anywhere; }
 .sp-bot-settings header h2 { display: flex; align-items: center; gap: 10px; }
 .sp-bot-settings-body > label, .sp-bot-settings .sp-task-fields label, .sp-task-editor > label, .sp-task-editor .sp-task-fields label { display: flex; flex-direction: column; gap: 7px; margin: 12px 0; font-size: 12px; color: var(--sp-muted); }
 .sp-bot-settings :is(input:not([type=checkbox]), select, textarea), .sp-task-editor :is(input, select, textarea) { width: 100%; min-width: 0; padding: 9px 11px; background: var(--sp-inset); border: 1px solid var(--sp-line); border-radius: 7px; color: var(--sp-ink); }

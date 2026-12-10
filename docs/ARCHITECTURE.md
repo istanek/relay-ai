@@ -136,7 +136,10 @@ Known debt: some evidence rules still name the tools whose results they read (se
 
 - **Bots** (`lib/team/bots.ts`, defaults generated into `lib/team/defaultBots.ts`) have a persona, a model connection, an
   allowed tool list and teammates. `personaInstruction` renders the team, one line per teammate; the teammates' models
-  are a part of the owner's run context (`lib/team/teamCard.ts`).
+  are a part of the owner's run context (`lib/team/teamCard.ts`). The roster is one stored value, and every change of
+  it goes through `writeBotProfiles`, which keeps a version of each bot it changed (`bot_profile_versions`: who changed
+  it, in which run, and the profile after the change; the newest 50 of a bot). `restoreBotVersion` brings a version
+  back through the same checks as a save and as a new version; it never changes a bot's computer access.
 - **Routing** (`lib/team/botRouting.ts`, `lib/team/taskRouting.ts`) picks the bot for a new task; **handoff**
   (`lib/agent/runLoopHandoff.ts`, `lib/team/handoffContext.ts`) passes the whole task to a teammate after the user agrees.
 - **Delegation** (`delegate_tasks`, `lib/team/delegation.ts`) runs teammates as child runs under one role each

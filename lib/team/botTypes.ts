@@ -4,6 +4,15 @@ export type BotIdentity = { id: string; name: string; avatar: string; color: str
 export type ComputerAccess = { commands: "disabled" | "ask"; readFolders: string[] };
 export type BotProfile = BotIdentity & { description: string; instructions: string; handoffs: boolean; endpoint: string; model: string; teammates: string[]; tools?: string[]; computerAccess?: ComputerAccess };
 export type BotHandoff = { from: BotIdentity; to: BotIdentity; reason: string };
+/**
+ * One kept version of a bot's profile as its history shows it (botHistory in lib/team/bots.ts). author: who saved it:
+ * "user", "agent" (a bot, through create_bot or update_bot; note names it), "import" or "app" (the state a bot was in
+ * before its first recorded change). change: "created", "changed", "imported", "restored" (note holds when the restored
+ * version was saved, in milliseconds) or "baseline". changes: what differs from the version before it, as short text.
+ * current: the bot is in this state now.
+ */
+export type BotVersion = { id: number; saved: number; author: string; change: string; note: string; current: boolean;
+  changes: { field: string; from: string; to: string }[] };
 export const DEFAULT_BOT: BotProfile = {
   id: "spark", name: "Spark", avatar: "✦", color: "#a78bfa",
   description: "Your coordinator for research, coding and everyday work.",

@@ -54,6 +54,13 @@ select an entry to open its chat. **Your team** and **Tasks** are also available
 A bot has a name, an avatar, a specialty, personality instructions, optionally its own model and
 connection, and a list of teammates it is allowed to involve.
 
+**A bot's changes are kept and can be taken back.** Every saved change of a bot leaves a version:
+one you made, one a bot made through its tools, and one an import made. The **History** tab of the
+bot's settings lists them, the newest first, with who made each and what it changed. **Restore**
+brings a version back: its name, instructions, model, teammates and tools. It does not change
+computer access, and it is saved as a version of its own, so a restore can be taken back too. The
+newest 50 versions of each bot are kept.
+
 **Spark can build bots for you.** Ask for one in conversation and it creates the profile — name,
 specialty, instructions, avatar, tools — and can edit an existing one. The tools for this join
 the catalog only when a conversation is about building a bot, so they cost nothing the rest of
