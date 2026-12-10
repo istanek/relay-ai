@@ -870,7 +870,8 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
       // A new teammate learns where output belongs without the model having to remember to say so.
       const instructions = typeof args.instructions === "string" ? withOutputFolders(args.instructions, !tools || tools.includes("write_file")) : args.instructions;
       const bot = saveBot({ name: args.name, description: args.description, instructions, avatar: args.avatar, color: args.color,
-        handoffs: true, teammates: Array.isArray(args.teammates) ? args.teammates : [], ...(tools ? { tools } : {}), ...(avatarImage ? { avatarImage } : {}) });
+        handoffs: true, teammates: Array.isArray(args.teammates) ? args.teammates : [], ...(tools ? { tools } : {}), ...(avatarImage ? { avatarImage } : {}) },
+      { author: "agent", runId: context.runId, note: context.bot?.name ?? "" });
       // Without this the bot is saved and invisible: the window reads the roster once when it opens.
       context.emit?.({ type: "bots" });
       return { result: { ...botIdentity(bot, false), description: bot.description, teammates: bot.teammates, tools: bot.tools ?? "every tool", pictureAvatar: Boolean(avatarImage) },
@@ -894,7 +895,7 @@ async function performTool(call: AdmittedCall): Promise<ToolOutcome> {
         ...(args.name !== undefined ? { name: args.name } : {}), ...(args.description !== undefined ? { description: args.description } : {}),
         ...(args.avatar !== undefined ? { avatar: args.avatar } : {}), ...(args.color !== undefined ? { color: args.color } : {}),
         ...(args.teammates !== undefined ? { teammates: args.teammates } : {}),
-        ...(groups ? { tools: toolsInGroups(groups) } : {}) });
+        ...(groups ? { tools: toolsInGroups(groups) } : {}) }, { author: "agent", runId: context.runId, note: context.bot?.name ?? "" });
       context.emit?.({ type: "bots" });
       return { result: { ...botIdentity(bot, false), description: bot.description, changed }, detail: `Updated ${bot.name}${changed.length ? ` (${changed.join(", ")})` : ""}${iconNote}` };
     }

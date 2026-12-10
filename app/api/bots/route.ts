@@ -1,14 +1,23 @@
-import { bots, getBot, saveBot } from "@/lib/team/bots";
+import { botHistory, bots, getBot, restoreBotVersion, saveBot } from "@/lib/team/bots";
 import { sameOriginJson } from "@/lib/security/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export async function GET() { return Response.json({ bots: bots() }, { headers: { "cache-control": "no-store" } }); }
+const headers = { "cache-control": "no-store" };
+/** The roster, or with ?history=<bot id> the kept versions of that bot's profile, the newest first. */
+export async function GET(request?: Request) {
+  const history = request ? new URL(request.url).searchParams.get("history") : null;
+  if (history === null) return Response.json({ bots: bots() }, { headers });
+  try { return Response.json({ versions: botHistory(history) }, { headers }); }
+  catch (error) { return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 404, headers }); }
+}
 export async function POST(request: Request) {
   if (!sameOriginJson(request)) return Response.json({ error: "Bots require a same-origin JSON request." }, { status: 403 });
   try {
     const body = await request.json();
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Expected bot details.");
-    const bot = saveBot(body.action === "model" ? { ...getBot(String(body.id)), endpoint: body.endpoint, model: body.model } : body);
+    // A kept version comes back through the same checks as any save, as a new version (lib/team/bots.ts).
+    const bot = body.action === "restore" ? restoreBotVersion(Number(body.version))
+      : saveBot(body.action === "model" ? { ...getBot(String(body.id)), endpoint: body.endpoint, model: body.model } : body);
     return Response.json({ bot, bots: bots() });
   } catch (error) { return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400 }); }
 }

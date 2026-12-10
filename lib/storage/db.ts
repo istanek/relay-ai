@@ -248,6 +248,12 @@ export function db(): DatabaseSync {
       files_written INTEGER NOT NULL, scheduled INTEGER NOT NULL, requests INTEGER NOT NULL, input_tokens INTEGER, output_tokens INTEGER,
       complete_usage INTEGER NOT NULL, reported_usage INTEGER NOT NULL, failed_requests INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS bot_profile_versions (
+      id INTEGER PRIMARY KEY, bot_id TEXT NOT NULL, saved INTEGER NOT NULL, author TEXT NOT NULL, run_id TEXT,
+      change TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', profile TEXT NOT NULL, image TEXT
+    );
+    CREATE INDEX IF NOT EXISTS bot_profile_versions_by_bot ON bot_profile_versions(bot_id, id);
+    CREATE TABLE IF NOT EXISTS bot_profile_images (hash TEXT PRIMARY KEY, image TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS scheduled_tasks (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, prompt TEXT NOT NULL, workspace TEXT NOT NULL,
       endpoint TEXT NOT NULL, model TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
@@ -693,6 +699,34 @@ function archiveTeamOutcomes(handle: DatabaseSync, rows: readonly ArchivedOutcom
   }
   handle.prepare("DELETE FROM team_outcome_archive WHERE id <= (SELECT MAX(id) FROM team_outcome_archive) - ?").run(TEAM_OUTCOME_ARCHIVE_RUNS);
 }
+/**
+ * One saved state of a bot's profile (lib/team/bots.ts writeBotProfiles): who changed it, when, and the profile as it
+ * was after the change, without its avatar picture. The picture is kept once for all the versions that show it
+ * (bot_profile_images, by its hash), since a picture changes far less often than a model or a list of teammates.
+ */
+export type BotVersionRow = { id: number; bot_id: string; saved: number; author: string; run_id: string | null; change: string; note: string;
+  profile: string; image: string | null };
+/** The most versions kept of one bot; the oldest go first. */
+export const BOT_VERSIONS_KEPT = 50;
+export function addBotVersion(row: Omit<BotVersionRow, "id" | "image">, picture?: { hash: string; image: string }) {
+  const handle = db();
+  if (picture) handle.prepare("INSERT OR IGNORE INTO bot_profile_images (hash, image) VALUES (?, ?)").run(picture.hash, picture.image);
+  handle.prepare("INSERT INTO bot_profile_versions (bot_id, saved, author, run_id, change, note, profile, image) VALUES (?,?,?,?,?,?,?,?)")
+    .run(row.bot_id, row.saved, row.author, row.run_id, row.change, row.note, row.profile, picture?.hash ?? null);
+  handle.prepare(`DELETE FROM bot_profile_versions WHERE bot_id = ? AND id NOT IN
+    (SELECT id FROM bot_profile_versions WHERE bot_id = ? ORDER BY id DESC LIMIT ?)`).run(row.bot_id, row.bot_id, BOT_VERSIONS_KEPT);
+  handle.prepare("DELETE FROM bot_profile_images WHERE hash NOT IN (SELECT image FROM bot_profile_versions WHERE image IS NOT NULL)").run();
+}
+/** The kept versions of a bot, the newest first. */
+export function botVersions(botId: string): BotVersionRow[] {
+  return db().prepare("SELECT * FROM bot_profile_versions WHERE bot_id = ? ORDER BY id DESC").all(botId) as BotVersionRow[];
+}
+/** One version with its picture, or null when it is no longer kept. */
+export function botVersion(id: number): (BotVersionRow & { picture: string | null }) | null {
+  return (db().prepare(`SELECT v.*, i.image AS picture FROM bot_profile_versions v LEFT JOIN bot_profile_images i ON i.hash = v.image
+    WHERE v.id = ?`).get(id) as (BotVersionRow & { picture: string | null }) | undefined) ?? null;
+}
+
 /** Deletes every kept outcome count; returns how many runs there were. */
 export function clearTeamOutcomeArchive(): number {
   return Number(db().prepare("DELETE FROM team_outcome_archive").run().changes);
