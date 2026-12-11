@@ -278,7 +278,10 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   teammate still edits no file, its commands ask for approval exactly as the bot's own would, and
   it needs commands among its own tools. The caller weighs what comes back. Once a teammate has ended five delegated tasks within thirty days on the model
   it has now, the bot that delegates also reads how they ended: how many came back with a result
-  and how many did not.
+  and how many did not. The **Team** tab of the side panel shows this work as it happens: the card
+  of the bot that delegates counts its subagents, and each teammate's card lists its tasks with
+  what the teammate may do (read only, run commands, write files or write code), how long it has
+  run and, for a teammate waiting for the working folder, that it waits for its turn.
 - **Automatic task routing** uses one short Jev decision over the permitted bots' descriptions
   and bounded role instructions; when Jev is off or does not answer, the model the chat is using
   decides instead. A local model that is still answering another chat is waited for: the decision

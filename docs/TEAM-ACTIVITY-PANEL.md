@@ -45,6 +45,21 @@ details list every assignment with its task, status, role, who assigned it, its 
 Cards of retrieved sources are never merged into a bot's card. The grouping is display only: the endpoint and the
 recorded runs are unchanged, and it does not claim that a later run resumed an earlier one.
 
+**Subagents on the cards.** A card answers three questions without being selected: whether its agent has started
+others, how many, and what they are doing.
+
+- A bot whose runs started others has a line that counts them, for example `4 subagents · 2 working · 1 waiting for
+  approval · 1 done`; the parts that are zero are left out. A copy of the owner counts as one of its subagents.
+- A bot that received delegated runs lists them on its card: the task, what the run may do in the working folder,
+  and how long it has run. With more than one, each row also has its own status. The runs that wait for the user
+  come first, then the working ones; a card shows three and says how many more its details hold.
+- What a run may do is recorded when it is delegated (`delegated_work`, written by `lib/team/delegation.ts`):
+  **Read-only** for a consultation, **Runs commands** for one whose task says `commands: true`, **Writes files** for
+  a teammate with assigned outputs, and **Writes code** for a coding worker. A run delegated before this was recorded
+  has no label. The record is for display: the rules themselves are in `lib/team/workerPolicy.ts`.
+- Teammates that write files or run commands use the working folder one at a time. A run that has started nothing
+  yet while an earlier such run of the same parent is still running has the status **Waiting for its turn**.
+
 **Context (dashed lines)** is stored in `run_context_events` after a tool result has been saved successfully
 (`recordRunContext`, `lib/agent/runContextEvents.ts`):
 
@@ -70,8 +85,11 @@ Under the map, a footer shows the stage of the whole task: Intake, Assign, Work,
 
 ## Tests
 
-- `tests/team-collaboration.test.mjs`: the snapshot, its edges, stages, approval and Stop, and context records.
-- `tests/team-activity-presentation.test.mjs`: the grouping into one card per bot.
+- `tests/team-collaboration.test.mjs`: the snapshot, its edges, stages, approval and Stop, context records, what a
+  delegated run may do and its wait for the working folder.
+- `tests/team-activity-presentation.test.mjs`: the grouping into one card per bot, the rows of delegated runs and the
+  count of subagents.
+- `tests/delegation-commands.test.mjs`: a real delegation records what each teammate may do.
 - `tests/team-board.test.mjs`: the line for notes read from the team board.
 - `tests/chat-view.test.mjs`: the panel state (opening on Team, binding the run ID, previews, the editor lock).
 - `tests/run-loop-dispatch.test.mjs`: a real `session_search` call records only the permitted, delivered source.

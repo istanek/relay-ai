@@ -150,3 +150,38 @@ test('Continue excludes previous workers and a recorded speaker transfer updates
   const graph = teamActivitySnapshot(next.run.id);
   assert.equal(graph.nodes.length, 1); assert.equal(graph.nodes[0].bot.name, 'Mia'); assert.match(graph.nodes[0].detail, /Task transferred/);
 });
+
+// What a delegated run may do in the working folder is recorded when it is delegated (lib/team/delegation.ts). The
+// Team view reads it, and says of a run that has to wait for the folder that it waits.
+test('a delegated run says what it may do, and one waiting for the working folder says so', () => {
+  const root = setup(), parent = begin(root); activity(parent);
+  const delegate = (title, work) => {
+    const entry = begin(root, { parentRunId: parent.run.id });
+    db().prepare('INSERT INTO delegated_runs VALUES (?,?,?)').run(entry.run.id, parent.run.id, title);
+    if (work) db().prepare('INSERT INTO delegated_work VALUES (?,?)').run(entry.run.id, work);
+    return entry;
+  };
+  const tests = delegate('Run the tests', 'commands'), build = delegate('Build it', 'commands'), files = delegate('Write the notes', 'files');
+  const reader = delegate('Read the docs', 'read'), earlier = delegate('Delegated before the record');
+  stage(activity(tests), 'Running a command', 'work');
+  const read = () => Object.fromEntries(teamActivitySnapshot(parent.run.id).nodes.map(node => [node.task, node]));
+  let nodes = read();
+  assert.deepEqual(['Run the tests', 'Build it', 'Write the notes', 'Read the docs', 'Delegated before the record'].map(task => nodes[task].work),
+    ['commands', 'commands', 'files', 'read', undefined]);
+  assert.equal(nodes['Team fixture'].work, undefined, "the task's own run is not delegated work");
+  assert.equal(nodes['Run the tests'].status, 'Running a command');
+  assert.deepEqual([nodes['Build it'].status, nodes['Build it'].state], ['Waiting for its turn', 'working']);
+  assert.match(nodes['Build it'].detail, /use the working folder one at a time/);
+  assert.equal(nodes['Write the notes'].status, 'Waiting for its turn', 'a teammate that writes files waits for one that runs commands');
+  assert.equal(nodes['Read the docs'].status, 'Preparing', 'a teammate that only reads works alongside');
+  assert.equal(nodes['Delegated before the record'].status, 'Preparing');
+  // The first has finished: the second has the folder and starts; the third still waits for the second.
+  finishRun(tests.run.id, 'completed');
+  nodes = read();
+  assert.equal(nodes['Build it'].status, 'Preparing');
+  assert.equal(nodes['Write the notes'].status, 'Waiting for its turn');
+  stage(activity(build), 'Running a command', 'work');
+  assert.equal(read()['Build it'].status, 'Running a command');
+  for (const entry of [build, files, reader, earlier]) finishRun(entry.run.id, 'completed');
+  assert.ok(Object.values(read()).every(node => node.status !== 'Waiting for its turn'));
+});
