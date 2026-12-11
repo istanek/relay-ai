@@ -7,6 +7,14 @@ const MIN_PANEL = 320, MIN_CHAT = 360, HANDLE = 8;
 /** The narrow panel shown while the task panel is closed (app/SessionPanel.tsx) and the chat width it must leave. */
 const ASIDE = 288, CHAT_BESIDE_ASIDE = 520;
 
+/** The side panel's width as the user left it, kept on this computer; null forgets it. */
+function storeWidth(value: number | null) {
+  try {
+    if (value === null) localStorage.removeItem(WIDTH_KEY);
+    else localStorage.setItem(WIDTH_KEY, String(value));
+  } catch { /* A blocked store must not prevent resizing this window. */ }
+}
+
 export default function ResizableReviewLayout({ children, panel, aside, hidden }: {
   children: ReactNode; panel: ReactNode; aside?: ReactNode; hidden?: boolean;
 }) {
@@ -32,10 +40,7 @@ export default function ResizableReviewLayout({ children, panel, aside, hidden }
 
   function remember(value: number | null) {
     setPreferred(value);
-    try {
-      if (value === null) localStorage.removeItem(WIDTH_KEY);
-      else localStorage.setItem(WIDTH_KEY, String(value));
-    } catch { /* A blocked store must not prevent resizing this window. */ }
+    storeWidth(value);
   }
 
   function finish() {
