@@ -273,8 +273,10 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   teammates can work at the same time, eight at most. A teammate asked for research, advice or a second opinion reads, searches and
   can try pages in the agent's browser; it cannot write or edit files, apart from the screenshots
   the browser saves. A teammate asked for particular files (Picaso for an image, a writer for a
-  text) creates exactly those files and nothing else. Neither runs commands, and the caller weighs
-  what comes back. Once a teammate has ended five delegated tasks within thirty days on the model
+  text) creates exactly those files and nothing else. Neither runs commands unless the bot that
+  delegates lets a teammate do so for one task, to run the tests or a build and report: such a
+  teammate still edits no file, its commands ask for approval exactly as the bot's own would, and
+  it needs commands among its own tools. The caller weighs what comes back. Once a teammate has ended five delegated tasks within thirty days on the model
   it has now, the bot that delegates also reads how they ended: how many came back with a result
   and how many did not.
 - **Automatic task routing** uses one short Jev decision over the permitted bots' descriptions
