@@ -82,12 +82,11 @@ try {
 
   // 2026-11-12: the bot button no longer carries a line of status text under the name (.sp-bot-current small). Since
   // e95f575 (2026-10-29, "Simplify task activity in the chat header") the current bot's state is the description of
-  // that button, and what is seen is the header's activity button, which shows the state of the open chat's task.
+  // that button. The header's activity button, which showed the same state, was removed on 2026-12-11.
   const botState = label => page.locator(`.sp-bot-trigger[aria-description="${label}"]`).waitFor();
-  const headerState = kind => page.locator(`.sp-activity-trigger[data-state="${kind}"] .sp-activity-indicator.sp-activity-${kind}`).waitFor();
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.getByRole("button", { name: "Send message", exact: true }).click();
-  await botState("Working"); await headerState("working");
+  await botState("Working");
   await page.getByRole("button", { name: /^Choose bot:/ }).click();
   const working = page.getByRole("img", { name: "Bot is working", exact: true });
   await working.waitFor();
@@ -98,7 +97,7 @@ try {
   await page.locator(".sp-code").nth(2).waitFor();
   assert.equal(typeof held, "function"); held(); held = null;
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
-  await botState("Completed"); await headerState("completed");
+  await botState("Completed");
   await page.getByRole("button", { name: /^Choose bot:/ }).click();
   await page.getByRole("img", { name: "Bot completed its latest task", exact: true }).waitFor();
   assert.equal(await working.count(), 0);
@@ -126,7 +125,7 @@ try {
   await input.fill("Fail this fixture request.");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
-  await botState("Needs attention"); await headerState("attention");
+  await botState("Needs attention");
   await page.getByRole("button", { name: /^Choose bot:/ }).click();
   await page.waitForFunction(() => !document.querySelector(".sp-bot-working, .sp-bot-completed"));
   await page.getByRole("img", { name: "Task needs attention", exact: true }).waitFor();

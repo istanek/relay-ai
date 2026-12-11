@@ -53,25 +53,8 @@ async function until(check, label, timeout = 30000) {
   throw new Error(`Timed out: ${label}`);
 }
 async function captureRoles(name, activity, reviewerPhase, workerPhase) {
-  const region = page.getByRole('region', { name: 'Team activity', exact: true });
-  if (!await region.isVisible()) await page.getByRole('button', { name: /^Team activity:/ }).click();
-  const selector = surface => `[data-coding-surface="${surface}"][data-conversation-id="${conversationId}"]`;
-  const header = page.locator(selector('header'));
-  const summary = reviewerPhase === 'reviewing' ? 'Reviewing' : workerPhase === 'coding' ? 'Coding' : 'Working';
-  if (await header.locator('.sp-activity-summary').innerText() !== summary) return false;
-  for (const surface of ['activity']) {
-    const scope = page.locator(selector(surface));
-    if (!await scope.locator(`[data-coding-role="reviewer"][data-phase="${reviewerPhase}"]`).isVisible()
-      || !await scope.locator(`[data-coding-role="worker"][data-phase="${workerPhase}"]`).isVisible()) return false;
-  }
-  // Match the UI against actual API state, not only against expected wording.
-  for (const surface of ['activity']) for (const role of ['reviewer', 'worker']) {
-    const chip = page.locator(selector(surface)).locator(`[data-coding-role="${role}"]`);
-    // A legitimate UI poll can move to the next phase between locator reads.
-    // Retry that observation; permanently incorrect output still fails the required captures.
-    if (await chip.getAttribute('data-bot-id') !== activity[role].bot.id || await chip.getAttribute('data-run-id') !== activity[role].runId
-      || !(await chip.innerText()).includes(activity[role].bot.name) || !(await chip.innerText()).includes(activity[role].label)) return false;
-  }
+  // The header's activity overview and its popover, which this check also read, were removed on 2026-12-11. What says
+  // each bot's part in a coding task is the bot button's description and the bot menu, read below against the API state.
   const menu = await openBotMenu(page);
   let botMenu;
   try {
@@ -91,11 +74,10 @@ async function captureRoles(name, activity, reviewerPhase, workerPhase) {
       || botMenu.reviewerLabel !== activity.reviewer.label || botMenu.reviewerWorkingIcon !== Number(reviewerStatus === 'working')) return false;
     await page.screenshot({ path: join(output, `${name}-bot-menu.png`), timeout: 15000 });
   } finally { await page.getByRole('button', { name: 'Close team menu', exact: true }).click(); }
-  if (!await region.isVisible()) await page.getByRole('button', { name: /^Team activity:/ }).click();
   const screenshot = join(output, `${name}.png`);
   await page.screenshot({ path: screenshot, timeout: 15000 });
   proof.checks[name] = { observedAt: Date.now(), runId: activity.runId, reviewer: activity.reviewer, worker: activity.worker,
-    headerAndTeamActivity: true, botMenu, screenshot };
+    botMenu, screenshot };
   return true;
 }
 try {
@@ -198,12 +180,11 @@ try {
   await until(async () => {
     const activity = (await api('/api/conversations')).conversations.find(chat => chat.id === conversationId)?.codingActivity;
     if (!activity || activity.reviewer.phase !== 'completed' || activity.worker.phase !== 'completed') return false;
-    // Open the task again if its terminal activity notification has already been marked read.
-    const scope = page.locator(`[data-coding-surface="header"][data-conversation-id="${conversationId}"]`);
-    if (await scope.locator('.sp-activity-summary').innerText() !== 'Completed') return false;
+    // The selected bot is the worker; its button says the worker's part once the task has ended.
+    if (await page.locator('.sp-bot-trigger').getAttribute('aria-description') !== activity.worker.label) return false;
     proof.checks.terminalRoles = activity;
     return true;
-  }, 'completed header roles');
+  }, 'completed roles');
   await page.screenshot({ path: join(output, 'completed.png'), timeout: 15000 });
   assert.ok(await page.getByText(prompt, { exact: true }).isVisible(), 'Actual composer submission remains visible in the chat');
   proof.checks.streamedTranscriptVisible = true;

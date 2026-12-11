@@ -118,8 +118,8 @@ try {
     // opening the menu, so the focus this function has just checked stays on the matched message.
     assert.equal(await activeBot(page, fixtures.names.researcher).count(), 1, "The matched message's bot is the active bot");
     // 2026-11-12: counted over the whole page until the header's activity button began to carry the open chat's id as
-    // well (data-conversation-id on .sp-activity-trigger, app/TeamActivity.tsx, e95f575 of 2026-10-29), which made it
-    // two. What is checked is the chat list: the opened chat is listed once in the sidebar of the bot now active.
+    // well (e95f575 of 2026-10-29), which made it two; that button was removed on 2026-12-11. What is checked is the
+    // chat list: the opened chat is listed once in the sidebar of the bot now active.
     assert.equal(await chatRow(fixtures.research).count(), 1);
   };
   // 2026-11-12: the page is rendered on the server, so "Search chats" is on screen before its click handler is attached,

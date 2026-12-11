@@ -4,8 +4,8 @@
     "libRootFiles": 1,
     "functionsOver100Lines": 59,
     "functionsOver200Lines": 18,
-    "longestFunctionLines": 1534,
-    "linesOver160Chars": 4059,
+    "longestFunctionLines": 1533,
+    "linesOver160Chars": 4044,
     "dbFanIn": 137,
     "sqlModulesOutsideDataLayer": 86,
     "largestImportCycle": 161,
@@ -14,7 +14,7 @@
     "brokenDocLinks": 0
   },
   "details": {
-    "sourceFiles": 537,
+    "sourceFiles": 536,
     "libFolders": {
       "lib (root)": 1,
       "lib/agent": 33,
@@ -32,7 +32,7 @@
       "lib/tools": 37
     },
     "longestFunctions": [
-      "1534 lines  Home  app/page.tsx:249",
+      "1533 lines  Home  app/page.tsx:248",
       "735 lines  runChatWithAccounts  lib/agent/llm.ts:122",
       "636 lines  ScreenShare  app/ScreenShare.tsx:49",
       "436 lines  AgentSettings  app/AgentSettings.tsx:82",
@@ -41,12 +41,12 @@
       "370 lines  createChromeTabBridge  electron/chrome-tab-bridge.js:70",
       "362 lines  PortablePage  app/portable/page.tsx:95",
       "315 lines  ModelLibrary  app/ModelLibrary.tsx:88",
-      "297 lines  db  lib/storage/db.ts:141",
+      "293 lines  db  lib/storage/db.ts:141",
       "285 lines  SpeechSettings  app/SpeechSettings.tsx:38",
       "274 lines  installProbe  electron/html-verifier-probe.js:9",
       "271 lines  planContextWithMemory  lib/prompt/assembly.ts:604",
       "257 lines  messageUnits  lib/prompt/assembly.ts:196",
-      "238 lines  (anonymous)  app/page.tsx:888",
+      "238 lines  (anonymous)  app/page.tsx:887",
       "230 lines  PortableConnectionExport  app/PortableConnectionExport.tsx:12",
       "223 lines  reviewAnswer  lib/review/typesafe.ts:458",
       "219 lines  PortableSettings  app/portable/PortableSettings.tsx:9",

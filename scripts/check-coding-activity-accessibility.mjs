@@ -36,7 +36,7 @@ try {
 const proof = { stage, buildId: readFileSync(join(stage, build, "BUILD_ID"), "utf8").trim(), sourceProof: sourceProofPath,
   provenance: "Read-only copy of the completed test-owned real coding run", actualElectron: true, providerInference: false,
   routeMocks: false, syntheticRunStates: false, personalProfileAccess: false, sourceDatabaseSha256: sourceSha,
-  runtimeSources: Object.fromEntries(["app/BotMenu.tsx", "app/TeamActivity.tsx"].map(path => [path, sha(join(stage, path))])), checks: {}, passed: false };
+  runtimeSources: Object.fromEntries(["app/BotMenu.tsx"].map(path => [path, sha(join(stage, path))])), checks: {}, passed: false };
 const env = { ...process.env };
 for (const key of Object.keys(env)) if (/KEY|TOKEN|SECRET|PASSWORD|^(?:LLM_|LLAMA_|SPARK_|SEARCH_|AGENT_|OBSIDIAN_|TYPESAFE_|X_SEARCH_|IMAGE_GENERATOR_|REDUCER_)/i.test(key)) delete env[key];
 delete env.ELECTRON_RUN_AS_NODE; delete env.NODE_OPTIONS;
@@ -59,22 +59,12 @@ try {
   const activity = chat.codingActivity; assert.equal(activity.worker.phase, "completed"); assert.equal(activity.reviewer.phase, "completed");
   await selectBot(page, activity.worker.bot.name);
   await page.locator(`[data-conversation-id="${conversationId}"] .sp-rail-item`).click();
-  const header = page.locator(`[data-coding-surface="header"][data-conversation-id="${conversationId}"]`);
-  await header.waitFor();
-  assert.equal(await header.locator(".sp-activity-summary").innerText(), "Completed");
-  assert.equal(await header.locator("[data-coding-role]").count(), 0, "Role details stay in the activity popover");
+  // The header's activity overview, which this check also read, was removed on 2026-12-11; the roles of a coding
+  // task are said by the bot button's description and the bot menu.
+  await page.locator(".sp-bot-trigger").waitFor();
   assert.equal(await page.locator(".sp-bot-trigger").getAttribute("aria-description"), "Implementation completed");
-  await page.getByRole("button", { name: /^Team activity:/ }).click();
-  const panel = page.locator(`[data-coding-surface="activity"][data-conversation-id="${conversationId}"]`);
-  for (const surface of [panel]) for (const role of ["worker", "reviewer"]) {
-    const entry = surface.locator(`[data-coding-role="${role}"]`); await entry.waitFor();
-    assert.equal(await entry.getAttribute("data-phase"), "completed");
-    assert.ok((await entry.innerText()).includes(activity[role].bot.name));
-    assert.ok((await entry.innerText()).includes(activity[role].label));
-    assert.equal(await entry.getAttribute("title"), null);
-  }
-  await page.screenshot({ path: join(output, "completed-activity-no-tooltips.png") });
-  proof.checks.completedHeaderAndActivity = true;
+  assert.equal(await page.locator("[data-coding-surface]").count(), 0, "No activity overview is left in the header");
+  proof.checks.completedBotButtonDescription = true;
   const menu = await openBotMenu(page);
   for (const role of ["worker", "reviewer"]) {
     const bot = menu.getByRole("button", { name: activity[role].bot.name, exact: true });

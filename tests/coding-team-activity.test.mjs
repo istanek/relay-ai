@@ -10,7 +10,7 @@ import { startRunActivity } from "../lib/agent/runActivity.ts";
 import { codingActivities } from "../lib/team/codingActivity.ts";
 import { botActivity } from "../lib/client/botActivity.ts";
 import { taskContext } from "../lib/team/taskCoordinator.ts";
-import { codingActivityKind, taskActivity, unreadActivity, activityToken } from "../lib/client/teamActivity.ts";
+import { codingActivityKind, taskActivity } from "../lib/client/teamActivity.ts";
 import { GET } from "../app/api/conversations/route.ts";
 
 const original = { ...process.env }, cleanups = [], entries = [];
@@ -75,8 +75,6 @@ test("real SQLite/API exposes both actual coding identities, waits for implement
   complete(f.parent);
   assert.equal(f.projection().reviewer.phase, "completed");
   assert.equal(f.projection().worker.phase, "completed");
-  const completed = (await (await GET()).json()).conversations[0];
-  assert.equal(unreadActivity(completed, { since: 0, seen: { [completed.id]: activityToken(completed) } }), false, "Visible completed workflow context must not create a new notification.");
 });
 
 test("latest repair attempt replaces the earlier completed child", () => {

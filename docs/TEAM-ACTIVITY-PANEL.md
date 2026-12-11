@@ -2,8 +2,12 @@
 
 The resizable side panel beside the chat has three tabs: **Team**, **Browser** and **Code & files**
 (`app/TaskPanel.tsx`, state in `lib/client/taskPanelState.ts`). Starting a task opens it on **Team**, which shows who
-is working on the task and how the runs relate. The activity overview in the header, which covers all chats, and the
-chat's own Stop and approval controls are separate from this panel.
+is working on the task and how the runs relate. The chat's own Stop and approval controls are separate from this
+panel. The header has no activity overview of all chats any more (removed 2026-12-11 on the owner's decision: for the
+open chat it repeated what this panel and the session panel say). An action that waits for the user's approval has
+its card above the message box of the task's chat, a teammate's action included, so it needs no second sign. Other
+chats show a dot in the chat list while they work, and the bot menu gives each bot's state; that another chat waits
+for an approval is no longer said anywhere while it is not open.
 
 ## Interaction
 
