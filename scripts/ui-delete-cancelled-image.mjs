@@ -121,9 +121,9 @@ try {
   }
   const deletes = () => page.waitForResponse(response => new URL(response.url()).pathname === endpoint && response.request().method() === "DELETE");
   const beginDeletion = async () => {
-    // 2026-11-13: the row is the one in the chat list. The header's activity button carries the open chat's id as well
-    // (data-conversation-id on .sp-activity-trigger, app/TeamActivity.tsx, e95f575 of 2026-10-29), and this chat was
-    // opened above, so the id alone named two elements. As in ui-chat-search.mjs.
+    // 2026-11-13: the row is the one in the chat list. The header's activity button carried the open chat's id as well
+    // (e95f575 of 2026-10-29; removed on 2026-12-11), and this chat was opened above, so the id alone named two
+    // elements. As in ui-chat-search.mjs.
     const row = page.getByRole("navigation", { name: "Chats", exact: true }).locator(`[data-conversation-id="${conversation.id}"]`);
     await row.waitFor();
     const response = deletes();

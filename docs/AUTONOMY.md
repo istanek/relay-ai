@@ -115,7 +115,8 @@ sign-off of 2026-12-10, which loosens that module on purpose). The owner of the 
   delegate, and has no file tool, MCP call, memory, runtime setup or `verify_task`. A task cannot have both
   `outputs` and `commands`.
 - Approvals are the owner's own gate, unchanged (`approveCodingAction`): in Auto mode a command runs; in Ask mode,
-  and for a command that always asks, a card waits in the teammate's chat, which the activity overview shows.
+  and for a command that always asks, a card waits above the message box of the task's own chat, saying that a
+  teammate asks; the teammate's card in the Team view and its line in the session panel say that it waits.
   After Google content, or outside content in a scheduled run, the command is refused and goes back to the parent.
 - The teammate's own tool list and computer access still decide: a bot without `run_command`, or a protected
   profile, gets none as a worker.

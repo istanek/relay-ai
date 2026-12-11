@@ -190,33 +190,12 @@
 .sp-export-result > span { position: absolute; z-index: 40; top: calc(100% + 8px); right: 0; width: min(320px, calc(100vw - 32px)); padding: 12px; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; background: var(--sp-surface); color: var(--sp-ink); border: 1px solid var(--sp-line); border-radius: 8px; box-shadow: var(--sp-lift); }
 .sp-bot-current { display: flex; flex-direction: column; min-width: 0; text-align: left; }
 .sp-topbar { position: relative; }
-.sp-team-activity { min-width: 0; max-width: 100%; flex: 0 1 auto; }
-.sp-activity-trigger { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; padding: 4px 8px; border: 1px solid var(--sp-line); border-radius: 14px; background: transparent; color: var(--sp-muted); font-size: 11px; line-height: 16px; white-space: nowrap; cursor: pointer; }
-.sp-activity-trigger:hover, .sp-activity-trigger[aria-expanded=true] { background: var(--sp-selected); }
-.sp-activity-trigger:focus-visible { outline: 2px solid var(--sp-accent); outline-offset: 3px; }
-.sp-activity-trigger svg { width: 12px; height: 12px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.5; }
-.sp-activity-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.sp-activity-indicator { flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.sp-activity-other { border-left: 1px solid var(--sp-line); padding-left: 6px; font-size: 10px; }
 .sp-activity-working { color: var(--sp-accent); }
 .sp-activity-completed { color: #429e65; }
 .sp-activity-attention { color: #bb821d; }
 .sp-activity-waiting { color: var(--sp-muted); }
 :root[data-theme=dark] .sp-activity-completed, :root[data-theme=black] .sp-activity-completed { color: #8ed5aa; }
 :root[data-theme=dark] .sp-activity-attention, :root[data-theme=black] .sp-activity-attention { color: #efc276; }
-.sp-activity-popover { position: absolute; z-index: 45; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); width: min(380px, calc(100vw - 32px)); max-height: min(450px, calc(100dvh - 140px)); overflow-y: auto; border: 1px solid var(--sp-line-strong); border-radius: 12px; padding: 10px; background: var(--sp-surface); box-shadow: var(--sp-lift); }
-.sp-activity-popover header { display: flex; align-items: center; justify-content: space-between; font-size: 12px; padding: 2px 6px 8px; }
-.sp-activity-popover header button { border: 0; background: transparent; color: var(--sp-muted); font-size: 20px; cursor: pointer; }
-.sp-activity-popover p { font-size: 12px; color: var(--sp-muted); padding: 8px; }
-.sp-activity-popover .sp-coding-activity-title { margin: 6px 0 0; padding: 4px 8px; overflow-wrap: anywhere; }
-.sp-activity-popover .sp-coding-activity-context { margin: 6px 0 0; border-top: 1px solid var(--sp-line); }
-.sp-activity-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 8px; border: 0; border-radius: 8px; color: var(--sp-ink); background: transparent; text-align: left; cursor: pointer; }
-.sp-activity-row:hover { background: var(--sp-selected); }
-.sp-activity-row:disabled { opacity: .5; cursor: default; }
-.sp-activity-row > span { min-width: 0; }
-.sp-activity-row strong { display: block; font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-activity-row small { display: block; font-size: 11px; margin-top: 3px; }
-.sp-activity-row .sp-bot-avatar { width: 30px; height: 30px; flex-shrink: 0; }
 
 /* A chat being opened: placeholder lines where its messages will be, instead of the empty greeting (app/page.tsx). */
 .sp-transcript-loading { display: grid; gap: 14px; padding: 32px 0; }
