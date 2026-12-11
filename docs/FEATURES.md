@@ -274,16 +274,17 @@ See the [installation guide](CHROME-TAB-CONTROL.md).
   teammates can work at the same time, eight at most. A teammate asked for research, advice or a second opinion reads, searches and
   can try pages in the agent's browser; it cannot write or edit files, apart from the screenshots
   the browser saves. A teammate asked for particular files (Picaso for an image, a writer for a
-  text) creates exactly those files and nothing else. Neither runs commands unless the bot that
+  text) creates exactly those files and nothing else; teammates with files of their own work at
+  the same time. Neither runs commands unless the bot that
   delegates lets a teammate do so for one task, to run the tests or a build and report: such a
-  teammate still edits no file, its commands ask for approval exactly as the bot's own would, and
-  it needs commands among its own tools. The caller weighs what comes back. Once a teammate has ended five delegated tasks within thirty days on the model
+  teammate still edits no file, its commands ask for approval exactly as the bot's own would,
+  it needs commands among its own tools, and it has the working folder to itself while it works. The caller weighs what comes back. Once a teammate has ended five delegated tasks within thirty days on the model
   it has now, the bot that delegates also reads how they ended: how many came back with a result
   and how many did not. The **Team** tab of the side panel shows this work as it happens: the card
   of the bot that delegates counts its subagents, every card names the model and connection its
   bot works on, and each teammate's card lists its tasks with
   what the teammate may do (read only, run commands, write files or write code), how long it has
-  run and, for a teammate waiting for the working folder, that it waits for its turn.
+  run and, for a teammate waiting for one that runs commands, that it waits for its turn.
 - **Automatic task routing** uses one short Jev decision over the permitted bots' descriptions
   and bounded role instructions; when Jev is off or does not answer, the model the chat is using
   decides instead. A local model that is still answering another chat is waited for: the decision

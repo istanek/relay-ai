@@ -13,18 +13,21 @@ type Row = { id: string; conversation_id: string; bot_snapshot: string; actor: s
   child_count: number; working_children: number; work: string | null; waiting_turn: number | null; model: string; endpoint: string };
 const WORK: readonly string[] = ["read", "commands", "files"] satisfies TeamActivityWork[];
 /**
- * A teammate that writes files or runs commands uses the working folder alone (delegation.ts), so the later ones of a
- * batch wait for the earlier: such a run has started nothing yet while an earlier one of its parent is still running.
+ * A teammate that runs commands has the working folder to itself (delegation.ts workspaceTurns): it waits for every
+ * earlier teammate of its batch that runs commands or writes files, and a teammate that writes files waits for an
+ * earlier one that runs commands. Such a run has started nothing yet while the one it waits for is still running.
+ * Teammates that write files do not wait for one another.
  */
 const WAITING_TURN = `(w.work IN ('commands','files') AND r.status='running' AND a.phase IS NULL AND EXISTS(
   SELECT 1 FROM delegated_runs d2 JOIN delegated_work w2 ON w2.run_id=d2.run_id JOIN runs r2 ON r2.id=d2.run_id
-  WHERE d2.parent_run_id=d.parent_run_id AND d2.rowid<d.rowid AND w2.work IN ('commands','files') AND r2.status='running'))`;
+  WHERE d2.parent_run_id=d.parent_run_id AND d2.rowid<d.rowid AND r2.status='running'
+    AND (w2.work='commands' OR (w.work='commands' AND w2.work='files'))))`;
 function identity(snapshot: string | null, fallback: string): BotIdentity {
   try { const bot = JSON.parse(snapshot || ""); if (bot && typeof bot.id === "string" && typeof bot.name === "string" && typeof bot.avatar === "string" && typeof bot.color === "string") return botIdentity(bot); } catch { /* Old runs can lack a snapshot. */ }
   try { return botIdentity(getBot(fallback)); } catch { return { id: fallback, name: "Former agent", avatar: "?", color: "#9999a5" }; }
 }
-const WAITING_DETAIL = "Teammates that write files or run commands use the working folder one at a time. "
-  + "This one starts when the one before it has finished.";
+const WAITING_DETAIL = "A teammate that runs commands has the working folder to itself. "
+  + "This one starts when the teammates it waits for have finished.";
 /** Read the current attempt and its actual descendants. No fabricated planned workers or inferred context edges. */
 export function teamActivitySnapshot(runId: string, now = Date.now()): TeamActivitySnapshot | null {
   const store = db();

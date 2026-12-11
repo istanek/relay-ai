@@ -171,7 +171,7 @@ test('a delegated run says what it may do, and one waiting for the working folde
   assert.equal(nodes['Team fixture'].work, undefined, "the task's own run is not delegated work");
   assert.equal(nodes['Run the tests'].status, 'Running a command');
   assert.deepEqual([nodes['Build it'].status, nodes['Build it'].state], ['Waiting for its turn', 'working']);
-  assert.match(nodes['Build it'].detail, /use the working folder one at a time/);
+  assert.match(nodes['Build it'].detail, /runs commands has the working folder to itself/);
   assert.equal(nodes['Write the notes'].status, 'Waiting for its turn', 'a teammate that writes files waits for one that runs commands');
   assert.equal(nodes['Read the docs'].status, 'Preparing', 'a teammate that only reads works alongside');
   assert.equal(nodes['Delegated before the record'].status, 'Preparing');
@@ -194,4 +194,31 @@ test('every run names its model and its connection, and a connection that is gon
   const nodes = teamActivitySnapshot(parent.run.id).nodes;
   assert.deepEqual(nodes.map(node => [node.id === parent.run.id, node.model, node.connection]),
     [[true, 'fixture', 'Test'], [false, 'other-model', 'removed-connection']]);
+});
+
+// Teammates with files of their own work at the same time (delegation.ts workspaceTurns); only a teammate that runs
+// commands has the folder to itself, and the view says "waiting" by the same rule.
+test('file writers do not wait for one another; a command worker waits for them, and they for it', () => {
+  const root = setup(), parent = begin(root); activity(parent);
+  const delegate = (title, work) => {
+    const entry = begin(root, { parentRunId: parent.run.id });
+    db().prepare('INSERT INTO delegated_runs VALUES (?,?,?)').run(entry.run.id, parent.run.id, title);
+    db().prepare('INSERT INTO delegated_work VALUES (?,?)').run(entry.run.id, work);
+    return entry;
+  };
+  const first = delegate('First review', 'files'), second = delegate('Second review', 'files');
+  const check = delegate('Run the check', 'commands'), third = delegate('Third review', 'files');
+  stage(activity(first), 'Writing a file', 'work');
+  const status = () => Object.fromEntries(teamActivitySnapshot(parent.run.id).nodes.map(node => [node.task, node.status]));
+  let now = status();
+  assert.equal(now['Second review'], 'Preparing', 'a second file writer is starting, not waiting for the first');
+  assert.equal(now['Run the check'], 'Waiting for its turn', 'the command worker waits for the file writers before it');
+  assert.equal(now['Third review'], 'Waiting for its turn', 'and a file writer after it waits for the command worker');
+  finishRun(first.run.id, 'completed'); finishRun(second.run.id, 'completed');
+  now = status();
+  assert.equal(now['Run the check'], 'Preparing');
+  assert.equal(now['Third review'], 'Waiting for its turn');
+  finishRun(check.run.id, 'completed');
+  assert.equal(status()['Third review'], 'Preparing');
+  finishRun(third.run.id, 'completed');
 });

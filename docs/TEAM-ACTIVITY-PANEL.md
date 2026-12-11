@@ -94,8 +94,10 @@ others, how many, and what they are doing.
   **Read-only** for a consultation, **Runs commands** for one whose task says `commands: true`, **Writes files** for
   a teammate with assigned outputs, and **Writes code** for a coding worker. A run delegated before this was recorded
   has no label. The record is for display: the rules themselves are in `lib/team/workerPolicy.ts`.
-- Teammates that write files or run commands use the working folder one at a time. A run that has started nothing
-  yet while an earlier such run of the same parent is still running has the status **Waiting for its turn**.
+- A teammate that runs commands has the working folder to itself; teammates that write files work at the same time.
+  A run that has started nothing yet while the one it waits for is still running has the status **Waiting for its
+  turn**: a command worker behind any earlier one that writes files or runs commands, a file writer behind an earlier
+  command worker.
 
 **Context (dashed lines)** is stored in `run_context_events` after a tool result has been saved successfully
 (`recordRunContext`, `lib/agent/runContextEvents.ts`):

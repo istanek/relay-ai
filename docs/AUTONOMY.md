@@ -105,7 +105,7 @@ is too wide is refused before any worker starts, with the reason.
 | Writes | no file, apart from screenshots the browser saves under `screenshots/` | also its assigned files, and only those, with `write_file`, `edit_file` or `generate_image` |
 | Runs commands | only when its task says `commands: true` (below) | no |
 | Calls MCP tools, changes memory | no | no |
-| Runs alongside others | yes; one that runs commands takes turns | no: specialists take turns |
+| Runs alongside others | yes; one that runs commands has the folder to itself | yes: each writes only its own files |
 
 **A consultation that runs commands.** A task with `commands: true` also gives its teammate `run_command`, to test
 or check what it reports: the tests, a build, a script (`asCommandWorker` in `lib/team/workerPolicy.ts`; the owner's
@@ -120,9 +120,18 @@ sign-off of 2026-12-10, which loosens that module on purpose). The owner of the 
   After Google content, or outside content in a scheduled run, the command is refused and goes back to the parent.
 - The teammate's own tool list and computer access still decide: a bot without `run_command`, or a protected
   profile, gets none as a worker.
-- It uses the workspace, so such teammates take turns with each other and with specialists, the parent settles its
-  processes and releases its writer lease first (section 8), and the parent's earlier verification is cleared
-  afterwards, because a command may have changed the files.
+- A command can change anything in the workspace, so such a teammate has the folder to itself: it starts when every
+  earlier teammate of the batch that writes files or runs commands has finished, and the later ones wait for it. The
+  parent settles its processes and releases its writer lease first (section 8), and the parent's earlier
+  verification is cleared afterwards, because a command may have changed the files.
+
+**Specialists work at the same time** (the owner's word of 2026-12-11, after three reviewers with a file each had
+worked one after another for 35 minutes and the third never started). A specialist can write nothing but its
+assigned files and no two teammates of a batch are assigned the same file, so its writer lease covers the one file
+it is writing, for that write, not the workspace (`fileScope` in `lib/tools/toolOperations.ts`). A run that
+reserves the whole workspace and a specialist's write still exclude each other. The order of a batch is
+`workspaceTurns` in `lib/team/delegation.ts`. How many requests reach one model at once is unchanged: teammates on
+one connection share its places (`lib/team/delegationWidth.ts`).
 
 - The owner knows what it delegates to: its run context names each teammate's model and connection, says which model
   must load first or is not offered, and which teammates wait for one model and therefore answer one after another
@@ -406,7 +415,8 @@ marked stopped. Stopping a scheduled task from the Tasks panel also pauses its s
 
 ## 8. One writer per workspace
 
-Two runs never change a working folder's files through the app's tools at the same moment. Every tool call that can
+Two runs never change a working folder's files through the app's tools at the same moment, with one exception:
+specialists of one batch, each writing only its own assigned files (last point below). Every tool call that can
 change them (file writes, commands, image generation, MCP calls, installs, verification) first takes the folder's
 writer lease (`acquireWorkspaceWriter`, `lib/tools/toolOperations.ts`): a row in `workspace_write_owners`, taken in
 a database write transaction, which also holds between two app processes. Nested folders count as one. A browser
@@ -423,6 +433,11 @@ screenshot, saved under a new name in `screenshots/`, does not take the lease.
   user inspects the result and chooses **I have reviewed it · release** in Run details (`releaseReviewedOperations`).
 - Inside one task, the owner releases the lease before a specialist, a coding worker or a consultation that runs
   commands starts. Other delegated consultations have no tool that takes it.
+- A specialist's write takes the lease on the one assigned file it is writing, not on the folder (`fileScope`; the
+  file's scope lies under the folder's). Specialists of one batch therefore write at the same time, each its own
+  file, while a run that holds the folder and a specialist's write still wait for each other, and one file still has
+  one writer. The operation is recorded under the folder as before, so the rule against replaying an action with an
+  unknown outcome is unchanged.
 
 ## 9. What survives a restart
 

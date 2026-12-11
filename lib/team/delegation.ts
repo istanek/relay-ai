@@ -27,7 +27,8 @@ import { finalReviewEvidence } from "../review/finalReviewEvidence";
 /**
  * outputs: files the teammate is to create in its specialty; without them the teammate only reads and advises.
  * commands: the teammate may also run commands in the workspace to test or check what it reports (workerPolicy.ts
- * asCommandWorker, owner's sign-off 2026-12-10). Like a specialist it uses the workspace, so such teammates take turns.
+ * asCommandWorker, owner's sign-off 2026-12-10). A command can change anything there, so it has the folder to itself
+ * (workspaceTurns below).
  */
 export type DelegatedTask = { title: string; prompt: string; bot_id?: string; image_paths?: string[]; image_attachment_ids?: string[]; outputs?: string[];
   commands?: boolean };
@@ -173,6 +174,30 @@ function recordDelegatedWork(runId: string, work: DelegatedWork) {
   db().prepare("INSERT INTO delegated_work VALUES (?, ?)").run(runId, work);
 }
 
+/**
+ * The order in which the teammates of one batch use the working folder (the owner's word of 2026-12-11: three
+ * reviewers, each with a file of its own to write, had worked one after another, 19 and 16 minutes, and the third
+ * never started).
+ * - files: a teammate with assigned files writes only those, no two of a batch share a file, and each write reserves
+ *   its one file for as long as it takes (toolOperations.ts fileScope). Such teammates work at the same time.
+ * - commands: a command can change anything in the folder. A teammate that runs commands starts when every earlier
+ *   teammate that uses the folder has finished, and the later ones wait for it.
+ * - read: a teammate that only reads waits for nobody.
+ */
+export type WorkspaceUse = "read" | "files" | "commands";
+export function workspaceTurns() {
+  let commandsDone: Promise<unknown> = Promise.resolve(), filesDone: Promise<unknown>[] = [];
+  return (use: WorkspaceUse): { start: Promise<unknown>; finish: () => void } => {
+    if (use === "read") return { start: Promise.resolve(), finish: () => {} };
+    let finish = () => {};
+    const done = new Promise<void>(resolve => { finish = resolve; });
+    if (use === "files") { filesDone.push(done); return { start: commandsDone, finish }; }
+    const start = Promise.all([commandsDone, ...filesDone]);
+    commandsDone = done; filesDone = [];
+    return { start, finish };
+  };
+}
+
 export function delegatedRuns(parentRunId: string): (AgentRun & { title: string })[] {
   return db().prepare(`SELECT r.*, d.title FROM delegated_runs d JOIN runs r ON r.id=d.run_id WHERE d.parent_run_id=? ORDER BY r.started, r.id`).all(parentRunId) as (AgentRun & { title: string })[];
 }
@@ -230,14 +255,9 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
   } catch (error) {
     db().exec("ROLLBACK"); for (const { entry } of entries) entry.dispose(); throw error;
   }
-  // Specialists write the shared workspace and a command can change it, so those teammates take turns; read-only
-  // consultations run alongside them.
-  let writerTurn: Promise<unknown> = Promise.resolve();
+  const turn = workspaceTurns();
   return Promise.all(entries.map(async ({ entry, task, outputs, commands }) => {
-    const specialist = outputs.length > 0, usesWorkspace = specialist || commands;
-    const myTurn = usesWorkspace ? writerTurn : Promise.resolve();
-    let finishTurn = () => {};
-    if (usesWorkspace) writerTurn = new Promise<void>(resolve => { finishTurn = resolve; });
+    const specialist = outputs.length > 0, { start, finish } = turn(specialist ? "files" : commands ? "commands" : "read");
     const cancel = () => entry.controller.abort(context.signal!.reason);
     context.signal!.addEventListener("abort", cancel, { once: true });
     if (context.signal!.aborted) cancel();
@@ -245,7 +265,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       const worker = JSON.parse(entry.run.bot_snapshot!) as BotProfile;
       const step = { id: entry.run.id, label: `${worker.avatar} ${worker.name}: ${task.title}`, icon: "list" }, stepDetail = `Delegated by ${sender.name}`;
       context.emit?.({ type: "stage", ...step, detail: stepDetail, state: "active" });
-      await myTurn;
+      await start;
       // A worker is part of its parent's task: a Reasoning change made while the task runs applies from the next message.
       const run = () => executeRun(entry, childWriteProgress(context.emit, step, stepDetail), { modelReasoning: context.modelReasoning });
       const result = await (specialist ? asSpecialist(outputs, run) : commands ? asCommandWorker(run) : asWorker(run));
@@ -274,7 +294,7 @@ export async function delegateTasks(tasks: DelegatedTask[], context: ToolContext
       try { if (getRun(entry.run.id)?.status === "running") finishRun(entry.run.id, "failed", message); } catch { /* Preserve the original error. */ }
       entry.dispose();
       return { title: task.title, answer: "", truncated: false, status: "failed", error: message, runId: entry.run.id, conversationId: entry.run.conversation_id, usage: null };
-    } finally { finishTurn(); context.signal!.removeEventListener("abort", cancel); }
+    } finally { finish(); context.signal!.removeEventListener("abort", cancel); }
   })).then(results => withRequestedReviews(parent.id, results));
 }
 
